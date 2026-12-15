@@ -11,6 +11,24 @@ const conversationId = "01900000-0000-7000-8000-000000000001"
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("does not mount write or unrestricted modules with read-only harness credentials", async () => {
+    const registry = createCoreMcpRegistry({
+      environment: {
+        ...defaultEnvironment(),
+        LINKSENSE_COLLABORATION_MODE: "plan",
+        LINKSENSE_CORE_TOOL_PROFILE: "harness",
+        LINKSENSE_FORM_SERVICE_TOKEN: undefined,
+      },
+    })
+    expect(registry.tools.map(tool => tool.name).sort()).toEqual([
+      "get_current_user_info", "get_knowledge_document_markdown", "list_knowledge_documents",
+      "read_referenced_conversation", "search_knowledge_base", "search_web",
+    ])
+    for (const toolName of ["request_user_form", "browser_use", "register_artifact", "get_knowledge_document_download_url"]) {
+      await expect(registry.callTool({ toolName, argumentsValue: {}, signal: new AbortController().signal })).rejects.toThrow("unavailable")
+    }
+  })
+
   it("offers original downloads in execution mode and requires exactly one document identifier", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
     const registry = createCoreMcpRegistry({ environment: defaultEnvironment(), fetch })
@@ -256,6 +274,27 @@ describe("Core MCP module registry", () => {
     ).toMatchObject({
       properties: { payload: { type: "object" } },
     })
+  })
+
+  it("hides the blocking user form from runtimes without a native form channel", async () => {
+    const request = formBrokerFetch({ action: "accept", content: { scope: "full" } })
+    const registry = createCoreMcpRegistry({
+      environment: defaultEnvironment(),
+      fetch: request,
+      unavailableToolNames: ["request_user_form"],
+    })
+    expect(registry.tools.map((tool) => tool.name)).not.toContain("request_user_form")
+    // The rest of the interactive-form module stays available.
+    expect(registry.tools.map((tool) => tool.name)).toContain("emit_application_event")
+    await expect(registry.callTool({
+      toolName: "request_user_form",
+      argumentsValue: {
+        message: "请选择范围",
+        fields: [{ id: "scope", label: "范围", control: "text", required: true }],
+      },
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ name: "CoreMcpToolUnavailableError" })
+    expect(request).not.toHaveBeenCalled()
   })
 
   it("guides file delivery through explicit final-answer links without promoting process files", () => {

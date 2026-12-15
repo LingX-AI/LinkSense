@@ -46,6 +46,13 @@ cp deploy/development/env.host.example .env.host
 最小配置不要填写 MinIO、Elasticsearch 或 Docling 变量。本地对象保存在
 `LINKSENSE_USER_DATA_ROOT/.object-storage`；默认根目录是仓库内的 `.data/users`。
 
+要验证 Agent 选择，请不要设置 `LINKSENSE_AI_HARNESS`，初始化后打开
+**系统设置 → 默认 Agent**。如需覆盖新建普通任务的默认 Agent，在 `.env.host` 中把
+`LINKSENSE_AI_HARNESS` 设为 `codex`、`pi` 或 `dsh`。文件值优先于终端环境变量。
+使用 `pnpm dev` 时改在 `.env` 中设置。`pnpm dev:host` 首次启动时会把锁定版本的
+DSH 安装到 `LINKSENSE_USER_DATA_ROOT/.dsh-runtime`，后续启动会复用该安装。
+已有任务仍使用自己的 Agent。
+
 ### 启动和停止
 
 ```bash
@@ -122,7 +129,7 @@ Host 模式还会关闭内置 `linksense-browser` Skill、托管浏览器 MCP �
 
 ## 容器开发与生产一致性
 
-如果仅仓库固定的 Codex 版本与已记录镜像基线不同，`pnpm dev` 会基于已验证的 Worker 基线构建并缓存本地 Codex 运行时，安装当前分支声明的准确版本，再构建正常的 Worker 镜像并执行版本及运行时检查。启动器会根据基线记录的源码提交核对其他配方内容；其他运行时或第三方镜像配方变化仍要求维护基线。本地运行时仅供开发使用，生产构建与发布基线校验继续执行原有检查。
+`pnpm dev` 与正式发布使用相同的环境基线校验，并通过独立镜像层缓存当前分支固定的 Codex CLI。最终 Worker 在接收任务之前会核对 CLI 版本。更新 CLI 可以复用原有基础环境，基础运行环境或第三方镜像配方变化仍要求维护基线。
 
 首次执行 `pnpm dev:prepare` 会构建镜像、准备基础设施与数据库、校准源码，并启动所有应用直至就绪，预热运行时缓存。命令完成后服务保持运行，随后执行 `pnpm dev` 接入日志和源码监听。也可直接执行 `pnpm dev`，自动完成缺少的准备步骤。
 

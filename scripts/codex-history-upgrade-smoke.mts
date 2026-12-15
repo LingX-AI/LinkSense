@@ -12,16 +12,17 @@ import { promisify } from "node:util";
 import pino from "../apps/runner/node_modules/pino/pino.js";
 import { z } from "zod";
 
+import { prepareCodexAdditionalContext } from "../apps/runner/src/codex/additional-context.ts";
 import { CodexJsonRpcClient } from "../apps/runner/src/codex/json-rpc-client.ts";
 import {
   CODEX_SCHEMA_VERSION,
+  type CodexAdditionalContext,
   type JsonRpcNotification,
 } from "../apps/runner/src/codex/protocol.ts";
 
-const previousVersion = "0.154.0";
 const model = "gpt-6-astra";
 const outputText = "HISTORY_UPGRADE_FIXTURE_OK";
-const previousInputs = ["HISTORY_BEFORE_UPGRADE_FIRST", "HISTORY_BEFORE_UPGRADE_SECOND"];
+const previousInputs = ["HISTORY_BEFORE_UPGRADE_FIRST", "HISTORY_BEFORE_UPGRADE_SECOND"] as const;
 const currentInput = "HISTORY_AFTER_UPGRADE";
 const forkInput = "HISTORY_FORK_AFTER_UPGRADE";
 const execFileAsync = promisify(execFile);
@@ -96,11 +97,13 @@ async function startTurn(
   threadId: string,
   text: string,
   clientId: string,
+  additionalContext?: CodexAdditionalContext,
 ): Promise<string> {
   const result = turnResponseSchema.parse(await session.client.request("turn/start", {
     threadId,
     model,
     clientUserMessageId: clientId,
+    additionalContext,
     input: [{ type: "text", text, text_elements: [] }],
     approvalPolicy: "never",
     sandboxPolicy: { type: "dangerFullAccess" },
@@ -113,8 +116,9 @@ async function completeTurn(
   threadId: string,
   text: string,
   clientId = randomUUID(),
+  additionalContext?: CodexAdditionalContext,
 ): Promise<string> {
-  const turnId = await startTurn(session, threadId, text, clientId);
+  const turnId = await startTurn(session, threadId, text, clientId, additionalContext);
   const turn = await waitForTurn(session, threadId, turnId, "turn/completed");
   assert.equal(turn.status, "completed");
   return turnId;
@@ -155,8 +159,10 @@ function assertPreviousHistory(turns: NativeTurn[], clientIds: string[]): void {
 async function main(): Promise<void> {
   const commands = z.object({
     CODEX_PREVIOUS_BIN: z.string().trim().min(1),
+    CODEX_PREVIOUS_VERSION: z.string().regex(/^\d+\.\d+\.\d+$/u).default("0.154.0"),
     CODEX_BIN: z.string().trim().min(1),
   }).parse(process.env);
+  const previousVersion = commands.CODEX_PREVIOUS_VERSION;
   await checkVersion(commands.CODEX_PREVIOUS_BIN, previousVersion);
   await checkVersion(commands.CODEX_BIN, CODEX_SCHEMA_VERSION);
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-history-upgrade-")));
@@ -178,6 +184,8 @@ async function main(): Promise<void> {
 
   async function respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
     assert.equal(request.headers.authorization, "Bearer history-upgrade-fixture-key");
+    // A multibyte character can straddle two HTTP chunks.
+    request.setEncoding("utf8");
     let body = "";
     for await (const chunk of request) {
       body += String(chunk);
@@ -276,7 +284,12 @@ async function main(): Promise<void> {
       ...runtimeParams, threadId, excludeTurns: true,
     }));
     assert.equal(resumed.thread.id, threadId);
-    await completeTurn(current, threadId, currentInput);
+    const atLimit = "应用🙂".repeat(4_000);
+    const context = prepareCodexAdditionalContext({
+      instructions: { kind: "application", value: atLimit },
+      reference: { kind: "untrusted", value: "文档🙂".repeat(4_000) + "!" },
+    });
+    await completeTurn(current, threadId, currentInput, randomUUID(), context);
     const continued = await readHistory(current, threadId);
     assert.equal(continued.length, 3);
     assertPreviousHistory(continued, clientIds);
@@ -284,6 +297,27 @@ async function main(): Promise<void> {
     const inferenceContext = JSON.stringify(requests.at(-1)?.input);
     for (const text of previousInputs) assert(inferenceContext.includes(text));
     assert(inferenceContext.includes(outputText), "Old assistant output must reach continued inference");
+    assert(inferenceContext.includes(atLimit), "A 40,000-byte value must reach inference intact");
+    for (const entry of Object.values(context)) {
+      assert(inferenceContext.includes(JSON.stringify(entry.value).slice(1, -1)), "Missing native context content");
+    }
+
+    // Regeneration excludes the selected historical turn. A normal branch includes it.
+    const target = original[1];
+    assert(target);
+    const before = threadResponseSchema.parse(await current.client.request("thread/fork", {
+      ...runtimeParams, threadId, beforeTurnId: target.id, deferGoalContinuation: true,
+    }));
+    assert.notEqual(before.thread.id, threadId);
+    const expectedPrefix = original.slice(0, 1).map((turn) => turn.id);
+    assert.deepEqual(before.thread.turns?.map((turn) => turn.id), expectedPrefix);
+    const prefix = await readHistory(current, before.thread.id);
+    assert.deepEqual(prefix.map((turn) => turn.id), expectedPrefix);
+    await completeTurn(current, before.thread.id, "HISTORY_REGENERATION_AFTER_UPGRADE");
+    const regeneratedInput = JSON.stringify(requests.at(-1)?.input);
+    assert(regeneratedInput.includes(previousInputs[0]));
+    assert(!regeneratedInput.includes(previousInputs[1]));
+    assert(!regeneratedInput.includes(currentInput));
 
     const forked = threadResponseSchema.parse(await current.client.request("thread/fork", {
       ...runtimeParams, threadId, lastTurnId: original.at(-1)?.id, deferGoalContinuation: true,
@@ -297,7 +331,10 @@ async function main(): Promise<void> {
     const continuedFork = await readHistory(current, forkId);
     assert.equal(continuedFork.length, 3);
     assertUserInput(continuedFork, forkInput);
-    assert.equal((await readHistory(current, threadId)).length, 3);
+    const source = await readHistory(current, threadId);
+    assert.deepEqual(source.map((turn) => turn.id), continued.map((turn) => turn.id));
+    assertPreviousHistory(source, clientIds);
+    assertUserInput(source, currentInput);
 
     const goalSchema = z.object({ goal: z.object({
       objective: z.literal("Synthetic historical upgrade check"),
@@ -335,8 +372,8 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({
       status: "ok", previousVersion, version: CODEX_SCHEMA_VERSION,
       oldTurns: original.length, historicalClientIdsPreserved: true,
-      oldContextUsedByInference: true, continuedAfterUpgrade: true,
-      forkContinuedIndependently: true, goalSetReadCleared: true,
+      oldContextUsedByInference: true, nativeContextIntact: true, continuedAfterUpgrade: true,
+      regeneratedBeforeTarget: true, forkContinuedIndependently: true, goalSetReadCleared: true,
       activeInferenceInterrupted: true, restartRecovered: true,
       fixtureModelRequests: requests.length, externalModelRequests: 0,
     }));

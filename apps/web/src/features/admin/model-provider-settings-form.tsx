@@ -48,10 +48,12 @@ export function ModelProviderSettingsForm({
   settings: initial,
   selectedChannelId,
   onSelectedChannelChange,
+  defaultModelOnly = false,
 }: {
   settings: ModelProviderSettings
   selectedChannelId: string
   onSelectedChannelChange: (id: string) => void
+  defaultModelOnly?: boolean
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -305,6 +307,7 @@ export function ModelProviderSettingsForm({
           key={`${settings.default_model}:${settings.title_model}:${settings.memory_extraction_model}`}
           settings={settings}
           disabled={disabled}
+          defaultModelOnly={defaultModelOnly}
           onSave={(draft) => execute({ kind: "save", draft })}
         />
       )}
@@ -397,10 +400,12 @@ export function ModelProviderSettingsForm({
 function ModelDefaultSelections({
   settings,
   disabled,
+  defaultModelOnly,
   onSave,
 }: {
   settings: ModelProviderSettings
   disabled: boolean
+  defaultModelOnly: boolean
   onSave: (draft: ReturnType<typeof settingsDraft>) => void
 }) {
   const { t } = useTranslation()
@@ -412,6 +417,23 @@ function ModelDefaultSelections({
   const chats = settings.providers
     .flatMap((provider) => provider.models)
     .filter((model) => model.kind === "chat")
+  const enabledChatOptions = chats
+    .filter((model) => model.enabled)
+    .map((model) => ({ value: model.id, label: model.display_name }))
+  if (defaultModelOnly) {
+    return (
+      <ModelSettingsSelect
+        label={t("admin.modelProvider.defaultModel")}
+        required
+        value={settings.default_model}
+        disabled={disabled || enabledChatOptions.length === 0}
+        options={enabledChatOptions}
+        onChange={(value) =>
+          onSave({ ...settingsDraft(settings), default_model: value })
+        }
+      />
+    )
+  }
   const draft = {
     ...settingsDraft(settings),
     default_model: defaultModel,
@@ -447,12 +469,7 @@ function ModelDefaultSelections({
               required={chats.length > 0}
               value={defaultModel}
               disabled={disabled || !chats.length}
-              options={chats
-                .filter((model) => model.enabled)
-                .map((model) => ({
-                  value: model.id,
-                  label: model.display_name,
-                }))}
+              options={enabledChatOptions}
               onChange={setDefaultModel}
             />
             <ModelSettingsSelect

@@ -19,8 +19,10 @@ const placementClasses: Record<AttributionPlacement, string> = {
 
 export function PoweredByLinkSense({
   placement = "shell",
+  className,
 }: {
   placement?: AttributionPlacement
+  className?: string
 }) {
   const { t } = useTranslation()
   const resolvedTheme = useResolvedTheme()
@@ -34,7 +36,8 @@ export function PoweredByLinkSense({
         "shrink-0 items-center [--attribution-inset:18px]",
         placement !== "conversation" &&
           "right-[var(--attribution-inset)] bottom-[var(--attribution-inset)] flex justify-end px-[var(--attribution-inset)] pt-2 pb-[var(--attribution-inset)]",
-        placementClasses[placement]
+        placementClasses[placement],
+        className
       )}
     >
       <a

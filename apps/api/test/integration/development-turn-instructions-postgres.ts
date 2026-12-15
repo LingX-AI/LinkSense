@@ -61,6 +61,7 @@ async function verifyCurrentWrites(db: Database): Promise<void> {
   const ordinary = await db.conversationTurnStartIntent.create({ data: data() });
   assert.equal(ordinary.applicationInstructions, null);
   assert.equal(ordinary.developmentInstructions, null);
+  assert.equal(ordinary.approvedPlanText, null);
   const development = await db.conversationTurnStartIntent.create({ data: {
     ...data(), developmentInstructions: "Edit the existing application project.",
   } });
@@ -122,7 +123,11 @@ try {
         await migrate(url, migrations);
         const after = await snapshot(db);
         assert.deepEqual(after.map(({ row }) => {
-          const { development_instructions: development, ...previous } = row;
+          const {
+            ai_harness: harness, approved_plan_text: approvedPlan, development_instructions: development, ...previous
+          } = row;
+          assert.equal(harness, "codex");
+          assert.equal(approvedPlan, null);
           if (previous.projection_turn_id === legacyId) {
             assert.equal(previous.application_instructions, null);
             assert.equal(development, "Preserve accepted development instructions");

@@ -3,15 +3,15 @@ import { describe, expect, it } from "vitest";
 import { mapCodexNotification } from "../src/codex/event-mapper.js";
 
 const newErrorCodes = [
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
   "flexUnavailable",
   "modelNotFound",
   "policyCapacityUnavailable",
   "inferenceHookDenied",
-  "tooManyDenials",
-  "apiKeySpendLimitExceeded",
-  "projectSpendLimitExceeded",
-  "organizationSpendLimitExceeded",
   "bioPolicy",
+  "tooManyDenials",
 ] as const;
 
 describe("Codex error compatibility", () => {

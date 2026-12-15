@@ -7,6 +7,7 @@ import {
   ShieldCheckIcon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
 import ReactMarkdown from "react-markdown"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize from "rehype-sanitize"
@@ -15,6 +16,7 @@ import remarkGfm from "remark-gfm"
 import { apiRequest } from "@/api/client"
 import { getErrorMessage } from "@/api/error-message"
 import { ErrorState, LoadingState } from "@/components/feedback/page-state"
+import { StatusBanner } from "@/components/feedback/status-banner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,6 +32,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { normalizeLanguage } from "@/i18n"
 import { formatDateTime } from "@/i18n/date"
+import { useAgentRuntimeStatus } from "@/features/admin/agent-runtime"
 import {
   systemUpdateQueryKey,
   useSystemUpdateStatus,
@@ -40,6 +43,7 @@ export function SystemUpdateSettings() {
   const language = normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
   const queryClient = useQueryClient()
   const query = useSystemUpdateStatus()
+  const runtime = useAgentRuntimeStatus(query.isEnabled)
   const refresh = useMutation({
     mutationFn: () =>
       apiRequest("/admin/system-update/check", {
@@ -155,6 +159,22 @@ export function SystemUpdateSettings() {
           )}
         </CardFooter>
       </Card>
+
+      {runtime.data?.supported &&
+        runtime.data.latest &&
+        runtime.data.phase === "idle" &&
+        !runtime.isError && (
+          <StatusBanner>
+            <Link
+              className="inline-flex min-h-9 items-center font-medium text-link-foreground hover:underline focus-visible:underline"
+              to="/admin/default-agent"
+            >
+              {t("admin.agentRuntime.notice", {
+                version: runtime.data.latest.version,
+              })}
+            </Link>
+          </StatusBanner>
+        )}
 
       {release?.release_notes && (
         <Card>

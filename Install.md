@@ -172,6 +172,88 @@ whole user environment. If sudo policy refuses this, report the blocker and have
 the host administrator configure the elevated environment's proxy. Updated Linux
 management launchers use the same proxy allowlist for diagnostics and upgrades.
 
+### Choose the agent runtime at installation
+
+For a new Core or Full installation, open the site and create the first
+administrator. Choose Codex, Pi, or DeepSeek Harness, then configure a
+default chat model and test the connection. The setup resumes from saved
+settings if interrupted. No Agent environment variable is required.
+
+The release Worker contains the shared execution service. On first use, the
+Controller downloads only the requested Agent for its Linux architecture.
+Allow outbound HTTPS to the CDN hostname in the Controller image's
+`LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` and to `github.com`,
+`release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
+If the CDN is unavailable or verification fails, the Controller discards
+partial files and retries from GitHub Releases. Images without a CDN hostname
+use GitHub directly. Both sources require the same signature, version, archive
+size and SHA-256 checks. The Controller mounts the verified
+package read-only and tests startup before saving your choice. If preparation
+fails, restore connectivity and retry in the same screen. Cached packages are
+reused across restarts. No CLI or package manager setup is required on the host.
+
+All three Agents stream replies, accept follow-up messages, and can be cancelled.
+Pi and DeepSeek Harness can read and write files and run commands in the task
+workspace. All three support attachments, knowledge-base selection, file
+delivery, web search, image generation, sites, and application development.
+Actions that need an in-chat confirmation form, such as deleting or publishing
+a site, return an explicit error on Pi and DeepSeek Harness. Personal Skills,
+personal MCP servers, scheduled automations, side chats and forking still
+require Codex. DeepSeek Harness is a preview.
+
+Codex and Pi support steering and manual context compaction. In an ordinary
+running Pi task you can steer with text. A new attachment or knowledge-base
+selection requires a queued turn. To compact a Pi session, wait for a normal
+turn to finish and close any unfinished Goal. Pi keeps recent messages and
+may decline to compact short conversations. A failed compaction leaves the
+prior history available. DeepSeek Harness queues follow-ups and does not
+offer manual compaction through its current ACP session.
+
+For ordinary tasks all three Agents offer **Plan mode** and **Goal** in the
+composer. Pi uses native tool restrictions and LinkSense-managed Goal rounds.
+DeepSeek Harness uses its native Plan and Goal plugins. Plans on Pi and
+DeepSeek Harness can read the workspace and selected
+attachments and use the permitted read-only LinkSense tools. Review the
+proposal, suggest changes, or explicitly approve implementation. Skipping a
+proposal keeps Plan mode on. Exiting returns to ordinary chat without executing
+it. A Goal can run up to eight rounds per start or manual resume on these two
+Agents. The budget is checked between rounds, so a single round can exceed
+it. Edit the Goal to raise or remove its token budget. Pause, edit, and clear
+request interruption of any active Goal round. An ambiguous result requires
+attention before another round can start.
+
+After an upgrade, existing installations skip setup and retain the saved
+default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
+The Controller prepares that Agent automatically. When rerunning an installer,
+preserve any existing installation override. Administrators upgrading from a
+single-Agent installation see a guide with the current default and a link to
+settings. Closing the guide or following the link dismisses it for that
+administrator in that browser without changing the default. Switch under
+**Settings → Administration → Default Agent**. New tasks use the new default.
+Existing tasks keep their original Agent and download its package if needed.
+
+### Update the Agent runtime
+
+On a Docker installation with a trusted runtime signing key, open **Settings →
+Administration → Default Agent** to review component changes, install a verified
+runtime or return to the previous compatible version. The Controller checks for
+updates every six hours by default. Automatic installation is opt-in. Before a
+change or rollback it verifies the target packages for previously installed Agents. New
+workers use the verified image while existing workspaces finish their tasks
+before switching. A rollback also turns off automatic installation.
+
+Repairing the same product image restores the selected runtime. A product
+upgrade with a new bundled Worker digest starts with that product's runtime
+and retains the update preferences. Older installations need a product upgrade
+to gain this feature. Host development and installations without a verification
+key display the bundled versions in read-only mode.
+
+Host development (`pnpm dev:host`) offers the same three Agents. On first start
+it installs the pinned DeepSeek Harness version under
+`LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it while the pin is unchanged.
+That runtime runs as your own user without container isolation, like every
+other host worker.
+
 The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
@@ -215,8 +297,9 @@ This path is for development; production uses verified release images.
 The user creates the first administrator with the initialization credential and
 configures at least one model channel in the administration UI. Link to the
 [first task guide](apps/docs/docs/user-guide/getting-started/first-task.md).
-Provider validation should cover a short chat and a task with tools; only run
-provider-backed requests when authorized, as they can incur charges.
+Provider validation should cover a short chat and a follow-up; for Codex, also
+run a task with tools. Only run provider-backed requests when authorized, as
+they can incur charges.
 
 Return a concise report with:
 

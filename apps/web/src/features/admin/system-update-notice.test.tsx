@@ -37,7 +37,11 @@ const authState = vi.hoisted(() => ({
 
 const priorityState = vi.hoisted(() => ({
   clientUpdate: null as string | null,
-  bootstrap: null as { maintenance: { active: boolean } } | null,
+  bootstrap: null as {
+    maintenance?: { active: boolean }
+    ai_harness?: "codex" | "pi" | "dsh"
+    default_ai_harness_inherited?: boolean
+  } | null,
 }))
 
 vi.mock("@/app/auth-state", () => ({
@@ -91,17 +95,29 @@ function envelope(data: unknown): Response {
   })
 }
 
-function renderNotice(children: ReactNode = <SystemUpdateNotice />) {
+function renderNotice(
+  children: ReactNode = <SystemUpdateNotice />,
+  path = "/"
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   queryClients.push(queryClient)
   const view = render(children, {
     wrapper: ({ children }) => (
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <QueryClientProvider client={queryClient}>
           <Routes>
             <Route path="/" element={children} />
+            <Route
+              path="/admin/default-agent"
+              element={
+                <>
+                  <h1>Agent settings</h1>
+                  {children}
+                </>
+              }
+            />
             <Route
               path="/admin/system-update"
               element={<h1>Update settings</h1>}
@@ -129,6 +145,114 @@ describe("system update notice", () => {
     queryClients.length = 0
     vi.restoreAllMocks()
     await i18n.changeLanguage("zh-CN")
+  })
+
+  it("guides upgraded administrators to settings without changing or downloading an Agent", async () => {
+    priorityState.bootstrap = {
+      default_ai_harness_inherited: true,
+      ai_harness: "pi",
+    }
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => envelope(checkFailed))
+    const view = renderNotice()
+    const dialog = await screen.findByRole("dialog", {
+      name: "现在可以切换默认 Agent 了",
+    })
+    expect(dialog).toHaveAccessibleDescription(
+      "当前默认使用 Pi。你可以随时在设置中切换，已有任务会继续使用原来的 Agent。"
+    )
+    for (const name of ["Codex", "Pi", "DeepSeek Harness"]) {
+      expect(within(dialog).getByText(name)).toBeVisible()
+    }
+    const link = within(dialog).getByRole("link", { name: "查看 Agent 设置" })
+    expect(link).toHaveAttribute("href", "/admin/default-agent")
+    await waitFor(() => expect(link).toHaveFocus())
+    await userEvent.keyboard("{Enter}")
+    expect(
+      await screen.findByRole("heading", { name: "Agent settings" })
+    ).toBeVisible()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    view.unmount()
+    renderNotice()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    for (const [url, request] of fetch.mock.calls) {
+      expect(url).toBe("/api/v1/admin/system-update")
+      expect(request?.method ?? "GET").toBe("GET")
+    }
+  })
+
+  it("remembers dismissal per admin and does not stack release dialogs", async () => {
+    priorityState.bootstrap = {
+      default_ai_harness_inherited: true,
+      ai_harness: "codex",
+    }
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      envelope(updateAvailable)
+    )
+    const view = renderNotice()
+    await waitFor(() =>
+      expect(view.queryClient.getQueryState(systemUpdateQueryKey)?.status).toBe(
+        "success"
+      )
+    )
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/Codex/)
+    await userEvent.click(screen.getByRole("button", { name: "知道了" }))
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+    expect(window.localStorage.getItem(storageKey)).toBeNull()
+    view.unmount()
+    const later = renderNotice()
+    expect(
+      await screen.findByRole("dialog", { name: "LinkSense v0.2.0 已发布" })
+    ).toBeVisible()
+    later.unmount()
+    authState.user = {
+      id: "01900000-0000-7000-8000-000000000100",
+      role: "admin",
+      status: "active",
+    }
+    renderNotice()
+    expect(
+      await screen.findByRole("dialog", { name: "现在可以切换默认 Agent 了" })
+    ).toBeVisible()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+  })
+
+  it("leaves the Agent page clear and defers the guide during maintenance or a client refresh", async () => {
+    const inherited = {
+      default_ai_harness_inherited: true,
+      ai_harness: "dsh",
+    } as const
+    priorityState.bootstrap = inherited
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      envelope(checkFailed)
+    )
+    const page = renderNotice(<SystemUpdateNotice />, "/admin/default-agent")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    page.unmount()
+    priorityState.bootstrap = { ...inherited, maintenance: { active: true } }
+    const view = renderNotice()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    priorityState.bootstrap = inherited
+    priorityState.clientUpdate = "a".repeat(64)
+    view.rerender(<SystemUpdateNotice />)
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    priorityState.clientUpdate = null
+    view.rerender(<SystemUpdateNotice />)
+    expect(await screen.findByRole("dialog")).toHaveAccessibleDescription(
+      /DeepSeek Harness/
+    )
+    priorityState.bootstrap = {
+      ...inherited,
+      default_ai_harness_inherited: false,
+    }
+    view.rerender(<SystemUpdateNotice />)
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
   it("announces an available version in a named modal with a readable description and two actions", async () => {
@@ -331,6 +455,10 @@ describe("system update notice", () => {
     "does not request or display a notice for ineligible users, including cached update data (%j)",
     async (user) => {
       authState.user = user ? { id: userId, ...user } : null
+      priorityState.bootstrap = {
+        default_ai_harness_inherited: true,
+        ai_harness: "codex",
+      }
       const fetch = vi.spyOn(globalThis, "fetch")
       const view = renderNotice()
       await act(async () => {

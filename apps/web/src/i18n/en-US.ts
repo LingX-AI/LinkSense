@@ -494,7 +494,7 @@ export const enUS = {
     interfaceLanguageDescription: "App UI language",
     runningMessageAction: "New messages during a run",
     runningMessageActionDescription:
-      "When a task is still running, new messages follow this preference automatically instead of opening a choice dialog.",
+      "New messages follow this preference. If the current Agent or task doesn’t support guidance, messages are queued.",
     runningMessageActionSteer: "Guide the current run",
     runningMessageActionQueue: "Queue as the next request",
     profilePageDescription: "Update your display name and avatar.",
@@ -1051,15 +1051,30 @@ export const enUS = {
   initialize: {
     title: "Initialize {{productName}}",
     description:
-      "Create the first administrator. Infrastructure and secrets remain deployment-managed.",
+      "Create the first administrator account, then choose an Agent and connect a chat model.",
     adminName: "Administrator name",
     credential: "One-time initialization credential",
     credentialHint:
       "Enter the one-time credential shown in the terminal after installation. It becomes invalid after the administrator is created.",
     systemName: "System name",
-    submit: "Create administrator and finish setup",
-    completed:
-      "Initialization is complete. Sign in with the administrator account.",
+    submit: "Create administrator and continue",
+    completed: "Administrator account created. Sign in to continue setup.",
+    step: "Step {{step}} of 3",
+    agentTitle: "Choose a default Agent",
+    agentDescription:
+      "Choose an Agent for new tasks. You can change it later in Settings.",
+    configureModel: "Continue to model setup",
+    preparing: "Preparing Agent…",
+    modelTitle: "Connect a chat model",
+    modelDescription:
+      "Add a provider and a chat model, or use the configured default. We’ll send a short test request.",
+    changeAgent: "Back to Agent selection",
+    finish: "Test connection and finish setup",
+    testing: "Testing connection…",
+    ready: "Connection successful. Setup complete.",
+    waiting: "Please wait for an administrator to complete setup.",
+    locked:
+      "Model management is locked. Ask your deployment administrator to enable it or configure a default chat model.",
   },
   knowledgeSources: {
     title: "Knowledge sources",
@@ -2136,6 +2151,7 @@ export const enUS = {
     chooseReasoningModel: "Choose reasoning model",
     resetReasoningEffort: "Reset reasoning effort to default",
     modelNotConfigured: "Model service not configured",
+    modelUnavailableForAgent: "No model available for this Agent",
     reasoningEffort: "Reasoning effort",
     modelContextUsagePercent: "{{percent}}% used",
     modelContextUsageLabel: "Context {{used}} / {{total}} ({{percent}}%)",
@@ -2334,9 +2350,20 @@ export const enUS = {
       detailsTitle: "Goal Details",
       objective: "Objective",
       tokenBudget: "Token budget",
+      editAndPauseDescription:
+        "Saving pauses the goal and keeps the time and tokens already used.",
+      budgetExhausted:
+        "Budget reached. Edit the goal to raise or remove the limit.",
+      resumeAfterTurn: "You can resume when the current turn ends.",
+      budgetHint: "{{used}} tokens used. Enter a larger whole number or leave blank for no limit.",
+      invalidBudget:
+        "Enter a whole number above {{used}} and up to {{max}}, or leave blank for no limit.",
       noTokenBudget: "No limit",
       tokensUsed: "Tokens used",
       completedInline: "Reached the Goal within {{duration}}",
+      resuming: "Resuming Goal",
+      clearManagedDescription:
+        "Clearing the Goal stops the current run and removes the Goal status and usage record from this task.",
       clearTitle: "Clear this Goal?",
       clearDescription:
         "The Goal status and usage record will be removed from this task. The current native run will not be force-stopped.",
@@ -2348,7 +2375,7 @@ export const enUS = {
       modeLabel: "Plan",
       disableMode: "Exit Plan mode",
       placeholder:
-        "Describe the task to analyze and plan. LinkSense will ask questions and draft a plan first.",
+        "Describe the task to analyze and plan. Work starts after you approve the plan.",
     },
     proposedPlan: {
       title: "Plan",
@@ -2462,6 +2489,10 @@ export const enUS = {
     steer: "Guide current run",
     steerContextUnavailable:
       "Guiding the current run only adds text; it does not reload attachments or priority plugins/Skills. Remove them to use this action.",
+    steerTextOnlyQueued:
+      "Only plain text can guide the current run. Messages with attachments or knowledge bases are queued.",
+    compactRequiresSession:
+      "To compact context, use normal mode with no unfinished goal and a successfully completed last turn.",
     steerFallbackQueued:
       "This follow-up includes attachments or selected plugins/Skills, so it was queued as the next request.",
     addPending: "Add as next request",
@@ -2524,6 +2555,7 @@ export const enUS = {
     assistantMessage: "Assistant response",
     messageActions: "Message actions",
     messageSentAt: "Sent at {{time}}",
+    agentLabel: "Conversation Agent · {{agent}}",
     messageModel: "Model used: {{model}}",
     timeSeparator: {
       today: "Today {{time}}",
@@ -2645,6 +2677,8 @@ export const enUS = {
       untilAutoCompact: "{{tokens}} until auto-compact",
       readyToCompact: "Ready to auto-compact",
       compactSession: "Compact session",
+      piCompactionHint:
+        "Pi keeps recent messages. Short conversations may have nothing to compact.",
       compacting: "Compacting…",
       changes: "Changes",
       changedFiles_one: "{{count}} file changed",
@@ -2729,6 +2763,7 @@ export const enUS = {
       exitedReviewMode: "Exited review mode",
       contextCompactionRunning: "Compacting context",
       contextCompactionCompleted: "Context compacted",
+      contextCompactionNotNeeded: "Nothing to compact yet",
       contextCompactionCompletedSavedTokens:
         "Context compacted · saved {{tokens}} tokens",
       contextCompactionIncomplete: "Context compaction did not complete",
@@ -4703,6 +4738,69 @@ export const enUS = {
       registration: "Open registration",
       login: "Sign-in methods",
       maintenance: "System maintenance",
+    },
+    agentRuntime: {
+      title: "Agent runtime",
+      description: "Update the runtime for all agents independently of LinkSense. Running tasks finish before their workspace switches versions.",
+      notice: "Agent runtime {{version}} is available. View update",
+      readOnly: "Runtime versions are read-only in this deployment.",
+      available: "Available version",
+      neverChecked: "Not checked yet",
+      install: "Download and update when idle",
+      component: "Component",
+      published: "Released {{date}}",
+      autoCheck: "Check for runtime updates automatically",
+      autoInstall: "Install updates automatically when idle",
+      history: "Update history",
+      rollback: "Roll back to {{version}}",
+      confirmRollback: "Each workspace will return to the previous runtime after its tasks finish. Rolling back turns off automatic installation.",
+      confirm: "Roll back",
+      background: "You can leave this page. The update will continue in the background.",
+      historyAction: {
+        install: "Updated to {{version}}",
+        rollback: "Rolled back to {{version}}",
+      },
+      phase: {
+        checking: "Checking for runtime updates…",
+        downloading: "Downloading runtime {{version}}…",
+        verifying: "Verifying runtime {{version}}…",
+        draining: "Switching to {{version}}. Waiting for workers to finish ({{remaining}} remaining).",
+      },
+      errors: {
+        check_failed: "Couldn’t check for updates. Check the server connection and try again.",
+        invalid_signature: "The runtime signature could not be verified. The update was blocked.",
+        incompatible: "This runtime is incompatible with your installation. Check for LinkSense updates.",
+        download_failed: "Download failed. Check the server connection and available disk space, then try again.",
+        verification_failed: "Runtime verification failed. The current version is still in use.",
+        storage_failed: "Couldn’t save runtime status. Check the server storage.",
+        drain_failed: "Some workers could not switch versions. Check the execution service.",
+      },
+    },
+    aiHarness: {
+      downloadNotice:
+        "LinkSense downloads the selected Agent on first use and reuses it for future tasks.",
+      title: "Default Agent",
+      description:
+        "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",
+      current: "Current default Agent",
+      currentChoice: "This is the current default Agent.",
+      choose: "Choose an Agent",
+      fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
+      textTasks:
+        "Supports plans, goals, files, knowledge bases, LinkSense tools, and workspace commands.",
+      unavailable: "Unavailable in the current runtime environment.",
+      noneAvailable: "No Agents are available. Check the execution service and reload this page.",
+      environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
+      selectionRequired: "Choose a default Agent before you start using LinkSense.",
+      waitingForAdministrator:
+        "An administrator must choose a default Agent before you can create tasks.",
+      guideTitle: "You can now switch the default Agent",
+      guideDescription: "Your default is still {{current}}. You can change it anytime in Settings. Existing tasks keep their original Agent.",
+      guideAction: "View Agent settings",
+      upgradeNotice: "LinkSense was upgraded. You can change the default Agent here; {{current}} stays selected until you do.",
+      goToSettings: "Choose Agent",
+      save: "Save Default Agent",
+      saved: "Default Agent saved.",
     },
     concurrency: {
       title: "Task concurrency",

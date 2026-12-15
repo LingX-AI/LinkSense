@@ -91,6 +91,19 @@ if(command==='docker') {
   return { directory, images, inputs, report, indexDigest, env, scan, commands, timeouts }
 }
 
+for (const [mode, status] of [["clean", 0], ["base-high", 0], ["critical", 1], ["wrong-base-layers", 1]]) {
+  test(`standalone Agent Runtime scan applies the Worker application policy to ${mode}`, (t) => {
+    const context = fixture(t, { mode })
+    rmSync(path.join(context.inputs, "upstream-images.env"))
+    const result = context.scan("linux/arm64", "agent-runtime")
+    assert.equal(result.status, status, result.stderr)
+    const summary = JSON.parse(readFileSync(path.join(context.report, "summary.json"), "utf8"))
+    assert.deepEqual(summary.images.map(image => image.role), ["LINKSENSE_WORKER"])
+    assert.equal(summary.images[0].manifestReference, `ghcr.io/lingx-ai/linksense-worker@${digest("arm64")}`)
+    assert.equal(summary.status === "failed", status === 1)
+  })
+}
+
 test("all external operations have a forced termination deadline when SIGTERM is ignored", (t) => {
   const { scan, timeouts } = fixture(t)
   const result = scan()

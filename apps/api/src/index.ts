@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { flushCompileCache } from "node:module";
 
 import type { FastifyInstance } from "fastify";
+import { aiHarnessKindSchema } from "@linksense/shared";
 
 import { isFullAppConfig, parseConfig } from "./config.js";
 import { createPrismaClient } from "./db.js";
@@ -145,10 +146,13 @@ export async function main(): Promise<void> {
   const runner = new RunnerClient(config, async (ownerId, conversationId) => {
     const conversation = await prisma.conversation.findUnique({
       where: { id: conversationId },
-      select: { workspaceRelPath: true, ownerId: true },
+      select: { workspaceRelPath: true, ownerId: true, aiHarness: true },
     });
     if (conversation && conversation.ownerId !== ownerId) throw new AppError("CONVERSATION_NOT_FOUND");
-    return conversation ? runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath) : null;
+    return conversation ? {
+      ...runtimePlacementForWorkspace(ownerId, conversation.workspaceRelPath),
+      aiHarness: aiHarnessKindSchema.parse(conversation.aiHarness),
+    } : null;
   });
   const storage = createObjectStorage(config);
   let officeProcessStarted = () => {};
@@ -196,6 +200,10 @@ export async function main(): Promise<void> {
     });
     stage = "services";
     await lifecycle.start();
+    // Package downloads may be offline. Keep login and the admin retry action available.
+    void boot.services.system.prepareInstalledAgent().catch(() => {
+      app.log.warn("Could not schedule the default Agent package");
+    });
     // Persist enabled Node compilation caches before a container can be stopped.
     const cacheStarted = performance.now();
     flushCompileCache();

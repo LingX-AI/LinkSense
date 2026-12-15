@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
+import { packageManifest } from "./agent-package-release.mjs";
+
+const { parse, parseAllDocuments } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
+
+test("the DeepSeek Harness lock keeps ACP and MCP without bundling standalone apps, Office or speech engines", () => {
+  const lock = readFileSync("packages/ai-adapter/src/dsh-bridge/pnpm-lockfile.yaml", "utf8");
+  const { packages } = parseAllDocuments(lock).at(-1).toJS();
+  const names = Object.keys(packages).map(key => key.slice(0, key.lastIndexOf("@")));
+  assert(names.includes("@deepseek-ai/dsh-acp"));
+  assert(names.includes("@deepseek-ai/dsh-mcp-client"));
+  const excluded = [
+    "@deepseek-ai/dsh-web-frontend",
+    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+    "@deepseek-ai/dsh-experimental-inspector",
+    "@deepseek-ai/dsh-sdk-app",
+    "@deepseek-ai/dsh-sdk-minimal",
+    "@deepseek-ai/libreoffice-kit",
+    "sherpa-onnx-",
+  ];
+  assert.deepEqual(names.filter(name => excluded.some(prefix => name.startsWith(prefix))), []);
+});
+
+test("Dev Host drops orphaned DeepSeek Harness packages on a frozen reinstall", () => {
+  const workspace = parse(readFileSync("packages/ai-adapter/src/dsh-bridge/pnpm-workspace.yaml", "utf8"));
+  assert.equal(workspace.modulesCacheMaxAge, 0);
+});
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "agent-package-release-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const arch of ["amd64", "arm64"]) {
+    for (const kind of ["codex", "pi", "dsh"]) {
+      writeFileSync(join(root, `linksense-agent-${kind}-linux-${arch}.tar.gz`), kind + arch);
+    }
+  }
+  return root;
+}
+
+test("the signing job binds the exact six files to the pinned runtime, rejecting edits", (t) => {
+  const root = fixture(t);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const run = tag => spawnSync(process.execPath, ["scripts/agent-package-release.mjs", root, tag], {
+    env: {
+      LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+      LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+    },
+  });
+  const tag = "agent-packages-v" + AGENT_RUNTIME_VERSION.version;
+  assert.notEqual(run(tag + ".1").status, 0);
+  assert.equal(run(tag).status, 0);
+  const envelope = JSON.parse(readFileSync(join(root, "agent-packages.json")));
+  const bytes = Buffer.from(envelope.manifest, "base64");
+  const signature = Buffer.from(envelope.signature, "base64");
+  assert(verify(null, bytes, publicKey, signature));
+  const { files, format, ...runtime } = JSON.parse(bytes);
+  assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
+  assert.equal(format, 1);
+  for (const arch of ["amd64", "arm64"]) {
+    for (const kind of ["codex", "pi", "dsh"]) {
+      assert.deepEqual(files[arch][kind], {
+        sha256: createHash("sha256").update(kind + arch).digest("hex"), bytes: (kind + arch).length,
+      });
+    }
+  }
+  bytes[1] ^= 1;
+  assert(!verify(null, bytes, publicKey, signature));
+});
+
+test("a missing, empty, linked or unexpected package is never signed", async t => {
+  const root = fixture(t);
+  const target = join(root, "linksense-agent-dsh-linux-arm64.tar.gz");
+  rmSync(target);
+  await assert.rejects(packageManifest(root), /ENOENT/u);
+  symlinkSync("linksense-agent-pi-linux-arm64.tar.gz", target);
+  await assert.rejects(packageManifest(root), /Unexpected Agent archive/u);
+  rmSync(target);
+  writeFileSync(target, "");
+  await assert.rejects(packageManifest(root), /Unexpected Agent archive/u);
+  writeFileSync(target, "archive");
+  writeFileSync(join(root, "unknown"), "bad");
+  await assert.rejects(packageManifest(root), /Unexpected Agent release files/u);
+});
+
+test("only a gated manual release signs both verified native builds, without taking over latest", () => {
+  const workflow = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8"));
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  const { prepare, build, scan, publish } = workflow.jobs;
+  assert.match(prepare.steps[0].run, /ci.yml security.yml/u);
+  assert.match(prepare.steps[0].run, /GITHUB_TRIGGERING_ACTOR/u);
+  assert.deepEqual(build.strategy.matrix.include.map(job => job.architecture), ["amd64", "arm64"]);
+  assert.equal(scan.needs, "build");
+  assert.deepEqual(publish.needs, ["prepare", "scan"]);
+  assert.match(publish.if, /refs\/heads\/main/u);
+  assert.equal(publish.environment, "agent-runtime-production");
+  assert.doesNotMatch(JSON.stringify([prepare, build, scan]), /SIGNING_KEY/u);
+  assert.equal(publish.steps.filter(step => step.env?.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY).length, 1);
+  assert.doesNotMatch(JSON.stringify(publish), /pnpm install/u);
+  assert.match(publish.steps.at(-1).run, /--latest=false/u);
+  const { mirror } = workflow.jobs;
+  assert.deepEqual(mirror.needs, ["prepare", "publish"]);
+  assert.match(mirror.if, /refs\/heads\/main/u);
+  assert.equal(mirror.environment, "agent-runtime-production");
+  assert.equal(mirror.permissions.contents, "read");
+  assert.doesNotMatch(JSON.stringify([prepare, build, scan, publish]), /OSS_ACCESS_KEY|OSS_BUCKET/u);
+  assert.doesNotMatch(JSON.stringify(mirror), /SIGNING_KEY|pnpm install|gh release create/u);
+  assert(mirror.steps.some(step => step.run?.includes('gh release download "$TAG"')));
+  assert(mirror.steps.some(step => /[a-f0-9]{64} +ossutil\.zip/u.test(step.run)));
+  const upload = mirror.steps.find(step => step.run?.includes("mirror-agent-packages.sh"));
+  assert.equal(upload.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY, "${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}");
+  for (const name of ["OSS_BUCKET", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET"]) {
+    assert.deepEqual(mirror.steps.filter(step => step.env?.[name]), [upload]);
+    assert.equal(upload.env[name], "${{ secrets." + name + " }}");
+  }
+  assert.equal(mirror.steps.at(-1).env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN, "${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}");
+  assert.match(mirror.steps.at(-1).run, /cmp.*agent-packages\.json/u);
+});
+
+test("only the Controller receives the public CDN domain, never the upload credentials", () => {
+  const variable = "LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN";
+  const recipe = readFileSync("deploy/docker/Dockerfile.runner", "utf8");
+  const bake = readFileSync("deploy/docker/runner-bake.hcl", "utf8");
+  const release = readFileSync(".github/workflows/release.yml", "utf8");
+  const step = Object.values(parse(release).jobs).flatMap(job => job.steps ?? [])
+    .find(step => step.with?.targets === "runner,worker");
+  assert.equal(step.env[variable], "${{ vars." + variable + " }}");
+  assert.match(recipe.split(" AS controller\n")[1].split("\nFROM ")[0], /ENV LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=/u);
+  assert.match(bake.split('target "runner"')[1].split('target "worker"')[0], /LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN = LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/u);
+  assert.doesNotMatch(bake.split('target "worker"')[1], /CDN_DOMAIN/u);
+  assert.doesNotMatch(bake + recipe + release, /OSS_ACCESS_KEY|OSS_BUCKET/u);
+});
+
+function mirrorFixture(t) {
+  const root = fixture(t);
+  const temp = mkdtempSync(join(tmpdir(), "agent-package-mirror-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const tag = "agent-packages-v" + AGENT_RUNTIME_VERSION.version;
+  const env = {
+    PATH: process.env.PATH,
+    RUNNER_TEMP: temp,
+    TAG: tag,
+    OSS_ACCESS_KEY_ID: randomUUID(),
+    OSS_ACCESS_KEY_SECRET: randomUUID(),
+    OSS_BUCKET: "example-bucket",
+    LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+  };
+  const sign = spawnSync(process.execPath, ["scripts/agent-package-release.mjs", root, tag], { env: {
+    LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY,
+    LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+  } });
+  assert.equal(sign.status, 0);
+  writeFileSync(join(temp, "ossutil"), `#!/usr/bin/env bash
+set -eu
+test "$1" = api
+op="$2"
+test -n "$OSS_ACCESS_KEY_ID" && test -n "$OSS_ACCESS_KEY_SECRET"
+[[ "$*" != *"$OSS_ACCESS_KEY_ID"* && "$*" != *"$OSS_ACCESS_KEY_SECRET"* ]]
+shift 2
+while (( $# )); do
+  case "$1" in
+    --key) key=$2 ;;
+    --bucket) test "$2" = example-bucket ;;
+    --body) file=\${2#file://} ;;
+    --forbid-overwrite=true) immutable=1 ;;
+  esac
+  shift
+done
+name=\${key##*/}
+test "$key" = "linksense/agent-packages/v${AGENT_RUNTIME_VERSION.version}/$name"
+object="$RUNNER_TEMP/$name"
+echo "$op $name" >> "$RUNNER_TEMP/actions"
+case "$op" in
+  head-object)
+    if test "$name" = "\${DENIED:-}"; then echo "Http Status Code: 403." >&2; exit 2; fi
+    if ! test -f "$object"; then echo "Http Status Code: 404." >&2; exit 2; fi ;;
+  get-object) cat "$object" ;;
+  put-object)
+    test "$immutable" = 1
+    test ! -e "$object"
+    if test "$name" = "\${FAIL:-}"; then echo "$OSS_ACCESS_KEY_SECRET" >&2; exit 2; fi
+    cp "$file" "$object" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const run = (extra = {}) => {
+    const result = spawnSync("bash", ["scripts/mirror-agent-packages.sh", root], {
+      env: { ...env, ...extra }, encoding: "utf8", timeout: 15_000,
+    });
+    for (const value of [env.OSS_ACCESS_KEY_ID, env.OSS_ACCESS_KEY_SECRET]) {
+      assert(!(result.stdout + result.stderr).includes(value));
+    }
+    return result.status;
+  };
+  const actions = () => existsSync(join(temp, "actions")) ? readFileSync(join(temp, "actions"), "utf8").trim().split("\n") : [];
+  return { root, temp, run, actions };
+}
+
+test("the mirror verifies the entire signed set before contacting OSS", t => {
+  const { root, run, actions } = mirrorFixture(t);
+  assert.notEqual(run({ TAG: "agent-packages-v1.2.3-invalid" }), 0);
+  assert.notEqual(run({ OSS_ACCESS_KEY_SECRET: "" }), 0);
+  assert.notEqual(run({ LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: generateKeyPairSync("ed25519").publicKey
+    .export({ format: "der", type: "spki" }).toString("base64") }), 0);
+  writeFileSync(join(root, "linksense-agent-pi-linux-arm64.tar.gz"), "tampered");
+  assert.notEqual(run(), 0);
+  assert.deepEqual(actions(), []);
+});
+
+test("the mirror refuses an envelope that the Controller would reject even with valid signed bytes", t => {
+  const { root, run, actions } = mirrorFixture(t);
+  const file = join(root, "agent-packages.json");
+  const signed = JSON.parse(readFileSync(file));
+  writeFileSync(file, JSON.stringify({ ...signed, extra: true }));
+  assert.notEqual(run(), 0);
+  writeFileSync(file, JSON.stringify({ ...signed, signature: signed.signature + "!" }));
+  assert.notEqual(run(), 0);
+  assert.deepEqual(actions(), []);
+});
+
+test("a partial mirror retries only missing archives, committing the signed manifest last", t => {
+  const { temp, run, actions } = mirrorFixture(t);
+  const asset = "linksense-agent-dsh-linux-amd64.tar.gz";
+  assert.notEqual(run({ FAIL: asset }), 0);
+  assert(!existsSync(join(temp, "agent-packages.json")));
+  assert(actions().includes("put-object " + asset));
+  const offset = actions().length;
+  assert.equal(run(), 0);
+  const retried = actions().slice(offset);
+  assert(retried.includes("get-object linksense-agent-codex-linux-amd64.tar.gz"));
+  assert.equal(retried.at(-1), "put-object agent-packages.json");
+  assert.equal(new Set(actions().filter(action => action.startsWith("put-object"))).size, 7);
+  assert.equal(run(), 0);
+  assert.equal(actions().filter(action => action.startsWith("put-object")).length, 8);
+  assert.equal(actions().at(-1), "get-object agent-packages.json");
+});
+
+test("the mirror refuses denied reads and never replaces a conflicting OSS object", t => {
+  const { temp, run, actions } = mirrorFixture(t);
+  const asset = "linksense-agent-codex-linux-amd64.tar.gz";
+  assert.notEqual(run({ DENIED: asset }), 0);
+  writeFileSync(join(temp, asset), "different");
+  assert.notEqual(run(), 0);
+  assert.equal(readFileSync(join(temp, asset), "utf8"), "different");
+  assert(!actions().some(action => action.startsWith("put-object")));
+});

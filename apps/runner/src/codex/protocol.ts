@@ -185,7 +185,6 @@ export type ThreadReadParams = {
 export type ThreadForkParams = {
   threadId: string;
   path?: string | null;
-  lastTurnId?: string | null;
   model?: string | null;
   modelProvider?: string | null;
   cwd?: string | null;
@@ -194,7 +193,10 @@ export type ThreadForkParams = {
   sandbox?: "read-only" | "workspace-write" | "danger-full-access" | null;
   permissions?: string | null;
   deferGoalContinuation?: boolean;
-};
+} & (
+  | { lastTurnId?: string | null; beforeTurnId?: never }
+  | { beforeTurnId?: string | null; lastTurnId?: never }
+);
 
 export type ThreadReadResponse = {
   thread: CodexThread;

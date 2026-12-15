@@ -4,6 +4,35 @@ import { RunnerHeartbeatReporter } from "../src/heartbeat.js";
 afterEach(() => vi.useRealTimers());
 
 describe("worker heartbeat", () => {
+  it("notifies recovery about persisted owners even before a runtime accepts a turn", async () => {
+    const loadOwners = async () => ["existing-owner"];
+    const report = vi.fn(async () => undefined);
+    const reporter = new RunnerHeartbeatReporter(loadOwners, report, vi.fn());
+
+    await reporter.tick();
+    await reporter.tick();
+
+    expect(report.mock.calls).toEqual([
+      ["existing-owner", expect.objectContaining({ startup: true })],
+      ["existing-owner", expect.objectContaining({ startup: false })],
+    ]);
+  });
+
+  it("retries owner discovery without acknowledging a failed boot lookup", async () => {
+    const loadOwners = vi.fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("workspace unavailable"))
+      .mockResolvedValue(["existing-owner"]);
+    const report = vi.fn(async () => undefined);
+    const failed = vi.fn();
+    const reporter = new RunnerHeartbeatReporter(loadOwners, report, failed);
+
+    await reporter.tick();
+    expect(failed).toHaveBeenCalledWith(null);
+    expect(report).not.toHaveBeenCalled();
+    await reporter.tick();
+    expect(report).toHaveBeenCalledExactlyOnceWith("existing-owner", expect.objectContaining({ startup: true }));
+  });
+
   it("retries the same boot notification until it is acknowledged, independently of model output", async () => {
     const report = vi
       .fn()
