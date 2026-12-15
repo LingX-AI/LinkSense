@@ -13,6 +13,8 @@ const isolatedTests = [
   "test/deployment-task-settlement.test.ts",
   "test/application-development-recovery.test.ts",
   "test/application-development-deletion.test.ts",
+  "test/runner-adapter.test.ts",
+  "test/trusted-model-fetch.test.ts",
 ]
 
 export default defineConfig({

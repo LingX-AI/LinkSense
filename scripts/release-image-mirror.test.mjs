@@ -25,6 +25,8 @@ const arm64Manifest = JSON.stringify({
 });
 const amd64Digest = `sha256:${createHash("sha256").update(amd64Manifest).digest("hex")}`;
 const arm64Digest = `sha256:${createHash("sha256").update(arm64Manifest).digest("hex")}`;
+const attestation = JSON.stringify({ schemaVersion: 2, annotations: { fixture: "arm64 attestation" }, layers: [] });
+const attestationDigest = `sha256:${createHash("sha256").update(attestation).digest("hex")}`;
 const releaseIndex = JSON.stringify({
   schemaVersion: 2,
   mediaType: "application/vnd.oci.image.index.v1+json",
@@ -119,6 +121,12 @@ if (args[0] === "inspect") {
     }
     if (tagDigest === process.env.SKOPEO_OTHER_DIGEST) {
       process.stdout.write(process.env.SKOPEO_OTHER_INDEX);
+      process.exit(0);
+    }
+    if (sourceReference === process.env.SKOPEO_ATTESTATION_DIGEST) {
+      const access = readState("attestation");
+      if (!access || (anonymous && access === "private")) missingManifest();
+      process.stdout.write(access === "corrupt" ? "{}" : process.env.SKOPEO_ATTESTATION);
       process.exit(0);
     }
     const platformByDigest = {
@@ -221,6 +229,8 @@ function installSkopeoEnvironment(fixture, {
     SKOPEO_OTHER_DIGEST: otherDigest,
     SKOPEO_AMD64_MANIFEST: amd64Manifest,
     SKOPEO_ARM64_MANIFEST: arm64Manifest,
+    SKOPEO_ATTESTATION: attestation,
+    SKOPEO_ATTESTATION_DIGEST: attestationDigest,
     SKOPEO_PLATFORM_AMD64: amd64Digest,
     SKOPEO_PLATFORM_ARM64: arm64Digest,
     SKOPEO_COPY_PLATFORMS: publishPlatforms ? "1" : "0",
@@ -472,6 +482,38 @@ test("an index with two compatible arm64 descriptors fails before any copy", asy
   }), /exactly one valid linux\/arm64 manifest/u);
   assert.doesNotMatch(await readFile(fixture.log, "utf8"), /^copy /mu);
 });
+
+for (const [access, failure] of [
+  ["missing", /attestation.*unavailable/iu],
+  ["private", /anonymous.*attestation/iu],
+  ["corrupt", /manifest bytes hash/iu],
+  ["public", null],
+]) {
+  test(`a ${access} attestation referenced by the arm64 image is checked even when both platforms exist`, async (t) => {
+    const fixture = await createSkopeoFixture(t, "linksense-mirror-attestation-");
+    const index = JSON.parse(releaseIndex);
+    index.manifests.push({
+      digest: attestationDigest,
+      platform: { os: "unknown", architecture: "unknown" },
+      annotations: { "vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": arm64Digest },
+    });
+    const serialized = JSON.stringify(index);
+    const expected = `sha256:${createHash("sha256").update(serialized).digest("hex")}`;
+    t.after(installSkopeoEnvironment(fixture, { index: serialized }));
+    await writeFile(fixture.manifestPath, apiManifest.replaceAll(digest, expected));
+    if (access !== "missing") await writeFile(path.join(fixture.state, "attestation"), access);
+    const check = mirrorReleaseImages({
+      manifestPath: fixture.manifestPath, registry, repository, username: "ci-user",
+      verifyAnonymous: access !== "missing", log: () => {},
+    });
+    if (failure) await assert.rejects(check, failure);
+    else {
+      await check;
+      const calls = await readFile(fixture.log, "utf8");
+      assert.ok(calls.split("\n").some(line => line.includes("--no-creds --raw") && line.endsWith(`@${attestationDigest}`)));
+    }
+  });
+}
 
 test("anonymous access to the exact release index digest is required when the tag and children are readable", async (t) => {
   const fixture = await createSkopeoFixture(t, "linksense-mirror-anonymous-index-");

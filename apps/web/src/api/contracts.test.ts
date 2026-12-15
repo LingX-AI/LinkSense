@@ -259,6 +259,16 @@ describe("API response contracts", () => {
     expect(capabilityImportPreviewSchema.parse(preview).source).toEqual(
       preview.source
     )
+    const source = { ...preview.source, slug: "s".repeat(500) }
+    expect(
+      capabilityImportPreviewSchema.parse({ ...preview, source }).source
+    ).toEqual(source)
+    expect(
+      capabilityImportPreviewSchema.safeParse({
+        ...preview,
+        source: { ...source, slug: source.slug + "s" },
+      }).success
+    ).toBe(false)
   })
 
   it("normalizes the canonical bootstrap authentication shape", () => {
