@@ -18,7 +18,7 @@ To avoid disclosing whether an address is registered, the request page normally 
 
 ## Set a password and activate
 
-Open the link before it expires, then enter and confirm a new password. The password must contain 8–16 characters and include uppercase and lowercase letters, a number, and punctuation or a symbol. LinkSense signs you in after activation succeeds.
+Open the link before it expires, then enter and confirm a new password. Use 8–16 characters from at least two groups (uppercase letters, lowercase letters, digits, and punctuation or symbols). LinkSense signs you in after activation succeeds.
 
 An activation link works only once. Request a new one if it expired, was already used, or open registration was disabled. Disabling open registration also invalidates activation links that have not yet been used.
 
