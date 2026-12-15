@@ -4,7 +4,7 @@ import type { Readable } from "node:stream";
 import { parse, parseFragment, serialize, defaultTreeAdapter, type DefaultTreeAdapterMap } from "parse5";
 import postcss from "postcss";
 import valueParser from "postcss-value-parser";
-import { init, parse as parseModules } from "es-module-lexer";
+import { init, parse as parseModules } from "es-module-lexer/minimal";
 import { lookup } from "mime-types";
 import srcset from "srcset";
 import { z } from "zod";
@@ -85,7 +85,7 @@ export async function prepareWebResource(data: Buffer, path: string, paths: Read
     return root.toString();
   };
   const javascript = async (text: string): Promise<string> => {
-    await init;
+    await init();
     const [imports] = parseModules(text);
     let result = text;
     for (const item of [...imports].reverse()) {
