@@ -15,6 +15,9 @@ const installBlockMigrationPath = resolve(
 const starSortMigrationPath = resolve(
   "prisma/migrations/20260808142000_add_clawhub_star_sort_index/migration.sql",
 );
+const slugMigrationPath = resolve(
+  "prisma/migrations/20261215150000_widen_clawhub_skill_slugs/migration.sql",
+);
 
 test("ClawHub repository migration is additive and keeps publisher-qualified identity", async () => {
   const migration = await readFile(migrationPath, "utf8");
@@ -105,4 +108,20 @@ test("ClawHub star-sort migration adds only the catalog ordering index", async (
     migration,
     /DELETE FROM|TRUNCATE TABLE|DROP TABLE|DROP COLUMN|ALTER TABLE/u,
   );
+});
+
+test("ClawHub widens both slug columns in place and preserves existing identities", async () => {
+  const [schema, migration] = await Promise.all([
+    readFile(resolve("prisma/schema.prisma"), "utf8"),
+    readFile(slugMigrationPath, "utf8"),
+  ]);
+  for (const [model, table] of [
+    ["ClawHubSkill", "clawhub_skills"],
+    ["ClawHubSkillSyncStaging", "clawhub_skill_sync_staging"],
+  ]) {
+    const fields = schema.split(`model ${model} {`)[1]?.split("}")[0];
+    assert.match(fields, /\bslug\s+String\s+@db\.VarChar\(500\)/u);
+    assert.ok(migration.includes(`ALTER TABLE "${table}" ALTER COLUMN "slug" TYPE VARCHAR(500)`));
+  }
+  assert.doesNotMatch(migration, /\b(?:DROP|TRUNCATE|DELETE|UPDATE|RENAME)\b/iu);
 });
