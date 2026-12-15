@@ -1650,12 +1650,17 @@ check_common_volumes() {
   check_install_volume "${LINKSENSE_BACKUP_VOLUME-linksense-backups}" "$common_mode" backups
 }
 
+check_full_bindings() {
+  # write_runtime_env fills absent legacy keys but preserves explicit empty values.
+  [ "${LINKSENSE_ELASTICSEARCH_VOLUME-linksense-elasticsearch}" = linksense-elasticsearch ] || host_fail invalid_config LINKSENSE_ELASTICSEARCH_VOLUME
+  [ "${LINKSENSE_TOKENIZER_VOLUME-linksense-tokenizer}" = linksense-tokenizer ] || host_fail invalid_config LINKSENSE_TOKENIZER_VOLUME
+  [ "${LINKSENSE_KNOWLEDGE_NETWORK-linksense-knowledge-internal}" = linksense-knowledge-internal ] || host_fail invalid_config LINKSENSE_KNOWLEDGE_NETWORK
+}
+
 check_full_conversion_targets() {
   check_common_volumes required
   [ "$EDITION" = full ] || return 0
-  [ "${LINKSENSE_ELASTICSEARCH_VOLUME:-linksense-elasticsearch}" = linksense-elasticsearch ] || host_fail invalid_config LINKSENSE_ELASTICSEARCH_VOLUME
-  [ "${LINKSENSE_TOKENIZER_VOLUME:-linksense-tokenizer}" = linksense-tokenizer ] || host_fail invalid_config LINKSENSE_TOKENIZER_VOLUME
-  [ "${LINKSENSE_KNOWLEDGE_NETWORK:-linksense-knowledge-internal}" = linksense-knowledge-internal ] || host_fail invalid_config LINKSENSE_KNOWLEDGE_NETWORK
+  check_full_bindings
   [ "${COMPOSE_PROJECT_NAME:-linksense}" = linksense ] || host_fail invalid_config COMPOSE_PROJECT_NAME
   full_targets_complete=true
   for full_target in $(full_data_volumes); do check_install_volume "$full_target" "$1"; done
@@ -1673,6 +1678,7 @@ check_full_conversion_targets() {
 }
 
 create_install_volumes() {
+  if [ "$EDITION" = full ]; then check_full_bindings; fi
   if [ "$ACTION" = install ]; then check_common_volumes create; else check_common_volumes required; fi
   if [ "$EDITION" = full ]; then
     for volume in $(full_data_volumes); do check_install_volume "$volume" create; done
@@ -1989,6 +1995,7 @@ verify_existing_volumes() {
   # A failed inspect must stop the operation, including on pre-label deployments.
   check_common_volumes required
   if [ "$EDITION" = full ]; then
+    check_full_bindings
     for volume in $(full_data_volumes); do check_install_volume "$volume" required; done
   elif [ "$ACTION:${LINKSENSE_CONVERT_TO:-}" = convert:full ]; then
     for volume in $(recorded_full_volumes); do check_install_volume "$volume" required; done
@@ -2420,6 +2427,7 @@ load_runtime_env() {
     [ -n "$secret_value" ] || fail "Required secret $required_secret is missing. Restore the environment file from backup."
   done
   if [ "$EDITION" = full ]; then
+    check_full_bindings
     require_loaded_keys ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY
     for required_secret in ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY; do
       eval "secret_value=\${$required_secret:-}"

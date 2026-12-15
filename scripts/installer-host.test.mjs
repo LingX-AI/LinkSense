@@ -335,6 +335,26 @@ for (const [value, status] of [["", 0], ["--max-old-space-size=1024", 0], ["bad 
   })
 }
 
+test("a resumed Full install rejects a redirected tokenizer binding while loading the protected environment", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_TOKENIZER_VOLUME=other-tokenizer\n", { mode: 0o600 })
+  const result = run(`${writer}
+${["load_strict_env", "require_loaded_keys", "load_runtime_env", "check_full_bindings", "validate_http_origin"].map(fn).join("\n")}
+fail() { echo "$*" >&2; exit 1; }
+verify_private_file() { :; }
+write_runtime_env
+load_runtime_env`, {
+    ...fixture, ACTION: "install", INSTALL_DIR: dir, EDITION: "full", HOST_OS: "Linux", RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+    LINKSENSE_CPU_QUOTA_MODE: "strict", HOST_CPU_QUOTA_MODE: "strict", LINKSENSE_PUBLIC_BASE_URL: "http://localhost", LINKSENSE_PUBLIC_SCHEME: "http",
+    LINKSENSE_PLATFORM: "linux-amd64", docker_platform: "linux-amd64", docker_endpoint: "unix:///var/run/docker.sock",
+    LINKSENSE_DOCKER_SOCKET_SOURCE: "/var/run/docker.sock", LINKSENSE_DOCKER_SOCKET_PATH: "/var/run/docker.sock",
+  })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /LS_HOST_invalid_config.*LINKSENSE_TOKENIZER_VOLUME/u)
+})
+
 test("empty optional Node settings do not permit an empty runtime JWT secret", t => {
   const dir = directory(t)
   const writer = fn("write_runtime_env")
@@ -1481,6 +1501,7 @@ for (const cores of [1, 2, 3, 8]) {
     const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
     const result = run(`${writer}
 ${fn("load_runtime_env")}
+${fn("check_full_bindings")}
 verify_private_file() { :; }
 require_loaded_keys() { :; }
 validate_http_origin() { :; }

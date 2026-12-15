@@ -543,6 +543,11 @@ before publication. A first promotion applies fresh Full defaults, including
 Docling CPU limits that fit the host, and preserves explicit settings.
 New volumes carry an installation identity. Existing deployments without
 identity labels use the protected inventory and the legacy label checks.
+Full checks the Elasticsearch and tokenizer volume names and the knowledge
+network against the installer defaults. Older configurations can omit these
+keys. An explicitly empty or redirected binding stops the operation. Compare
+the protected `.env`, the recorded inventory and the existing mounts before
+retrying. Keep the original volumes and restore the matching configuration.
 For ambiguous or conflicting targets, inspect the reported volume or
 network and its users before retrying. An empty pre-existing knowledge
 network lacks an attached service to prove its origin. Full→Core stops the

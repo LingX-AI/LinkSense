@@ -296,6 +296,7 @@ test("promotion preserves explicit Full resource limits and rejects invalid sett
   for (const invalid of [
     { LINKSENSE_DOCLING_WORKER_CPUS: "5" }, { LINKSENSE_KB_PARSING_CONCURRENCY: "0" },
     { LINKSENSE_KB_CHUNKING_CONCURRENCY: "9007199254740992" }, { LINKSENSE_TOKENIZER_VOLUME: "another-volume" },
+    { LINKSENSE_TOKENIZER_VOLUME: "" },
   ]) {
     const rejected = promotion(t, { checking: true, settings: invalid })
     assert.equal(rejected.status, 1, rejected.stderr)
@@ -303,6 +304,49 @@ test("promotion preserves explicit Full resource limits and rejects invalid sett
     assert.equal(rejected.trace, "")
   }
 })
+
+for (const action of ["install", "repair", "upgrade"]) {
+  test(`Full ${action} validates the Compose bindings before using the recorded volumes`, t => {
+    const root = directory(t)
+    const run = settings => {
+      writeFileSync(path.join(root, ".env"), settings, { mode: 0o600 })
+      return spawnSync("sh", ["-s"], {
+        encoding: "utf8", env: { PATH: "/usr/bin:/bin", INSTALL_DIR: root, ACTION: action, EDITION: "full" },
+        input: `
+set -eu
+${host}
+${installer.slice(installer.indexOf("fail() {"), installer.indexOf("\n}", installer.indexOf("\nconvert_action() {")) + 2)}
+STATE_EDITION=full STATE_INSTALLED_AT=2026-12-01T00:00:00Z STATE_STARTED_AT=2026-12-01T00:00:00Z
+STATE_DATA_VOLUMES=linksense-postgres,linksense-redis,linksense-minio,linksense-user-data,linksense-backups,linksense-elasticsearch,linksense-tokenizer
+load_strict_env "$INSTALL_DIR/.env" runtime
+docker() {
+  case "$1:$2" in
+    volume:ls) printf '%s\\n' "$STATE_DATA_VOLUMES" | tr ',' '\\n' ;;
+    volume:inspect)
+      case "$5" in
+        linksense-user-data|linksense-backups) echo "$5:local:null:linksense-production:critical:\${5#linksense-}:::" ;;
+        linksense-*) echo "$5:local:null:" ;;
+        *) exit 91 ;;
+      esac ;;
+    ps:*) : ;;
+    *) exit 92 ;;
+  esac
+}
+if [ "$ACTION" = install ]; then create_install_volumes; else verify_existing_volumes; fi
+`,
+      })
+    }
+    const legacy = run("")
+    assert.equal(legacy.status, 0, legacy.stderr)
+    for (const key of ["LINKSENSE_ELASTICSEARCH_VOLUME", "LINKSENSE_TOKENIZER_VOLUME", "LINKSENSE_KNOWLEDGE_NETWORK"]) {
+      for (const value of ["another-instance", ""]) {
+        const rejected = run(`${key}=${value}\n`)
+        assert.equal(rejected.status, 1, `${key}=${value} ${rejected.stderr}`)
+        assert.ok(rejected.stderr.includes(key), rejected.stderr)
+      }
+    }
+  })
+}
 
 test("Full pending installs distinguish old unlabelled volumes from replacements", t => {
   const root = directory(t)
@@ -685,7 +729,7 @@ for (const scenario of [
   test(`${action} ${installed} to ${target} ${missing ? `refuses to replace recorded ${missing}${afterPreflight ? " after preflight" : ""}` : parked ? "retains the Full volumes in trusted state" : "creates volumes on first promotion"}`, t => {
     const root = directory(t)
     const functions = ["required_volumes", "required_networks", "verify_existing_volumes", "create_install_volumes", "write_success_state", "fail",
-      "check_install_volume", "common_data_volumes", "check_common_volumes", "check_full_users",
+      "check_install_volume", "common_data_volumes", "check_common_volumes", "check_full_bindings", "check_full_users",
       "host_check_data_volume", "host_installation_id", "host_sha256", "host_fail", "host_text"]
     for (const optional of ["full_data_volumes", "recorded_full_volumes", "full_volume_was_installed"]) {
       if (installer.includes(`\n${optional}() {\n`)) functions.push(optional)
