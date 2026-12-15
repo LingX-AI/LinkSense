@@ -56,7 +56,7 @@ func shellCommand(dir, lang string, r request) *exec.Cmd {
 	case "repair", "resume":
 	case "upgrade":
 		version = r.Version
-	case "status", "doctor", "diagnose", "uninstall", "check-purge", "purge", "start", "stop", "overview", "check-update":
+	case "status", "doctor", "diagnose", "credential", "uninstall", "check-purge", "purge", "start", "stop", "overview", "check-update":
 		file = "linksense-cli.sh"
 		action = ""
 		args = []string{r.Action}
@@ -108,7 +108,7 @@ var addressPattern = regexp.MustCompile(`^https?://(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0
 var purgeDirectory = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
 func readOnlyProbe(action string) bool {
-	return oneOf(action, "doctor", "overview", "check-update")
+	return oneOf(action, "doctor", "overview", "check-update", "credential")
 }
 
 // A destructive preview must name exactly the resources that prepare_uninstall
@@ -162,6 +162,35 @@ func parsePurgeSummary(data []byte) (event, bool) {
 func parseSummary(action string, data []byte) (event, bool) {
 	if action == "check-purge" {
 		return parsePurgeSummary(data)
+	}
+	if action == "credential" {
+		var s struct {
+			Status, Credential string
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&s) != nil {
+			return event{}, false
+		}
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			return event{}, false
+		}
+		e := event{Type: "credential", Code: s.Status}
+		switch s.Status {
+		case "pending":
+			if !digestPattern.MatchString(s.Credential) {
+				return event{}, false
+			}
+			e.Credential = s.Credential
+		case "expired", "not_required":
+			if s.Credential != "" {
+				return event{}, false
+			}
+		default:
+			return event{}, false
+		}
+		return e, true
 	}
 	var s struct {
 		Edition, Version, Archive, State, Target string
@@ -241,7 +270,7 @@ func execute(ctx context.Context, cmd *exec.Cmd, action string, send func(event)
 	// transfer jobs and release its lock. Never signal a running migration.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var summary summaryBuffer
-	capture := oneOf(action, "status", "diagnose", "overview", "check-update", "check-purge")
+	capture := oneOf(action, "status", "diagnose", "overview", "check-update", "check-purge", "credential")
 	if capture {
 		cmd.Stdout = &summary
 	}
@@ -396,6 +425,33 @@ func engine(lang string) runner {
 		if cmd == nil {
 			return 64
 		}
-		return execute(ctx, cmd, r.Action, send)
+		code = execute(ctx, cmd, r.Action, send)
+		if code == 0 && r.Action == "install" && ctx.Err() == nil {
+			if e, ok := readCredential(ctx, dir, lang); ok {
+				send(e)
+			} else if ctx.Err() == nil {
+				send(event{Type: "credential", Code: "unavailable"})
+			}
+		}
+		return code
 	}
+}
+
+func readCredential(ctx context.Context, dir, lang string) (event, bool) {
+	credentialCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := shellCommand(dir, lang, request{Action: "credential"})
+	if cmd == nil {
+		return event{}, false
+	}
+	var result event
+	code := execute(credentialCtx, cmd, "credential", func(e event) {
+		if e.Type == "credential" {
+			result = e
+		}
+	})
+	if code != 0 || result.Type != "credential" {
+		return event{}, false
+	}
+	return result, true
 }

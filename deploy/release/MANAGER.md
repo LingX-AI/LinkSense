@@ -95,7 +95,11 @@ During configuration writes in repair, migrations and other protected
 operations, wait for completion.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
 operation. Conflicting or absent checkpoints stop recovery. Use `linksense
-address` and, in a private terminal, `linksense credential` after installation.
+address` after installation. A successful installation shows the one-time
+initialization credential in the result screen. Save it immediately; it
+expires after the first administrator is created. The credential is not
+written to logs or JSON events. While initialization is pending,
+`linksense credential` can show it again in a private terminal.
 
 ## Uninstall and recover
 

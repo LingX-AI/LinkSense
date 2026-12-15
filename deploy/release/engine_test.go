@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +25,7 @@ func TestEngineRoutes(t *testing.T) {
 		{"network", "", "install", "--check-network"}, {"upgrade", "", "upgrade", ""}, {"uninstall", "", "", "uninstall --keep-data"},
 		{"status", "", "", "status --json"}, {"doctor", "", "", "doctor"}, {"diagnose", "", "", "diagnose --json"}, {"start", "", "", "start"},
 		{"stop", "", "", "stop"}, {"overview", "", "", "status --overview"}, {"check-update", "", "", "upgrade --check"},
+		{"credential", "", "", "credential"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
 			cmd := shellCommand("/private", "en-US", request{Action: tc.op, Edition: tc.edition})
@@ -34,6 +38,86 @@ func TestEngineRoutes(t *testing.T) {
 				t.Fatal("operation or defaults changed by environment")
 			}
 		})
+	}
+}
+
+func TestCredentialSummaryOnlyAcceptsBoundedStatuses(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		body, status, credential string
+		valid                    bool
+	}{
+		{`{"status":"pending","credential":"` + token + `"}`, "pending", token, true},
+		{`{"status":"expired"}`, "expired", "", true},
+		{`{"status":"not_required"}`, "not_required", "", true},
+		{`{"status":"pending"}`, "", "", false},
+		{`{"status":"pending","credential":"test-token"}`, "", "", false},
+		{`{"status":"pending","credential":"` + strings.Repeat("A", 64) + `"}`, "", "", false},
+		{`{"status":"expired","credential":"` + token + `"}`, "", "", false},
+		{`{"status":"unexpected"}`, "", "", false},
+		{`{"status":"pending","credential":"` + token + `","extra":"secret"}`, "", "", false},
+		{`{"status":"pending","credential":"` + token + `"} trailing`, "", "", false},
+	} {
+		e, ok := parseSummary("credential", []byte(tc.body))
+		if ok != tc.valid || ok && (e.Type != "credential" || e.Code != tc.status || e.Credential != tc.credential) {
+			t.Errorf("credential summary %q: %+v ok=%v", tc.body, e, ok)
+		}
+	}
+}
+
+func TestCredentialJSONOmitsToken(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	var out strings.Builder
+	if err := writeEvent(json.NewEncoder(&out), event{Type: "credential", Code: "pending", Credential: token}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), token) || !strings.Contains(out.String(), `"type":"credential"`) {
+		t.Fatal(out.String())
+	}
+}
+
+func TestReadCredentialParsesManagerResult(t *testing.T) {
+	dir := t.TempDir()
+	token := strings.Repeat("b", 64)
+	script := filepath.Join(dir, "linksense-cli.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '{\"status\":\"pending\",\"credential\":\""+token+"\"}\\n'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := readCredential(context.Background(), dir, "en-US")
+	if !ok || e.Type != "credential" || e.Code != "pending" || e.Credential != token {
+		t.Fatalf("unexpected credential event: %+v ok=%v", e, ok)
+	}
+}
+
+func TestReadCredentialReadsPendingTokenFromTrustedInstallation(t *testing.T) {
+	installDir := t.TempDir()
+	scriptsDir := t.TempDir()
+	if err := os.CopyFS(scriptsDir, scripts); err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	curl := filepath.Join(binDir, "curl")
+	if err := os.WriteFile(curl, []byte("#!/bin/sh\nprintf '%s\\n' '{\"success\":true,\"data\":{\"initialized\":false,\"initialization_credential_required\":true}}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LINKSENSE_INSTALL_DIR", installDir)
+	token := strings.Repeat("c", 64)
+	platform := "linux-" + runtime.GOARCH
+	if !oneOf(platform, "linux-amd64", "linux-arm64") {
+		t.Skip("unsupported test architecture")
+	}
+	state := fmt.Sprintf("STATE_FORMAT=2\nSTATE_EDITION=core\nSTATE_PLATFORM=%s\nSTATE_RELEASE_VERSION=v0.3.16\nSTATE_INSTALL_DIR=%s\nSTATE_INSTALLED_AT=2026-01-01T00:00:00Z\nSTATE_HTTP_PORT=18081\n", platform, installDir)
+	env := fmt.Sprintf("LINKSENSE_HTTP_PORT=18081\nLINKSENSE_PUBLIC_BASE_URL=http://127.0.0.1:18081\nLINKSENSE_INITIALIZATION_TOKEN=%s\n", token)
+	if err := os.WriteFile(filepath.Join(installDir, "install-state.env"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := readCredential(context.Background(), scriptsDir, "en-US")
+	if !ok || e.Type != "credential" || e.Code != "pending" || e.Credential != token {
+		t.Fatalf("unexpected credential event: %+v ok=%v", e, ok)
 	}
 }
 

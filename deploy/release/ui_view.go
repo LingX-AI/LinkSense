@@ -140,6 +140,17 @@ func (m *managerUI) details(width int) []string {
 			mark = strings.Repeat(" ", indent)
 		}
 	}
+	addToken := func(mark, token string) {
+		prefix := ""
+		if width >= 40 {
+			prefix = "  " + mark + "  "
+		}
+		indent := ansi.StringWidth(prefix)
+		for _, line := range strings.Split(ansi.Hardwrap(token, max(1, width-indent), true), "\n") {
+			rows = append(rows, prefix+m.style("1;36", line))
+			prefix = strings.Repeat(" ", indent)
+		}
+	}
 	info, warn := m.style("36", "◇"), m.style("1;33", "!")
 	ok, failed := m.style("1;32", "✓"), m.style("1;31", "✗")
 	if code := m.setupProblem(); code != "" {
@@ -311,8 +322,28 @@ func (m *managerUI) details(width int) []string {
 				add(info, m.text("kept"))
 			}
 			if m.target.Action == "install" {
+				switch p.credential.Type {
+				case "credential":
+					switch p.credential.Code {
+					case "pending":
+						if p.credential.Credential != "" {
+							add(warn, m.style("1", labels["credentialTitle"].get(m.lang)))
+							addToken(info, p.credential.Credential)
+							add(warn, m.style("33", labels["credentialExpires"].get(m.lang)))
+						} else {
+							add(info, labels["credential"].get(m.lang))
+						}
+					case "expired":
+						add(info, labels["credentialExpired"].get(m.lang))
+					case "not_required":
+						add(info, labels["credentialNotRequired"].get(m.lang))
+					default:
+						add(info, labels["credential"].get(m.lang))
+					}
+				default:
+					add(info, labels["credential"].get(m.lang))
+				}
 				add(info, m.text("address")+"  linksense address")
-				add(info, labels["credential"].get(m.lang))
 			}
 		}
 	}

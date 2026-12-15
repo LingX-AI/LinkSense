@@ -72,6 +72,8 @@ func TestLocaleAndOutput(t *testing.T) {
 			{Type: "network", Code: "credentials", Source: "fail"}, {Type: "image", Image: "GATEWAY", Source: "cache"},
 			{Type: "failure", Code: "migration_pending"}, {Type: "status", Code: "pending", Version: "v0.3.16", Edition: "core", Port: 8081},
 			{Type: "finish", Exit: 130}, {Type: "finish", Exit: 0, Action: "install"}, {Type: "memory", Available: 8192, Required: 10240},
+			{Type: "credential", Code: "pending", Credential: strings.Repeat("a", 64)},
+			{Type: "credential", Code: "expired"}, {Type: "credential", Code: "not_required"},
 		} {
 			text := formatEvent(lang, e)
 			if text == "" || strings.Contains(text, "%!") || strings.ContainsAny(text, "\n\r\x1b") {

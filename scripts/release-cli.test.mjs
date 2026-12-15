@@ -2281,6 +2281,86 @@ exec /usr/bin/sed "$@"
   )
 
   cliTest(
+    "manager credential lookup returns bounded JSON only while initialization is pending",
+    async () => {
+      const fixture = await createFixture()
+      try {
+        const token = "a".repeat(64)
+        const envPath = path.join(fixture.installDir, ".env")
+        await writeFile(
+          envPath,
+          (await readFile(envPath, "utf8")).replace(
+            "LINKSENSE_INITIALIZATION_TOKEN=test-initialization-credential",
+            `LINKSENSE_INITIALIZATION_TOKEN=${token}`,
+          ),
+        )
+        await chmod(envPath, 0o600)
+
+        const pending = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}',
+          },
+        })
+        assert.equal(pending.status, 0, pending.stderr)
+        assert.deepEqual(JSON.parse(pending.stdout), {
+          status: "pending",
+          credential: token,
+        })
+        assert.doesNotMatch(
+          pending.stdout,
+          /Warning|One-time initialization credential/u,
+        )
+
+        const expired = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":true,"initialization_credential_required":false}}',
+          },
+        })
+        assert.equal(expired.status, 0, expired.stderr)
+        assert.deepEqual(JSON.parse(expired.stdout), { status: "expired" })
+        assert.doesNotMatch(expired.stdout, new RegExp(token))
+
+        const notRequired = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":false}}',
+          },
+        })
+        assert.equal(notRequired.status, 0, notRequired.stderr)
+        assert.deepEqual(JSON.parse(notRequired.stdout), {
+          status: "not_required",
+        })
+
+        await writeFile(
+          envPath,
+          (await readFile(envPath, "utf8")).replace(
+            `LINKSENSE_INITIALIZATION_TOKEN=${token}`,
+            "LINKSENSE_INITIALIZATION_TOKEN=not-hex",
+          ),
+        )
+        await chmod(envPath, 0o600)
+        const invalid = await runCli(fixture, ["credential"], {
+          environment: {
+            LINKSENSE_MANAGER_EVENTS: "1",
+            MOCK_BOOTSTRAP_RESPONSE:
+              '{"success":true,"data":{"initialized":false,"initialization_credential_required":true}}',
+          },
+        })
+        assert.notEqual(invalid.status, 0)
+        assert.equal(invalid.stdout, "")
+        assert.doesNotMatch(invalid.stderr, /not-hex/u)
+      } finally {
+        await fixture.cleanup()
+      }
+    },
+  )
+
+  cliTest(
     "repair and upgrade invoke only the trusted scripts from the installation",
     async () => {
       const fixture = await createFixture()

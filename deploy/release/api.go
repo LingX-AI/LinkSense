@@ -25,29 +25,30 @@ type event struct {
 	Shared     int `json:"shared_images,omitempty"`
 	Unverified int `json:"unverified_images,omitempty"`
 
-	Type      string `json:"type"`
-	Action    string `json:"action"`
-	Edition   string `json:"edition,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Address   string `json:"-"`
-	Target    string `json:"-"`
-	Manifest  string `json:"manifest_sha256,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Step      int    `json:"step,omitempty"`
-	Total     int    `json:"total,omitempty"`
-	Image     string `json:"image,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Layer     string `json:"layer,omitempty"`
-	Bytes     int64  `json:"bytes,omitempty"`
-	Size      int64  `json:"size,omitempty"`
-	Rate      int64  `json:"bytes_per_second,omitempty"`
-	Available int64  `json:"available_mib,omitempty"`
-	Required  int64  `json:"required_mib,omitempty"`
-	Missing   int    `json:"missing,omitempty"`
-	Archive   string `json:"archive,omitempty"`
-	Exit      int    `json:"-"`
-	Elapsed   int64  `json:"elapsed_ms"`
+	Type       string `json:"type"`
+	Action     string `json:"action"`
+	Edition    string `json:"edition,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Address    string `json:"-"`
+	Credential string `json:"-"`
+	Target     string `json:"-"`
+	Manifest   string `json:"manifest_sha256,omitempty"`
+	Port       int    `json:"port,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Step       int    `json:"step,omitempty"`
+	Total      int    `json:"total,omitempty"`
+	Image      string `json:"image,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Layer      string `json:"layer,omitempty"`
+	Bytes      int64  `json:"bytes,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Rate       int64  `json:"bytes_per_second,omitempty"`
+	Available  int64  `json:"available_mib,omitempty"`
+	Required   int64  `json:"required_mib,omitempty"`
+	Missing    int    `json:"missing,omitempty"`
+	Archive    string `json:"archive,omitempty"`
+	Exit       int    `json:"-"`
+	Elapsed    int64  `json:"elapsed_ms"`
 
 	Scope purgeScope `json:"-"`
 }

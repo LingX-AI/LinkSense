@@ -81,6 +81,7 @@ func runUI(ctx context.Context, override string, initial request) int {
 
 type uiProgress struct {
 	stage, finish    event
+	credential       event
 	facts, transfers []event
 	verified         map[string]bool
 	total            int
@@ -93,6 +94,8 @@ func (p *uiProgress) record(e event) {
 		p.stage = e
 	case "finish":
 		p.finish = e
+	case "credential":
+		p.credential = e
 	case "pull", "image", "layer":
 		if e.Type == "image" {
 			if p.verified == nil {

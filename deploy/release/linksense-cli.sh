@@ -793,18 +793,33 @@ command_credential() {
     IFS= read -r confirmation || confirmation=
     case "$confirmation" in y|Y|yes|YES|Yes|是) ;; *) say cancelled; return ;; esac
   fi
+  manager_events=${LINKSENSE_MANAGER_EVENTS:-0}
   response=$(curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "$(local_url "$HTTP_PORT")/api/v1/system/bootstrap" 2>/dev/null || true)
   [ -n "$response" ] || die credential_unavailable
   if printf '%s' "$response" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true'; then
-    say credential_expired
+    if [ "$manager_events" = 1 ]; then
+      printf '{"status":"expired"}\n'
+    else
+      say credential_expired
+    fi
     return
   fi
   if ! printf '%s' "$response" | grep -Eq '"initialization_credential_required"[[:space:]]*:[[:space:]]*true'; then
-    say credential_not_required
+    if [ "$manager_events" = 1 ]; then
+      printf '{"status":"not_required"}\n'
+    else
+      say credential_not_required
+    fi
     return
   fi
   credential=$(read_key "$ENV_FILE" LINKSENSE_INITIALIZATION_TOKEN 2>/dev/null || true)
   [ -n "$credential" ] || die invalid_install "$ENV_FILE"
+  if [ "$manager_events" = 1 ]; then
+    case "$credential" in *[!0-9a-f]*) die invalid_install "$ENV_FILE" ;; esac
+    [ "${#credential}" -eq 64 ] || die invalid_install "$ENV_FILE"
+    printf '{"status":"pending","credential":"%s"}\n' "$credential"
+    return
+  fi
   say credential_warning
   printf '\n%s:\n%s\n' "$(text credential_label)" "$credential"
 }

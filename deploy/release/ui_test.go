@@ -251,6 +251,73 @@ func TestUIInstallConfirmsPinnedPreviewAndRetriesSafely(t *testing.T) {
 	}
 }
 
+func TestUIInstallShowsOneTimeCredentialAfterSuccess(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	digest := strings.Repeat("b", 64)
+	var calls []request
+	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls,
+		[]event{{Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "port", Port: 18901}, {Type: "finish"}},
+		[]event{{Type: "credential", Code: "pending", Credential: token}, {Type: "finish"}},
+	))
+	m.setInstance(event{Code: "fresh"})
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	if m.screen != confirm || m.approve != true {
+		t.Fatalf("installation did not reach confirmation: %+v", m.target)
+	}
+	uiDrain(t, m, uiKey(m, tea.KeyEnter))
+	view := ansi.Strip(m.View().Content)
+	compact := strings.Join(strings.Fields(view), " ")
+	if m.screen != result || m.exit != 0 || !strings.Contains(view, token) ||
+		!strings.Contains(compact, strings.Join(strings.Fields("一次性初始化凭据"), " ")) ||
+		!strings.Contains(compact, strings.Join(strings.Fields("创建首个管理员后立即失效"), " ")) {
+		t.Fatalf("credential was not shown after install: %s", view)
+	}
+}
+
+func TestUIInstallCredentialStatesAndFallback(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	for _, lang := range languages {
+		for _, tc := range []struct {
+			credential event
+			want       string
+			showsToken bool
+		}{
+			{event{Type: "credential", Code: "pending", Credential: token}, labels["credentialTitle"].get(lang), true},
+			{event{Type: "credential", Code: "expired"}, labels["credentialExpired"].get(lang), false},
+			{event{Type: "credential", Code: "not_required"}, labels["credentialNotRequired"].get(lang), false},
+			{event{Type: "credential", Code: "unavailable"}, labels["credential"].get(lang), false},
+		} {
+			m := newUI(t.Context(), lang, request{}, nil)
+			m.screen, m.target, m.exit = result, request{Action: "install", Edition: "core"}, 0
+			m.progress.finish = event{Type: "finish"}
+			m.progress.record(tc.credential)
+			m.color = true
+			view := m.View().Content
+			plain := ansi.Strip(view)
+			plainNoSpace := strings.Join(strings.Fields(plain), "")
+			wantNoSpace := strings.Join(strings.Fields(tc.want), "")
+			if !strings.Contains(plainNoSpace, wantNoSpace) || strings.Contains(plain, token) != tc.showsToken {
+				t.Fatalf("%s %s: %s", lang, tc.credential.Code, plain)
+			}
+			if tc.showsToken {
+				if !strings.Contains(view, "\x1b[1;36m"+token) {
+					t.Fatalf("%s: credential lacks emphasis", lang)
+				}
+				expires := strings.Join(strings.Fields(labels["credentialExpires"].get(lang)), "")
+				if !strings.Contains(plainNoSpace, expires) {
+					t.Fatalf("%s: missing credential expiry warning: %s", lang, plain)
+				}
+			}
+			m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
+			for _, row := range strings.Split(m.View().Content, "\n") {
+				if ansi.StringWidth(row) > 26 {
+					t.Fatalf("%s %s: narrow credential row overflows: %q", lang, tc.credential.Code, row)
+				}
+			}
+		}
+	}
+}
+
 func TestUIIncompleteOrFailedPlanNeverOffersInstall(t *testing.T) {
 	for _, plan := range [][]event{
 		{{Type: "release", Version: "v1.0.0"}, {Type: "port", Port: 18081}, {Type: "finish"}},
