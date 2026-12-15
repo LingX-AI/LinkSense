@@ -354,10 +354,15 @@ describe("CapabilityService owner-only visibility", () => {
     expect(await service.getSkillEdit(ownerActor(), installed.id)).toMatchObject({ display_name: "报告助手", description: "Updated", content: "# Updated\nRun scripts/report.py\n" });
   });
 
-  it("stages and atomically records an owner-qualified ClawHub Skill install", async () => {
+  it.each([
+    "remote-skill",
+    "a".repeat(500),
+    "技".repeat(500),
+  ])("stages and atomically records an owner-qualified ClawHub Skill install (case %#)", async (slug) => {
     const root = await tempRoot();
     const store = new MemoryCapabilityStore();
     const validateClawHubInstall = vi.fn(async () => undefined);
+    const canonicalUrl = `https://clawhub.ai/publisher/skills/${encodeURIComponent(slug)}`;
     const service = createService(
       store,
       root,
@@ -372,11 +377,11 @@ describe("CapabilityService owner-only visibility", () => {
     const preview = await service.previewClawHubInstall(ownerActor(), {
       skillId: "30000000-0000-4000-8000-000000000001",
       ownerHandle: "publisher",
-      slug: "remote-skill",
+      slug,
       version: "1.2.3",
       securityStatus: "suspicious",
       securityHasWarnings: true,
-      canonicalUrl: "https://clawhub.ai/publisher/skills/remote-skill",
+      canonicalUrl,
       files: [
         {
           path: "SKILL.md",
@@ -392,11 +397,11 @@ describe("CapabilityService owner-only visibility", () => {
       import_kind: "remote_files",
       skill_id: "30000000-0000-4000-8000-000000000001",
       owner_handle: "publisher",
-      slug: "remote-skill",
+      slug,
       version: "1.2.3",
       security_status: "suspicious",
       security_has_warnings: true,
-      canonical_url: "https://clawhub.ai/publisher/skills/remote-skill",
+      canonical_url: canonicalUrl,
     });
 
     const installed = await service.confirmCapabilityImport(
@@ -407,11 +412,11 @@ describe("CapabilityService owner-only visibility", () => {
     expect(validateClawHubInstall).toHaveBeenCalledWith(ownerActor(), {
       skillId: "30000000-0000-4000-8000-000000000001",
       ownerHandle: "publisher",
-      slug: "remote-skill",
+      slug,
       version: "1.2.3",
       securityStatus: "suspicious",
       securityHasWarnings: true,
-      canonicalUrl: "https://clawhub.ai/publisher/skills/remote-skill",
+      canonicalUrl,
     });
 
     expect(installed).toMatchObject({

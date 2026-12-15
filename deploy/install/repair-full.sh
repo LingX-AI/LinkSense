@@ -1,22 +1,39 @@
 #!/bin/sh
 set -eu
-install_dir=${LINKSENSE_INSTALL_DIR:-/opt/linksense}
-state_file=$install_dir/install-state.env
+if [ "${1:-}" = --diagnose ]; then
+  printf '%s\n' '[LS_HOST_invalid_config] --diagnose' >&2
+  exit 64
+fi
 if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   base=${LINKSENSE_RELEASE_BASE_URL%/}
-elif [ -r "$state_file" ]; then
-  [ -f "$state_file" ] && [ ! -L "$state_file" ] && [ "$(stat -c '%u:%a' "$state_file" 2>/dev/null || true)" = "0:600" ] || {
-    printf '%s\n' "LinkSense installation state must be a root-owned regular file with mode 0600." >&2
-    exit 1
-  }
-  version=$(sed -n 's/^STATE_RELEASE_VERSION=//p' "$state_file" | head -n 1)
-  printf '%s' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
-    printf '%s\n' "Invalid LinkSense installation state." >&2
-    exit 1
-  }
-  base="https://github.com/LingX-AI/linksense/releases/download/$version"
+  case "$base" in
+    *[!A-Za-z0-9_./:\[\]-]*|https:///*) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+    https://?*) true ;;
+    *) printf '%s\n' '[LS_HOST_invalid_config] LINKSENSE_RELEASE_BASE_URL' >&2; exit 64 ;;
+  esac
 else
-  base=https://github.com/LingX-AI/linksense/releases/latest/download
+  if [ "$(uname -s)" = Darwin ]; then
+    install_dir=${LINKSENSE_INSTALL_DIR:-$HOME/.linksense}
+    state_uid=$(id -u)
+  else
+    install_dir=${LINKSENSE_INSTALL_DIR:-/opt/linksense}
+    state_uid=0
+  fi
+  state_file=$install_dir/install-state.env
+  if [ -r "$state_file" ]; then
+    [ -f "$state_file" ] && [ ! -L "$state_file" ] && [ "$(stat -c '%u:%a' "$state_file" 2>/dev/null || stat -f '%u:%Lp' "$state_file" 2>/dev/null)" = "$state_uid:600" ] || {
+      printf '%s\n' "[LS_HOST_invalid_config] install-state.env (uid=$state_uid, 0600)" >&2
+      exit 1
+    }
+    version=$(awk -F= '$1 == "STATE_RELEASE_VERSION" { count++; v=substr($0,length($1)+2) } END { if (count == 1) print v }' "$state_file")
+    printf '%s' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
+      printf '%s\n' "Invalid LinkSense installation state." >&2
+      exit 1
+    }
+    base="https://github.com/LingX-AI/linksense/releases/download/$version"
+  else
+    base=https://github.com/LingX-AI/linksense/releases/latest/download
+  fi
 fi
 tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT HUP INT TERM

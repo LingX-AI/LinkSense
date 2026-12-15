@@ -176,6 +176,36 @@ test("disabling the company mirror pulls only from the origin", t => {
   assert.equal(readFileSync(path.join(dir, "pulls"), "utf8"), `${image}\n`)
 })
 
+test("a Docker resolver error buried after a long digest gets an actionable DNS hint", t => {
+  const dir = directory(t)
+  const result = run(`${pulls}
+host_pull_attempt() {
+  echo "failed to resolve reference $1: Head https://user:synthetic@example.org/v2/path/manifests/$1: dial tcp: lookup registry.example on [::1]:53: read: connection refused" > "$3"
+  return 1
+}
+host_pull_image "$IMAGE"`, { DIR: dir, IMAGE: image })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /LS_HOST_pull_dns.*Docker.*DNS/u)
+  assert.doesNotMatch(result.stderr, /synthetic/u)
+})
+
+test("failed pull output strips credentials before truncation and is omitted on filter error", t => {
+  const dir = directory(t)
+  for (const broken of [false, true]) {
+    const result = run(`${pulls}
+host_pull_attempt() {
+  echo "connection refused https://user:synthetic@example.org/file?token=synthetic" > "$3"
+  echo "Authorization: Bearer synthetic" >> "$3"
+  return 1
+}
+${broken ? "host_redact_diagnostics() { cat; return 1; }" : ""}
+host_pull_image "$IMAGE"`, { DIR: dir, IMAGE: image })
+    assert.equal(result.status, 1, result.stderr)
+    assert.doesNotMatch(result.stderr, /synthetic/u)
+    assert.equal(result.stderr.includes("connection refused"), !broken)
+  }
+})
+
 test("all failed sources report the fallback hint and never accept a missing digest", t => {
   for (const mode of ["failed", "wrong-digest"]) {
     const dir = directory(t)
@@ -282,14 +312,29 @@ host_pull_image "$IMAGE" "$(($(date +%s) + 120))" probe
 })
 
 for (const [edition, firstImages] of [
-  ["core", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_LINKSENSE_WORKER", "IMAGE_LINKSENSE_API"]],
-  ["full", ["IMAGE_GATEWAY", "IMAGE_BUSYBOX", "IMAGE_DOCLING"]],
+  ["core", ["IMAGE_LINKSENSE_WORKER", "IMAGE_LINKSENSE_API"]],
+  ["full", ["IMAGE_DOCLING", "IMAGE_LINKSENSE_WORKER", "IMAGE_ELASTICSEARCH"]],
 ]) {
-  test(`${edition} starts its largest image alongside the small registry probes`, () => {
-    const result = run(`${fn("release_image_keys")}\nEDITION=${edition}\nrelease_image_keys`)
+  test(`${edition} queues the largest images immediately after the host checks`, t => {
+    const dir = directory(t)
+    const result = run(`
+${fn("release_image_keys")}
+${fn("pull_release_images")}
+ACTION=install
+check_release_storage() { :; }
+probe_host_runtime() { echo probe; }
+ensure_full_host_map_count() { :; }
+log_stage() { :; }
+publish_tokenizer() { echo publish; }
+pull_release_batch() { echo "$*"; }
+pull_release_images`, { EDITION: edition, TMP_ROOT: dir })
     assert.equal(result.status, 0, result.stderr)
-    const keys = result.stdout.trim().split("\n")
-    assert.deepEqual(keys.slice(0, firstImages.length), firstImages)
+    const batches = result.stdout.trim().split("\n")
+    const bulk = batches.pop().split(" ")
+    assert.deepEqual(batches, ["IMAGE_BUSYBOX IMAGE_POSTGRES", "probe", ...(edition === "full" ? ["tokenizer", "publish"] : [])])
+    assert.deepEqual(bulk.slice(0, firstImages.length), firstImages)
+    const keys = [...batches[0].split(" "), ...bulk]
+    assert.ok(keys.includes("IMAGE_GATEWAY"))
     assert.equal(keys.length, edition === "full" ? 13 : 11)
     assert.equal(new Set(keys).size, keys.length)
     assert.equal(keys.includes("IMAGE_ELASTICSEARCH"), edition === "full")
@@ -298,7 +343,7 @@ for (const [edition, firstImages] of [
 
 const downloadStage = `
 ${[
-  "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image", "download_tokenizer",
+  "pull_release_images", "pull_release_batch", "run_release_downloads", "pull_image", "reuse_installed_image", "download_tokenizer",
   "tokenizer_value", "download_verified", "verify_file", "sha256_file", "ensure_full_host_map_count", "cleanup", "on_exit", "fail",
 ].map(fn).join("\n")}
 release_image_keys() { printf '%s\\n' IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API IMAGE_WEB IMAGE_MIGRATE IMAGE_RUNNER IMAGE_WORKER; }
@@ -332,6 +377,34 @@ const stageEnvironment = {
   TOKENIZER_FILE_1_SIZE: "7",
   TOKENIZER_FILE_1_SHA256: createHash("sha256").update("fixture").digest("hex"),
 }
+
+test("image timings record verified cache, mirror and fallback costs without registry addresses", t => {
+  const dir = directory(t)
+  const result = run(`${downloadStage}
+${pulls}
+${fn("write_stage_timings")}
+echo "$IMAGE_BUSYBOX" > "$DIR/cache"
+MODE=success
+pull_results=$TMP_ROOT/release-downloads
+mkdir "$pull_results"
+pull_index=0
+pull_total=3
+pull_release_batch IMAGE_BUSYBOX IMAGE_POSTGRES
+MODE=acr-fail
+pull_release_batch IMAGE_LINKSENSE_API
+STAGE_TIMING_NAME=images
+STAGE_TIMING_EPOCH=$(date +%s)
+STAGE_TIMINGS=
+write_stage_timings
+cat "$INSTALL_DIR/install-timings.env"`, { ...stageEnvironment, DIR: dir, EDITION: "core" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^TIMINGS_STAGE_COUNT=1$/mu)
+  for (const [role, source] of [["BUSYBOX", "cache"], ["POSTGRES", "mirror"], ["LINKSENSE_API", "origin"]]) {
+    assert.match(result.stdout, new RegExp(`^TIMINGS_IMAGE_${role}_SOURCE=${source}$`, "mu"))
+    assert.match(result.stdout, new RegExp(`^TIMINGS_IMAGE_${role}_SECONDS=[0-9]+$`, "mu"))
+  }
+  assert.doesNotMatch(result.stdout, /ghcr|aliyuncs|sha256|docker\.io/u)
+})
 
 // Each download finishes only once the given number of downloads has started,
 // which proves both that every slot is used and that a freed slot is refilled.
@@ -522,6 +595,20 @@ touch "$DIR/activated"
   })
 }
 
+test("a standalone Docker pull cleans up only its own progress files", t => {
+  const dir = directory(t)
+  const unrelated = path.join(dir, "unrelated")
+  mkdirSync(unrelated)
+  writeFileSync(path.join(unrelated, "keep"), "untouched")
+  const result = run(`
+script() { :; }
+unset HOST_PULL_PROGRESS_DIR
+TMP_ROOT=$DIR
+host_pull_attempt "$IMAGE" 3 "$DIR/pull.log"`, { DIR: dir, IMAGE: image, host_progress_file: unrelated })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(path.join(unrelated, "keep"), "utf8"), "untouched")
+})
+
 const waitForPullClient = `
 fixture_wait_for_pull_client() {
   fixture_wait=0
@@ -649,10 +736,11 @@ done
     const result = run(`${waitForPullClient}
 date() {
   if [ ! -f "$DIR/clock" ]; then
-    # Start at 100 and advance two seconds per reading, so a budget expires
-    # without a real wait and a pull that keeps moving keeps refreshing it.
+    # Register the batch before launch, then advance simulated time only
+    # once the PTY client is running, even on a busy host.
     echo 100 > "$DIR/clock"
   else
+    fixture_wait_for_pull_client || exit 98
     echo $(( $(cat "$DIR/clock") + 2 )) > "$DIR/clock"
   fi
   cat "$DIR/clock"
@@ -698,6 +786,116 @@ host_pull_image "$IMAGE" "$(($(date +%s) + 3))"
   assert.ok(result.stderr.indexOf("Last lines of the Docker pull output") < result.stderr.search(/Unable to download.*Docker image/u))
   const pid = Number(readFileSync(path.join(dir, "client-pid"), "utf8").trim())
   await assertProcessExited(pid)
+})
+
+for (const check of [false, true]) {
+  test(`disk preflight reserves only missing images for ${check ? "conversion --check" : "a fresh installation"}`, t => {
+    const dir = directory(t)
+    const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+release_image_keys() { echo IMAGE_BUSYBOX IMAGE_POSTGRES IMAGE_LINKSENSE_API; }
+host_storage() { echo "limits=$2,$3"; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) echo "$3" >> "$DIR/inspections"; test "$3" = "$IMAGE_POSTGRES" ;;
+    *) return 1 ;;
+  esac
+}
+check_release_storage
+if [ "$LINKSENSE_CONVERT_CHECK" = true ]; then echo "count=$disk_uncached_images/$disk_target_images"; fi
+`, { ...stageEnvironment, DIR: dir, HOST_OS: "Linux", EDITION: "full", ACTION: check ? "convert" : "install", LINKSENSE_CONVERT_CHECK: String(check), LINKSENSE_IMAGE_MIRROR: "off" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /^limits=4202496,80256$/mu)
+    assert.match(result.stderr, /2\/3.*4104 MiB.*80256/u)
+    if (check) assert.match(result.stdout, /^count=2\/3$/mu)
+    assert.deepEqual(readFileSync(path.join(dir, "inspections"), "utf8").trim().split("\n"), [
+      stageEnvironment.IMAGE_BUSYBOX, stageEnvironment.IMAGE_POSTGRES, image,
+    ])
+  })
+}
+
+for (const [edition, missing, mib, inodes] of [
+  ["core", "all", 11912, 227756],
+  ["full", "all", 22408, 362756],
+  ["full", "IMAGE_BUSYBOX", 2056, 10256],
+  ["full", "IMAGE_DOCLING", 10240, 140000],
+  ["core", "IMAGE_LINKSENSE_WORKER", 6912, 85000],
+  ["full", "none", 2048, 10000],
+]) {
+  test(`${edition} takes disk and inode reserves from missing roles (${missing}), ignoring inactive containerd`, t => {
+    const result = run(`
+${fn("check_release_storage")}
+${fn("release_image_keys")}
+for key in $(release_image_keys); do export "$key=$key"; done
+reuse_installed_image() { return 1; }
+host_image_mirrors() { :; }
+host_cached_image() { [ "$MISSING" != all ] && [ "$1" != "$MISSING" ]; }
+docker() { case "$3" in '{{.DockerRootDir}}') echo "$DIR" ;; '{{.Driver}}') echo overlay2 ;; *) exit 90 ;; esac; }
+containerd() { echo "root = '$DIR'"; }
+host_storage() { echo "$2 $3"; }
+check_release_storage`, { DIR: directory(t), HOST_OS: "Linux", EDITION: edition, MISSING: missing })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `${mib * 1024} ${inodes}`)
+  })
+}
+
+for (const probe of ["check_full_cpu", "check_release_storage"]) {
+  test(`${probe} uses the cached BusyBox alias without replacing the pinned origin`, t => {
+    const dir = directory(t)
+    const busybox = stageEnvironment.IMAGE_BUSYBOX
+    const alias = `near.example/team/linksense@${busybox.split("@")[1]}`
+    const result = run(`
+${fn(probe)}
+${fn("reuse_installed_image")}
+${fn("pull_image")}
+release_image_keys() { echo IMAGE_BUSYBOX; }
+log() { :; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) test "$3" = "$BUSYBOX_IMAGE" ;;
+    run:--pull=never)
+      printf '%s\\n' "$@" > "$DIR/args"
+      case "$*" in *"df -Pk"*) printf 'blocks\\n/ x x 99999999\\ninodes\\n/ x x 99999999\\n' ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+${probe}
+echo "$IMAGE_BUSYBOX"`, {
+      DIR: dir, EDITION: "full", LINKSENSE_PLATFORM: "linux-amd64", HOST_OS: "Darwin",
+      ACTION: "repair", IMAGE_BUSYBOX: busybox, BUSYBOX_IMAGE: alias,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(readFileSync(path.join(dir, "args"), "utf8").split("\n").includes(alias))
+    assert.equal(result.stdout.trim(), busybox)
+  })
+}
+
+test("a cached installed alias evicted after preflight falls back to the original manifest digest", t => {
+  const dir = directory(t)
+  const result = run(`
+${fn("check_release_storage")}
+${fn("reuse_installed_image")}
+${fn("pull_image")}
+release_image_keys() { echo IMAGE_LINKSENSE_API; }
+host_storage() { :; }
+docker() {
+  case "$1:$2" in
+    info:--format) echo "$DIR" ;;
+    image:inspect) test -f "$DIR/cached" && test "$3" = "$LINKSENSE_API_IMAGE" ;;
+    *) return 1 ;;
+  esac
+}
+touch "$DIR/cached"
+check_release_storage
+rm "$DIR/cached"
+host_pull_image() { HOST_PULLED_IMAGE=$1; }
+pull_image IMAGE_LINKSENSE_API
+echo "$IMAGE_LINKSENSE_API"`, { DIR: dir, EDITION: "core", HOST_OS: "Linux", ACTION: "repair", IMAGE_LINKSENSE_API: image, LINKSENSE_API_IMAGE: mirror })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), image)
 })
 
 test("disk preflight counts exact mirror digests already cached before the runtime config was saved", t => {
@@ -801,7 +999,7 @@ for (const [edition, resume, failure] of [
     writeFileSync(path.join(dir, "cache"), resume ? `${busyboxLocal}\n${postgresLocal}\n` : "")
     const source = `
 ${[
-  "install_action", "pull_images", "pull_release_images", "pull_release_batch", "pull_image", "reuse_installed_image",
+  "install_action", "read_install_checkpoint", "pull_images", "pull_release_images", "pull_release_batch", "run_release_downloads", "pull_image", "reuse_installed_image",
   "check_release_storage", "probe_host_runtime", "probe_postgres_runtime", "ensure_full_host_map_count", "write_pending_state",
   "load_strict_env", "require_loaded_keys", "fail",
 ].map(fn).join("\n")}
@@ -812,7 +1010,7 @@ verify_private_file() { test -f "$1"; }
 verify_fresh_targets() { record fresh; }
 validate_resource_budget() { record budget; }
 write_env() { validate_resource_budget fresh; printf 'POSTGRES_PASSWORD=fixture\\n' > "$INSTALL_DIR/.env"; }
-load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; LINKSENSE_VERSION=$RELEASE_VERSION; LINKSENSE_EDITION=$EDITION; }
 fetch_release_resources() { :; }
 install_resources() { :; }
 compose() { test "$*" = 'config --quiet'; }
@@ -876,7 +1074,7 @@ TMP_ROOT=$(mktemp -d "$DIR/temporary.XXXXXXXX")
 RELEASE_DOWNLOAD_JOBS=
 LINKSENSE_PLATFORM=linux-amd64
 RELEASE_VERSION=v0.3.15
-MANIFEST_SHA256=fixture
+MANIFEST_SHA256=${"d".repeat(64)}
 if [ "$RESUME" = true ]; then
   mkdir "$INSTALL_DIR"
   write_pending_state
@@ -1015,13 +1213,16 @@ for (const [action, installedEdition, edition] of [
       writeFileSync(path.join(dir, "state"), state)
       writeFileSync(path.join(dir, "runtime"), runtime)
       const result = run(`${downloadStage}
-${[`${action}_action`, "load_strict_env", "require_loaded_keys", "version_ge", "compose_bounded", "release_image_keys",
+${[`${action}_action`, "load_upgrade_checkpoint",
+  "load_strict_env", "require_loaded_keys", "version_ge", "compose_bounded", "release_image_keys",
   "check_release_storage", "check_upgrade_backup_storage", "probe_host_runtime", "probe_postgres_runtime"].map(fn).join("\n")}
 record() { printf '%s\\n' "$*" >> "$DIR/trace"; }
 log_stage() { LAST_STAGE=$1; }
 verify_private_file() { test -f "$1"; }
 load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
 verify_existing_volumes() { record "inspect volumes $EDITION"; }
+check_full_conversion_targets() { :; }
+configure_full_resources() { :; }
 release_base() { printf https://release.example; }
 fetch_manifest() {
   RELEASE_VERSION=$STATE_RELEASE_VERSION
@@ -1036,10 +1237,11 @@ check_full_cpu() { record "check CPU $EDITION"; }
 fetch_release_resources() { record fetch; }
 host_storage() {
   [ "$1" = "$DIR" ] || return 0
-  case "$EDITION:$LINKSENSE_CONVERT_CHECK" in
-    full:*) test "$2 $3" = '62914560 200000' || return 99 ;;
-    core:true) test "$2 $3" = '2097152 10000' || return 99 ;;
-    core:false) test "$2 $3" = '20971520 100000' || return 99 ;;
+  case "$EDITION:$LINKSENSE_CONVERT_CHECK:$SCENARIO" in
+    full:true:check-cache) test "$2 $3" = '22945792 362756' || return 99 ;;
+    full:true:*) test "$2 $3" = '12845056 145000' || return 99 ;;
+    core:true:*) test "$2 $3" = '2097152 10000' || return 99 ;;
+    *:false:*) test "$2 $3" = '4661248 85256' || return 99 ;;
   esac
   record "storage $EDITION"
   [ "$SCENARIO" != check-disk ] || host_fail storage Docker_VM_fixture
@@ -1056,9 +1258,10 @@ docker() {
       case "$3" in '{{.DockerRootDir}}') printf '%s\\n' "$DIR" ;; *) printf 'true\\n' ;; esac ;;
     image:inspect) grep -Fqx "$3" "$DIR/cache" ;;
     run:--pull=never)
-      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups | awk 'END {print \\$4}'" || return 99
+      test "$*" = "run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 16 --mount type=volume,src=fixture-backups,dst=/backups,readonly,volume-nocopy $IMAGE_BUSYBOX sh -ec df -Pk /backups; df -Pi /backups" || return 99
       record "backup volume $EDITION"
-      case "$SCENARIO" in check-backup) echo 262143 ;; *) echo 5000000 ;; esac ;;
+      case "$SCENARIO" in check-backup) free=262143 ;; *) free=5000000 ;; esac
+      printf 'blocks\\nvolume x x %s\\ninodes\\nvolume x x 12000\\n' "$free" ;;
     create:--label)
       for argument do
         case "$argument" in
@@ -1094,7 +1297,8 @@ host_bounded() {
         echo 1073741824 ;;
       *'df -Pk /tmp'*)
         record "temporary dump $EDITION"
-        case "$SCENARIO" in check-dump) echo 262143 ;; *) echo 5000000 ;; esac ;;
+        case "$SCENARIO" in check-dump) free=262143 ;; *) free=5000000 ;; esac
+        printf 'blocks\\npostgres x x %s\\ninodes\\npostgres x x 12000\\n' "$free" ;;
       *) return 99 ;;
     esac
     return
@@ -1174,8 +1378,8 @@ fi
           assert.doesNotMatch(result.stdout, /Conversion preflight passed/u)
           const error = {
             "check-disk": /Docker_VM_fixture/u,
-            "check-backup": /backup_available_kib=262143 required_kib=2359296/u,
-            "check-dump": /backup_available_kib=262143 required_kib=2359296/u,
+            "check-backup": /backups:\/backups available_kib=262143 required_kib=2359296/u,
+            "check-dump": /postgres:\/tmp available_kib=262143 required_kib=2359296/u,
             "check-stopped": /\[LS_HOST_postgres_backup_size\].*query_exit=1/u,
             "check-checksum": /Checksum mismatch for tokenizer\.json/u,
             "check-bytes": /Size mismatch for tokenizer file tokenizer\.json/u,
@@ -1321,6 +1525,7 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PREVIOUS_DIR=$DIR/previous
 UPGRADE_BACKUP_URI=
 INSTALL_DIR=$DIR
+docker() { test "$1" = ps; }
 compose() {
   printf '%s\\n' "$*" >> "$DIR/compose-calls"
   case "$*" in

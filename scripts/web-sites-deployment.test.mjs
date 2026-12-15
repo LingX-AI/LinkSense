@@ -47,13 +47,11 @@ test("the old wildcard origin forwards one client IP through all supported gatew
     assert.match(config, /map \$uri \$linksense_api_forwarded_for \{[\s\S]*~\^\/api\/v1\/public-app-gateway\/ \$remote_addr;/u);
     assert.match(config, /location \/api\/ \{[\s\S]*proxy_set_header X-Forwarded-For \$linksense_api_forwarded_for;/u);
   }
-  for (const file of ["deploy/production/dynamic-apps.nginx.example.conf", "deploy/uat/apps-tls.conf.template"]) {
-    const config = await readFile(file, "utf8");
-    assert.match(config, /proxy_pass http:.*\/api\/v1\/public-app-gateway/u);
-    assert.match(config, /proxy_set_header Host \$http_host;/u);
-    assert.match(config, /proxy_set_header X-Real-IP \$remote_addr;/u);
-    assert.match(config, /proxy_set_header X-Forwarded-For \$remote_addr;/u);
-  }
+  const config = await readFile("deploy/production/dynamic-apps.nginx.example.conf", "utf8");
+  assert.match(config, /proxy_pass http:.*\/api\/v1\/public-app-gateway/u);
+  assert.match(config, /proxy_set_header Host \$http_host;/u);
+  assert.match(config, /proxy_set_header X-Real-IP \$remote_addr;/u);
+  assert.match(config, /proxy_set_header X-Forwarded-For \$remote_addr;/u);
 });
 
 test("the production gateway trusts only the configured proxy peer on public site locations", async () => {

@@ -1,10 +1,153 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { administratorId, runSmokeCommand, runManager, verifyManagerInstall, verifyManagerReady, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+
+test("installation accepts only a canonical administrator UUID and never reports the raw response", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  assert.equal(administratorId({ user: { id } }), id)
+  for (const invalid of [null, {}, { user: null }, ...[null, 17, [id], "", id + "\n", id + " ", "--version", "-".repeat(36), "private-value"].map(id => ({ user: { id } }))]) {
+    assert.throws(() => administratorId(invalid), { message: "Invalid administrator identity" })
+  }
+})
+
+test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense shell $()-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  writeFileSync(path.join(directory, "entry.sh"), 'printf "%s" "$1"\n')
+  const result = await runSmokeCommand("sh", ["./entry.sh", "fixture value"], { cwd: directory })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, "fixture value")
+})
+
+test("the manager smoke invokes the binary with explicit actions and consumes only complete JSON streams", async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-manager-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const manager = path.join(directory, "manager")
+  writeFileSync(manager, `#!/bin/sh
+set -eu
+test "$*" = "$EXPECTED"
+printf '%s\\n' "$EVENTS"
+`, { mode: 0o700 })
+  const run = async (command, args, options) => {
+    const result = await runSmokeCommand(command, args, options)
+    assert.equal(result.code, 0)
+    return result.stdout.trim()
+  }
+  for (const [action, args] of [["install", "--yes install full"], ["repair", "--yes repair"], ["upgrade", "--yes upgrade"], ["status", "status"], ["plan", "plan full"], ["check-convert", "check-convert full"], ["convert", "--yes convert full"], ["resume", "--yes resume"]]) {
+    const events = [{ type: "start" }, { type: "finish", exit_code: 0 }].map(value => ({ action, elapsed_ms: 0, ...value }))
+    const lines = events.map(value => JSON.stringify(value))
+    const check = output => runManager(run, manager, action, "full", { EXPECTED: "--json " + args, EVENTS: output })
+    assert.deepEqual(await check(lines.join("\n")), events)
+    for (const invalid of ["", lines[0], lines[1], `untrusted-output\n${lines[1]}`, [lines[0], lines[1].replace(action, "wrong")].join("\n"),
+      [lines[0], lines[1].replace('"exit_code":0', '"exit_code":1')].join("\n"),
+      [lines[0], lines[0].replace('"start"', '"failure"'), lines[1]].join("\n")]) {
+      await assert.rejects(check(invalid), error => !error.message.includes("untrusted-output"))
+    }
+  }
+})
+
+test("manager network diagnostics require all four checks even when the process reports success", async () => {
+  const probes = ["terminal", "docker", "credentials", "pull"].map(code => ({ type: "network", code, source: "pass" }))
+  const check = events => runManager(async (_, args) => {
+    assert.deepEqual(args, ["--json", "--yes", "network"])
+    return [{ type: "start" }, ...events, { type: "finish", exit_code: 0 }]
+      .map(event => JSON.stringify({ action: "network", elapsed_ms: 0, ...event })).join("\n")
+  }, "manager", "network", "full", {})
+  await check(probes)
+  for (const probe of probes) {
+    await assert.rejects(check(probes.filter(event => event !== probe)), /network checks/u)
+    await assert.rejects(check(probes.map(event => event === probe ? { ...event, source: "fail" } : event)), /network checks/u)
+  }
+  await assert.rejects(check([...probes, probes[0]]), /network checks/u)
+  await assert.rejects(check([...probes.slice(0, -1), { ...probes[3], code: "untrusted-output" }]),
+    error => error.message.includes("network checks") && !error.message.includes("untrusted-output"))
+})
+
+test("manager interruption waits for a verified image and the process cleanup", async () => {
+  const result = await runSmokeCommand(process.execPath, ["-e", `
+    process.on("SIGINT", () => { console.log("clean"); process.exitCode = 130; clearInterval(timer) })
+    const timer = setInterval(() => {}, 100)
+    console.log(JSON.stringify({type:"pull"}))
+    setTimeout(() => console.log(JSON.stringify({type:"image"})), 50)
+  `], { interruptAfterImage: true, timeout: 2500 })
+  assert.equal(result.code, 130)
+  assert.match(result.stdout, /"image"\}\nclean\n$/u)
+})
+
+test("manager cold install requires all verified images, final stage and real Full capability probe", () => {
+  const images = { IMAGE_BUSYBOX: "pinned", IMAGE_DOCLING: "pinned", IMAGE_ELASTICSEARCH: "pinned" }
+  const events = [
+    { type: "stage", step: 7, total: 7 },
+    { type: "image", image: "BUSYBOX", source: "cache" },
+    { type: "image", image: "DOCLING", source: "origin" },
+    { type: "image", image: "ELASTICSEARCH", source: "origin" },
+    { type: "probe", code: "full" },
+  ]
+  verifyManagerInstall(events, "full", images)
+  verifyManagerInstall(events.slice(0, 2), "core", images)
+  for (const event of events) assert.throws(() => verifyManagerInstall(events.filter(value => value !== event), "full", images))
+  assert.throws(() => verifyManagerInstall([...events, events[1]], "full", images))
+  assert.throws(() => verifyManagerInstall([...events.slice(0, -1), { type: "probe", code: "started" }], "full", images))
+})
+
+test("cold install peaks count the largest drop in each available resource, including transient pressure", () => {
+  const initial = { availableKiB: 8000, diskKiB: 20000, inodes: 500 }
+  assert.deepEqual(resourcePeaks([initial, { availableKiB: 4000, diskKiB: 15000, inodes: 510 },
+    { availableKiB: 8500, diskKiB: 12000, inodes: 150 }, initial]), {
+    samples: 4, memoryKiB: 4000, diskKiB: 8000, inodes: 350,
+  })
+  assert.deepEqual(resourcePeaks([initial, { ...initial, availableKiB: 8100 }]), {
+    samples: 2, memoryKiB: 0, diskKiB: 0, inodes: 0,
+  })
+})
+
+test("CPU compatibility warnings stay out of machine-readable installation status", async () => {
+  const result = await runSmokeCommand("sh", ["-ec", `
+    . ./linksense-host.sh
+    host_cpu_mode
+    printf '%s\\n' '{"version":"v0.3.16","edition":"core","ready":true,"pending":false}'
+  `], { cwd: path.resolve(import.meta.dirname, "../deploy/release"), env: { LINKSENSE_CLI_LANGUAGE: "zh-CN", LINKSENSE_CPU_QUOTA_MODE: "compatible" } })
+  assert.equal(result.code, 0)
+  verifyReadyStatus(JSON.parse(result.stdout), "core", "v0.3.16")
+  assert.match(result.stderr, /CPU 兼容模式/u)
+  const malformed = await runSmokeCommand("sh", ["-c", "echo broken; echo '{}' >&2; exit 7"])
+  assert.equal(malformed.code, 7)
+  assert.throws(() => JSON.parse(malformed.stdout))
+})
+
+test("only a completed install at or below the edition deadline meets the budget", () => {
+  for (const [edition, limitMs] of [["core", 300_000], ["full", 600_000]]) {
+    assert.deepEqual(installationBudget(edition, limitMs), { elapsedMs: limitMs, limitMs, passed: true })
+    assert.equal(installationBudget(edition, limitMs + 0.1).passed, false)
+    assert.throws(() => installationBudget(edition, -1))
+  }
+  assert.throws(() => installationBudget("unknown", 1))
+})
+
+test("published assets must report the exact ready instance through the manager", () => {
+  const status = { type: "status", code: "ready", version: "v0.3.16", edition: "full", port: 18081 }
+  const check = events => verifyManagerReady(events, "full", "v0.3.16", 18081)
+  check([{ type: "start" }, status, { type: "finish" }])
+  for (const changes of [{ code: "pending" }, { code: "unavailable" }, { code: undefined }, { edition: "core" }, { version: "v0.3.15" }, { port: 18082 }]) {
+    assert.throws(() => check([{ ...status, ...changes }]))
+  }
+  assert.throws(() => check([]))
+  assert.throws(() => check([status, status]))
+})
+
+test("a successful command cannot pass by converging later or reporting another installation", () => {
+  const status = { version: "v0.3.16", edition: "full", ready: true, pending: false }
+  const check = changes => verifyReadyStatus({ ...status, ...changes }, "full", "v0.3.16")
+  check({})
+  for (const changes of [{ ready: false }, { pending: true }, { pending: undefined }, { ready: "true" }, { version: "v0.3.15" }, { edition: "core" }]) {
+    assert.throws(() => check(changes))
+  }
+})
 
 test("installation HTTPS uses the distribution's available CA bundle and fails closed when none exists", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "linksense-ca-bundle-"))
@@ -103,10 +246,14 @@ test("repair and upgrade verification reject changed secrets or replaced persist
   }
 })
 
-test("a zero-exit runtime process is insufficient without its exact completion marker", () => {
+test("a zero-exit runtime process requires both the administrator identity and the exact completion marker", () => {
+  const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
+  const identity = "Administrator SHA256 " + createHash("sha256").update(id).digest("hex")
   const marker = "Installed runtime persistence probe passed."
-  assert.doesNotThrow(() => requireProbeCompletion(marker + "\n", marker))
-  for (const output of ["", "processing", `not ${marker}`]) assert.throws(() => requireProbeCompletion(output, marker))
+  assert.doesNotThrow(() => requireProbeCompletion(identity + "\n" + marker + "\n", id))
+  for (const output of ["", "processing", `not ${marker}`, identity, marker, `${identity}\nnot ${marker}`, `${identity}x\n${marker}`, `${identity}\n${identity}\n${marker}`]) {
+    assert.throws(() => requireProbeCompletion(output, id), error => !error.message.includes(id) && !error.message.includes(identity))
+  }
 })
 
 for (const edition of ["core", "full"]) {
