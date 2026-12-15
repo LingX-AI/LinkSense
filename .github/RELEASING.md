@@ -80,11 +80,34 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 基线采用 `baseline-RUN_ID-ATTEMPT` 标签，与 `vMAJOR.MINOR.PATCH` 产品标签分离。基线扫描不代替产品发布时对最终 13 个镜像角色的重新扫描。详细边界见 [基线说明](../deploy/baselines/README.md)。
 
+## 通过 GitHub Actions 发布 Agent 分包
+
+每个新的 `@linksense/ai-adapter` 版本先发布分包，再发布产品或独立运行时。分包只通过 [Publish Agent Packages](workflows/release-agent-packages.yml) 发布。配置只存放在 GitHub Actions，无需本地 env 文件或上传凭据。签名密钥的配置见[独立发布 Agent Runtime](#独立发布-agent-runtime)。
+
+| 配置名 | GitHub Actions 位置 | 用途 |
+| --- | --- | --- |
+| `OSS_BUCKET` | `agent-runtime-production` 环境 Secret | 广州地域的 OSS 桶名 |
+| `OSS_ACCESS_KEY_ID` | 同一环境 Secret | 分包上传身份 |
+| `OSS_ACCESS_KEY_SECRET` | 同一环境 Secret | 与上传身份配对的密钥 |
+| `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` | 仓库 Variable | 公开下载域名，只填主机名，不含协议、端口或路径 |
+
+在仓库 **Settings → Environments** 中将该环境限制为 `main` 分支。上传身份仅需目标桶 `linksense/agent-packages/*` 下的 [`oss:GetObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/headobject) 和 [`oss:PutObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/put-object) 权限。升级 [ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/ossutil-overview) 时同步核对官方 Linux x86_64 压缩包的 SHA-256。
+
+CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
+
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和 Worker 隔离，再扫描六个归档。
+2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
+3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先将六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 上传到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+
+如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。只有同步验证通过后再继续发布产品或运行时。
+
+Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
+
 ## 独立发布 Agent Runtime
 
 首次上线时先按上节维护并采用已移出 Codex 的 Worker 基线，再依次发布 Agent 分包和产品版本。将 Ed25519 公钥（SPKI DER，Base64）配置为仓库变量 `LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY`。在 GitHub 的 `agent-runtime-production` 环境中，仅允许名为 `main` 的分支，私钥（PKCS#8 DER，Base64）仅保存为该环境的 Secret `LINKSENSE_AGENT_RUNTIME_SIGNING_KEY`。只有公钥进入 Controller 镜像。正式镜像必须配置公钥。轮换签名密钥需要先部署包含新信任公钥的 Controller。
 
-每个新的 `@linksense/ai-adapter` 版本都要先由发布人从通过 CI 和 Security 的 `main` 提交手动运行 `Publish Agent Packages`。该工作流分别在 Linux amd64 和 arm64 上构建 Codex、Pi、DSH，使用临时密钥验证按需下载与只读挂载，并使用精简 Worker 做隔离测试。扫描通过后，受保护的发布任务签署六个归档的版本、大小和 SHA-256 清单，发布到 `agent-packages-vX.Y.Z`，保留产品的 Latest 标记。禁止覆盖已有版本。产品或独立运行时发布前必须能用内置公钥验证对应的下载。同步 Worker 镜像到 ACR 时不会同步这些 GitHub Release 附件。
+按[分包发布流程](#通过-github-actions-发布-agent-分包)发布并验证对应版本的 Agent 下载。同步 Worker 镜像到 ACR 时不会同步这些附件。
 
 分支验证可手动运行 `Verify application images`。它在临时目录使用一次性密钥，无需发布。源码开发与 UAT 使用 `worker-dev`，直接解压同一套构建产物。
 

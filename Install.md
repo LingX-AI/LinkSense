@@ -180,10 +180,14 @@ default chat model and test the connection. The setup resumes from saved
 settings if interrupted. No Agent environment variable is required.
 
 The release Worker contains the shared execution service. On first use, the
-Controller downloads only the requested Agent for its Linux architecture from
-LinkSense GitHub Releases. Allow HTTPS access to `github.com`,
+Controller downloads only the requested Agent for its Linux architecture.
+Allow outbound HTTPS to the CDN hostname in the Controller image's
+`LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` and to `github.com`,
 `release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
-It checks the signed manifest, archive size and SHA-256, mounts the cached
+If the CDN is unavailable or verification fails, the Controller discards
+partial files and retries from GitHub Releases. Images without a CDN hostname
+use GitHub directly. Both sources require the same signature, version, archive
+size and SHA-256 checks. The Controller mounts the verified
 package read-only and tests startup before saving your choice. If preparation
 fails, restore connectivity and retry in the same screen. Cached packages are
 reused across restarts. No CLI or package manager setup is required on the host.
