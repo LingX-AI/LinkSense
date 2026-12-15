@@ -185,10 +185,10 @@ const managedClis = process.env.LINKSENSE_AGENT_TRANSPORT !== 'acp'
 
 // Use the OS proxy without sending browser cookies. Electron fetch cancels
 // manual redirects, so expose GitHub's Location to the download allowlist first.
-function runtimeRequest(url: URL, { signal }: RequestInit): Promise<Response> {
+function runtimeRequest(url: URL, { signal, headers }: RequestInit): Promise<Response> {
   signal?.throwIfAborted()
   if (url.hostname !== 'github.com') {
-    return net.fetch(url.href, { signal, redirect: 'error', credentials: 'omit', cache: 'no-store' })
+    return net.fetch(url.href, { signal, headers, redirect: 'error', credentials: 'omit', cache: 'no-store' })
   }
   return new Promise((resolve, reject) => {
     const request = net.request({ url: url.href, credentials: 'omit', redirect: 'manual' })

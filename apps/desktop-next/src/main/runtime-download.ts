@@ -26,11 +26,12 @@ function integrity(valid: boolean): asserts valid {
 
 const networkFailure = () => new Error('RUNTIME_NETWORK')
 
-async function responseBody(request: Request, source: string, size: number, signal: AbortSignal) {
+async function responseBody(request: Request, source: string, size: number, signal: AbortSignal, offset: number) {
   const url = new URL(source)
   const approved = ['github.com', 'registry.npmjs.org', 'downloads.claude.ai']
   integrity(approved.includes(url.hostname) && url.protocol === 'https:' && !url.port && !url.username && !url.password)
-  let response = await request(url, { signal, redirect: 'manual' }).catch(() => { throw networkFailure() })
+  const headers = offset ? { Range: `bytes=${offset}-` } : undefined
+  let response = await request(url, { signal, headers, redirect: 'manual' }).catch(() => { throw networkFailure() })
   if (url.hostname === 'github.com' && response.status === 302) {
     await response.body?.cancel()
     const target = URL.parse(response.headers.get('location') ?? '')
@@ -38,14 +39,17 @@ async function responseBody(request: Request, source: string, size: number, sign
         !['release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) {
       throw new Error('RUNTIME_INTEGRITY')
     }
-    response = await request(target, { signal, redirect: 'error' }).catch(() => { throw networkFailure() })
+    response = await request(target, { signal, headers, redirect: 'error' }).catch(() => { throw networkFailure() })
   }
-  if (!response.body || response.status !== 200) {
+  if (!response.body || response.status !== (offset ? 206 : 200)) {
     await response.body?.cancel()
     throw networkFailure()
   }
   const length = response.headers.get('content-length')
-  if (length !== null && Number(length) !== size) {
+  const valid = offset
+    ? length === String(size - offset) && response.headers.get('content-range') === `bytes ${offset}-${size - 1}/${size}`
+    : length === null || Number(length) === size
+  if (!valid) {
     await response.body.cancel()
     throw new Error('RUNTIME_INTEGRITY')
   }
@@ -55,6 +59,7 @@ async function responseBody(request: Request, source: string, size: number, sign
 async function download(
   asset: RuntimeAsset, path: string, signal: AbortSignal, progress: Progress, request: Request,
 ): Promise<void> {
+  let resumed = false
   for (const [index, url] of asset.urls.entries()) {
     signal.throwIfAborted()
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
@@ -62,11 +67,21 @@ async function download(
     let received = 0
     let lastUpdate = 0
     async function* chunks() {
-      const reader = (await responseBody(request, url, asset.bytes, deadline)).getReader()
+      const openReader = async () => (await responseBody(request, url, asset.bytes, deadline, received)).getReader()
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined = await openReader()
       try {
         for (;;) {
           deadline.throwIfAborted()
-          const chunk = await reader.read().catch(() => { throw networkFailure() })
+          const chunk = await reader.read().catch(() => null)
+          if (!chunk) {
+            // A failed reader is already closed. Keep the same staging file, hash and deadline.
+            reader = undefined
+            deadline.throwIfAborted()
+            if (resumed || !received || received >= asset.bytes) throw networkFailure()
+            resumed = true
+            reader = await openReader()
+            continue
+          }
           if (chunk.done) return
           received += chunk.value.byteLength
           integrity(received <= asset.bytes)
@@ -79,7 +94,7 @@ async function download(
           }
         }
       } finally {
-        await reader.cancel().catch(() => { throw networkFailure() })
+        await reader?.cancel().catch(() => { throw networkFailure() })
       }
     }
     try {

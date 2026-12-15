@@ -107,6 +107,69 @@ test('allows only network failures to fall back to the byte-identical Codex regi
   assert.deepEqual(visited, [github, registry])
 })
 
+function interrupted(prefix = bytes.subarray(0, 3), abort?: AbortController) {
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(prefix) },
+    pull(controller) {
+      abort?.abort()
+      controller.error(new TypeError('net::ERR_CONNECTION_CLOSED'))
+    },
+  }, { highWaterMark: 0 }), { headers: { 'accept-ranges': 'bytes' } })
+}
+
+const rangeHeaders = { 'content-range': 'bytes 3-6/7', 'content-length': '4' }
+
+test('resumes a broken transfer once from the last byte written under the same deadline and digest', async t => {
+  const { root } = await fixture(t)
+  const updates: number[] = []
+  const ranges: (string | null)[] = []
+  const deadlines = new Set<AbortSignal | null | undefined>()
+  const path = await installRuntimeAsset(root, asset, signal, n => updates.push(n), async (_, init) => {
+    deadlines.add(init.signal)
+    ranges.push(new Headers(init.headers).get('range'))
+    return ranges.length === 1 ? interrupted() : new Response(bytes.subarray(3), { status: 206, headers: rangeHeaders })
+  })
+  assert.deepEqual(ranges, [null, 'bytes=3-'])
+  assert.equal(deadlines.size, 1)
+  assert.equal(updates.lastIndexOf(0), 0)
+  assert.equal(updates.at(-1), bytes.length)
+  assert.deepEqual(await readFile(path), bytes)
+})
+
+test('rejects ignored or malformed ranges, corrupt suffixes and repeated interruptions without publishing', async t => {
+  const { root, cache } = await fixture(t)
+  const suffix = bytes.subarray(3)
+  for (const [response, error] of [
+    [new Response(bytes), /RUNTIME_NETWORK/],
+    [new Response(suffix, { status: 206, headers: { 'content-range': 'bytes 3-6/7' } }), /RUNTIME_INTEGRITY/],
+    [new Response(suffix, { status: 206, headers: { ...rangeHeaders, 'content-length': '7' } }), /RUNTIME_INTEGRITY/],
+    [new Response(suffix, { status: 206, headers: { ...rangeHeaders, 'content-range': 'bytes 2-5/7' } }), /RUNTIME_INTEGRITY/],
+    [new Response(Buffer.alloc(4), { status: 206, headers: rangeHeaders }), /RUNTIME_INTEGRITY/],
+    [new Response(interrupted().body, { status: 206, headers: rangeHeaders }), /RUNTIME_NETWORK/],
+  ] as const) {
+    let calls = 0
+    await assert.rejects(installRuntimeAsset(root, asset, signal, () => {}, async () =>
+      ++calls === 1 ? interrupted() : response), error)
+    assert.equal(calls, 2)
+    assert.deepEqual(await readdir(cache), [])
+  }
+})
+
+test('does not reconnect after cancellation or without a partial prefix', async t => {
+  const { root, cache } = await fixture(t)
+  for (const prefix of [Buffer.alloc(0), bytes, bytes.subarray(0, 3)]) {
+    const controller = new AbortController()
+    const cancel = prefix.length === 3
+    let calls = 0
+    await assert.rejects(installRuntimeAsset(root, asset, controller.signal, () => {}, async () => {
+      calls++
+      return interrupted(prefix, cancel ? controller : undefined)
+    }), cancel ? { name: 'AbortError' } : /RUNTIME_NETWORK/)
+    assert.equal(calls, 1)
+    assert.deepEqual(await readdir(cache), [])
+  }
+})
+
 test('rejects unsafe redirects, lengths and digests without attempting a mirror or publishing data', async t => {
   const { root, cache } = await fixture(t)
   for (const response of [
