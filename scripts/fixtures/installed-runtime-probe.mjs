@@ -10,9 +10,9 @@ import { parseConfig } from "./dist/config.js"
 import { createObjectStorage } from "./dist/adapters/object-storage.js"
 import { encryptJson, decryptJson } from "./dist/lib/crypto.js"
 
-const [operation, id, userId] = process.argv.slice(2)
+const [operation, id] = process.argv.slice(2)
 assert.ok(["seed", "verify"].includes(operation))
-for (const value of [id, userId]) assert.match(value, /^[0-9a-f-]{36}$/u)
+assert.match(id, /^[0-9a-f-]{36}$/u)
 const config = parseConfig()
 const text = `LinkSense installation verification ${id} 中文持久化验证`
 const bytes = Buffer.from(text)
@@ -24,9 +24,9 @@ const redis = new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPe
 let phase = "database"
 try {
   await database.connect()
-  const result = await database.query('SELECT id, role FROM users WHERE id = $1', [userId])
+  const result = await database.query("SELECT id FROM users WHERE role = 'admin'")
   assert.equal(result.rows.length, 1, "Initialized administrator was not preserved")
-  assert.equal(result.rows[0].role, "admin")
+  const administratorDigest = createHash("sha256").update(result.rows[0].id).digest("hex")
   const migrations = await database.query('SELECT count(*)::int AS count FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
   assert.ok(migrations.rows[0].count > 0, "Database migrations were not applied")
   phase = "object storage initialization"
@@ -68,7 +68,7 @@ try {
     assert.ok(lexical.some(hit => hit.parentId === id && hit.parentText === text), "Persisted lexical retrieval failed")
     assert.ok(dense.some(hit => hit.parentId === id && hit.parentText === text), "Persisted vector retrieval failed")
   }
-  process.stdout.write("Installed runtime persistence probe passed.\n")
+  process.stdout.write(`Administrator SHA256 ${administratorDigest}\nInstalled runtime persistence probe passed.\n`)
 } catch {
   // Avoid dumping connection strings or complete external responses to CI.
   process.stderr.write(`Installed runtime persistence probe failed (${phase}).\n`)

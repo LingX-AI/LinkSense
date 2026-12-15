@@ -67,6 +67,8 @@ export async function runFullInstallationProbe(
   await client.verifyHybridChunker({
     tokenizer,
     maxTokens,
+    // The first table chunk can include cold tokenizer initialization.
+    taskTimeoutMs: 60_000,
     document: {
       filename: "linksense-hybrid-table.json",
       json: hybridTableDocument(),
