@@ -1219,10 +1219,10 @@ export function ConversationPage({
   const rawModelPreference = modelPreferenceQuery.data
   // Preserve the account-wide saved preference when changing task Agent.
   const modelPreference = useMemo(
-    () => textOnly && rawModelPreference
-      ? modelPreferenceForAlternativeHarness(rawModelPreference)
+    () => activeHarness !== "codex" && rawModelPreference
+      ? modelPreferenceForAlternativeHarness(rawModelPreference, activeHarness)
       : rawModelPreference,
-    [textOnly, rawModelPreference]
+    [activeHarness, rawModelPreference]
   )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({

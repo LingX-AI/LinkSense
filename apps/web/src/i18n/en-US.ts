@@ -4788,6 +4788,10 @@ export const enUS = {
       currentChoice: "This is the current default Agent.",
       choose: "Choose an Agent",
       fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
+      claudeTasks:
+        "Supports plans, goals, workspace files, knowledge bases, and LinkSense tools.",
+      claudeModel:
+        "Configure a Claude model for Claude Agent. Anthropic supports only Claude models when using a gateway.",
       textTasks:
         "Supports plans, goals, files, knowledge bases, LinkSense tools, and workspace commands.",
       unavailable: "Unavailable in the current runtime environment.",

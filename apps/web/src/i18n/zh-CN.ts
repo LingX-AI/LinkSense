@@ -4461,6 +4461,10 @@ export const zhCN = {
       currentChoice: "当前使用的默认 Agent。",
       choose: "选择 Agent",
       fullFeatures: "支持文本任务以及文件、工具、计划和目标等功能。",
+      claudeTasks:
+        "支持计划、目标、工作区文件、知识库和 LinkSense 工具。",
+      claudeModel:
+        "请为 Claude Agent 配置 Claude 模型。Anthropic 仅支持通过网关使用 Claude 系列模型。",
       textTasks:
         "支持计划、目标、文件、知识库、LinkSense 工具和工作区命令。",
       unavailable: "当前运行环境不可用。",

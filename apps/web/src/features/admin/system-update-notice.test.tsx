@@ -1,4 +1,4 @@
-import type { SystemUpdateStatus } from "@linksense/shared"
+import type { AiHarnessKind, SystemUpdateStatus } from "@linksense/shared"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import {
@@ -39,7 +39,7 @@ const priorityState = vi.hoisted(() => ({
   clientUpdate: null as string | null,
   bootstrap: null as {
     maintenance?: { active: boolean }
-    ai_harness?: "codex" | "pi" | "dsh"
+    ai_harness?: AiHarnessKind
     default_ai_harness_inherited?: boolean
   } | null,
 }))
@@ -162,7 +162,7 @@ describe("system update notice", () => {
     expect(dialog).toHaveAccessibleDescription(
       "当前默认使用 Pi。你可以随时在设置中切换，已有任务会继续使用原来的 Agent。"
     )
-    for (const name of ["Codex", "Pi", "DeepSeek Harness"]) {
+    for (const name of ["Codex", "Pi", "DeepSeek Harness", "Claude Agent"]) {
       expect(within(dialog).getByText(name)).toBeVisible()
     }
     const link = within(dialog).getByRole("link", { name: "查看 Agent 设置" })

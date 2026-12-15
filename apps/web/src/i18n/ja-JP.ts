@@ -5077,6 +5077,10 @@ export const jaJP = {
       currentChoice: "現在使用中の既定のエージェントです。",
       choose: "エージェントを選択",
       fullFeatures: "テキストタスク、ファイル、ツール、プラン、目標に対応します。",
+      claudeTasks:
+        "プラン、目標、ワークスペースのファイル、ナレッジベース、LinkSense ツールに対応します。",
+      claudeModel:
+        "Claude Agent には Claude モデルを設定してください。ゲートウェイ経由での利用は、Anthropic では Claude モデルのみサポートされています。",
       textTasks:
         "プラン、目標、ファイル、ナレッジベース、LinkSense のツール、ワークスペースでのコマンド実行に対応します。",
       unavailable: "現在の実行環境では利用できません。",

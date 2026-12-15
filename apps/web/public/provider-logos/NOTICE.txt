@@ -1,6 +1,9 @@
 Brand icons for Codex, DeepSeek, Tavily, Brave, Exa, Google and SearXNG are from LobeHub Icons (MIT).
 Source: https://github.com/lobehub/lobe-icons/tree/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons
 
+The Claude icon is from Simple Icons (CC0 1.0), distributed by react-icons as SiClaude.
+Source: https://simpleicons.org/?q=claude
+
 The DSH icon is from DeepSeek Harness (MIT).
 Source: https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/apps/desktop/resources/icon.svg
 

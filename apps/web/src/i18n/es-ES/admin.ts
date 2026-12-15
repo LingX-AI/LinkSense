@@ -240,6 +240,10 @@ export const adminMessages = {
       currentChoice: "Este es el agente predeterminado actual.",
       choose: "Elige un agente",
       fullFeatures: "Admite tareas de texto, archivos, herramientas, planes y objetivos.",
+      claudeTasks:
+        "Admite planes, objetivos, archivos del espacio de trabajo, bases de conocimiento y herramientas de LinkSense.",
+      claudeModel:
+        "Configura un modelo de Claude para Claude Agent. Al usar una puerta de enlace, Anthropic solo admite modelos de Claude.",
       textTasks:
         "Admite planes, objetivos, archivos, bases de conocimiento, herramientas de LinkSense y comandos del espacio de trabajo.",
       unavailable: "No está disponible en el entorno de ejecución actual.",

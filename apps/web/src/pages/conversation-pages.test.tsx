@@ -499,6 +499,8 @@ describe("archived conversation pagination", () => {
     ["codex", "Codex", "pi", "Pi"],
     ["pi", "Pi", "dsh", "DeepSeek Harness"],
     ["dsh", "DeepSeek Harness", "codex", "Codex"],
+    ["claude", "Claude Agent", "pi", "Pi"],
+    ["codex", "Codex", "claude", "Claude Agent"],
   ] as const)(
     "switches the header icon from the %s default to the saved task's Agent",
     async (initial, initialName, saved, savedName) => {
@@ -525,7 +527,7 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "shows the effective effort for a new %s task and retains ultra in an existing Codex task",
     async (harness) => {
       const preference = modelPreference()
@@ -548,6 +550,27 @@ describe("archived conversation pagination", () => {
       expect(codexPicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(3)
     }
   )
+
+  it("updates the effort when navigating from Pi to Claude with a saved minimal preference", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "minimal"
+    preference.models = preference.models.map((model) => ({
+      ...model,
+      supported_reasoning_efforts: ["minimal", "medium", "high"],
+    }))
+    renderPrewarmPage("pi", "claude", false, preference)
+    const user = userEvent.setup()
+    const openPicker = async () => {
+      await user.click(await screen.findByRole("button", { name: "选择模型与推理强度" }))
+      const picker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      return picker.querySelectorAll("[data-reasoning-effort-point]")
+    }
+    expect(await openPicker()).toHaveLength(3)
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    await screen.findByRole("heading", { name: "已有任务" })
+    expect(await openPicker()).toHaveLength(2)
+  })
 
   it("filters efforts using the persisted Agent when the system default is Codex", async () => {
     const preference = modelPreference()
@@ -597,19 +620,25 @@ describe("archived conversation pagination", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "发送" })).toBeEnabled())
   })
 
-  it("explains that the Agent has no compatible model when every model only offers ultra", async () => {
-    const preference = modelPreference()
-    preference.selected_reasoning_effort = "ultra"
-    preference.models[0]!.supported_reasoning_efforts = ["ultra"]
-    preference.models[0]!.default_reasoning_effort = "ultra"
-    renderPrewarmPage("dsh", "codex", false, preference)
-    const user = userEvent.setup()
-    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
-    expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
-  })
+  it.each([["dsh", "ultra"], ["claude", "minimal"]] as const)(
+    "disables sending when %s has no compatible model and every model only offers %s",
+    async (harness, effort) => {
+      const preference = modelPreference()
+      preference.selected_reasoning_effort = effort
+      preference.models = preference.models.map((model) => ({
+        ...model,
+        supported_reasoning_efforts: [effort],
+        default_reasoning_effort: effort,
+      }))
+      renderPrewarmPage(harness, "codex", false, preference)
+      const user = userEvent.setup()
+      await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+      expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    }
+  )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "fills and focuses the composer from a starter prompt for %s",
     async (harness) => {
       renderPrewarmPage(harness)
@@ -628,7 +657,7 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "starts a new %s task in Plan mode without Codex prewarm or personal capabilities",
     async (harness) => {
       seedLocalDraft("new", {
@@ -667,7 +696,7 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "keeps unavailable native commands out of a new %s turn and strips Codex-only draft context",
     async (harness) => {
       seedLocalDraft("new", {
@@ -1440,8 +1469,8 @@ describe("existing task actions", () => {
     }
   )
 
-  it("hides manual compaction in the DeepSeek Harness overview", async () => {
-    renderExistingTask({ harness: "dsh" })
+  it.each(["dsh", "claude"] as const)("hides manual compaction in the %s overview", async (harness) => {
+    renderExistingTask({ harness })
     const overview = await screen.findByRole("region", {
       name: i18n.t("conversation.taskOverview.title"),
     })

@@ -5160,6 +5160,10 @@ export const ptBR = {
       currentChoice: "Este é o agente padrão atual.",
       choose: "Escolha um agente",
       fullFeatures: "Oferece suporte a tarefas de texto, arquivos, ferramentas, planos e objetivos.",
+      claudeTasks:
+        "Oferece suporte a planos, metas, arquivos do espaço de trabalho, bases de conhecimento e ferramentas do LinkSense.",
+      claudeModel:
+        "Configure um modelo Claude para o Claude Agent. Ao usar um gateway, a Anthropic oferece suporte apenas a modelos Claude.",
       textTasks:
         "Oferece suporte a planos, metas, arquivos, bases de conhecimento, ferramentas do LinkSense e comandos do espaço de trabalho.",
       unavailable: "Indisponível no ambiente de execução atual.",

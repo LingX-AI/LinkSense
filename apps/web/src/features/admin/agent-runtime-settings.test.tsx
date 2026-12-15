@@ -26,7 +26,8 @@ const latest = {
   notes: "Update runtime. <script>unsafe()</script>",
   components: {
     ...installed.current.components,
-    runtimes: { ...installed.current.components.runtimes, pi: "1.10.0" },
+    adapters: { ...installed.current.components.adapters, claude: "0.3.257" },
+    runtimes: { ...installed.current.components.runtimes, pi: "1.10.0", claude: "2.1.257" },
   },
 }
 const updated = { version: latest.version, components: latest.components }
@@ -94,6 +95,11 @@ describe("Agent runtime updates", () => {
     const pi = screen.getByRole("radio", { name: "Pi" })
     const deepSeek = screen.getByRole("radio", { name: "DeepSeek Harness" })
     const group = screen.getByRole("radiogroup")
+    const claude = screen.getByRole("radio", { name: "Claude Agent" })
+    expect(claude).toHaveAttribute("aria-disabled", "true")
+    await user.click(claude)
+    expect(claude).not.toBeChecked()
+    expect(claude).toHaveAccessibleDescription(i18n.t("admin.aiHarness.unavailable"))
 
     function expectChecked(agent: HTMLElement) {
       expect(agent).toBeChecked()
@@ -159,6 +165,10 @@ describe("Agent runtime updates", () => {
     expect(table.getByRole("rowheader", { name: "Pi" })).toBeVisible()
     expect(table.queryByRole("rowheader", { name: "DeepSeek Harness" })).toBeNull()
     expect(table.getByText("1.10.0")).toBeVisible()
+    expect(table.getByRole("rowheader", { name: "Claude Agent" })).toBeVisible()
+    expect(table.getByText("2.1.257")).toBeVisible()
+    expect(table.getByText("@anthropic-ai/claude-agent-sdk")).toBeVisible()
+    expect(table.getByText("0.3.257")).toBeVisible()
     await user.click(
       screen.getByRole("button", { name: i18n.t("admin.agentRuntime.install") })
     )

@@ -244,7 +244,7 @@ export function DefaultAgentSettings({
                   required
                   value={choice ?? settings.selected}
                   disabled={mutation.isPending}
-                  className="grid gap-3 @min-[42rem]/agent-picker:grid-cols-3"
+                  className="grid gap-3 @min-[28rem]/agent-picker:grid-cols-2 @min-[54rem]/agent-picker:grid-cols-4"
                   onValueChange={(value: unknown) => {
                     const parsed = aiHarnessKindSchema.safeParse(value)
                     if (parsed.success) {
@@ -255,6 +255,7 @@ export function DefaultAgentSettings({
                 >
                   {AI_HARNESS_KINDS.map((harness) => {
                     const id = `default-agent-${harness}`
+                    const version = runtime?.components.runtimes[harness]
                     const unavailable =
                       !settings.available.includes(harness) &&
                       !downloadable.includes(harness)
@@ -285,7 +286,7 @@ export function DefaultAgentSettings({
                           disabled={unavailable}
                           aria-labelledby={`${id}-name`}
                           aria-describedby={[
-                            runtime && versionId,
+                            version && versionId,
                             descriptionId,
                             current && currentId,
                           ]
@@ -308,13 +309,13 @@ export function DefaultAgentSettings({
                             >
                               {agentIdentity[harness].name}
                             </span>
-                            {runtime && (
+                            {version && (
                               <span
                                 id={versionId}
                                 translate="no"
                                 className="text-xs font-normal wrap-anywhere text-muted-foreground tabular-nums"
                               >
-                                {runtime.components.runtimes[harness]}
+                                {version}
                               </span>
                             )}
                           </span>
@@ -327,7 +328,9 @@ export function DefaultAgentSettings({
                                 ? "admin.aiHarness.unavailable"
                                 : harness === "codex"
                                   ? "admin.aiHarness.fullFeatures"
-                                  : "admin.aiHarness.textTasks"
+                                  : harness === "claude"
+                                    ? "admin.aiHarness.claudeTasks"
+                                    : "admin.aiHarness.textTasks"
                             )}
                           </span>
                         </span>
@@ -345,6 +348,11 @@ export function DefaultAgentSettings({
                   })}
                 </RadioGroup>
               </FieldSet>
+              {selected === "claude" && (
+                <p role="status" className="text-sm text-pretty text-muted-foreground">
+                  {t("admin.aiHarness.claudeModel")}
+                </p>
+              )}
               {needsDownload && (
                 <p role="status" className="text-sm text-muted-foreground">
                   {t("admin.aiHarness.downloadNotice")}
