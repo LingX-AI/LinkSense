@@ -20,7 +20,7 @@ func (m *managerUI) style(code, text string) string {
 // Use terminal colors and single-cell symbols so SSH needs no icon font.
 var actionIcons = map[string]string{
 	"install": "↓", "status": "◉", "doctor": "⊕", "network": "↔", "diagnose": "≡",
-	"resume": "↻", "start": "▶", "repair": "✚", "upgrade": "↑",
+	"resume": "↻", "start": "▶", "stop": "■", "repair": "✚", "upgrade": "↑",
 	"convert": "⇄", "uninstall": "−",
 }
 
@@ -74,6 +74,8 @@ func (m *managerUI) hint(r request) string {
 	switch r.Action {
 	case "install":
 		return m.text(r.Edition)
+	case "stop":
+		return m.text("stopServices")
 	case "status", "doctor", "network", "diagnose", "check-convert", "resume", "start", "uninstall":
 		return m.text(r.Action)
 	case "repair", "convert", "upgrade":
@@ -100,13 +102,14 @@ func (m *managerUI) doctorLine() string {
 }
 
 func (m *managerUI) renderMenu(height int) []string {
+	menuActions := m.actions
 	hint := m.hint(menuActions[m.selection])
 	rows := make([]string, 0, height)
 	rail := ""
 	if m.width >= 42 {
 		rail = m.style("2", "  │ ")
 	}
-	if height >= len(menuActions)+7 {
+	if height >= len(menuActions)+3 {
 		rows = append(rows, m.style("1;36", "  ◆  ")+m.style("1", m.text("choose")), rail)
 		height -= 2
 	}
@@ -114,7 +117,7 @@ func (m *managerUI) renderMenu(height int) []string {
 	first := min(max(0, m.selection-count/2), len(menuActions)-count)
 	for i := first; i < first+count; i++ {
 		r := menuActions[i]
-		if height >= len(menuActions)+5 && (r.Action == "status" || r.Action == "resume" || r.Action == "uninstall") {
+		if i > first && height >= len(menuActions)+3 && (oneOf(r.Action, "start", "stop", "uninstall", "status") || r.Action == "doctor" && menuActions[i-1].Action == "install") {
 			rows = append(rows, rail)
 		}
 		if r.Action == "check-convert" {
@@ -134,7 +137,7 @@ func (m *managerUI) renderMenu(height int) []string {
 		}
 		rows = append(rows, rail+m.choice(label, i == m.selection))
 	}
-	if height > count+4 {
+	if height > len(rows)+1 {
 		rows = append(rows, rail)
 	}
 	if rail != "" {
@@ -276,9 +279,13 @@ func (m *managerUI) details(width int) []string {
 				}
 			}
 			add(mark, formatEvent(m.lang, f))
+			if f.Type == "status" && f.Address != "" {
+				add(m.style("36", "↗"), f.Address)
+			}
 		}
 	}
-	if (m.screen == running || m.exit != 0) && p.stage.Step > 0 {
+	hasSteps := m.screen == running && oneOf(m.target.Action, "install", "upgrade", "convert", "resume", "repair") && p.stage.Step > 0
+	if !hasSteps && (m.screen == running || m.exit != 0) && p.stage.Step > 0 {
 		add(m.style("1;36", "◆"), m.style("1", formatEvent(m.lang, p.stage)))
 	}
 	if len(p.transfers) > 0 {
@@ -292,7 +299,7 @@ func (m *managerUI) details(width int) []string {
 			}
 			add(info, fmt.Sprintf("%s  %d/%d%s", m.text("verified"), done, p.total, bar))
 		}
-		if m.screen == running && p.stage.Step < 5 {
+		if !hasSteps && m.screen == running && p.stage.Step < 5 {
 			for _, e := range p.transfers {
 				add(m.style("2", "│"), formatEvent(m.lang, e))
 			}
@@ -307,8 +314,8 @@ func (m *managerUI) details(width int) []string {
 	}
 	switch m.screen {
 	case running:
-		if len(rows) == 0 {
-			add(m.style("1;36", "◆"), m.text("working"))
+		if len(rows) == 0 && !hasSteps {
+			add(m.style("1;36", spinnerFrame(time.Since(m.started))), m.text("working"))
 		}
 	case confirm:
 		if m.target.Action != "install" {
@@ -385,7 +392,7 @@ func (m *managerUI) View() tea.View {
 		return tea.NewView(ansi.Truncate(m.text("resize")+" · 26×8", width, "…"))
 	}
 	title := m.text("title")
-	indicator := fmt.Sprintf("%02d / %02d", m.selection+1, len(menuActions))
+	indicator := fmt.Sprintf("%02d / %02d", m.selection+1, len(m.actions))
 	if m.screen != menu {
 		title = m.name(m.target)
 		indicator = ""
@@ -425,13 +432,22 @@ func (m *managerUI) View() tea.View {
 	} else {
 		rows = append(rows, brand+" "+lang+" "+strings.ReplaceAll(indicator, " ", ""), m.style("1", title))
 	}
-	if m.screen == menu && m.health.Type != "" {
-		rows = append(rows, m.doctorLine())
+	if m.screen == menu {
+		rows = append(rows, m.overviewLines(width, height-len(rows)-3)...)
+		if height-len(rows) > len(m.actions)+5 {
+			rows = append(rows, "")
+		}
 	} else if height >= 12 {
 		rows = append(rows, "")
 	}
 	if m.screen != menu && m.target.Action == "install" {
 		rows = append(rows, fmt.Sprintf("%s  ·  TCP %d", m.target.Version, m.target.Port))
+	} else if m.screen == confirm && m.target.Action == "upgrade" && m.target.Version != "" {
+		target := m.target.Version
+		if m.instance.Version != "" {
+			target = m.instance.Version + " → " + target
+		}
+		rows = append(rows, target)
 	} else if m.screen == confirm && m.target.Action == "convert" {
 		// Keep the approved release visible when details are paginated.
 		release := formatEvent(m.lang, event{Type: "release", Version: m.target.Version})
@@ -440,7 +456,7 @@ func (m *managerUI) View() tea.View {
 		}
 		rows = append(rows, release)
 	}
-	footer := m.text("menu")
+	footer := m.text("menu") + "  r " + m.text("refresh")
 	switch m.screen {
 	case menu:
 		rows = append(rows, m.renderMenu(height-len(rows)-1)...)
@@ -455,6 +471,7 @@ func (m *managerUI) View() tea.View {
 			}
 			footer = m.text("review")
 		case running:
+			rows = append(rows, m.stepRows(width, height-len(rows)-2, time.Now())...)
 			footer = m.text("stop")
 			if m.stopping {
 				footer = m.text("stopping")

@@ -17,6 +17,8 @@ type event struct {
 	Action    string `json:"action"`
 	Edition   string `json:"edition,omitempty"`
 	Version   string `json:"version,omitempty"`
+	Address   string `json:"-"`
+	Target    string `json:"-"`
 	Manifest  string `json:"manifest_sha256,omitempty"`
 	Port      int    `json:"port,omitempty"`
 	Code      string `json:"code,omitempty"`
@@ -40,5 +42,5 @@ type runner func(context.Context, request, func(event)) int
 
 // Wait for stateful work and service shutdown to complete even after Ctrl+C.
 func protected(action string, stage int) bool {
-	return action == "uninstall" || action == "start" || stage >= 5
+	return oneOf(action, "uninstall", "start", "stop") || stage >= 5
 }

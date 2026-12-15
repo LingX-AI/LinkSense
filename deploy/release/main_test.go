@@ -21,6 +21,14 @@ func TestArgumentsRequireDeliberateActionAndConfirmation(t *testing.T) {
 }
 
 func TestActionEnvironment(t *testing.T) {
+	for _, line := range []string{"stop", "--json stop", "--yes stop full", "--yes overview", "--yes check-update"} {
+		if _, ok := arguments(strings.Fields(line)); ok {
+			t.Errorf("accepted %q", line)
+		}
+	}
+	if _, ok := arguments([]string{"--yes", "stop"}); !ok {
+		t.Fatal("confirmed stop rejected")
+	}
 	t.Setenv("LINKSENSE_VERSION", "v0.3.16")
 	t.Setenv("LINKSENSE_HTTP_PORT", "8111")
 	o, ok := arguments([]string{"--json", "--yes", "install", "full"})

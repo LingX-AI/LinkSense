@@ -29,13 +29,19 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 	flows := [][]request{
 		install("core"), install("full"),
 		{{Action: "status"}}, {{Action: "doctor"}}, {{Action: "network", Version: initial.Version}}, {{Action: "diagnose"}},
-		{{Action: "resume"}}, {{Action: "start"}}, {{Action: "repair"}}, {{Action: "upgrade", Version: initial.Version}},
+		{{Action: "resume"}}, {{Action: "start"}}, {{Action: "stop"}}, {{Action: "repair"}}, {{Action: "upgrade", Version: initial.Version}},
 		convert("full"), convert("core"), {{Action: "uninstall"}},
 	}
-	if len(menuActions) != len(flows) {
-		t.Fatalf("tested %d of %d menu entries", len(flows), len(menuActions))
+	examples := map[request]event{}
+	for _, state := range []event{{Code: "fresh"}, {Code: "pending", Edition: "core"}, {Code: "ready", Edition: "full"}, {Code: "stopped", Edition: "core"}} {
+		for _, action := range actionsFor(state) {
+			examples[action] = state
+		}
 	}
-	for row, flow := range flows {
+	if len(examples) != len(flows) {
+		t.Fatalf("tested %d of %d menu entries", len(flows), len(examples))
+	}
+	for _, flow := range flows {
 		last := flow[len(flow)-1]
 		t.Run(strings.TrimSpace(last.Action+" "+last.Edition), func(t *testing.T) {
 			var calls []request
@@ -65,6 +71,15 @@ func TestUIEveryMenuActionFromSelectionToResult(t *testing.T) {
 				replies = append(replies, append(facts, event{Type: "finish"}))
 			}
 			m := newUI(t.Context(), "en-US", initial, uiScript(&calls, replies...))
+			action := request{Action: flow[0].Action, Edition: flow[0].Edition}
+			if action.Action == "plan" {
+				action.Action = "install"
+			}
+			m.setInstance(examples[action])
+			row := slices.Index(m.actions, action)
+			if row < 0 {
+				t.Fatalf("missing menu entry %+v", action)
+			}
 			press := func(key rune) { uiDrain(t, m, uiKey(m, key)) }
 			for range row {
 				press(tea.KeyDown)

@@ -34,15 +34,22 @@ func TestUIStartsLocalDoctorWithoutInstallingOrChangingSelection(t *testing.T) {
 			if msg.Type == "failure" {
 				finish.Exit = 1
 			}
-			m := newUI(t.Context(), lang, request{}, uiScript(&calls, []event{msg, finish}))
+			installation := event{Type: "overview", Code: "fresh"}
+			if msg.Code == "installed" {
+				installation = event{Type: "overview", Code: "ready", Version: "v1.0.0", Edition: "full"}
+			}
+			m := newUI(t.Context(), lang, request{Version: "v1.0.0"}, uiScript(&calls, []event{installation, {Type: "finish"}}, []event{msg, finish}))
 			cmd := m.Init()
 			if cmd == nil || m.screen != menu || !strings.Contains(m.View().Content, "Doctor") {
 				t.Fatal("missing startup check")
 			}
+			_, cmd = m.Update(cmd())
 			uiKey(m, tea.KeyDown)
 			m.Update(cmd())
+			m.checkCancel()
+			m.background.Wait()
 			view := ansi.Strip(m.View().Content)
-			if m.screen != menu || m.selection != 1 || len(calls) != 1 || calls[0] != (request{Action: "doctor"}) ||
+			if m.screen != menu || m.selection != 1 || len(calls) != 2 || calls[0].Action != "overview" || calls[1] != (request{Action: "doctor"}) ||
 				!strings.Contains(view, "Doctor") || strings.Contains(view, "✓") != (msg.Type == "doctor") {
 				t.Fatalf("%s %s: %s", lang, msg.Code, view)
 			}
@@ -166,6 +173,11 @@ func TestUIDoctorAdvisoryIsNotAnInteractiveCommandFailure(t *testing.T) {
 
 func TestUIForegroundPreviewSupersedesSlowDoctor(t *testing.T) {
 	m := newUI(t.Context(), "en-US", request{}, func(ctx context.Context, r request, send func(event)) int {
+		if r.Action == "overview" {
+			send(event{Type: "overview", Code: "fresh"})
+			send(event{Type: "finish"})
+			return 0
+		}
 		if r.Action == "doctor" {
 			<-ctx.Done()
 			send(event{Type: "failure", Code: "docker"})
@@ -180,6 +192,7 @@ func TestUIForegroundPreviewSupersedesSlowDoctor(t *testing.T) {
 	if background == nil {
 		t.Fatal("expected automatic Doctor")
 	}
+	_, background = m.Update(background())
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
 	m.Update(background())
 	if v := ansi.Strip(m.View().Content); m.screen != result || m.target.Action != "plan" || !strings.Contains(v, "[storage]") || strings.Contains(v, "[docker]") {
@@ -210,6 +223,7 @@ func TestUIInstallConfirmsPinnedPreviewAndRetriesSafely(t *testing.T) {
 	}
 	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, plan,
 		[]event{{Type: "failure", Code: "pull"}, {Type: "finish", Exit: 1}}, plan, []event{{Type: "finish"}}))
+	m.setInstance(event{Code: "fresh"})
 	uiKey(m, tea.KeyDown)
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
 	if m.screen != confirm || len(calls) != 1 || calls[0] != (request{Action: "plan", Edition: "full"}) {
@@ -245,6 +259,7 @@ func TestUIIncompleteOrFailedPlanNeverOffersInstall(t *testing.T) {
 	} {
 		var calls []request
 		m := newUI(t.Context(), "en-US", request{}, uiScript(&calls, plan))
+		m.setInstance(event{Code: "fresh"})
 		uiDrain(t, m, uiKey(m, tea.KeyEnter))
 		if m.screen != result || m.exit == 0 || len(calls) != 1 || calls[0].Action != "plan" {
 			t.Fatalf("accepted invalid plan: %+v", plan)
@@ -258,6 +273,7 @@ func TestUIUninstallAndConversionRequireDeliberateApproval(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	check := []event{{Type: "port", Port: 18901}, {Type: "release", Version: "v1.0.0", Manifest: digest}, {Type: "finish"}}
 	m := newUI(t.Context(), "zh-CN", request{}, uiScript(&calls, ok, check, ok))
+	m.setInstance(event{Code: "ready", Edition: "full"})
 	uiKey(m, tea.KeyEnd)
 	uiKey(m, tea.KeyEnter)
 	if m.screen != confirm || m.approve {
@@ -436,8 +452,9 @@ func TestUITranslationsAndNarrowViewport(t *testing.T) {
 		m := newUI(t.Context(), lang, request{}, nil)
 		for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 37, Height: 10}, {Width: 15, Height: 5}} {
 			m.Update(size)
-			m.selection = len(menuActions) - 1
-			m.target = menuActions[m.selection]
+			m.setInstance(event{Code: "ready", Edition: "full"})
+			m.selection = len(m.actions) - 1
+			m.target = m.actions[m.selection]
 			for _, s := range []uiScreen{menu, confirm, running, result} {
 				m.screen = s
 				view := m.View().Content
@@ -469,6 +486,7 @@ func TestUIShortTerminalPreservesReviewedTargetAndRequiresDistinctEnter(t *testi
 		{Type: "images", Total: 12, Missing: 11},
 		{Type: "finish"},
 	}))
+	m.setInstance(event{Code: "fresh"})
 	m.Update(tea.WindowSizeMsg{Width: 29, Height: 8})
 	uiDrain(t, m, uiKey(m, tea.KeyEnter))
 	if v := m.View().Content; !strings.Contains(v, "v1.0.0") || !strings.Contains(v, "18901") || !strings.Contains(v, "Core") {
@@ -484,7 +502,7 @@ func TestUIShortTerminalPreservesReviewedTargetAndRequiresDistinctEnter(t *testi
 }
 
 func TestUIProtectedActionsDoNotOfferCancellation(t *testing.T) {
-	for _, action := range []string{"start", "uninstall"} {
+	for _, action := range []string{"start", "stop", "uninstall"} {
 		m := newUI(t.Context(), "en-US", request{}, nil)
 		m.screen, m.target = running, request{Action: action}
 		m.cancel = func() { t.Fatal("unexpected cancel") }
@@ -499,13 +517,16 @@ func TestUIConversionTargetsRemainDistinctOnNarrowSSH(t *testing.T) {
 	for _, lang := range languages {
 		m := newUI(t.Context(), lang, request{}, nil)
 		m.Update(tea.WindowSizeMsg{Width: 26, Height: 8})
-		for i, action := range menuActions {
-			if action.Action != "check-convert" {
-				continue
-			}
-			m.selection = i
-			if !strings.Contains(strings.ToLower(m.View().Content), action.Edition) {
-				t.Fatalf("hidden %s target: %s", action.Edition, m.View().Content)
+		for _, edition := range []string{"core", "full"} {
+			m.setInstance(event{Code: "ready", Edition: edition})
+			for i, action := range m.actions {
+				if action.Action != "check-convert" {
+					continue
+				}
+				m.selection = i
+				if !strings.Contains(strings.ToLower(m.View().Content), action.Edition) {
+					t.Fatalf("hidden %s target: %s", action.Edition, m.View().Content)
+				}
 			}
 		}
 	}
@@ -621,6 +642,7 @@ func TestUIRecoveryAndNetworkExplainTheObservedProblem(t *testing.T) {
 
 func TestUIEmphasizesSelectionAndReportsRealOutcomes(t *testing.T) {
 	m := newUI(t.Context(), "en-US", request{}, nil)
+	m.setInstance(event{Code: "fresh"})
 	m.color = true
 	view := m.View().Content
 	if !strings.Contains(view, "\033[1;7m LinkSense \033[0m") {
