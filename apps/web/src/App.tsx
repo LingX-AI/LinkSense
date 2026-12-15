@@ -18,6 +18,8 @@ import { webSiteManagementPath } from "@/features/web-sites/site-navigation"
 import { AppShell } from "@/components/shell/app-shell"
 import { SettingsShell } from "@/components/shell/settings-shell"
 import { EmptyState, LoadingState } from "@/components/feedback/page-state"
+import { AssistantGate, AssistantHomePage, AssistantLayout, AssistantChatPage } from "@/features/assistant/assistant-layout"
+import { AssistantTodosPage } from "@/features/assistant/assistant-todos-page"
 
 const AdminQuotaPage = lazy(() =>
   import("@/pages/admin-quota-page").then((module) => ({
@@ -419,6 +421,13 @@ export function App() {
                   </Suspense>
                 }
               />
+              <Route element={<AssistantGate />}>
+                <Route path="/assistant" element={<AssistantLayout />}>
+                  <Route index element={<AssistantHomePage />} />
+                  <Route path="chat/:conversationId" element={<AssistantChatPage />} />
+                  <Route path="todos" element={<AssistantTodosPage />} />
+                </Route>
+              </Route>
               <Route path="/automations" element={<AutomationPage />} />
               <Route
                 path="/conversations/:conversationId"

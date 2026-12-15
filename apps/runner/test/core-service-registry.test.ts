@@ -197,9 +197,15 @@ describe("Core MCP module registry", () => {
   })
 
   it("registers all ordinary built-in services in Default mode", () => {
+    const environment = {
+      ...defaultEnvironment(),
+      LINKSENSE_PERSONAL_ASSISTANT_ENABLED: "true",
+      LINKSENSE_ASSISTANT_ENDPOINT: "http://127.0.0.1:4000/assistant",
+      LINKSENSE_ASSISTANT_TOKEN: token,
+    }
     const registry = createCoreMcpRegistry({
       mode: "default",
-      environment: defaultEnvironment(),
+      environment,
       workspaceRoot: "/tmp/linksense-core-registry-test",
     })
 
@@ -224,6 +230,8 @@ describe("Core MCP module registry", () => {
       "application_builder",
       "web_sites",
       "automations",
+      "assistant_todos_read",
+      "assistant_todos_write",
     ])
     expect(registry.modules.map((module) => module.key)).toEqual([
       "automation_monitoring",
@@ -246,9 +254,11 @@ describe("Core MCP module registry", () => {
       "application_builder",
       "web_sites",
       "automations",
+      "assistant_todos_read",
+      "assistant_todos_write",
     ])
     expect(registry.tools.map((tool) => tool.name)).toEqual(
-      coreMcpToolNamesFor("default"),
+      coreMcpToolNamesFor("default", environment),
     )
     expect(
       registry.tools.find((tool) => tool.name === "emit_application_event")

@@ -52,7 +52,7 @@ import { webSiteErrorFromApi } from "./web-site-error.js";
 import { currentUserInfoErrorFromApi } from "./current-user-error.js";
 import { automationErrorFromApi } from "./automation-error.js";
 import { webSiteToolErrorFromApi } from "./web-site-tool-error.js";
-import type { AutomationToolRequest } from "@linksense/shared";
+import type { AutomationToolRequest, AssistantTodoToolRequest } from "@linksense/shared";
 import { connectionErrorFromApi } from "./connection-error.js";
 import type { ConnectionInput } from "@linksense/shared";
 import {
@@ -75,6 +75,12 @@ export interface RunnerEventSink {
     conversationId: string;
     turnId: string;
     request: AutomationToolRequest;
+    signal?: AbortSignal;
+  }): Promise<unknown>;
+  manageAssistant?(input: {
+    conversationId: string;
+    turnId: string;
+    request: AssistantTodoToolRequest;
     signal?: AbortSignal;
   }): Promise<unknown>;
   manageWebSite?(input: (InternalWebSiteToolRequest | InternalWebSiteToolConfirm) & { signal: AbortSignal }): Promise<unknown>;
@@ -630,6 +636,14 @@ export class HttpRunnerEventSink implements RunnerEventSink {
   async manageAutomation(input: { conversationId: string; turnId: string; request: AutomationToolRequest; signal?: AbortSignal }): Promise<unknown> {
     const { signal, ...body } = input;
     const response = await this.request("/internal/automations/execute", body, this.workspaceManager.ownerFor(input.conversationId), signal);
+    const result = await parseResponseBody(response);
+    if (!response.ok) throw automationErrorFromApi(response.status, result);
+    return result;
+  }
+
+  async manageAssistant(input: { conversationId: string; turnId: string; request: AssistantTodoToolRequest; signal?: AbortSignal }): Promise<unknown> {
+    const { signal, ...body } = input;
+    const response = await this.request("/internal/assistant/execute", body, this.workspaceManager.ownerFor(input.conversationId), signal);
     const result = await parseResponseBody(response);
     if (!response.ok) throw automationErrorFromApi(response.status, result);
     return result;

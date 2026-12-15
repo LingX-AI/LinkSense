@@ -1,4 +1,4 @@
-import { AUTOMATION_TOOL_BODY_LIMIT, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
+import { ASSISTANT_TOOL_BODY_LIMIT, AUTOMATION_TOOL_BODY_LIMIT, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
 import { timingSafeEqual } from "node:crypto"
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
@@ -92,7 +92,8 @@ export function buildControllerServer(
       route === "/internal/application-builder" ||
       route === "/internal/web-sites" ||
       route.startsWith("/internal/web-sites/") ||
-      route.startsWith("/internal/automations/")
+      route.startsWith("/internal/automations/") ||
+      route.startsWith("/internal/assistant/")
     ) {
       return reply.code(403).send({ error_code: "RUNNER_SERVICE_SCOPE_MISMATCH" })
     }
@@ -213,6 +214,7 @@ export function buildControllerServer(
     "/internal/automations/request-stop",
     "/internal/web-search/search",
     "/internal/automations/execute",
+    "/internal/assistant/execute",
     "/internal/web-sites/execute",
     "/internal/web-sites/confirm",
     "/internal/connections/execute",
@@ -222,6 +224,7 @@ export function buildControllerServer(
   ]) {
     const bodyLimit = route === "/internal/connections/execute" ? MICROSOFT_CONNECTION_BODY_LIMIT
       : route === "/internal/automations/execute" ? AUTOMATION_TOOL_BODY_LIMIT
+      : route === "/internal/assistant/execute" ? ASSISTANT_TOOL_BODY_LIMIT
       : route === "/internal/local-tools/execute" ? 8 * 1024 * 1024
       : route.startsWith("/internal/web-sites/") ? WEB_SITE_TOOL_BODY_LIMIT : undefined
     app.post(route, bodyLimit === undefined ? {} : { bodyLimit }, async (request, reply) => {

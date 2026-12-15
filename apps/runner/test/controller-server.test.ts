@@ -174,6 +174,7 @@ describe("published service routing", () => {
     expect((await server.inject({ method: "POST", url: "/internal/skills/execute", headers, payload: { conversationId: session } })).statusCode).toBe(403)
     expect((await server.inject({ method: "POST", url: "/internal/application-builder", headers, payload: { conversationId: session } })).statusCode).toBe(403)
     expect((await server.inject({ method: "POST", url: "/internal/automations/execute", headers, payload: { conversationId: session } })).statusCode).toBe(403)
+    expect((await server.inject({ method: "POST", url: "/internal/assistant/execute", headers, payload: { conversationId: session } })).statusCode).toBe(403)
     for (const url of ["/internal/web-sites/execute", "/internal/web-sites/confirm"]) {
       expect((await server.inject({ method: "POST", url, headers, payload: { conversationId: session } })).statusCode).toBe(403)
     }
@@ -791,6 +792,45 @@ describe("controller authentication and routing", () => {
       expect(timeoutSpy).toHaveBeenCalledWith(60_000)
     } finally {
       timeoutSpy.mockRestore()
+      await server.close()
+    }
+  })
+
+  it("authenticates and relays assistant todo operations with the owner identity", async () => {
+    const { server } = await createServer()
+    const receipt = { ok: true, data: { todo: { id: ownerId, title: "Friday report" } } }
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal("fetch", fetchMock)
+    const url = "/internal/assistant/execute"
+    const payload = {
+      conversationId: ownerId,
+      turnId: otherOwnerId,
+      request: { operation: "create", title: "Friday report", priority: "normal" },
+    }
+    try {
+      for (const authorization of [undefined, `Bearer ${ownerWorkerSecret(otherOwnerId, secret)}`]) {
+        expect((await server.inject({
+          method: "POST",
+          url,
+          headers: { ...(authorization ? { authorization } : {}), "x-linksense-owner-id": ownerId },
+          payload,
+        })).statusCode).toBe(401)
+      }
+      expect(fetchMock).not.toHaveBeenCalled()
+      const response = await server.inject({
+        method: "POST",
+        url,
+        headers: { authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}`, "x-linksense-owner-id": ownerId },
+        payload,
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.json()).toEqual(receipt)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`http://api:4000${url}`)
+      const forwarded = fetchMock.mock.calls[0]?.[1]
+      expect(new Headers(forwarded?.headers).get("authorization")).toBe(`Bearer ${secret}`)
+      expect(new Headers(forwarded?.headers).get("x-linksense-owner-id")).toBe(ownerId)
+      expect(JSON.parse(String(forwarded?.body))).toEqual(payload)
+    } finally {
       await server.close()
     }
   })

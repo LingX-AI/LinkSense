@@ -52,6 +52,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
+import { useBootstrap } from "@/app/bootstrap-state"
 import { useProductName } from "@/app/product-branding"
 import { useSignOutConfirmation } from "@/components/auth/use-sign-out-confirmation"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
@@ -412,6 +413,19 @@ function AppSidebarContent({
   const location = useLocation()
   const queryClient = useQueryClient()
   const { user } = useAuth()
+  const { bootstrap } = useBootstrap()
+  const visibleUserItems: NavItem[] = bootstrap?.personal_assistant?.enabled
+    ? [
+        ...userItems.slice(0, 1),
+        {
+          to: "/assistant",
+          labelKey: "assistant.nav",
+          icon: "sparkles",
+          activeClassName: "sidebar-link-current",
+        },
+        ...userItems.slice(1),
+      ]
+    : userItems
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const setupModelPreferenceQuery = useQuery({
     queryKey: ["me", "model-preference", "new"],
@@ -1029,7 +1043,7 @@ function AppSidebarContent({
             <p className="mb-0.5 text-xs leading-[var(--app-line-18)] text-muted-foreground">
               {t("workspaceHome.workspace")}
             </p>
-            {userItems
+            {visibleUserItems
               .slice(1)
               .map(({ to, labelKey, icon, activeClassName }) => (
                 <NavLink

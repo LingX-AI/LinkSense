@@ -145,6 +145,7 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
+      personal_assistant: { enabled: this.config.personalAssistantEnabled },
       auth: {
         password: { status: "available" },
         oidc: {

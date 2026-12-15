@@ -22,6 +22,10 @@ import { skillManagementReadCoreMcpModule, skillManagementWriteCoreMcpModule } f
 import { applicationBuilderCoreMcpModule } from "./core-services/application-builder-service.js"
 import { webSiteCoreMcpModule } from "./core-services/web-site-service.js"
 import { automationCoreMcpModule } from "./core-services/automation-service.js"
+import {
+  assistantTodoReadCoreMcpModule,
+  assistantTodoWriteCoreMcpModule,
+} from "./core-services/assistant-service.js"
 import type {
   CoreMcpCollaborationMode,
   CoreMcpModuleContext,
@@ -53,6 +57,8 @@ export const coreMcpModuleRegistry: readonly CoreMcpModuleDefinition[] = [
   applicationBuilderCoreMcpModule,
   webSiteCoreMcpModule,
   automationCoreMcpModule,
+  assistantTodoReadCoreMcpModule,
+  assistantTodoWriteCoreMcpModule,
 ]
 
 export class CoreMcpToolUnavailableError extends Error {
@@ -72,9 +78,10 @@ export type CoreMcpRegistry = {
 
 export function coreMcpToolNamesFor(
   mode: CoreMcpCollaborationMode,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): string[] {
   return coreMcpModuleRegistry
-    .filter((definition) => definition.modes.includes(mode))
+    .filter((definition) => definition.modes.includes(mode) && (definition.enabled?.(environment) ?? true))
     .flatMap((definition) => definition.toolNames)
 }
 
@@ -97,7 +104,7 @@ export function createCoreMcpRegistry(
   const definitions = [
     ...coreMcpModuleRegistry,
     ...(input.extraModules ?? []),
-  ].filter((definition) => definition.modes.includes(mode))
+  ].filter((definition) => definition.modes.includes(mode) && (definition.enabled?.(environment) ?? true))
   const modules = definitions.map((definition) => definition.create(context))
   const toolsByName = new Map<string, CoreMcpToolModule>()
 

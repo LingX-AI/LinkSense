@@ -361,6 +361,9 @@ function localWorkerEnvironment(
     LINKSENSE_RUNNER_MODE: "worker",
     LINKSENSE_WORKER_PROVIDER: "local-process",
     LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
+    LINKSENSE_PERSONAL_ASSISTANT_ENABLED: String(
+      config.LINKSENSE_PERSONAL_ASSISTANT_ENABLED,
+    ),
     LINKSENSE_WORKER_OWNER_ID: ownerId,
     ...(serviceSessionId ? { LINKSENSE_SERVICE_SESSION_ID: serviceSessionId } : {}),
     LINKSENSE_USER_DATA_ROOT: paths.home,

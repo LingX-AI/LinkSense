@@ -151,7 +151,7 @@ describe("LocalProcessWorkerProvider", () => {
       },
     )
     const provider = new LocalProcessWorkerProvider(
-      createConfig(paths.root),
+      createConfig(paths.root, { LINKSENSE_PERSONAL_ASSISTANT_ENABLED: "true" }),
       pino({ level: "silent" }),
       {
         allocatePort: async () => 45123,
@@ -199,6 +199,7 @@ describe("LocalProcessWorkerProvider", () => {
           LINKSENSE_WORKER_CONTROL_ROOT: paths.control,
           LINKSENSE_RUNTIME_TOOL_BIN: runtimeToolBin,
           LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
+          LINKSENSE_PERSONAL_ASSISTANT_ENABLED: "true",
           CODEX_HOME: path.join(paths.control, "supervisor-codex"),
         }),
       }),
@@ -477,7 +478,7 @@ async function createOwnerPaths(): Promise<WorkerOwnerPaths> {
   return paths
 }
 
-function createConfig(userDataRoot: string) {
+function createConfig(userDataRoot: string, overrides: NodeJS.ProcessEnv = {}) {
   return parseRunnerConfig({
     NODE_ENV: "development",
     LINKSENSE_RUNNER_MODE: "controller",
@@ -488,5 +489,6 @@ function createConfig(userDataRoot: string) {
       "runner-555555555555555555555555555555",
     LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:4000",
     LINKSENSE_CONTROLLER_INTERNAL_URL: "http://127.0.0.1:4010",
+    ...overrides,
   })
 }

@@ -64,6 +64,7 @@ import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
 import { WebSiteToolRequestError } from "./web-site-tool-error.js";
 import { AUTOMATION_TOOL_BODY_LIMIT, automationToolRequestSchema } from "@linksense/shared";
+import { ASSISTANT_TOOL_BODY_LIMIT, assistantTodoToolRequestSchema } from "@linksense/shared";
 import { ConnectionRequestError } from "./connection-error.js";
 import { connectionInputSchema } from "@linksense/shared";
 import { FileServiceRequestError } from "./file-service-error.js";
@@ -863,6 +864,7 @@ export function buildRunnerServer(
       request.url.startsWith("/mcp-web-search/") ||
       request.url.startsWith("/mcp-current-user/") ||
       request.url.startsWith("/mcp-automations/") ||
+      request.url.startsWith("/mcp-assistant/") ||
       request.url.startsWith("/mcp-web-sites/") ||
       request.url.startsWith("/mcp-connections/") ||
       request.url.startsWith("/mcp-user/")
@@ -1417,6 +1419,25 @@ export function buildRunnerServer(
       } catch (error) {
         const failure = error instanceof AutomationRequestError ? error : new AutomationRequestError("INTERNAL_ERROR", true, 503);
         request.log.warn({ conversationId: conversationId.data, reasonCode: failure.code }, "automation request rejected");
+        return reply.code(failure.statusCode).send({ code: failure.code, retryable: failure.retryable });
+      }
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/mcp-assistant/:conversationId/execute",
+    { bodyLimit: ASSISTANT_TOOL_BODY_LIMIT },
+    async (request, reply) => {
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "") ?? "";
+      if (!token) return reply.code(401).send({ code: "FORBIDDEN", retryable: false });
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const body = assistantTodoToolRequestSchema.safeParse(request.body);
+      if (!conversationId.success || !body.success) return reply.code(400).send({ code: "VALIDATION_ERROR", retryable: false });
+      try {
+        return await pool.manageAssistant(conversationId.data, token, body.data);
+      } catch (error) {
+        const failure = error instanceof AutomationRequestError ? error : new AutomationRequestError("INTERNAL_ERROR", true, 503);
+        request.log.warn({ conversationId: conversationId.data, reasonCode: failure.code }, "assistant request rejected");
         return reply.code(failure.statusCode).send({ code: failure.code, retryable: failure.retryable });
       }
     },

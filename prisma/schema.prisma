@@ -2054,6 +2054,34 @@ model ConversationMessageKnowledgeCitationAnchor {
   @@map("conversation_message_knowledge_citation_anchors")
 }
 
+model AssistantProfile {
+  ownerId        String   @id @map("owner_id") @db.Uuid
+  conversationId String   @unique @map("conversation_id") @db.Uuid
+  instructions   String   @db.Text
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("assistant_profiles")
+}
+
+model AssistantTodo {
+  id             String    @id @db.Uuid
+  ownerId        String    @map("owner_id") @db.Uuid
+  title          String    @db.VarChar(200)
+  notes          String?   @db.Text
+  status         String    @default("pending") @db.VarChar(20)
+  priority       String    @default("normal") @db.VarChar(20)
+  dueAt          DateTime? @map("due_at") @db.Timestamptz(6)
+  conversationId String?   @map("conversation_id") @db.Uuid
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([ownerId, status, dueAt], map: "assistant_todos_owner_status_due_idx")
+  @@index([conversationId], map: "assistant_todos_conversation_id_idx")
+  @@map("assistant_todos")
+}
+
 model Automation {
   monitoringJson Json? @map("monitoring_json") @db.JsonB
   notificationTargetJson Json? @map("notification_target_json") @db.JsonB
