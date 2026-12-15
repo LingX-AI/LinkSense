@@ -39,9 +39,19 @@ impl NativeClient {
     }
 }
 
-enum WorkerExit {
-    Closed,
-    RefreshDraft,
+fn resumable_session(store: &Store, task_id: &str, key: &str) -> anyhow::Result<Option<String>> {
+    let session = store.session_id(task_id, key)?;
+    // The app server has no persisted rollout for an unsent Codex draft. A
+    // failed provider refresh can leave only its prewarmed thread ID in Core.
+    if session.is_some()
+        && key == "codex:native-v1"
+        && store
+            .get_task(task_id)?
+            .is_some_and(|task| task.message_count == 0)
+    {
+        return Ok(None);
+    }
+    Ok(session)
 }
 
 impl Connection {
@@ -218,10 +228,7 @@ impl Connection {
         let saved = if refreshing {
             None
         } else {
-            self.ctx
-                .store
-                .session_id(&self.task_id, &key)
-                .map_err(|e| e.to_string())?
+            resumable_session(&self.ctx.store, &self.task_id, &key).map_err(|e| e.to_string())?
         };
         // The worker reads named model settings. Keep native approval and sandbox
         // policy on the provider thread instead of replaying persisted permissions.
@@ -418,5 +425,31 @@ impl Connection {
             }
             _ => self.store_event(method, p),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_reconnect_uses_only_a_thread_with_messages() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Draft").unwrap();
+        let key = "codex:native-v1";
+        store
+            .begin_session(&task.id, key, "prewarmed", true)
+            .unwrap();
+        assert_eq!(resumable_session(&store, &task.id, key).unwrap(), None);
+        store
+            .insert_message(&task.id, "user", Some("codex"), &[], "done")
+            .unwrap();
+        store
+            .insert_message(&task.id, "assistant", Some("codex"), &[], "cancelled")
+            .unwrap();
+        assert_eq!(
+            resumable_session(&store, &task.id, key).unwrap().as_deref(),
+            Some("prewarmed")
+        );
     }
 }

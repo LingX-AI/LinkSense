@@ -1,4 +1,5 @@
 //! ACP agent pool: one adapter process + session per (task, agent), driven lazily.
+mod deepseek;
 mod native;
 pub use native::RuntimeSpec;
 
@@ -49,6 +50,11 @@ const SPECS: &[Spec] = &[
         id: "codex",
         name: "Codex",
         adapters: &["codex-acp"],
+    },
+    Spec {
+        id: deepseek::ID,
+        name: "DeepSeek Harness",
+        adapters: &["dsh"],
     },
 ];
 
@@ -114,6 +120,11 @@ enum Command {
     RefreshDraft,
 }
 
+enum WorkerExit {
+    Closed,
+    RefreshDraft,
+}
+
 struct Handle {
     generation: u64,
     task_id: String,
@@ -170,7 +181,12 @@ impl AgentPool {
         }
         let s = spec(agent)?;
         let path = s.adapters.iter().find_map(|a| which::which(a).ok())?;
-        Some(AcpAgentConfig::new(path))
+        let config = AcpAgentConfig::new(path);
+        Some(if agent == deepseek::ID {
+            config.arg("--profile").arg("acp")
+        } else {
+            config
+        })
     }
 
     pub fn list(&self) -> Vec<AgentInfo> {
@@ -361,11 +377,11 @@ impl AgentPool {
         }
     }
 
-    pub fn refresh_model_drafts(&self, ctx: &Ctx) -> anyhow::Result<()> {
+    pub fn refresh_model_drafts(&self, ctx: &Ctx, agent: &str) -> anyhow::Result<()> {
         let drafts = ctx.store.empty_task_ids()?;
         let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
         for id in drafts {
-            if let Some(handle) = handles.get(&(id, "codex".into())) {
+            if let Some(handle) = handles.get(&(id, agent.into())) {
                 let _ = handle.commands.send(Command::RefreshDraft);
             }
         }
@@ -432,6 +448,8 @@ const MODE_OPTION_ID: &str = "mode";
 struct Options {
     config: Vec<SessionConfigOption>,
     modes: Option<SessionModeState>,
+    // An ACP notification may revoke account access even when no command is in flight.
+    account_lost: Arc<tokio::sync::Notify>,
     /// Values an agent advertised but then definitively rejected for this session.
     /// Keep these across config refreshes so the app cannot immediately retry them.
     unavailable: HashMap<String, HashMap<String, String>>,
@@ -674,15 +692,19 @@ impl Connection {
             self.run_native(runtime, &mut commands, &mut cancels).await
         } else {
             match adapter {
-                Some(config) => {
-                    let adapter = AcpAgent::new(config)
-                        .with_debug(|line, dir| tracing::debug!(?dir, "{line}"));
+                Some(config) => loop {
+                    let adapter = AcpAgent::new(config.clone());
+                    let adapter = if self.agent == deepseek::ID {
+                        adapter
+                    } else {
+                        adapter.with_debug(|line, dir| tracing::debug!(?dir, "{line}"))
+                    };
                     let commands = &mut commands;
                     let cancels = &mut cancels;
                     let updates = self.clone();
                     let perms = self.clone();
                     let elicitations = self.clone();
-                    Client
+                    let result = Client
                         .builder()
                         .on_receive_notification(
                             async move |n: AgentNotification, _cx| {
@@ -712,16 +734,34 @@ impl Connection {
                             agent_client_protocol::on_receive_request!(),
                         )
                         .connect_with(adapter, async move |connection: ConnectionTo<Agent>| {
-                            self.serve(connection, commands, cancels).await
+                            let serve = self.serve(connection, commands, cancels);
+                            if self.agent != deepseek::ID {
+                                return serve.await;
+                            }
+                            let lost = self.lock_options().account_lost.clone();
+                            tokio::select! {
+                                result = serve => result,
+                                _ = lost.notified() => Err(agent_client_protocol::Error::new(-32000, deepseek::SIGN_IN)),
+                            }
                         })
-                        .await
-                        .map_err(|e| error_text(&e))
-                }
+                        .await;
+                    match result {
+                        Ok(WorkerExit::Closed) => break Ok(()),
+                        Ok(WorkerExit::RefreshDraft) => self.status("starting", None),
+                        Err(error) => break Err(self.adapter_error(&error)),
+                    }
+                },
                 None => Err(format!("no adapter configured for {}", self.agent)),
             }
         };
 
-        let detail = result.err();
+        let detail = result.err().map(|message| {
+            if self.agent == deepseek::ID && message != deepseek::SIGN_IN {
+                deepseek::UNAVAILABLE.to_owned()
+            } else {
+                message
+            }
+        });
         if let Some(d) = &detail {
             warn!(agent = %self.agent, task = %self.task_id, "agent exited: {d}");
         }
@@ -745,22 +785,49 @@ impl Connection {
         self.status("exited", detail);
     }
 
+    fn adapter_error(&self, error: &agent_client_protocol::Error) -> String {
+        if self.agent == deepseek::ID {
+            return if error.message == deepseek::SIGN_IN {
+                deepseek::SIGN_IN.to_owned()
+            } else {
+                deepseek::UNAVAILABLE.to_owned()
+            };
+        }
+        error_text(error)
+    }
+
     async fn serve(
         &self,
         connection: ConnectionTo<Agent>,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
-    ) -> AcpResult<()> {
+    ) -> AcpResult<WorkerExit> {
         let init = connection
             .send_request(
                 InitializeRequest::new(ProtocolVersion::V1)
                     .client_capabilities(client_capabilities()),
             )
-            .block_task()
-            .await?;
-        let session_id = self
-            .open_session(&connection, init.agent_capabilities.load_session)
-            .await?;
+            .block_task();
+        let init = if self.agent == deepseek::ID {
+            tokio::time::timeout(SET_CONFIG_TIMEOUT, init)
+                .await
+                .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
+        } else {
+            init.await?
+        };
+        let session_id = if self.agent == deepseek::ID {
+            let resume = init
+                .agent_capabilities
+                .session_capabilities
+                .resume
+                .is_some();
+            tokio::time::timeout(SET_CONFIG_TIMEOUT, self.open_account(&connection, resume))
+                .await
+                .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
+        } else {
+            self.open_session(&connection, init.agent_capabilities.load_session)
+                .await?
+        };
         info!(agent = %self.agent, task = %self.task_id, "session ready");
         self.status("ready", None);
 
@@ -770,7 +837,10 @@ impl Connection {
             let job = match queued.pop_front() {
                 Some(job) => job,
                 None => match commands.recv().await {
-                    None => return Ok(()),
+                    None => return Ok(WorkerExit::Closed),
+                    Some(Command::RefreshDraft) if self.agent == deepseek::ID => {
+                        return Ok(WorkerExit::RefreshDraft)
+                    }
                     Some(Command::Steer { .. } | Command::RefreshDraft) => continue,
                     Some(Command::Prompt(job)) => job,
                     Some(Command::SetConfig {
@@ -897,6 +967,13 @@ impl Connection {
         config_id: &str,
         value: &Value,
     ) -> Result<(), String> {
+        if self.agent == deepseek::ID
+            && !value.as_str().is_some_and(|selected| {
+                deepseek::allowed(&self.lock_options().config, config_id, selected)
+            })
+        {
+            return Err(deepseek::UNAVAILABLE.into());
+        }
         let mode_only = self.lock_options().is_mode_only(config_id);
         let request = async {
             if mode_only {
@@ -926,8 +1003,13 @@ impl Connection {
                     ))
                     .block_task()
                     .await
-                    .map_err(|e| error_text(&e))?;
-                self.lock_options().config = resp.config_options;
+                    .map_err(|e| self.adapter_error(&e))?;
+                if self.agent == deepseek::ID {
+                    self.set_account_options(resp.config_options)
+                        .map_err(|_| deepseek::SIGN_IN.to_owned())?;
+                } else {
+                    self.lock_options().config = resp.config_options;
+                }
             }
             Ok(())
         };
@@ -965,6 +1047,13 @@ impl Connection {
         queued: &mut VecDeque<Job>,
     ) -> AcpResult<()> {
         while cancels.try_recv().is_ok() {}
+        if self.agent == deepseek::ID && self.lock_options().config.is_empty() {
+            self.finish(
+                Live::new(job.assistant_message_id),
+                Err(deepseek::SIGN_IN.into()),
+            );
+            return Ok(());
+        }
         let blocks = match self.build_prompt(&job) {
             Ok(blocks) => blocks,
             Err(e) => {
@@ -1013,7 +1102,7 @@ impl Connection {
                 Ok(())
             }
             Err(e) => {
-                self.finish(live, Err(error_text(&e)));
+                self.finish(live, Err(self.adapter_error(&e)));
                 Err(e)
             }
         }
@@ -1076,7 +1165,13 @@ impl Connection {
     fn on_update(&self, update: SessionUpdate) {
         match update {
             SessionUpdate::ConfigOptionUpdate(u) => {
-                self.lock_options().config = u.config_options;
+                if self.agent == deepseek::ID {
+                    if self.set_account_options(u.config_options).is_err() {
+                        return;
+                    }
+                } else {
+                    self.lock_options().config = u.config_options;
+                }
                 self.emit_config();
             }
             SessionUpdate::CurrentModeUpdate(u) => {
@@ -1756,13 +1851,14 @@ mod tests {
     }
 
     #[test]
-    fn provider_changes_refresh_only_prepared_empty_codex_drafts() {
+    fn provider_changes_refresh_only_prepared_empty_drafts_for_the_selected_runtime() {
         let (ctx, _out) = test_ctx();
         let mut receivers = Vec::new();
         for (generation, agent, started) in [
             (1, "codex", false),
             (2, "codex", true),
             (3, "claude", false),
+            (4, "claude", true),
         ] {
             let task = ctx.store.create_task(None, "Draft").unwrap();
             if started {
@@ -1783,9 +1879,15 @@ mod tests {
             );
             receivers.push((rx, cancel_rx));
         }
-        ctx.agents.refresh_model_drafts(&ctx).unwrap();
+        ctx.agents.refresh_model_drafts(&ctx, "codex").unwrap();
         assert!(matches!(
             receivers[0].0.try_recv(),
+            Ok(Command::RefreshDraft)
+        ));
+        assert!(receivers[2].0.try_recv().is_err());
+        ctx.agents.refresh_model_drafts(&ctx, "claude").unwrap();
+        assert!(matches!(
+            receivers[2].0.try_recv(),
             Ok(Command::RefreshDraft)
         ));
         for (mut commands, mut cancel) in receivers {

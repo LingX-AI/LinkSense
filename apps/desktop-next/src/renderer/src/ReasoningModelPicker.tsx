@@ -5,6 +5,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
+import { SettingsSelect } from './SettingsSection'
 
 const modelPageSize = 40
 
@@ -204,6 +205,16 @@ export function ReasoningModelPicker({
               {status && <div role="status" className="mp-note">{status}
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
+              {!effort && current < 0 && efforts.length > 0 && (
+                <label className="mp-effort mp-effort-heading">
+                  {t('chat.model.effort')}
+                  <SettingsSelect value="" disabled={disabled}
+                    onChange={event => efforts.find(item => item.value === event.currentTarget.value)?.select()}>
+                    <option disabled value="">{t('chat.model.levels.providerDefault')}</option>
+                    {efforts.map(item => <option key={item.value} value={item.value}>{item.name}</option>)}
+                  </SettingsSelect>
+                </label>
+              )}
               {efforts.length > 1 && current >= 0 && (
                 <EffortSlider key={selected} current={current} stops={efforts} disabled={disabled}
                   reset={efforts.find(stop => stop.value === defaultEffort)} />

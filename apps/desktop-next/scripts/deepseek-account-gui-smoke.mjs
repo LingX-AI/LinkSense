@@ -1,0 +1,116 @@
+// Run after pnpm build on macOS or Linux. A temporary dsh speaks ACP over stdio.
+// The packaged app can be exercised by passing its executable as the first argument.
+/* global window, localStorage */
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron } from 'playwright'
+
+const root = join(import.meta.dirname, '..')
+const home = await mkdtemp(join(tmpdir(), 'linksense-account-'))
+const bin = join(home, 'bin')
+const profile = join(home, 'profile')
+const cli = join(bin, 'dsh')
+const exe = process.argv[2]
+let app
+try {
+  await mkdir(bin)
+  await mkdir(profile)
+  await symlink(process.execPath, join(bin, 'node'))
+  app = await _electron.launch({
+    executablePath: exe || createRequire(import.meta.url)('electron'),
+    args: exe ? [] : [root],
+    env: {
+      PATH: bin, SHELL: '/usr/bin/false', HOME: home, USERPROFILE: home, CI: 'true',
+      LINKSENSE_DATA_DIR: profile, CODEX_HOME: join(home, '.codex'), DSH_HOME: join(home, '.dsh'),
+    },
+  })
+  const page = await app.firstWindow()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.name))
+  page.setDefaultTimeout(15000)
+  await page.locator('.task-welcome').waitFor()
+  await page.evaluate(() => {
+    localStorage.setItem('linksense.language', 'en-US')
+    localStorage.setItem('linksense.providers.enabled', JSON.stringify({ codex: true, dsh: true }))
+    localStorage.setItem('linksense.providers.default', 'dsh')
+  })
+  await page.reload()
+  const open = page.locator('.sidebar-settings-trigger')
+  const back = page.locator('.sidebar-back-to-app')
+  const nav = page.locator('.settings-category-list button')
+  const source = page.locator('#settings-model-provider')
+  const trigger = page.locator('.pill-model')
+  const input = page.locator('.composer-area textarea')
+  const send = page.locator('.composer-area .send')
+  const request = (method, params) => page.evaluate(
+    ([method, params]) => window.linksense.request(method, params), [method, params],
+  )
+  // Losing the selected CLI must not cause a new draft to be sent to another provider.
+  await open.click()
+  await nav.nth(1).click()
+  assert.equal(await source.inputValue(), 'cli:dsh')
+  assert.ok(await source.isEnabled())
+  await source.selectOption('')
+  await back.click()
+  await input.fill('Account-only request')
+  await trigger.locator('.mp-level').waitFor()
+  await copyFile(join(root, 'test/deepseekAccountFixture.cjs'), cli)
+  await chmod(cli, 0o700)
+  await writeFile(join(bin, 'signed-out'), '')
+  const rescan = async () => {
+    await open.click()
+    await nav.nth(2).click()
+    await page.getByRole('button', { name: 'Rescan', exact: true }).click()
+    await page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' }).getByRole('switch').waitFor()
+  }
+  await rescan()
+  await nav.nth(1).click()
+  await source.selectOption('cli:dsh')
+  await back.click()
+  await page.locator('.composer-hint[role=alert]').waitFor()
+  assert.ok(await send.isDisabled())
+  assert.equal(await input.inputValue(), 'Account-only request')
+  await rm(join(bin, 'signed-out'))
+  await rescan()
+  await back.click()
+  await trigger.filter({ hasText: 'Account One' }).waitFor()
+  await trigger.click()
+  const choices = page.locator('.mp-model-list button')
+  await choices.first().waitFor()
+  assert.equal(await choices.count(), 2)
+  assert.equal(await page.locator('.mp-effort').count(), 1)
+  await choices.filter({ hasText: 'Account Two' }).click()
+  await trigger.filter({ hasText: 'Account Two' }).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await input.inputValue(), 'Account-only request')
+  await rescan()
+  await back.click()
+  await trigger.filter({ hasText: 'Account Two' }).waitFor()
+  await send.click()
+  await page.getByText('account-reply', { exact: true }).first().waitFor()
+  const [task] = await request('task.list', { project_id: null })
+  const current = { task_id: task.id, agent: 'dsh' }
+  const choose = value => request('agent.set_config', { ...current, config_id: 'model', value })
+  await assert.rejects(choose('billed'), /DSH_UNAVAILABLE/)
+  await writeFile(join(bin, 'reject'), '')
+  await assert.rejects(choose('opaque-1'), /DSH_UNAVAILABLE/)
+  await request('agent.disconnect', { agent: 'dsh' })
+  await trigger.filter({ hasText: 'Account Two' }).waitFor({ state: 'hidden' })
+  await request('agent.connect', current)
+  await trigger.filter({ hasText: 'Account Two' }).waitFor()
+  const calls = (await readFile(join(bin, 'calls'), 'utf8')).trim().split('\n')
+  assert.deepEqual(calls, [
+    'initialize', 'session/new',
+    'initialize', 'session/new', 'session/set_config_option', 'session/set_config_option',
+    'initialize', 'session/resume', 'session/prompt', 'session/set_config_option',
+    'initialize', 'session/resume',
+  ])
+  assert.deepEqual(errors, [])
+  console.log('DeepSeek account selection, isolation, rescan, prompt and resume passed (ACP fixture)')
+} finally {
+  await app?.close()
+  await rm(home, { recursive: true, force: true, maxRetries: 5 })
+}

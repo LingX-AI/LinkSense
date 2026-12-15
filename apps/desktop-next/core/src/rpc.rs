@@ -353,7 +353,12 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             json!({})
         }
         "agent.refresh_model_drafts" => {
-            ctx.agents.refresh_model_drafts(ctx)?;
+            let agent = match params.get("agent") {
+                None => "codex",
+                Some(Value::String(id)) if agents::is_known(id) => id.as_str(),
+                _ => return Err(RpcError::invalid_params("unknown agent")),
+            };
+            ctx.agents.refresh_model_drafts(ctx, agent)?;
             json!({})
         }
         "agent.disconnect" => {

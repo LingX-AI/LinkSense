@@ -80,11 +80,12 @@ import type { NotificationPreferences } from '../shared/notification-preferences
 import type { BrowserCommand } from '../shared/browser'
 import { resolveProjectFile } from './project-file-host'
 import { taskFileRoot } from './task-file-context'
-import { resolveClaudeBinary } from './claude-binary'
+import { localAgentList } from './cli-models'
 import {
   activeModelProvider,
   applyModelProviderInput,
   discoverModelProviderModels,
+  localMagpieUrl,
   loadModelProviderSettings,
   probeModelProvider,
   resolveRuntimeModelRequest,
@@ -101,7 +102,7 @@ import {
   createSystemPowerLifecycle,
   type PowerLifecycle,
 } from './power'
-import type { LinkSenseServerModel } from '../shared/model-providers'
+import { magpieFailureSchema, type LinkSenseServerModel } from '../shared/model-providers'
 import type {
   LinkSenseCapabilityListInput,
   LinkSenseMarketplaceListInput,
@@ -126,8 +127,6 @@ import type { Task } from '../shared/protocol'
 let win: BrowserWindow | null = null
 let core: CoreClient | null = null
 let coreGeneration = 0
-/** Resolved once at startup; null disables the Claude runtime in the UI. */
-let resolvedClaudeBinary: string | null = null
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
 let notificationPreferences: NotificationPreferences = { approval: true, completed: true }
@@ -396,20 +395,6 @@ function packagedCodexBinary(): string | null {
   return existsSync(binary) ? binary : null
 }
 
-/**
- * Core lists every registered runtime as available without probing its binary. Claude Code
- * is no longer bundled, so it is unavailable when no executable was resolved at startup.
- */
-function withoutMissingClaude(result: unknown): unknown {
-  if (resolvedClaudeBinary || !Array.isArray(result)) return result
-  for (const agent of result as Array<Record<string, unknown>>)
-    if (agent?.id === 'claude') {
-      agent.available = false
-      agent.hint = 'Install Claude Code to use it in LinkSense.'
-    }
-  return result
-}
-
 function startCore(): CoreClient {
   const generation = ++coreGeneration
   const binary = resolveCoreBinary()
@@ -422,7 +407,6 @@ function startCore(): CoreClient {
   const userGitConfig = path.join(app.getPath('home'), '.gitconfig')
   const shPath = shellPath()
   if (shPath) process.env.PATH = shPath
-  resolvedClaudeBinary = resolveClaudeBinary({ home: app.getPath('home') })
   const codexBinary =
     typeof process.env.LINKSENSE_CODEX_BIN === 'string'
       ? process.env.LINKSENSE_CODEX_BIN
@@ -434,7 +418,6 @@ function startCore(): CoreClient {
     USERPROFILE: runtimeHome,
     LINKSENSE_DATA_DIR: dataDir,
     ...(codexBinary ? { LINKSENSE_CODEX_BIN: codexBinary } : {}),
-    ...(resolvedClaudeBinary ? { LINKSENSE_CLAUDE_BIN: resolvedClaudeBinary } : {}),
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
   }
@@ -507,11 +490,21 @@ function startCore(): CoreClient {
     if (generation === coreGeneration && method === 'model-provider.resolve') {
       const catalog = serverCatalog?.scope === linkSenseAccountScope(linkSenseStatus())
         ? serverCatalog.models : undefined
-      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, safeStorage, catalog)
+      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, safeStorage, catalog, capabilityDirs.codex)
         .then(result => {
           if (generation === coreGeneration) client.respond(id, result)
         })
-        .catch(() => client.respondError(id, -32000, 'MODEL_PROVIDER_KEY_UNAVAILABLE'))
+        .catch(error => {
+          if (generation !== coreGeneration) return
+          // Core maps an RPC error to cancellation. Keep actionable local failures
+          // as an explicit, redacted result for the private worker.
+          const code = error instanceof Error ? error.message : ''
+          if (magpieFailureSchema.safeParse(code).success) {
+            client.respond(id, { error: code })
+          } else {
+            client.respondError(id, -32000, code === 'CLI_MODEL_CONFIG_INVALID' ? code : 'MODEL_PROVIDER_KEY_UNAVAILABLE')
+          }
+        })
       return
     }
     if (generation !== coreGeneration || (method !== 'permission.request' && method !== 'elicitation.request')) {
@@ -795,7 +788,7 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
   const scope = linkSenseAccountScope(linkSenseStatus())
   try {
     if (method === 'chat.send' && taskId && createdLocalDrafts.delete(taskId) &&
-        (input?.agent === 'codex' || input?.agent === 'claude')) {
+        (input?.agent === 'codex' || input?.agent === 'claude' || input?.agent === 'dsh')) {
       await desktopHandoff?.enroll(taskId, input.agent).catch(() => {
         console.warn('[main] Unable to mark a new device handoff session')
       })
@@ -832,7 +825,7 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       })
     }
     if (method === 'chat.history') grantFromHistory(result)
-    if (method === 'agent.list') return withoutMissingClaude(result)
+    if (method === 'agent.list') return localAgentList(result, capabilityDirs)
     if (method === 'task.delete' && params != null && typeof params === 'object') {
       forgetArtifactGrants((params as { task_id?: unknown }).task_id)
       const taskId = (params as { task_id?: unknown }).task_id
@@ -953,6 +946,13 @@ for (const channel of ['codex:capability-enabled', 'codex:capability-linked']) {
     })
   })
 }
+
+ipcMain.handle('model-providers:magpie', event => {
+  assertBrowserSender(event)
+  const config = process.env.XDG_CONFIG_HOME
+  const root = config && path.isAbsolute(config) ? config : path.join(app.getPath('home'), '.config')
+  return localMagpieUrl(path.join(root, 'magpie', 'settings.json'))
+})
 
 ipcMain.handle('model-providers:get', event => {
   assertBrowserSender(event)

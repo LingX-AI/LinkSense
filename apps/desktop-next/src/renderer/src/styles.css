@@ -1594,7 +1594,8 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   max-width: 100%;
   align-items: center;
 }
-.desktop-settings .settings-select select {
+.desktop-settings .settings-select select,
+.mp-effort .settings-select select {
   appearance: none;
   padding-inline-end: 34px;
   text-overflow: ellipsis;
@@ -1684,6 +1685,13 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   grid-template-columns: minmax(0, 1fr) minmax(180px, 55%);
   align-items: center;
   gap: 8px 16px;
+}
+.desktop-settings .settings-provider-current {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  overflow-wrap: anywhere;
 }
 .desktop-settings .settings-provider-entry {
   border-top: 1px solid var(--desktop-divider);
@@ -5204,6 +5212,14 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   margin-left: auto;
   color: var(--accent);
   font-weight: 550;
+}
+.mp-effort-heading .settings-select {
+  margin-inline-start: auto;
+  width: min(60%, 168px);
+}
+.mp-effort-heading .settings-select select {
+  min-height: 28px;
+  padding-block: 3px;
 }
 .mp-effort-heading button {
   display: grid;

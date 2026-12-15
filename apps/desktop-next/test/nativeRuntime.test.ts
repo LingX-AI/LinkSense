@@ -363,6 +363,16 @@ test('subagent status updates preserve history and never create duplicate cards'
   ])
 })
 
+test('an imported catalog carries only the efforts and defaults the gateway actually supports', () => {
+  const [automatic, preferred] = providerModelChoices([], [
+    { id: 'gateway', name: 'Gateway', reasoning: { levels: ['none', 'max'] } },
+    { id: 'api', name: 'API', reasoning: { levels: ['low', 'high'], defaultLevel: 'high' } },
+  ])
+  assert.deepEqual(automatic.supportedReasoningEfforts, [{ reasoningEffort: 'none' }, { reasoningEffort: 'max' }])
+  assert.equal(automatic.defaultReasoningEffort, undefined)
+  assert.equal(preferred.defaultReasoningEffort, 'high')
+})
+
 test('a provider catalog restricts native suggestions without inventing reasoning support for a relay model', () => {
   const metadata = { id: 'matched', displayName: 'Builtin', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }
   const native = [{ id: 'not-on-server' }, metadata]

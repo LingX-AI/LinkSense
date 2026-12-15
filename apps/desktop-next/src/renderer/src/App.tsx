@@ -1,5 +1,6 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
+import { localRuntimeError } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,6 +28,7 @@ import type {
   ThemePreference,
 } from '../../shared/protocol'
 import { request } from './api'
+import { magpieFailureSchema } from '../../shared/model-providers'
 import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
@@ -106,6 +108,7 @@ const DEFAULT_PROVIDER_KEY = 'linksense.providers.default'
 const PROVIDER_SETUP_URLS: Record<AgentId, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
+  dsh: 'https://github.com/deepseek-ai/deepseek-harness',
 }
 
 function readEnabledProviders(): Record<AgentId, boolean> {
@@ -113,15 +116,16 @@ function readEnabledProviders(): Record<AgentId, boolean> {
     const value = JSON.parse(localStorage.getItem(PROVIDERS_ENABLED_KEY) ?? '{}') as Partial<
       Record<AgentId, boolean>
     >
-    return { claude: value.claude === true, codex: value.codex !== false }
+    return { claude: value.claude === true, codex: value.codex !== false, dsh: value.dsh === true }
   } catch {
-    return { claude: false, codex: true }
+    return { claude: false, codex: true, dsh: false }
   }
 }
 
 function readDefaultProvider(): AgentId {
   try {
-    return localStorage.getItem(DEFAULT_PROVIDER_KEY) === 'claude' ? 'claude' : 'codex'
+    const saved = localStorage.getItem(DEFAULT_PROVIDER_KEY)
+    return saved === 'claude' || saved === 'dsh' ? saved : 'codex'
   } catch {
     return 'codex'
   }
@@ -137,7 +141,7 @@ function userErrorMessage(err: unknown, t: (key: string) => string): string {
   if (/auto mode disabled by settings/i.test(message)) {
     return t('chat.autoModeDisabled')
   }
-  return message
+  return localRuntimeError(message, t)
 }
 
 function readSidebar(): boolean {
@@ -346,6 +350,30 @@ export function App() {
     }
   }, [])
 
+  const providerScan = useRef(0)
+  const loadProviders = useCallback(async () => {
+    const scan = ++providerScan.current
+    const found = await request<Agent[]>('agent.list')
+    if (scan === providerScan.current) setAgents(found)
+    return found
+  }, [])
+
+  // CLI settings can change outside the app. Reading defaults should not
+  // restart any session. Only an explicit rescan refreshes prepared drafts.
+  useEffect(() => {
+    if (activeView === 'settings' && (settingsCategory === 'models' || settingsCategory === 'device'))
+      void loadProviders().catch(fail)
+  }, [activeView, settingsCategory, loadProviders, fail])
+
+  const chooseDefaultProvider = useCallback((id: AgentId) => {
+    setDefaultProvider(id)
+    try {
+      localStorage.setItem(DEFAULT_PROVIDER_KEY, id)
+    } catch {
+      // The choice still applies for this session.
+    }
+  }, [])
+
   const updateProviderEnabled = useCallback((id: AgentId, enabled: boolean) => {
     setEnabledProviders((current) => {
       const next = { ...current, [id]: enabled }
@@ -356,18 +384,13 @@ export function App() {
       }
       return next
     })
-    if (!enabled && defaultProvider === id) {
+    if (enabled) {
+      void loadProviders().catch(fail)
+    } else if (defaultProvider === id) {
       const fallback = agents.find(
         (candidate) => candidate.id !== id && candidate.available && enabledProviders[candidate.id],
       )
-      if (fallback) {
-        setDefaultProvider(fallback.id)
-        try {
-          localStorage.setItem(DEFAULT_PROVIDER_KEY, fallback.id)
-        } catch {
-          // The preference still applies for this app session.
-        }
-      }
+      if (fallback) chooseDefaultProvider(fallback.id)
     }
     if (!enabled) {
       void request('agent.disconnect', { agent: id }).catch(fail)
@@ -387,14 +410,22 @@ export function App() {
         ),
       )
     }
-  }, [agents, defaultProvider, enabledProviders, fail])
+  }, [agents, defaultProvider, enabledProviders, fail, chooseDefaultProvider, loadProviders])
 
   const rescanProviders = useCallback(async () => {
     const startedAt = performance.now()
     setScanningProviders(true)
     setError(null)
     try {
-      setAgents(await request<Agent[]>('agent.list'))
+      const found = await loadProviders()
+      await Promise.all(found.filter(item => item.available && enabledProviders[item.id]).map(item =>
+        request('agent.refresh_model_drafts', { agent: item.id })))
+      // Settings hides the chat, but its prepared session still belongs to the selected task.
+      const target = agentRef.current
+      if (taskId && taskRef.current === taskId && target && enabledProviders[target] &&
+          statuses[pairKey(taskId, target)]?.state === 'exited' && found.some(item => item.id === target && item.available)) {
+        await request('agent.connect', { task_id: taskId, agent: target })
+      }
     } catch (err) {
       fail(err)
     } finally {
@@ -403,7 +434,7 @@ export function App() {
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
       setScanningProviders(false)
     }
-  }, [fail])
+  }, [enabledProviders, fail, loadProviders, statuses, taskId])
 
   const openProviderSetup = useCallback(
     (id: AgentId) => {
@@ -481,7 +512,7 @@ export function App() {
     // is not idempotent, so guard the one-time boot sequence explicitly.
     if (bootstrapped.current) return
     bootstrapped.current = true
-    request<Agent[]>('agent.list').then(setAgents).catch(fail)
+    void loadProviders().catch(fail)
     request<Project[]>('project.list')
       .then(async (ps) => {
         setProjects(ps)
@@ -492,7 +523,7 @@ export function App() {
         await Promise.all([null, ...ps.map(p => p.id)].filter(id => id !== initial).map(loadTasks))
       })
       .catch(fail)
-  }, [fail, loadTasks, openDraft])
+  }, [fail, loadProviders, loadTasks, openDraft])
 
   // Load history when a chat with messages is selected.
   useEffect(() => {
@@ -642,7 +673,7 @@ export function App() {
         case 'agent.status': {
           const s = n.params as AgentStatus
           setStatuses((prev) => ({ ...prev, [pairKey(s.task_id, s.agent)]: s }))
-          if (s.state === 'exited') {
+          if (s.state === 'exited' || s.state === 'starting') {
             // Options belong to the session that just went away.
             setConfigs((prev) => {
               const next = { ...prev }
@@ -708,9 +739,11 @@ export function App() {
   const isAvailable = (id: AgentId | null | undefined): id is AgentId =>
     !!id && available.some((a) => a.id === id)
   const lastUsed = messages.findLast(message => message.agent !== null)?.agent
-  const agent: AgentId | null = lastUsed
-    ? isAvailable(lastUsed) ? lastUsed : null
-    : isAvailable(defaultProvider) ? defaultProvider : (available[0]?.id ?? null)
+  // Losing the account CLI must not route a draft to a different provider.
+  const keepAccount = defaultProvider === 'dsh' && enabledProviders.dsh
+  const localDefault = keepAccount || isAvailable(defaultProvider) ? defaultProvider : (available[0]?.id ?? null)
+  const preferred = lastUsed ?? localDefault
+  const agent = isAvailable(preferred) ? preferred : null
 
   useEffect(() => {
     agentRef.current = agent
@@ -721,6 +754,18 @@ export function App() {
     if (!taskId || !agent || taskId !== preparedTask) return
     request('agent.connect', { task_id: taskId, agent }).catch(fail)
   }, [taskId, agent, preparedTask, fail])
+
+  // A rejected gateway left no live worker to refresh when settings were saved.
+  const reconnectGateway = useEffectEvent(() => {
+    if (!taskId || agent !== 'codex' || taskId !== preparedTask || cloudOpen) return
+    const status = statuses[pairKey(taskId, agent)]
+    if (status?.state === 'exited' && magpieFailureSchema.safeParse(status.detail).success) {
+      request('agent.connect', { task_id: taskId, agent }).catch(fail)
+    }
+  })
+  useEffect(() => {
+    if (activeView === 'chat') reconnectGateway()
+  }, [activeView])
 
   const updateSidebarOpen = useCallback((open: boolean) => {
     setSidebarOpen(open)
@@ -1545,6 +1590,8 @@ export function App() {
           <>
             <Settings
               agents={agents}
+              localDefault={localDefault}
+              onChooseDefault={chooseDefaultProvider}
               enabled={enabledProviders}
               category={settingsCategory}
               onDraftStateChange={setDraftState}

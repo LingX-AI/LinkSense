@@ -12,6 +12,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { useTranslation } from 'react-i18next'
+import { localRuntimeError } from './modelPresentation'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import { RuntimeActivity } from './RuntimeActivity'
@@ -635,7 +636,7 @@ function PartView({ part, live, active }: { part: Part; live: boolean; active: b
         />
       )
     case 'error':
-      return <div className="msg-error" role="alert">{part.message}</div>
+      return <div className="msg-error" role="alert">{localRuntimeError(part.message, t)}</div>
     case 'event':
       // Kept verbatim from the agent; nothing renders it yet.
       return null
@@ -1058,7 +1059,7 @@ function WorkDetails({
           if (part.type === 'error') {
             return (
               <div key={`error:${entry.partIndex}`} className="msg-error">
-                {part.message}
+                {localRuntimeError(part.message, t)}
               </div>
             )
           }

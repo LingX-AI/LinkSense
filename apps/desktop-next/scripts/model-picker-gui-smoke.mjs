@@ -2,7 +2,7 @@
 /* global window, localStorage, document */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
@@ -12,12 +12,14 @@ const root = join(import.meta.dirname, '..')
 
 async function exercise(count) {
   const dataDir = await mkdtemp(join(tmpdir(), 'linksense-model-picker-'))
-  const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir }
+  const cli = join(dataDir, 'cli')
+  const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir, CODEX_HOME: cli, CLAUDE_CONFIG_DIR: join(dataDir, 'claude') }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   delete env.LINKSENSE_CORE_BIN
   let app
   try {
+    await mkdir(cli)
     app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
     const page = await app.firstWindow()
     page.setDefaultTimeout(15000)
@@ -104,6 +106,23 @@ async function exercise(count) {
       assert.ok(changed && changed !== level)
       await page.keyboard.press('Escape')
       await trigger.filter({ hasText: changed }).waitFor()
+      const configure = model => writeFile(join(cli, 'config.toml'),
+        'openai_base_url="http://127.0.0.1:1/v1"\nmodel=' + JSON.stringify(model) + '\n')
+      await configure('team/initial')
+      await page.locator('.sidebar-settings-trigger').click()
+      const nav = page.locator('.settings-category-list')
+      await nav.getByRole('button', { name: 'Models', exact: true }).click()
+      await page.locator('.settings-provider-current').filter({ hasText: 'team/initial' }).waitFor()
+      await configure('team/changed')
+      await nav.getByRole('button', { name: 'Device & permissions', exact: true }).click()
+      await page.locator('.provider-row').filter({ hasText: 'team/changed' }).waitFor()
+      await page.locator('.settings-rescan').click()
+      await page.locator('.sidebar-back-to-app').click()
+      await trigger.filter({ hasText: 'team/changed' }).waitFor()
+      await trigger.click()
+      await rows.filter({ hasText: 'team/changed' }).waitFor()
+      assert.equal(await rows.count(), 1, 'A private endpoint must not list unrelated built-in models')
+      await page.keyboard.press('Escape')
     }
     assert.equal(await draft.inputValue(), 'Keep this unsent draft')
     assert.deepEqual(errors, [])

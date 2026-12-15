@@ -8,9 +8,19 @@ import {
   filterModels,
   visibleModelChoices,
   selectableEfforts,
+  localRuntimeError,
 } from '../src/renderer/src/modelPresentation.ts'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
+
+test('account failures use the same translated hints in the picker and the transcript', () => {
+  const t = (key: string) => 'translated/' + key
+  assert.equal(localRuntimeError('DSH_ACCOUNT_REQUIRED', t), 'translated/models.dshLogin')
+  assert.equal(localRuntimeError('DSH_UNAVAILABLE', t), 'translated/models.dshFailed')
+  assert.equal(localRuntimeError('MAGPIE_UNAVAILABLE', t), 'translated/models.magpieOffline')
+  assert.equal(localRuntimeError('MAGPIE_MODEL_MISSING', t), 'translated/models.magpieMissing')
+  assert.equal(localRuntimeError('An unrelated error', t), 'An unrelated error')
+})
 
 const claudeModels: SelectOption = {
   id: 'model',
@@ -33,12 +43,28 @@ test('Claude model choices omit the redundant provider-default alias', () => {
   assert.equal(displayedCurrentModel('claude', claudeModels)?.value, 'opus[1m]')
 })
 
+test('Claude defaults match the resolved choice, never the first unrelated model', () => {
+  const [fallback, opus, sonnet] = claudeModels.options
+  const reordered = { ...claudeModels, options: [fallback, sonnet, opus] }
+  assert.equal(displayedCurrentModel('claude', reordered)?.value, opus.value)
+  const unknown = { ...reordered, options: [fallback, sonnet] }
+  assert.equal(displayedCurrentModel('claude', unknown)?.value, 'default')
+  assert.deepEqual(displayedModelChoices('claude', unknown), unknown.options)
+})
+
 test('other providers retain their advertised default choice', () => {
   assert.deepEqual(
     displayedModelChoices('codex', claudeModels).map((choice) => choice.value),
     ['default', 'opus[1m]', 'sonnet'],
   )
   assert.equal(displayedCurrentModel('codex', claudeModels)?.value, 'default')
+})
+
+test('a custom Claude model named Default Research remains an explicit choice', () => {
+  const custom = { value: 'team/research', name: 'Default Research', description: 'Sonnet' }
+  const option = { ...claudeModels, current_value: custom.value, options: [custom, claudeModels.options[2]] }
+  assert.deepEqual(displayedModelChoices('claude', option), option.options)
+  assert.equal(displayedCurrentModel('claude', option)?.value, custom.value)
 })
 
 test('model search matches vendor identifiers and labels without reordering choices', () => {
@@ -56,6 +82,8 @@ test('a model without reasoning options never gets an invented effort or slider 
   const options = [enabled, disabled]
   assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: 'light' }), [enabled])
   assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: 'missing' }), [])
+  assert.deepEqual(selectableEfforts({ ...claudeModels, options, current_value: '' }), [enabled],
+    'a gateway may advertise levels without declaring a default')
 })
 
 test('only an explicit no-image capability on the selected local Codex model blocks an image draft', () => {

@@ -9,6 +9,7 @@ import type {
 } from '../../shared/protocol'
 import type { DraftState } from './providerForm'
 import { ModelProviderSettings } from './ModelProviderSettings'
+import { localRuntimeError } from './modelPresentation'
 import { UpdateSettings } from './UpdateSettings'
 import { DesktopHandoffSettings } from './DesktopHandoffSettings'
 import { AppearanceSettings } from './AppearanceSettings'
@@ -27,6 +28,8 @@ import { isLinkSenseAccountSettings } from '../../shared/linksense'
 
 interface Props {
   agents: Agent[]
+  localDefault: AgentId | null
+  onChooseDefault: (id: AgentId) => void
   enabled: Record<AgentId, boolean>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   scanning: boolean
@@ -45,6 +48,8 @@ interface Props {
 
 export function Settings({
   agents,
+  localDefault,
+  onChooseDefault,
   enabled,
   statusByAgent,
   scanning,
@@ -62,6 +67,7 @@ export function Settings({
 }: Props) {
   const { t } = useTranslation()
   const providerDescription = (agent: Agent) =>
+    agent.id === 'dsh' ? t(agent.available ? 'models.dshAccount' : 'models.dshSetup') :
     agent.available
       ? t('settings.localProviders.uses', { name: agent.name })
       : t('settings.localProviders.install', { name: agent.name })
@@ -153,7 +159,13 @@ export function Settings({
 
         {category === 'models' && (
           <div className="settings-panel" id="settings-panel-models">
-            <ModelProviderSettings signedIn={connection?.signedIn} onDraftStateChange={onDraftStateChange} />
+            <ModelProviderSettings
+              signedIn={connection?.signedIn}
+              onDraftStateChange={onDraftStateChange}
+              agents={agents.filter(agent => agent.available && enabled[agent.id])}
+              localDefault={localDefault}
+              onChooseDefault={onChooseDefault}
+            />
           </div>
         )}
 
@@ -180,9 +192,18 @@ export function Settings({
                   <div className="settings-row provider-row" key={agent.id}>
                     <div className="settings-copy">
                       <strong>{agent.name}</strong>
-                      <span>{providerDescription(agent)}</span>
+                      <span>{agent.available && agent.cliModel?.unreadable
+                        ? t('models.cliUnreadable', { name: agent.name })
+                        : agent.available && agent.cliModel?.model
+                          ? t('models.cliDefault', { model: agent.cliModel.model })
+                          : providerDescription(agent)}</span>
+                      {isEnabled && agent.available && <span>
+                        {t(localDefault === agent.id ? 'models.selectedRuntime' : 'models.chooseRuntime')}
+                      </span>}
                       {status?.state === 'exited' && status.detail && (
-                        <span className="provider-error">{status.detail}</span>
+                        <span className="provider-error">{agent.id === 'dsh'
+                          ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
+                          : localRuntimeError(status.detail, t)}</span>
                       )}
                     </div>
                     <div className="provider-control">

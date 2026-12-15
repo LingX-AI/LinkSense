@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { z } from 'zod'
 import { claudeHostOptions } from '../agent-host-profiles.ts'
 import {
   query,
@@ -21,6 +22,26 @@ import {
   type RuntimeSink,
 } from './protocol.ts'
 import type { Part } from '../../shared/protocol'
+
+// ModelInfo.value is the selectable CLI alias, resolvedModel is the wire ID.
+// Several aliases can point to a single gateway model.
+export function claudeModelChoices(models: ModelInfo[], selected: string) {
+  const byTarget = new Map<string, ModelInfo>()
+  const targetOf = (row: ModelInfo) => row.resolvedModel || row.value
+  for (const row of models) {
+    const target = targetOf(row)
+    const existing = byTarget.get(target)
+    if (!existing || existing.value === 'default' || row.value === target) byTarget.set(target, row)
+  }
+  const requested = models.find(row => row.value === selected)
+  const target = requested ? targetOf(requested) : selected
+  return { choices: [...byTarget.values()], current: byTarget.get(target)?.value ?? selected }
+}
+
+const sessionSettings = z.object({
+  applied: z.object({ model: z.string().optional(), effort: z.string().nullish() }),
+  effective: z.object({ env: z.object({ CLAUDE_CODE_EFFORT_LEVEL: z.string().optional() }).optional() }).optional(),
+})
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
   private queued: SDKUserMessage[] = []
@@ -51,6 +72,7 @@ export class ClaudeDriver implements NativeDriver {
   private sessionId = ''
   private values: ObjectValue = {}
   private models: ModelInfo[] = []
+  private fixedEffort = false
   private parts = new Map<string, Part>()
   private streamMessageId = ''
   private pending: {
@@ -179,7 +201,7 @@ export class ClaudeDriver implements NativeDriver {
     void this.consume()
     const init = await this.sdk.initializationResult()
     this.models = init.models
-    this.values.model ??= this.models[0]?.value
+    await this.readSelection()
     this.sink.event('session.capabilities', {
       transport: 'claude-agent-sdk',
       commands: init.commands,
@@ -191,6 +213,25 @@ export class ClaudeDriver implements NativeDriver {
     })
     this.emitConfig()
     return { sessionId: this.sessionId }
+  }
+  private async readSelection() {
+    // Older CLI/SDK pairs only expose the initialized catalog. Never forward
+    // the raw settings response (which can include the user's environment).
+    const sdk = this.sdk
+    if (sdk && 'getSettings' in sdk && typeof sdk.getSettings === 'function') {
+      try {
+        const result = sessionSettings.safeParse(await sdk.getSettings())
+        if (result.success) {
+          const { applied, effective } = result.data
+          if (applied.model) this.values.model = applied.model
+          this.values.thought_level = applied.effort
+          this.fixedEffort = !!(process.env.CLAUDE_CODE_EFFORT_LEVEL || effective?.env?.CLAUDE_CODE_EFFORT_LEVEL)
+        }
+      } catch {
+        // Older Claude Code executables may reject get_settings.
+      }
+    }
+    this.values.model ??= this.models.find(row => row.value === 'default')?.value
   }
   private permissionMode(value: string): PermissionMode {
     const aliases: Record<string, PermissionMode> = {
@@ -214,26 +255,25 @@ export class ClaudeDriver implements NativeDriver {
     return mode as PermissionMode
   }
   private emitConfig() {
-    const model = this.models.find(
-      (m) =>
-        m.value === this.values.model || m.resolvedModel === this.values.model,
-    )
+    const { choices, current } = claudeModelChoices(this.models, string(this.values.model))
+    const model = choices.find(row => row.value === current)
+    const levels = model?.supportedEffortLevels?.filter(level => !this.fixedEffort || level === this.values.thought_level)
     this.sink.config([
       selectOption(
         'model',
         'Model',
         'model',
-        model?.value || string(this.values.model),
-        this.models.map((m) => ({ value: m.value, name: m.displayName })),
+        current,
+        choices.map((m) => ({ value: m.value, name: m.displayName })),
       ),
-      ...(model?.supportedEffortLevels?.length
+      ...(levels?.length
         ? [
             selectOption(
               'thought_level',
               'Reasoning',
               'thought_level',
-              string(this.values.thought_level) || 'high',
-              model.supportedEffortLevels.map((e) => ({ value: e, name: e })),
+              string(this.values.thought_level),
+              levels.map((e) => ({ value: e, name: e })),
             ),
           ]
         : []),
@@ -260,18 +300,17 @@ export class ClaudeDriver implements NativeDriver {
     } else if (id === 'mode')
       await this.sdk!.setPermissionMode(this.permissionMode(string(value)))
     else if (id === 'thought_level') {
-      const model = this.models.find(
-        (m) =>
-          m.value === this.values.model ||
-          m.resolvedModel === this.values.model,
-      )
-      if (!model?.supportedEffortLevels?.includes(value as never))
+      const { current } = claudeModelChoices(this.models, string(this.values.model))
+      const model = this.models.find(m => m.value === current)
+      const level = model?.supportedEffortLevels?.find(level => level === value)
+      if (this.fixedEffort || !level)
         throw new Error('Unsupported reasoning effort')
       await this.sdk!.applyFlagSettings({
-        effortLevel: value as Options['effort'],
+        effortLevel: level,
       })
     } else throw new Error('Unsupported setting')
     this.values[id] = value
+    if (id !== 'mode') await this.readSelection()
     this.emitConfig()
   }
   async prompt(blocks: ObjectValue[]): Promise<ObjectValue> {
@@ -335,7 +374,7 @@ export class ClaudeDriver implements NativeDriver {
         if (m.type === 'system') {
           if (m.subtype === 'init') {
             this.sessionId = string(m.session_id) || this.sessionId
-            if (!this.values.model && typeof m.model === 'string')
+            if (typeof m.model === 'string')
               this.values.model = m.model
             this.values.mode ??= m.permissionMode
             this.sink.event('session.capabilities', m)

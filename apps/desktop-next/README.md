@@ -106,6 +106,44 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
   -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays
 ```
 
+### Local model sources
+
+Enable Codex, Claude Code or DeepSeek Harness in **Settings → Device & permissions**, then
+choose the default for new local tasks in **Settings → Models**. Enabling a
+second runtime leaves the current default in place. Existing conversations
+stay with their original runtime. **Rescan providers** reloads the local
+configuration and refreshes prepared drafts without sending any messages.
+
+- Codex uses the LinkSense server model when enabled and available, followed
+  by the selected custom gateway. With neither override, the desktop reads
+  the user CLI's model, reasoning effort, catalog path and compatible endpoint
+  from `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`).
+  The bundled app server lists visible models. Its private home stays separate
+  from CLI credentials, sessions, approvals, hooks and MCP configuration.
+- Claude Code uses the installed CLI's `CLAUDE_CONFIG_DIR` (by default
+  `~/.claude`). Its own settings, login and project rules apply. The picker
+  groups aliases that resolve to the same model and respects fixed effort.
+  The LinkSense server relay and custom Responses gateways apply to Codex.
+- [Local Magpie](https://usemagpie.ai/docs/integrate) in **Settings → Models**
+  checks the loopback gateway and lists enabled chat models. Pick models and a
+  default, then save. Each new Codex session checks the live catalog against that
+  selection. If the default disappears, edit Magpie and choose a new one.
+  LinkSense uses the public caller ID `magpie-linksense` and stores no Magpie key.
+- **DeepSeek API** in the same section uses an API key and the official
+  [model listing](https://api-docs.deepseek.com/api/list-models/). For either
+  gateway, select it as the default and turn off the server-model preference
+  if you want to use it while a LinkSense server model is available.
+- **DeepSeek account** uses the separate [DeepSeek Harness desktop command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md).
+  Sign in there and install the command through **Manage dsh Command…**.
+  Rescan and enable DeepSeek Harness in **Device & permissions**, then select
+  **DeepSeek account** in **Models**. LinkSense starts `dsh --profile acp`
+  when preparing a local task and offers only the models in the
+  [account catalog](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek-account/README.md).
+  Harness manages sign-in and quota. LinkSense never imports session cookies or
+  falls back to the paid API. Existing tasks require ACP session resume.
+  After a build, run `node scripts/deepseek-account-gui-smoke.mjs` on macOS
+  or Linux to exercise the picker and session lifecycle using an isolated fixture.
+
 ### Global skills and MCP
 
 In **Settings → Device & permissions**, filter by source or search for a skill or

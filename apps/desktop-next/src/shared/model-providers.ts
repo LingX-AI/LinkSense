@@ -1,6 +1,12 @@
 import { modelContextWindowSchema, type CodexModelReasoningCatalog, type ReasoningEffort } from '@linksense/shared'
 import { z } from 'zod'
 
+export const magpieFailureSchema = z.enum(['MAGPIE_UNAVAILABLE', 'MAGPIE_MODEL_MISSING'])
+
+// Native Codex accepts provider-advertised effort identifiers, including
+// "none" and "persistent", outside the LinkSense server's own preference enum.
+export const providerEffort = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/u)
+
 /** Optional metadata is provider-supplied. Missing image support is distinct from false. */
 export const modelProviderModelSchema = z.object({
   id: z.string(),
@@ -8,11 +14,16 @@ export const modelProviderModelSchema = z.object({
   contextWindow: modelContextWindowSchema.optional(),
   supportsImageInput: z.boolean().optional(),
   maxOutputTokens: modelContextWindowSchema.optional(),
+  reasoning: z.object({
+    levels: z.array(providerEffort).min(1).max(32),
+    defaultLevel: providerEffort.optional(),
+  }).refine(value => !value.defaultLevel || value.levels.includes(value.defaultLevel)).optional(),
 })
 export type ModelProviderModel = z.infer<typeof modelProviderModelSchema>
 
 /** Main process only. Legacy and newly entered keys are protected on save. */
 export interface ModelProviderConfig {
+  source?: 'magpie'
   id: string
   name: string
   baseUrl: string
@@ -31,6 +42,7 @@ export interface ModelProviderSettings {
 
 /** Renderer-facing provider without the API key. */
 export interface ModelProviderSummary {
+  source?: 'magpie'
   id: string
   name: string
   baseUrl: string
@@ -46,6 +58,7 @@ export interface ModelProviderSettingsSummary {
 }
 
 export interface SaveModelProviderItem {
+  source?: 'magpie'
   id: string
   name: string
   baseUrl: string
@@ -87,6 +100,7 @@ export type LinkSenseCloudModelResult =
   | { ok: false; error: 'denied' | 'failed' }
 
 export interface DiscoverModelsInput {
+  source?: 'magpie'
   baseUrl: string
   /** Omit to reuse a key only when the saved provider and endpoint both match. */
   apiKey?: string

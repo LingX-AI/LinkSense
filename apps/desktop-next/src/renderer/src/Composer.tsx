@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { magpieFailureSchema } from '../../shared/model-providers'
 import type {
   Agent,
   AgentConfigOption,
@@ -18,7 +19,7 @@ import {
 } from './attachmentDrafts'
 import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
-import { blocksImageInput } from './modelPresentation'
+import { blocksImageInput, localRuntimeError } from './modelPresentation'
 import { ProjectPicker } from './ProjectPicker'
 import { TaskSuggestions } from './TaskWelcome'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
@@ -193,14 +194,17 @@ export function Composer({
   }
 
   const agentInfo = agents.find((a) => a.id === agent) ?? null
-  const noAgent = !agents.some((a) => a.available)
+  const noAgent = !agentInfo?.available
   const needsChat = !hasChat
   const hasContent = text.trim().length > 0 || attachments.length > 0
   const select = (category: string): SelectOption | undefined =>
     options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
   const imageErrorId = useId()
   const imageBlocked = blocksImageInput(agent, select('model'), attachments)
-  const unavailable = noAgent || needsChat || settingConfig !== null || imageBlocked ||
+  const accountPending = agent === 'dsh' && (status?.state !== 'ready' || !select('model'))
+  const gatewayError = agent === 'codex' && status?.state === 'exited' &&
+    magpieFailureSchema.safeParse(status.detail).success ? status.detail : null
+  const unavailable = noAgent || accountPending || !!gatewayError || needsChat || settingConfig !== null || imageBlocked ||
     (streaming && (!canSteer || attachments.length > 0))
   const submissionEnabled = !unavailable && hasContent && !preparing
 
@@ -350,7 +354,10 @@ export function Composer({
   })
 
   const hint =
-    !draft && agentInfo && options === null
+    gatewayError ? localRuntimeError(gatewayError, t) :
+    accountPending && status?.state === 'exited'
+      ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
+      : !draft && agentInfo && options === null
       ? status?.state === 'exited'
         ? t('chat.composer.agentExited', {
             name: agentInfo.name,

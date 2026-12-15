@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { z } from 'zod'
+import { magpieFailureSchema } from '../../shared/model-providers.ts'
 import { JsonRpcProcess } from './json-rpc.ts'
 import { codexApproval } from './approval.ts'
 import { computerPreapprovedTools, computerTools } from '../computer-tools.ts'
@@ -62,6 +63,13 @@ export function providerModelChoices(
       meta.supportsImageInput = choice.supportsImageInput
     }
     if (Object.keys(meta).length) model._meta = meta
+    if ('reasoning' in choice && choice.reasoning) {
+      return {
+        ...model,
+        supportedReasoningEfforts: choice.reasoning.levels.map(reasoningEffort => ({ reasoningEffort })),
+        defaultReasoningEffort: choice.reasoning.defaultLevel,
+      }
+    }
     if (!('supported_reasoning_efforts' in choice)) return model
     // LinkSense IDs need not occur in model/list. The relay defines their supported levels.
     return {
@@ -102,9 +110,14 @@ export class CodexDriver implements NativeDriver {
     this.cwd = p.cwd
     this.values = { ...(p.sessionId ? {} : { mode: 'auto' }), ...p.config }
     const binary = process.env.LINKSENSE_CODEX_BIN
-    const resolved = codexModelConfigSchema.safeParse(process.env.LINKSENSE_DATA_DIR
+    const reply = process.env.LINKSENSE_DATA_DIR
       ? await this.sink.request('model-provider.resolve', {}, AbortSignal.timeout(60_000))
-      : { args: [], apiKey: null })
+      : { args: [], apiKey: null }
+    if (object(reply).error) {
+      const failure = magpieFailureSchema.safeParse(object(reply).error)
+      if (failure.success) throw new Error(failure.data)
+    }
+    const resolved = codexModelConfigSchema.safeParse(reply)
     if (!resolved.success) throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
     const modelConfig = resolved.data
     const serverArgs = [
@@ -142,6 +155,7 @@ export class CodexDriver implements NativeDriver {
     let cursor: unknown = undefined
     do {
       const models = await this.rpc.request('model/list', {
+        includeHidden: !modelConfig.catalog,
         ...(cursor ? { cursor } : {}),
       })
       this.models.push(...array(models.data))
@@ -203,8 +217,14 @@ export class CodexDriver implements NativeDriver {
     if (!this.threadId) throw new Error('Codex returned no thread ID')
     this.values.model ??=
       opened.model ??
-      this.models.find((m) => m.isDefault)?.id ??
-      this.models[0]?.id
+      this.models.find((m) => !m.hidden && m.isDefault)?.id ??
+      this.models.find((m) => !m.hidden)?.id
+    // A CLI default or resumed thread can use a hidden model. Keep its
+    // capabilities without offering unrelated hidden entries in the picker.
+    if (!modelConfig.catalog) {
+      const active = this.model()
+      this.models = this.models.filter(model => !model.hidden || model === active)
+    }
     this.explicitEffort = string(this.values.thought_level) || undefined
     const useThreadEffort = !modelConfig.relayToken || (p.sessionId && opened.model === this.values.model)
     this.values.thought_level = this.resolveEffort(useThreadEffort ? opened.reasoningEffort : undefined)

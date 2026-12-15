@@ -45,6 +45,16 @@ function placeholders(value: string): string[] {
     .sort()
 }
 
+test('every locale distinguishes local Magpie, DeepSeek account access and API billing', () => {
+  for (const messages of Object.values(messagesByLocale)) {
+    assert.match(messages.models.magpieLocal, /Magpie/u)
+    assert.match(messages.models.deepSeekApi, /API/u)
+    assert.notEqual(messages.models.dshSource, messages.models.deepSeekApi)
+    assert.match(messages.models.dshLogin, /DeepSeek Harness/u)
+    assert.match(messages.models.dshSetup, /dsh/u)
+  }
+})
+
 test('all locales expose the same non-empty translation keys', () => {
   const reference = flattenMessages(enUS)
   const referenceKeys = [...reference.keys()].sort()
@@ -64,6 +74,20 @@ test('all locales expose the same non-empty translation keys', () => {
         `${locale}.${key} changes interpolation parameters`,
       )
     }
+  }
+})
+
+test('the provider name placeholder uses DeepSeek in every locale', () => {
+  for (const [locale, messages] of Object.entries(messagesByLocale)) {
+    assert.equal(messages.models.namePlaceholder, 'DeepSeek', locale)
+  }
+})
+
+test('the API key control has distinct reveal and conceal labels in every locale', () => {
+  for (const [locale, { models }] of Object.entries(messagesByLocale)) {
+    assert.match(models.showApiKey, /API/, locale)
+    assert.match(models.hideApiKey, /API/, locale)
+    assert.notEqual(models.showApiKey, models.hideApiKey, locale)
   }
 })
 

@@ -1,3 +1,7 @@
+.desktop-settings .model-provider-add {
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .desktop-settings .provider-reload {
   align-self: flex-start;
   margin-top: 4px;
@@ -61,6 +65,24 @@
 }
 
 .provider-key-field { grid-column: 1 / -1; }
+.provider-key-control {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.desktop-settings .provider-key-control .settings-text-input {
+  padding-inline-end: 38px;
+}
+.provider-key-control .icon-btn {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  outline-offset: 0;
+}
 /* Reserve space for two rows of sticky actions only once results are shown.
    Applying this when the form first opens would push the page title offscreen. */
 .desktop-settings:has(.provider-catalog, .provider-discovery .settings-inline-error) {

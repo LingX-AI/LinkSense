@@ -3,22 +3,34 @@ import type { AgentConfigOption, AgentId, Attachment } from '../../shared/protoc
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 type Choice = SelectOption['options'][number]
 
-export function isDefaultModelChoice(choice: Choice): boolean {
-  return choice.value === 'default' || /^default\b/i.test(choice.name)
+export function localRuntimeError(message: string, t: (key: string) => string): string {
+  if (message === 'MAGPIE_UNAVAILABLE') return t('models.magpieOffline')
+  if (message === 'MAGPIE_MODEL_MISSING') return t('models.magpieMissing')
+  if (message === 'DSH_ACCOUNT_REQUIRED') return t('models.dshLogin')
+  if (message === 'DSH_UNAVAILABLE') return t('models.dshFailed')
+  return message
 }
 
-/** Claude advertises both "Default → Opus" and explicit Opus; expose one choice. */
+export function isDefaultModelChoice(choice: Choice): boolean {
+  return choice.value === 'default'
+}
+
+function aliasTarget(option: SelectOption, alias: Choice) {
+  return option.options.find(choice => !isDefaultModelChoice(choice) &&
+    !!alias.description && (alias.description === choice.name || alias.description === choice.value))
+}
+
+/** Older sessions can identify the default by description instead of resolvedModel. */
 export function displayedModelChoices(agent: AgentId, option: SelectOption): Choice[] {
   if (agent !== 'claude') return option.options
-  const explicit = option.options.filter((choice) => !isDefaultModelChoice(choice))
-  return explicit.length > 0 ? explicit : option.options
+  return option.options.filter(choice => !isDefaultModelChoice(choice) || !aliasTarget(option, choice))
 }
 
 /** Resolve Claude's provider-default alias to the explicit model shown in the UI. */
 export function displayedCurrentModel(agent: AgentId, option: SelectOption): Choice | undefined {
   const current = option.options.find((choice) => choice.value === option.current_value)
   if (agent === 'claude' && current && isDefaultModelChoice(current)) {
-    return displayedModelChoices(agent, option)[0] ?? current
+    return aliasTarget(option, current) ?? current
   }
   return current
 }
@@ -50,5 +62,5 @@ export function visibleModelChoices(models: Choice[], selected: string | undefin
 export function selectableEfforts(option: SelectOption | undefined): Choice[] {
   if (!option) return []
   const values = option.options.filter(choice => !choice.disabled)
-  return values.some(choice => choice.value === option.current_value) ? values : []
+  return !option.current_value || values.some(choice => choice.value === option.current_value) ? values : []
 }

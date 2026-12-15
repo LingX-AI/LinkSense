@@ -6,7 +6,8 @@ import {
   modelIdentifierSchema, reasoningEffortSchema,
 } from '@linksense/shared'
 import { z } from 'zod'
-import { modelProviderModelSchema } from '../shared/model-providers.ts'
+import { modelProviderModelSchema, providerEffort } from '../shared/model-providers.ts'
+import { readLocalConfig } from './local-config.ts'
 import type {
   DiscoverModelsInput,
   ModelProbeResult,
@@ -17,6 +18,7 @@ import type {
   SaveModelProvidersInput,
 } from '../shared/model-providers'
 import { readServerModel } from './server-model.ts'
+import { codexModelDefaults } from './cli-models.ts'
 
 export const modelApiKeyEnvironmentKey = 'LINKSENSE_MODEL_API_KEY'
 export const modelRelayTokenEnvironmentKey = 'LINKSENSE_MODEL_RELAY_TOKEN'
@@ -39,6 +41,7 @@ const providerSecret = z.strictObject({
 })
 
 const providerEndpoint = z.object({
+  source: z.literal('magpie').optional(),
   baseUrl: z.string(),
   apiKey: z.string().optional(),
 })
@@ -53,6 +56,7 @@ const saveInput = z.object({
   })),
 })
 const discoveryInput = z.strictObject({
+  source: providerEndpoint.shape.source,
   baseUrl: z.string().trim().min(1).max(4096),
   apiKey: z.string().max(8192).regex(/^[^\r\n]*$/u).optional(),
   providerId: z.string().regex(providerIdPattern).optional(),
@@ -145,7 +149,9 @@ function normalizeProvider(value: unknown): ModelProviderConfig | null {
   } catch {
     return null
   }
+  if (record.source === 'magpie' && (!isMagpieEndpoint(baseUrl) || record.apiKey || record.encryptedApiKey)) return null
   return {
+    ...(record.source === 'magpie' ? { source: record.source } : {}),
     id: record.id,
     name: record.name.trim().slice(0, 120),
     baseUrl,
@@ -214,6 +220,7 @@ export function summarizeModelProviders(
     activeId: settings.activeId,
     followServerModel: settings.followServerModel,
     providers: settings.providers.map((provider) => ({
+      ...(provider.source && { source: provider.source }),
       id: provider.id,
       name: provider.name,
       baseUrl: provider.baseUrl,
@@ -243,9 +250,12 @@ export function applyModelProviderInput(
       throw new Error('Model provider name is required')
     const baseUrl = normalizeBaseUrl(item.baseUrl)
     const keep = item.apiKey === undefined ? previous.get(item.id) : undefined
+    if (item.source === 'magpie' && (!isMagpieEndpoint(baseUrl) || item.apiKey || keep?.apiKey || keep?.encryptedApiKey))
+      throw new Error('Invalid local gateway')
     if (keep && (keep.apiKey || keep.encryptedApiKey) && keep.baseUrl !== baseUrl)
       throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
     return {
+      ...(item.source && { source: item.source }),
       id: item.id,
       name: item.name.trim().slice(0, 120),
       baseUrl,
@@ -349,13 +359,14 @@ export async function resolveRuntimeModelRequest(
   relay: { url: string; token: string } | null,
   storage: ModelKeyStorage,
   serverModels?: CodexModelConfig['catalog'],
+  codexDirectory?: string,
 ): Promise<CodexModelConfig> {
   const request = modelRequest.safeParse(params)
   if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
   return resolveCodexModelConfig(dataDir, {
     [modelRelayUrlEnvironmentKey]: relay?.url,
     [modelRelayTokenEnvironmentKey]: relay?.token,
-  }, storage, serverModels)
+  }, storage, serverModels, codexDirectory)
 }
 
 export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -373,6 +384,7 @@ export async function resolveCodexModelConfig(
   env: NodeJS.ProcessEnv = process.env,
   storage?: ModelKeyStorage,
   serverModels?: CodexModelConfig['catalog'],
+  codexDirectory?: string,
 ): Promise<CodexModelConfig> {
   const settings = loadModelProviderSettings(dataDir)
   const provider = activeModelProvider(settings)
@@ -400,9 +412,28 @@ export async function resolveCodexModelConfig(
     provider?.defaultModel ??
     ''
   if (!provider) {
+    if (!model && codexDirectory) return codexModelDefaults(codexDirectory)
     return {
       args: model ? [`model=${tomlString(model)}`] : [],
       apiKey: null,
+    }
+  }
+  if (provider.source === 'magpie') {
+    // Magpie's local catalog changes as accounts are enabled or disabled.
+    // Refresh at session open, never on every turn or keystroke.
+    const models = await discoverModelProviderModels(dataDir, {
+      source: 'magpie', baseUrl: provider.baseUrl,
+    }).catch(() => { throw new Error('MAGPIE_UNAVAILABLE') })
+    const live = new Map(models.map(item => [item.id, item]))
+    const catalog = provider.models.flatMap(saved => {
+      const current = live.get(saved.id)
+      return current ? [{ ...saved, ...current }] : []
+    })
+    if (!catalog.some(item => item.id === model)) throw new Error('MAGPIE_MODEL_MISSING')
+    return {
+      args: codexModelOverrides({ ...provider, apiKey: magpieAppId }, model),
+      apiKey: magpieAppId,
+      catalog,
     }
   }
   const apiKey = await readProviderKey(provider, storage)
@@ -415,7 +446,12 @@ export async function resolveCodexModelConfig(
   }
 }
 
-async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, storage?: ModelKeyStorage): Promise<string> {
+async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl: typeof fetch,
+  signal: AbortSignal, storage?: ModelKeyStorage): Promise<string> {
+  if (input.source === 'magpie') {
+    if (input.apiKey || input.providerId) throw new Error('Invalid local gateway')
+    return magpieIdentity(input.baseUrl, fetchImpl, signal)
+  }
   if (typeof input.apiKey === 'string') return input.apiKey
   if (!input.providerId) return ''
   const saved = loadModelProviderSettings(dataDir).providers.find(p => p.id === input.providerId)
@@ -424,11 +460,46 @@ async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, storage?: 
   return readProviderKey(saved, storage)
 }
 
+function isMagpieEndpoint(url: string) {
+  return /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u.test(url)
+}
+
+// Magpie documents this local identity as a public caller name, not a credential.
+const magpieAppId = 'magpie-linksense'
+
+// Verify the listener before sending the name or starting a task on a saved port.
+async function magpieIdentity(baseUrl: string, fetchImpl: typeof fetch, cancel?: AbortSignal): Promise<string> {
+  try {
+    if (!isMagpieEndpoint(baseUrl)) throw new Error()
+    const timeout = AbortSignal.timeout(1500)
+    const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+    const response = await fetchImpl(new URL('/api/hello', baseUrl).href, { signal, redirect: 'error' })
+    const hello = await boundedJson(response, signal, 4096)
+    z.object({ name: z.literal('magpie') }).parse(hello)
+    return magpieAppId
+  } catch {
+    throw new Error('MAGPIE_UNAVAILABLE')
+  }
+}
+
+export async function localMagpieUrl(settingsPath: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const text = await readLocalConfig(settingsPath)
+    const { port } = z.object({ port: z.number().int().min(1).max(65535).default(3425) }).parse(JSON.parse(text ?? '{}'))
+    const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+    await magpieIdentity(baseUrl, fetchImpl)
+    return baseUrl
+  } catch {
+    return null
+  }
+}
+
 const discoveryByteLimit = 4 * 1024 * 1024
 const discoveryModelLimit = 10_000
 const modelEnvelope = z.object({ data: z.custom<unknown[]>(Array.isArray) })
 const tokenLimit = modelContextWindowSchema.nullish().catch(undefined)
 const displayName = z.string().trim().nullish().catch(undefined)
+const levels = z.custom<unknown[]>(value => Array.isArray(value) && value.length <= 32).optional().catch(undefined)
 // A malformed array can fit millions of entries within the byte cap. Reject on the
 // first invalid modality rather than materializing a separate issue for every item.
 const inputModalities = z.custom<string[]>(value =>
@@ -439,6 +510,7 @@ const inputModalities = z.custom<string[]>(value =>
 // not discard a usable ID or imply that an undeclared capability is unsupported.
 const discoveredModel = z.object({
   id: modelIdentifierSchema,
+  kind: z.string().optional(),
   object: z.literal('model').optional(),
   name: displayName,
   display_name: displayName,
@@ -453,30 +525,48 @@ const discoveredModel = z.object({
     max_completion_tokens: tokenLimit,
   }).nullish().catch(undefined),
   supports_image_input: z.boolean().nullish().catch(undefined),
+  input_modalities: inputModalities.optional().catch(undefined),
+  modalities: z.object({ input: inputModalities }).optional().catch(undefined),
+  reasoning_levels: levels,
+  supported_reasoning_levels: levels,
+  effort: z.object({ supported_levels: levels, default_level: providerEffort.optional().catch(undefined) }).optional().catch(undefined),
   capabilities: z.object({
     image_input: z.object({ supported: z.boolean() }).optional(),
   }).nullish().catch(undefined),
   architecture: z.object({
     input_modalities: inputModalities.optional(),
   }).nullish().catch(undefined),
-}).transform((model): ModelProviderModel => {
-  const contextWindow = model.max_model_len ?? model.context_window ?? model.context_length ??
-    model.max_context_length ?? model.max_input_tokens ?? model.top_provider?.context_length
-  const maxOutputTokens = model.max_output_tokens ?? model.top_provider?.max_completion_tokens
-  const supportsImageInput = model.supports_image_input ?? model.capabilities?.image_input?.supported ??
-    model.architecture?.input_modalities?.some(item => item.trim() === 'image')
-  return {
-    id: model.id,
-    name: (model.display_name || model.name || model.id).slice(0, 120),
-    ...(contextWindow != null ? { contextWindow } : {}),
-    ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
-    ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
-  }
-})
+}).refine(model => !['image', 'video', 'embedding', 'rerank', 'speech', 'transcription'].includes(model.kind ?? ''))
+  .transform((model): ModelProviderModel => {
+    const contextWindow = model.max_model_len ?? model.context_window ?? model.context_length ??
+      model.max_context_length ?? model.max_input_tokens ?? model.top_provider?.context_length
+    const maxOutputTokens = model.max_output_tokens ?? model.top_provider?.max_completion_tokens
+    const inputs = model.input_modalities ?? model.modalities?.input ?? model.architecture?.input_modalities
+    const supportsImageInput = model.supports_image_input ?? model.capabilities?.image_input?.supported ??
+      inputs?.some(item => item.trim() === 'image')
+    const hints = model.effort?.supported_levels ?? model.reasoning_levels ?? model.supported_reasoning_levels ?? []
+    const efforts = new Set<string>()
+    for (const hint of hints) {
+      const parsed = providerEffort.safeParse(hint && typeof hint === 'object' && 'effort' in hint ? hint.effort : hint)
+      if (parsed.success) efforts.add(parsed.data)
+    }
+    const preferred = model.effort?.default_level
+    return {
+      id: model.id,
+      name: (model.display_name || model.name || model.id).slice(0, 120),
+      ...(efforts.size ? { reasoning: {
+        levels: [...efforts],
+        ...(preferred && efforts.has(preferred) ? { defaultLevel: preferred } : {}),
+      } } : {}),
+      ...(contextWindow != null ? { contextWindow } : {}),
+      ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
+      ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
+    }
+  })
 
 class DiscoveryFailure extends Error {}
 
-async function readModelCatalog(response: Response, signal: AbortSignal): Promise<ModelProviderModel[]> {
+async function boundedJson(response: Response, signal: AbortSignal, byteLimit: number): Promise<unknown> {
   if (response.redirected || !response.ok || signal.aborted) {
     void response.body?.cancel().catch(() => undefined)
     if (response.redirected || signal.aborted) throw new DiscoveryFailure('Model discovery failed')
@@ -487,7 +577,7 @@ async function readModelCatalog(response: Response, signal: AbortSignal): Promis
   const cancel = () => { void reader.cancel().catch(() => undefined) }
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    if (Number(response.headers.get('content-length')) > discoveryByteLimit)
+    if (Number(response.headers.get('content-length')) > byteLimit)
       throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
     const decoder = new TextDecoder('utf-8', { fatal: true })
     let bytes = 0
@@ -496,15 +586,11 @@ async function readModelCatalog(response: Response, signal: AbortSignal): Promis
       const chunk = await reader.read()
       if (chunk.done) break
       bytes += chunk.value.byteLength
-      if (bytes > discoveryByteLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
+      if (bytes > byteLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
       text += decoder.decode(chunk.value, { stream: true })
     }
     signal.throwIfAborted()
-    const { data } = modelEnvelope.parse(JSON.parse(text + decoder.decode()))
-    if (data.length > discoveryModelLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
-    const models = normalizeModels(data, discoveredModel)
-    if (!models.length) throw new DiscoveryFailure('The server returned no models')
-    return models
+    return JSON.parse(text + decoder.decode())
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
@@ -530,7 +616,7 @@ export async function discoverModelProviderModels(
     ? 'MODEL_PROVIDER_DISCOVERY_CANCELLED' : 'MODEL_PROVIDER_DISCOVERY_TIMEOUT')
   if (signal.aborted) throw interrupted()
   const run = async () => {
-    const key = await apiKeyFor({ ...input, baseUrl }, dataDir, storage)
+    const key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, storage)
     // A late keychain unlock cannot start a request for an obsolete provider.
     if (signal.aborted) throw interrupted()
     try {
@@ -542,7 +628,11 @@ export async function discoverModelProviderModels(
         },
         signal,
       })
-      return await readModelCatalog(response, signal)
+      const { data } = modelEnvelope.parse(await boundedJson(response, signal, discoveryByteLimit))
+      if (data.length > discoveryModelLimit) throw new DiscoveryFailure('MODEL_PROVIDER_DISCOVERY_TOO_LARGE')
+      const models = normalizeModels(data, discoveredModel)
+      if (!models.length) throw new DiscoveryFailure('The server returned no models')
+      return models
     } catch (error) {
       // Transport, decoder and schema errors can contain upstream content or URLs.
       if (error instanceof DiscoveryFailure) throw error
@@ -666,7 +756,7 @@ export async function probeModelProvider(
   const run = async (): Promise<ModelProbeResult> => {
     let key: string
     try {
-      key = await apiKeyFor({ ...input, baseUrl }, dataDir, storage)
+      key = await apiKeyFor({ ...input, baseUrl }, dataDir, fetchImpl, signal, storage)
     } catch (error) {
       if (error instanceof Error && error.message === 'MODEL_PROVIDER_ENDPOINT_CHANGED') return 'endpointChanged'
       if (error instanceof Error && error.message === 'MODEL_PROVIDER_SETTINGS_UNREADABLE') return 'unreadable'

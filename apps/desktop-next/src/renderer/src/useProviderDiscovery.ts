@@ -15,6 +15,7 @@ export function useProviderDiscovery(draft: ProviderDraft | null, confirmed: boo
   const baseUrl = endpoint && cleanSettingsUrl(endpoint.baseUrl, 'provider')
   const providerId = endpoint?.providerId
   const apiKey = endpoint?.apiKey
+  const source = endpoint?.source
   const [catalog, setCatalog] = useState<Catalog>({ models: empty, pending: false })
   const [revision, setRevision] = useState(0)
 
@@ -28,17 +29,17 @@ export function useProviderDiscovery(draft: ProviderDraft | null, confirmed: boo
     // Coalesce typing/paste events. The endpoint only lists models, never probes a turn.
     const timer = window.setTimeout(async () => {
       try {
-        const models = await window.linksense.discoverModels({ baseUrl, providerId, apiKey })
+        const models = await window.linksense.discoverModels({ baseUrl, providerId, apiKey, source })
         if (active) setCatalog({ models, pending: false })
       } catch (error) {
         if (active) setCatalog({ models: empty, pending: false, failure: discoveryFailure(error) })
       }
-    }, 550)
+    }, source === 'magpie' ? 0 : 550)
     return () => {
       active = false
       window.clearTimeout(timer)
     }
-  }, [baseUrl, providerId, apiKey, revision])
+  }, [baseUrl, providerId, apiKey, source, revision])
 
   return { ...catalog, refresh: () => setRevision(value => value + 1) }
 }

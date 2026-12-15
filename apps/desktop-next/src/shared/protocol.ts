@@ -2,7 +2,12 @@
 
 import type { PreviewData } from './spreadsheet'
 
-export type AgentId = 'claude' | 'codex'
+export type AgentId = 'claude' | 'codex' | 'dsh'
+export interface CliModelSummary {
+  model?: string
+  effort?: string
+  unreadable?: boolean
+}
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 export interface Agent {
@@ -10,6 +15,8 @@ export interface Agent {
   name: string
   available: boolean
   command: string
+  /** User-level defaults only. A connected thread reports its own effective options. */
+  cliModel?: CliModelSummary
   /** Why the agent cannot be used right now, e.g. not signed in. */
   hint?: string
 }
@@ -591,6 +598,7 @@ export interface LinkSenseApi {
   pathForFile(file: File): string
   /** Persisted model provider configuration, without API keys. */
   modelProviders(): Promise<import('./model-providers').ModelProviderSettingsSummary>
+  localMagpieUrl(): Promise<string | null>
   saveModelProviders(
     input: import('./model-providers').SaveModelProvidersInput,
   ): Promise<import('./model-providers').ModelProviderSettingsSummary>

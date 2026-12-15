@@ -58,8 +58,12 @@ export function ModelPicker({
   const model = findSelect(options, 'model')
   const choices = useMemo(() => {
     if (!agent || !model) return []
-    return displayedModelChoices(agent, model).map(choice =>
-      isDefaultModelChoice(choice) ? { ...choice, name: t('chat.model.defaultModel') } : choice)
+    return displayedModelChoices(agent, model).map(choice => {
+      if (isDefaultModelChoice(choice)) return { ...choice, name: t('chat.model.defaultModel') }
+      if (agent !== 'dsh' && choice.value.includes('/') && choice.name !== choice.value && !choice.description)
+        return { ...choice, description: choice.value }
+      return choice
+    })
   }, [agent, model, t])
   if (!agent || !agents.some(a => a.available)) return null
   const name = agents.find(a => a.id === agent)?.name ?? agent
@@ -83,7 +87,8 @@ export function ModelPicker({
       effort={effort?.current_value}
       efforts={effort && selectableEfforts(effort).map(stop => ({
         value: stop.value,
-        name: t(`chat.model.levels.${stop.value}`, { defaultValue: stop.name }),
+        name: stop.value === '' ? t('chat.model.levels.providerDefault')
+          : t(`chat.model.levels.${stop.value}`, { defaultValue: stop.name }),
         select: () => onSetConfig(agent, effort.id, stop.value),
       }))}
       fast={fast && fastControl(fast, value => onSetConfig(agent, fast.id, value))}

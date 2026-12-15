@@ -12,6 +12,7 @@ import {
   codexModelEnvironment,
   resolveRuntimeModelRequest,
   discoverModelProviderModels,
+  localMagpieUrl,
   loadModelProviderSettings,
   modelProvidersPath,
   resolveCodexModelConfig,
@@ -525,6 +526,86 @@ test('desktop release pagination is bounded and shares a single timeout', async 
 })
 
 const discoveryEndpoint = { baseUrl: 'https://provider.example/v1' }
+
+test('Magpie is verified on loopback, uses its public app ID and never inherits another provider key', async t => {
+  const dataDir = await isolatedSettings(t)
+  const file = join(dataDir, 'settings.json')
+  await writeFile(file, JSON.stringify({ port: 12348, host: 'other.example' }))
+  const baseUrl = 'http://127.0.0.1:12348/v1'
+  const hits: string[] = []
+  const fetcher: typeof fetch = async (url, init) => {
+    assert.equal(init?.redirect, 'error')
+    const address = String(url)
+    hits.push(address)
+    if (address.endsWith('/api/hello')) {
+      assert.equal(new Headers(init.headers).has('authorization'), false)
+      return Response.json({ name: 'magpie', version: '1.2' })
+    }
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer magpie-linksense')
+    return Response.json({ data: [{ id: 'team/chat' }] })
+  }
+  assert.equal(await localMagpieUrl(file, fetcher), baseUrl)
+  const endpoint = { source: 'magpie', baseUrl }
+  assert.deepEqual(await discoverModelProviderModels(dataDir, endpoint, fetcher), [{ id: 'team/chat', name: 'team/chat' }])
+  assert.deepEqual(hits, ['http://127.0.0.1:12348/api/hello', 'http://127.0.0.1:12348/api/hello', baseUrl + '/models'])
+  for (const invalid of [{ baseUrl: 'https://other.example/v1' }, { apiKey: 'unused' }, { providerId: 'existing' }]) {
+    await assert.rejects(discoverModelProviderModels(dataDir, { ...endpoint, ...invalid }, fetcher))
+  }
+  assert.equal(hits.length, 3)
+  await assert.rejects(discoverModelProviderModels(dataDir, endpoint, async () => Response.json({ name: 'other' })), /MAGPIE_UNAVAILABLE/)
+  assert.equal(await localMagpieUrl(file, async () => Response.json({ name: 'other' })), null)
+  await writeFile(file, '{"port":70000}')
+  assert.equal(await localMagpieUrl(file, fetcher), null)
+  assert.equal(hits.length, 3)
+  const input = { ...provider, ...endpoint, apiKey: '' }
+  const settings = applyModelProviderInput(loadModelProviderSettings(dataDir), { activeId: input.id, providers: [input] })
+  await saveModelProviderSettings(dataDir, settings, fakeStorage())
+  const summary = summarizeModelProviders(loadModelProviderSettings(dataDir)).providers[0]
+  assert.equal(summary.source, 'magpie')
+  assert.equal(summary.apiKeyConfigured, false)
+  assert.throws(() => applyModelProviderInput(settings, { activeId: input.id, providers: [{ ...input, baseUrl: 'https://other.example' }] }))
+})
+
+test('reopening Magpie refreshes selected models, excludes disabled choices and refuses a missing default', async t => {
+  const dataDir = await isolatedSettings(t)
+  const input = {
+    ...provider, source: 'magpie', baseUrl: 'http://127.0.0.1:3425/v1', apiKey: '',
+    defaultModel: 'chosen', models: [{ id: 'chosen', name: 'Old' }, { id: 'removed', name: 'Removed' }],
+  }
+  const settings = applyModelProviderInput(loadModelProviderSettings(dataDir), { activeId: input.id, providers: [input] })
+  await saveModelProviderSettings(dataDir, settings, fakeStorage())
+  const data = [{ id: 'chosen', display_name: 'New', context_window: 128000 }, { id: 'extra' }]
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/api/hello')) return Response.json({ name: 'magpie' })
+    return Response.json({ data })
+  })
+  const config = await resolveCodexModelConfig(dataDir, {})
+  assert.deepEqual(config.catalog, [{ id: 'chosen', name: 'New', contextWindow: 128000 }])
+  assert.equal(config.apiKey, 'magpie-linksense')
+  data.shift()
+  await assert.rejects(resolveCodexModelConfig(dataDir, {}), /MAGPIE_MODEL_MISSING/)
+  assert.equal(loadModelProviderSettings(dataDir).providers[0].models.length, 2)
+})
+
+test('Magpie and DeepSeek report image input and reasoning options in different formats', async () => {
+  const models = await discoverModelProviderModels('', discoveryEndpoint, async () => Response.json({ data: [
+    { id: 'vendor/deepseek', display_name: 'DS', modalities: { input: ['text', 'image'] }, context_window: 128000,
+      reasoning_levels: ['none', 'low', 'high', 'high', 'max'] },
+    { id: 'vendor/other', supported_reasoning_levels: [{ effort: 'high' }, { effort: 'max' }] },
+    { id: 'deepseek-flash', name: 'Flash', input_modalities: ['text'], max_output_tokens: 8192,
+      effort: { supported_levels: ['high', 'max'], default_level: 'max' } },
+    { id: 'no-hints', modalities: { input: [3] }, reasoning_levels: [null, {}, 'bad option'] },
+    { id: 'not-chat', kind: 'embedding' },
+  ] }))
+  assert.deepEqual(models, [
+    { id: 'vendor/deepseek', name: 'DS', contextWindow: 128000, supportsImageInput: true,
+      reasoning: { levels: ['none', 'low', 'high', 'max'] } },
+    { id: 'vendor/other', name: 'vendor/other', reasoning: { levels: ['high', 'max'] } },
+    { id: 'deepseek-flash', name: 'Flash', maxOutputTokens: 8192, supportsImageInput: false,
+      reasoning: { levels: ['high', 'max'], defaultLevel: 'max' } },
+    { id: 'no-hints', name: 'no-hints' },
+  ])
+})
 
 test('discovery maps explicit capability metadata while omitting unknown or malformed values', async () => {
   const models = await discoverModelProviderModels('', discoveryEndpoint, async () => Response.json({

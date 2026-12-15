@@ -44,6 +44,7 @@ export function providerSelection(draft: ProviderDraft, available: ModelProvider
 
 export function draftForProvider(provider?: ModelProviderSummary): ProviderDraft {
   return {
+    ...(provider?.source && { source: provider.source }),
     id: provider?.id ?? crypto.randomUUID(),
     name: provider?.name ?? '',
     baseUrl: provider?.baseUrl ?? '',
@@ -58,7 +59,7 @@ export function draftForProvider(provider?: ModelProviderSummary): ProviderDraft
 export function hasProviderChanges(draft: ProviderDraft): boolean {
   const original = draft.original
   const models = configuredModels(original)
-  return draft.clearKey || draft.apiKey !== '' || draft.name !== (original?.name ?? '') ||
+  return draft.source !== original?.source || draft.clearKey || draft.apiKey !== '' || draft.name !== (original?.name ?? '') ||
     (cleanSettingsUrl(draft.baseUrl, 'provider') ?? draft.baseUrl) !== (original?.baseUrl ?? '') ||
     draft.defaultModel !== (original?.defaultModel ?? '') || draft.models.length !== models.length ||
     draft.models.some((model, i) => models[i].id !== model.id || models[i].name !== model.name ||
@@ -79,6 +80,7 @@ export function credentialRequired(draft: ProviderDraft): boolean {
 }
 
 export function endpointFor(draft: ProviderDraft): DiscoverModelsInput {
+  if (draft.source === 'magpie') return { source: draft.source, baseUrl: draft.baseUrl }
   return {
     baseUrl: draft.baseUrl,
     ...(draft.clearKey ? { apiKey: '' } : draft.apiKey || !draft.original
@@ -89,7 +91,8 @@ export function endpointFor(draft: ProviderDraft): DiscoverModelsInput {
 export function providerItem(draft: ProviderDraft): SaveModelProviderItem {
   const { id, baseUrl, defaultModel, models } = draft
   const { apiKey } = endpointFor(draft)
-  return { id, name: providerNameFor(draft), baseUrl, defaultModel, models, ...(apiKey !== undefined ? { apiKey } : {}) }
+  return { id, name: providerNameFor(draft), baseUrl, defaultModel, models,
+    ...(draft.source && { source: draft.source }), ...(apiKey !== undefined ? { apiKey } : {}) }
 }
 
 export function providerFailure(error: unknown, action: 'load' | 'save' | 'discover'): string {
@@ -98,6 +101,7 @@ export function providerFailure(error: unknown, action: 'load' | 'save' | 'disco
   if (message.includes('MODEL_PROVIDER_KEY_UNAVAILABLE')) return 'models.keyUnavailable'
   if (message.includes('MODEL_PROVIDER_SETTINGS_UNREADABLE')) return 'models.unreadable'
   if (message.includes('MODEL_PROVIDER_SAVE_BUSY')) return 'nav.saving'
+  if (message.includes('MAGPIE_UNAVAILABLE')) return 'models.magpieOffline'
   if (action === 'discover') {
     if (/HTTP (401|403)\b/u.test(message)) return 'modelProbe.unauthorized'
     if (message.includes('The server returned no models')) return 'providerForm.noModels'
@@ -126,6 +130,7 @@ export function instanceFailure(error: unknown): { key: string; version?: string
 
 export const toSaveItems = (providers: ModelProviderSummary[]): SaveModelProviderItem[] =>
   providers.map((provider) => ({
+    ...(provider.source && { source: provider.source }),
     id: provider.id,
     name: provider.name,
     baseUrl: provider.baseUrl,

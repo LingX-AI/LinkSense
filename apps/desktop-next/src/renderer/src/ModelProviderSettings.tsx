@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   ModelProbeResult,
@@ -8,7 +8,8 @@ import type {
   SaveModelProvidersInput,
 } from '../../shared/model-providers'
 import { modelProviderNameSchema } from '@linksense/shared'
-import { CheckCircle2Icon, CloudIcon, RefreshCwIcon, PencilIcon, PlusIcon, ServerCogIcon, Trash2Icon } from 'lucide-react'
+import type { Agent, AgentId } from '../../shared/protocol'
+import { CheckCircle2Icon, CloudIcon, EyeIcon, EyeOffIcon, RefreshCwIcon, PencilIcon, PlusIcon, ServerCogIcon, Trash2Icon } from 'lucide-react'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
 import {
   cleanSettingsUrl, configuredModels, credentialRequired, draftForProvider, endpointFor, hasProviderChanges,
@@ -18,15 +19,76 @@ import { ProviderModelCatalog } from './ProviderModelCatalog'
 import { useProviderDiscovery } from './useProviderDiscovery'
 import './providerForm.css'
 
-export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
+function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithoutRef<'input'> & {
+  inputRef: RefObject<HTMLInputElement | null>
+}) {
+  const { t } = useTranslation()
+  const [visible, setVisible] = useState(false)
+  const Icon = visible ? EyeOffIcon : EyeIcon
+
+  function toggleVisibility() {
+    const field = inputRef.current
+    if (field && field === document.activeElement) {
+      // Chromium resets the selection after the input type changes, before the next frame.
+      const { selectionStart, selectionEnd, selectionDirection } = field
+      requestAnimationFrame(() => {
+        if (field === document.activeElement && field.selectionStart === 0 && field.selectionEnd === 0) {
+          field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? 'none')
+        }
+      })
+    }
+    setVisible(current => !current)
+  }
+
+  return (
+    <div className="provider-key-control" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setVisible(false)
+    }}>
+      <input
+        {...input}
+        ref={inputRef}
+        className="settings-text-input"
+        type={visible ? 'text' : 'password'}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={t(visible ? 'models.hideApiKey' : 'models.showApiKey')}
+        aria-controls={input.id}
+        aria-pressed={visible}
+        disabled={disabled}
+        onMouseDown={event => {
+          if (document.activeElement === inputRef.current) event.preventDefault()
+        }}
+        onClick={toggleVisibility}
+      >
+        <Icon size={16} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
+const claudeSource = 'cli:claude'
+const dshSource = 'cli:dsh'
+const deepSeekEndpoint = 'https://api.deepseek.com'
+
+export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, localDefault, onChooseDefault }: {
   signedIn?: boolean
   onDraftStateChange?: (state: DraftState) => void
+  agents: Agent[]
+  localDefault: AgentId | null
+  onChooseDefault: (id: AgentId) => void
 }) {
   const { t } = useTranslation()
   const [settings, setSettings] = useState<ModelProviderSettingsSummary | null>(null)
   const [serverModel, setServerModel] = useState<LinkSenseServerModel | null>()
   const [draft, setDraft] = useState<ProviderDraft | null>(null)
-  const [action, setAction] = useState<'save' | 'probe' | null>(null)
+  const [action, setAction] = useState<'save' | 'probe' | 'magpie' | null>(null)
   const probePending = useRef(false)
   const [probe, setProbe] = useState<ModelProbeResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +110,14 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
   const keyRef = useRef<HTMLInputElement>(null)
   const catalogRef = useRef<HTMLDivElement>(null)
   const draftId = draft?.id
+  const isMagpie = draft?.source === 'magpie'
   const busy = action !== null
+  const codex = agents.find(agent => agent.id === 'codex')
+  const claude = agents.find(agent => agent.id === 'claude')
+  const dsh = agents.find(agent => agent.id === 'dsh')
+  const useClaude = localDefault === 'claude'
+  const useDsh = localDefault === 'dsh'
+  const followServer = !!codex && localDefault === 'codex' && !!settings?.followServerModel
   const state = action === 'save' ? 'saving' : draft && (hasProviderChanges(draft) || catalogInvalid) ? 'dirty' : 'clean'
 
   useLayoutEffect(() => { onDraftStateChange?.(state) }, [state, onDraftStateChange])
@@ -57,7 +126,8 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     const name = nameRef.current
     if (!draftId || !name) return
     name.form?.scrollIntoView({ block: 'nearest' })
-    name.focus({ preventScroll: true })
+    const focus = draft?.baseUrl === deepSeekEndpoint && !draft.original ? keyRef.current : name
+    focus?.focus({ preventScroll: true })
   }, [draftId])
   useLayoutEffect(() => {
     const block = catalogRef.current
@@ -92,14 +162,30 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     return window.linksense.onLinkSenseStatus(() => { void loadServer() })
   }, [loadServer])
 
-  function startEdit(provider?: ModelProviderSummary) {
+  function startEdit(provider?: ModelProviderSummary, preset?: Pick<ProviderDraft, 'name' | 'baseUrl' | 'source'>) {
     setProbe(null)
     setCatalogInvalid(false)
-    setUrlConfirmed(!!provider)
+    setUrlConfirmed(!!provider || preset?.source === 'magpie')
     setUrlTouched(false)
-    setDraft(draftForProvider(provider))
+    setDraft({ ...draftForProvider(provider), ...preset })
     setError(null)
     setNotice(null)
+  }
+
+  async function openMagpie(provider?: ModelProviderSummary) {
+    if (busy) return
+    setAction('magpie')
+    setNotice(null)
+    setError(null)
+    try {
+      const baseUrl = await window.linksense.localMagpieUrl()
+      if (!baseUrl) return setError('models.magpieOffline')
+      startEdit(provider, { name: provider?.name ?? t('models.magpie'), baseUrl, source: 'magpie' })
+    } catch {
+      setError('models.magpieOffline')
+    } finally {
+      setAction(null)
+    }
   }
 
   const save = async (input: SaveModelProvidersInput, note: string) => {
@@ -139,7 +225,8 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
   const urlInvalid = draft && draft.baseUrl !== '' && !cleanSettingsUrl(draft.baseUrl, 'provider')
   const needsKey = draft && draft.baseUrl.trim() !== '' && !urlInvalid && credentialRequired(draft)
   const canSave = !!draft && !catalogInvalid && !discovery.pending && !needsKey && !urlInvalid &&
-    !!draft.baseUrl.trim() && selection.some(model => model.id === draft.defaultModel)
+    !!draft.baseUrl.trim() && (!isMagpie || discovery.models.some(model => model.id === draft.defaultModel)) &&
+    selection.some(model => model.id === draft.defaultModel)
   function validateEndpoint() {
     setUrlTouched(true)
     if (!draft?.baseUrl.trim() || urlInvalid) {
@@ -174,20 +261,36 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
 
   const activate = async (activeId: string) => {
     if (!settings) return
-    await save(
+    if (activeId === claudeSource || activeId === dshSource) {
+      const selected = activeId === dshSource ? dsh : claude
+      if (selected) onChooseDefault(selected.id)
+      setNotice(null)
+      return
+    }
+    if (!codex) return
+    const selected = activeId || null
+    // Selecting a fallback must not turn off the server preference.
+    const follow = settings.followServerModel && !((useClaude || useDsh) && serverModel?.model)
+    if (settings.activeId === selected && settings.followServerModel === follow) {
+      onChooseDefault('codex')
+      setNotice(null)
+      return
+    }
+    const saved = await save(
       {
-        activeId: activeId || null,
-        followServerModel: settings.followServerModel,
+        activeId: selected,
+        followServerModel: follow,
         providers: toSaveItems(settings.providers),
       },
       t('providerForm.preferenceSaved'),
     )
+    if (saved) onChooseDefault('codex')
   }
 
   const toggleServerModel = async () => {
     if (!settings) return
-    const followServerModel = !settings.followServerModel
-    await save(
+    const followServerModel = !followServer
+    const saved = await save(
       {
         activeId: settings.activeId,
         followServerModel,
@@ -199,6 +302,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
           : t('models.followOnNoServer')
         : t('models.followOff'),
     )
+    if (saved && followServerModel) onChooseDefault('codex')
   }
 
   if (!settings) {
@@ -218,9 +322,15 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     )
   }
 
-  const serverFailed = signedIn && serverModel === null && settings.followServerModel
+  const serverFailed = signedIn && serverModel === null && followServer
+  const useServer = followServer && !!serverModel?.model
+  const activeId = useDsh ? dshSource : useClaude ? claudeSource : settings.activeId ?? ''
+  const cli = useDsh ? dsh : useClaude ? claude : !settings.activeId ? codex : undefined
   function serverDescription() {
-    if (!settings?.followServerModel) return t('models.followOff')
+    if (!codex) return t('models.codexRequired')
+    if (useClaude) return t('models.claudeIndependent')
+    if (useDsh) return t('models.dshIndependent')
+    if (!followServer) return t('models.followOff')
     if (serverModel === undefined) return t('providerForm.loading')
     if (!serverModel) return t(serverFailed ? 'providerForm.serverFailed' : 'models.serverModelSignedOut')
     if (!serverModel.model) return t('models.serverModelUnconfigured')
@@ -245,10 +355,10 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             <button
               type="button"
               role="switch"
-              className={`settings-switch${settings.followServerModel ? ' is-on' : ''}`}
+              className={`settings-switch${followServer ? ' is-on' : ''}`}
               aria-labelledby="settings-follow-model-label"
-              aria-checked={settings.followServerModel}
-              disabled={busy || !!draft}
+              aria-checked={followServer}
+              disabled={busy || !!draft || !codex}
               onClick={() => void toggleServerModel()}
             >
               <span className="settings-switch-knob" />
@@ -266,19 +376,34 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
         <div className="settings-card settings-provider-card">
           <div className="settings-fields settings-provider-picker">
             <label className="settings-field-label" htmlFor="settings-model-provider">
-              {t('models.activeProvider')}
+              {t(useServer ? 'models.fallbackProvider' : 'models.activeProvider')}
             </label>
             <SettingsSelect
               id="settings-model-provider"
-              value={settings.activeId ?? ''}
-              disabled={busy || !!draft}
+              value={localDefault ? activeId : ''}
+              disabled={busy || !!draft || agents.length === 0}
               onChange={event => void activate(event.currentTarget.value)}
             >
-              <option value="">{t('models.defaultCodexModel')}</option>
+              {!localDefault && <option value="">{t('models.noRuntime')}</option>}
+              {codex && <option value="">{codex.name}</option>}
+              {claude && <option value={claudeSource}>{claude.name}</option>}
+              {(dsh || useDsh) && <option value={dshSource} disabled={!dsh}>{t('models.dshSource')}</option>}
               {settings.providers.map(provider => (
-                <option key={provider.id} value={provider.id}>{provider.name}</option>
+                <option key={provider.id} value={provider.id} disabled={!codex}>{provider.name}</option>
               ))}
             </SettingsSelect>
+            {useDsh && !dsh && <div className="settings-copy settings-provider-current" role="status">
+              <span>{t('models.dshSetup')}</span>
+            </div>}
+            {cli && <div className="settings-copy settings-provider-current" role="status">
+              <span>{useDsh ? t('models.dshAccount')
+                : cli.cliModel?.unreadable ? t('models.cliUnreadable', { name: cli.name })
+                : cli.cliModel?.model ? t('models.cliDefault', { model: cli.cliModel.model })
+                  : t('models.cliAutomatic', { name: cli.name })}</span>
+              {cli.cliModel?.effort && <span>{t('models.cliEffort', {
+                effort: t(`chat.model.levels.${cli.cliModel.effort}`, { defaultValue: cli.cliModel.effort }),
+              })}</span>}
+            </div>}
           </div>
 
           {settings.providers.map(provider => (
@@ -286,14 +411,14 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
               <div className="settings-copy">
                 <span className="settings-provider-name">
                   <strong>{provider.name}</strong>
-                  {settings.activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
+                  {!useServer && codex && activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
                 </span>
                 <span><code>{provider.baseUrl}</code></span>
                 <span>
                   {provider.models.find(model => model.id === provider.defaultModel)?.name ||
                     provider.defaultModel || t('models.noModelSelected')} ·{' '}
                   {t('modelDiscovery.enabled', { total: configuredModels(provider).length })} ·{' '}
-                  {t(provider.apiKeyConfigured ? 'models.apiKeySaved' : 'models.noApiKey')}
+                  {t(provider.source === 'magpie' ? 'models.magpieLocal' : provider.apiKeyConfigured ? 'models.apiKeySaved' : 'models.noApiKey')}
                 </span>
               </div>
               <div className="settings-actions">
@@ -301,7 +426,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                   type="button"
                   className="settings-action"
                   disabled={busy || !!draft}
-                  onClick={() => startEdit(provider)}
+                  onClick={() => provider.source === 'magpie' ? void openMagpie(provider) : startEdit(provider)}
                 >
                   <PencilIcon size={14} aria-hidden="true" /> {t('models.edit')}
                 </button>
@@ -356,6 +481,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                     type="url"
                     ref={urlRef}
                     name="providerUrl"
+                    readOnly={isMagpie}
                     onBlur={() => { setUrlTouched(true); setUrlConfirmed(true) }}
                     onKeyDown={event => {
                       if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
@@ -381,15 +507,12 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                   />
                   {urlTouched && urlInvalid && <span id="provider-url-error" className="settings-inline-error">{t('providerForm.invalidUrl')}</span>}
                 </label>
-                <div className="model-provider-field provider-key-field">
+                {!isMagpie && <div className="model-provider-field provider-key-field">
                   <label className="settings-field-label" htmlFor="provider-key">{t('models.apiKey')}</label>
-                  <input
-                    className="settings-text-input"
-                    type="password"
-                    autoComplete="off"
+                  <ProviderKeyInput
                     name="providerKey"
                     id="provider-key"
-                    ref={keyRef}
+                    inputRef={keyRef}
                     aria-invalid={urlTouched && !!needsKey}
                     aria-describedby={draft.original?.apiKeyConfigured ? 'settings-provider-key-help' : undefined}
                     placeholder={draft.clearKey ? t('models.noApiKey') : t('models.keyPlaceholder')}
@@ -418,9 +541,9 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                       )}
                     </div>
                   )}
-                </div>
+                </div>}
               </div>
-              {cleanSettingsUrl(draft.baseUrl, 'provider')?.startsWith('http:') && (
+              {!isMagpie && cleanSettingsUrl(draft.baseUrl, 'provider')?.startsWith('http:') && (
                 <span className="linksense-warning" role="status">{t('settings.linksense.insecureWarning')}</span>
               )}
               <div className="provider-discovery" ref={catalogRef} aria-busy={discovery.pending}>
@@ -518,10 +641,23 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             </form>
           ) : (
             <div className="model-provider-add">
-              <button type="button" className="settings-action" disabled={busy} onClick={() => startEdit()}>
+              <button type="button" className="settings-action provider-custom" disabled={busy} onClick={() => startEdit()}>
                 <PlusIcon size={15} aria-hidden="true" />
                 {t('models.addProvider')}
               </button>
+              {!settings.providers.some(p => p.source === 'magpie') && (
+                <button type="button" className="settings-action" disabled={busy} aria-busy={action === 'magpie'}
+                  onClick={() => void openMagpie()}>
+                  {action === 'magpie' ? <span className="settings-action-spinner" aria-hidden="true" /> : null}
+                  {t('models.magpieLocal')}
+                </button>
+              )}
+              {!settings.providers.some(p => p.baseUrl === deepSeekEndpoint) && (
+                <button type="button" className="settings-action" disabled={busy}
+                  onClick={() => startEdit(undefined, { name: t('models.deepSeekApi'), baseUrl: deepSeekEndpoint })}>
+                  {t('models.deepSeekApi')}
+                </button>
+              )}
             </div>
           )}
 

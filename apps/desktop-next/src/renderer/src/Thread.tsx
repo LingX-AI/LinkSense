@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { TFunction } from 'i18next'
+import { localRuntimeError } from './modelPresentation'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
@@ -89,7 +90,7 @@ function messageSummary(
         if (part?.type === 'text') {
           return compact(part.text, messageLabel, preserveLines)
         }
-        if (part?.type === 'error') return part.message
+        if (part?.type === 'error') return localRuntimeError(part.message, t)
       }
     }
   }
@@ -101,7 +102,7 @@ function messageSummary(
     if (part.type === 'file') return part.name
     if (part.type === 'image') return t('chat.thread.imageAttachment')
     if (part.type === 'tool_call') return part.title
-    if (part.type === 'error') return part.message
+    if (part.type === 'error') return localRuntimeError(part.message, t)
     if (part.type === 'thought') {
       return compact(part.text, t('chat.thread.thinking'), preserveLines)
     }

@@ -493,6 +493,7 @@ const api: LinkSenseApi = {
   },
 
   modelProviders: () => ipcRenderer.invoke('model-providers:get'),
+  localMagpieUrl: () => ipcRenderer.invoke('model-providers:magpie'),
   saveModelProviders: (input: SaveModelProvidersInput) =>
     ipcRenderer.invoke('model-providers:save', input),
   discoverModels: (input: DiscoverModelsInput) =>

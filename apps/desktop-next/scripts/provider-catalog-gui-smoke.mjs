@@ -3,7 +3,7 @@
 /* global window, document, localStorage */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -14,7 +14,7 @@ const root = join(import.meta.dirname, '..')
 const require = createRequire(import.meta.url)
 const executablePath = process.argv[2] || require('electron')
 const directory = await mkdtemp(join(tmpdir(), 'linksense-catalog-'))
-const env = { ...process.env, LINKSENSE_DATA_DIR: directory }
+const env = { ...process.env, LINKSENSE_DATA_DIR: directory, XDG_CONFIG_HOME: directory }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 delete env.LINKSENSE_CORE_BIN
@@ -28,11 +28,17 @@ const catalog = [
   { id: 'private', name: 'Research' },
   ...Array.from({ length: 997 }, (_, index) => ({ id: 'group/model-' + index })),
 ]
+let gateway = 'ready'
 const server = createServer((request, response) => {
   requests.push([request.method, request.url])
+  if (request.url === '/api/hello') {
+    return response.end(JSON.stringify({ name: gateway === 'offline' ? 'other' : 'magpie' }))
+  }
   if (request.url === '/blocked/models') return response.writeHead(401).end()
   if (request.url === '/manual/models') return response.writeHead(404).end()
   const send = data => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }))
+  if (request.url === '/v1/models' && request.headers.authorization === 'Bearer magpie-linksense')
+    return send([{ id: gateway === 'missing' ? 'other' : 'account/chat', name: 'Local model', reasoning_levels: ['low', 'high'] }])
   if (request.url === '/slow/models') return setTimeout(() => {
     send([{ id: 'late' }])
     settleSlow()
@@ -44,6 +50,8 @@ try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + server.address().port
+  await mkdir(join(directory, 'magpie'))
+  await writeFile(join(directory, 'magpie/settings.json'), JSON.stringify({ port: server.address().port }))
   app = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
   const page = await app.firstWindow()
@@ -61,15 +69,39 @@ try {
   const openSettings = async () => {
     await page.locator('.sidebar-settings-trigger').click()
     await page.locator('.settings-category-list button').nth(1).click()
-    await page.locator('.model-provider-add button').waitFor()
+    await page.locator('.model-provider-add .provider-custom').waitFor()
   }
   await openSettings()
-  const add = page.locator('.model-provider-add button')
+  const add = page.locator('.model-provider-add .provider-custom')
   await add.click()
   const name = page.locator('input[name=providerName]')
   assert.ok(await name.evaluate(el => el === document.activeElement))
   const url = page.locator('input[name=providerUrl]')
   const key = page.locator('#provider-key')
+  const reveal = page.locator('button[aria-controls="provider-key"]')
+  assert.equal(await key.getAttribute('type'), 'password')
+  assert.equal(await reveal.count(), 1, 'API key visibility control')
+  assert.equal(await reveal.getAttribute('aria-label'), '显示 API Key')
+  await key.fill('preview-only')
+  await key.evaluate(input => input.setSelectionRange(3, 8))
+  await reveal.click()
+  assert.equal(await key.getAttribute('type'), 'text')
+  assert.equal(await reveal.getAttribute('aria-label'), '隐藏 API Key')
+  assert.equal(await reveal.getAttribute('aria-pressed'), 'true')
+  assert.ok(await key.evaluate(input => document.activeElement === input))
+  assert.deepEqual(await key.evaluate(async input => {
+    await new Promise(requestAnimationFrame)
+    return [input.selectionStart, input.selectionEnd]
+  }), [3, 8])
+  await key.press('Tab')
+  await page.keyboard.press('Space')
+  assert.equal(await key.getAttribute('type'), 'password')
+  assert.equal(await key.inputValue(), 'preview-only')
+  await reveal.press('Enter')
+  assert.equal(await key.getAttribute('type'), 'text')
+  await name.focus()
+  assert.equal(await key.getAttribute('type'), 'password')
+  await key.clear()
   const submit = page.locator('.model-provider-form button[type=submit]')
   const manual = page.locator('#provider-model')
   const setUrl = async path => {
@@ -168,10 +200,15 @@ try {
   await openSettings()
   await page.locator('.settings-provider-entry .settings-action').first().click()
   await row('Research').waitFor()
+  assert.equal(await key.getAttribute('type'), 'password')
+  await reveal.click()
+  assert.equal(await key.getAttribute('type'), 'text')
+  assert.equal(await key.inputValue(), '')
   await page.locator('.provider-discovery[aria-busy=false] .catalog-search').waitFor()
   assert.equal(await page.locator('.catalog-select:checked').count(), 3)
   await page.locator('.model-provider-form .settings-quiet').click()
   await add.click()
+  assert.equal(await key.getAttribute('type'), 'password')
   await setUrl('/manual')
   await manual.fill('custom-one, custom-two')
   await manual.press('Enter')
@@ -182,6 +219,42 @@ try {
   assert.equal(manualProvider.defaultModel, 'custom-one')
   assert.equal(manualProvider.name, new URL(origin).host)
   assert.ok(requests.every(([method, path]) => method === 'GET' && path.endsWith('/models')))
+  await page.getByRole('button', { name: 'DeepSeek API', exact: true }).click()
+  assert.equal(await url.inputValue(), 'https://api.deepseek.com')
+  assert.ok(await key.evaluate(el => el === document.activeElement))
+  await page.locator('.model-provider-form .settings-quiet').click()
+  await page.getByRole('button', { name: '本机 Magpie', exact: true }).click()
+  await row('Local model').locator('.catalog-select').check()
+  assert.equal(await key.count(), 0)
+  await submit.click()
+  await add.waitFor()
+  const local = await page.evaluate(async () => (await window.linksense.modelProviders()).providers.find(p => p.source === 'magpie'))
+  assert.equal(local.apiKeyConfigured, false)
+  gateway = 'missing'
+  await page.locator('#settings-model-provider').selectOption(local.id)
+  const back = page.locator('.sidebar-back-to-app')
+  await back.click()
+  const alert = page.locator('.composer-hint[role=alert]')
+  await alert.filter({ hasText: '未提供默认模型' }).waitFor()
+  assert.ok(await page.locator('.composer-area .send').isDisabled())
+  gateway = 'offline'
+  await openSettings()
+  await back.click()
+  await alert.filter({ hasText: '未连接到本机 Magpie' }).waitFor()
+  gateway = 'ready'
+  await openSettings()
+  await back.click()
+  await trigger.filter({ hasText: 'Local model' }).waitFor()
+  await trigger.click()
+  const effort = page.locator('.mp-effort select')
+  assert.equal(await effort.evaluate(el => getComputedStyle(el).appearance), 'none')
+  await effort.selectOption('high')
+  await page.getByRole('slider').waitFor()
+  assert.equal(await page.locator('.mp-effort').count(), 1)
+  await page.keyboard.press('Escape')
+  assert.equal(await draft.inputValue(), 'Keep this unsent draft')
+  assert.equal(await page.locator('.attachments img').count(), 1)
+  assert.ok(requests.every(([method]) => method === 'GET'))
   assert.deepEqual(errors, [])
   console.log('Catalog discovery, metadata, selection, prepared draft and manual entry passed')
 } finally {

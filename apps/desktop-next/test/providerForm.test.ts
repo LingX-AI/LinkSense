@@ -22,8 +22,17 @@ test('instance addresses require an origin, provider endpoints may include a pat
   assert.equal(cleanSettingsUrl(provider.baseUrl + '//', 'provider'), provider.baseUrl)
 })
 
+test('local Magpie survives edits and unrelated saves without reusing a key or a provider ID', () => {
+  const local = { ...provider, source: 'magpie' as const, baseUrl: 'http://127.0.0.1:3425/v1', apiKeyConfigured: false }
+  const draft = draftForProvider(local)
+  assert.deepEqual(endpointFor(draft), { baseUrl: local.baseUrl, source: 'magpie' })
+  assert.equal(saveProviderDraft({ providers: [local], activeId: null, followServerModel: true }, draft).providers[0].source, 'magpie')
+  assert.equal(saveProviderDraft({ providers: [local], activeId: null, followServerModel: true }, draftForProvider()).providers[0].source, 'magpie')
+})
+
 test('editing or refreshing a provider without changing its values is clean and retains its stored key', () => {
   const initial = draftForProvider(provider)
+  assert.equal(initial.apiKey, '', 'the reveal control must never receive the stored key')
   const draft = updateProviderUrl(initial, provider.baseUrl + '/')
   assert.equal(draft.defaultModel, provider.defaultModel)
   assert.equal(hasProviderChanges({ ...draft, models: structuredClone(provider.models) }), false)

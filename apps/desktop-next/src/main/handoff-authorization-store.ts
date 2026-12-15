@@ -12,7 +12,7 @@ const grantSchema = z.strictObject({
   device: desktopHandoffDeviceSchema.nullable(),
   proof: desktopHandoffDeviceKeySchema,
   tasks: z.record(desktopHandoffTaskKeySchema, z.strictObject({
-    agent: z.enum(['codex', 'claude']),
+    agent: z.enum(['codex', 'claude', 'dsh']),
     title: z.string().max(240),
     messages: z.array(desktopHandoffTaskKeySchema).max(120),
   })),
