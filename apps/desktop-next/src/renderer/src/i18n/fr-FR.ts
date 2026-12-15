@@ -575,7 +575,7 @@ export const frFR: Messages = {
       granted: 'Accordé',
       needsAccess: 'Accès requis',
       unknown: 'Inconnu',
-      permissionIdentity: 'Identité d’autorisation',
+      checkVersion: 'Actualiser la version installée et les autorisations',
       grant: 'Accorder l’accès',
       stopGuide: 'Fermer le guide',
       optional: 'Au besoin',

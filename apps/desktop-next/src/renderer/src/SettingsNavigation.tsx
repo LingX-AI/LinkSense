@@ -140,7 +140,6 @@ export function SettingsNavigation({ category, compact = false, onChange, search
                     aria-current={category === id ? 'page' : undefined}
                     ref={category === id ? currentRef : undefined}
                     aria-controls={category === id ? `settings-panel-${id}` : undefined}
-                    title={title}
                     onClick={() => onChange(id)}
                   >
                     <Icon size={16} strokeWidth={2} aria-hidden="true" />

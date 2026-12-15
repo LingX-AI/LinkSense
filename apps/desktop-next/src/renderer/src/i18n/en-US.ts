@@ -573,7 +573,7 @@ export const enUS = {
       granted: 'Granted',
       needsAccess: 'Needs access',
       unknown: 'Unknown',
-      permissionIdentity: 'Permission identity',
+      checkVersion: 'Refresh installed version and permissions',
       grant: 'Grant access',
       stopGuide: 'End guide',
       optional: 'As needed',

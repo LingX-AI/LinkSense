@@ -29,6 +29,14 @@ test('computer status maps macOS permission names to the product contract', () =
   )
 })
 
+test('computer status reports only the installed version, including after a local refresh', () => {
+  const current = parseComputerStatus({ ok: true, data: { version: '1.4.0', latestVersion: '2.0.0' } })
+  assert.equal(current.version, '1.4.0')
+  assert.ok(!('latestVersion' in current))
+  assert.equal(parseComputerStatus({ ok: true, data: { version: '1.4.2' } }).version, '1.4.2')
+  assert.equal(parseComputerStatus({ ok: true, data: { latestVersion: '2.0.0' } }).version, null)
+})
+
 test('Windows reports capture without a permission prompt separately from UI Automation', () => {
   const status = parseComputerStatus({ ok: true, data: {
     permissions: {

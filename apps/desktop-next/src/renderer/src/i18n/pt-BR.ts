@@ -574,7 +574,7 @@ export const ptBR: Messages = {
       granted: 'Concedido',
       needsAccess: 'Requer acesso',
       unknown: 'Desconhecido',
-      permissionIdentity: 'Identidade de permissão',
+      checkVersion: 'Verificar novamente a versão instalada e as permissões',
       grant: 'Conceder acesso',
       stopGuide: 'Fechar guia',
       optional: 'Sob demanda',

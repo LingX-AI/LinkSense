@@ -574,7 +574,7 @@ export const esES: Messages = {
       granted: 'Concedido',
       needsAccess: 'Requiere acceso',
       unknown: 'Desconocido',
-      permissionIdentity: 'Identidad de permisos',
+      checkVersion: 'Volver a consultar la versión instalada y los permisos',
       grant: 'Conceder acceso',
       stopGuide: 'Cerrar guía',
       optional: 'Según necesidad',

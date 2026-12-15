@@ -569,7 +569,7 @@ export const zhCN: Messages = {
       granted: '已授权',
       needsAccess: '需要授权',
       unknown: '未知',
-      permissionIdentity: '权限身份',
+      checkVersion: '刷新本机版本和权限',
       grant: '去授权',
       stopGuide: '结束引导',
       optional: '按需',

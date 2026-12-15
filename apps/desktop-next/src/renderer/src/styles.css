@@ -1645,8 +1645,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   user-select: text;
 }
 .settings-metadata dd code,
-.settings-provider-entry code,
-.desktop-settings .computer-identity code {
+.settings-provider-entry code {
   font-family: var(--mono);
   font-size: 12px;
   user-select: text;
@@ -2222,20 +2221,21 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .computer-granted {
   color: color-mix(in srgb, var(--success) 78%, var(--ls-heading));
 }
-.desktop-settings .computer-identity {
+.desktop-settings .computer-version {
+  justify-content: flex-end;
   min-height: 36px;
-  gap: 4px 12px;
+  gap: 6px;
   padding-block: 4px;
   color: var(--ls-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.computer-identity > span:first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.computer-version-current {
+  user-select: text;
 }
-.computer-identity code {
-  margin-inline-start: 4px;
+.computer-version .settings-refresh {
+  width: 28px;
+  height: 28px;
 }
 
 .settings-text-input {

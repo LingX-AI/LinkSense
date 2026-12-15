@@ -1,4 +1,4 @@
-// Real Electron, renderer, IPC and local Core. Only the two native executables are fixtures.
+// Real Electron, renderer, IPC and local Core. The two native executables are fixtures.
 // No System Settings URL is opened and no task is sent to a provider.
 /* global window, document, localStorage */
 import assert from 'node:assert/strict'
@@ -37,9 +37,9 @@ const env = {
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 delete env.LINKSENSE_AGENT_TRANSPORT
-async function permissions(accessibility = 'missing', screen = 'missing') {
+async function permissions(accessibility = 'missing', screen = 'missing', version = '1.4.0') {
   await writeFile(state + '.tmp', JSON.stringify({
-    ok: true, data: { version: '1.4.0', permissions: {
+    ok: true, data: { version, permissions: {
       accessibility: { state: accessibility }, screen_recording: { state: screen }, automation: { state: 'missing' },
     } },
   }))
@@ -70,6 +70,16 @@ exit 0
   app = await _electron.launch({ executablePath: require('electron'), args: [directory], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
   assert.equal(await app.evaluate(({ app }) => app.getAppPath()), directory)
+  await app.evaluate(() => {
+    const original = globalThis.fetch
+    globalThis.runtimeRequests = 0
+    globalThis.fetch = async (url, options) => {
+      if (url !== 'https://api.github.com/repos/vercel-labs/agent-desktop/releases/latest') return original(url, options)
+      globalThis.runtimeRequests++
+      throw new Error('Bundled components must not check upstream releases')
+    }
+  })
+  const runtimeRequests = () => app.evaluate(() => globalThis.runtimeRequests)
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -90,13 +100,17 @@ exit 0
   await page.reload()
   await page.locator('.sidebar-settings-trigger').click()
   await page.getByPlaceholder('搜索设置').fill('屏幕录制')
-  await page.locator('.settings-category-list button[title="设备与权限"]').click()
+  await page.locator('.settings-category-list').getByRole('button', { name: '设备与权限', exact: true }).click()
   const view = page.locator('.computer-permissions')
   const row = key => view.locator('[data-permission="' + key + '"]')
   const ax = row('accessibility')
   const screen = row('screenRecording')
   const ready = view.locator('.computer-granted')
   await ax.getByRole('button').waitFor()
+  assert.doesNotMatch(await view.innerText(), /org\.linksense\.desktop|agent-desktop|权限身份/)
+  const versionRow = view.locator('.computer-version')
+  assert.equal((await versionRow.innerText()).trim(), '1.4.0')
+  assert.equal(await runtimeRequests(), 0)
   assert.equal(await row('automation').getByRole('button').count(), 0)
   assert.equal(await ready.count(), 0)
   assert.ok(!(await events()).includes('open '))
@@ -105,6 +119,12 @@ exit 0
   }))
   assert.equal(invalid, 'failed')
   await snapshot('permissions')
+  await permissions('missing', 'missing', '1.4.2')
+  await versionRow.getByRole('button', { name: '刷新本机版本和权限' }).click()
+  await versionRow.getByText('1.4.2', { exact: true }).waitFor()
+  assert.equal((await versionRow.innerText()).trim(), '1.4.2')
+  assert.equal(await ready.count(), 0)
+  assert.equal(await runtimeRequests(), 0, 'manual refresh must only read the installed version')
   await ax.getByRole('button').click()
   await ax.locator('.computer-guidance').waitFor()
   await waitForEvent('open accessibility zh-CN')
@@ -126,6 +146,7 @@ exit 0
   await permissions('granted', 'granted')
   await screen.locator('.computer-granted').waitFor()
   assert.equal(await ready.count(), 2)
+  assert.equal(await runtimeRequests(), 0, 'permission refreshes must not poll the release feed')
   assert.match(await events(), /open screenRecording zh-CN/)
   await page.locator('.sidebar-back-to-app').click()
   await page.locator('.task-welcome').waitFor()

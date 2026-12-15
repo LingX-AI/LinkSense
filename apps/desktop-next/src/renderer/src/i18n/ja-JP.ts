@@ -572,7 +572,7 @@ export const jaJP: Messages = {
       granted: '許可済み',
       needsAccess: 'アクセスが必要',
       unknown: '不明',
-      permissionIdentity: '権限の識別情報',
+      checkVersion: 'インストール済みのバージョンと権限を再確認',
       grant: '許可に進む',
       stopGuide: 'ガイドを終了',
       optional: '必要に応じて',
