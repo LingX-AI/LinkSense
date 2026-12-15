@@ -84,6 +84,7 @@ jobs:
         with:
           name: installer-lifecycle-assets
           path: |
+            published-assets/
             release-assets/
             previous-release-assets/
           if-no-files-found: error
@@ -161,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -mod=readonly ./...
-          go build -mod=readonly -trimpath -ldflags='-s -w' -o ./linksense-manager .
+          go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ./linksense-manager .
       - name: Verify install, repair and persisted-data upgrade on a disposable host
         env:
           EDITION: ${{ matrix.edition }}
@@ -176,6 +177,8 @@ jobs:
           if [ "$SOURCE_IMAGES" = true ]; then
             smoke=scripts/installer-candidate-smoke.mjs
             args+=("$RUNNER_TEMP/oci")
+          elif [ "$MANAGER" = true ]; then
+            args[0]=published-assets
           fi
           sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$MANAGER" \
             node "$smoke" "${args[@]}"

@@ -83,6 +83,12 @@ export function verifyReadyStatus(status, edition, version) {
   assert.equal(status.ready, true, "Installer returned before the instance was ready")
 }
 
+export function verifyManagerReady(events, edition, version, port) {
+  const states = events.filter(event => event.type === "status")
+  assert.ok(states.length === 1 && states[0].code === "ready" && states[0].edition === edition &&
+    states[0].version === version && states[0].port === port, "Manager did not report the expected installation as ready")
+}
+
 export async function runManager(run, binary, action, edition, env) {
   const args = ["--json"]
   if (!["plan", "status", "check-convert"].includes(action)) args.push("--yes")
@@ -439,8 +445,14 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         ? await managed(action, env)
         : await run("sh", [`./deploy/install/${name}`], { cwd: root, env, timeout: 1800000 })
       // Check the candidate immediately. The legacy fixture alone can still be converging.
-      const status = await run(path.join(installDirectory, "bin", "linksense-cli.sh"), ["status", "--json"], { env: environment, quiet: true })
-      verifyReadyStatus(JSON.parse(status), edition, manifest.RELEASE_VERSION)
+      if (manager && !report.installerTest) {
+        // Older released CLIs omit pending. The embedded CLI requires both
+        // ready=true and pending=false before the manager can report ready.
+        verifyManagerReady(await managed("status"), edition, manifest.RELEASE_VERSION, httpPort)
+      } else {
+        const status = await run(path.join(installDirectory, "bin", "linksense-cli.sh"), ["status", "--json"], { env: environment, quiet: true })
+        verifyReadyStatus(JSON.parse(status), edition, manifest.RELEASE_VERSION)
+      }
       return output
     }
     await step("fresh installation", async () => {
@@ -539,9 +551,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         assertPreserved(before, await snapshot())
         await managed("start")
         await verifyInstallation(manifest)
-        const events = await managed("status")
-        assert.ok(events.some(event => event.type === "status" && event.code === "ready" &&
-          event.version === report.version && event.edition === edition && event.port === httpPort), "Manager did not report the restored installation as ready")
+        verifyManagerReady(await managed("status"), edition, report.version, httpPort)
         assertPreserved(before, await snapshot())
         await verifyAccount(fixture)
         await runtimeProbe(fixture, "verify")

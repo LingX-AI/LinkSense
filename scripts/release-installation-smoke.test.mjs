@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, runSmokeCommand, runManager, verifyManagerInstall, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
+import { administratorId, runSmokeCommand, runManager, verifyManagerInstall, verifyManagerReady, verifyReadyStatus, installationBudget, assertCleanDaemon, assertPreserved, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, verificationPassword, verifyInstalledContainers, verifyInstalledResources } from "./release-installation-smoke.mjs"
 
 test("installation accepts only a canonical administrator UUID and never reports the raw response", () => {
   const id = "258d01b5-6316-4ad3-b920-4edc718975a3"
@@ -127,6 +127,17 @@ test("only a completed install at or below the edition deadline meets the budget
     assert.throws(() => installationBudget(edition, -1))
   }
   assert.throws(() => installationBudget("unknown", 1))
+})
+
+test("published assets must report the exact ready instance through the manager", () => {
+  const status = { type: "status", code: "ready", version: "v0.3.16", edition: "full", port: 18081 }
+  const check = events => verifyManagerReady(events, "full", "v0.3.16", 18081)
+  check([{ type: "start" }, status, { type: "finish" }])
+  for (const changes of [{ code: "pending" }, { code: "unavailable" }, { code: undefined }, { edition: "core" }, { version: "v0.3.15" }, { port: 18082 }]) {
+    assert.throws(() => check([{ ...status, ...changes }]))
+  }
+  assert.throws(() => check([]))
+  assert.throws(() => check([status, status]))
 })
 
 test("a successful command cannot pass by converging later or reporting another installation", () => {

@@ -107,7 +107,9 @@ The launcher uses curl, tar and either sha256sum or shasum.
 Run `go test -race ./...` and `go vet ./...` in this directory with the pinned
 toolchain, then `pnpm test:deployment` from the repository root. The manual
 Installer lifecycle workflow with `manager=true` runs the manager through
-its JSON interface on disposable native Linux runners. The fresh-install
+its JSON interface on disposable native Linux runners. It uses the original
+published release files by default. Enable `source_images` to exercise the
+candidate installer files and locally built images instead. The fresh-install
 timer includes the preview, image downloads and readiness. It excludes
 building the manager, fetching the launcher and time spent making choices.
 See [host adaptation](HOST-ADAPTATION.md) for the runtime and upgrade fixtures.
