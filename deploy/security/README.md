@@ -39,6 +39,9 @@ specific review.
 Baseline maintenance invokes the scanner with the explicit `baseline` scope:
 its images contain environment components, not the LinkSense application server.
 Product releases use the explicit `application` scope with frozen runtime inputs.
+The `agent-runtime` release publishes only the Worker index. Both native
+architectures use the same Worker application policy with the verified
+baseline and all CLI, adapter and DSH layers attributed to the application.
 
 The API's FFmpeg is compiled from a checksum-pinned upstream archive. Both
 native API smoke jobs verify that the executable versions and bundled source

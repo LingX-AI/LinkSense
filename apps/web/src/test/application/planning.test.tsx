@@ -15,6 +15,483 @@ import {
 
 describe("LinkSense application", () => {
   setupApplicationTests()
+  it.each(["pi", "dsh"] as const)(
+    "shows the %s plan once after a regular assistant reply and keeps Plan mode on skip",
+    async (harness) => {
+      const interaction = userEvent.setup()
+      const plan = planReviewConversationFixture(null)
+      const turnId = planReviewFixtureIds.sourceTurn
+      const running = {
+        id: turnId,
+        status: "running",
+        collaboration_mode: "plan",
+      }
+      const event = (
+        sequence: number,
+        type: string,
+        payload: Record<string, unknown>
+      ) =>
+        `id: c1:${sequence}\nevent: ${type}\ndata: ${JSON.stringify({
+          id: `60000000-0000-4000-8000-00000000000${sequence}`,
+          conversation_id: planReviewFixtureIds.conversation,
+          event_type: type,
+          turn_id: turnId,
+          sequence_no: sequence,
+          sse_event_id: `c1:${sequence}`,
+          created_at: "2026-08-09T11:59:00.000Z",
+          visibility: "user_visible",
+          payload: { schema_version: 1, ...payload },
+        })}\n\n`
+      let release: (() => void) | undefined
+      const eventStreamStart = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let completed = false
+      let decision: PlanReviewFixtureDecision = null
+      const { requests } = installApiMock({
+        aiHarness: "codex",
+        conversationGetResponse: async () =>
+          json({
+            success: true,
+            data: {
+              ...planReviewConversationFixture(decision),
+              ai_harness: harness,
+              ...(!completed && {
+                execution_status: "running",
+                running_turn: running,
+                turns: [running],
+                messages: plan.messages.slice(0, 1),
+                plan_reviews: [],
+              }),
+            },
+          }),
+        eventStreamStart,
+        eventStreamBody: [
+          event(1, "conversation.message.delta", {
+            item_id: "answer",
+            delta: "## 完整实施计划",
+          }),
+          event(2, "conversation.message.completed", {
+            role: "assistant",
+            item_id: "answer",
+            message_id: planReviewFixtureIds.planMessage,
+          }),
+          event(3, "conversation.status.changed", {
+            conversation_execution_status: "completed",
+          }),
+        ].join(""),
+        planReviewActionResponse: () => {
+          decision = "skip"
+          return json({
+            success: true,
+            data: {
+              review: planReviewConversationFixture(decision).plan_reviews[0],
+              turn: null,
+            },
+          })
+        },
+      })
+      renderApp()
+      expect(
+        await screen.findByRole("button", { name: "退出计划模式" })
+      ).toBeVisible()
+      completed = true
+      await act(async () => {
+        release?.()
+        await eventStreamStart
+      })
+      expect(
+        await screen.findByRole("region", { name: "方案" })
+      ).toHaveTextContent("完整实施计划")
+      expect(screen.getAllByText("完整实施计划")).toHaveLength(1)
+      expect(
+        screen.getByRole("button", { name: "是，实施此计划" })
+      ).toBeVisible()
+      expect(
+        screen.getByRole("button", { name: "否，先修改计划" })
+      ).toBeVisible()
+      await interaction.click(screen.getByRole("button", { name: "跳过" }))
+      expect(
+        await screen.findByRole("textbox", { name: "任务输入框" })
+      ).toBeVisible()
+      expect(screen.getByRole("button", { name: "退出计划模式" })).toBeEnabled()
+      expect(
+        requests
+          .filter(
+            ({ method, path }) => method === "POST" && path.endsWith("/actions")
+          )
+          .map(({ body }) => body)
+      ).toEqual([{ action: "skip" }])
+    }
+  )
+
+  it.each(["pi", "dsh"] as const)(
+    "keeps a saved %s goal and queue in sync without native thread events",
+    async (harness) => {
+      const interaction = userEvent.setup()
+      const objective = "交付验收报告"
+      let currentObjective = objective
+      const turnId = planReviewFixtureIds.sourceTurn
+      let status: "active" | "paused" | null = null
+      let tokensUsed = 20
+      let tokenBudget: number | null = 2000
+      const adjustedBudget = harness === "pi" ? 2001 : null
+      const goal = () =>
+        status && {
+          thread_id: "c1",
+          objective: currentObjective,
+          status,
+          token_budget: tokenBudget,
+          tokens_used: tokensUsed,
+          time_used_seconds: 5,
+          created_at: "2026-08-09T11:59:00.000Z",
+          updated_at: "2026-08-09T11:59:05.000Z",
+        }
+      const { requests } = installApiMock({
+        aiHarness: "codex",
+        conversationGetResponse: async () =>
+          json({
+            success: true,
+            data: {
+              ...conversation,
+              ai_harness: harness,
+              execution_status: "completed",
+              draft_input: "",
+              running_turn: null,
+              turns: status
+                ? [{ id: turnId, task_kind: "goal", status: "completed" }]
+                : [],
+              messages: [],
+              pending_requests:
+                status === "paused"
+                  ? [
+                      {
+                        id: "queued-followup",
+                        status: "waiting_previous_turn",
+                        input_text: "补充验收清单",
+                      },
+                    ]
+                  : [],
+              goal: goal(),
+            },
+          }),
+        goalActionResponse: (method, body) => {
+          if (method === "DELETE") {
+            status = null
+            return json({ success: true, data: { cleared: true } })
+          }
+          if (method === "PATCH") {
+            if (body && typeof body === "object") {
+              if ("objective" in body) currentObjective = String(body.objective)
+              if ("token_budget" in body) {
+                tokenBudget =
+                  body.token_budget === null ? null : Number(body.token_budget)
+              }
+            }
+            // The in-flight turn spent its remaining budget before the pause.
+            tokensUsed = 2000
+            status = "paused"
+            return json({ success: true, data: goal() })
+          }
+          status = "active"
+          return json(
+            {
+              success: true,
+              data: { turn_id: turnId, accepted: true, status: "running" },
+            },
+            202
+          )
+        },
+      })
+      renderApp()
+      await interaction.click(
+        await screen.findByRole("button", { name: "添加内容" })
+      )
+      await interaction.click(screen.getByRole("option", { name: /目标/ }))
+      expect(screen.getByRole("button", { name: "退出目标模式" })).toBeVisible()
+      await interaction.type(
+        screen.getByRole("textbox", { name: "任务输入框" }),
+        objective + "{Enter}"
+      )
+      await interaction.click(
+        await screen.findByRole("button", { name: "查看目标详情" })
+      )
+      const details = await screen.findByRole("dialog", { name: "目标详情" })
+      expect(details).toHaveTextContent("2,000")
+      await interaction.keyboard("{Escape}")
+      await interaction.click(
+        await screen.findByRole("button", { name: "编辑目标" })
+      )
+      const edit = await screen.findByRole("dialog", { name: "编辑目标" })
+      await interaction.type(
+        within(edit).getByRole("textbox", { name: "目标" }),
+        "和清单"
+      )
+      await interaction.click(
+        within(edit).getByRole("button", { name: "保存" })
+      )
+      expect(await screen.findByText("交付验收报告和清单")).toBeVisible()
+      expect(await screen.findByText("补充验收清单")).toBeVisible()
+      expect(screen.getByRole("button", { name: "继续目标" })).toBeDisabled()
+      await interaction.click(screen.getByRole("button", { name: "编辑目标" }))
+      const budget = await screen.findByRole("textbox", { name: "Token 预算" })
+      expect(budget).toHaveValue("2000")
+      await interaction.clear(budget)
+      if (adjustedBudget) await interaction.type(budget, String(adjustedBudget))
+      await interaction.click(screen.getByRole("button", { name: "保存" }))
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "继续目标" })).toBeEnabled()
+      )
+      await interaction.click(screen.getByRole("button", { name: "继续目标" }))
+      await waitFor(() => expect(screen.queryByText("补充验收清单")).toBeNull())
+      expect(
+        await screen.findByRole("button", { name: "暂停目标" })
+      ).toBeVisible()
+      await interaction.click(screen.getByRole("button", { name: "暂停目标" }))
+      expect(await screen.findByText("补充验收清单")).toBeVisible()
+      await interaction.click(screen.getByRole("button", { name: "清除目标" }))
+      const dialog = await screen.findByRole("dialog", {
+        name: "清除这个目标？",
+      })
+      await interaction.click(
+        within(dialog).getByRole("button", { name: "清除目标" })
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole("region", { name: "目标状态" })).toBeNull()
+      )
+      expect(
+        requests
+          .filter(({ path }) => path.includes("/goal"))
+          .map(({ method, path, body }) => [method, path, body])
+      ).toEqual([
+        [
+          "POST",
+          "/api/v1/conversations/c1/goal",
+          {
+            objective,
+            priority_capability_ids: [],
+            knowledge_base_ids: [],
+            idempotency_key: expect.any(String),
+          },
+        ],
+        [
+          "PATCH",
+          "/api/v1/conversations/c1/goal",
+          { objective: "交付验收报告和清单" },
+        ],
+        [
+          "PATCH",
+          "/api/v1/conversations/c1/goal",
+          { objective: "交付验收报告和清单", token_budget: adjustedBudget },
+        ],
+        ["POST", "/api/v1/conversations/c1/goal/resume", {}],
+        ["PATCH", "/api/v1/conversations/c1/goal", { status: "paused" }],
+        ["DELETE", "/api/v1/conversations/c1/goal", undefined],
+      ])
+    }
+  )
+
+  it("keeps the new mode when a DeepSeek Harness skip refresh resolves after exiting Plan", async () => {
+    const interaction = userEvent.setup()
+    let skipped = false
+    let exited = false
+    let release: (() => void) | undefined
+    const lateRefresh = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const detail = (
+      decision: PlanReviewFixtureDecision,
+      mode: "plan" | "default"
+    ) => ({
+      ...planReviewConversationFixture(decision),
+      ai_harness: "dsh",
+      collaboration_mode: mode,
+    })
+    const { requests } = installApiMock({
+      conversationGetResponse: async () => {
+        const data = detail(
+          skipped ? "skip" : null,
+          exited ? "default" : "plan"
+        )
+        if (skipped && !exited) await lateRefresh
+        return json({ success: true, data })
+      },
+      planReviewActionResponse: () => {
+        skipped = true
+        return json({
+          success: true,
+          data: {
+            review: planReviewConversationFixture("skip").plan_reviews[0],
+            turn: null,
+          },
+        })
+      },
+      conversationPatchResponse: async (_id, body) => {
+        expect(body).toEqual({ collaboration_mode: "default" })
+        exited = true
+        return json({ success: true, data: detail("skip", "default") })
+      },
+    })
+    renderApp()
+    await interaction.click(await screen.findByRole("button", { name: "跳过" }))
+    await waitFor(() =>
+      expect(
+        requests.filter(
+          ({ method, path }) =>
+            method === "GET" && path === "/api/v1/conversations/c1"
+        )
+      ).toHaveLength(2)
+    )
+    await interaction.click(
+      await screen.findByRole("button", { name: "退出计划模式" })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "退出计划模式" })).toBeNull()
+    )
+    await act(async () => {
+      release?.()
+      await lateRefresh
+    })
+    const input = screen.getByRole("textbox", { name: "任务输入框" })
+    await interaction.type(input, "检查最新状态")
+    expect(screen.queryByRole("button", { name: "退出计划模式" })).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+    await interaction.click(screen.getByRole("button", { name: "发送" }))
+    await waitFor(() =>
+      expect(
+        requests.find(
+          ({ method, path }) => method === "POST" && path.endsWith("/turns")
+        )?.body
+      ).toMatchObject({ collaboration_mode: "default" })
+    )
+  })
+
+  it.each([
+    { harness: "pi", timing: "before" },
+    { harness: "dsh", timing: "after" },
+  ] as const)(
+    "enables pause for $harness when the start snapshot arrives $timing the running event",
+    async ({ harness, timing }) => {
+      const interaction = userEvent.setup()
+      let accepted = false
+      let started = false
+      let releaseEvent: (() => void) | undefined
+      let releaseSnapshot: (() => void) | undefined
+      const eventStreamStart = new Promise<void>((resolve) => {
+        releaseEvent = resolve
+      })
+      const snapshot = new Promise<void>((resolve) => {
+        releaseSnapshot = resolve
+      })
+      const turnId = planReviewFixtureIds.followUpTurn
+      const objective = "验收目标恢复"
+      const created = "2026-08-09T11:59:00.000Z"
+      const running = { id: turnId, task_kind: "goal", status: "running" }
+      const { requests } = installApiMock({
+        conversationGetResponse: async () => {
+          const starting = accepted && !started
+          const data = {
+            ...conversation,
+            ai_harness: harness,
+            execution_status: accepted ? "running" : "completed",
+            messages: [],
+            turns: started ? [running] : [],
+            running_turn: started ? running : null,
+            starting_turn: starting
+              ? {
+                  turn_id: turnId,
+                  task_kind: "goal",
+                  idempotency_key: null,
+                  input_text: objective,
+                  created_at: created,
+                  attachments: [],
+                  message_display: null,
+                }
+              : null,
+            goal: {
+              thread_id: "c1",
+              objective,
+              status: started ? "active" : "paused",
+              tokens_used: 2000,
+              token_budget: 2500,
+              time_used_seconds: 7,
+              created_at: created,
+              updated_at: created,
+            },
+          }
+          if (starting && timing === "after") await snapshot
+          return json({ success: true, data })
+        },
+        goalActionResponse: () => {
+          accepted = true
+          return json(
+            {
+              success: true,
+              data: { turn_id: turnId, accepted: true, status: "starting" },
+            },
+            202
+          )
+        },
+        eventStreamStart,
+        eventStreamBody: `id: c1:90\nevent: conversation.status.changed\ndata: ${JSON.stringify(
+          {
+            id: "60000000-0000-4000-8000-000000000090",
+            conversation_id: planReviewFixtureIds.conversation,
+            event_type: "conversation.status.changed",
+            turn_id: turnId,
+            sequence_no: 90,
+            sse_event_id: "c1:90",
+            created_at: created,
+            visibility: "user_visible",
+            payload: {
+              schema_version: 1,
+              turn_id: turnId,
+              turn_status: "running",
+              conversation_execution_status: "running",
+            },
+          }
+        )}\n\n`,
+      })
+      renderApp()
+      await interaction.click(
+        await screen.findByRole("button", { name: "继续目标" })
+      )
+      await waitFor(() =>
+        expect(
+          requests.filter(
+            ({ method, path }) =>
+              method === "GET" && path === "/api/v1/conversations/c1"
+          )
+        ).toHaveLength(2)
+      )
+      if (timing === "before") {
+        expect(await screen.findByText("正在恢复目标")).toBeVisible()
+      }
+      expect(screen.getByRole("button", { name: "继续目标" })).toBeDisabled()
+      expect(screen.queryByRole("button", { name: "暂停目标" })).toBeNull()
+      started = true
+      await act(async () => {
+        releaseEvent?.()
+        await eventStreamStart
+      })
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "暂停目标" })).toBeEnabled()
+      )
+      await act(async () => {
+        releaseSnapshot?.()
+        await snapshot
+      })
+      expect(screen.getByRole("button", { name: "暂停目标" })).toBeEnabled()
+      expect(
+        screen.getByRole("region", { name: "目标状态" })
+      ).toHaveTextContent("进行中的目标")
+      expect(screen.queryByRole("button", { name: "继续目标" })).toBeNull()
+      expect(
+        requests.filter(({ path }) => path.endsWith("/goal/resume"))
+      ).toHaveLength(1)
+    }
+  )
+
   it("creates and starts a new task with the selected native Plan mode", async () => {
     const planPrompt = "先分析完整实现方案"
     const { requests } = installApiMock({

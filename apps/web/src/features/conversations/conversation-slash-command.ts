@@ -22,6 +22,14 @@ export function isConversationContextCompactionCommand(value: string) {
   return contextCompactionCommands.has(value.trim().toLocaleLowerCase("en-US"))
 }
 
+export function isConversationContextCompactionPrefix(value: string) {
+  const prefix = value.trimStart().toLocaleLowerCase("en-US")
+  return (
+    prefix.startsWith("/") &&
+    [...contextCompactionCommands].some((command) => command.startsWith(prefix))
+  )
+}
+
 export function findConversationSlashCommandTrigger(
   value: string
 ): ConversationSlashCommandTrigger | null {

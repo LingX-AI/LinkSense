@@ -71,6 +71,7 @@ COPY --chown=node:node apps/docs/package.json apps/docs/package.json
 COPY --chown=node:node apps/runner/package.json apps/runner/package.json
 COPY --chown=node:node apps/web/package.json apps/web/package.json
 COPY --chown=node:node packages/shared/package.json packages/shared/package.json
+COPY --chown=node:node packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Keep downloads when a manifest invalidates this layer. The dev image installs
 # as node, so its writable store is separate from root-owned production builds.
 ARG TARGETARCH
@@ -85,6 +86,7 @@ COPY --chown=node:node apps/docs apps/docs
 COPY --chown=node:node apps/runner apps/runner
 COPY --chown=node:node apps/web apps/web
 COPY --chown=node:node packages/shared packages/shared
+COPY --chown=node:node packages/ai-adapter packages/ai-adapter
 COPY --chown=node:node scripts/application-build.mjs scripts/source-fingerprint.mjs scripts/application-build.d.mts scripts/
 
 # Prisma 7 loads prisma.config.ts during generation but does not connect to the

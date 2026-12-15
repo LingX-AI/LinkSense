@@ -24,7 +24,7 @@ export async function developmentFixture() {
   const workspace = join(root, workspaceRelPath);
   await mkdir(workspace, { recursive: true });
   let row: ApplicationDevelopment | null = null;
-  const conversation = { id: TASK, ownerId: OWNER, applicationId: null, collaborationMode: "default", projectId: DEVELOPMENT_PROJECT as string | null, workspaceRelPath, title: "Untitled task" };
+  const conversation = { id: TASK, ownerId: OWNER, applicationId: null, aiHarness: "codex", collaborationMode: "default", projectId: DEVELOPMENT_PROJECT as string | null, workspaceRelPath, title: "Untitled task" };
   let preview: PreviewState = { application: null, package_: null, conversation: null };
   const installed = new Map<string, Buffer>();
   const dependencyDb = {

@@ -39,13 +39,11 @@ export function browserExtensionRequest(
     return Promise.resolve({ detected: false })
   }
   return new Promise((resolve) => {
+    const removeListener = window.removeEventListener.bind(window)
     const id = createRandomUuid()
     const finish = (result: z.infer<typeof responseSchema>["result"]) => {
       clearTimeout(timer)
-      // The timeout can outlive test environments that tear down jsdom.
-      if (typeof window !== "undefined") {
-        window.removeEventListener("message", receive)
-      }
+      removeListener("message", receive)
       resolve(result)
     }
     const receive = (event: MessageEvent<unknown>) => {

@@ -66,6 +66,7 @@ type SlashCapabilityOption = Readonly<{
 
 type ConversationSlashCommandMenuProps = Readonly<{
   panel: ConversationSlashCommandView
+  compactOnly?: boolean
   query: string
   capabilities: CapabilitySummary[]
   capabilitiesLoading?: boolean
@@ -950,6 +951,7 @@ export const ConversationSlashCommandMenu = forwardRef<
 >(function ConversationSlashCommandMenu(
   {
     panel,
+    compactOnly = false,
     query,
     capabilities,
     capabilitiesLoading,
@@ -1066,6 +1068,7 @@ export const ConversationSlashCommandMenu = forwardRef<
   )
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language)
   const visibleRootCommands = rootCommands.filter((command) => {
+    if (compactOnly && command.id !== "compact") return false
     if (!normalizedQuery) return true
     return [command.label, command.description, ...command.keywords].some(
       (value) =>
@@ -1205,7 +1208,7 @@ export const ConversationSlashCommandMenu = forwardRef<
               </Fragment>
             )
           })}
-          {panel === "root" && normalizedQuery && (
+          {!compactOnly && panel === "root" && normalizedQuery && (
             <DirectResourceSearchResults
               query={normalizedQuery}
               capabilities={capabilities}

@@ -25,11 +25,24 @@ export function assertTaskProcessStatus(status, identity) {
   assert.equal(statusField(status, "NoNewPrivs"), "1", "task must not gain privileges on exec");
 }
 
+export async function assertDshRuntimeSmoke(dsh, run = execute) {
+  const dshResult = await run(dsh.command, dsh.args, {
+    env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+    // Plan and Goal add serial cold ACP starts to the history suite. Keep the
+    // per-turn deadlines and leave 40s of the Docker timeout for other probes.
+    encoding: "utf8", timeout: 90_000, maxBuffer: 16_384,
+  });
+  assert.match(dshResult.stdout, /^DSH runtime smoke passed:/mu);
+}
+
 export async function assertWorkerIsolation(runtimeRoot) {
   const load = (relative) => import(pathToFileURL(path.join(runtimeRoot, relative)).href);
   const { linksenseRuntimeIdentity } = await load("node_modules/@linksense/shared/dist/index.js");
   const { isolatedChildInvocation } = await load("dist/child-process-isolation.js");
   const { assertCodexRuntimeVersion } = await load("dist/codex/runtime-version.js");
+  const { probeHarnessStartup } = await load("dist/harness/runtime.js");
+  const dshBootstrapDirectory = process.env.LINKSENSE_DSH_BOOTSTRAP_DIR;
+  assert.ok(dshBootstrapDirectory, "Worker image must configure the DSH bootstrap directory");
   const identity = { uid: linksenseRuntimeIdentity.taskUid, gid: linksenseRuntimeIdentity.sharedGid };
   assert.equal(process.getuid(), linksenseRuntimeIdentity.apiUid, "smoke must start as the trusted supervisor");
   assert.equal(process.getgid(), identity.gid);
@@ -101,8 +114,17 @@ export async function assertWorkerIsolation(runtimeRoot) {
   });
   assertTaskProcessStatus(stdout, identity);
   await assertCodexRuntimeVersion({ command: "codex", processIdentity: identity });
+  for (const harness of ["pi", "dsh"]) {
+    await probeHarnessStartup({ harness, dshBootstrapDirectory, processIdentity: identity });
+  }
+  const dsh = isolatedChildInvocation(process.execPath, [
+    path.join(runtimeRoot, "dsh-runtime-smoke.mjs"),
+    dshBootstrapDirectory,
+  ], identity);
+  await assertDshRuntimeSmoke(dsh);
   console.log(JSON.stringify({ taskUid: identity.uid, taskGid: identity.gid,
-    capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true }));
+    capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
+    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

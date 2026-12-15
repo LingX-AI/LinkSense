@@ -233,6 +233,55 @@ describe("durable event batch append", () => {
     expect(await outbox.list(conversationId)).toEqual([]);
     expect(fs.open).not.toHaveBeenCalled();
   });
+
+  it("rejects invalid harness events before writing any record from a mixed batch", async () => {
+    const { outbox } = await fixture();
+    await expect(outbox.appendBatch(conversationId, [
+      delta("native"),
+      {
+        harness: "pi",
+        turnId: conversationId,
+        runtimeGeneration: "not-a-generation",
+        eventType: "conversation.message.delta",
+        visibility: "user_visible",
+        payload: { schema_version: 1, item_id: "message", delta: "harness" },
+      },
+    ])).rejects.toThrow();
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(await outbox.list(conversationId)).toEqual([]);
+  });
+
+  it.each(["receipt", "directory"])("rejects a linked terminal %s without treating it as a delivery", async (boundary) => {
+    const { outbox, directory } = await fixture();
+    const input = {
+      ownerId,
+      harness: "pi" as const,
+      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000003",
+      projectionTurnId: "01900000-0000-7000-8000-000000000004",
+    };
+    const entry = await outbox.append(conversationId, {
+      harness: input.harness,
+      runtimeGeneration: input.expectedRuntimeGeneration,
+      turnId: input.projectionTurnId,
+      eventType: "conversation.status.changed",
+      visibility: "user_visible",
+      payload: { schema_version: 1, turn_status: "completed" },
+    });
+    await outbox.remove(entry);
+    await expect(outbox.readHarnessDeliveryState(conversationId, input)).resolves.toBe("completed");
+
+    const [receiptName] = await fs.readdir(directory);
+    if (!receiptName) throw new Error("missing delivery receipt");
+    const receipt = join(directory, receiptName);
+    const location = boundary === "receipt" ? receipt : directory;
+    const saved = `${location}.fixture`;
+    await fs.rename(location, saved);
+    await fs.symlink(saved, location);
+
+    await expect(outbox.readHarnessDeliveryState(conversationId, input)).rejects.toThrow();
+    await expect(fs.readFile(boundary === "receipt" ? saved : join(saved, receiptName), "utf8"))
+      .resolves.toBe('"completed"');
+  });
 });
 
 async function fixture() {

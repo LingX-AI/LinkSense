@@ -3,6 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
+  aiHarnessKindSchema,
   coreMcpServerKey,
   conversationFormAcceptedOutcome,
   conversationFormResponseContentSchema,
@@ -10,6 +11,7 @@ import {
   skillCreatorConfirmRequestSchema,
   skillCreatorPreviewRequestSchema,
   skillCreatorPreviewResultSchema,
+  type AiHarnessKind,
   type SkillCreatorConfirmRequest,
   type SkillCreatorInstallResult,
   type SkillCreatorPreviewRequest,
@@ -84,13 +86,7 @@ export class ConversationSkillCreatorService {
   ): Promise<SkillCreatorPreviewResult> {
     const input = skillCreatorPreviewRequestSchema.parse(rawInput);
     const actor = await this.#activeActor(ownerId);
-    await this.#assertRunningTurn(actor.id, input.conversationId, input.turnId);
-
-    const conversation = await this.#prisma.conversation.findFirst({
-      where: { id: input.conversationId, ownerId: actor.id },
-      select: { workspaceRelPath: true },
-    });
-    if (!conversation) throw new AppError("FORBIDDEN");
+    const conversation = await this.#runningConversation(actor.id, input.conversationId, input.turnId);
 
     const archivePath = resolveConversationWorkspaceEntry(
       this.#workspaceRoot,
@@ -193,7 +189,7 @@ export class ConversationSkillCreatorService {
   ): Promise<SkillCreatorInstallResult> {
     const input = skillCreatorConfirmRequestSchema.parse(rawInput);
     const actor = await this.#activeActor(ownerId);
-    await this.#assertRunningTurn(actor.id, input.conversationId, input.turnId);
+    const conversation = await this.#runningConversation(actor.id, input.conversationId, input.turnId);
     const claims = this.#verifyInstallToken(input.installToken);
     if (
       claims.owner_id !== actor.id ||
@@ -202,12 +198,16 @@ export class ConversationSkillCreatorService {
     ) {
       throw new AppError("SKILL_CREATOR_PREVIEW_INVALID");
     }
-    if (
-      claims.requires_confirmation &&
-      claims.preview_turn_id === input.turnId &&
-      !(await this.#hasApprovedForm(actor.id, input.conversationId, claims))
-    ) {
-      throw new AppError("SKILL_CREATOR_CONFIRMATION_REQUIRED");
+    if (claims.requires_confirmation) {
+      // An automatic Goal round is not user consent. Without a native form
+      // channel a different projection ID must never authorize this install.
+      if (
+        conversation.aiHarness !== "codex" ||
+        (claims.preview_turn_id === input.turnId &&
+          !(await this.#hasApprovedForm(actor.id, input.conversationId, claims)))
+      ) {
+        throw new AppError("SKILL_CREATOR_CONFIRMATION_REQUIRED");
+      }
     }
 
     const capability = await this.#capabilities.confirmCapabilityImport(
@@ -281,21 +281,38 @@ export class ConversationSkillCreatorService {
     return parsed.data;
   }
 
-  async #assertRunningTurn(
+  async #runningConversation(
     ownerId: string,
     conversationId: string,
     turnId: string,
-  ): Promise<void> {
+  ): Promise<{ workspaceRelPath: string; aiHarness: AiHarnessKind }> {
+    const conversation = await this.#prisma.conversation.findFirst({
+      where: { id: conversationId, ownerId, archiveStatus: "active" },
+      select: { workspaceRelPath: true, aiHarness: true, codexThreadId: true },
+    });
+    if (!conversation) throw new AppError("FORBIDDEN");
+    const harness = aiHarnessKindSchema.safeParse(conversation.aiHarness);
+    if (!harness.success) throw new AppError("FORBIDDEN");
+    const codex = harness.data === "codex";
+    if (
+      (codex && !conversation.codexThreadId) ||
+      (!codex && (conversation.codexThreadId !== null || !z.uuid().safeParse(turnId).success))
+    ) {
+      throw new AppError("FORBIDDEN");
+    }
     const turn = await this.#prisma.conversationTurn.findFirst({
       where: {
         conversationId,
-        codexTurnId: turnId,
+        codexThreadId: conversation.codexThreadId,
+        ...(codex ? { codexTurnId: turnId } : { id: turnId, codexTurnId: null }),
         submittedBy: ownerId,
         status: "running",
+        collaborationMode: "default",
       },
       select: { id: true },
     });
     if (turn === null) throw new AppError("FORBIDDEN");
+    return { workspaceRelPath: conversation.workspaceRelPath, aiHarness: harness.data };
   }
 
   #signInstallToken(

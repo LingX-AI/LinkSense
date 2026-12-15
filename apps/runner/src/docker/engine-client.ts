@@ -312,6 +312,31 @@ export class DockerEngineClient implements DockerEngine {
     )
   }
 
+  // Use the daemon's native platform. Pull progress is newline-delimited JSON
+  // and the daemon can report a failure after it has already sent HTTP 200.
+  async pullImage(repository: string, digest: string, signal: AbortSignal): Promise<void> {
+    if (!/^sha256:[0-9a-f]{64}$/u.test(digest)) throw new DockerEngineError("Invalid image digest")
+    const query = new URLSearchParams({ fromImage: repository, tag: digest })
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)])
+    await new Promise<void>((resolve, reject) => {
+      const request = httpRequest({
+        method: "POST",
+        socketPath: this.socketPath,
+        path: `${this.versionPath}/images/create?${query}`,
+        signal: deadline,
+      }, (response) => {
+        void readPullStream(response).then(resolve, reject)
+      })
+      request.once("error", () => reject(new DockerEngineError("Docker image pull failed")))
+      request.end()
+    })
+    await this.inspectImage(`${repository}@${digest}`)
+  }
+
+  async removeUnusedImage(image: string): Promise<void> {
+    await this.request("DELETE", `${this.versionPath}/images/${encodeURIComponent(image)}?force=false&noprune=true`)
+  }
+
   async collectDiskUsage(input: DockerDiskUsageInput, signal?: AbortSignal): Promise<DiskUsage> {
     return collectDockerDiskUsage(
       (method, requestPath, body, timeoutMs) => this.request(method, `${this.versionPath}${requestPath}`, body, timeoutMs, method === "DELETE" ? undefined : signal),
@@ -434,6 +459,41 @@ export class DockerEngineClient implements DockerEngine {
       if (serialized) request.write(serialized)
       request.end()
     })
+  }
+}
+
+const pullProgressSchema = z.object({
+  status: z.string(),
+  error: z.never().optional(),
+  errorDetail: z.never().optional(),
+})
+
+async function readPullStream(response: IncomingMessage): Promise<void> {
+  try {
+    if (response.statusCode !== 200) throw new DockerEngineError("Docker rejected image pull", response.statusCode)
+    response.setEncoding("utf8")
+    let pending = ""
+    let received = false
+    for await (const chunk of response) {
+      pending += String(chunk)
+      const lines = pending.split("\n")
+      pending = lines.pop() ?? ""
+      if (pending.length > 64_000) throw new DockerEngineError("Invalid Docker image progress")
+      for (const line of lines) {
+        if (!line.trim()) continue
+        pullProgressSchema.parse(JSON.parse(line))
+        received = true
+      }
+    }
+    if (pending.trim()) {
+      pullProgressSchema.parse(JSON.parse(pending))
+      received = true
+    }
+    if (!received || !response.complete) throw new DockerEngineError("Incomplete Docker image pull")
+  } catch {
+    throw new DockerEngineError("Docker image pull failed")
+  } finally {
+    response.destroy()
   }
 }
 

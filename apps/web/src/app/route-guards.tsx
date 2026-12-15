@@ -112,6 +112,18 @@ export function ProtectedRoute() {
   if (bootstrap?.maintenance?.active && user?.role !== "admin") {
     return <MaintenancePage maintenance={bootstrap.maintenance} />
   }
+  if (
+    bootstrap?.initial_setup_required &&
+    location.pathname !== "/initial-setup"
+  ) {
+    return <Navigate to="/initial-setup" replace />
+  }
+  if (
+    !bootstrap?.initial_setup_required &&
+    location.pathname === "/initial-setup"
+  ) {
+    return <Navigate to="/conversations/new" replace />
+  }
   return (
     <KnowledgeUploadSessionProvider key={user?.id}>
       <Outlet />

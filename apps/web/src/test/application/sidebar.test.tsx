@@ -2025,7 +2025,10 @@ describe("LinkSense application", () => {
     const settingsNavigationLinks = settingsSidebar.querySelectorAll(
       ".settings-navigation-link"
     )
-    expect(settingsNavigationLinks).toHaveLength(28)
+    expect(settingsNavigationLinks).toHaveLength(29)
+    expect(
+      within(settingsSidebar).getByRole("link", { name: "默认 Agent" })
+    ).toHaveAttribute("href", "/admin/default-agent")
     expect(
       within(settingsSidebar).getByRole("link", { name: "组织记忆" })
     ).toHaveAttribute("href", "/admin/organization-memory")

@@ -18,6 +18,7 @@ COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Share downloaded packages across root-owned builds even after a lockfile edit.
 ARG TARGETARCH
 ARG TARGETVARIANT

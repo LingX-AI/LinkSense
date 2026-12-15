@@ -144,6 +144,7 @@ function repositoryFixture(monitoring: unknown = null) {
         archiveStatus: "active",
         pinnedAt: NOW,
         collaborationMode: "default",
+        aiHarness: "codex",
       },
     ]),
     automation: {

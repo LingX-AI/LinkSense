@@ -199,6 +199,7 @@ describe("LocalProcessWorkerProvider", () => {
           LINKSENSE_WORKER_CONTROL_ROOT: paths.control,
           LINKSENSE_RUNTIME_TOOL_BIN: runtimeToolBin,
           LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
+          LINKSENSE_AI_HARNESS: "codex",
           CODEX_HOME: path.join(paths.control, "supervisor-codex"),
         }),
       }),

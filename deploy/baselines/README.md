@@ -7,9 +7,9 @@ CI and Security have passed, using the configured `LINKSENSE_RELEASE_ACTOR`.
 It never creates a product Git tag or GitHub Release.
 
 The four runtime packages contain Node/pnpm, API document-conversion tools,
-Nginx, and the Worker environment respectively. The Worker includes its pinned
-Codex CLI, Python and Node libraries, Chromium, native build tools and fonts,
-but not the LinkSense application server. The API and Worker share the same
+Nginx, and the Worker environment respectively. The Worker baseline includes
+Python and Node libraries, Chromium, native build tools and fonts. The final
+Worker adds the pinned Codex CLI, AI Adapter and DSH layers. The API and Worker share the same
 LibreOffice and CJK font layer so a cold pull downloads these packages once.
 Maintenance builds Node, API and Worker together on each native runner and
 verifies the shared layer digest before accepting the indexes. The six vendor
@@ -43,9 +43,10 @@ storage preservation failures remain blocking.
 Only a successful maintenance run produces `verified-baseline/images.lock.json`.
 Commit that descriptor when adopting the baseline. It records immutable image
 references, source commit, maintenance run and the complete environment recipe
-fingerprint. Changes to the Codex pin, environment dependency locks, fonts,
-runtime recipes or vendor patches require a new verified baseline. Business
-source changes and product version bumps do not invalidate the baseline.
+fingerprint. Changes to environment dependency locks, fonts, runtime recipes or
+vendor patches require a new verified baseline. After adopting the Codex-free
+baseline, changes to the pinned CLI and Agent Runtime use the
+[independent Worker release](../../.github/RELEASING.md#独立发布-agent-runtime).
 
 ```sh
 gh workflow run maintain-baselines.yml --ref main --repo LingX-AI/LinkSense

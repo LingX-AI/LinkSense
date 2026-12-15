@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   runnerEventBatchSchema,
+  type RunnerHarnessTurnEvent,
   type RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
 
@@ -824,7 +825,7 @@ describe("HttpRunnerEventSink", () => {
     await sink.close();
   });
 
-  it("restores legacy v1 and native v2 outbox records in order after an outage", async () => {
+  it("restores mixed legacy, native, form and harness outbox records without reordering", async () => {
     const { root, workspaceManager } = await createWorkspaceManager();
     const unavailableFetch = vi
       .fn<typeof fetch>()
@@ -857,30 +858,48 @@ describe("HttpRunnerEventSink", () => {
       }),
       { mode: 0o600 },
     );
-    await firstSink.publish(conversationId, terminalEvent());
-    await vi.waitFor(() =>
-      expect(unavailableFetch.mock.calls.length).toBeGreaterThanOrEqual(3),
-    );
+    const harnessDelta: RunnerHarnessTurnEvent = {
+      harness: "pi",
+      turnId: "70000000-0000-4000-8000-000000000001",
+      runtimeGeneration: "80000000-0000-4000-8000-000000000001",
+      visibility: "user_visible",
+      eventType: "conversation.message.delta",
+      payload: { schema_version: 1, item_id: "item-1", delta: "harness output" },
+    };
+    const harnessTerminal: RunnerHarnessTurnEvent = {
+      ...harnessDelta,
+      eventType: "conversation.status.changed",
+      payload: { schema_version: 1, turn_status: "completed" },
+    };
+    try {
+      await firstSink.publishBatch(conversationId, [terminalEvent(), formRequestEvent(), harnessDelta]);
+      await firstSink.alignConversationThread(conversationId, "thread-1");
+      await firstSink.publish(conversationId, harnessTerminal);
+      await vi.waitFor(() => expect(unavailableFetch).toHaveBeenCalled());
+    } finally {
+      await firstSink.close(1);
+    }
     const persistedFiles = await outboxFiles(root);
-    expect(persistedFiles).toHaveLength(2);
-    const persistedRecords = await Promise.all(
-      persistedFiles.map(async (file) => {
-        const value = JSON.parse(
-          await readFile(join(outboxDirectory(root), file), "utf8"),
-        ) as { delivery_id: string; schema_version: number };
-        return value;
-      }),
-    );
-    expect(persistedRecords.map((record) => record.schema_version)).toEqual([
-      1, 2,
+    const outbox = new RunnerEventOutboxStore(workspaceManager);
+    const persisted = await outbox.list(conversationId);
+    const records = await Promise.all(persistedFiles.map(async (file): Promise<unknown> =>
+      JSON.parse(await readFile(join(outboxDirectory(root), file), "utf8")),
+    ));
+    expect(records).toEqual([1, 2, 3, 4, 4].map((schema_version, index) => ({
+      schema_version,
+      delivery_id: persisted[index]?.deliveryId,
+      event: persisted[index]?.event,
+    })));
+    expect(persisted[0]?.deliveryId).toBe(legacyDeliveryId);
+    expect(persisted.slice(1).map(({ event }) => event)).toEqual([
+      terminalEvent(), formRequestEvent(), harnessDelta, harnessTerminal,
     ]);
-    await firstSink.close(1);
 
-    const recoveredBodies: Record<string, unknown>[] = [];
+    const recovered: ReturnType<typeof runnerEventBatchSchema.parse>["events"] = [];
     const recoveredFetch = vi
       .fn<typeof fetch>()
       .mockImplementation(async (_url, init) => {
-        recoveredBodies.push(...runnerEventBatchSchema.parse(JSON.parse(String(init?.body))).events);
+        recovered.push(...runnerEventBatchSchema.parse(JSON.parse(String(init?.body))).events);
         return acknowledgement(init);
       });
     const recoveredSink = new HttpRunnerEventSink(
@@ -890,21 +909,13 @@ describe("HttpRunnerEventSink", () => {
       { fetch: recoveredFetch, retryBaseMs: 1, retryMaxMs: 1 },
     );
 
-    await recoveredSink.restore();
-    await vi.waitFor(async () => {
-      expect(await outboxFiles(root)).toEqual([]);
-    });
-    expect(
-      recoveredBodies.map((body) =>
-        "method" in (body.event as Record<string, unknown>)
-          ? (body.event as { method: string }).method
-          : (body.event as { eventType: string }).eventType,
-      ),
-    ).toEqual(["conversation.message.completed", "turn/completed"]);
-    expect(recoveredBodies.map((body) => body.deliveryId)).toEqual(
-      persistedRecords.map((record) => record.delivery_id),
-    );
-    await recoveredSink.close();
+    try {
+      await recoveredSink.restore();
+      await vi.waitFor(async () => expect(await outbox.list(conversationId)).toEqual([]));
+      expect(recovered).toEqual(persisted.map(({ deliveryId, event }) => ({ deliveryId, event })));
+    } finally {
+      await recoveredSink.close();
+    }
   });
 });
 

@@ -7,6 +7,7 @@ import { WorkspaceUiDemoNotice } from "@/features/ui-demo/workspace-ui-demo-noti
 export function PageLayout({
   title,
   description,
+  descriptionId,
   descriptionAccessory,
   actions,
   beforeHeader,
@@ -19,6 +20,7 @@ export function PageLayout({
 }: {
   title: string
   description?: string
+  descriptionId?: string
   descriptionAccessory?: ReactNode
   actions?: ReactNode
   beforeHeader?: ReactNode
@@ -55,6 +57,7 @@ export function PageLayout({
               >
                 {description && (
                   <p
+                    id={descriptionId}
                     title={description}
                     className={cn(
                       descriptionAccessory && "management-header-description",
