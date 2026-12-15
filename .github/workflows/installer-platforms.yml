@@ -69,6 +69,13 @@ jobs:
           path: platform-reports/
           if-no-files-found: error
           retention-days: 14
+      - name: Test the native installer manager
+        if: ${{ !cancelled() }}
+        working-directory: deploy/release
+        env:
+          GOTOOLCHAIN: go1.26.12
+          CGO_ENABLED: "0"
+        run: go test -mod=readonly ./...
 
   distribution-scripts:
     name: Container scripts (${{ matrix.distribution }})

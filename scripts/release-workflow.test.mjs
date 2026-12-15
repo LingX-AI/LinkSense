@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { createRequire } from "node:module"
+import { installerTestFiles } from "./installer-platform-tests.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
 const workflow = readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8")
@@ -96,6 +97,10 @@ for (const selected of ["unmerged", "tree", "missing", "branch", "short", "injec
   })
 }
 
+test("installer platform suites exercise the manager event channel on native and container shells", () => {
+  assert.ok(installerTestFiles.includes("scripts/installer-events.test.mjs"))
+})
+
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
   const platforms = parse(readFileSync(path.join(root, ".github/workflows/installer-platforms.yml"), "utf8"))
   assert.deepEqual(platforms.permissions, { contents: "read" })
@@ -106,6 +111,15 @@ test("installer platform jobs distinguish native scripts, distribution container
     assert.equal(job["continue-on-error"], undefined)
     assert.equal(job.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).if, "always()")
   }
+  const native = platforms.jobs["native-scripts"].steps
+  const upload = native.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
+  const manager = native.slice(upload + 1).find(step => step.run === "go test -mod=readonly ./...")
+  assert.ok(manager, "Run native Go tests after saving the shell reports")
+  assert.equal(manager["working-directory"], "deploy/release")
+  assert.equal(manager["continue-on-error"], undefined)
+  assert.equal(manager.if, "${{ !cancelled() }}")
+  assert.equal(manager.env.GOTOOLCHAIN, "go1.26.12")
+  assert.equal(manager.env.CGO_ENABLED, "0")
   const distribution = platforms.jobs["distribution-scripts"].steps.find(step => step.run?.includes("docker run"))
   assert.match(distribution.run, /LINKSENSE_TEST_SCOPE=container-script-compatibility/u)
   assert.match(distribution.run, /RepoDigests/u)
@@ -174,6 +188,53 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(JSON.stringify(lifecycle.jobs.centos), /installer-centos-vm\.sh/u)
   assert.doesNotMatch(JSON.stringify([platforms, lifecycle]), /"(?:contents|packages)":"write"|docker push|gh release create|publish-release\.mjs|self-hosted/u)
 })
+
+for (const tag of ["v0.3.16", "v0.3.15"]) {
+  for (const scenario of ["matching", "missing", "duplicate", "wrong"]) {
+    test(`installer assets for ${tag} with a ${scenario} release version`, t => {
+      const directory = mkdtempSync(path.join(tmpdir(), "linksense-installer-tags-"))
+      t.after(() => rmSync(directory, { recursive: true, force: true }))
+      for (const version of ["v0.3.16", "v0.3.15"]) {
+        const asset = path.join(directory, version)
+        mkdirSync(asset)
+        const entry = `RELEASE_VERSION=${version}\n`
+        const identity = version === tag ? { matching: entry, missing: "", duplicate: entry.repeat(2), wrong: "RELEASE_VERSION=v0.3.12\n" }[scenario] : entry
+        const manifest = `${identity}RELEASE_GIT_COMMIT=${"a".repeat(40)}\nRELEASE_WORKFLOW_ID=https://github.com/example/repo/actions/runs/123\n`
+        writeFileSync(path.join(asset, "release-manifest.env"), manifest)
+        writeFileSync(path.join(asset, "SHA256SUMS"), `${createHash("sha256").update(manifest).digest("hex")}  release-manifest.env\n`)
+      }
+      const workflow = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+      const step = workflow.jobs.assets.steps.find(item => item.run?.includes("prepare-installer-test-assets.mjs"))
+      const result = spawnSync("bash", ["-c", `
+node() { local script=$1; shift; command node "$ROOT/$script" "$@"; }
+gh() {
+  case "$1:$2" in
+    api:*/releases/latest) echo v0.3.16 ;;
+    api:*/releases?per_page=*) printf '%s\\n' v0.3.15 v0.3.16 v0.3.14 ;;
+    release:download) cp -R "$3" "$7" ;;
+    *) return 64 ;;
+  esac
+}
+${step.run}`], {
+        cwd: directory, encoding: "utf8", timeout: 10_000,
+        env: {
+          ROOT: root, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, GITHUB_SHA: "b".repeat(40),
+          GITHUB_REPOSITORY: "example/repo", VERSION: tag === "v0.3.16" ? tag : "",
+        },
+      })
+      assert.ifError(result.error)
+      if (scenario === "matching") {
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(JSON.parse(readFileSync(path.join(directory, "release-assets/installer-test.json"), "utf8")).version, "v0.3.16")
+        assert.ok(existsSync(path.join(directory, "previous-release-assets/release-manifest.env")))
+      } else {
+        assert.notEqual(result.status, 0, result.stderr)
+        assert.ok(result.stderr.includes(`RELEASE_VERSION=${tag}`), result.stderr)
+        assert.equal(existsSync(path.join(directory, "release-assets")), false)
+      }
+    })
+  }
+}
 
 test("root-run installation reports return to the runner user before upload, even after a failed smoke", () => {
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))

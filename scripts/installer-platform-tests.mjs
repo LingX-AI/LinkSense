@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 
 export const installerTestFiles = [
   "scripts/installer-entrypoints.test.mjs",
+  "scripts/installer-events.test.mjs",
   "scripts/installer-host.test.mjs",
   "scripts/installer-efficiency.test.mjs",
   "scripts/installer-backup.test.mjs",

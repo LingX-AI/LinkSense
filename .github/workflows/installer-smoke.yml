@@ -65,13 +65,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          download_release() {
+            local tag=$1 directory=$2 identity
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$directory"
+            if ! identity=$(grep '^RELEASE_VERSION=' "$directory/release-manifest.env") || [[ "$identity" != "RELEASE_VERSION=$tag" ]]; then
+              printf 'Expected exactly one RELEASE_VERSION=%s in %s/release-manifest.env\n' "$tag" "$directory" >&2
+              return 1
+            fi
+          }
           if [ -z "$VERSION" ]; then VERSION=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name); fi
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir published-assets
-          node scripts/prepare-installer-test-assets.mjs published-assets release-assets
+          download_release "$VERSION" published-assets
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | .[]' | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found { print; exit }')
           [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --dir previous-release-assets
+          download_release "$previous" previous-release-assets
+          node scripts/prepare-installer-test-assets.mjs published-assets release-assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: installer-lifecycle-assets
