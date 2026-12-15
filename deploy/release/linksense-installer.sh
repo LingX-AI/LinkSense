@@ -1,4 +1,5 @@
 #!/bin/sh
+# RESOURCE_AI_HARNESS_FORMAT=1
 set -eu
 . "$(dirname "$0")/linksense-host.sh"
 
@@ -7,6 +8,11 @@ ACTION=${LINKSENSE_INSTALL_ACTION:-}
 unset STATE_COMMON_VOLUME_LABELS STATE_FULL_VOLUME_LABELS STATE_DATA_VOLUMES
 REQUESTED_HTTP_PORT=${LINKSENSE_HTTP_PORT:-}
 REQUESTED_CPU_QUOTA_MODE=${LINKSENSE_CPU_QUOTA_MODE:-}
+REQUESTED_AI_HARNESS=${LINKSENSE_AI_HARNESS:-}
+unset LINKSENSE_AI_HARNESS LINKSENSE_INSTALLED_AI_HARNESS
+if [ "$ACTION" = install ]; then
+  LINKSENSE_INSTALLED_AI_HARNESS=${REQUESTED_AI_HARNESS:-codex}
+fi
 HTTP_PORT=${REQUESTED_HTTP_PORT:-18081}
 ELASTICSEARCH_ROOT_USERNAME=elastic
 REQUIRED_DOCKER_API=1.45
@@ -573,6 +579,12 @@ open_public_url() {
 }
 
 print_initialization_credential() {
+  # Only this path completes a new installation, including install.pending
+  # recovery. The interactive manager retrieves the credential privately.
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    host_event installed
+    return
+  fi
   highlight=
   credential_highlight=
   reset=
@@ -958,6 +970,7 @@ load_strict_env() {
     case "$scope:$key" in
       manifest:MANIFEST_FORMAT|manifest:RESOURCE_HOST_ADAPTATION_FORMAT|manifest:RELEASE_VERSION|manifest:RELEASE_EDITION_SUPPORT|manifest:RELEASE_PLATFORMS|manifest:RELEASE_GIT_COMMIT|manifest:RELEASE_BUILD_TIME|manifest:RELEASE_WORKFLOW_ID|manifest:RELEASE_ASSET_BASE_URL|manifest:MIN_DOCKER_API|manifest:MIN_DOCKER_COMPOSE|manifest:CORE_MIN_MEMORY_GIB|manifest:CORE_MIN_DISK_GIB|manifest:CORE_MIN_FREE_INODES|manifest:FULL_MIN_MEMORY_GIB|manifest:FULL_MIN_DISK_GIB|manifest:FULL_MIN_FREE_INODES|manifest:IMAGE_*|manifest:RESOURCE_*|manifest:TOKENIZER_*) ;;
       runtime:LINKSENSE_ELASTICSEARCH_MEMORY_MB) ;;
+      runtime:LINKSENSE_INSTALLED_AI_HARNESS) ;;
       runtime:LINKSENSE_MANAGED_BROWSER_ENABLED)
         case "$value" in
           true|false) ;;
@@ -1022,13 +1035,14 @@ fetch_manifest() {
   fi
   MANIFEST_SHA256=$expected
   export MANIFEST_SHA256
-  unset RESOURCE_HOST_ADAPTATION_FORMAT RESOURCE_FULL_FRESH_MIN_MEMORY_GIB
+  unset RESOURCE_HOST_ADAPTATION_FORMAT RESOURCE_FULL_FRESH_MIN_MEMORY_GIB RESOURCE_AI_HARNESS_FORMAT
   load_strict_env "$manifest" manifest
   require_loaded_keys MANIFEST_FORMAT RELEASE_VERSION RELEASE_EDITION_SUPPORT RELEASE_PLATFORMS RELEASE_ASSET_BASE_URL
   host_validate_release_base "$RELEASE_ASSET_BASE_URL"
   require_loaded_keys MIN_DOCKER_API MIN_DOCKER_COMPOSE CORE_MIN_MEMORY_GIB FULL_MIN_MEMORY_GIB
   [ "${MANIFEST_FORMAT:-}" = 2 ] || fail "Unsupported release manifest format."
   case "${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" in 0|1) ;; *) host_fail invalid_config RESOURCE_HOST_ADAPTATION_FORMAT ;; esac
+  validate_ai_harness_release
   printf '%s' "${RELEASE_VERSION:-}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "The release manifest version is invalid."
   [ "${RELEASE_EDITION_SUPPORT:-}" = core-full ] || fail "This manifest does not support Core and Full."
   [ "${RELEASE_PLATFORMS:-}" = linux-amd64,linux-arm64 ] || fail "This manifest does not contain the required amd64 and ARM64 platforms."
@@ -1095,6 +1109,14 @@ fetch_manifest() {
     [ "$tokenizer_size_sum" = "$TOKENIZER_TOTAL_BYTES" ] || fail "The tokenizer manifest total size does not match its file entries."
   fi
   host_event release "$RELEASE_VERSION" "$MANIFEST_SHA256"
+}
+
+validate_ai_harness_release() {
+  case "${RESOURCE_AI_HARNESS_FORMAT:-0}:${LINKSENSE_INSTALLED_AI_HARNESS:-codex}" in
+    0:codex|1:codex|1:pi|1:dsh) ;;
+    0:pi|0:dsh) host_fail invalid_config RESOURCE_AI_HARNESS_FORMAT ;;
+    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh)' ;;
+  esac
 }
 
 fetch_release_resources() {
@@ -1265,6 +1287,9 @@ write_runtime_env() {
       "LINKSENSE_INTERNAL_NETWORK=linksense-internal" \
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control" \
       "LINKSENSE_WORKER_EGRESS_NETWORK=linksense-worker-egress"
+    if [ "${RESOURCE_AI_HARNESS_FORMAT:-0}" = 1 ]; then
+      printf '%s\n' "LINKSENSE_INSTALLED_AI_HARNESS=${LINKSENSE_INSTALLED_AI_HARNESS:-codex}"
+    fi
     if [ "$EDITION" = full ]; then
       if [ "${LINKSENSE_CPU_QUOTA_MODE:-strict}" = compatible ]; then
         LINKSENSE_DOCLING_API_CPUS=0
@@ -2406,7 +2431,16 @@ write_success_state() {
 load_runtime_env() {
   runtime_state_format=${1:-2}
   verify_private_file "$INSTALL_DIR/.env" "The protected environment file"
+  unset LINKSENSE_INSTALLED_AI_HARNESS
   load_strict_env "$INSTALL_DIR/.env" runtime
+  LINKSENSE_INSTALLED_AI_HARNESS=${LINKSENSE_INSTALLED_AI_HARNESS:-codex}
+  case "$LINKSENSE_INSTALLED_AI_HARNESS" in
+    codex|pi|dsh) ;;
+    *) host_fail invalid_config 'LINKSENSE_AI_HARNESS (codex|pi|dsh)' ;;
+  esac
+  if [ "${ACTION:-}" = install ] && [ -n "${REQUESTED_AI_HARNESS:-}" ] && [ "$REQUESTED_AI_HARNESS" != "$LINKSENSE_INSTALLED_AI_HARNESS" ]; then
+    host_fail ai_harness_conflict "LINKSENSE_AI_HARNESS=$LINKSENSE_INSTALLED_AI_HARNESS"
+  fi
   runtime_cpu_mode=${LINKSENSE_CPU_QUOTA_MODE:-strict}
   LINKSENSE_CPU_QUOTA_MODE=${HOST_CPU_QUOTA_MODE:-${LINKSENSE_CPU_QUOTA_MODE:-strict}}
   if [ "$runtime_cpu_mode" != "$LINKSENSE_CPU_QUOTA_MODE" ]; then

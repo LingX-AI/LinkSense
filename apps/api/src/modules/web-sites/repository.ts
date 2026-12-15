@@ -1,4 +1,5 @@
 import { Prisma, type ConversationFile, type PrismaClient, type WebArtifactBundle, type WebSite, type WebSiteRelease } from "../../generated/prisma/client.js";
+import { alternativeAiHarnessSchema } from "@linksense/shared";
 import type { WebSiteCreate, WebSiteSource, WebSiteStatus, WebSiteTarget, WebSiteUpdate, WebBundleManifest } from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
 
@@ -49,7 +50,11 @@ export class WebSiteRepository {
       FROM conversation_files f
       JOIN conversations c ON c.id = f.conversation_id
       LEFT JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = c.id
-        AND t.codex_thread_id = c.codex_thread_id
+        AND (t.codex_thread_id = c.codex_thread_id OR (
+          c.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)})
+          AND c.codex_thread_id IS NULL AND t.submitted_by = c.owner_id
+          AND t.codex_thread_id IS NULL AND t.codex_turn_id IS NULL
+        ))
       JOIN web_site_releases r ON r.source_file_id = f.id
       JOIN web_sites s ON s.id = r.site_id AND s.owner_id = c.owner_id
       WHERE f.conversation_id = ${conversationId}::uuid AND c.owner_id = ${ownerId}::uuid

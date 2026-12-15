@@ -1,3 +1,6 @@
+import { alternativeAiHarnessSchema, runtimeAiHarnessHeader, runtimeWorkspaceHeader, userWorkspacePathSchema } from "@linksense/shared";
+import { runtimePlacementForWorkspace } from "../lib/user-runtime-paths.js";
+import { settleManagedGoal } from "../modules/conversations/managed-goals.js";
 import { settleMonitoringRunStop } from "../modules/automations/monitoring.js";
 import { z } from "zod";
 
@@ -25,6 +28,11 @@ const interruptTargetSchema = z.object({
   conversationId: z.uuid(),
   ownerId: z.uuid(),
   turnId: z.string().min(1),
+  projection: z.object({
+    harness: alternativeAiHarnessSchema,
+    runtimeGeneration: z.uuid(),
+    workspacePath: userWorkspacePathSchema,
+  }).optional(),
 });
 export type DeploymentInterruptTarget = z.infer<typeof interruptTargetSchema>;
 
@@ -34,19 +42,37 @@ export async function listDeploymentInterruptTargets(
   const [turns, intents] = await Promise.all([
     prisma.conversationTurn.findMany({
       where: { status: "running" },
-      select: { conversationId: true, submittedBy: true, codexTurnId: true },
+      select: { id: true, conversationId: true, submittedBy: true, codexTurnId: true },
     }),
     prisma.conversationTurnStartIntent.findMany({
       where: { codexTurnId: { not: null } },
       select: { conversationId: true, ownerId: true, codexTurnId: true },
     }),
   ]);
+  // The deployment helper runs from the next image *before* migrations.
+  // A nullable turn id is the first evidence that the harness column exists.
+  const projected = turns.filter((turn) => turn.codexTurnId === null);
+  const branches = projected.length ? await prisma.conversation.findMany({
+    where: { id: { in: projected.map((turn) => turn.conversationId) }, codexThreadId: null, applicationId: null },
+    select: { id: true, ownerId: true, aiHarness: true, runtimeGeneration: true, workspaceRelPath: true },
+  }) : [];
+  const branchById = new Map(branches.map((branch) => [branch.id, branch]));
   const targets = z.array(interruptTargetSchema).parse([
-    ...turns.map((turn) => ({
-      conversationId: turn.conversationId,
-      ownerId: turn.submittedBy,
-      turnId: turn.codexTurnId,
-    })),
+    ...turns.flatMap((turn): DeploymentInterruptTarget[] => {
+      const ownerId = turn.submittedBy;
+      const conversationId = turn.conversationId;
+      if (turn.codexTurnId !== null) return [{ conversationId, ownerId, turnId: turn.codexTurnId }];
+      const branch = branchById.get(conversationId);
+      if (!branch || branch.ownerId !== ownerId) return [];
+      const harness = alternativeAiHarnessSchema.safeParse(branch.aiHarness);
+      if (!harness.success) return [];
+      const placement = runtimePlacementForWorkspace(ownerId, branch.workspaceRelPath);
+      if (placement.serviceSessionId) return [];
+      return [{
+        conversationId, ownerId, turnId: turn.id,
+        projection: { harness: harness.data, runtimeGeneration: branch.runtimeGeneration, workspacePath: placement.workspacePath },
+      }];
+    }),
     ...intents.map((intent) => ({
       conversationId: intent.conversationId,
       ownerId: intent.ownerId,
@@ -77,11 +103,12 @@ export async function interruptDeploymentTasks(
   const outcomes = await Promise.all(
     targets.map(async (target) => {
       try {
+        const projection = target.projection;
+        const path = projection
+          ? `/conversations/${target.conversationId}/turns/start/${target.turnId}/interrupt`
+          : `/conversations/${target.conversationId}/turns/interrupt`;
         const response = await fetcher(
-          new URL(
-            `/conversations/${target.conversationId}/turns/interrupt`,
-            options.baseUrl,
-          ),
+          new URL(path, options.baseUrl),
           {
             method: "POST",
             signal: options.signal,
@@ -89,8 +116,14 @@ export async function interruptDeploymentTasks(
               authorization: `Bearer ${options.secret}`,
               "x-linksense-owner-id": target.ownerId,
               "content-type": "application/json",
+              ...(projection ? {
+                [runtimeAiHarnessHeader]: projection.harness,
+                [runtimeWorkspaceHeader]: projection.workspacePath,
+              } : {}),
             },
-            body: JSON.stringify({ turnId: target.turnId }),
+            body: JSON.stringify(projection
+              ? { ownerId: target.ownerId, expectedRuntimeGeneration: projection.runtimeGeneration }
+              : { turnId: target.turnId }),
           },
         );
         if (!response.ok) {
@@ -132,13 +165,21 @@ export async function settleDeploymentTasks(
       const turns = await tx.conversationTurn.findMany({
         where: { status: "running" },
       });
+      // Do not select fields introduced by this release until migrations run.
       const intents = await tx.conversationTurnStartIntent.findMany({
         orderBy: { createdAt: "asc" },
+        select: {
+          projectionTurnId: true, ownerId: true, conversationId: true, taskKind: true,
+          pendingRequestId: true, inputText: true, collaborationMode: true,
+          priorityCapabilityIdsJson: true, knowledgeBaseIdsJson: true, attachmentsJson: true,
+          idempotencyKey: true, planReviewId: true, planReviewAction: true,
+        },
       });
       const goals = await tx.conversationGoal.findMany({
         where: { status: "active" },
-        select: { conversationId: true },
+        select: { conversationId: true, codexThreadId: true },
       });
+      const managedGoals = new Set(goals.filter((goal) => goal.codexThreadId === null).map((goal) => goal.conversationId));
       for (const conversationId of new Set(
         [...turns, ...intents, ...goals].map((item) => item.conversationId),
       )) {
@@ -161,7 +202,19 @@ export async function settleDeploymentTasks(
           where: { id: intent.projectionTurnId },
           select: { id: true },
         });
-        if (!projected && intent.taskKind !== "compact") {
+        // A continuation is already represented by its Goal. An approved
+        // implementation is still represented by the pending Plan review.
+        // Neither synthetic instruction is a user-authored draft.
+        const automatic = intent.taskKind === "goal" && managedGoals.has(intent.conversationId);
+        const implementation = intent.planReviewAction === "implement" && intent.planReviewId &&
+          await tx.conversationPlanReview.findFirst({
+            where: {
+              id: intent.planReviewId, conversationId: intent.conversationId, ownerId: intent.ownerId,
+              codexItemId: null, status: "pending",
+            },
+            select: { id: true },
+          });
+        if (!projected && intent.taskKind !== "compact" && !automatic && !implementation) {
           let pending = intent.pendingRequestId
             ? await tx.pendingRequest.findUnique({
                 where: { id: intent.pendingRequestId },
@@ -234,6 +287,7 @@ export async function settleDeploymentTasks(
         );
         await tx.conversationTurnStartIntent.delete({
           where: { projectionTurnId: intent.projectionTurnId },
+          select: { projectionTurnId: true },
         });
       }
       const pending = await tx.pendingRequest.findMany({
@@ -292,10 +346,15 @@ export async function settleDeploymentTasks(
         where: { sourceTurnId: { in: turnIds }, status: "preparing" },
         data: { status: "cancelled", resolvedAt: now },
       });
+      for (const turn of turns) {
+        if (turn.taskKind === "goal" && turn.codexThreadId === null) {
+          await settleManagedGoal(tx, turn, "interrupted", undefined, now);
+        }
+      }
       // Completed pending plan reviews remain available for an explicit decision.
       await tx.conversationGoal.updateMany({
         where: { status: "active" },
-        data: { status: "paused", activeTurnId: null },
+        data: { status: "paused", activeTurnId: null, ...(managedGoals.size ? { continuationAfterTurnId: null } : {}) },
       });
       for (const turn of turns) {
         await tx.conversationTurn.update({
@@ -311,6 +370,7 @@ export async function settleDeploymentTasks(
         await tx.conversation.update({
           where: { id: turn.conversationId },
           data: { lastTurnStatus: "failed", completionUnread: true },
+          select: { id: true },
         });
         await appendEvent(
           tx,

@@ -284,7 +284,7 @@ export class ClawHubService {
             minTimeout: 1_000,
             maxTimeout: 5_000,
             ...(signal ? { signal } : {}),
-            shouldRetry: (error) =>
+            shouldRetry: ({ error }) =>
               error instanceof ClawHubClientError && error.retryable,
           },
         );

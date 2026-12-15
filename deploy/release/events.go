@@ -33,6 +33,18 @@ func parseEvent(line string) (event, bool) {
 	f := strings.Split(line, " ")
 	e := event{Type: f[0]}
 	switch e.Type {
+	case "installed":
+		return e, len(f) == 1
+	case "cleanup":
+		if len(f) != 4 {
+			break
+		}
+		a, b, c := number(f[1]), number(f[2]), number(f[3])
+		if min(a, b, c) < 0 || max(a, b, c) > 13 || a+b+c > 13 {
+			break
+		}
+		e.Removed, e.Shared, e.Unverified = int(a), int(b), int(c)
+		return e, true
 	case "stage", "images":
 		if len(f) != 3 {
 			break

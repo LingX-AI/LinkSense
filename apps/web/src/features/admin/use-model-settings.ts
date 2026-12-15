@@ -11,6 +11,11 @@ import {
 import { getErrorMessage } from "@/api/error-message"
 import { notify } from "@/components/feedback/notification"
 
+export const modelSettingsQueryKey = [
+  "admin",
+  "model-provider-settings",
+] as const
+
 type ModelSettingsAction =
   | { kind: "save"; draft: ModelSettingsDraft; onSaved?: () => void }
   | { kind: "availability"; modelId: string; enabled: boolean }
@@ -25,6 +30,7 @@ export function useModelSettings(initial: ModelProviderSettings) {
   const lockedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const mutation = useMutation({
+    mutationKey: modelSettingsQueryKey,
     mutationFn: (action: ModelSettingsAction) => {
       const revision = savedRef.current.revision
       const request =
@@ -77,7 +83,7 @@ export function useModelSettings(initial: ModelProviderSettings) {
       }
       savedRef.current = next
       setSettings(next)
-      queryClient.setQueryData(["admin", "model-provider-settings"], next)
+      queryClient.setQueryData(modelSettingsQueryKey, next)
       setError(null)
       if (action.kind !== "availability") {
         action.onSaved?.()
@@ -94,7 +100,7 @@ export function useModelSettings(initial: ModelProviderSettings) {
       }
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["admin", "model-provider-settings"],
+          queryKey: modelSettingsQueryKey,
           refetchType: "none",
         }),
         queryClient.invalidateQueries({ queryKey: ["me", "model-preference"] }),

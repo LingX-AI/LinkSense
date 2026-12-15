@@ -21,6 +21,7 @@ import {
   richOutputResourceMarkdown,
 } from "./support/rich-output-fixture"
 import type { ConversationFile } from "../src/api/contracts"
+import { agentRuntimeFixture } from "../src/features/admin/agent-runtime-fixture"
 
 import {
   createE2EAuthSession,
@@ -6684,6 +6685,57 @@ for (const [route, heading] of [
     ).toEqual([])
   })
 }
+
+test("mobile settings keep the default Agent save button clear of the attribution link", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route("**/admin/agent-runtime", (route) =>
+    ok(route, { ...agentRuntimeFixture, supported: false })
+  )
+  await page.route("**/admin/ai-harness-settings", (route) =>
+    ok(route, {
+      effective: "pi",
+      selected: "pi",
+      available: ["codex", "pi", "dsh"],
+      selection_required: false,
+      environment_override: false,
+    })
+  )
+  await page.goto("/admin/default-agent")
+  await page.getByRole("radio", { name: "Pi" }).press("ArrowRight")
+  const save = page.getByRole("button", { name: "保存默认 Agent" })
+  const link = page.getByRole("link", { name: "Powered by LinkSense" })
+  await expect(save).toBeEnabled()
+  await page.evaluate(() => document.fonts.ready)
+  const expectSeparateTargets = async () => {
+    await expect(link).toBeInViewport({ ratio: 1 })
+    await expect(save).toBeInViewport({ ratio: 1 })
+    const bottom = await page
+      .getByRole("main")
+      .evaluate((main) => main.getBoundingClientRect().bottom)
+    expect(
+      await link.evaluate((a) => a.getBoundingClientRect().top)
+    ).toBeGreaterThanOrEqual(bottom)
+    await save.click({ position: { x: 50, y: 5 }, trial: true })
+    await link.click({ trial: true })
+    await expectNoHorizontalOverflow(page)
+  }
+  await expectSeparateTargets()
+
+  // The sidebar opens at 768px, narrowing the form even in landscape.
+  for (const viewport of [
+    { width: 768, height: 844 },
+    { width: 844, height: 390 },
+    { width: 320, height: 568 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await save.evaluate((button) =>
+      button.scrollIntoView({ block: "end", behavior: "instant" })
+    )
+    await expectSeparateTargets()
+  }
+})
 
 for (const width of [1920, 390]) {
   test(`administration pages and model, usage and knowledge tabs share one content width at ${width}px`, async ({

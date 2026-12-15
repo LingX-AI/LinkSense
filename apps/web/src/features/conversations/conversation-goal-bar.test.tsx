@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -28,6 +35,8 @@ function goalFixture(overrides: Partial<ThreadGoal> = {}): ThreadGoal {
 function renderGoalBar(
   overrides: {
     goal?: ThreadGoal
+    editableBudget?: boolean
+    turnInProgress?: boolean
     pendingAction?: "edit" | "pause" | "resume" | "clear" | null
     synchronizing?: boolean
   } = {}
@@ -43,9 +52,8 @@ function renderGoalBar(
     ...render(
       <TooltipProvider>
         <ConversationGoalBar
+          {...overrides}
           goal={overrides.goal ?? goalFixture()}
-          pendingAction={overrides.pendingAction}
-          synchronizing={overrides.synchronizing}
           {...callbacks}
         />
       </TooltipProvider>
@@ -98,6 +106,102 @@ describe("ConversationGoalBar", () => {
     })
   })
 
+  it.each([
+    { status: "budgetLimited", budget: 800 },
+    { status: "paused", budget: 799 },
+  ] as const)(
+    "requires a budget adjustment before resuming an exhausted $status goal",
+    async ({ status, budget }) => {
+      const interaction = userEvent.setup()
+      const fixture = renderGoalBar({
+        editableBudget: true,
+        goal: goalFixture({ status, token_budget: budget }),
+      })
+      const resume = screen.getByRole("button", { name: "继续目标" })
+      expect(resume).toBeDisabled()
+      await interaction.click(resume)
+      expect(fixture.onResume).not.toHaveBeenCalled()
+      expect(
+        screen.getByText("预算已用尽，请编辑目标以提高或移除预算。")
+      ).toBeVisible()
+      await interaction.click(screen.getByRole("button", { name: "编辑目标" }))
+      const budgetInput = screen.getByRole("textbox", { name: "Token 预算" })
+      expect(budgetInput).toHaveValue(String(budget))
+      const save = screen.getByRole("button", { name: "保存" })
+      expect(save).toBeDisabled()
+      await interaction.clear(budgetInput)
+      if (status === "budgetLimited") await interaction.type(budgetInput, "801")
+      await interaction.click(save)
+      expect(fixture.onEdit).toHaveBeenCalledExactlyOnceWith({
+        objective: "完整实现目标功能",
+        token_budget: status === "budgetLimited" ? 801 : null,
+      })
+    }
+  )
+
+  it("validates goal budgets before button and keyboard submission", async () => {
+    const interaction = userEvent.setup()
+    const fixture = renderGoalBar({
+      editableBudget: true,
+      goal: goalFixture({ token_budget: null }),
+    })
+    await interaction.click(screen.getByRole("button", { name: "编辑目标" }))
+    const budgetInput = screen.getByRole("textbox", { name: "Token 预算" })
+    const save = screen.getByRole("button", { name: "保存" })
+    expect(budgetInput).toHaveValue("")
+    expect(save).toBeEnabled()
+    for (const value of [
+      "0",
+      "-1",
+      "900.5",
+      "1e4",
+      "800",
+      "9007199254740992",
+    ]) {
+      fireEvent.change(budgetInput, { target: { value } })
+      expect(budgetInput).toHaveAttribute("aria-invalid", "true")
+      expect(budgetInput).toHaveAccessibleDescription(/大于 800/)
+      expect(save).toBeDisabled()
+      await interaction.click(budgetInput)
+      await interaction.keyboard("{Enter}")
+    }
+    expect(fixture.onEdit).not.toHaveBeenCalled()
+    fireEvent.change(budgetInput, {
+      target: { value: String(Number.MAX_SAFE_INTEGER) },
+    })
+    await interaction.click(save)
+    expect(fixture.onEdit).toHaveBeenCalledExactlyOnceWith({
+      objective: "完整实现目标功能",
+      token_budget: Number.MAX_SAFE_INTEGER,
+    })
+  })
+
+  it("waits for the current harness turn to finish before resuming a paused goal", () => {
+    renderGoalBar({
+      editableBudget: true,
+      turnInProgress: true,
+      goal: goalFixture({ status: "paused" }),
+    })
+    expect(screen.getByRole("button", { name: "继续目标" })).toBeDisabled()
+    expect(screen.getByText("当前执行结束后可继续目标。")).toBeVisible()
+  })
+
+  it("keeps native Codex resume behavior when its budget is reached", () => {
+    renderGoalBar({
+      goal: goalFixture({ status: "budgetLimited", token_budget: 800 }),
+    })
+    expect(screen.getByRole("button", { name: "继续目标" })).toBeEnabled()
+  })
+
+  it("explains that clearing a managed goal will stop the active turn", async () => {
+    const interaction = userEvent.setup()
+    renderGoalBar({ editableBudget: true, turnInProgress: true })
+    await interaction.click(screen.getByRole("button", { name: "清除目标" }))
+    expect(
+      screen.getByRole("dialog", { name: "清除这个目标？" })
+    ).toHaveTextContent("清除目标会停止当前执行，并移除目标状态和用量记录。")
+  })
+
   it("resumes a paused Goal and exposes usage details and clear confirmation", async () => {
     const interaction = userEvent.setup()
     const fixture = renderGoalBar({
@@ -127,6 +231,7 @@ describe("ConversationGoalBar", () => {
     const confirmation = screen.getByRole("dialog", {
       name: "清除这个目标？",
     })
+    expect(confirmation).toHaveTextContent("正在运行的当前执行不会被强制中断")
     await interaction.click(
       within(confirmation).getByRole("button", { name: "清除目标" })
     )

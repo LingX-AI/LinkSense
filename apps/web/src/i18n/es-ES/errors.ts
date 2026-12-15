@@ -119,8 +119,7 @@ export const errorMessages = {
     authProtectionUnavailable:
       "La protección de acceso no está disponible temporalmente. Inténtalo más tarde.",
     sessionExpired: "Tu sesión ha caducado. Vuelve a iniciar sesión.",
-    passwordPolicy:
-      "La contraseña debe tener entre 8 y 16 caracteres e incluir mayúsculas, minúsculas, un número y un signo de puntuación o símbolo.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "es-ES"),
     passwordEmailUnavailable:
       "El servicio de correo para establecer o restablecer contraseñas no está disponible temporalmente. Inténtalo más tarde o usa SSO o Teams si están configurados.",
     passwordResetDeliveryFailed:

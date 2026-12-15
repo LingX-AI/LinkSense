@@ -21,6 +21,42 @@ afterEach(async () => {
 })
 
 describe("Docker Engine client", () => {
+  it("streams image pulls, rejects in-band failures and checks the immutable reference", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "linksense-docker-pull-"))
+    roots.push(root)
+    const socket = path.join(root, "docker.sock")
+    const repository = "registry.example/worker"
+    const digest = "sha256:" + "7".repeat(64)
+    const paths: string[] = []
+    let fail = true
+    const server = createServer((request, response) => {
+      paths.push(request.url ?? "")
+      if (request.method === "POST") {
+        response.write('{"status":"Pull')
+        response.write('ing"}\n')
+        response.end(fail ? '{"error":"synthetic registry error"}\n' : '{"status":"Complete"}\n')
+      } else {
+        response.end("{}")
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(socket, resolve)
+    })
+    try {
+      const client = new DockerEngineClient(socket, "v1.45")
+      const signal = AbortSignal.timeout(3000)
+      await expect(client.pullImage(repository, "latest", signal)).rejects.toThrow("Invalid image digest")
+      await expect(client.pullImage(repository, digest, signal)).rejects.toThrow("Docker image pull failed")
+      fail = false
+      await client.pullImage(repository, digest, signal)
+      const request = `/v1.45/images/create?fromImage=registry.example%2Fworker&tag=${encodeURIComponent(digest)}`
+      expect(paths).toEqual([request, request, `/v1.45/images/${encodeURIComponent(repository + "@" + digest)}/json`])
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    }
+  })
+
   it("inspects the exact container name and recognizes a concurrent start", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "linksense-docker-recovery-"))
     roots.push(root)

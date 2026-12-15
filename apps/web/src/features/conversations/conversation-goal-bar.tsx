@@ -8,9 +8,11 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { z } from "zod"
 
 import type { ThreadGoal } from "@/api/contracts"
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog"
+import { FieldShell } from "@/components/forms/form-field"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -21,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -36,13 +39,21 @@ import { useGoalClockNow } from "@/features/conversations/conversation-goal-cloc
 import { normalizeLanguage } from "@/i18n"
 import { shouldAutoFocusOnDesktop } from "@/lib/responsive"
 
+const tokenBudgetInput = z
+  .string()
+  .regex(/^\d*$/u)
+  .transform((value) => (value === "" ? null : Number(value)))
+  .pipe(z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable())
+
 type GoalAction = "edit" | "pause" | "resume" | "clear" | null
 
 type ConversationGoalBarProps = Readonly<{
   goal: ThreadGoal
+  editableBudget?: boolean
+  turnInProgress?: boolean
   synchronizing?: boolean
   pendingAction?: GoalAction
-  onEdit: (input: { objective: string }) => void
+  onEdit: (input: { objective: string; token_budget?: number | null }) => void
   onPause: () => void
   onResume: () => void
   onClear: () => void
@@ -50,6 +61,8 @@ type ConversationGoalBarProps = Readonly<{
 
 export function ConversationGoalBar({
   goal,
+  editableBudget = false,
+  turnInProgress = false,
   synchronizing = false,
   pendingAction = null,
   onEdit,
@@ -61,33 +74,69 @@ export function ConversationGoalBar({
   const language = normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
   const numberFormatter = new Intl.NumberFormat(language)
   const objectiveId = useId()
+  const budgetId = useId()
+  const resumeHintId = useId()
   const [editOpen, setEditOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [clearOpen, setClearOpen] = useState(false)
   const [objective, setObjective] = useState(goal.objective)
+  const [budgetDraft, setBudgetDraft] = useState<string>()
   const nowMs = useGoalClockNow(goal.status === "active")
   const elapsedSeconds = projectGoalElapsedSeconds(goal, nowMs)
   const busy = pendingAction !== null
   const controlsDisabled = busy || synchronizing
-  const canResume = [
+  const showResume = [
     "paused",
     "blocked",
     "usageLimited",
     "budgetLimited",
   ].includes(goal.status)
 
+  const resuming = editableBudget && showResume && pendingAction === "resume"
+  const budgetExhausted =
+    editableBudget &&
+    goal.token_budget !== null &&
+    goal.token_budget <= goal.tokens_used
+  const resumeBlock = budgetExhausted
+    ? "conversation.goal.budgetExhausted"
+    : editableBudget && showResume && !resuming && turnInProgress
+      ? "conversation.goal.resumeAfterTurn"
+      : null
+
   const openEdit = () => {
     setObjective(goal.objective)
+    setBudgetDraft(undefined)
     setEditOpen(true)
   }
 
   const normalizedObjective = objective.trim()
+  const budgetValue = budgetDraft ?? String(goal.token_budget ?? "")
+  const budget =
+    editableBudget && editOpen
+      ? tokenBudgetInput.safeParse(budgetValue)
+      : undefined
+  const budgetInvalid =
+    budget &&
+    (!budget.success ||
+      (budget.data !== null && budget.data <= goal.tokens_used))
+  const showBudgetError = budgetInvalid && budgetDraft !== undefined
   const submitEdit = (event: FormEvent) => {
     event.preventDefault()
-    if (!normalizedObjective || pendingAction === "edit") return
-    onEdit({ objective: normalizedObjective })
+    if (!normalizedObjective || budgetInvalid || controlsDisabled) return
+    onEdit({
+      objective: normalizedObjective,
+      ...(budget?.success && budget.data !== goal.token_budget
+        ? { token_budget: budget.data }
+        : {}),
+    })
     setEditOpen(false)
   }
+
+  const goalObjective = (
+    <span className="conversation-goal-objective block" title={goal.objective}>
+      {goal.objective}
+    </span>
+  )
 
   return (
     <>
@@ -99,11 +148,24 @@ export function ConversationGoalBar({
         <div className="conversation-goal-copy">
           <TargetIcon className="conversation-goal-icon" aria-hidden="true" />
           <span className="conversation-goal-status">
-            {t(`conversation.goal.statusLabel.${goal.status}`)}
+            {resuming
+              ? t("conversation.goal.resuming")
+              : t(`conversation.goal.statusLabel.${goal.status}`)}
           </span>
-          <span className="conversation-goal-objective" title={goal.objective}>
-            {goal.objective}
-          </span>
+          {resumeBlock ? (
+            <div className="min-w-0 py-1">
+              {goalObjective}
+              <p
+                id={resumeHintId}
+                role="status"
+                className="text-xs text-pretty text-muted-foreground"
+              >
+                {t(resumeBlock)}
+              </p>
+            </div>
+          ) : (
+            goalObjective
+          )}
           {!synchronizing && (
             <Button
               type="button"
@@ -138,10 +200,11 @@ export function ConversationGoalBar({
               <PauseIcon aria-hidden="true" />
             </GoalIconButton>
           )}
-          {canResume && (
+          {showResume && (
             <GoalIconButton
               label={t("conversation.goal.resume")}
-              disabled={controlsDisabled}
+              describedBy={resumeBlock ? resumeHintId : undefined}
+              disabled={controlsDisabled || resumeBlock !== null}
               pending={pendingAction === "resume"}
               onClick={onResume}
             >
@@ -165,7 +228,11 @@ export function ConversationGoalBar({
           <DialogHeader>
             <DialogTitle>{t("conversation.goal.editTitle")}</DialogTitle>
             <DialogDescription>
-              {t("conversation.goal.editDescription")}
+              {t(
+                editableBudget && goal.status === "active"
+                  ? "conversation.goal.editAndPauseDescription"
+                  : "conversation.goal.editDescription"
+              )}
             </DialogDescription>
           </DialogHeader>
           <form className="form-stack" onSubmit={submitEdit}>
@@ -181,9 +248,44 @@ export function ConversationGoalBar({
               aria-required="true"
               value={objective}
               maxLength={4_000}
-              autoFocus={shouldAutoFocusOnDesktop()}
+              autoFocus={!budgetExhausted && shouldAutoFocusOnDesktop()}
               onChange={(event) => setObjective(event.target.value)}
             />
+            {editableBudget && (
+              <FieldShell
+                id={budgetId}
+                label={t("conversation.goal.tokenBudget")}
+                hint={
+                  <span id={`${budgetId}-hint`}>
+                    {t("conversation.goal.budgetHint", {
+                      used: numberFormatter.format(goal.tokens_used),
+                    })}
+                  </span>
+                }
+                error={
+                  showBudgetError
+                    ? t("conversation.goal.invalidBudget", {
+                        used: numberFormatter.format(goal.tokens_used),
+                        max: numberFormatter.format(Number.MAX_SAFE_INTEGER),
+                      })
+                    : undefined
+                }
+              >
+                <Input
+                  id={budgetId}
+                  type="text"
+                  className="tabular-nums"
+                  inputMode="numeric"
+                  value={budgetValue}
+                  aria-invalid={showBudgetError || undefined}
+                  aria-describedby={`${budgetId}-${showBudgetError ? "error" : "hint"}`}
+                  placeholder={t("conversation.goal.noTokenBudget")}
+                  disabled={controlsDisabled}
+                  autoFocus={budgetExhausted && shouldAutoFocusOnDesktop()}
+                  onChange={(event) => setBudgetDraft(event.target.value)}
+                />
+              </FieldShell>
+            )}
             <DialogFooter>
               <DialogClose
                 render={
@@ -194,7 +296,9 @@ export function ConversationGoalBar({
               </DialogClose>
               <Button
                 type="submit"
-                disabled={!normalizedObjective || busy}
+                disabled={
+                  !normalizedObjective || budgetInvalid || controlsDisabled
+                }
                 aria-busy={pendingAction === "edit" ? true : undefined}
               >
                 {pendingAction === "edit" && (
@@ -252,7 +356,11 @@ export function ConversationGoalBar({
         open={clearOpen}
         onOpenChange={setClearOpen}
         title={t("conversation.goal.clearTitle")}
-        description={t("conversation.goal.clearDescription")}
+        description={t(
+          editableBudget
+            ? "conversation.goal.clearManagedDescription"
+            : "conversation.goal.clearDescription"
+        )}
         confirmLabel={t("conversation.goal.clear")}
         destructive
         pending={pendingAction === "clear"}
@@ -264,12 +372,14 @@ export function ConversationGoalBar({
 
 function GoalIconButton({
   label,
+  describedBy,
   disabled,
   pending,
   onClick,
   children,
 }: Readonly<{
   label: string
+  describedBy?: string
   disabled?: boolean
   pending?: boolean
   onClick: () => void
@@ -285,6 +395,7 @@ function GoalIconButton({
             size="icon-sm"
             className="conversation-goal-action message-action-button"
             aria-label={label}
+            aria-describedby={describedBy}
             disabled={disabled}
             onClick={onClick}
           />

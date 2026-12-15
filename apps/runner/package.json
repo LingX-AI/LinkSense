@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@firecrawl/anydoc": "0.1.8",
+    "@linksense/ai-adapter": "workspace:*",
     "@linksense/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "eventsource-parser": "^3.1.1",

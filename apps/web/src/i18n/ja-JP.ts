@@ -754,7 +754,7 @@ export const jaJP = {
     interfaceLanguageDescription: "アプリの表示言語",
     runningMessageAction: "実行中の新しいメッセージ",
     runningMessageActionDescription:
-      "タスクの実行中に新しいメッセージを送信した場合、選択ダイアログを開かず、この設定に従って自動的に処理します。",
+      "新しいメッセージはこの設定に従って処理されます。現在の Agent またはタスクで実行中に指示を追加できない場合は、待機一覧に入ります。",
     runningMessageActionSteer: "現在の実行に指示を追加",
     runningMessageActionQueue: "次のリクエストとして待機",
     profilePageDescription: "表示名とアバターを更新します。",
@@ -1264,8 +1264,7 @@ export const jaJP = {
     resetPassword: "新しいパスワードを保存",
     resetCompleted: "パスワードを設定しました。もう一度ログインしてください。",
     changePassword: "パスワードを変更",
-    passwordPolicy:
-      "8～16文字で、大文字、小文字、数字、句読点または記号をそれぞれ含めてください。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "ja-JP"),
     oidc: "シングルサインオンを使用",
     teamsSigningIn: "Microsoft Teamsで自動ログイン中…",
     teamsNotConfigured:
@@ -1316,15 +1315,31 @@ export const jaJP = {
   initialize: {
     title: "{{productName}} を初期設定",
     description:
-      "最初の管理者を作成します。インフラとシークレットは引き続きデプロイ環境で管理します。",
+      "最初の管理者アカウントを作成し、エージェントを選んでチャットモデルに接続します。",
     adminName: "管理者名",
     credential: "初期設定用のワンタイム認証情報",
     credentialHint:
       "インストール後にターミナルに表示されたワンタイム認証情報を入力してください。管理者が作成されると無効になります。",
     systemName: "システム名",
-    submit: "管理者を作成して設定を完了",
+    submit: "管理者を作成して続行",
     completed:
-      "初期設定が完了しました。管理者アカウントでログインしてください。",
+      "管理者アカウントを作成しました。ログインして設定を続けてください。",
+    step: "ステップ {{step}} / 3",
+    agentTitle: "既定のエージェントを選択",
+    agentDescription:
+      "新しいタスクで使うエージェントを選んでください。後で設定から変更できます。",
+    configureModel: "モデル設定へ進む",
+    preparing: "エージェントを準備中…",
+    modelTitle: "チャットモデルに接続",
+    modelDescription:
+      "プロバイダーとチャットモデルを追加するか、設定済みの既定のモデルを使用してください。短いテストリクエストを送信します。",
+    changeAgent: "エージェントの選択に戻る",
+    finish: "接続をテストして設定を完了",
+    testing: "接続をテスト中…",
+    ready: "接続に成功し、初期設定が完了しました。",
+    waiting: "管理者が初期設定を完了するまでお待ちください。",
+    locked:
+      "この環境ではモデルの管理がロックされています。環境の管理者にモデル管理の有効化または既定のチャットモデルの設定を依頼してください。",
   },
   knowledgeSources: {
     title: "ナレッジソース",
@@ -2411,6 +2426,7 @@ export const jaJP = {
     chooseReasoningModel: "推論モデルを選択",
     resetReasoningEffort: "推論の強度を既定値に戻す",
     modelNotConfigured: "モデルサービスは未設定です",
+    modelUnavailableForAgent: "この Agent で利用できるモデルがありません",
     reasoningEffort: "推論の強度",
     modelContextUsagePercent: "{{percent}}% 使用済み",
     modelContextUsageLabel: "コンテキスト {{used}} / {{total}}（{{percent}}%）",
@@ -2611,9 +2627,17 @@ export const jaJP = {
       detailsTitle: "目標の詳細",
       objective: "達成したいこと",
       tokenBudget: "トークン予算",
+      editAndPauseDescription: "保存すると目標は一時停止します。経過時間と使用済みトークン数は引き継がれます。",
+      budgetExhausted: "予算に達しました。目標を編集して上限を引き上げるか、解除してください。",
+      resumeAfterTurn: "現在の処理が終了すると目標を再開できます。",
+      budgetHint: "使用済みトークン数は {{used}} です。これより大きい整数を入力するか、空欄にして上限を解除してください。",
+      invalidBudget: "{{used}} を超え {{max}} 以下の整数を入力してください。空欄にすると上限を解除できます。",
       noTokenBudget: "上限なし",
       tokensUsed: "使用済みトークン",
       completedInline: "{{duration}} で目標を達成しました",
+      resuming: "目標を再開中",
+      clearManagedDescription:
+        "目標を消去すると現在の実行が停止し、このタスクから目標の状態と使用量の記録が削除されます。",
       clearTitle: "この目標を消去しますか？",
       clearDescription:
         "このタスクから目標の状態と使用量の記録を削除します。現在の実行は強制停止されません。",
@@ -2625,7 +2649,7 @@ export const jaJP = {
       modeLabel: "計画",
       disableMode: "計画モードを終了",
       placeholder:
-        "分析・計画したいタスクを記述してください。LinkSense がまず質問し、計画を作成します。",
+        "分析・計画したいタスクを入力してください。計画を承認すると実行が始まります。",
     },
     proposedPlan: {
       title: "計画",
@@ -2740,6 +2764,10 @@ export const jaJP = {
     steer: "現在の実行に指示を追加",
     steerContextUnavailable:
       "現在の実行への指示追加ではテキストのみ追加され、添付ファイルや優先プラグイン・スキルは再読み込みされません。この操作を使うにはそれらを解除してください。",
+    steerTextOnlyQueued:
+      "実行中に追加できる指示はテキストのみです。添付ファイルやナレッジベースを含むメッセージを待機一覧に追加しました。",
+    compactRequiresSession:
+      "コンテキストの圧縮には、通常モードで、直前の実行が正常に完了し、未完了の目標がないことが必要です。",
     steerFallbackQueued:
       "この追加依頼には添付ファイルまたは選択したプラグイン・スキルが含まれるため、次のリクエストとして待機一覧に追加しました。",
     addPending: "次のリクエストとして追加",
@@ -2805,6 +2833,7 @@ export const jaJP = {
     assistantMessage: "アシスタントの回答",
     messageActions: "メッセージの操作",
     messageSentAt: "送信日時：{{time}}",
+    agentLabel: "会話のエージェント · {{agent}}",
     messageModel: "使用モデル：{{model}}",
     timeSeparator: {
       today: "今日 {{time}}",
@@ -2929,6 +2958,8 @@ export const jaJP = {
       untilAutoCompact: "自動圧縮まで {{tokens}}",
       readyToCompact: "自動圧縮のしきい値に達しました",
       compactSession: "セッションを圧縮",
+      piCompactionHint:
+        "Pi は最近のメッセージを保持します。短い会話には圧縮できる内容がない場合があります。",
       compacting: "圧縮中…",
       changes: "変更",
       changedFiles_one: "{{count}} 件のファイルを変更",
@@ -3013,6 +3044,7 @@ export const jaJP = {
       exitedReviewMode: "レビューモードを終了しました",
       contextCompactionRunning: "コンテキストを圧縮中",
       contextCompactionCompleted: "コンテキストを圧縮しました",
+      contextCompactionNotNeeded: "まだ圧縮する必要はありません",
       contextCompactionCompletedSavedTokens:
         "コンテキストを圧縮しました · {{tokens}} トークン節約",
       contextCompactionIncomplete: "コンテキストの圧縮が完了しませんでした",
@@ -4996,6 +5028,69 @@ export const jaJP = {
       login: "ログイン方法",
       maintenance: "システムメンテナンス",
     },
+    agentRuntime: {
+      title: "エージェントのランタイム",
+      description: "LinkSense とは別に、すべてのエージェントのランタイムを更新できます。実行中のタスクが完了したワークスペースから順に切り替わります。",
+      notice: "エージェントのランタイム {{version}} が利用可能です。更新内容を見る",
+      readOnly: "この環境ではランタイムのバージョンの確認のみ可能です。",
+      available: "更新先のバージョン",
+      neverChecked: "未確認",
+      install: "ダウンロードして待機時に更新",
+      component: "コンポーネント",
+      published: "公開日 {{date}}",
+      autoCheck: "ランタイムの更新を自動で確認",
+      autoInstall: "待機時に更新を自動でインストール",
+      history: "更新履歴",
+      rollback: "{{version}} に戻す",
+      confirmRollback: "各ワークスペースは実行中のタスクが完了した後、以前のバージョンに戻ります。自動インストールはオフになります。",
+      confirm: "以前のバージョンに戻す",
+      background: "このページを離れても、更新はバックグラウンドで続行されます。",
+      historyAction: {
+        install: "{{version}} に更新しました",
+        rollback: "{{version}} に戻しました",
+      },
+      phase: {
+        checking: "ランタイムの更新を確認しています…",
+        downloading: "ランタイム {{version}} をダウンロードしています…",
+        verifying: "ランタイム {{version}} を検証しています…",
+        draining: "{{version}} に切り替えています。タスクの完了待ちは残り {{remaining}} 件です。",
+      },
+      errors: {
+        check_failed: "更新を確認できませんでした。サーバーの接続を確認して、もう一度お試しください。",
+        invalid_signature: "ランタイムの署名を検証できなかったため、更新をブロックしました。",
+        incompatible: "この環境では対象のランタイムを利用できません。LinkSense の更新を確認してください。",
+        download_failed: "ダウンロードに失敗しました。サーバーの接続と空き容量を確認して、もう一度お試しください。",
+        verification_failed: "ランタイムの検証に失敗したため、現在のバージョンを引き続き使用します。",
+        storage_failed: "ランタイムの状態を保存できませんでした。サーバーのストレージを確認してください。",
+        drain_failed: "一部のランタイムを切り替えられませんでした。実行サービスを確認してください。",
+      },
+    },
+    aiHarness: {
+      downloadNotice:
+        "選択したエージェントは初回使用時に LinkSense からダウンロードされ、次回からはそのまま利用できます。",
+      title: "既定のエージェント",
+      description:
+        "新規の通常タスクは、ここで選択したエージェントを使用します。既存のタスクは元のエージェントを使い続けます。",
+      current: "現在の既定のエージェント",
+      currentChoice: "現在使用中の既定のエージェントです。",
+      choose: "エージェントを選択",
+      fullFeatures: "テキストタスク、ファイル、ツール、プラン、目標に対応します。",
+      textTasks:
+        "プラン、目標、ファイル、ナレッジベース、LinkSense のツール、ワークスペースでのコマンド実行に対応します。",
+      unavailable: "現在の実行環境では利用できません。",
+      noneAvailable: "利用できるエージェントがありません。実行サービスを確認してから、このページを再読み込みしてください。",
+      environmentOverride: "既定のエージェントは環境変数で指定されているため、ここでは変更できません。",
+      selectionRequired: "LinkSense を使い始める前に、既定のエージェントを選択してください。",
+      waitingForAdministrator:
+        "管理者が既定のエージェントを選択すると、タスクを作成できるようになります。",
+      guideTitle: "既定のエージェントを変更できます",
+      guideDescription: "現在の既定は {{current}} です。設定からいつでも変更できます。既存のタスクでは引き続き元のエージェントを使用します。",
+      guideAction: "エージェント設定を見る",
+      upgradeNotice: "システムが更新されました。ここで既定のエージェントを変更できます。変更しない間は {{current}} が使われます。",
+      goToSettings: "選択する",
+      save: "既定のエージェントを保存",
+      saved: "既定のエージェントを保存しました。",
+    },
     concurrency: {
       title: "タスクの同時実行数",
       description:
@@ -5956,8 +6051,7 @@ export const jaJP = {
       "ログイン保護を一時的に利用できません。しばらくしてから再試行してください。",
     sessionExpired:
       "セッションの有効期限が切れました。再度ログインしてください。",
-    passwordPolicy:
-      "パスワードは 8～16 文字で、大文字、小文字、数字、句読点または記号を含めてください。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "ja-JP"),
     passwordEmailUnavailable:
       "パスワード設定・再設定のメールサービスを一時的に利用できません。しばらくしてから再試行するか、設定済みの場合は SSO または Teams を利用してください。",
     passwordResetDeliveryFailed:

@@ -49,7 +49,8 @@ jobs:
   native-scripts:
     name: Scripts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # Leave time after script compatibility checks to upload reports and build and test the Go manager.
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 20 || 10 }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AI_HARNESS_TURN_FAILED,
+  aiHarnessCapabilities,
   conversationEventSchema,
   conversationEventTypeSchema,
   referencedRunnerCodexSubAgentKeys,
@@ -11,6 +13,7 @@ import {
   runnerConversationEventSchema,
   runnerEventBatchSchema,
   runnerEventBatchReceiptSchema,
+  runnerHarnessTurnEventSchema,
   RUNNER_EVENT_BATCH_MAX_COUNT,
 } from "../src/index.js";
 import type { RunnerCodexItem } from "../src/index.js";
@@ -42,6 +45,92 @@ describe("runner event delivery batches", () => {
     expect(runnerEventBatchReceiptSchema.safeParse({ accepted_delivery_ids: ["invalid"] }).success).toBe(false);
     expect(runnerEventBatchReceiptSchema.safeParse({ accepted_delivery_ids: Array(RUNNER_EVENT_BATCH_MAX_COUNT).fill(entityId) }).success).toBe(true);
     expect(runnerEventBatchReceiptSchema.safeParse({ accepted_delivery_ids: Array(RUNNER_EVENT_BATCH_MAX_COUNT + 1).fill(entityId) }).success).toBe(false);
+  });
+});
+
+describe("non-Codex harness turn events", () => {
+  const base = { turnId, runtimeGeneration: entityId, visibility: "user_visible" };
+  const delta = {
+    ...base,
+    harness: "pi",
+    eventType: "conversation.message.delta",
+    payload: { schema_version: 1, item_id: "item-1", delta: "Hello" },
+  };
+
+  it.each(["pi", "dsh"])("admits %s text and terminal events in a delivery batch", (harness) => {
+    const events = [
+      { ...delta, harness },
+      { ...base, harness, eventType: "conversation.message.completed", payload: { schema_version: 1, item_id: "item-1", text: "Hello" } },
+      { ...base, harness, eventType: "conversation.status.changed", payload: { schema_version: 1, turn_status: "completed" } },
+    ].map((event, index) => ({ deliveryId: [conversationId, turnId, entityId][index], event }));
+    const batch = { conversationId, events };
+    expect(runnerEventBatchSchema.parse(batch)).toEqual(batch);
+  });
+
+  it("rejects Codex identity, non-local ids, raw data, and unbounded text", () => {
+    for (const input of [
+      { ...delta, harness: "codex" },
+      { ...delta, threadId: "native-thread" },
+      { ...delta, turnId: "native-turn" },
+      { ...delta, runtimeGeneration: "stale-generation" },
+      { ...delta, visibility: "internal_sanitized" },
+      { ...delta, payload: { ...delta.payload, raw_event: { type: "private" } } },
+      { ...delta, payload: { ...delta.payload, delta: "x".repeat(1_000_001) } },
+    ]) {
+      expect(runnerHarnessTurnEventSchema.safeParse(input).success).toBe(false);
+      expect(runnerConversationEventSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("only offers native session controls exposed by the selected adapter", () => {
+    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
+  });
+
+  it.each(["pi", "dsh"])("restricts %s goal outcomes to successful rounds", (harness) => {
+    const event = (turn_status: string, goal_outcome: string) => ({
+      ...base, harness, eventType: "conversation.status.changed",
+      payload: { schema_version: 1, turn_status, goal_outcome },
+    });
+    for (const outcome of ["continue", "blocked", "complete"]) {
+      expect(runnerHarnessTurnEventSchema.parse(event("completed", outcome))).toEqual(event("completed", outcome));
+      for (const status of ["interrupted", "failed", "running"]) {
+        expect(runnerHarnessTurnEventSchema.safeParse(event(status, outcome)).success).toBe(false);
+      }
+    }
+    expect(runnerHarnessTurnEventSchema.safeParse(event("completed", "again")).success).toBe(false);
+  });
+
+  it("limits compaction outcomes to completed Pi controls without leaking native text", () => {
+    const event = { ...base, harness: "pi", eventType: "conversation.status.changed" };
+    const payload = { schema_version: 1, turn_status: "completed", compaction_outcome: "not_needed" };
+    for (const compaction_outcome of ["compacted", "not_needed"]) {
+      const input = { ...event, payload: { ...payload, compaction_outcome } };
+      expect(runnerHarnessTurnEventSchema.parse(input)).toEqual(input);
+    }
+    for (const invalid of [
+      { ...event, harness: "dsh", payload },
+      { ...event, payload: { ...payload, turn_status: "failed" } },
+      { ...event, payload: { ...payload, turn_status: "interrupted" } },
+      { ...event, payload: { ...payload, goal_outcome: "complete" } },
+      { ...event, payload: { ...payload, compaction_outcome: "private summary" } },
+    ]) expect(runnerHarnessTurnEventSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("admits only terminal outcomes and stable failure codes", () => {
+    const status = { ...base, harness: "dsh", eventType: "conversation.status.changed" };
+    const terminalEvent = (turn_status: string, error_code?: string) => ({
+      ...status,
+      payload: { schema_version: 1, turn_status, ...(error_code ? { error_code } : {}) },
+    });
+    expect(runnerHarnessTurnEventSchema.parse(terminalEvent("interrupted"))).toEqual(terminalEvent("interrupted"));
+    expect(runnerHarnessTurnEventSchema.parse(terminalEvent("failed", AI_HARNESS_TURN_FAILED))).toEqual(terminalEvent("failed", AI_HARNESS_TURN_FAILED));
+    for (const invalid of [
+      terminalEvent("running"),
+      terminalEvent("failed", "unredacted provider error"),
+      terminalEvent("completed", AI_HARNESS_TURN_FAILED),
+    ]) expect(runnerHarnessTurnEventSchema.safeParse(invalid).success).toBe(false);
   });
 });
 

@@ -238,6 +238,7 @@ func TestMenuFollowsTrustedInstance(t *testing.T) {
 		{"running", "full", "status doctor network diagnose stop repair upgrade check-convert/core uninstall"},
 		{"starting", "core", "status doctor network diagnose stop repair upgrade check-convert/full uninstall"},
 		{"stopped", "full", "status doctor network diagnose start repair upgrade check-convert/core uninstall"},
+		{"retained", "full", "repair network diagnose uninstall"},
 		{"pending", "core", "resume status doctor network diagnose"},
 		{"unknown", "full", "status doctor network diagnose repair upgrade check-convert/core uninstall"},
 		{"", "", "doctor network"},

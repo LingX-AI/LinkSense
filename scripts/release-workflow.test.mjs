@@ -225,7 +225,7 @@ node() { local script=$1; shift; command node "$ROOT/$script" "$@"; }
 gh() {
   case "$1:$2" in
     api:*/releases/latest) echo v0.3.16 ;;
-    api:*/releases?per_page=*) printf '%s\\n' v0.3.15 v0.3.16 v0.3.14 ;;
+    api:--paginate) [[ "$3" == */releases?per_page=* ]] || return 64; printf '%s\\n' v0.3.15 v0.3.16 v0.3.14 ;;
     release:download) cp -R "$3" "$7" ;;
     *) return 64 ;;
   esac
@@ -609,18 +609,25 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
-test("publication requires real Core and Full installations on both native architectures", () => {
+test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
   assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
+  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh"])
+  assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
+  assert.deepEqual(gate.strategy.matrix.exclude, [
+    { harness: "pi", "cpu-mode": "compatible" },
+    { harness: "dsh", "cpu-mode": "compatible" },
+  ])
   const legacyUbuntu = gate.strategy.matrix.include.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
   )
   assert.equal(legacyUbuntu.edition, "core")
   assert.equal(legacyUbuntu["cpu-mode"], "strict")
+  assert.equal(legacyUbuntu.harness, "codex")
   assert.equal(legacyUbuntu.platform.architecture, "amd64")
   assert.equal(gate.strategy["fail-fast"], false)
   assert.deepEqual(gate.permissions, { contents: "read", packages: "read" })
@@ -632,24 +639,33 @@ test("publication requires real Core and Full installations on both native archi
   assert.match(smoke.run, /previous-release-assets/u)
   assert.equal(smoke.env.RELEASE_VERSION, "${{ needs.prepare.outputs.release_version }}")
   assert.equal(smoke.env.SOURCE_SHA, "${{ needs.prepare.outputs.source_sha }}")
+  assert.equal(smoke.env.LINKSENSE_AI_HARNESS, "${{ matrix.harness }}")
+  assert.match(smoke.run, /"LINKSENSE_AI_HARNESS=\$LINKSENSE_AI_HARNESS"/u)
   const upload = gate.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"))
   assert.equal(upload.if, "always()")
   assert.equal(upload.with.path, "installation-reports/")
+  assert.ok(upload.with.name.includes("${{ matrix.platform.label }}"))
+  assert.ok(upload.with.name.includes("${{ matrix.harness }}"))
   assert.doesNotMatch(JSON.stringify(gate), /packages":"write|contents":"write|publish-release\.mjs|docker push/u)
 })
 
-for (const [version, apiStatus, accepted] of [["v0.3.5", 0, true], ["", 0, true], ["", 1, false], ["invalid-tag", 0, false]]) {
+for (const [version, apiStatus, accepted, expected = version] of [
+  ["v0.3.5", 0, true], ["", 0, true], ["", 1, false], ["invalid-tag", 0, false],
+  ["agent-packages-v0.8.2\nagent-runtime-v0.8.1\nagent-runtime-v0.8.0\nv0.3.5\nv0.3.4", 0, true, "v0.3.5"],
+  ["agent-runtime-v0.8.1\nv0.3.5", 1, false],
+]) {
   test(`upgrade baseline discovery handles ${JSON.stringify(version)} with API status ${apiStatus}`, t => {
     const directory = mkdtempSync(path.join(tmpdir(), "linksense-upgrade-baseline-"))
     t.after(() => rmSync(directory, { recursive: true, force: true }))
     const output = path.join(directory, "output")
     const step = parse(workflow).jobs.prepare.steps.find(item => item.id === "upgrade")
-    assert.match(step.run, /--exclude-drafts --exclude-pre-releases/u)
+    assert.match(step.run, /\.draft == false and \.prerelease == false/u)
+    assert.match(step.run, /--paginate/u)
     const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", `gh() { printf '%s' "$FIXTURE_VERSION"; return "$FIXTURE_API_STATUS"; }\n${step.run}`], {
       encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "example/linksense", GITHUB_OUTPUT: output, FIXTURE_VERSION: version, FIXTURE_API_STATUS: String(apiStatus) },
     })
     assert.equal(result.status, accepted ? 0 : 1, result.stderr)
-    if (accepted) assert.equal(readFileSync(output, "utf8"), `version=${version}\n`)
+    if (accepted) assert.equal(readFileSync(output, "utf8"), `version=${expected}\n`)
     else assert.equal(existsSync(output), false, "Discovery failures must not silently skip upgrade verification")
   })
 }

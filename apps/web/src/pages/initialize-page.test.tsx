@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom"
 import { supportedLocales } from "@linksense/shared"
 
 import { bootstrapSchema } from "@/api/contracts"
+import { AuthProvider } from "@/app/auth-context"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n from "@/i18n"
 import { InitializePage } from "@/pages/initialize-page"
@@ -97,7 +98,7 @@ describe("InitializePage", () => {
     )
 
     await interaction.click(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     )
 
     const credential = screen.getByLabelText(/^一次性初始化凭据\s*\*?$/u)
@@ -121,7 +122,7 @@ describe("InitializePage", () => {
     )
   })
 
-  it("accepts the authentication user projection returned after initialization", async () => {
+  it("initializes with a two-category password and accepts the returned user projection", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), window.location.origin).pathname
       if (path === "/api/v1/system/initialize") {
@@ -163,14 +164,14 @@ describe("InitializePage", () => {
     )
     await interaction.type(
       screen.getByLabelText(/^新密码\s*\*?$/u),
-      "Password1!"
+      "example7"
     )
     await interaction.type(
       screen.getByLabelText(/^确认新密码\s*\*?$/u),
-      "Password1!"
+      "example7"
     )
     await interaction.click(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     )
 
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
@@ -203,7 +204,7 @@ describe("InitializePage", () => {
     await fillValidInitializationForm(interaction)
 
     await interaction.click(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     )
 
     await vi.waitFor(() =>
@@ -226,7 +227,7 @@ describe("InitializePage", () => {
     await fillValidInitializationForm(interaction)
 
     await interaction.click(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     )
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -284,7 +285,7 @@ describe("InitializePage", () => {
     await fillValidInitializationForm(interaction)
 
     await interaction.click(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     )
 
     try {
@@ -342,7 +343,9 @@ function renderPage(
             refetch: vi.fn(),
           }}
         >
-          <InitializePage />
+          <AuthProvider>
+            <InitializePage />
+          </AuthProvider>
         </BootstrapContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>

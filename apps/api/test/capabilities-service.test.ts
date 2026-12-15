@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { builtInSkillNames, type SkillEditInput } from "@linksense/shared";
+import { AI_HARNESS_KINDS, builtInSkillNames, type SkillEditInput } from "@linksense/shared";
 import JSZip from "jszip";
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
@@ -1539,7 +1539,7 @@ describe("CapabilityService owner-only visibility", () => {
 
 describe("capabilityRoutes", () => {
 
-  it.each(["web upload", "conversation"])("installs a Skill ZIP with its original files through %s", async (entryPoint) => {
+  it.each(["web upload", ...AI_HARNESS_KINDS])("installs a Skill ZIP with its original files through %s", async (entryPoint) => {
     const root = await tempRoot();
     const store = new MemoryCapabilityStore();
     const service = createService(store, root);
@@ -1593,10 +1593,14 @@ describe("capabilityRoutes", () => {
         await mkdir(join(root, workspaceRelPath, "artifacts"), { recursive: true });
         await writeFile(join(root, workspaceRelPath, workspaceRelativePath), archive);
         const secret = "test-runner-secret-with-at-least-32-bytes";
+        const projectionId = "40000000-0000-4000-8000-000000000002";
+        const codexThreadId = entryPoint === "codex" ? "codex-thread-1" : null;
+        const codexTurnId = entryPoint === "codex" ? "codex-turn-1" : null;
+        const findTurn = vi.fn(async () => ({ id: projectionId }));
         const skillCreator = new ConversationSkillCreatorService({
           prisma: {
-            conversation: { findFirst: async () => ({ workspaceRelPath }) },
-            conversationTurn: { findFirst: async () => ({ id: "running-turn" }) },
+            conversation: { findFirst: async () => ({ workspaceRelPath, aiHarness: entryPoint, codexThreadId }) },
+            conversationTurn: { findFirst: findTurn },
             user: { findUnique: async () => ownerActor() },
           } as never,
           capabilities: service,
@@ -1610,7 +1614,7 @@ describe("capabilityRoutes", () => {
           sharedSecret: secret,
         });
         const headers = { authorization: `Bearer ${secret}`, "x-linksense-owner-id": OWNER_ID };
-        const turn = { conversationId: "30000000-0000-4000-8000-000000000001", turnId: "codex-turn-1" };
+        const turn = { conversationId: "30000000-0000-4000-8000-000000000001", turnId: codexTurnId ?? projectionId };
         const preview = await app.inject({
           method: "POST",
           url: "/internal/skill-creator/preview",
@@ -1627,6 +1631,20 @@ describe("capabilityRoutes", () => {
           payload: { ...turn, installToken: previewBody.install_token },
         });
         expect(confirmed.statusCode, confirmed.body).toBe(200);
+        expect(findTurn).toHaveBeenCalledTimes(2);
+        for (const call of [1, 2]) {
+          expect(findTurn).toHaveBeenNthCalledWith(call, expect.objectContaining({
+            where: expect.objectContaining({
+              conversationId: turn.conversationId,
+              submittedBy: OWNER_ID,
+              status: "running",
+              collaborationMode: "default",
+              codexThreadId,
+              codexTurnId,
+              ...(codexTurnId === null ? { id: projectionId } : {}),
+            }),
+          }));
+        }
         await expect(readFile(join(root, workspaceRelPath, workspaceRelativePath))).resolves.toEqual(archive);
       }
 

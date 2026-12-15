@@ -63,7 +63,7 @@ export const settingsMessages = {
     interfaceLanguageDescription: "Idioma de la aplicación",
     runningMessageAction: "Nuevos mensajes durante la ejecución",
     runningMessageActionDescription:
-      "Mientras se ejecuta una tarea, los nuevos mensajes siguen automáticamente esta preferencia sin mostrar un diálogo de elección.",
+      "Los mensajes nuevos siguen esta preferencia. Si el Agent o la tarea actual no admite indicaciones, los mensajes se añaden a la cola.",
     runningMessageActionSteer: "Dar indicaciones a la ejecución actual",
     runningMessageActionQueue: "Añadir a la cola como siguiente solicitud",
     profilePageDescription: "Actualiza tu nombre visible y tu avatar.",

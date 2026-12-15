@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import { SystemUpdateSettings } from "@/features/admin/system-update"
+import { agentRuntimeQueryKey } from "@/features/admin/agent-runtime"
+import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import i18n, { supportedLanguages } from "@/i18n"
 
 const authState = vi.hoisted(() => ({
@@ -47,10 +49,11 @@ function envelope(data: unknown) {
   })
 }
 
-function renderUpdateUi(component: ReactNode) {
+function renderUpdateUi(component: ReactNode, runtime = agentRuntimeFixture) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  queryClient.setQueryData(agentRuntimeQueryKey, runtime)
   return render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
@@ -291,6 +294,31 @@ describe("administrator system updates", () => {
       "/api/v1/admin/system-update/check",
       expect.objectContaining({ method: "POST" })
     )
+  })
+
+  it("links to the separate Agent settings when only the runtime has an update", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      envelope({
+        ...updateAvailable,
+        status: "up_to_date",
+        current_version: "v0.2.0",
+      })
+    )
+    renderUpdateUi(<SystemUpdateSettings />, {
+      ...agentRuntimeFixture,
+      latest: {
+        ...agentRuntimeFixture.current,
+        version: "1.0.1",
+        published_at: updateAvailable.checked_at,
+        notes: "",
+      },
+    })
+    expect(
+      await screen.findByRole("link", {
+        name: i18n.t("admin.agentRuntime.notice", { version: "1.0.1" }),
+      })
+    ).toHaveAttribute("href", "/admin/default-agent")
+    expect(screen.queryByText("更新教程")).not.toBeInTheDocument()
   })
 
   it("does not show update guidance when the release check fails", async () => {
