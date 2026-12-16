@@ -92,7 +92,31 @@ describe("side chat context", () => {
     expect(inspectOfficeAnnotationPrompt(prepared.inputText).display).toEqual(prepared.display);
     expect(prepared.context).toEqual({ selection_text: reference.selection_text, recent_messages: [] });
     expect(conversationReferenceContextFromPersistedPrompt(prepared.inputText, prepared.display)).toEqual(prepared.context);
-    expect(db.conversation.findFirst).toHaveBeenCalledWith({ where: { id: parentId, ownerId: "owner" }, select: { id: true } });
+    expect(db.conversation.findFirst).toHaveBeenCalledWith({ where: { id: parentId, ownerId: "owner" }, select: { id: true, codexThreadId: true } });
+  });
+
+  it("refreshes the latest main-chat messages for each cloud side-chat turn", async () => {
+    const db = fixture();
+    db.conversation.findFirst.mockResolvedValue({ id: parentId, codexThreadId: "parent-thread" } as never);
+    db.conversationMessage.findMany.mockResolvedValueOnce([
+      { role: "assistant", contentText: "newest main answer" },
+      { role: "user", contentText: "latest main question" },
+    ] as never);
+    const input = { kind: "conversation_reference" as const, reference_id: reference.id, request: "Explain" };
+    const first = await prepareConversationReference(db as never, childId, input, "a".repeat(64));
+    expect(first.context.main_chat_messages).toEqual([
+      { role: "user", text: "latest main question" },
+      { role: "assistant", text: "newest main answer" },
+    ]);
+    expect(conversationReferenceContextFromPersistedPrompt(first.inputText, first.display)?.main_chat_messages)
+      .toEqual(first.context.main_chat_messages);
+
+    db.conversationMessage.findMany.mockResolvedValueOnce([
+      { role: "assistant", contentText: "even newer main answer" },
+      { role: "user", contentText: "latest main question" },
+    ] as never);
+    const second = await prepareConversationReference(db as never, childId, input, "b".repeat(64));
+    expect(second.context.main_chat_messages?.at(-1)).toEqual({ role: "assistant", text: "even newer main answer" });
   });
 
   it("preserves bounded Unicode selection bytes in the device quote context", async () => {
