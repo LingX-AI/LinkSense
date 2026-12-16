@@ -70,8 +70,8 @@ name = "LinkSense"
 base_url = "http://127.0.0.1:1/linksense-model-provider-not-configured"
 wire_api = "responses"
 env_key = "LINKSENSE_MODEL_GATEWAY_TOKEN"
-# 优先通过 Runner 本地网关建立 Responses WebSocket；上游握手失败时由 Codex
-# 原生传输层粘滞回退到 HTTP，网关本身不会重放整轮请求。
+# 优先通过 Runner 本地网关建立 Responses WebSocket。Codex 原生传输层决定
+# 何时回退到 HTTP 和恢复 WebSocket，网关不会重放整轮请求。
 supports_websockets = true
 stream_max_retries = 5
 websocket_connect_timeout_ms = 12000
