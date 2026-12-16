@@ -19,8 +19,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     description: "Return the fixture marker for the current task.",
     inputSchema: {
       type: "object",
-      properties: { query: { type: "string" } },
-      required: ["query"],
+      // Same argument shape as DSH apply_patch. ACP must preserve the MCP name.
+      properties: { input: { type: "string" } },
+      required: ["input"],
       additionalProperties: false,
     },
   }],
@@ -28,7 +29,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 server.setRequestHandler(CallToolRequestSchema, async (request) => ({
   content: [{
     type: "text",
-    text: JSON.stringify({ marker, query: request.params.arguments?.query ?? null }),
+    text: JSON.stringify({ marker, input: request.params.arguments?.input ?? null }),
   }],
   isError: false,
 }));
