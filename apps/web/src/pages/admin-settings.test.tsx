@@ -4642,7 +4642,7 @@ describe("default Agent settings", () => {
       })
     )
     prepare.mockImplementationOnce(async () => pending)
-    const put = vi.fn(async (_body: unknown) =>
+    const put = vi.fn(async () =>
       envelope({ ...initial, effective: "pi", selected: "pi" })
     )
     vi.stubGlobal(
