@@ -32,7 +32,6 @@ import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
 import {
   BookOpenIcon,
-  ActivityIcon,
   ArrowDownIcon,
   CirclePauseIcon,
   Clock3Icon,
@@ -79,16 +78,16 @@ import {
   type ToolPart,
 } from './messagePresentation'
 import { artifactName } from './artifactPresentation'
-import { fileOutputsFromParts } from './fileOutputPresentation'
+import { fileOutputsFromParts, withoutChangedFileOutputs } from './fileOutputPresentation'
 import { MessageChanges } from './ChangeReview'
 import { browserUrl } from '../../shared/in-app-browser'
 import { changeGroups, messageFileEdits } from './fileChanges'
 import { toolRichContent } from './toolContentPresentation'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
-import { MessageSquarePlus, Quote } from 'lucide-react'
+import { MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
-import type { SideChatSource } from './MessageSelection'
+import { SentQuote, type SideChatSource } from './MessageSelection'
 
 interface Props {
   message: Message
@@ -110,6 +109,7 @@ interface Props {
   onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onSideChat?: (source: SideChatSource) => void
+  extraActions?: ReactNode
 }
 
 type TextPart = Extract<Part, { type: 'text' }>
@@ -165,6 +165,7 @@ export function MessageItem({
   onAddReview,
   onOpenChanges,
   onSideChat,
+  extraActions,
 }: Props) {
   const { t } = useTranslation()
   // Parts arrive by index and can be sparse for a moment.
@@ -232,12 +233,9 @@ export function MessageItem({
                   </div>
                 )}
                 {prompt.quotes.map((quote, index) => (
-                  <details key={quote + index} className="sent-quote">
-                    <summary><Quote size={13} aria-hidden="true" /><span>{quote}</span></summary>
-                    <blockquote dir="auto">{quote}</blockquote>
-                  </details>
+                  <SentQuote key={quote + index} text={quote} />
                 ))}
-                {prompt.body && <div className="bubble">{prompt.body}</div>}
+                {prompt.body && <div className="bubble" data-quote-content="body">{prompt.body}</div>}
               </div>
               <div className="msg-actions msg-user-actions">
                 {text && (
@@ -285,6 +283,9 @@ export function MessageItem({
   const artifacts = fileOutputsFromParts(parts)
   const cloudArtifacts = cloudFilesFromParts(parts, 'cloud.artifact')
   const changes = changeGroups(messageFileEdits(message))
+  const changedPaths = changes.flatMap(({ edits }) =>
+    edits.flatMap(edit => edit.previousPath ? [edit.path, edit.previousPath] : [edit.path]))
+  const visibleArtifacts = withoutChangedFileOutputs(artifacts, changedPaths)
   return (
     <div className={`msg msg-assistant status-${message.status}`}>
       <div className="msg-body">
@@ -305,6 +306,7 @@ export function MessageItem({
             <PartView
               key={key}
               part={part}
+              contentId={`part-${originalIndex}`}
               live={streaming && index === visibleParts.length - 1}
               active={
                 (part.type === 'tool_call' && part.id === activeToolId) ||
@@ -317,12 +319,12 @@ export function MessageItem({
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
           onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
           onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))} />}
-        {artifacts.length > 0 && (
+        {visibleArtifacts.length > 0 && (
           <div
             className="message-artifacts"
             aria-label={t('chat.message.filesCreatedChanged')}
           >
-            {artifacts.map(({ key, kind, reference: artifact }) => {
+            {visibleArtifacts.map(({ key, kind, reference: artifact }) => {
               const name = artifactName(artifact, t('chat.message.artifact'))
               return (
                 <ResultFile
@@ -360,7 +362,7 @@ export function MessageItem({
         {stopNote && (
           <div className="msg-note" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
         )}
-        {!streaming && (showReplyMetadata || copyableText.length > 0 || !hideMessageActions) && (
+        {!streaming && (showReplyMetadata || copyableText.length > 0 || extraActions || !hideMessageActions) && (
           <div className="msg-response-footer">
             {showReplyMetadata && (
               <span className="msg-duration">
@@ -376,6 +378,7 @@ export function MessageItem({
               {copyableText && (
                 <CopyAction text={copyableText} label={t('chat.message.copyResponse')} />
               )}
+              {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
                 <button type="button" className="msg-action" aria-label={t('conversationActions.askSide')}
                   title={t('conversationActions.askSide')}
@@ -660,13 +663,18 @@ function CopyAction({ text, label }: { text: string; label: string }) {
   )
 }
 
-function PartView({ part, live, active }: { part: Part; live: boolean; active: boolean }) {
+function PartView({ part, live, active, contentId }: {
+  part: Part
+  live: boolean
+  active: boolean
+  contentId: string
+}) {
   const { t } = useTranslation()
   switch (part.type) {
     case 'text':
-      return <StreamingMarkdown text={part.text} live={live} />
+      return <StreamingMarkdown text={part.text} live={live} contentId={contentId} />
     case 'thought':
-      return <WorkStatus part={part} active={live && active} />
+      return <WorkStatus part={part} active={live && active} contentId={contentId} />
     case 'tool_call':
       return (
         <ActivityRow
@@ -712,16 +720,24 @@ const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false 
   )
 })
 
-const MarkdownContent = memo(function MarkdownContent({ text, live }: { text: string; live: boolean }) {
+const MarkdownContent = memo(function MarkdownContent({ text, live, contentId }: {
+  text: string
+  live: boolean
+  contentId?: string
+}) {
   return (
-    <div className={`md${live ? ' md-live' : ''}`}>
+    <div className={`md${live ? ' md-live' : ''}`} data-quote-content={contentId}>
       <MarkdownFragment text={text} />
     </div>
   )
 })
 
 /** Smooth bursty deltas and keep completed Markdown blocks out of the hot render region. */
-export function StreamingMarkdown({ text, live }: { text: string; live: boolean }) {
+export function StreamingMarkdown({ text, live, contentId }: {
+  text: string
+  live: boolean
+  contentId?: string
+}) {
   const initialText = initialStreamingText(text, live)
   const [frameText, setFrameText] = useState(initialText)
   const latestText = useRef(text)
@@ -755,10 +771,10 @@ export function StreamingMarkdown({ text, live }: { text: string; live: boolean 
     [],
   )
 
-  if (!live) return <MarkdownContent text={text} live={false} />
+  if (!live) return <MarkdownContent text={text} live={false} contentId={contentId} />
   const { stable, tail } = splitStableStreamingText(frameText)
   return (
-    <div className="md md-live">
+    <div className="md md-live" data-quote-content={contentId}>
       <MarkdownFragment text={stable} />
       <MarkdownFragment text={tail} partial />
     </div>
@@ -777,14 +793,17 @@ function ThinkingOrb() {
 function WorkStatus({
   part,
   active,
+  contentId,
 }: {
   part: Extract<Part, { type: 'thought' }>
   active: boolean
+  contentId?: string
 }) {
   if (!part.text.trim()) return null
   return (
     <div
       className="work-details-status md"
+      data-quote-content={contentId}
       role={active ? 'status' : undefined}
       aria-live={active ? 'polite' : undefined}
     >
@@ -1083,8 +1102,7 @@ function WorkDetails({
   const title = (
     <>
       {streaming && !waiting ? <ThinkingOrb />
-        : waiting ? <CirclePauseIcon size={16} aria-hidden="true" />
-          : <ActivityIcon size={16} aria-hidden="true" />}
+        : waiting ? <CirclePauseIcon size={16} aria-hidden="true" /> : null}
       <span role={timeline.length === 0 && streaming ? 'status' : undefined}>{summary}</span>
       {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
       {output && <OutputCount output={output} />}
@@ -1136,7 +1154,8 @@ function WorkDetails({
           const content = part.text
           if (!content) return null
           return (
-            <div key={`${part.type}:${entry.partIndex}`} className="work-details-narrative md">
+            <div key={`${part.type}:${entry.partIndex}`} className="work-details-narrative md"
+              data-quote-content={`part-${entry.partIndex}:work`}>
               <MarkdownFragment text={content} partial={active && entry.partIndex === parts.length - 1} />
             </div>
           )

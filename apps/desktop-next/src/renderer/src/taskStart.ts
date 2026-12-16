@@ -3,6 +3,13 @@ import type { LinkSenseCloudConversation } from '../../shared/linksense'
 import type { AgentId, Task } from '../../shared/protocol'
 
 export type ExecutionLocation = 'local' | 'cloud'
+export type GreetingPeriod = 'morning' | 'afternoon' | 'evening'
+
+export function greetingPeriod(hour: number): GreetingPeriod {
+  if (hour >= 5 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 18) return 'afternoon'
+  return 'evening'
+}
 
 export const cloudAgentName: Record<AiHarnessKind, string> = {
   codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness', claude: 'Claude Agent',

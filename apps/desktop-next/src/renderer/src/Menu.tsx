@@ -25,6 +25,12 @@ export interface MenuItem {
 
 export type MenuEntry = MenuItem | { section: string } | { separator: string }
 
+export function menuEntryKey(entry: MenuEntry): string {
+  if ('separator' in entry) return `separator:${entry.separator}`
+  if ('section' in entry) return `section:${entry.section}`
+  return `item:${entry.id}`
+}
+
 /** Close a popover on outside click or Escape while it is open. */
 export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
   useEffect(() => {
@@ -119,16 +125,16 @@ export function MenuSurface({
     >
       {entries.map(entry => {
         if ('separator' in entry)
-          return <div key={entry.separator} className="popover-separator" role="separator" />
+          return <div key={menuEntryKey(entry)} className="popover-separator" role="separator" />
         if ('section' in entry)
           return (
-            <div key={entry.section} className="popover-section">
+            <div key={menuEntryKey(entry)} className="popover-section">
               {entry.section}
             </div>
           )
         return (
           <button
-            key={entry.id}
+            key={menuEntryKey(entry)}
             type="button"
             role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={entry.checked === undefined ? undefined : entry.checked}
@@ -242,13 +248,13 @@ export function Menu({
             >
               {entries.map(entry => {
                 if ('separator' in entry) return <Dropdown.Separator
-                  key={entry.separator}
+                  key={menuEntryKey(entry)}
                   className="popover-separator" />
-                if ('section' in entry) return <div key={`section-${entry.section}`} className="popover-section">
+                if ('section' in entry) return <div key={menuEntryKey(entry)} className="popover-section">
                   {entry.section}
                 </div>
                 return (
-                  <Dropdown.Item key={entry.id} render={<button type="button" />} nativeButton
+                  <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
                     role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
                     aria-checked={entry.checked} label={entry.label}
                     className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}

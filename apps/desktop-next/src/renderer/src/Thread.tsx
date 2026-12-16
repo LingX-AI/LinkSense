@@ -10,8 +10,6 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { TFunction } from 'i18next'
-import { localRuntimeError } from './modelPresentation'
 import { useTranslation } from 'react-i18next'
 import type {
   Agent,
@@ -31,7 +29,7 @@ import { MessageSelection, type SideChatSource } from './MessageSelection'
 import type { DraftQuote } from './promptQuotes'
 import type { Part } from '../../shared/protocol'
 import { IconArrowDown, IconArrowUp } from './icons'
-import { buildThreadWindow, mapWindow, markHeight, messageAtHeight, type ThreadPosition } from './threadWindow'
+import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threadWindow'
 import './threadWindow.css'
 
 const ThreadMessage = memo(MessageItem)
@@ -67,158 +65,6 @@ interface Props {
   onSideChat?: (source: SideChatSource) => void
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
-}
-
-const compact = (value: string, fallback: string, preserveLines = false) => {
-  const text = preserveLines
-    ? value
-        .replace(/\r/g, '')
-        .replace(/[*_`]/g, '')
-        .replace(/^\s*[-+]\s+/gm, '• ')
-        .replace(/[ \t]+/g, ' ')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim()
-    : value.replace(/\s+/g, ' ').trim()
-  if (!text) return fallback
-  const limit = preserveLines ? 220 : 110
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
-}
-
-function messageSummary(
-  message: Message,
-  t: TFunction,
-  preserveLines = false,
-): string {
-  const messageLabel = t('chat.thread.message')
-  if (message.role === 'assistant' && message.status !== 'streaming') {
-    const lastToolIndex = message.parts.findLastIndex((part) => part?.type === 'tool_call')
-    if (lastToolIndex >= 0) {
-      for (let index = lastToolIndex + 1; index < message.parts.length; index += 1) {
-        const part = message.parts[index]
-        if (part?.type === 'text') {
-          return compact(part.text, messageLabel, preserveLines)
-        }
-        if (part?.type === 'error') return localRuntimeError(part.message, t)
-      }
-    }
-  }
-  for (const part of message.parts) {
-    if (!part) continue
-    if (part.type === 'text') {
-      return compact(part.text, messageLabel, preserveLines)
-    }
-    if (part.type === 'file') return part.name
-    if (part.type === 'image') return t('chat.thread.imageAttachment')
-    if (part.type === 'tool_call') return part.title
-    if (part.type === 'error') return localRuntimeError(part.message, t)
-    if (part.type === 'thought') {
-      return compact(part.text, t('chat.thread.thinking'), preserveLines)
-    }
-  }
-  return message.status === 'streaming'
-    ? t('chat.thread.working')
-    : messageLabel
-}
-
-function ThreadMap({ turns, messages, active, onJump }: {
-  turns: number[]
-  messages: Message[]
-  active: number
-  onJump: (id: string) => void
-}) {
-  const { t } = useTranslation()
-  const track = useRef<HTMLDivElement>(null)
-  const [first, setFirst] = useState(0)
-  const [focus, setFocus] = useState<number | null>(null)
-  const focusRequest = useRef<number | null>(null)
-  const [hover, setHover] = useState<{ index: number; top: number } | null>(null)
-  const selected = hover?.index ?? active
-  const hovered = hover ? messages[turns[hover.index]] : undefined
-  const reply = hover ? messages[turns[hover.index] + 1] : undefined
-  const show = (index: number, node: HTMLButtonElement) => {
-    setHover({ index, top: node.offsetTop - (track.current?.scrollTop ?? 0) + node.offsetHeight / 2 })
-  }
-  useLayoutEffect(() => {
-    const list = track.current
-    if (!list || !list.clientHeight) return
-    const target = focusRequest.current
-    if (target === null && (list.contains(document.activeElement) || list.matches(':hover'))) return
-    const top = (target ?? active) * markHeight
-    if (top < list.scrollTop || top + markHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = top - list.clientHeight / 2
-      setFirst(Math.floor(list.scrollTop / markHeight))
-    }
-    if (target !== null) {
-      focusRequest.current = null
-      list.querySelector<HTMLButtonElement>('[data-turn="' + target + '"]')?.focus({ preventScroll: true })
-    }
-  }, [active, turns.length, focus])
-  return (
-    <nav className="conversation-minimap thread-window-map" aria-label={t('chat.thread.conversationMap')}>
-      <div
-        className="conversation-minimap-track"
-        ref={track}
-        onScroll={event => setFirst(Math.floor(event.currentTarget.scrollTop / markHeight))}
-        onWheel={() => setHover(null)}
-        onKeyDown={event => {
-          const current = event.target instanceof HTMLElement ? Number(event.target.dataset.turn) : NaN
-          if (!Number.isInteger(current)) return
-          let next: number
-          switch (event.key) {
-            case 'Home': next = 0; break
-            case 'End': next = turns.length - 1; break
-            case 'ArrowUp': next = current - 1; break
-            case 'ArrowDown': next = current + 1; break
-            case 'PageUp': next = current - 12; break
-            case 'PageDown': next = current + 12; break
-            default: return
-          }
-          event.preventDefault()
-          const target = Math.max(0, Math.min(turns.length - 1, next))
-          if (current !== target) {
-            focusRequest.current = target
-            setFocus(target)
-          }
-        }}
-      >
-        {mapWindow(turns.length, first, active, focus).map(index => {
-          const message = messages[turns[index]]
-          const distance = Math.abs(index - selected)
-          const classes = ['conversation-minimap-mark']
-          if (index === active) classes.push('is-active')
-          if (index === hover?.index) classes.push('is-hovered')
-          if (distance === 1 || distance === 2) classes.push('is-near-' + distance)
-          return (
-            <button
-              key={message.id}
-              type="button"
-              data-turn={index}
-              tabIndex={index === (focus !== null && focus < turns.length ? focus : active) ? 0 : -1}
-              style={{ top: index * markHeight, height: markHeight }}
-              data-tooltip-ignore="true"
-              className={classes.join(' ')}
-              aria-label={t('chat.thread.jumpToTurn', { title: messageSummary(message, t) })}
-              aria-current={index === active ? 'location' : undefined}
-              onPointerEnter={event => show(index, event.currentTarget)}
-              onPointerLeave={() => setHover(null)}
-              onFocus={event => { setFocus(index); show(index, event.currentTarget) }}
-              onBlur={() => { setFocus(null); setHover(null) }}
-              onClick={() => onJump(message.id)}
-            >
-              <span className="conversation-minimap-line" />
-            </button>
-          )
-        })}
-        <div aria-hidden="true" style={{ height: turns.length * markHeight }} />
-      </div>
-      {hover && hovered && (
-        <span className="conversation-minimap-tooltip" style={{ top: hover.top }} aria-hidden="true">
-          <strong>{messageSummary(hovered, t)}</strong>
-          <span>{reply?.role === 'assistant' ? messageSummary(reply, t, true) : t('chat.thread.waiting')}</span>
-        </span>
-      )}
-    </nav>
-  )
 }
 
 export function Thread({
@@ -289,10 +135,9 @@ export function Thread({
   const pending = useRef<ThreadPosition | undefined>(savedScrollTop)
   const restoreTimer = useRef<number | undefined>(undefined)
   const [showJump, setShowJump] = useState(false)
-  const [activeTurn, setActiveTurn] = useState(-1)
   const [pages, setPages] = useState(() => new Set(savedScrollTop ? [savedScrollTop.firstId, savedScrollTop.id] : []))
 
-  const { rows, turns } = useMemo(() => {
+  const { rows } = useMemo(() => {
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
     return buildThreadWindow(messages, requested)
   }, [messages, pages, editingMessage])
@@ -326,14 +171,6 @@ export function Thread({
     if (!visible || !positioned.current || scroller.clientHeight === 0) return
     const upward = scroller.scrollTop < lastTop.current
     lastTop.current = scroller.scrollTop
-    if (turns.length < 2 || scroller.scrollHeight - scroller.clientHeight <= 240) {
-      setActiveTurn(-1)
-    } else {
-      const probe = scroller.getBoundingClientRect().top + Math.min(scroller.clientHeight * 0.35, 240)
-      const row = messageAtHeight(rows.length, probe, index =>
-        nodes.current.get(messages[rows[index].index].id)?.getBoundingClientRect().top ?? probe)
-      setActiveTurn(Math.max(0, rows[row]?.turn ?? 0))
-    }
     if (pending.current) return
     stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
     setShowJump(!stick.current)
@@ -491,14 +328,6 @@ export function Thread({
           </div>
         )}
       </div>
-      {activeTurn >= 0 && turns.length >= 2 && (
-        <ThreadMap
-          messages={messages}
-          turns={turns}
-          active={Math.min(activeTurn, turns.length - 1)}
-          onJump={id => reveal(id, { id, firstId: id, offset: 24 })}
-        />
-      )}
       {showJump && (
         <button
           type="button"

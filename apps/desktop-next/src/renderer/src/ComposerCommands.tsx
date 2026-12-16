@@ -63,7 +63,7 @@ interface Options {
   text: string
   onTextChange: (text: string) => void
   input: RefObject<HTMLTextAreaElement | null>
-  anchor: RefObject<HTMLDivElement | null>
+  anchor: RefObject<HTMLElement | null>
   commands: readonly DesktopCommand[]
   agent: AgentId | null
   enabled: boolean
@@ -308,3 +308,5 @@ export function useComposerCommands({
     },
   }
 }
+
+export type ComposerCommandController = ReturnType<typeof useComposerCommands>

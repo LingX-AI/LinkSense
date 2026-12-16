@@ -1,12 +1,15 @@
+import { conversationSchema } from '@linksense/shared'
 import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
+  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -16,6 +19,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftIcon, ChevronRight, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
+  FolderPlus as IconFolderPlus,
   Clock3, ListFilter,
   MessageSquare as IconChat, Monitor as IconDesktop, Pencil as IconEdit, Plus as IconPlus,
   Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
@@ -40,6 +44,14 @@ type ItemContextMenu = {
   x: number
   y: number
   keyboard: boolean
+}
+type ChatRenameState = {
+  location: 'local' | 'cloud'
+  id: string
+  original: string
+  draft: string
+  saving: boolean
+  failed: boolean
 }
 type SidebarPreviewContent =
   | { kind: 'task'; task: Task; project: Project | null }
@@ -90,7 +102,7 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   return (
     <section aria-label={label} className={className}>
       <div className="section-head">
-        <button type="button" className="sidebar-section-toggle" aria-controls={contentId}
+        <button type="button" className="sidebar-section-toggle" data-tooltip-ignore="true" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
           <ChevronRight size={13} aria-hidden="true" />
           <span>{label}</span>
@@ -176,7 +188,7 @@ interface Props {
   onAddProject: () => void
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
   onDeleteProject: (id: string) => Promise<void>
-  onRenameChat: (location: 'local' | 'cloud', id: string, title: string) => void
+  onRenameChat: (location: 'local' | 'cloud', id: string, title: string) => Promise<void>
   onDeleteTask: (id: string) => Promise<void>
 }
 
@@ -231,6 +243,11 @@ export function Sidebar({
   const [resizing, setResizing] = useState(false)
   const [itemContextMenu, setItemContextMenu] = useState<ItemContextMenu | null>(null)
   const [sidebarPreview, setSidebarPreview] = useState<SidebarPreview | null>(null)
+  const [renamingChat, setRenamingChat] = useState<ChatRenameState | null>(null)
+  const renameInput = useRef<HTMLInputElement>(null)
+  const renameSaving = useRef(false)
+  const renameClosing = useRef(false)
+  const renameKey = renamingChat ? `${renamingChat.location}:${renamingChat.id}` : null
   const previewTimer = useRef<number | null>(null)
   const previewHideTimer = useRef<number | null>(null)
   const sidebarWidthRef = useRef(sidebarWidth)
@@ -257,6 +274,14 @@ export function Sidebar({
     clearPreviewHideTimer()
     setSidebarPreview(null)
   }, [clearPreviewHideTimer, clearPreviewTimer])
+
+  useLayoutEffect(() => {
+    if (!renamingChat || renamingChat.saving) return
+    const field = renameInput.current
+    if (!field) return
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(field.value.length, field.value.length)
+  }, [renameKey, renamingChat?.saving])
 
   const updateSidebarWidth = (value: number) => {
     const next = clampSidebarWidth(value)
@@ -498,16 +523,84 @@ export function Sidebar({
 
   const closeItemContextMenu = useCallback(() => setItemContextMenu(null), [])
 
-  const openChatRename = (location: 'local' | 'cloud', id: string, title: string) => {
+  const startChatRename = (location: 'local' | 'cloud', id: string, title: string) => {
+    if (renameSaving.current) return
     hideSidebarPreview()
     closeItemContextMenu()
-    onRenameChat(location, id, title)
+    renameClosing.current = false
+    setRenamingChat({
+      location,
+      id,
+      original: title,
+      draft: title,
+      saving: false,
+      failed: false,
+    })
+  }
+
+  const cancelChatRename = () => {
+    if (renameSaving.current) return
+    renameClosing.current = true
+    setRenamingChat(null)
+  }
+
+  const commitChatRename = async (fromBlur = false) => {
+    const current = renamingChat
+    if (!current || renameSaving.current || renameClosing.current) return
+    const next = current.draft.trim()
+    if (!next) {
+      if (fromBlur) cancelChatRename()
+      return
+    }
+    if (next === current.original) {
+      renameClosing.current = true
+      setRenamingChat(null)
+      return
+    }
+    renameSaving.current = true
+    setRenamingChat(state => state ? { ...state, saving: true, failed: false } : state)
+    try {
+      await onRenameChat(current.location, current.id, next)
+      renameClosing.current = true
+      setRenamingChat(null)
+    } catch {
+      setRenamingChat(state => state && state.location === current.location && state.id === current.id
+        ? { ...state, saving: false, failed: true }
+        : state)
+    } finally {
+      renameSaving.current = false
+    }
+  }
+
+  const renameInputHandlers = {
+    value: renamingChat?.draft ?? '',
+    maxLength: conversationSchema.shape.title.maxLength ?? undefined,
+    readOnly: renamingChat?.saving,
+    'aria-label': t('nav.chatName'),
+    'aria-invalid': renamingChat?.failed || undefined,
+    'aria-busy': renamingChat?.saving || undefined,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      const value = event.currentTarget.value
+      setRenamingChat(state => state ? { ...state, draft: value, failed: false } : state)
+    },
+    onBlur: () => void commitChatRename(true),
+    onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        void commitChatRename()
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        cancelChatRename()
+      }
+    },
   }
 
   const handleChatActionKey = (event: ReactKeyboardEvent<HTMLElement>, location: 'local' | 'cloud', id: string, title: string) => {
     if (event.key === 'F2') {
       event.preventDefault()
-      openChatRename(location, id, title)
+      startChatRename(location, id, title)
     } else if (location === 'local') {
       openKeyboardItemMenu(event, 'task', id, title)
     }
@@ -570,7 +663,7 @@ export function Sidebar({
           const project = projects.find((candidate) => candidate.id === id)
           if (project) openProjectEditor(project)
         } else {
-          openChatRename('local', id, name)
+          startChatRename('local', id, name)
         }
       },
     },
@@ -739,41 +832,63 @@ export function Sidebar({
                     const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
                     const label = t(`mode.${location}`)
                     const title = [task.title, label, project?.name].filter(Boolean).join(' · ')
+                    const rename = renamingChat?.location === location && renamingChat.id === task.id
+                      ? renamingChat
+                      : null
                     return (
                       <div
                         key={row.key}
                         className="nav-row nav-task-row recent-task"
                         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
                       >
-                        <button
-                          type="button"
-                          className={`nav-item${selected ? ' selected' : ''}`}
-                          data-location={location}
-                          aria-current={selected ? 'page' : undefined}
-                          aria-label={title}
-                          aria-keyshortcuts="F2"
-                          title={title}
-                          onClick={event => { if (event.detail <= 1) goTo(row) }}
-                          onMouseEnter={local ? event => showSidebarPreview(
-                            event.currentTarget, { kind: 'task', task: local, project }, 360, 76,
-                          ) : undefined}
-                          onMouseLeave={hideSidebarPreview}
-                          onBlur={hideSidebarPreview}
-                          onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
-                          aria-describedby={local && sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
-                            ? 'sidebar-task-preview' : undefined}
-                        >
-                          <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-                          <span className="nav-label" onDoubleClick={() => openChatRename(location, task.id, task.title)}>
-                            {task.title}
-                          </span>
-                        </button>
+                        {rename ? (
+                          <div
+                            className={`nav-item is-editing${selected ? ' selected' : ''}`}
+                            data-location={location}
+                            aria-current={selected ? 'page' : undefined}
+                          >
+                            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
+                            <input
+                              ref={renameInput}
+                              className="nav-title-input"
+                              {...renameInputHandlers}
+                            />
+                            {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`nav-item${selected ? ' selected' : ''}`}
+                            data-location={location}
+                            data-tooltip-ignore="true"
+                            aria-current={selected ? 'page' : undefined}
+                            aria-label={title}
+                            aria-keyshortcuts="F2"
+                            onClick={event => { if (event.detail <= 1) goTo(row) }}
+                            onMouseEnter={local ? event => showSidebarPreview(
+                              event.currentTarget, { kind: 'task', task: local, project }, 360, 76,
+                            ) : undefined}
+                            onMouseLeave={hideSidebarPreview}
+                            onBlur={hideSidebarPreview}
+                            onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
+                            aria-describedby={local && sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
+                              ? 'sidebar-task-preview' : undefined}
+                          >
+                            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
+                            <span className="nav-label" onDoubleClick={event => {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              startChatRename(location, task.id, task.title)
+                            }}>
+                              {task.title}
+                            </span>
+                          </button>
+                        )}
                         {waiting ? (
                           <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
                         ) : working || scheduled ? (
                           <span className="nav-working" role="status"
-                            aria-label={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}
-                            title={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
+                            aria-label={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
                             {scheduled ? <Clock3 size={14} aria-hidden="true" /> : <span className="nav-working-spinner" aria-hidden="true" />}
                           </span>
                         ) : (local ? unreadTaskIds.has(task.id) : cloud?.has_unread_completion) && !selected ? (
@@ -970,7 +1085,12 @@ export function Sidebar({
                 aria-hidden={collapsed && !shownTasks.length}
               >
                 <div className="project-tasks-inner">
-                  {shownTasks.map((task) => (
+                  {shownTasks.map((task) => {
+                    const selected = !selectedInRecents && task.id === selectedTaskId
+                    const rename = renamingChat?.location === 'local' && renamingChat.id === task.id
+                      ? renamingChat
+                      : null
+                    return (
                     <div
                       key={task.id}
                       className="nav-row nav-task-row"
@@ -978,49 +1098,68 @@ export function Sidebar({
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
                     >
-                      <button
-                        type="button"
-                        className={`nav-item nav-task${!selectedInRecents && task.id === selectedTaskId ? ' selected' : ''}`}
-                        data-tooltip-ignore="true"
-                        aria-current={!selectedInRecents && task.id === selectedTaskId ? 'page' : undefined}
-                        aria-keyshortcuts="F2"
-                        onClick={event => {
-                          if (event.detail > 1) return
-                          hideSidebarPreview()
-                          onSelectTask(task.id)
-                        }}
-                        onMouseEnter={(event) =>
-                          showSidebarPreview(
-                            event.currentTarget,
-                            { kind: 'task', task, project },
-                            360,
-                            76,
-                          )
-                        }
-                        onMouseLeave={hideSidebarPreview}
-                        onFocus={(event) =>
-                          showSidebarPreview(
-                            event.currentTarget,
-                            { kind: 'task', task, project },
-                            0,
-                            76,
-                          )
-                        }
-                        onBlur={hideSidebarPreview}
-                        onKeyDown={(event) =>
-                          handleChatActionKey(event, 'local', task.id, task.title)
-                        }
-                        aria-describedby={
-                          sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
-                            ? 'sidebar-task-preview'
-                            : undefined
-                        }
-                      >
-                        <span className="task-location-icon" title={t('mode.local')}><LocationIcon location="local" /></span>
-                        <span className="nav-label" onDoubleClick={() => openChatRename('local', task.id, task.title)}>
-                          {task.title}
-                        </span>
-                      </button>
+                      {rename ? (
+                        <div
+                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''}`}
+                          aria-current={selected ? 'page' : undefined}
+                        >
+                          <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
+                          <input
+                            ref={renameInput}
+                            className="nav-title-input"
+                            {...renameInputHandlers}
+                          />
+                          {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`nav-item nav-task${selected ? ' selected' : ''}`}
+                          data-tooltip-ignore="true"
+                          aria-current={selected ? 'page' : undefined}
+                          aria-keyshortcuts="F2"
+                          onClick={event => {
+                            if (event.detail > 1) return
+                            hideSidebarPreview()
+                            onSelectTask(task.id)
+                          }}
+                          onMouseEnter={(event) =>
+                            showSidebarPreview(
+                              event.currentTarget,
+                              { kind: 'task', task, project },
+                              360,
+                              76,
+                            )
+                          }
+                          onMouseLeave={hideSidebarPreview}
+                          onFocus={(event) =>
+                            showSidebarPreview(
+                              event.currentTarget,
+                              { kind: 'task', task, project },
+                              0,
+                              76,
+                            )
+                          }
+                          onBlur={hideSidebarPreview}
+                          onKeyDown={(event) =>
+                            handleChatActionKey(event, 'local', task.id, task.title)
+                          }
+                          aria-describedby={
+                            sidebarPreview?.kind === 'task' && sidebarPreview.task.id === task.id
+                              ? 'sidebar-task-preview'
+                              : undefined
+                          }
+                        >
+                          <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
+                          <span className="nav-label" onDoubleClick={event => {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            startChatRename('local', task.id, task.title)
+                          }}>
+                            {task.title}
+                          </span>
+                        </button>
+                      )}
                       {waitingTaskIds.has(task.id) ? (
                         <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
                       ) : workingTaskIds.has(task.id) ? (
@@ -1028,7 +1167,6 @@ export function Sidebar({
                           className="nav-working"
                           role="status"
                           aria-label={t('nav.working', { title: task.title })}
-                          title={t('nav.working', { title: task.title })}
                         >
                           <span className="nav-working-spinner" aria-hidden="true" />
                         </span>
@@ -1055,7 +1193,8 @@ export function Sidebar({
                           }}
                         />
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             </div>
@@ -1255,8 +1394,7 @@ export function Sidebar({
                     onClick={() => void chooseProjectFolder()}
                   >
                     <span className="project-editor-add-icon" aria-hidden="true">
-                      <IconFolder size={17} />
-                      <IconPlus size={10} />
+                      <IconFolderPlus size={17} />
                     </span>
                     <span>{t('nav.addFolder')}</span>
                   </button>

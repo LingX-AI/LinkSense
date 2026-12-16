@@ -1,42 +1,42 @@
-.browser-workspace {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
+.browser-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  border: 0;
-  background: var(--workspace-bg);
+  background: var(--bg);
   color: var(--text);
 }
-.browser-workspace[open] { display: flex; flex-direction: column; }
-.main-titlebar.browser-titlebar {
-  gap: 6px;
+.browser-panel-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 32px;
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--desktop-divider);
   background: var(--bg-sidebar);
 }
-.browser-titlebar:not(.with-traffic-lights) { padding-inline-start: 10px; }
 .browser-tabs {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   align-items: center;
   min-width: 0;
   gap: 3px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px;
+  padding: 1px;
 }
 .browser-tab {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  min-width: 104px;
-  max-width: 186px;
-  height: 31px;
-  padding-inline-end: 3px;
-  border-radius: 7px;
+  min-width: 84px;
+  max-width: 160px;
+  height: 26px;
+  padding-inline-end: 2px;
+  border-radius: 6px;
 }
 .browser-tab:hover { background: var(--bg-hover); }
 .browser-tab[data-selected] { background: var(--bg-elevated); box-shadow: inset 0 0 0 1px var(--desktop-divider); }
@@ -44,29 +44,30 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  padding: 5px 6px 5px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 19px;
+  padding: 3px 6px 3px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 18px;
   text-align: start;
 }
 .browser-tab-label > :is(svg, .cloud-spinner) { flex: none; color: var(--text-secondary); }
 .browser-tab-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-tab-close.icon-btn { flex: none; width: 24px; height: 24px; }
-.browser-return, .browser-new-tab { flex: none; }
-.browser-return.icon-btn { width: auto; gap: 5px; padding-inline: 6px; font-size: 12px; }
+.browser-tab-close.icon-btn { flex: none; width: 21px; height: 21px; }
+.browser-new-tab, .browser-panel-close { flex: none; }
+.browser-panel-header .icon-btn { width: 26px; height: 26px; border-radius: 6px; }
 .browser-toolbar {
   display: flex;
   flex: none;
   align-items: flex-start;
-  gap: 4px;
-  padding: 5px 10px;
+  gap: 3px;
+  padding: 4px 7px;
   border-bottom: 1px solid var(--desktop-divider);
   background: var(--bg-elevated);
 }
-.browser-workspace .icon-btn:disabled { opacity: 0.37; cursor: default; }
+.browser-toolbar > .icon-btn { flex: none; width: 28px; height: 28px; }
+.browser-panel .icon-btn:disabled { opacity: 0.37; cursor: default; }
 .browser-annotate-toggle[aria-pressed='true'] {
   background: var(--bg-selected);
   color: var(--brand);
@@ -76,12 +77,12 @@
   flex: 1;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  column-gap: 7px;
+  column-gap: 6px;
   min-width: 0;
-  min-height: 32px;
-  padding-inline: 9px;
+  min-height: 28px;
+  padding-inline: 8px;
   border: 1px solid var(--desktop-divider);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--bg-sidebar);
   color: var(--text-secondary);
 }
@@ -89,24 +90,32 @@
 .browser-address input {
   width: 100%;
   min-width: 0;
-  height: 30px;
+  height: 26px;
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
 }
 .browser-address input:focus-visible { outline: none; }
-.browser-invalid { grid-column: 2; padding-block-end: 5px; color: var(--danger); font-size: 12px; }
+.browser-invalid { grid-column: 2; padding-block-end: 4px; color: var(--danger); font-size: 11.5px; }
 .browser-notice {
   flex: none;
   margin: 0;
-  padding: 7px 13px;
+  padding: 6px 11px;
   border-bottom: 1px solid var(--desktop-divider);
   color: var(--text-secondary);
   font-size: 12px;
 }
-.browser-viewport { display: grid; flex: 1; min-height: 0; min-width: 0; place-items: center; }
+.browser-viewport { display: grid; flex: 1; min-height: 0; min-width: 0; place-items: center; background: var(--bg); }
 .browser-empty { display: grid; justify-items: center; gap: 9px; color: var(--text-secondary); padding: 16px; text-align: center; }
 .browser-empty p { margin: 0; font-size: 13px; }
+.browser-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  background: var(--workspace-bg);
+}
+.browser-fallback > .browser-panel { flex: 1; }

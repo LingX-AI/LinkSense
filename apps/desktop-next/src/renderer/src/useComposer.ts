@@ -11,6 +11,7 @@ export function focusComposerFromToolbar(event: MouseEvent<HTMLElement>, input: 
   if (event.button !== 0 || event.ctrlKey || event.defaultPrevented || !input || input.disabled) return
   const target = event.target
   if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('button')) return
+  if (target === input) return
 
   event.preventDefault()
   input.focus({ preventScroll: true })
@@ -55,10 +56,10 @@ export function composerGuideShortcut(event: ComposerKey): boolean {
 /** Several independent paste/drop batches can settle in a different order. */
 export function usePendingAttachments() {
   const [count, setCount] = useState(0)
-  const track = async (action: () => void | Promise<void>) => {
+  const track = async <T,>(action: () => T | Promise<T>): Promise<T> => {
     setCount(previous => previous + 1)
     try {
-      await action()
+      return await action()
     } finally {
       setCount(previous => previous - 1)
     }

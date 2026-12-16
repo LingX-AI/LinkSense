@@ -5,7 +5,7 @@ import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon } from 'lucide-react'
+import { ArrowLeftIcon, Globe } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -41,10 +41,10 @@ import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
+import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { IconClose, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
-import { LocationIcon } from './ExecutionModeSwitch'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
 import { ChatRenameDialog } from './ChatRenameDialog'
 import { forgetReviews } from './revisionHistory'
@@ -56,7 +56,7 @@ import type {
   LinkSenseConnectionState,
   RunningMessageAction,
 } from '../../shared/linksense'
-import { runningMessageActionKey, type MessageDelivery } from './useComposer'
+import { runningMessageActionKey, runningMessageDelivery, type MessageDelivery } from './useComposer'
 import { titleFrom } from './format'
 import { ButtonTooltip } from './ButtonTooltip'
 import type { DraftState } from './providerForm'
@@ -76,11 +76,14 @@ import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
 import { WorkbenchPanel } from './WorkbenchPanel'
 import { quoteCount, type DraftQuote } from './promptQuotes'
+import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatSource } from './MessageSelection'
 import {
   activateWorkbenchTab,
   activeTabForTask,
   artifactTab,
+  browserWorkbenchTab,
+  browserWorkbenchTabKey,
   closeWorkbenchTab,
   emptyWorkbenchState,
   openWorkbenchTab,
@@ -90,6 +93,7 @@ import {
   tabsForTask,
   type LocalWorkbenchTab,
 } from './workbenchTabs'
+import { useWorkspaceSplit } from './workspaceSplit'
 
 export interface PendingPermission {
   request: PermissionRequest
@@ -202,7 +206,9 @@ export function App() {
   const [cloudDraftTransfer, setCloudDraftTransfer] = useState<{
     account: string; text?: string; resource?: CloudResource
   } | null>(null)
-  const [localDraftTransfer, setLocalDraftTransfer] = useState<{ text: string; revision?: boolean } | null>(null)
+  const [localDraftTransfer, setLocalDraftTransfer] = useState<{
+    text: string; revision?: boolean; append?: boolean
+  } | null>(null)
   const consumeLocalDraftTransfer = useCallback(() => setLocalDraftTransfer(null), [])
   const addLocalReview = useCallback((text: string) => setLocalDraftTransfer({ text, revision: true }), [])
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
@@ -281,6 +287,14 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
   const [workbench, setWorkbench] = useState(() => emptyWorkbenchState<LocalWorkbenchTab>())
+  const browser = useInAppBrowser()
+  const previousView = useRef(activeView)
+  useEffect(() => {
+    if (previousView.current === 'chat' && activeView !== 'chat' && browser.visible) {
+      void browser.hide().catch(() => undefined)
+    }
+    previousView.current = activeView
+  }, [activeView, browser.hide, browser.visible])
   const composerDrafts = useRef(new Map<string, LocalComposerDraft>())
   const [localQuote, setLocalQuote] = useState<{ taskId: string; quote: DraftQuote } | null>(null)
   const receiveLocalQuote = useCallback(() => setLocalQuote(null), [])
@@ -1494,6 +1508,7 @@ export function App() {
     const sequence = ++previewRequestSequence.current
     try {
       const preview = await window.linksense.inspectArtifact(openingTaskId, reference)
+      browser.deactivate()
       setWorkbench((current) => openWorkbenchTab(
         current,
         artifactTab(openingTaskId, preview),
@@ -1502,7 +1517,7 @@ export function App() {
     } catch (err) {
       fail(err)
     }
-  }, [fail, taskId])
+  }, [browser.deactivate, fail, taskId])
 
   const previewProjectFile = useCallback(async (reference: ProjectFileReference) => {
     if (!taskId) return
@@ -1510,6 +1525,7 @@ export function App() {
     const sequence = ++previewRequestSequence.current
     try {
       const preview = await window.linksense.inspectProjectFile(openingTaskId, reference)
+      browser.deactivate()
       setWorkbench((current) => openWorkbenchTab(
         current,
         projectFileTab(openingTaskId, preview),
@@ -1518,7 +1534,7 @@ export function App() {
     } catch (err) {
       fail(err)
     }
-  }, [fail, taskId])
+  }, [browser.deactivate, fail, taskId])
 
   useEffect(() => {
     if (!taskId) return
@@ -1537,12 +1553,31 @@ export function App() {
   }, [messages, previewArtifact, previewProjectFile, taskId])
 
   const taskWorkbenchTabs = tabsForTask(workbench, taskId)
-  const activeWorkbenchTab = activeTabForTask(workbench, taskId)
+  const activeTaskWorkbenchTab = activeTabForTask(workbench, taskId)
+  const browserTab = useMemo(() => browserWorkbenchTab(t('inAppBrowser.title')), [t])
+  const browserVisible = browser.visible
+  const displayWorkbenchTabs = browserVisible ? [...taskWorkbenchTabs, browserTab] : taskWorkbenchTabs
+  const activeWorkbenchTab = browserVisible && browser.tabActive
+    ? browserTab
+    : activeTaskWorkbenchTab ?? (browserVisible ? browserTab : null)
   const workbenchOpen = activeWorkbenchTab !== null
+  const browserActive = activeWorkbenchTab?.kind === 'browser'
+  const workspaceShellRef = useRef<HTMLDivElement | null>(null)
+  const attachWorkspaceShell = useCallback((node: HTMLDivElement | null) => {
+    workspaceShellRef.current = node
+    setReviewHost(node)
+  }, [])
+  const workspaceSplit = useWorkspaceSplit({
+    shellRef: workspaceShellRef,
+    open: workbenchOpen,
+    panelKey: activeWorkbenchTab?.key ?? null,
+    label: t('workbench.resizePanel'),
+  })
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const changeOrigin = useRef<HTMLButtonElement | undefined>(undefined)
   const openChanges = (messageId?: string, path?: string, trigger?: HTMLButtonElement) => {
     if (!taskId) return
+    browser.deactivate()
     changeOrigin.current = trigger
     const revision = ++previewRequestSequence.current
     setWorkbench(current => openWorkbenchTab(current, {
@@ -1552,6 +1587,7 @@ export function App() {
   }
   const openSideChat = (source: SideChatSource) => {
     if (!taskId || (agent !== 'codex' && agent !== 'claude')) return
+    browser.deactivate()
     ++previewRequestSequence.current
     const key = `${taskId}:side-chat:${source.messageId}`
     const existing = taskWorkbenchTabs.find(tab => tab.key === key && tab.kind === 'side-chat' && tab.target.source.text === source.text)
@@ -1571,6 +1607,10 @@ export function App() {
     }))
   }
   const closePreviewTab = (key: string) => {
+    if (key === browserWorkbenchTabKey) {
+      void browser.hide().catch(fail)
+      return
+    }
     if (activeWorkbenchTab?.key === key && taskWorkbenchTabs.length === 1) {
       requestAnimationFrame(() => {
         const origin = changeOrigin.current
@@ -1580,10 +1620,40 @@ export function App() {
     }
     setWorkbench(current => closeWorkbenchTab(current, key))
   }
+  const selectWorkbenchTab = (key: string) => {
+    if (key === browserWorkbenchTabKey) {
+      browser.activate()
+      return
+    }
+    browser.deactivate()
+    setWorkbench(current => activateWorkbenchTab(current, key))
+  }
   const hideWorkbench = () => {
-    if (!taskId) return
-    setWorkbench(previous => setWorkbenchVisibility(previous, taskId, false))
+    if (browserVisible) void browser.hide().catch(fail)
+    if (taskId) setWorkbench(previous => setWorkbenchVisibility(previous, taskId, false))
     previewToggleRef.current?.focus()
+  }
+  const bringSideChatToMain = (text: string) => {
+    const message = sideChatMessageForMain(t('conversationActions.sideChatOrigin'), text)
+    if (!taskId || !message) return
+    setLocalDraftTransfer({ text: message, append: true })
+  }
+  const deliverSideChatToMain = async (text: string): Promise<boolean> => {
+    const message = sideChatMessageForMain(t('conversationActions.sideChatOrigin'), text)
+    if (!taskId || !agent || !message) return false
+    const active = messages.findLast(message => message.status === 'streaming')
+    const delivery = runningMessageDelivery(
+      Boolean(active) || workingTasks.has(taskId),
+      runningMessageAction,
+      canSteerLocal({
+        agent,
+        messageId: active?.id,
+        blocked: Boolean(permission) || Boolean(elicitation) || cancelling,
+        attachmentCount: 0,
+      }),
+    )
+    if (!delivery) return false
+    return send(message, [], delivery)
   }
   const toggleWorkbench = () => {
     if (workbenchOpen) {
@@ -1701,13 +1771,15 @@ export function App() {
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
-      onRename={activeView === 'chat' && task && !draft ? () => openChatRename('local', task.id, task.title) : undefined}
+      renameKey={taskId ?? 'none'}
+      onRename={activeView === 'chat' && task && !draft ? async nextTitle => {
+        await saveChatTitle({ location: 'local', id: task.id, title: task.title }, nextTitle)
+      } : undefined}
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => updateSidebarOpen(true)}
-      mode={activeView === 'chat' && !draft && (
+      mode={activeView === 'chat' && !draft && account && taskId && (
         <span className="execution-mode-badge">
-          <LocationIcon location="local" />{t('mode.local')}
-          {account && taskId && <HandoffStatus key={account + taskId} taskId={taskId} />}
+          <HandoffStatus key={account + taskId} taskId={taskId} />
         </span>
       )}
       actions={activeView === 'settings' && !sidebarOpen ? (
@@ -1725,9 +1797,18 @@ export function App() {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })
           }}
-          onReview={draft || editingMessage || streaming || permission || elicitation ? undefined : addLocalReview}
           onAddReview={editingMessage ? undefined : addLocalReview} />}
-        {taskId && taskWorkbenchTabs.length > 0 && (
+        <button
+          type="button"
+          className="icon-btn browser-toggle"
+          aria-label={t('inAppBrowser.title')}
+          aria-pressed={browserActive}
+          title={t('inAppBrowser.title')}
+          onClick={() => void browser.toggle().catch(fail)}
+        >
+          <Globe size={17} aria-hidden="true" />
+        </button>
+        {taskId && taskWorkbenchTabs.length > 0 && !browserActive && (
           <button
             type="button"
             className="icon-btn preview-toggle"
@@ -1811,7 +1892,14 @@ export function App() {
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
-        onRenameChat={openChatRename}
+        onRenameChat={async (location, id, nextTitle) => {
+          if (location === 'cloud') {
+            if (!account) throw new Error(t('nav.renameChatFailed'))
+            await saveChatTitle({ location, id, title: nextTitle, account }, nextTitle)
+          } else {
+            await saveChatTitle({ location, id, title: nextTitle }, nextTitle)
+          }
+        }}
         onDeleteTask={deleteTask}
       />
       {!cloudVisible && (
@@ -1878,7 +1966,11 @@ export function App() {
           </>
         ) : (
           <ProjectFileReferenceProvider taskId={taskId} onOpen={previewProjectFile}>
-            <div ref={setReviewHost} className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}`}>
+            <div
+              ref={attachWorkspaceShell}
+              className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}${workspaceSplit.customWidth ? ' has-custom-workbench' : ''}`}
+              style={workspaceSplit.style}
+            >
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
@@ -1978,38 +2070,47 @@ export function App() {
                 }
               />
               {activeWorkbenchTab && workbenchOpen && (
-                <WorkbenchPanel
-                  tabs={taskWorkbenchTabs}
-                  active={activeWorkbenchTab}
-                  messages={messages}
-                  projectPath={projectPath}
-                  onOpenChangedFile={path => void previewProjectFile({ path })}
-                  onHide={hideWorkbench}
-                  onRequestRevision={text => {
-                    setEditingMessage(null)
-                    addLocalReview(text)
-                    hideWorkbench()
-                  }}
-                  onSelect={(key) => setWorkbench((current) => activateWorkbenchTab(current, key))}
-                  onClose={closePreviewTab}
-                  onOpen={(tab) => {
-                    const operation = tab.kind === 'artifact'
-                      ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
-                      : window.linksense.openProjectFile(tab.taskId, tab.preview)
-                    void operation.catch(fail)
-                  }}
-                  onReveal={(tab) => {
-                    const operation = tab.kind === 'artifact'
-                      ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
-                      : window.linksense.revealProjectFile(tab.taskId, tab.preview)
-                    void operation.catch(fail)
-                  }}
-                  onOpenPublished={(tab) => {
-                    if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
-                      void window.linksense.openWebPage(tab.preview.sourceUrl).catch(fail)
-                    }
-                  }}
-                />
+                <>
+                  {workspaceSplit.handleProps && (
+                    <div className="workspace-splitter" {...workspaceSplit.handleProps} />
+                  )}
+                  <WorkbenchPanel
+                    tabs={displayWorkbenchTabs}
+                    active={activeWorkbenchTab}
+                    messages={messages}
+                    projectPath={projectPath}
+                    onOpenChangedFile={path => void previewProjectFile({ path })}
+                    onHide={hideWorkbench}
+                    onBringToMain={bringSideChatToMain}
+                    onSendToMain={deliverSideChatToMain}
+                    commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
+                    onCommand={handleDesktopCommand}
+                    onRequestRevision={text => {
+                      setEditingMessage(null)
+                      addLocalReview(text)
+                      hideWorkbench()
+                    }}
+                    onSelect={selectWorkbenchTab}
+                    onClose={closePreviewTab}
+                    onOpen={(tab) => {
+                      const operation = tab.kind === 'artifact'
+                        ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
+                        : window.linksense.openProjectFile(tab.taskId, tab.preview)
+                      void operation.catch(fail)
+                    }}
+                    onReveal={(tab) => {
+                      const operation = tab.kind === 'artifact'
+                        ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
+                        : window.linksense.revealProjectFile(tab.taskId, tab.preview)
+                      void operation.catch(fail)
+                    }}
+                    onOpenPublished={(tab) => {
+                      if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
+                        void window.linksense.openWebPage(tab.preview.sourceUrl).catch(fail)
+                      }
+                    }}
+                  />
+                </>
               )}
             </div>
           </ProjectFileReferenceProvider>
@@ -2053,8 +2154,16 @@ export function App() {
           }}
           onOpenSettings={openConnectionSettings}
           onOpenUsage={() => openDesktopSettings('quota')}
-          onRenameChat={(id, title) => openChatRename('cloud', id, title)}
+          onRenameChat={async (id, nextTitle) => {
+            if (!account) throw new Error(t('nav.renameChatFailed'))
+            await saveChatTitle({ location: 'cloud', id, title: nextTitle, account }, nextTitle)
+          }}
         />
+      )}
+      {browserVisible && browser.tabActive && activeView !== 'chat' && !cloudVisible && previousView.current !== 'chat' && (
+        <div className="browser-fallback" role="dialog" aria-label={t('inAppBrowser.title')}>
+          <BrowserPanel onHide={() => void browser.hide().catch(fail)} />
+        </div>
       )}
       {renameTarget && (renameTarget.location === 'local' || renameTarget.account === account) && (
         <ChatRenameDialog key={`${renameTarget.location}:${renameTarget.id}`} title={renameTarget.title}

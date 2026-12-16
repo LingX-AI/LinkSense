@@ -51,9 +51,11 @@ function requiredComputerPermission(details: PermissionDetails): ComputerPermiss
 }
 
 function browserCategory(tool: string) {
-  if (tool === 'browser_navigate') return 'navigate'
-  if (tool === 'browser_snapshot') return 'read'
-  if (['browser_click', 'browser_type', 'browser_evaluate'].includes(tool))
+  if (tool === 'open_in_app_browser') return 'open'
+  if (tool === 'browser_navigate' || tool === 'browser_navigate_back') return 'navigate'
+  if (['browser_snapshot', 'browser_find', 'browser_take_screenshot'].includes(tool)) return 'read'
+  if (['browser_click', 'browser_type', 'browser_press_key', 'browser_fill_form',
+    'browser_select_option', 'browser_hover', 'browser_evaluate'].includes(tool))
     return 'interact'
   return 'other'
 }

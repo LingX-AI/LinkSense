@@ -1,6 +1,6 @@
 import { Menu as Dropdown } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
-import { Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
+import { Brain, Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
@@ -161,7 +161,8 @@ export function ReasoningModelPicker({
             effort: level ? t('chat.model.effortSuffix', { effort: level }) : '',
             fast: fast ? t(fast.enabled ? 'chat.model.fastOnSuffix' : 'chat.model.fastOffSuffix') : '',
           })}>
-          {fast?.enabled && <Zap size={14} aria-hidden="true" />}
+          <Brain size={15} className="pill-model-icon" aria-hidden="true" />
+          {fast?.enabled && <Zap size={14} className="pill-model-fast" aria-hidden="true" />}
           <span className="pill-label">{label}</span>
           {level && <span className="mp-level">{level}</span>}
           <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />

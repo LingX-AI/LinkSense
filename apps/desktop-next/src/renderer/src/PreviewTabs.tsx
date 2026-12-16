@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FileCodeIcon, FileDiff, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, MessagesSquare, XIcon } from 'lucide-react'
+import { FileCodeIcon, FileDiff, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, Globe, MessagesSquare, XIcon } from 'lucide-react'
 import { filePreviewKind } from './filePreviewPresentation'
 import { previewTabKey, tabRevealOffset, tabWheelOffset } from './previewNavigation'
 
@@ -19,7 +19,7 @@ export interface PreviewTab {
   key: string
   label: string
   title?: string
-  kind?: 'changes' | 'side-chat'
+  kind?: 'changes' | 'side-chat' | 'browser'
 }
 
 interface Props {
@@ -118,7 +118,8 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
             >
               {tab.kind === 'changes' ? <FileDiff size={15} aria-hidden="true" />
                 : tab.kind === 'side-chat' ? <MessagesSquare size={15} aria-hidden="true" />
-                  : <PreviewFileIcon name={tab.label} size={15} />}
+                  : tab.kind === 'browser' ? <Globe size={15} aria-hidden="true" />
+                    : <PreviewFileIcon name={tab.label} size={15} />}
               <span>{tab.label}</span>
             </button>
             <button

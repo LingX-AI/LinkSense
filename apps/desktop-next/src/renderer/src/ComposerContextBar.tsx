@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Bot, Folder } from 'lucide-react'
+import { Folder } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { ExecutionLocation } from './taskStart'
@@ -23,10 +23,9 @@ export function ComposerContextBar({ context, children, onPrepare }: {
   )
 }
 
-export function ComposerSessionIdentity({ location, project, agent }: {
-  location: ExecutionLocation
+export function ComposerSessionIdentity({ location, project }: {
+  location?: ExecutionLocation
   project?: string | null
-  agent?: string | null
 }) {
   const { t } = useTranslation()
   return (
@@ -34,11 +33,8 @@ export function ComposerSessionIdentity({ location, project, agent }: {
       {project && <span className="composer-context-label" title={project}>
         <Folder size={14} aria-hidden="true" /><bdi>{project}</bdi>
       </span>}
-      <span className="composer-context-label">
+      {location && <span className="composer-context-label">
         <LocationIcon location={location} />{t(`mode.${location}`)}
-      </span>
-      {agent && <span className="composer-context-label session-agent" title={agent}>
-        <Bot size={14} aria-hidden="true" /><bdi>{agent}</bdi>
       </span>}
     </>
   )

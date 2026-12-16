@@ -228,7 +228,8 @@ export function CloudComposer({
       )}
       {fileError && <div className="cloud-composer-warning" role="alert">{t('start.pickFailed')}</div>}
       <div className={`cloud-composer${disabled ? ' is-disabled' : ''}`}>
-        {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange} />}
+        {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
+          highlightName="linksense-draft-quotes-cloud" />}
         <BrowserAnnotations
           annotations={browserAnnotations}
           onUpdateNote={(id, note) => onBrowserAnnotationNote?.(id, note)}
@@ -283,25 +284,6 @@ export function CloudComposer({
             ))}
           </div>
         )}
-        <textarea
-          ref={textareaRef}
-          className="cloud-composer-input"
-          rows={1}
-          value={value}
-          disabled={disabled}
-          placeholder={placeholder}
-          aria-label={t('cloud.composer.messageAria')}
-          aria-keyshortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
-          aria-describedby={disabledReason ? 'cloud-composer-warning' : undefined}
-          onChange={event => onChange(event.currentTarget.value)}
-          onKeyDown={keyDown}
-          onPaste={event => {
-            const files = [...event.clipboardData.files]
-            if (files.length === 0 || !allowFiles || submitting) return
-            event.preventDefault()
-            addFiles(files)
-          }}
-        />
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {busy && hasContent && !preparing && (
           <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
@@ -318,9 +300,28 @@ export function CloudComposer({
             <Paperclip size={16} />
           </button>
           {resourcePickerAvailable && <CloudResourcePicker key={skillsAvailable ? 'all' : 'knowledge'} {...resourceProps} />}
-          {!busy && (
+          <textarea
+            ref={textareaRef}
+            className="cloud-composer-input"
+            rows={1}
+            value={value}
+            disabled={disabled}
+            placeholder={placeholder}
+            aria-label={t('cloud.composer.messageAria')}
+            aria-keyshortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
+            aria-describedby={disabledReason ? 'cloud-composer-warning' : undefined}
+            onChange={event => onChange(event.currentTarget.value)}
+            onKeyDown={keyDown}
+            onPaste={event => {
+              const files = [...event.clipboardData.files]
+              if (files.length === 0 || !allowFiles || submitting) return
+              event.preventDefault()
+              addFiles(files)
+            }}
+          />
+          {dragging && (
             <span className="cloud-composer-hint" aria-hidden="true">
-              {dragging ? t('cloud.composer.dropHint') : t('cloud.composer.enterHint')}
+              {t('cloud.composer.dropHint')}
             </span>
           )}
           <div className="cloud-composer-actions">
@@ -367,8 +368,8 @@ export function CloudComposer({
       </div>
       {(sessionContext || models) && (
         <ComposerContextBar context={sessionContext}>
-          {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
           {contextIndicator}
+          {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
         </ComposerContextBar>
       )}
       {draftControls}

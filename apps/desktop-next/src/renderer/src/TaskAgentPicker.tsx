@@ -17,7 +17,7 @@ const agentLogos: Record<AgentId, string> = {
 
 function AgentGlyph({ id }: { id: AgentId }) {
   return <span className="task-agent-glyph" aria-hidden="true">
-    <img src={agentLogos[id]} alt="" width={18} height={18} />
+    <img src={agentLogos[id]} alt="" width={18} height={18} data-agent={id} />
   </span>
 }
 
@@ -67,7 +67,7 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
     if (available.length) entries.push({ separator: 'setup' })
     entries.push({ section: t('runtimeSetup.setupRequired') }, ...setupRows)
   }
-  if (entries.length) entries.push({ separator: 'manage' })
+  if (entries.length) entries.push({ separator: 'before-manage' })
   entries.push({
     id: 'manage',
     label: t('start.manageAgents'),
@@ -84,7 +84,7 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
       ariaLabel={preferredName ? t('start.chooseAgent', { name: preferredName }) : title}
       trigger={<>
         {selectedLogo
-          ? <img className="task-agent-trigger-logo" src={selectedLogo} alt="" width={16} height={16} />
+          ? <img className="task-agent-trigger-logo" src={selectedLogo} alt="" width={16} height={16} data-agent={selected ?? undefined} />
           : <Bot size={15} aria-hidden="true" />}
         <span className="pill-label">{preferredName ?? title}</span>
       </>}

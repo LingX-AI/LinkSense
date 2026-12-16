@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { conversationSchema } from '@linksense/shared'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconSidebarToggle } from './icons'
 
@@ -26,13 +27,89 @@ interface Props {
   title: string
   sidebarOpen: boolean
   onOpenSidebar: () => void
-  onRename?: () => void
+  onRename?: (title: string) => Promise<void>
+  renameKey?: string | null
   mode?: ReactNode
   actions?: ReactNode
 }
 
-export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, mode, actions }: Props) {
+export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, renameKey, mode, actions }: Props) {
   const { t } = useTranslation()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(title)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const savingRef = useRef(false)
+  const closing = useRef(false)
+  const renameIdentity = useRef(renameKey)
+
+  useEffect(() => {
+    if (renameIdentity.current === renameKey) return
+    renameIdentity.current = renameKey
+    closing.current = true
+    savingRef.current = false
+    setEditing(false)
+    setSaving(false)
+    setFailed(false)
+    setDraft(title)
+  }, [renameKey, title])
+
+  useLayoutEffect(() => {
+    if (!editing) return
+    const field = input.current
+    if (!field) return
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(field.value.length, field.value.length)
+  }, [editing])
+
+  const startRename = () => {
+    if (!onRename || savingRef.current) return
+    closing.current = false
+    setDraft(title)
+    setFailed(false)
+    setEditing(true)
+  }
+
+  const cancelRename = () => {
+    if (savingRef.current) return
+    closing.current = true
+    setDraft(title)
+    setFailed(false)
+    setEditing(false)
+  }
+
+  const commitRename = async (fromBlur = false) => {
+    if (!onRename || savingRef.current || closing.current) return
+    const next = draft.trim()
+    if (!next) {
+      if (fromBlur) cancelRename()
+      return
+    }
+    if (next === title) {
+      closing.current = true
+      setDraft(title)
+      setFailed(false)
+      setEditing(false)
+      return
+    }
+    savingRef.current = true
+    setSaving(true)
+    setFailed(false)
+    try {
+      await onRename(next)
+      closing.current = true
+      setDraft(next)
+      setEditing(false)
+    } catch {
+      setFailed(true)
+      window.requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
   return (
     <header className={`titlebar main-titlebar${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
       {!sidebarOpen && (
@@ -46,18 +123,48 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, m
           <IconSidebarToggle open={false} size={17} />
         </button>
       )}
-      <div className="main-title" title={title}>
-        {onRename ? (
-          <button type="button" className="main-title-rename" aria-haspopup="dialog" aria-keyshortcuts="F2"
+      <div className={`main-title${editing ? ' is-editing' : ''}`} title={editing ? undefined : title}>
+        {editing ? (
+          <span className="main-title-edit">
+            <input
+              ref={input}
+              className="main-title-input"
+              aria-label={t('nav.chatName')}
+              aria-invalid={failed || undefined}
+              aria-busy={saving || undefined}
+              value={draft}
+              maxLength={conversationSchema.shape.title.maxLength ?? undefined}
+              readOnly={saving}
+              onChange={event => {
+                setDraft(event.currentTarget.value)
+                setFailed(false)
+              }}
+              onBlur={() => void commitRename(true)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void commitRename()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  cancelRename()
+                }
+              }}
+            />
+            {failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
+          </span>
+        ) : onRename ? (
+          <span className="main-title-rename no-drag" tabIndex={0} aria-keyshortcuts="F2"
             aria-description={t('nav.renameChat')}
-            onClick={onRename}
+            onDoubleClick={startRename}
             onKeyDown={event => {
               if (event.key !== 'F2') return
               event.preventDefault()
-              onRename()
+              startRename()
             }}>
             {title}
-          </button>
+          </span>
         ) : title}
       </div>
       {mode}

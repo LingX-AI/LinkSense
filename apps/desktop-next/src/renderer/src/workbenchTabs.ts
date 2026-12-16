@@ -26,7 +26,14 @@ export type ChangeWorkbenchTab = WorkbenchTabBase & {
 }
 
 export type SideChatWorkbenchTab = WorkbenchTabBase & { kind: 'side-chat'; target: SideChatTarget }
-export type LocalWorkbenchTab = WorkbenchTab | ChangeWorkbenchTab | SideChatWorkbenchTab
+export type BrowserWorkbenchTab = WorkbenchTabBase & { kind: 'browser' }
+export type LocalWorkbenchTab = WorkbenchTab | ChangeWorkbenchTab | SideChatWorkbenchTab | BrowserWorkbenchTab
+
+export const browserWorkbenchTabKey = 'browser'
+
+export function browserWorkbenchTab(label: string, taskId = ''): BrowserWorkbenchTab {
+  return { kind: 'browser', key: browserWorkbenchTabKey, taskId, label }
+}
 
 export interface WorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab> {
   hiddenByTask?: Record<string, boolean>

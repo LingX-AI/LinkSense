@@ -9,7 +9,9 @@ import type { ChangeWorkbenchTab, LocalWorkbenchTab, WorkbenchTab } from './work
 import { cloudFileSize } from './cloudAttachments'
 import { ChangeReviewContent } from './ChangeReview'
 import { SideChatPanel } from './SideChatPanel'
-import type { Message } from '../../shared/protocol'
+import { BrowserPanel } from './BrowserWorkspace'
+import type { AvailableCommand, Message } from '../../shared/protocol'
+import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
 
 interface Props {
@@ -25,6 +27,10 @@ interface Props {
   onReveal: (tab: WorkbenchTab) => void
   onOpenPublished: (tab: WorkbenchTab) => void
   onRequestRevision?: (request: string) => void
+  onBringToMain?: (text: string) => void
+  onSendToMain?: (text: string) => Promise<boolean>
+  commands?: AvailableCommand[]
+  onCommand?: (command: DesktopCommand, argument: string) => boolean
 }
 
 function ChangesTab({ tab, messages, projectPath, onOpenChangedFile, onRequestRevision }: Pick<Props,
@@ -53,6 +59,10 @@ export function WorkbenchPanel({
   onReveal,
   onOpenPublished,
   onRequestRevision,
+  onBringToMain,
+  onSendToMain,
+  commands,
+  onCommand,
   onHide,
 }: Props) {
   const { t } = useTranslation()
@@ -76,7 +86,8 @@ export function WorkbenchPanel({
           tabs={tabs.map(tab => ({
             key: tab.key,
             label: tab.label,
-            ...(tab.kind === 'changes' || tab.kind === 'side-chat' ? { kind: tab.kind } : { title: tab.preview.path }),
+            ...(tab.kind === 'changes' || tab.kind === 'side-chat' || tab.kind === 'browser'
+              ? { kind: tab.kind } : { title: tab.preview.path }),
           }))}
           activeKey={active.key}
           onSelect={onSelect}
@@ -108,14 +119,16 @@ export function WorkbenchPanel({
       </div>}
       <div className="workbench-tabpanels">
         {active.kind !== 'side-chat' && <section
-          className="workbench-tabpanel"
+          className={`workbench-tabpanel${active.kind === 'browser' ? ' browser-tabpanel' : ''}`}
           role="tabpanel"
           id={`${id}-panel`}
           aria-labelledby={`${id}-tab-${tabs.findIndex(tab => tab.key === active.key)}`}
           key={active.key}
-          tabIndex={0}
+          tabIndex={active.kind === 'browser' ? undefined : 0}
         >
-          {active.kind === 'changes' ? (
+          {active.kind === 'browser' ? (
+            <BrowserPanel />
+          ) : active.kind === 'changes' ? (
             <ChangesTab tab={active} messages={messages} projectPath={projectPath}
               onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
           ) : active.kind === 'artifact' ? (
@@ -123,7 +136,7 @@ export function WorkbenchPanel({
           ) : (
             <ProjectFilePanel file={active.preview} onOpen={() => onOpen(active)} />
           )}
-          {active.kind !== 'changes' && <PreviewRevisionActions
+          {active.kind !== 'changes' && active.kind !== 'browser' && <PreviewRevisionActions
             name={active.kind === 'project-file' ? active.preview.relativePath : active.preview.name}
             localFile={active}
             previous={active.previous}
@@ -133,7 +146,8 @@ export function WorkbenchPanel({
         {tabs.map((tab, index) => tab.kind === 'side-chat' && (
           <section key={tab.key} className="workbench-tabpanel" role="tabpanel" hidden={tab.key !== active.key}
             id={tab.key === active.key ? `${id}-panel` : undefined} aria-labelledby={`${id}-tab-${index}`}>
-            <SideChatPanel tab target={tab.target} onClose={() => onClose(tab.key)} />
+            <SideChatPanel tab target={tab.target} onBringToMain={onBringToMain} onSendToMain={onSendToMain}
+              commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
           </section>
         ))}
       </div>

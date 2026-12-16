@@ -1,5 +1,16 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, MousePointer2, Plus, RotateCw, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -12,11 +23,35 @@ import {
 import { measureViewBounds } from './measureViewBounds'
 import './browserWorkspace.css'
 
-const mac = navigator.platform.startsWith('Mac')
+interface InAppBrowserController {
+  state: DesktopBrowserState | null
+  visible: boolean
+  tabActive: boolean
+  send: (command: DesktopBrowserCommand) => Promise<void>
+  sendAnnotation: (command: DesktopBrowserAnnotationCommand) => Promise<void>
+  activate: () => void
+  deactivate: () => void
+  hide: () => Promise<void>
+  toggle: () => Promise<void>
+  setOccluded: (active: boolean) => void
+}
 
-export function BrowserWorkspace() {
+const InAppBrowserContext = createContext<InAppBrowserController | null>(null)
+
+export function useInAppBrowser(): InAppBrowserController {
+  const value = useContext(InAppBrowserContext)
+  if (!value) throw new Error('useInAppBrowser must be used inside BrowserWorkspaceProvider')
+  return value
+}
+
+export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DesktopBrowserState | null>(null)
-  const wasVisible = useRef(false)
+  const [tabActive, setTabActive] = useState(false)
+  const previousVisible = useRef(false)
+  const previousStateVisible = useRef(false)
+  const previousActivation = useRef<number | null>(null)
+  const occluders = useRef(0)
+
   useEffect(() => {
     let subscribed = true
     let receivedState = false
@@ -29,24 +64,86 @@ export function BrowserWorkspace() {
     }, () => undefined)
     return () => { subscribed = false; unsubscribe() }
   }, [])
+
   useEffect(() => {
-    if (wasVisible.current && !state?.visible) {
+    if (!state) return
+    if (!state.visible) setTabActive(false)
+    else if (!previousStateVisible.current || previousActivation.current === null ||
+      state.activation !== previousActivation.current) setTabActive(true)
+    previousStateVisible.current = state.visible
+    previousActivation.current = state.activation
+  }, [state])
+
+  useEffect(() => {
+    if (previousVisible.current && !state?.visible) {
       requestAnimationFrame(() => requestAnimationFrame(() => focusBrowserAnnotationComposer()))
     }
-    wasVisible.current = !!state?.visible
+    previousVisible.current = !!state?.visible
   }, [state?.visible])
+
+  const send = useCallback((command: DesktopBrowserCommand) => window.linksense.inAppBrowser(command), [])
+  const setOccluded = useCallback((active: boolean) => {
+    const wasOccluded = occluders.current > 0
+    occluders.current = Math.max(0, occluders.current + (active ? 1 : -1))
+    const occluded = occluders.current > 0
+    if (wasOccluded !== occluded) void send({ type: 'occlude', occluded }).catch(() => undefined)
+  }, [send])
+  const sendAnnotation = useCallback(
+    (command: DesktopBrowserAnnotationCommand) => window.linksense.inAppBrowserAnnotation(command),
+    [],
+  )
+  const activate = useCallback(() => setTabActive(true), [])
+  const deactivate = useCallback(() => setTabActive(false), [])
+  const hide = useCallback(() => window.linksense.inAppBrowser({ type: 'hide' }), [])
+  const visible = Boolean(state?.visible)
+  const toggle = useCallback(async () => {
+    if (!visible) {
+      setTabActive(true)
+      await window.linksense.inAppBrowser({ type: 'show' })
+    } else if (!tabActive) {
+      setTabActive(true)
+    } else {
+      await window.linksense.inAppBrowser({ type: 'hide' })
+    }
+  }, [tabActive, visible])
+
   useEffect(() => subscribeBrowserAnnotationCommands(command => {
     void window.linksense.inAppBrowserAnnotation(command).catch(() => undefined)
   }), [])
-  if (!state?.visible) return null
-  const active = state.tabs.find(tab => tab.id === state.activeId)
-  if (!active) return null
-  return createPortal(<BrowserPanel state={state} active={active} />, document.body)
+
+  const onAnnotationEvent = useEffectEvent((event: Parameters<Parameters<typeof window.linksense.onInAppBrowserAnnotation>[0]>[0]) => {
+    if (event.type === 'commit') {
+      void window.linksense.inAppBrowser({ type: 'hide' }).catch(() => undefined)
+      return
+    }
+    emitBrowserAnnotationEvent(event)
+  })
+
+  useEffect(() => window.linksense.onInAppBrowserAnnotation(onAnnotationEvent), [])
+
+  const value = useMemo<InAppBrowserController>(() => ({
+    state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle, setOccluded,
+  }), [state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle, setOccluded])
+
+  return <InAppBrowserContext.Provider value={value}>{children}</InAppBrowserContext.Provider>
 }
 
-function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: DesktopBrowserTab }) {
+export function BrowserPanel({ onHide, className = '' }: { onHide?: () => void; className?: string } = {}) {
+  const browser = useInAppBrowser()
+  const { state } = browser
+  const active = state?.tabs.find(tab => tab.id === state.activeId)
+  if (!state?.visible || !active) return null
+  return <BrowserPanelContent state={state} active={active} browser={browser} onHide={onHide} className={className} />
+}
+
+function BrowserPanelContent({ state, active, browser, onHide, className }: {
+  state: DesktopBrowserState
+  active: DesktopBrowserTab
+  browser: InAppBrowserController
+  onHide?: () => void
+  className: string
+}) {
   const { t, i18n } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const page = useId()
@@ -57,20 +154,18 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
 
   function send(command: DesktopBrowserCommand) {
     setCommandFailed(false)
-    void window.linksense.inAppBrowser(command).catch(() => setCommandFailed(true))
+    void browser.send(command).catch(() => setCommandFailed(true))
   }
   function sendAnnotation(command: DesktopBrowserAnnotationCommand) {
     setCommandFailed(false)
-    void window.linksense.inAppBrowserAnnotation(command).catch(() => setCommandFailed(true))
+    void browser.sendAnnotation(command).catch(() => setCommandFailed(true))
   }
 
   useLayoutEffect(() => {
-    const element = dialog.current
     const surface = viewport.current
-    if (!element || !surface) return
-    element.showModal()
+    if (!surface) return
     const layout = () => {
-      void window.linksense.inAppBrowser({ type: 'bounds', bounds: measureViewBounds(surface) })
+      void browser.send({ type: 'bounds', bounds: measureViewBounds(surface) })
         .catch(() => setCommandFailed(true))
     }
     layout()
@@ -78,9 +173,9 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
     observer.observe(surface)
     return () => {
       observer.disconnect()
-      element.close()
+      void browser.send({ type: 'bounds', bounds: { x: 0, y: 0, width: 0, height: 0 } }).catch(() => undefined)
     }
-  }, [])
+  }, [browser.send])
 
   useLayoutEffect(() => {
     tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -135,27 +230,11 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
     })
   }, [i18n.language, theme, t])
 
-  const onAnnotationEvent = useEffectEvent((event: Parameters<Parameters<typeof window.linksense.onInAppBrowserAnnotation>[0]>[0]) => {
-    if (event.type === 'commit') {
-      send({ type: 'hide' })
-      return
-    }
-    emitBrowserAnnotationEvent(event)
-  })
-
-  useEffect(() => window.linksense.onInAppBrowserAnnotation(onAnnotationEvent), [])
-
   const canAddTab = state.tabs.length < desktopBrowserTabLimit
   return (
-    <dialog ref={dialog} className="browser-workspace" aria-label={t('inAppBrowser.title')}
-      onCancel={event => { event.preventDefault(); send({ type: 'hide' }) }}>
-      <header className={`titlebar main-titlebar browser-titlebar${mac ? ' with-traffic-lights' : ''}`}>
-        <button className="icon-btn browser-return" type="button" title={t('nav.backToApp')}
-          aria-label={t('nav.backToApp')} onClick={() => send({ type: 'hide' })}>
-          <ArrowLeft size={16} aria-hidden="true" />
-          <span>{t('nav.backToApp')}</span>
-        </button>
-        <div className="browser-tabs no-drag" ref={tabs} role="tablist" aria-label={t('inAppBrowser.tabs')}
+    <section className={`browser-panel${className ? ` ${className}` : ''}`} aria-label={t('inAppBrowser.title')}>
+      <header className="browser-panel-header">
+        <div className="browser-tabs" ref={tabs} role="tablist" aria-label={t('inAppBrowser.tabs')}
           onKeyDown={event => {
             if (!(event.target instanceof HTMLButtonElement) || event.target.role !== 'tab' ||
                 event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
@@ -195,6 +274,12 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
           onClick={() => send({ type: 'new-tab' })}>
           <Plus size={17} aria-hidden="true" />
         </button>
+        {onHide && (
+          <button className="icon-btn browser-panel-close" type="button" title={t('inAppBrowser.close')}
+            aria-label={t('inAppBrowser.close')} onClick={onHide}>
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
       </header>
       <div className="browser-toolbar" role="group" aria-label={t('inAppBrowser.navigation')}>
         <button className="icon-btn" type="button" disabled={!active.canGoBack} title={t('inAppBrowser.back')}
@@ -249,7 +334,7 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
           <p>{t('inAppBrowser.empty')}</p>
         </div>}
       </div>
-    </dialog>
+    </section>
   )
 }
 

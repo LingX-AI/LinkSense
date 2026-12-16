@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { DiscoverModelsInput, ModelProviderModel, ModelProviderSettingsSummary, ModelProviderSummary, SaveModelProviderItem, SaveModelProvidersInput } from '../../shared/model-providers'
+import { normalizeLinkSenseServerUrl } from '../../shared/linksense-server-url.ts'
 
 export type DraftState = 'clean' | 'dirty' | 'saving'
 export interface ProviderDraft extends SaveModelProviderItem {
@@ -11,11 +12,11 @@ export interface ProviderDraft extends SaveModelProviderItem {
 // Local validation for inline feedback. Main still validates each IPC request.
 const httpUrl = z.url({ protocol: /^https?$/u })
 export function cleanSettingsUrl(value: string, kind: 'server' | 'provider'): string | null {
+  if (kind === 'server') return normalizeLinkSenseServerUrl(value)
   const parsed = httpUrl.safeParse(value.trim())
   if (!parsed.success || /[?#]/u.test(parsed.data)) return null
   const url = new URL(parsed.data)
   if (url.username || url.password) return null
-  if (kind === 'server') return url.pathname === '/' ? url.origin : null
   return url.href.replace(/\/+$/u, '')
 }
 

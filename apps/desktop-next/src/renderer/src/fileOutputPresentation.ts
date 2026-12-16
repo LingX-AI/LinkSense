@@ -35,3 +35,15 @@ export function fileOutputsFromParts(parts: Part[]): FileOutput[] {
   }
   return [...outputs.values()]
 }
+
+function pathKey(path: string) {
+  return path.replaceAll('\\', '/').replace(/\/+$/u, '')
+}
+
+export function withoutChangedFileOutputs(
+  outputs: readonly FileOutput[],
+  changedPaths: Iterable<string>,
+): FileOutput[] {
+  const changed = new Set([...changedPaths].map(pathKey))
+  return outputs.filter(({ reference }) => !reference.path || !changed.has(pathKey(reference.path)))
+}

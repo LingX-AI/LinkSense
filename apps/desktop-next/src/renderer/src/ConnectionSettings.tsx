@@ -132,7 +132,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
                 ref={input}
                 name="serverOrigin"
                 required
-                type="url"
+                type="text"
                 inputMode="url"
                 autoComplete="url"
                 spellCheck={false}
@@ -141,6 +141,11 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
                 aria-describedby={instanceError ? 'settings-server-error' : 'settings-server-heading-description'}
                 value={serverOrigin}
                 readOnly={checking || authBusy}
+                onBlur={() => {
+                  if (editedOrigin === null) return
+                  const normalized = cleanSettingsUrl(editedOrigin, 'server')
+                  if (normalized) setEditedOrigin(normalized)
+                }}
                 onChange={event => {
                   setEditedOrigin(event.currentTarget.value)
                   setInstance(null)

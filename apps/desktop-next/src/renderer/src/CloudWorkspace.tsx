@@ -1,6 +1,6 @@
 import type { ThreadPosition } from './threadWindow'
 import { DEFAULT_AI_HARNESS } from '@linksense/shared'
-import { Bot } from 'lucide-react'
+import { Bot, Globe } from 'lucide-react'
 import { cloudAgentName } from './taskStart'
 import {
   useCallback,
@@ -34,7 +34,7 @@ import {
   CloudPlanReviewCard,
   CloudUserInputCard,
 } from './CloudAttention'
-import { LocationIcon, TaskLocationPicker } from './ExecutionModeSwitch'
+import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { cloudAccount, type CloudHistory } from './useCloudHistory'
 import { combineDraftText, draftKey, readDraft, saveDraft } from './taskDrafts'
 import { useCloudModelPreference } from './useCloudModelPreference'
@@ -46,9 +46,11 @@ import { ComposerSessionIdentity } from './ComposerContextBar'
 import { useCloudSessionStats } from './useCloudSessionStats'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
 import { SessionReview } from './SessionReview'
+import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
 import { SideChatPanel } from './SideChatPanel'
+import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatTarget } from '../../shared/side-chat'
 import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
 import { DesktopTitlebar } from './DesktopTitlebar'
@@ -76,6 +78,7 @@ import {
   setWorkbenchVisibility,
   type WorkbenchState,
 } from './workbenchTabs'
+import { useWorkspaceSplit } from './workspaceSplit'
 import {
   cloudAttachmentDraft,
   mergeCloudAttachments,
@@ -143,7 +146,7 @@ interface Props {
   onReceiveDraft?: () => void
   onOpenSettings: () => void
   onOpenUsage?: () => void
-  onRenameChat: (id: string, title: string) => void
+  onRenameChat: (id: string, title: string) => Promise<void>
   onBrowseKnowledge: () => void
 }
 
@@ -197,6 +200,7 @@ export function CloudWorkspace({
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, selectedId ?? 'cloud-draft')
+  const browser = useInAppBrowser()
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const addReviewDraft = useCallback((request: string) => {
@@ -204,6 +208,12 @@ export function CloudWorkspace({
     setDraft(previous => appendRevisionRequest(previous, request))
     requestAnimationFrame(() => input?.focus({ preventScroll: true }))
   }, [])
+  const bringSideChatToMain = useCallback((text: string) => {
+    const message = sideChatMessageForMain(t('conversationActions.sideChatOrigin'), text)
+    if (!message) return
+    setDraft(current => combineDraftText(current, message))
+    requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
+  }, [t])
   const detailGeneration = useRef(0)
   const [composerSession, setComposerSession] = useState(0)
   const streamConversation = useRef<string | null>(null)
@@ -229,7 +239,23 @@ export function CloudWorkspace({
     ? selectedTabForTask(previewTabs, selectedId) : null
   const previewFile = activeFileTab?.file ?? null
   const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
+  const browserActive = browser.visible && browser.tabActive
   const activeSideChat = sideChat?.taskId === selectedId ? sideChat : null
+  const workbenchOpen = previewOpen || Boolean(activeSideChat) || browserActive
+  const workbenchPanelKey = browserActive
+    ? 'browser'
+    : activeSideChat ? 'side-chat' : previewOpen ? 'file' : null
+  const workspaceShellRef = useRef<HTMLDivElement | null>(null)
+  const attachWorkspaceShell = useCallback((node: HTMLDivElement | null) => {
+    workspaceShellRef.current = node
+    setReviewHost(visible ? node : null)
+  }, [visible])
+  const workspaceSplit = useWorkspaceSplit({
+    shellRef: workspaceShellRef,
+    open: visible && workbenchOpen,
+    panelKey: workbenchPanelKey,
+    label: t('workbench.resizePanel'),
+  })
   const currentPreview = previewResult?.file === previewFile ? previewResult : null
   const failedPreviewFile = currentPreview && currentPreview.error !== undefined ? currentPreview.file : null
   const cloudTasksAvailable =
@@ -283,6 +309,12 @@ export function CloudWorkspace({
   const checkingModel = showModels && !transcript.busy && harness !== 'codex' && models.loading
   const composerBlocker =
     cloudBlocker ?? (detailLoading || missingSnapshot ? t('cloud.blocker.loadingTask') : null)
+
+  useEffect(() => {
+    if (!visible || composerBlocker) return
+    const frame = window.requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [composerBlocker, selectedId, visible])
 
   useEffect(() => {
     if (!visible || !connectionScope || selectedId || initialConversationId) return
@@ -495,8 +527,9 @@ export function CloudWorkspace({
 
   const openCloudFile = useCallback((file: LinkSenseCloudFile) => {
     if (!cloudFileReference(file) || file.conversation_id !== selectedRef.current) return
+    browser.deactivate()
     setPreviewTabs(current => openCloudFileTab(current, file, failedPreviewFile))
-  }, [failedPreviewFile])
+  }, [browser.deactivate, failedPreviewFile])
 
   useEffect(() => {
     if (!previewFile) return
@@ -702,6 +735,7 @@ export function CloudWorkspace({
 
   const toggleCloudPreview = () => {
     if (!selectedId) return
+    if (!previewOpen) browser.deactivate()
     setPreviewTabs(current => setWorkbenchVisibility(current, selectedId, !previewOpen))
     if (previewOpen) previewToggleRef.current?.focus()
   }
@@ -1271,14 +1305,12 @@ export function CloudWorkspace({
       <main className={`main cloud-app${visible ? '' : ' is-hidden'}`} aria-hidden={!visible} inert={!visible}>
         <DesktopTitlebar
           title={title}
-          onRename={selectedId && selected?.title && connectionScope ? () => onRenameChat(selectedId, title) : undefined}
+          renameKey={selectedId ?? 'draft'}
+          onRename={selectedId && selected?.title && connectionScope ? async nextTitle => {
+            await onRenameChat(selectedId, nextTitle)
+          } : undefined}
           sidebarOpen={sidebarOpen}
           onOpenSidebar={() => onSidebarOpenChange(true)}
-          mode={selectedId && (
-            <span className="execution-mode-badge">
-              <LocationIcon location="cloud" />{t('mode.cloud')}
-            </span>
-          )}
           actions={
             <>
               {streamState?.conversationId === selectedId && (
@@ -1296,14 +1328,23 @@ export function CloudWorkspace({
               )}
               {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
-                  host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat)}
+                  host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
                   projectName={sessionProject} agentName={cloudAgentName[harness]}
                   modelName={sessionModel?.display_name ?? sessionModelId}
                   onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
-                  onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)}
                   onAddReview={composerBlocker ? undefined : addReviewDraft} />
               )}
-              {activeFileTab && (
+              <button
+                type="button"
+                className="icon-btn browser-toggle"
+                aria-label={t('inAppBrowser.title')}
+                aria-pressed={browserActive}
+                title={t('inAppBrowser.title')}
+                onClick={() => void browser.toggle().catch(() => undefined)}
+              >
+                <Globe size={17} aria-hidden="true" />
+              </button>
+              {activeFileTab && !browserActive && (
                 <button
                   type="button"
                   className="icon-btn preview-toggle"
@@ -1320,7 +1361,11 @@ export function CloudWorkspace({
           }
         />
 
-        <div ref={visible ? setReviewHost : null} className={`workspace-shell${previewOpen || activeSideChat ? ' has-workbench' : ''}`}>
+        <div
+          ref={attachWorkspaceShell}
+          className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}${workspaceSplit.customWidth ? ' has-custom-workbench' : ''}`}
+          style={workspaceSplit.style}
+        >
           <div className="cloud-workspace">
             {!signedIn ? (
               <section className="cloud-gate">
@@ -1386,7 +1431,10 @@ export function CloudWorkspace({
                         composerInput.current?.focus({ preventScroll: true })
                       } : undefined}
                       onSideChat={selectedId && connectionScope && harness === 'codex' && !managedApplication && !missingSnapshot
-                        ? source => setSideChat({ location: 'cloud', taskId: selectedId, accountScope: connectionScope, source })
+                        ? source => {
+                            browser.deactivate()
+                            setSideChat({ location: 'cloud', taskId: selectedId, accountScope: connectionScope, source })
+                          }
                         : undefined}
                       savedScrollTop={selectedId ? threadPositions.current.get(selectedId) : undefined}
                       onRememberScroll={rememberThreadScroll}
@@ -1436,10 +1484,9 @@ export function CloudWorkspace({
                           <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                         </span>
                       </>
-                    ) : <ComposerSessionIdentity location="cloud" project={sessionProject}
-                      agent={missingSnapshot ? null : cloudAgentName[harness]} />}
+                    ) : <ComposerSessionIdentity location="cloud" project={sessionProject} />}
                     draftControls={selectedId === null && !detailLoading && !sending ? (
-                      <TaskSuggestions inputRef={composerInput} onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
+                      <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                     ) : null}
                     value={draft}
                     resources={resources ?? []}
@@ -1467,10 +1514,14 @@ export function CloudWorkspace({
               />
             )}
           </div>
-          {visible && activeSideChat && <SideChatPanel
+          {workspaceSplit.handleProps && (
+            <div className="workspace-splitter" {...workspaceSplit.handleProps} />
+          )}
+          {visible && browserActive && <BrowserPanel className="preview-pane" onHide={() => void browser.hide().catch(() => undefined)} />}
+          {visible && !browserActive && activeSideChat && <SideChatPanel
             key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}
-            onClose={() => setSideChat(null)} />}
-          {visible && !activeSideChat && previewOpen && previewFile && (
+            onBringToMain={bringSideChatToMain} onClose={() => setSideChat(null)} />}
+          {visible && !browserActive && !activeSideChat && previewOpen && previewFile && (
             <CloudFilePanel
               file={previewFile}
               tabs={previewTabs.tabs}

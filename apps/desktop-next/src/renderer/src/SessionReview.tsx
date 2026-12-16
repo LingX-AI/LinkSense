@@ -1,12 +1,13 @@
-import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
-import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, ListChecks, PanelRight, X } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, List, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Message } from '../../shared/protocol'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
+import { useInAppBrowser } from './BrowserWorkspace'
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 
@@ -22,7 +23,6 @@ interface Props {
   messages: Message[]
   onOpen: (file: ReviewFile) => void
   onOpenChanges?: (path?: string) => void
-  onReview?: (prompt: string) => void
   onAddReview?: (request: string) => void
 }
 
@@ -92,7 +92,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen, onReview } = props
+  const { messages, source, taskId, projectPath, onOpen } = props
   const { t } = useTranslation()
   const current = useDeferredValue(messages)
   const { files, tools, changes, openable } = useMemo(() => {
@@ -107,58 +107,52 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const [toolLimit, setToolLimit] = useState(12)
   const section = (id: ReviewSectionId) => ({ open: !folded.includes(id), onToggle: () => onToggle(id) })
   return (
-    <>
-      <div className="session-review-scroll">
-        <ReviewSection label={t('sessionDetails.environment')} {...section('environment')}>
-          <SessionEnvironment {...props} />
-        </ReviewSection>
-        {files.length > 0 && <ReviewSection label={t('sessionDetails.outputs')} summary={files.length} {...section('outputs')}>
-          {files.slice(0, fileLimit).map(file => (
-            <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}
-              title={file.kind === 'file' ? file.path : file.name}>
-              <FileCode2 size={15} /><bdi>{file.name}</bdi>
-              {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
-            </button>
-          ))}
-          {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
-        </ReviewSection>}
-        {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
-          <button type="button" className="session-entry session-change-summary" onClick={() => onDiff({ files: changes, openable })}>
-            <bdi>{t('changeReview.title')}</bdi>
-            <ChangeCounts files={changes} showPartial />
+    <div className="session-review-scroll">
+      <ReviewSection label={t('sessionDetails.environment')} {...section('environment')}>
+        <SessionEnvironment {...props} />
+      </ReviewSection>
+      {files.length > 0 && <ReviewSection label={t('sessionDetails.outputs')} summary={files.length} {...section('outputs')}>
+        {files.slice(0, fileLimit).map(file => (
+          <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}
+            title={file.kind === 'file' ? file.path : file.name}>
+            <FileCode2 size={15} /><bdi>{file.name}</bdi>
+            {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
           </button>
-          <div className="session-change-list">
-            {changes.slice(0, changeLimit).map(file => (
-              <ChangedFileButton key={file.path} file={file} project={projectPath}
-                onClick={() => onDiff({ files: changes, path: file.path, openable })} />
-            ))}
-          </div>
-          {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
-        </ReviewSection>}
-        {tools.length > 0 && <ReviewSection label={t('workspace.activity')} summary={tools.length} {...section('activity')}>
-          {tools.slice(0, toolLimit).map(tool => {
-            const Icon = statusIcons[tool.status]
-            return (
-              <div key={tool.key} className={`session-entry state-${tool.status}`}>
-                <Icon size={14} aria-label={t(`workspace.${tool.status}`)} role="img" />
-                <bdi title={tool.title}>{tool.title || t('workspace.activity')}</bdi>
-              </div>
-            )
-          })}
-          {toolLimit < tools.length && <button type="button" className="session-more" onClick={() => setToolLimit(n => n + 24)}>{t('workspace.more')}</button>}
-        </ReviewSection>}
-      </div>
-      {onReview && <footer>
-        <button type="button" className="btn" onClick={() => onReview(t('workspace.followUp'))}>
-          <ListChecks size={15} />{t('workspace.askReview')}
+        ))}
+        {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
+      </ReviewSection>}
+      {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
+        <button type="button" className="session-entry session-change-summary" onClick={() => onDiff({ files: changes, openable })}>
+          <bdi>{t('changeReview.title')}</bdi>
+          <ChangeCounts files={changes} showPartial />
         </button>
-      </footer>}
-    </>
+        <div className="session-change-list">
+          {changes.slice(0, changeLimit).map(file => (
+            <ChangedFileButton key={file.path} file={file} project={projectPath}
+              onClick={() => onDiff({ files: changes, path: file.path, openable })} />
+          ))}
+        </div>
+        {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
+      </ReviewSection>}
+      {tools.length > 0 && <ReviewSection label={t('workspace.activity')} summary={tools.length} {...section('activity')}>
+        {tools.slice(0, toolLimit).map(tool => {
+          const Icon = statusIcons[tool.status]
+          return (
+            <div key={tool.key} className={`session-entry state-${tool.status}`}>
+              <Icon size={14} aria-label={t(`workspace.${tool.status}`)} role="img" />
+              <bdi title={tool.title}>{tool.title || t('workspace.activity')}</bdi>
+            </div>
+          )
+        })}
+        {toolLimit < tools.length && <button type="button" className="session-more" onClick={() => setToolLimit(n => n + 24)}>{t('workspace.more')}</button>}
+      </ReviewSection>}
+    </div>
   )
 }
 
 export function SessionReview(props: Props) {
   const { t } = useTranslation()
+  const browser = useInAppBrowser()
   const { host, taskId, source, projectPath, previewOpen, onOpenChanges } = props
   const project = source === 'local' ? projectPath : null
   const [browse, setBrowse] = useState(false)
@@ -174,6 +168,12 @@ export function SessionReview(props: Props) {
   const panelId = useId()
   const label = t('workspace.reviewTitle')
   const dock = host && wide
+  const overlayOpen = (!dock && open) || diff !== null
+  useEffect(() => {
+    if (!overlayOpen) return
+    browser.setOccluded(true)
+    return () => browser.setOccluded(false)
+  }, [browser.setOccluded, overlayOpen])
   // The available space depends on the resizable sidebar, not just the window.
   useLayoutEffect(() => {
     if (!host) return
@@ -228,14 +228,7 @@ export function SessionReview(props: Props) {
           }
           if (onOpenChanges) onOpenChanges(selection.path)
           else setDiff(selection)
-        }}
-          onReview={props.onReview && (prompt => {
-            if (!dock) {
-              composing.current = true
-              setOpen(false)
-            }
-            props.onReview?.(prompt)
-          })} />
+        }} />
       )}
     </>
   }
@@ -247,7 +240,7 @@ export function SessionReview(props: Props) {
           <button ref={trigger} type="button" className="icon-btn session-review-toggle"
             aria-label={label} title={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => updateLayout({ ...layout, dockOpen: !dockOpen })}>
-            <PanelRight size={17} aria-hidden="true" />
+            <List size={17} aria-hidden="true" />
           </button>
           {dockOpen && createPortal(
             <aside id={panelId} className="session-review docked-review" aria-label={label}
@@ -266,7 +259,7 @@ export function SessionReview(props: Props) {
         }}>
           <Popover.Trigger ref={trigger} className="icon-btn session-review-toggle" title={label} aria-label={label}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
-            <PanelRight size={17} aria-hidden="true" />
+            <List size={17} aria-hidden="true" />
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>

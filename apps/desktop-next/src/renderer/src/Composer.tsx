@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { magpieFailureSchema } from '../../shared/model-providers'
 import type {
@@ -13,13 +13,17 @@ import type {
 } from '../../shared/protocol'
 import type { RunningMessageAction } from '../../shared/linksense'
 import {
-  draftsFromFiles,
   draftsFromParts,
-  draftsFromPaths,
   mergeDrafts,
   toAttachment,
   type AttachmentDraft,
 } from './attachmentDrafts'
+import {
+  ComposerAddMenu,
+  ComposerAttachments,
+  ComposerTextInput,
+  useComposerAttachments,
+} from './ComposerInput'
 import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, localRuntimeError, selectableEfforts } from './modelPresentation'
@@ -39,34 +43,21 @@ import { appendRevisionRequest } from './previewRevision'
 import { combineDraftText } from './taskDrafts'
 import { useDraftStorage } from './useDraftStorage'
 import {
-  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, File as IconFile, Hand as IconHand,
-  CornerUpRight, FolderPlus, ListPlus,
-  Paperclip as IconPaperclip, Plus as IconPlus, ShieldCheck as IconShield,
-  Square as IconStop, SquareSlash, TriangleAlert as IconWarning, X as IconClose,
+  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, Hand as IconHand,
+  CornerUpRight, ListPlus, ShieldCheck as IconShield,
+  Square as IconStop, TriangleAlert as IconWarning,
 } from 'lucide-react'
 import { useComposerCommands } from './ComposerCommands'
-import {
-  buildDesktopCommands, findSubmittedCommand, parseCommandSubmission, type DesktopCommand,
-} from './commandPresentation'
+import { buildDesktopCommands, type DesktopCommand } from './commandPresentation'
 import {
   composerCanSend,
-  composerGuideShortcut,
-  composerShortcut,
   focusComposerFromToolbar,
   runningMessageDelivery,
   type MessageDelivery,
-  usePendingAttachments,
-  useComposerDrop,
   useComposerSubmission,
 } from './useComposer'
 import { QueuedMessages, RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
-
-const ImageThumbnail = memo(function ImageThumbnail({ image }: {
-  image: Extract<AttachmentDraft, { type: 'image' }>
-}) {
-  return <img src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
-})
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 
@@ -154,7 +145,7 @@ interface Props {
   runningMessageAction: RunningMessageAction
   queuedMessages: LocalQueuedMessage[]
   onRecallQueued: (id: string) => Promise<Part[]>
-  incomingDraft: { text: string; revision?: boolean } | null
+  incomingDraft: { text: string; revision?: boolean; append?: boolean } | null
   onReceiveDraft: () => void
   browserAnnotations?: BrowserAnnotationDraft[]
   onBrowserAnnotationNote?: (id: string, note: string) => void
@@ -227,17 +218,39 @@ export function Composer({
   const set = (configId: string, value: string | boolean) => {
     if (agent) onSetConfig(agent, configId, value)
   }
-  const [{ attachments, attachmentNotice }, setFiles] = useState(() => ({
-    attachments: savedDraft?.attachments ?? [],
-    attachmentNotice: savedDraft?.missingFiles?.length
-      ? t('start.reselect', { files: savedDraft.missingFiles.join(', ') }) : null,
-  }))
-  const { pending: preparing, track } = usePendingAttachments()
-  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes)
+  const agentInfo = agents.find((a) => a.id === agent) ?? null
+  const noAgent = !agentInfo?.available
+  const needsChat = !hasChat
   const composerRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const {
+    attachments,
+    notice: attachmentNotice,
+    preparing,
+    dragging,
+    dragHandlers,
+    append: appendFiles,
+    addFiles,
+    pickFiles: pickAttachmentFiles,
+    pickFolder,
+    remove: removeAttachment,
+    clear: clearAttachments,
+    restore: restoreAttachments,
+    dismissNotice,
+  } = useComposerAttachments({
+    initialAttachments: savedDraft?.attachments ?? [],
+    initialNotice: savedDraft?.missingFiles?.length
+      ? t('start.reselect', { files: savedDraft.missingFiles.join(', ') }) : null,
+    dropDisabled: noAgent,
+    inputRef: textareaRef,
+  })
+  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes)
   useBrowserAnnotationFocus(textareaRef)
+
+  useEffect(() => {
+    textareaRef.current?.focus({ preventScroll: true })
+  }, [])
 
   useLayoutEffect(() => {
     onRememberDraft?.(() => ({ text, quotes, attachments, agent: draftAgent }))
@@ -252,7 +265,7 @@ export function Composer({
   }, [incomingQuote, onReceiveQuote])
 
   useEffect(() => {
-    if (!incomingDraft || (!draft && !incomingDraft.revision)) return
+    if (!incomingDraft || (!draft && !incomingDraft.revision && !incomingDraft.append)) return
     setText(previous => incomingDraft.revision
       ? appendRevisionRequest(previous, incomingDraft.text)
       : combineDraftText(previous, incomingDraft.text))
@@ -260,9 +273,6 @@ export function Composer({
     textareaRef.current?.focus()
   }, [draft, incomingDraft, onReceiveDraft])
 
-  const agentInfo = agents.find((a) => a.id === agent) ?? null
-  const noAgent = !agentInfo?.available
-  const needsChat = !hasChat
   const commandPickerEnabled = !noAgent && !needsChat
   const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
   const annotationAttachments = browserAnnotationAttachments(includedAnnotations)
@@ -296,39 +306,10 @@ export function Composer({
     : delivery === 'queue' ? 'runningMessages.queue' : 'chat.composer.sendMessage')
   const submissionEnabled = !unavailable && hasContent && !preparing
 
-  const failedToAttach = () => {
-    setFiles(previous => ({ ...previous, attachmentNotice: t('start.pickFailed') }))
-  }
-
-  const appendFiles = (incoming: AttachmentDraft[], notices: string[] = []) => {
-    setFiles(previous => {
-      // A previous batch can resolve, or a chip can be removed, while an image is decoding.
-      const merged = mergeDrafts(previous.attachments, incoming)
-      const warnings = [...notices, ...merged.duplicateNames.map(name => t('chat.composer.duplicateAttached', { name }))]
-      return { attachments: merged.drafts, attachmentNotice: warnings.length ? warnings.join(' · ') : null }
-    })
-  }
-  const addFiles = (files: Iterable<File>) => {
-    void track(async () => {
-      const { drafts, notices } = await draftsFromFiles(files, t)
-      appendFiles(drafts, notices)
-    }).catch(failedToAttach)
-  }
   const pickFiles = (suggestion?: string) => {
-    void track(async () => {
-      const paths = await window.linksense.pickFiles(true)
-      if (paths.length === 0) return
-      if (suggestion) setText(previous => appendSuggestion(previous, suggestion))
-      appendFiles(draftsFromPaths(paths))
-      textareaRef.current?.focus({ preventScroll: true })
-    }).catch(failedToAttach)
-  }
-  const pickFolder = () => {
-    void track(async () => {
-      const path = await window.linksense.pickDirectory()
-      if (path) appendFiles(draftsFromPaths([path]))
-      textareaRef.current?.focus({ preventScroll: true })
-    }).catch(failedToAttach)
+    void pickAttachmentFiles().then(paths => {
+      if (paths.length > 0 && suggestion) setText(previous => appendSuggestion(previous, suggestion))
+    })
   }
   const runComposerCommand = (command: DesktopCommand, argument: string): boolean => {
     switch (command.action) {
@@ -341,7 +322,7 @@ export function Composer({
       case 'context':
         return clickComposerControl(areaRef.current, '.context-usage-trigger')
       case 'add-dir':
-        pickFolder()
+        void pickFolder()
         return true
       default:
         return onCommand?.(command, argument) ?? false
@@ -352,12 +333,6 @@ export function Composer({
     commands: desktopCommands, enabled: commandPickerEnabled,
     loading: !status || status.state === 'starting', onCommand: runComposerCommand,
   })
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = [...e.clipboardData.files]
-    if (files.length === 0) return
-    e.preventDefault()
-    addFiles(files)
-  }
 
   const { submitting, submit: submitDraft } = useComposerSubmission({
     enabled: submissionEnabled,
@@ -371,7 +346,7 @@ export function Composer({
       setText('')
       setQuotes([])
       commandPicker.close()
-      setFiles({ attachments: [], attachmentNotice: null })
+      clearAttachments()
       const sent = await onSend(
         browserAnnotationPrompt(draftAnnotations, promptWithQuotes(draftQuotes, draftText)),
         [...draftAttachments.map(toAttachment), ...browserAnnotationAttachments(draftAnnotations).map(toAttachment)],
@@ -388,16 +363,10 @@ export function Composer({
         }))
         setText(current => combineDraftText(draftText, current))
         setQuotes(current => [...draftQuotes, ...current])
-        setFiles(current => ({
-          ...current, attachments: mergeDrafts(current.attachments, draftAttachments).drafts,
-        }))
+        restoreAttachments(draftAttachments)
       }
       return sent
     },
-  })
-  const { dragging, dragHandlers } = useComposerDrop({
-    disabled: noAgent,
-    onFiles: addFiles,
   })
   const canSend = composerCanSend({
     unavailable,
@@ -507,26 +476,6 @@ export function Composer({
         : t('chat.composer.startingAgent', { name: agentInfo.name })
       : null
 
-  const addEntries: MenuEntry[] = [{
-    id: 'attachments',
-    label: t('conversationActions.attachFiles'),
-    description: t('chat.composer.pasteAndDrop'),
-    icon: <IconPaperclip size={16} />,
-    onSelect: () => pickFiles(),
-  }, {
-    id: 'folder',
-    label: t('conversationActions.attachFolder'),
-    icon: <FolderPlus size={16} />,
-    onSelect: pickFolder,
-  }]
-  if (commandPickerEnabled) addEntries.push({
-    id: 'commands',
-    label: t('conversationActions.commands'),
-    description: t('chat.composer.fromActiveAgent'),
-    icon: <SquareSlash size={16} />,
-    onSelect: commandPicker.openFromAdd,
-  })
-
   const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const modeKind = currentMode?.kind ?? currentMode?.value
   const permissionLabel = t('start.permissionLabel')
@@ -534,8 +483,6 @@ export function Composer({
 
   return (
     <div className="composer-area" ref={areaRef}>
-      {commandPicker.panel}
-
       <QueuedMessages
         items={queuedMessages.map(item => ({
           id: item.id, text: item.text, attachmentCount: item.attachment_count, canRecall: true,
@@ -556,55 +503,12 @@ export function Composer({
           onRemove={id => onBrowserAnnotationRemove?.(id)}
           onSetIncluded={(id, included) => onBrowserAnnotationIncluded?.(id, included)}
         />
-        {attachments.length > 0 && (
-          <div className="attachments">
-            {attachments.map((a) => (
-              <div
-                key={a.id}
-                className={`attach attach-${a.type}`}
-                title={a.type === 'file' ? a.path : a.name}
-              >
-                {a.type === 'image' ? (
-                  <ImageThumbnail image={a} />
-                ) : (
-                  <>
-                    <IconFile size={14} />
-                    <span className="attach-name">{a.name}</span>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="attach-remove"
-                  aria-label={t('chat.composer.removeAttachment', {
-                    name: a.name,
-                  })}
-                  onClick={() => {
-                    setFiles(previous => ({
-                      ...previous, attachments: previous.attachments.filter(file => file.id !== a.id),
-                    }))
-                    textareaRef.current?.focus({ preventScroll: true })
-                  }}
-                >
-                  <IconClose size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        {attachmentNotice && (
-          <div className="attachment-notice" role="status">
-            <IconWarning size={13} />
-            <span>{attachmentNotice}</span>
-            <button
-              type="button"
-              className="icon-btn small"
-              onClick={() => setFiles(previous => ({ ...previous, attachmentNotice: null }))}
-              aria-label={t('chat.composer.dismissNotice')}
-            >
-              <IconClose size={12} />
-            </button>
-          </div>
-        )}
+        <ComposerAttachments
+          attachments={attachments}
+          notice={attachmentNotice}
+          onRemove={removeAttachment}
+          onDismissNotice={dismissNotice}
+        />
 
         {imageBlocked && (
           <p className="composer-hint image-input-warning" id={imageErrorId} role="alert">
@@ -612,43 +516,6 @@ export function Composer({
             {t('modelCapabilities.removeImages')}
           </p>
         )}
-        <div className="composer-command-input">
-          {commandPicker.overlay}
-          <textarea
-            {...commandPicker.inputProps}
-            ref={textareaRef}
-            aria-describedby={imageBlocked ? imageErrorId : undefined}
-            rows={1}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            aria-keyshortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
-            value={text}
-            onFocus={onPrepare}
-            onPaste={onPaste}
-            onKeyDown={(event) => {
-              if (commandPicker.handleKeyDown(event)) return
-              if (streaming && !commandPicker.open && composerGuideShortcut(event.nativeEvent)) {
-                event.preventDefault()
-                if (steerAvailable) submit('steer')
-                return
-              }
-              if (composerShortcut(event.nativeEvent) === 'Enter') {
-                event.preventDefault()
-                const submission = parseCommandSubmission(text)
-                if (submission) {
-                  const command = findSubmittedCommand(desktopCommands, submission.name)
-                  if (command?.action && runComposerCommand(command, submission.argument)) {
-                    setText('')
-                    commandPicker.close()
-                    return
-                  }
-                }
-                submit()
-              }
-            }}
-          />
-        </div>
-
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {streaming && hasContent && !preparing && !imageBlocked && (
           <p className="composer-hint" role="status">
@@ -669,10 +536,35 @@ export function Composer({
 
         <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <div className="composer-group">
-            <Menu plain className="composer-add" triggerClassName="plus composer-add-trigger"
-              trigger={<IconPlus size={18} />} entries={addEntries}
-              disabled={noAgent} ariaLabel={t('chat.composer.addFilesAria')} title={t('chat.composer.addFilesAria')} />
+            <ComposerAddMenu
+              className="composer-add"
+              triggerClassName="plus composer-add-trigger"
+              disabled={noAgent}
+              commandPickerEnabled={commandPickerEnabled}
+              onPickFiles={() => pickFiles()}
+              onPickFolder={() => void pickFolder()}
+              onOpenCommands={commandPicker.openFromAdd}
+            />
           </div>
+          <ComposerTextInput
+            inputRef={textareaRef}
+            value={text}
+            onChange={setText}
+            placeholder={placeholder}
+            ariaLabel={placeholder}
+            ariaDescribedBy={imageBlocked ? imageErrorId : undefined}
+            ariaKeyShortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
+            commandPicker={commandPicker}
+            commands={desktopCommands}
+            onCommand={runComposerCommand}
+            onSubmit={() => submit()}
+            onFocus={onPrepare}
+            onPasteFiles={addFiles}
+            guideShortcutEnabled={streaming}
+            onGuideShortcut={() => {
+              if (steerAvailable) submit('steer')
+            }}
+          />
           <div className="composer-group">
             {streaming && (
               <button
@@ -733,7 +625,8 @@ export function Composer({
             onManage={onManageAgents}
           />
         </>
-      ) : <ComposerSessionIdentity location="local" project={projectName} agent={preferredName} />}>
+      ) : <ComposerSessionIdentity project={projectName} />}>
+        {contextIndicator}
         <ModelPicker
           agents={agents}
           agent={agent}
@@ -771,11 +664,9 @@ export function Composer({
             title={t('chat.composer.moreOptions')}
           />
         )}
-        {contextIndicator}
       </ComposerContextBar>
       {draft && (
         <TaskSuggestions
-          inputRef={textareaRef}
           onBrowseKnowledge={onBrowseKnowledge}
           onPrompt={(prompt, needsFile) => {
             if (needsFile && !attachments.length) {

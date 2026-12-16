@@ -1,13 +1,25 @@
-import { useRef, type RefObject } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Bug, ChartColumn, CodeXml, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
-import { Menu } from './Menu'
+import { BookOpen, Bug, ChartColumn, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
+import brandIcon from '../../main/assets/linksense.png?url'
+import { greetingPeriod } from './taskStart'
 
 export function TaskWelcome() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const [period, setPeriod] = useState(() => greetingPeriod(new Date().getHours()))
+  useEffect(() => {
+    const update = () => setPeriod(greetingPeriod(new Date().getHours()))
+    update()
+    const timer = window.setInterval(update, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const greeting = t(`start.greetings.${period}`)
   return (
     <div className="task-welcome">
-      <h1>{t('start.title')}{/^(zh|ja)/.test(i18n.language) ? '' : ' '}<span>{t('start.accent')}</span></h1>
+      <div className="task-welcome-heading">
+        <img className="task-welcome-logo" src={brandIcon} alt="" width={30} height={30} />
+        <h1>{greeting}</h1>
+      </div>
     </div>
   )
 }
@@ -27,20 +39,19 @@ const codeSuggestions = [
 ] as const
 
 interface Props {
-  inputRef: RefObject<HTMLTextAreaElement | null>
   onPrompt: (text: string, needsFile: boolean) => void
   onBrowseKnowledge: () => void
 }
 
-export function TaskSuggestions({ inputRef, onPrompt, onBrowseKnowledge }: Props) {
+export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
   const { t } = useTranslation()
-  const insertingPrompt = useRef(false)
   return (
     <div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}>
       {suggestions.map(({ id, Icon }) => (
         <button
           key={id}
           type="button"
+          data-tooltip-ignore="true"
           onClick={id === 'searchKnowledge' ? onBrowseKnowledge
             : () => onPrompt(t(`chat.welcome.${id}.prompt`), id !== 'createDeliverable')}
         >
@@ -48,23 +59,17 @@ export function TaskSuggestions({ inputRef, onPrompt, onBrowseKnowledge }: Props
           {t(`chat.welcome.${id}.title`)}
         </button>
       ))}
-      <Menu
-        className="coding-prompts"
-        triggerClassName="coding-prompts-trigger"
-        trigger={<><CodeXml size={16} aria-hidden="true" />{t('workspace.codingPrompts')}</>}
-        onOpenChange={open => { if (open) insertingPrompt.current = false }}
-        finalFocus={() => insertingPrompt.current ? inputRef.current : true}
-        entries={codeSuggestions.map(({ id, Icon }) => ({
-          id,
-          label: t(`workspace.${id}`),
-          description: t(`workspace.${id}Hint`),
-          icon: <Icon size={15} aria-hidden="true" />,
-          onSelect: () => {
-            insertingPrompt.current = true
-            onPrompt(t(`workspace.${id}Prompt`), false)
-          },
-        }))}
-      />
+      {codeSuggestions.map(({ id, Icon }) => (
+        <button
+          key={id}
+          type="button"
+          data-tooltip-ignore="true"
+          onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}
+        >
+          <Icon size={16} aria-hidden="true" />
+          {t(`workspace.${id}`)}
+        </button>
+      ))}
     </div>
   )
 }

@@ -21,35 +21,8 @@
   background: var(--bg-hover);
 }
 
-.thread-window-more:focus-visible,
-.thread-shell .thread:focus-visible {
+.thread-window-more:focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: -2px;
 }
-
-.thread-window-map .conversation-minimap-track {
-  height: auto;
-  max-height: min(54vh, 420px);
-  overflow-y: auto;
-  scrollbar-width: none;
-  pointer-events: auto;
-  overscroll-behavior: contain;
-}
-
-.thread-window-map .conversation-minimap-mark {
-  transform: none;
-}
-
-.thread-window-map .conversation-minimap-tooltip {
-  opacity: 1;
-  transform: translate(0, -50%);
-}
-
-@media (max-width: 900px) {
-  .thread-shell .thread-window-map {
-    display: block;
-  }
-  .thread-window-map:not(:focus-within) {
-    clip-path: inset(50%);
-  }
-}
+.thread-shell .thread:focus { outline: none; }

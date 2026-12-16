@@ -12,13 +12,13 @@
   margin-top: 1px;
   color: var(--warn);
 }
-.composer-area .attachment-notice {
+:is(.composer-area, .side-chat-composer) .attachment-notice {
   overflow-wrap: anywhere;
 }
-.composer-area .attachment-notice > svg {
+:is(.composer-area, .side-chat-composer) .attachment-notice > svg {
   flex: none;
 }
-.composer-area .attachments,
+:is(.composer-area, .side-chat-composer) .attachments,
 .cloud-composer .cloud-composer-attachments {
   max-height: min(22vh, 164px);
   padding: 2px;
@@ -27,7 +27,7 @@
   overscroll-behavior: contain;
   gap: 6px;
 }
-.composer-area .attach-file,
+:is(.composer-area, .side-chat-composer) .attach-file,
 .cloud-composer .cloud-composer-attachment {
   padding: 4px 5px 4px 9px;
   max-width: min(100%, 268px);
@@ -37,19 +37,19 @@
   font-size: 13px;
   line-height: 20px;
 }
-.composer-area .attach-file {
+:is(.composer-area, .side-chat-composer) .attach-file {
   border: 1px solid var(--border);
   box-shadow: none;
 }
-.composer-area .attach-file > svg,
+:is(.composer-area, .side-chat-composer) .attach-file > svg,
 .cloud-composer .cloud-composer-attachment > svg {
   color: var(--text-secondary);
   flex: none;
 }
-.composer-area .attach-image {
+:is(.composer-area, .side-chat-composer) .attach-image {
   border-radius: var(--r-sm);
 }
-.composer-area .attach-remove,
+:is(.composer-area, .side-chat-composer) .attach-remove,
 .cloud-composer .cloud-composer-attachment-remove {
   position: static;
   width: 24px;
@@ -63,12 +63,12 @@
   box-shadow: none;
   flex: none;
 }
-.composer-area .attach-remove:is(:hover, :focus-visible),
+:is(.composer-area, .side-chat-composer) .attach-remove:is(:hover, :focus-visible),
 .cloud-composer .cloud-composer-attachment-remove:is(:hover, :focus-visible) {
   background: var(--bg-hover);
   color: var(--text);
 }
-.composer-area .attach-image .attach-remove {
+:is(.composer-area, .side-chat-composer) .attach-image .attach-remove {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -85,7 +85,7 @@
 .cloud-composer .cloud-composer-attachment.state-uploading { color: var(--brand); }
 .cloud-composer .cloud-composer-attachment.state-error { color: var(--danger); }
 
-.composer-area .send.stop,
+:is(.composer-area, .side-chat-composer) .send.stop,
 .cloud-composer .cloud-stop {
   width: 32px;
   height: 32px;
@@ -178,12 +178,17 @@
   font-size: 11px;
 }
 
-.composer-command-input { position: relative; }
+.composer-command-input {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
 .composer-command-input textarea { display: block; }
 .composer-command-highlight {
   position: absolute;
   inset: 0;
   overflow: auto;
+  padding: 4px 0;
   color: var(--text);
   font: 400 14px/1.55 var(--font);
   overflow-wrap: break-word;
@@ -199,7 +204,7 @@
   margin-left: 5px;
   color: var(--text-tertiary);
 }
-.composer .composer-command-input .has-command-highlight {
+:is(.composer, .side-chat-composer) .composer-command-input .has-command-highlight {
   position: relative;
   color: transparent;
 }

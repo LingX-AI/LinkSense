@@ -78,7 +78,8 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
         <Keyboard size={16} aria-hidden="true" />
       </button>
       {createPortal(
-        <dialog className="shortcut-sheet" ref={dialog} aria-labelledby={title}>
+        <dialog className="shortcut-sheet" ref={dialog} aria-labelledby={title}
+          onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
           <header>
             <h2 id={title}>{t('workspace.shortcuts')}</h2>
             <button type="button" className="icon-btn" aria-label={t('chat.dismiss')} onClick={() => dialog.current?.close()}>

@@ -4,11 +4,20 @@ import { z } from 'zod'
 export const quoteLimit = sideChatSelectionMaximumLength
 export const quoteCount = 8
 export const quoteNoteLimit = 2_000
+export const draftQuoteSourceSchema = z.strictObject({
+  messageId: z.string().min(1).max(256),
+  startContent: z.string().min(1).max(64),
+  startOffset: z.number().int().nonnegative(),
+  endContent: z.string().min(1).max(64),
+  endOffset: z.number().int().nonnegative(),
+})
 export const draftQuotesSchema = z.array(z.strictObject({
   id: z.string().uuid(),
   text: z.string().min(1).max(quoteLimit),
   note: z.string().max(quoteNoteLimit),
+  source: draftQuoteSourceSchema.optional(),
 }))
+export type DraftQuoteSource = z.infer<typeof draftQuoteSourceSchema>
 export type DraftQuote = z.infer<typeof draftQuotesSchema>[number]
 
 export function promptWithQuotes(quotes: readonly Pick<DraftQuote, 'text' | 'note'>[], body: string) {
