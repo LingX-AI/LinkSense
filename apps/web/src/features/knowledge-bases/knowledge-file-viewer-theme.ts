@@ -553,6 +553,15 @@ export const KNOWLEDGE_FILE_VIEWER_THEME_CSS = `
   backdrop-filter: blur(16px);
 }
 
+/* Keep the viewer tools in their own row so they cannot cover worksheet tabs or cells. */
+.file-viewer-web-shell:has(> .file-viewer-web-content [data-file-viewer-spreadsheet-root])
+  > .file-viewer-web-toolbar[data-toolbar-position="bottom-right"] {
+  position: static;
+  align-self: center;
+  margin-block: 8px;
+  transform: none;
+}
+
 .file-viewer-web-shell .excel-wrapper,
 .file-viewer-web-shell .excel-wrapper .table-wrapper {
   background: var(--app-canvas);

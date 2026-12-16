@@ -108,6 +108,7 @@ export type CodexErrorInfo =
   | "sessionBudgetExceeded"
   | "usageLimitExceeded"
   | "apiKeySpendLimitExceeded"
+  | "gatewaySpendLimitExceeded"
   | "projectSpendLimitExceeded"
   | "organizationSpendLimitExceeded"
   | "rateLimitExceeded"

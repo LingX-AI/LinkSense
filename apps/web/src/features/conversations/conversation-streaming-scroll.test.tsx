@@ -133,23 +133,31 @@ async function settleFrames(): Promise<void> {
   expect(frames.size).toBe(0)
 }
 
+async function notifyResize(target: Element): Promise<void> {
+  await act(async () => {
+    for (const observer of observers) {
+      if (observer.elements.has(target)) observer.notify(target)
+    }
+  })
+}
+
+async function resizeMessageRow(
+  delta: number,
+  rowKey: "reply" | "next-user"
+): Promise<void> {
+  if (rowKey === "reply") replyHeight += delta
+  else nextTurnHeight += delta
+  const row = document.querySelector(`[data-conversation-row="${rowKey}"]`)
+  if (!row) throw new Error("Missing streaming message row")
+  await notifyResize(row)
+}
+
 async function resizeReply(
   delta = 300,
   rowKey: "reply" | "next-user" = "reply"
 ): Promise<void> {
-  if (rowKey === "reply") replyHeight += delta
-  else nextTurnHeight += delta
-  const reply = document.querySelector(`[data-conversation-row="${rowKey}"]`)
-  if (!reply) throw new Error("Missing streaming reply")
-  // Deliver the row measurement before its parent content resize, like the
-  // virtualizer updating the list height after measuring a streamed reply.
-  for (const target of [reply, screen.getByTestId("content")]) {
-    await act(async () => {
-      for (const observer of observers) {
-        if (observer.elements.has(target)) observer.notify(target)
-      }
-    })
-  }
+  await resizeMessageRow(delta, rowKey)
+  await notifyResize(screen.getByTestId("content"))
 }
 
 async function renderStreamingList(
@@ -388,7 +396,14 @@ describe("streaming conversation scroll", () => {
     })
     const scroller = await renderStreamingList({ count: 2, withHistory: true })
     const before = scroller.scrollTop
-    await resizeReply()
+    const beforeHeight = scroller.scrollHeight
+    await resizeMessageRow(300, "reply")
+    // The virtualizer measures rows on the next frame. Only then does the
+    // browser notify the content observer that the list has grown.
+    await advanceFrame()
+    expect(scroller.scrollHeight).toBe(beforeHeight + 300)
+    expect(scroller.scrollTop).toBe(before)
+    await notifyResize(screen.getByTestId("content"))
     expect(scroller.scrollTop).toBe(before + 300)
     expect(scroller.scrollTop).toBe(
       scroller.scrollHeight - scroller.clientHeight

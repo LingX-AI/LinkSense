@@ -18,12 +18,19 @@ test("the DeepSeek Harness lock keeps ACP and MCP without bundling standalone ap
   const names = Object.keys(packages).map(key => key.slice(0, key.lastIndexOf("@")));
   assert(names.includes("@deepseek-ai/dsh-acp"));
   assert(names.includes("@deepseek-ai/dsh-mcp-client"));
+  assert(names.includes("@deepseek-ai/dsh-tool-registry-native"));
+  assert(names.includes("@deepseek-ai/dsh-working-directory-context"));
+  assert(names.includes("@deepseek-ai/dsh-session-data-persisted"));
   const excluded = [
     "@deepseek-ai/dsh-web-frontend",
     "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
     "@deepseek-ai/dsh-experimental-inspector",
     "@deepseek-ai/dsh-sdk-app",
     "@deepseek-ai/dsh-sdk-minimal",
+    "@deepseek-ai/dsh-cua-mcp",
+    "@deepseek-ai/dsh-upstream-skills",
+    "@deepseek-ai/dsh-read-aloud-bundle",
+    "@deepseek-ai/dsh-office-frame-forwarding-bundle",
     "@deepseek-ai/libreoffice-kit",
     "sherpa-onnx-",
   ];

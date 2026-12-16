@@ -129,6 +129,7 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
     <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
     <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
+    <td align="center"><a href="https://github.com/liuj23CD"><img src="https://avatars.githubusercontent.com/u/132553256?s=128" width="64" height="64" alt="" /><br />@liuj23CD</a></td>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

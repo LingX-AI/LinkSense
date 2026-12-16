@@ -21,6 +21,21 @@ const maxFrameBytes = maxHarnessStateBytes + 1024;
 export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
 export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
 
+const toolActivityKinds = new Map<string, HarnessToolActivityKind>([
+  ["bash", "command"],
+  ["read", "read"],
+  ["write", "write"],
+  ["edit", "write"],
+  ["apply_patch", "write"],
+  ["grep", "search"],
+  ["glob", "search"],
+]);
+
+/** Only the category crosses the child pipe. Never forward tool arguments or paths. */
+export function toolActivityKind(toolName: string): HarnessToolActivityKind {
+  return toolActivityKinds.get(toolName) ?? "other";
+}
+
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),
   harnessId: alternativeAiHarnessSchema,

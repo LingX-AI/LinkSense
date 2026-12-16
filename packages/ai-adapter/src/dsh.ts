@@ -8,6 +8,7 @@ import {
   type ACPToolCall,
 } from "@ai-sdk/harness-acp";
 import { commonTool, type HarnessV1, type HarnessV1Bootstrap } from "@ai-sdk/harness";
+import { isRecord, tool } from "@ai-sdk/provider-utils";
 import { z } from "zod";
 
 import { AI_HARNESS_VERSIONS } from "./versions.js";
@@ -36,10 +37,8 @@ const sourceExitHook = "\t\t\tsession?.dispose();\n\t\t\tconnection?.close();\n\
 const sourceColdRestoreHook = '} else if (start.recoveryMode?.type === "cold-restore") {\n\t\trecoveredSessionId = start.recoveryMode.acpSessionId;';
 
 /**
- * DSH's own read, write, edit, bash, grep, and glob tools. Declaring them
- * lets the ACP bridge recognize the native calls and report them under the
- * cross-harness names LinkSense already maps for the other agents. The schemas
- * mirror the pinned runtime's tools, so the bridge never misclassifies a call.
+ * The ACP bridge maps native calls to shared tool names where available.
+ * DSH's multi-file patch has its own input format and keeps its native name.
  */
 const dshBuiltinTools = {
   read: commonTool("read", {
@@ -62,6 +61,10 @@ const dshBuiltinTools = {
       replace_all: z.boolean().optional(),
     }),
   }),
+  apply_patch: {
+    ...tool({ inputSchema: z.object({ input: z.string() }), outputSchema: z.unknown() }),
+    toolUseKind: "edit",
+  },
   bash: commonTool("bash", {
     nativeName: "bash",
     toolUseKind: "bash",
@@ -214,8 +217,4 @@ export async function assertDshRuntime(bootstrapDir: string): Promise<void> {
 
 function isDshMcpToolCall(toolCall: ACPToolCall): boolean {
   return (toolCall.name ?? toolCall.title).startsWith("mcp__");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

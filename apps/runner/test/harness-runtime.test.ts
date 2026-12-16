@@ -13,6 +13,7 @@ import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   maxHarnessTextCharacters,
+  toolActivityKind,
   type HarnessChildInput,
   type HarnessChildOutput,
 } from "../src/harness/protocol.js";
@@ -475,6 +476,17 @@ it("refuses a linked history file and restores the last successful checkpoint", 
   await runtime.beginStartOperation({ ...input, projectionTurnId: randomUUID() });
   const next = await childAt(children, 1);
   expect(next.messages[0]).toMatchObject({ type: "open", resumeFrom: previous });
+});
+
+it.each([
+  ["apply_patch", "write"],
+  ["edit", "write"],
+  ["grep", "search"],
+  ["glob", "search"],
+  ["unknown", "other"],
+  ["constructor", "other"],
+] as const)("classifies native %s calls as %s without exposing tool arguments", (tool, kind) => {
+  expect(toolActivityKind(tool)).toBe(kind);
 });
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {

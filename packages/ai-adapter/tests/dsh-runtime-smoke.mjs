@@ -16,13 +16,16 @@ import { assertDshRuntime, openDshSession } from "@linksense/ai-adapter";
 const [, , bootstrapDir, installedWorkspace] = process.argv;
 assert(bootstrapDir, "Pass the installed DSH bootstrap directory");
 await assertDshRuntime(bootstrapDir);
+const manifest = JSON.parse(await readFile(join(bootstrapDir, "package.json"), "utf8"));
+const installed = JSON.parse(await readFile(join(bootstrapDir, "node_modules/@deepseek-ai/dsh/package.json"), "utf8"));
+assert.equal(manifest.engines.node, installed.engines.node, "Dev Host must check the installed DSH Node range");
 
 const root = await mkdtemp(join(tmpdir(), "linksense-dsh-test-"));
 const workspace = installedWorkspace ?? join(root, "workspace");
 const sessionId = randomUUID();
-const tokens = Array.from({ length: 20 }, () => randomBytes(32).toString("base64url"));
+const tokens = Array.from({ length: 21 }, () => randomBytes(32).toString("base64url"));
 // The session lease that owns each provider request, in request order.
-const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 17, 17, 18, 19];
+const requestSession = [0, 1, 2, 3, 4, 5, 5, 7, 7, 7, 10, 10, 11, 11, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 17, 17, 18, 19, 20, 20, 20, 20];
 const requests = [];
 const turnAbort = new AbortController();
 const finishFirstResponse = Promise.withResolvers();
@@ -71,6 +74,7 @@ const server = createServer(async (request, response) => {
     assert.equal(body.model, models[session]);
     assert.equal(body.reasoning?.effort, efforts[session]);
     const toolNames = (body.tools ?? []).map((tool) => tool.name ?? tool.function?.name);
+    assert(!toolNames.includes("exit_plan_mode"), "a resumed agent cannot approve its own plan");
     if (session === 16) {
       assert.deepEqual(toolNames.toSorted(), [coreMcpToolName, "read"], "Plan is read-only and approval belongs to LinkSense");
     }
@@ -116,23 +120,23 @@ const server = createServer(async (request, response) => {
         `bash must read the written file; got ${JSON.stringify(outputs.map((item) => item.output))}`);
     }
     if (index === 10) {
-      writeToolCall(response, body.model, index, coreMcpToolName, { query: "handbook" });
+      writeToolCall(response, body.model, index, coreMcpToolName, { input: "handbook" });
       return;
     }
     if (index === 11) {
       const outputs = body.input.filter((item) => item.type === "function_call_output");
-      assert(outputs.some((item) => String(item.output).includes(coreMcpMarker)),
+      assert(outputs.some((item) => String(item.output).includes(coreMcpMarker) && String(item.output).includes("handbook")),
         `the core MCP result must return to the model; got ${JSON.stringify(outputs.map((item) => item.output))}`);
     }
     if (index === 12) {
       assert(body.input.some((item) => item.role === "assistant" && JSON.stringify(item).includes("core reply")),
         "moving the task must preserve the native conversation history");
-      writeToolCall(response, body.model, index, coreMcpToolName, { query: "new turn" });
+      writeToolCall(response, body.model, index, coreMcpToolName, { input: "new turn" });
       return;
     }
     if (index === 13) {
       const outputs = body.input.filter((item) => item.type === "function_call_output");
-      assert(outputs.some((item) => String(item.output).includes(movedMcpMarker)),
+      assert(outputs.some((item) => String(item.output).includes(movedMcpMarker) && String(item.output).includes("new turn")),
         "the resumed session must call MCP with the new turn credentials");
       writeToolCall(response, body.model, index, "write", {
         file_path: writtenFile, content: writtenText,
@@ -169,6 +173,21 @@ const server = createServer(async (request, response) => {
       return await writeResponse(response, body.model, index,
         `Round ${index}\n<goal_outcome>${index === 26 ? "continue" : "complete"}</goal_outcome>`, false);
     }
+    if (index === 28) {
+      for (const name of ["grep", "glob", "apply_patch"]) assert(toolNames.includes(name), `Missing native ${name}`);
+      return writeToolCall(response, body.model, index, "glob", { pattern: "*.txt" });
+    }
+    if (index === 29) {
+      assert(lastToolResult().includes(writtenFile), "glob must search the resumed workspace");
+      return writeToolCall(response, body.model, index, "grep", { pattern: "approved", path: writtenFile });
+    }
+    if (index === 30) {
+      assert.match(lastToolResult(), /approved/);
+      return writeToolCall(response, body.model, index, "apply_patch", {
+        input: `*** Begin Patch\n*** Update File: ${writtenFile}\n@@\n-approved\n+patched\n*** End Patch`,
+      });
+    }
+    if (index === 31) assert(lastToolResult().includes(writtenFile), "apply_patch must report the updated file");
     if (index === 5) writeToolResponse(response, body.model, unknownTool);
     else await writeResponse(response, body.model, index, index === 9 ? "tool reply" : index === 11 ? "core reply" : hold ? "partial" : `reply ${index}`, hold);
     if (hold) requestHeld.resolve();
@@ -220,6 +239,7 @@ try {
 
   const firstOptions = await options(0);
   active = await openDshSession(firstOptions);
+  await assert.rejects(active.session.doCompact({}), /compaction/i);
   const first = await prompt("first prompt", undefined, firstText.resolve);
   assert.equal(await bounded(firstText.promise, "DSH did not emit text before model completion"), "reply");
   finishFirstResponse.resolve();
@@ -228,6 +248,7 @@ try {
   const firstDshPid = await readDshPid(firstBridge.pid);
   assert.ifError(providerError);
   assert.equal(streamedText(first.parts), "reply 0");
+  await assertWorkspaceContext(0, workspace);
   assert.equal(first.parts.at(-1)?.type, "finish");
   const checkpoint = await active.session.doStop();
   assertExited(firstBridge.pid, firstDshPid);
@@ -316,9 +337,7 @@ try {
   // An unknown tool is reported to the model as a failed tool result; the
   // turn then completes instead of failing like the former text-only guard.
   assert.equal(streamedText(rejectedTool.parts), "reply 6");
-  // A tool the adapter cannot classify as a builtin is reported as a generic
-  // ACP call; the model-facing name is asserted on the provider wire below.
-  assert(rejectedTool.parts.some((part) => part.type === "tool-call"));
+  assert(rejectedTool.parts.some((part) => part.type === "tool-call" && part.toolName === unknownTool));
   const unknownResult = rejectedTool.parts.find((part) => part.type === "tool-result" && part.isError === true);
   assert(unknownResult, "an unknown tool must produce an errored tool result");
   const toolBridge = await readBridgeMetadata(join(bridgeDirectory(unknownToolOptions.runtimeHome), "bridge-meta.json"));
@@ -360,13 +379,10 @@ try {
   await bounded(coreTurn.result.done);
   assert.ifError(providerError);
   assert.equal(streamedText(coreTurn.parts), "core reply");
-  // DSH's ACP updates carry the model-facing name as the display title; the
-  // bridge synthesizes the dynamic toolName from it. The provider wire above
-  // proves the model called and received `mcp__linksense_core__fixture_core_tool`.
   const coreCalls = coreTurn.parts.filter((part) => part.type === "tool-call");
   assert.equal(coreCalls.length, 1);
-  assert(coreCalls[0].toolName.includes("mcp__linksense_core__fixture_core_tool"),
-    `the core call must be reported under its MCP name; got ${coreCalls[0].toolName}`);
+  assert.equal(coreCalls[0].toolName, coreMcpToolName);
+  assert.equal(coreCalls[0].dynamic, true);
   assert(coreTurn.parts.filter((part) => part.type === "tool-result").every((part) => part.isError !== true));
   assert.equal(requests.length, 12);
   const coreBridge = await readBridgeMetadata(join(bridgeDirectory(coreOptions.runtimeHome), "bridge-meta.json"));
@@ -382,6 +398,7 @@ try {
   await bounded(movedTurn.result.done);
   assert.ifError(providerError);
   assert.equal(streamedText(movedTurn.parts), "reply 14");
+  await assertWorkspaceContext(12, movedWorkspace);
   assert.equal(await readFile(join(movedWorkspace, writtenFile), "utf8"), writtenText);
   let history = await active.session.doStop();
   assert.equal(history.data.nativeState.acpSessionId, beforeMove.data.nativeState.acpSessionId);
@@ -414,6 +431,7 @@ try {
   assert.equal(JSON.parse((await readFile(historyPath, "utf8")).split("\n", 1)[0]).cwd,
     await realpath(finalWorkspace));
   assert.equal(requests.length, 19);
+  await assertWorkspaceContext(18, finalWorkspace);
 
   await writeFile(outside, canary);
   await symlink(outside, join(movedWorkspace, "outside-link"));
@@ -454,7 +472,23 @@ try {
   }
   assert.deepEqual(events("goal/change").map((change) => change.operation), ["create", "resume", "complete"]);
 
-  process.stdout.write(`DSH runtime smoke passed: native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write and bash tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
+  active = await openDshSession({ ...await options(20), ...modes, resumeFrom: saved });
+  const search = await prompt("find and patch the approved edit in this project");
+  try {
+    await bounded(search.result.done);
+  } finally {
+    assert.ifError(providerError);
+  }
+  assert.equal((await readFile(join(movedWorkspace, writtenFile), "utf8")).trimEnd(), "patched");
+  assert.deepEqual(search.parts.filter((part) => part.type === "tool-call").map((part) => part.toolName),
+    ["glob", "grep", "apply_patch"]);
+  assert.deepEqual(search.parts.filter((part) => part.type === "tool-result" && !part.isError).map((part) => part.toolName),
+    ["glob", "grep", "apply_patch"]);
+  assert.equal(streamedText(search.parts), "reply 31");
+  await active.session.doStop();
+  assert.equal(requests.length, requestSession.length);
+
+  process.stdout.write(`DSH runtime smoke passed: native Plan and Goal, cold resume, model and lease changes, cross-project continuation, history beyond 4 MiB, no replay, unknown tool reported to the model, builtin write, bash, glob, grep and apply_patch tools in the workspace, core MCP business tool round-trip, cancellation, bounded process cleanup, checkpoint flush enforcement, ${externalAddress ? "loopback-only listener" : "listener cleanup (no non-loopback interface to probe)"}\n`);
 } finally {
   turnAbort.abort();
   finishFirstResponse.resolve();
@@ -462,6 +496,14 @@ try {
   await Promise.all([active?.session.doDestroy(), new Promise((resolve) => server.close(resolve))]);
   if (process.env.LINKSENSE_DSH_KEEP_SMOKE === "1") process.stdout.write(`DSH fixture: ${root}\n`);
   else await rm(root, { recursive: true, force: true });
+}
+
+async function assertWorkspaceContext(index, directory) {
+  const context = requests[index].filter((item) => item.role === "user")
+    .flatMap(({ content }) => typeof content === "string" ? [content] : content.map(({ text }) => text))
+    .findLast((text) => text?.startsWith("<system-reminder>") && text.includes("Current working directory:"));
+  assert(context?.includes(`Current working directory: ${JSON.stringify(await realpath(directory))}.`),
+    "the last native context must identify the active workspace");
 }
 
 function assertHistory(index, expected) {
@@ -577,14 +619,16 @@ async function writeResponse(response, model, index, text, hold) {
 
 function writeToolResponse(response, model, toolName) {
   const { send, early, complete } = responseStream(response, model, 5);
+  // Sharing apply_patch's input shape must not misidentify an unknown tool.
+  const argumentsJson = JSON.stringify({ input: "unregistered" });
   const item = {
     id: "fc_fixture", call_id: "call_fixture", name: toolName,
     type: "function_call", status: "in_progress", arguments: "",
   };
   send("response.created", { response: early });
   send("response.output_item.added", { output_index: 0, item });
-  send("response.function_call_arguments.done", { item_id: item.id, output_index: 0, arguments: "{}" });
-  const completed = { ...item, status: "completed", arguments: "{}" };
+  send("response.function_call_arguments.done", { item_id: item.id, output_index: 0, arguments: argumentsJson });
+  const completed = { ...item, status: "completed", arguments: argumentsJson };
   send("response.output_item.done", { output_index: 0, item: completed });
   complete(completed);
 }
@@ -594,7 +638,8 @@ function writeToolCall(response, model, index, toolName, args) {
   const { send, early, complete } = responseStream(response, model, index);
   const argumentsJson = JSON.stringify(args);
   const item = {
-    id: `fc_${toolName}_${index}`, call_id: `call_${toolName}_${index}`, name: toolName,
+    // Provider IDs need not contain the tool name. ACP must carry it separately.
+    id: `fc_fixture_${index}`, call_id: `call_fixture_${index}`, name: toolName,
     type: "function_call", status: "in_progress", arguments: "",
   };
   send("response.created", { response: early });

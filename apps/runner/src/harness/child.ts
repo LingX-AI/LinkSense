@@ -14,6 +14,7 @@ import {
   maxHarnessToolEvents,
   maxHarnessTextCharacters,
   readHarnessFrames,
+  toolActivityKind,
   writeHarnessFrame,
   type HarnessChildInput,
   type HarnessChildOutput,
@@ -33,23 +34,6 @@ let promptEnded = false;
 const frames = readHarnessFrames(Readable.from(process.stdin));
 const abortOnSignal = () => controller.abort();
 process.on("SIGTERM", abortOnSignal);
-
-/**
- * The activity category shown to the user, keyed by the cross-harness builtin
- * tool names every adapter reports. Tool arguments, paths, and results never
- * leave this process; only this sanitized kind is reported.
- */
-const toolActivityKinds: Readonly<Record<string, HarnessToolActivityKind>> = {
-  bash: "command",
-  read: "read",
-  write: "write",
-  edit: "write",
-  grep: "search",
-  glob: "search",
-};
-function toolActivityKind(toolName: string): HarnessToolActivityKind {
-  return toolActivityKinds[toolName] ?? "other";
-}
 
 try {
   const first = harnessChildInputSchema.parse((await frames.next()).value);

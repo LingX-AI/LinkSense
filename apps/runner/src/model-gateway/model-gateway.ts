@@ -20,6 +20,7 @@ import WebSocket, {
   type ClientOptions as WebSocketClientOptions,
   type RawData,
 } from "ws";
+import { z } from "zod";
 
 import type {
   MemoryGenerationOperation,
@@ -94,6 +95,11 @@ const DEFAULT_CLOSE_GRACE_MS = 5_000;
 const DEFAULT_WEBSOCKET_QUEUE_MESSAGE_LIMIT = 1_024;
 const UPSTREAM_ERROR_BODY_LIMIT = 64 * 1024;
 const RESPONSES_WEBSOCKET_BETA = "responses_websockets=2026-02-06";
+const responseInterruptSchema = z.strictObject({
+  type: z.literal("response.interrupt"),
+  response_id: z.string().min(1),
+  mode: z.literal("discard_partial_items"),
+});
 const MODEL_GATEWAY_ENV_KEY = "LINKSENSE_MODEL_GATEWAY_TOKEN";
 const RESPONSE_PATHS = new Set(["/responses", "/v1/responses"]);
 const CHAT_STREAM_USAGE_ENDPOINTS = new Set([
@@ -216,6 +222,7 @@ type ModelGatewayWebSocketSession = {
   upstream: WebSocket | null;
   closed: boolean;
   pendingRequest: PendingWebSocketRequest | null;
+  interruptibleResponseId: string | null;
   toolContextsByResponseId: Map<string, ToolCompatibilityContext>;
   downstreamQueuedBytes: number;
   upstreamQueuedBytes: number;
@@ -589,6 +596,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       upstream: null,
       closed: false,
       pendingRequest: null,
+      interruptibleResponseId: null,
       toolContextsByResponseId: new Map(),
       downstreamQueuedBytes: 0,
       upstreamQueuedBytes: 0,
@@ -1092,16 +1100,6 @@ export class ModelGateway implements ModelGatewayRuntime {
   ): Promise<void> {
     if (isBinary) throw new Error("binary websocket frames are unsupported");
     const downstream = requiredOpenWebSocket(session.downstream);
-    if (session.pendingRequest) {
-      await sendWebSocketError(
-        downstream,
-        409,
-        "websocket_request_in_progress",
-        "A response is already in progress on this connection.",
-        this.webSocketQueueLimit,
-      );
-      return;
-    }
     let source: JsonObject;
     try {
       source = normalizeResponsesRequest(parseJsonObject(data.toString()));
@@ -1115,12 +1113,37 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
       return;
     }
+    if (source.type === "response.interrupt") {
+      const interrupt = responseInterruptSchema.safeParse(source);
+      if (!interrupt.success || interrupt.data.response_id !== session.interruptibleResponseId) {
+        await sendWebSocketError(
+          downstream, 400, "invalid_websocket_event", "Invalid response interruption.",
+          this.webSocketQueueLimit,
+        );
+        return;
+      }
+      // Native cancellation may wait for the provider's acknowledgment even
+      // when response.completed crossed the interrupt in flight.
+      session.interruptibleResponseId = null;
+      await sendWebSocketJson(requiredOpenWebSocket(session.upstream), interrupt.data, this.webSocketQueueLimit);
+      return;
+    }
+    if (session.pendingRequest) {
+      await sendWebSocketError(
+        downstream,
+        409,
+        "websocket_request_in_progress",
+        "A response is already in progress on this connection.",
+        this.webSocketQueueLimit,
+      );
+      return;
+    }
     if (source.type !== "response.create") {
       await sendWebSocketError(
         downstream,
         400,
         "invalid_websocket_event",
-        "Only response.create events are supported.",
+        "Unsupported Responses WebSocket event.",
         this.webSocketQueueLimit,
       );
       return;
@@ -1220,6 +1243,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
       return;
     }
+    session.interruptibleResponseId = null;
     session.pendingRequest = {
       body: source,
       compatibilityContext,
@@ -1249,6 +1273,9 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (isBinary) throw new Error("model provider returned a binary frame");
     const source = parseJsonObject(data.toString());
     const pending = session.pendingRequest;
+    if (pending && source.type === "response.created" && isRecord(source.response)) {
+      session.interruptibleResponseId = stringValue(source.response.id);
+    }
     pending?.context.latency?.event(source);
     const rewritten = pending?.compatibilityContext
       ? rewriteResponsesPayload(source, pending.compatibilityContext)
@@ -2247,9 +2274,15 @@ export class ModelGateway implements ModelGatewayRuntime {
       payload,
       upstream.status,
     );
-    // Codex expects scoped spend-limit codes on HTTP 429 responses.
-    const spendLimitCode =
-      statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined;
+    // Codex distinguishes gateway spend limits by this exact HTTP 429 pair.
+    // Omit the provider's message so the native client supplies its own guidance.
+    const providerError = payload?.error;
+    const gatewaySpendLimit = !lease.onHarnessUsage && statusCode === 429 && isRecord(providerError) &&
+      providerError.type === "usage_limit_reached" && providerError.code === "spend_limit_reached"
+      ? { type: providerError.type, code: providerError.code }
+      : undefined;
+    const spendLimitCode = gatewaySpendLimit?.code ??
+      (statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined);
     const failureCode = contextLengthExceeded
       ? CONTEXT_LENGTH_EXCEEDED
       : spendLimitCode ?? modelGatewayFailureCode(statusCode);
@@ -2295,6 +2328,10 @@ export class ModelGateway implements ModelGatewayRuntime {
           },
         });
       }
+      return true;
+    }
+    if (gatewaySpendLimit) {
+      writeJson(response, statusCode, { error: gatewaySpendLimit });
       return true;
     }
     throw new GatewayHttpError(statusCode, failureCode);

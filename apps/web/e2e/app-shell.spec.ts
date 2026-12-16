@@ -4857,6 +4857,7 @@ test("long task follows new content without interrupting historical reading", as
       .toBeGreaterThanOrEqual(height)
   }
   const wheelUp = async () => {
+    await expect(conversationScroll).toBeVisible()
     const box = await conversationScroll.boundingBox()
     expect(box).not.toBeNull()
     if (!box) return

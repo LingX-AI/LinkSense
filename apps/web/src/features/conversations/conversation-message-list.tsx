@@ -122,6 +122,9 @@ function VirtualMessageList({
     scrollEndThreshold: -1,
     scrollMargin,
     scrollPaddingStart,
+    // Row measurements can resize the observed list and its ancestors. Apply
+    // those writes outside the current ResizeObserver delivery cycle.
+    useAnimationFrameWithResizeObserver: true,
     directDomUpdates: true,
     directDomUpdatesMode: "position",
   })

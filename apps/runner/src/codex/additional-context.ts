@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { CodexAdditionalContext } from "./protocol.js";
 
-// Codex 0.177.4 truncates each value in the middle at 10,000 approximate
+// Codex 0.178.0 truncates each value in the middle at 10,000 approximate
 // tokens (4 UTF-8 bytes each). Only multipart values need room for a header.
 // The history-upgrade smoke verifies the boundary against the pinned binary.
 const MAX_VALUE_BYTES = 40_000;

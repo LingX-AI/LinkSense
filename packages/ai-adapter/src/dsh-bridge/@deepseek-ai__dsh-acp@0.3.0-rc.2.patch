@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d94c3bed17 100644
+index 631ac4b8c322ca54932a767beafaa09bf4e38f27..a0fb0494f7cd0462d18349a7f936d04c435e177d 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -515,8 +515,12 @@ function turnEndToStopReason(reason) {
@@ -27,7 +27,15 @@ index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d9
  		if (content !== void 0) updates.push({
  			sessionUpdate: "agent_message_chunk",
  			messageId: event.data.message.id,
-@@ -811,6 +817,47 @@ var AcpSession = class AcpSession {
+@@ -549,6 +555,7 @@ function toolCallUpdate(event) {
+ 	return {
+ 		sessionUpdate: "tool_call",
+ 		toolCallId: event.data.callId,
++		name: event.data.name,
+ 		title: event.data.name,
+ 		kind: "other",
+ 		status: "in_progress",
+@@ -813,6 +820,47 @@ var AcpSession = class AcpSession {
  		this.cancelPrompt("ACP prompt cancelled");
  		if (inflight === void 0) this.agent.cancel({ kind: "user" });
  	}
@@ -75,7 +83,7 @@ index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d9
  	/**
  	* Process one durable event and enqueue its standard ACP projections.
  	* @param session - exact event-owning Session.
-@@ -824,11 +871,14 @@ var AcpSession = class AcpSession {
+@@ -826,11 +874,14 @@ var AcpSession = class AcpSession {
  		try {
  			if (event.type === "assistant/message") {
  				const inflight = this.inflight?.turn === event.data.turn ? this.inflight : void 0;
@@ -94,7 +102,7 @@ index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d9
  				});
  				this.outputTail = delivery.catch((error) => {
  					const failure = error;
-@@ -1037,6 +1087,7 @@ function internalError(detail) {
+@@ -1039,6 +1090,7 @@ function internalError(detail) {
  const Config = Schema.object({
  	provider: Schema.string(),
  	model: Schema.string(),
@@ -102,7 +110,7 @@ index d92feec3a590e52ad13e918b91f8bcb3a94cd832..fb2a9d7820ffc8ca3aafb70eecea39d9
  	sessionListPageSize: Schema.natural().min(1).default(DEFAULT_SESSION_LIST_PAGE_SIZE)
  });
  /**
-@@ -1078,6 +1129,9 @@ function apply(ctx, config) {
+@@ -1080,6 +1132,9 @@ function apply(ctx, config) {
  		const record = sessions.get(session.header.id);
  		if (record?.ownsSession(session) === true) record.onSessionEvent(session, event);
  	});

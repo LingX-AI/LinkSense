@@ -15,6 +15,26 @@ const newErrorCodes = [
 ] as const;
 
 describe("Codex error compatibility", () => {
+  it("keeps gateway spend failures readable by the existing API and rollback outbox", () => {
+    const threadId = "thread-error-probe";
+    const turnId = "turn-error-probe";
+    const message = "Contact your administrator.";
+    const error = { codexErrorInfo: "gatewaySpendLimitExceeded", message };
+    const projected = { codexErrorInfo: "usageLimitExceeded", message };
+    expect(mapCodexNotification({
+      method: "error", params: { threadId, turnId, error, willRetry: false },
+    })).toMatchObject([{
+      method: "error", params: { threadId, turnId, error: projected, willRetry: false },
+    }]);
+    expect(mapCodexNotification({
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: "failed", items: [], error } },
+    })).toMatchObject([{
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: "failed", error: projected } },
+    }]);
+  });
+
   it.each(newErrorCodes)("preserves %s without changing native retry decisions", (codexErrorInfo) => {
     for (const willRetry of [true, false]) {
       const events = mapCodexNotification({

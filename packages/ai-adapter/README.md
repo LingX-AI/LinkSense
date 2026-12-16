@@ -22,6 +22,13 @@ the turn contract, runtime layout,
 tool protocol, or compatible history format requires a matching product
 release. See the [release procedure](../../.github/RELEASING.md#独立发布-agent-runtime).
 
+Runtime 0.3.1 retains the 0.3.0 contract and journal format. Its DeepSeek
+Harness package [requires a newer Node.js runtime](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/docs/upgrade-guide/v0.2.3-alpha.1/node-24-22-3/guide.md).
+Use the [Host prerequisites](../../deploy/development/README.md#requirements)
+for local development. Before building signed packages, follow the
+[baseline maintenance procedure](../../deploy/baselines/README.md) to adopt
+the verified Node and Worker images for both architectures.
+
 The factory creates an adapter, not a running session or a sandbox. The caller
 owns model credentials, workspace and network isolation, and tool authorization.
 Do not run the bridge on a privileged host or use a tool allowlist in place of
@@ -46,15 +53,18 @@ waiting.
 Pi runs in-process and reaches the workspace through `createWorkspaceSandbox`.
 DSH uses the AI SDK ACP bridge and a frozen package mounted in the Docker
 Worker, with the unsandboxed local toolchain mounted and DSH's own permission
-and sandbox services left out. Stock DSH ACP only sends committed text; the
-pinned patch forwards native live text for LinkSense's profile without
-replacing ACP cancellation or checkpointing. See
+and sandbox services left out. The profile uses the native session store,
+working directory context and tool registry. Default mode exposes native
+`glob`, `grep` and `apply_patch`. The pinned ACP patch streams text before
+commit and carries the [standard tool name](https://agentclientprotocol.com/protocol/v1/tool-calls)
+so a business tool with the same input shape as `apply_patch` keeps its
+identity. Cancellation and checkpointing stay native. See
 [installation-time selection](../../Install.md#choose-the-agent-runtime-at-installation)
 for supported task types and historical-session behavior.
 
 The [standalone pnpm workspace](src/dsh-bridge/pnpm-workspace.yaml) excludes
-the DeepSeek Harness CLI's unused Web, SDK, inspector, Office and speech
-bundles before installation. On a CLI upgrade, review the version-scoped
+unused Web, SDK, inspector, Office, speech, computer control and upstream
+skill download components before installation. On a CLI upgrade, review the version-scoped
 overrides and regenerate the lock in a temporary directory created by
 `writeDshBootstrap`. Run `pnpm install --lockfile-only --no-frozen-lockfile`
 there and copy `pnpm-lock.yaml` back as `src/dsh-bridge/pnpm-lockfile.yaml`.
