@@ -104,6 +104,14 @@ try {
   const selectedAgent = menu.getByRole('menuitemradio', { name: 'DeepSeek Harness', exact: true })
   await selectedAgent.waitFor()
   assert.equal(await selectedAgent.getAttribute('aria-checked'), 'true')
+  const agentLogos = menu.locator('.task-agent-glyph img')
+  await agentLogos.first().waitFor()
+  assert.ok(await agentLogos.count() >= 1)
+  assert.ok(await agentLogos.first().evaluate(image => image.complete && image.naturalWidth > 0))
+  assert.equal(await agentPicker.locator('.task-agent-trigger-logo').count(), 1)
+  if (process.env.LINKSENSE_AGENT_SCREENSHOT) {
+    await page.screenshot({ path: process.env.LINKSENSE_AGENT_SCREENSHOT, animations: 'disabled' })
+  }
   await menu.getByText('Setup required', { exact: true }).waitFor()
   assert.deepEqual(await menu.locator('.popover-item-label').evaluateAll(rows =>
     rows.filter(row => row.scrollWidth > row.clientWidth).map(row => row.textContent)), [])

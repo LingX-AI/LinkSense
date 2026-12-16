@@ -178,26 +178,34 @@
   font-size: 11px;
 }
 
-.chat-view:not(.is-draft) .composer-area { position: relative; }
-.chat-view:not(.is-draft) .composer-command-panel {
+.composer-command-input { position: relative; }
+.composer-command-input textarea { display: block; }
+.composer-command-highlight {
   position: absolute;
-  bottom: calc(100% + 6px);
-  inset-inline: var(--workspace-gutter);
-  z-index: 3;
-  max-height: min(36vh, 320px);
+  inset: 0;
+  overflow: auto;
+  color: var(--text);
+  font: 400 14px/1.55 var(--font);
+  overflow-wrap: break-word;
+  pointer-events: none;
+  scrollbar-color: transparent transparent;
+  white-space: pre-wrap;
 }
-.composer-area .composer-command-panel {
-  overscroll-behavior: contain;
-  scroll-padding: 6px;
+.composer-command-highlight mark {
+  background: transparent;
+  color: var(--brand);
 }
-.composer-area .composer-command {
-  grid-template-columns: minmax(88px, 34%) minmax(0, 1fr) minmax(0, max-content);
+.composer-command-highlight .composer-command-filter-hint {
+  margin-left: 5px;
+  color: var(--text-tertiary);
 }
-.composer-area .composer-command small {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.composer .composer-command-input .has-command-highlight {
+  position: relative;
+  color: transparent;
+}
+.composer-command-input .has-command-highlight::selection {
+  background: var(--bg-selected);
+  color: var(--text);
 }
 @container main-workspace (max-width: 490px) {
   .cloud-composer .cloud-resource-trigger span {
@@ -207,10 +215,6 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .composer-area .composer-command {
-    grid-template-columns: minmax(68px, 36%) minmax(0, 1fr);
-  }
-  .composer-area .composer-command small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.composer, .cloud-composer) .cloud-spinner { animation: none; }

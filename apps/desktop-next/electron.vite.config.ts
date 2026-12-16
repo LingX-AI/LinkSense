@@ -16,6 +16,7 @@ export default defineConfig({
   preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
     index: resolve('src/preload/index.ts'),
     'inline-editor': resolve('src/preload/inline-editor.ts'),
+    'in-app-browser': resolve('src/preload/in-app-browser.ts'),
   } } } },
   renderer: {
     plugins: [react()],

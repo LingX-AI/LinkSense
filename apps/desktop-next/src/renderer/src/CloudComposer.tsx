@@ -14,6 +14,9 @@ import type { RunningMessageAction } from '../../shared/linksense'
 import { CloudModelPicker } from './CloudModelPicker'
 import { ComposerContextBar } from './ComposerContextBar'
 import { QuoteDrafts } from './MessageSelection'
+import { BrowserAnnotations } from './BrowserAnnotations'
+import { useBrowserAnnotationFocus } from './browserAnnotationBridge'
+import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import type { DraftQuote } from './promptQuotes'
 import type { CloudModelPreference } from './useCloudModelPreference'
 import {
@@ -24,6 +27,7 @@ import {
   composerCanSend,
   composerGuideShortcut,
   composerShortcut,
+  focusComposerFromToolbar,
   runningMessageDelivery,
   type MessageDelivery,
   usePendingAttachments,
@@ -39,6 +43,10 @@ interface Props {
   contextIndicator?: ReactNode
   quotes?: DraftQuote[]
   onQuotesChange?: (quotes: DraftQuote[]) => void
+  browserAnnotations?: BrowserAnnotationDraft[]
+  onBrowserAnnotationNote?: (id: string, note: string) => void
+  onBrowserAnnotationRemove?: (id: string) => void
+  onBrowserAnnotationIncluded?: (id: string, included: boolean) => void
   draftControls?: ReactNode
   queue?: ReactNode
   models?: CloudModelPreference
@@ -70,6 +78,10 @@ export function CloudComposer({
   contextIndicator,
   quotes,
   onQuotesChange,
+  browserAnnotations = [],
+  onBrowserAnnotationNote,
+  onBrowserAnnotationRemove,
+  onBrowserAnnotationIncluded,
   draftControls,
   queue,
   models,
@@ -97,6 +109,7 @@ export function CloudComposer({
   const { t } = useTranslation()
   const ownInput = useRef<HTMLTextAreaElement>(null)
   const textareaRef = inputRef ?? ownInput
+  useBrowserAnnotationFocus(textareaRef)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const disabled = disabledReason !== null
   const { pending: adding, track } = usePendingAttachments()
@@ -121,9 +134,11 @@ export function CloudComposer({
       setRemoving(current => current.filter(item => item !== id))
     }
   }
-  const hasContent = value.trim().length > 0 || attachments.length > 0 || !!quotes?.length
+  const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
+  const hasContent = value.trim().length > 0 || attachments.length > 0 || !!quotes?.length ||
+    includedAnnotations.length > 0
   const savingModel = models?.saving === true
-  const steerAvailable = canSteer && (!!value.trim() || !!quotes?.length)
+  const steerAvailable = canSteer && includedAnnotations.length === 0 && (!!value.trim() || !!quotes?.length)
   const delivery = runningMessageDelivery(busy, runningMessageAction, steerAvailable)
   const waiting = busy && (cancelling || (!canQueue && delivery !== 'steer'))
   const allowFiles = !busy || canQueue
@@ -214,6 +229,12 @@ export function CloudComposer({
       {fileError && <div className="cloud-composer-warning" role="alert">{t('start.pickFailed')}</div>}
       <div className={`cloud-composer${disabled ? ' is-disabled' : ''}`}>
         {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange} />}
+        <BrowserAnnotations
+          annotations={browserAnnotations}
+          onUpdateNote={(id, note) => onBrowserAnnotationNote?.(id, note)}
+          onRemove={id => onBrowserAnnotationRemove?.(id)}
+          onSetIncluded={(id, included) => onBrowserAnnotationIncluded?.(id, included)}
+        />
         <CloudResourceChips {...resourceProps} />
         <input
           ref={fileInputRef}
@@ -285,7 +306,7 @@ export function CloudComposer({
         {busy && hasContent && !preparing && (
           <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
-        <div className="cloud-composer-footer">
+        <div className="cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <button
             type="button"
             className="cloud-add-files"

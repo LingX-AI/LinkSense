@@ -142,6 +142,7 @@ function folderName(value: string) {
 interface Props {
   open: boolean
   onToggle: () => void
+  taskSearchRequest?: number
   settingsOpen: boolean
   settingsNavigation?: ReactNode
   capabilitiesOpen: boolean
@@ -182,6 +183,7 @@ interface Props {
 export function Sidebar({
   open,
   onToggle,
+  taskSearchRequest = 0,
   settingsOpen,
   settingsNavigation,
   capabilitiesOpen,
@@ -442,6 +444,9 @@ export function Sidebar({
   const [recentLimit, setRecentLimit] = useState(12)
   const [activeOnly, setActiveOnly] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  useEffect(() => {
+    if (taskSearchRequest) setSearchOpen(true)
+  }, [taskSearchRequest])
   const recents = useMemo(
     () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
     [tasksByProject, cloudHistory.items, sort],

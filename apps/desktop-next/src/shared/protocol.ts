@@ -110,6 +110,7 @@ export interface AgentEvent {
 export interface AvailableCommand {
   name: string
   description: string
+  aliases?: string[]
   input?: { hint?: string }
   _meta?: Record<string, unknown>
 }
@@ -477,6 +478,10 @@ export interface LinkSenseApi {
   inAppBrowserState(): Promise<import('./in-app-browser').DesktopBrowserState | null>
   onInAppBrowserState(callback: (state: import('./in-app-browser').DesktopBrowserState) => void): () => void
   inAppBrowser(command: import('./in-app-browser').DesktopBrowserCommand): Promise<void>
+  inAppBrowserAnnotation(command: import('./in-app-browser').DesktopBrowserAnnotationCommand): Promise<void>
+  onInAppBrowserAnnotation(
+    callback: (event: import('./in-app-browser').DesktopBrowserAnnotationPageEvent) => void,
+  ): () => void
   canLeaveSettings(): Promise<boolean>
   onSettingsSearch(callback: () => void): () => void
   onInlineEditorFailed(callback: (id: string) => void): () => void

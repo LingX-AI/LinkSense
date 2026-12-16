@@ -151,6 +151,11 @@ enum Command {
         text: String,
         reply: oneshot::Sender<Result<Value, String>>,
     },
+    Invoke {
+        command: String,
+        arguments: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     SetConfig {
         config_id: String,
         value: Value,
@@ -532,6 +537,41 @@ impl AgentPool {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("agent exited".into()),
             Err(_) => Err(SET_CONFIG_TIMED_OUT.into()),
+        }
+    }
+
+    /// Run a narrow native session command without creating a chat message.
+    pub async fn run_command(
+        &self,
+        task_id: &str,
+        agent: &str,
+        command: &str,
+        arguments: &str,
+    ) -> Result<(), String> {
+        if command != "compact" {
+            return Err("COMMAND_UNAVAILABLE".into());
+        }
+        let key = (task_id.to_string(), agent.to_string());
+        let commands = self
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .filter(|h| !h.commands.is_closed())
+            .map(|h| h.commands.clone())
+            .ok_or_else(|| "agent is not connected".to_string())?;
+        let (reply, answer) = oneshot::channel();
+        commands
+            .send(Command::Invoke {
+                command: command.to_string(),
+                arguments: arguments.to_string(),
+                reply,
+            })
+            .map_err(|_| "agent exited".to_string())?;
+        match tokio::time::timeout(Duration::from_secs(300), answer).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("agent exited".into()),
+            Err(_) => Err("native runtime command timed out".into()),
         }
     }
 
@@ -960,6 +1000,9 @@ impl Connection {
         while let Ok(cmd) = commands.try_recv() {
             match cmd {
                 Command::Prompt(work) => self.abandon_work(work, &reason),
+                Command::Invoke { reply, .. } => {
+                    let _ = reply.send(Err(reason.clone()));
+                }
                 Command::SetConfig { reply, .. } => {
                     let _ = reply.send(Err(reason.clone()));
                 }
@@ -1045,6 +1088,10 @@ impl Connection {
                     }
                     Some(Command::Steer { .. } | Command::RefreshDraft) => continue,
                     Some(Command::Prompt(work)) => work,
+                    Some(Command::Invoke { reply, .. }) => {
+                        let _ = reply.send(Err("COMMAND_UNAVAILABLE".into()));
+                        continue;
+                    }
                     Some(Command::SetConfig {
                         config_id,
                         value,
@@ -1330,6 +1377,9 @@ impl Connection {
                 }
                 Some(cmd) = commands.recv() => match cmd {
                     Command::Prompt(next) => queued.push_back(next),
+                    Command::Invoke { reply, .. } => {
+                        let _ = reply.send(Err("COMMAND_UNAVAILABLE_WHILE_RUNNING".into()));
+                    }
                     Command::Steer { .. } | Command::RefreshDraft => continue,
                     Command::SetConfig { config_id, value, reply } => {
                         let _ = reply.send(

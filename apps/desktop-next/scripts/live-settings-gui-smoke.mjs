@@ -2,7 +2,7 @@
 /* global localStorage, window */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -78,6 +78,12 @@ function completeWithTool(response) {
 
 let app
 try {
+  for (let i = 1; i <= 16; i++) {
+    const name = 'fixture-command-' + String(i).padStart(2, '0')
+    const skill = join(directory, '.agents', 'skills', name)
+    await mkdir(skill, { recursive: true })
+    await writeFile(join(skill, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Describe fixture ' + i + '\n---\nConfirm the fixture selection.\n')
+  }
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
@@ -111,6 +117,87 @@ try {
   const stop = page.locator('.composer .send.stop')
   const controls = page.getByRole('group', { name: 'Session controls', exact: true })
   await controls.getByText('Fixture project', { exact: true }).waitFor()
+  const add = page.locator('.composer-add-trigger')
+  const composerRow = page.locator('.composer-row')
+  await add.focus()
+  await composerRow.click()
+  assert.ok(await input.evaluate(field => field === document.activeElement), 'Clicking between Add and Send focuses the local input')
+  await page.keyboard.type('Footer draft')
+  assert.equal(await input.inputValue(), 'Footer draft')
+  await input.evaluate(field => field.setSelectionRange(6, 6))
+  await composerRow.click()
+  assert.equal(await input.evaluate(field => field.selectionStart), 6, 'Clicking the toolbar preserves the caret')
+  await add.click()
+  const attachFiles = page.getByRole('menuitem', { name: /^Attach files or photos/ })
+  await attachFiles.waitFor()
+  await page.keyboard.press('Escape')
+  await attachFiles.waitFor({ state: 'hidden' })
+  const slashCommands = page.getByRole('listbox', { name: 'Agent skills and commands', exact: true })
+  const allCommands = slashCommands.getByRole('option', { name: 'All commands', exact: true })
+  const beforeSlash = await input.boundingBox()
+  await input.fill('/')
+  await allCommands.waitFor()
+  assert.equal(await slashCommands.getByRole('option').count(), 8, 'Show common commands and a path to the full inventory')
+  const quickCommands = await slashCommands.getByRole('option').allTextContents()
+  for (const command of ['/model', '/permissions', '/resume', '/skills', 'All commands']) {
+    assert.ok(quickCommands.some(label => label.startsWith(command)), `${command} is a quick command`)
+  }
+  await slashCommands.getByRole('option', { name: '/model', exact: true }).click()
+  const quickModelMenu = page.locator('.mp')
+  await quickModelMenu.waitFor()
+  await page.keyboard.press('Escape')
+  await quickModelMenu.waitFor({ state: 'hidden' })
+  await input.fill('/')
+  await allCommands.waitFor()
+  assert.equal((await input.boundingBox()).y, beforeSlash.y, 'The slash menu must not move the composer')
+  await allCommands.click()
+  await slashCommands.getByRole('option', { name: '$fixture-command-16', exact: true }).waitFor({ state: 'attached' })
+  await input.press('ArrowUp')
+  assert.ok(await slashCommands.evaluate(list => list.scrollTop > 0), 'Keyboard selection scrolls the full catalog')
+  await input.press('ArrowLeft')
+  await allCommands.waitFor()
+  await input.fill('/fixture-command-1')
+  const activeCommand = slashCommands.getByRole('option', { selected: true })
+  const firstCommand = await activeCommand.innerText()
+  await input.press('ArrowDown')
+  const otherCommand = await activeCommand.innerText()
+  assert.notEqual(firstCommand, otherCommand, 'Arrow keys move the active suggestion')
+  await page.locator('.composer-command-preview').getByText(otherCommand, { exact: true }).waitFor()
+  await input.press('Enter')
+  await slashCommands.waitFor({ state: 'hidden' })
+  assert.equal(await input.inputValue(), otherCommand + ' ')
+  assert.equal(await input.evaluate(field => field === document.activeElement), true)
+  assert.equal(calls.length, 0, 'Choosing a command must not send the draft')
+
+  await input.fill('Review /fixture-command-16')
+  await input.press('Tab')
+  assert.equal(await input.inputValue(), 'Review $fixture-command-16 ')
+  assert.equal(await page.locator('.composer-command-highlight mark').textContent(), '$fixture-command-16')
+  await input.pressSequentially('with arguments')
+  assert.equal(await input.inputValue(), 'Review $fixture-command-16 with arguments')
+  await input.fill('/fixture-no-match')
+  await page.getByRole('status').getByText('No matching skills or commands', { exact: true }).waitFor()
+  await input.press('Escape')
+  await slashCommands.waitFor({ state: 'hidden' })
+  assert.equal(await input.inputValue(), '/fixture-no-match')
+  await input.fill('https://example.com/fixture-command-16')
+  assert.equal(await slashCommands.count(), 0, 'URLs should stay ordinary draft text')
+
+  await input.fill('Keep this draft')
+  await add.click()
+  await page.getByRole('menuitem', { name: /^Slash commands/ }).click()
+  await slashCommands.waitFor()
+  assert.equal(await input.inputValue(), '/ Keep this draft')
+  assert.equal(await input.evaluate(field => field.selectionStart), 1)
+  await input.pressSequentially('fixture-command-16')
+  await slashCommands.getByRole('option', { name: '$fixture-command-16', exact: true }).click()
+  assert.equal(await input.inputValue(), '$fixture-command-16 Keep this draft')
+  assert.equal(calls.length, 0)
+  await input.fill('/')
+  assert.equal(await activeCommand.textContent(), '$fixture-command-16', 'The chosen command appears first when reopening')
+  console.log('Slash commands preserve the draft, focus and composer position across keyboard and mouse selection')
+
+  await input.fill('')
   await modelButton.click()
   await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
   await controls.getByText('Fixture DeepSeek', { exact: true }).waitFor()
@@ -142,15 +229,43 @@ try {
   await permission.click()
   await page.getByRole('menuitemradio', { name: 'Full access', exact: true }).click()
   await permission.filter({ hasText: 'Full access' }).waitFor()
+  const accessColors = await permission.evaluate(button => ({
+    arrow: getComputedStyle(button.querySelector('.pill-chevron')).color,
+    label: getComputedStyle(button.querySelector('.pill-label')).color,
+  }))
+  assert.equal(accessColors.arrow, accessColors.label, 'The Full access chevron uses the warning color')
   assert.ok(await stop.isVisible())
   assert.equal(calls.length, 1, 'Changing settings must not restart the in-flight request')
 
   const recent = sidebar.locator('.recent-task').filter({ hasText: 'Test the current turn' })
   const projectTask = sidebar.locator('.project-tasks-inner .nav-task-row').filter({ hasText: 'Test the current turn' })
-  await recent.locator('.nav-working').waitFor()
-  await projectTask.locator('.nav-working').waitFor()
-  await recent.locator('.nav-item').hover()
-  assert.equal(await recent.locator('.nav-working').evaluate(node => getComputedStyle(node).opacity), '1')
+  for (const row of [recent, projectTask]) {
+    const status = row.locator('.nav-working')
+    await status.waitFor()
+    const layout = () => status.evaluate(element => {
+      const row = element.closest('.nav-task-row')
+      const diameter = element.querySelector('.nav-working-spinner').offsetWidth
+      const box = element.getBoundingClientRect()
+      const ringRight = box.left + (box.width + diameter) / 2
+      return {
+        diameter,
+        rightGap: Math.round(row.getBoundingClientRect().right - ringRight),
+        menuGap: Math.round(ringRight - diameter - row.querySelector('.nav-more').getBoundingClientRect().right),
+      }
+    })
+    const normal = await layout()
+    assert.equal(normal.diameter, 10, 'The running ring uses a compact diameter')
+    assert.equal(normal.rightGap, 9, 'The running ring aligns with the right padding of the row')
+    assert.ok(normal.menuGap >= 4, 'The action button sits to the left of the running ring')
+    await row.locator('.nav-item').hover()
+    assert.deepEqual(await layout(), normal, 'Showing the row actions keeps the running ring in place')
+    assert.equal(await status.evaluate(element => getComputedStyle(element).opacity), '1')
+  }
+  await recent.locator('.nav-more').click()
+  const renameAction = page.getByRole('menuitem', { name: 'Rename', exact: true })
+  await renameAction.waitFor()
+  await page.keyboard.press('Escape')
+  await renameAction.waitFor({ state: 'hidden' })
   await sidebar.getByRole('button', { name: 'Filter recent conversations' }).click()
   await page.getByRole('menuitemradio', { name: 'In progress', exact: true }).click()
   await recent.waitFor()
@@ -296,6 +411,17 @@ try {
   assert.equal(await preference.inputValue(), 'queue')
   await preference.selectOption('steer')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'steer')
+  await page.getByRole('button', { name: 'Back to app', exact: true }).click()
+  await input.fill('/')
+  await slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/ }).click()
+  await page.waitForFunction(async () => {
+    const tasks = await window.linksense.request('task.list', {})
+    const task = tasks.find(item => item.message_count > 0)
+    if (!task) return false
+    const events = await window.linksense.request('chat.events', { task_id: task.id })
+    return events.some(event => event.kind === 'context.compacted')
+  }, null, { timeout: 20_000 })
+  console.log('Native Codex compact produced context.compacted without adding a chat message')
   console.log('Running status, queue, recall, native guidance and the default send preference passed')
   console.log('Live task controls saved the new model, effort and permissions for the next turn of a custom-provider task')
 } finally {

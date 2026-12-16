@@ -134,7 +134,9 @@ configuration and refreshes prepared drafts without sending any messages.
   from CLI credentials, sessions, approvals, hooks and MCP configuration.
 - Claude Code uses the installed CLI's `CLAUDE_CONFIG_DIR` (by default
   `~/.claude`). Its own settings, login and project rules apply. The picker
-  groups aliases that resolve to the same model and respects fixed effort.
+  groups aliases that resolve to the same model. New tasks start at the CLI's
+  effort level. An effort chosen in LinkSense applies to that task, including
+  after reopening it.
   The LinkSense server relay and custom Responses gateways apply to Codex.
 - Pi is off by default. Choose a compatible local or downloaded CLI, configure its provider
   and sign in, then rescan and enable Pi. The bundled [pi-acp](https://github.com/svkozak/pi-acp)
@@ -222,8 +224,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   when the current model lacks compatible metadata. Codex permissions apply
   from the next turn.
 - The composer shows the project, execution location, Agent, and available
-  model and permission controls. The Context ring opens the latest context
-  reading. Each reply shows the output count reported for that turn.
+  model and permission controls. The Context ring opens a compact breakdown
+  with native categories, free space and deferred tools when the runtime
+  provides them. Local Claude Code also exposes expandable skills, memory and
+  MCP details, the session auto-compact window and the last compaction time.
+  Each reply shows the output count reported for that turn.
 - Session details opens from the title bar with collapsible environment,
   outputs, file changes, and activity. Local file changes open a workbench
   tab alongside previews.
@@ -262,6 +267,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   The browser uses the Chromium engine bundled with Electron and an isolated
   browser profile for the current app run. The toolbar can also open the page
   in the system browser. Account sign-in keeps using the system browser.
+- In the in-app browser, enter annotation mode to select page elements or draw
+  with the pen, shapes and text tools. Each annotation gets a numbered pin,
+  an optional note and a cropped screenshot. Annotation drafts appear as
+  removable cards above the active local or cloud composer; sending includes
+  the notes, element metadata and screenshots with the message.
 - Local Browser Use through the bundled Playwright MCP server for Codex and
   Claude Code. The first browser action opens a separate Chrome window on
   macOS or Edge on Windows (with Chrome as a fallback). Each task has a

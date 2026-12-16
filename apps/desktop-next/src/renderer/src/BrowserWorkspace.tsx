@@ -1,11 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, Plus, RotateCw, Square, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, MousePointer2, Plus, RotateCw, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   browserAddress, desktopBrowserTabLimit, desktopBrowserUrlLimit,
-  type DesktopBrowserCommand, type DesktopBrowserState, type DesktopBrowserTab,
+  type DesktopBrowserAnnotationCommand, type DesktopBrowserCommand, type DesktopBrowserState, type DesktopBrowserTab,
 } from '../../shared/in-app-browser'
+import {
+  emitBrowserAnnotationEvent, focusBrowserAnnotationComposer, subscribeBrowserAnnotationCommands,
+} from './browserAnnotationBridge'
 import { measureViewBounds } from './measureViewBounds'
 import './browserWorkspace.css'
 
@@ -13,6 +16,7 @@ const mac = navigator.platform.startsWith('Mac')
 
 export function BrowserWorkspace() {
   const [state, setState] = useState<DesktopBrowserState | null>(null)
+  const wasVisible = useRef(false)
   useEffect(() => {
     let subscribed = true
     let receivedState = false
@@ -25,6 +29,15 @@ export function BrowserWorkspace() {
     }, () => undefined)
     return () => { subscribed = false; unsubscribe() }
   }, [])
+  useEffect(() => {
+    if (wasVisible.current && !state?.visible) {
+      requestAnimationFrame(() => requestAnimationFrame(() => focusBrowserAnnotationComposer()))
+    }
+    wasVisible.current = !!state?.visible
+  }, [state?.visible])
+  useEffect(() => subscribeBrowserAnnotationCommands(command => {
+    void window.linksense.inAppBrowserAnnotation(command).catch(() => undefined)
+  }), [])
   if (!state?.visible) return null
   const active = state.tabs.find(tab => tab.id === state.activeId)
   if (!active) return null
@@ -32,16 +45,23 @@ export function BrowserWorkspace() {
 }
 
 function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: DesktopBrowserTab }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const page = useId()
   const [commandFailed, setCommandFailed] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(
+    () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  )
 
   function send(command: DesktopBrowserCommand) {
     setCommandFailed(false)
     void window.linksense.inAppBrowser(command).catch(() => setCommandFailed(true))
+  }
+  function sendAnnotation(command: DesktopBrowserAnnotationCommand) {
+    setCommandFailed(false)
+    void window.linksense.inAppBrowserAnnotation(command).catch(() => setCommandFailed(true))
   }
 
   useLayoutEffect(() => {
@@ -65,6 +85,65 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
   useLayoutEffect(() => {
     tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active.id])
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    sendAnnotation({
+      type: 'configure',
+      locale: i18n.language,
+      theme,
+      labels: {
+        selectElement: t('inAppBrowser.annotation.selectElement'),
+        pen: t('inAppBrowser.annotation.pen'),
+        shapes: t('inAppBrowser.annotation.shapes'),
+        text: t('inAppBrowser.annotation.text'),
+        hideTools: t('inAppBrowser.annotation.hideTools'),
+        clearAll: t('inAppBrowser.annotation.clearAll'),
+        send: t('inAppBrowser.annotation.send'),
+        close: t('inAppBrowser.annotation.close'),
+        notePlaceholder: t('inAppBrowser.annotation.notePlaceholder'),
+        addToChat: t('inAppBrowser.annotation.addToChat'),
+        inkColor: t('inAppBrowser.annotation.inkColor'),
+        lineWidth: t('inAppBrowser.annotation.lineWidth'),
+        thin: t('inAppBrowser.annotation.thin'),
+        medium: t('inAppBrowser.annotation.medium'),
+        thick: t('inAppBrowser.annotation.thick'),
+        extraThick: t('inAppBrowser.annotation.extraThick'),
+        clay: t('inAppBrowser.annotation.clay'),
+        red: t('inAppBrowser.annotation.red'),
+        blue: t('inAppBrowser.annotation.blue'),
+        green: t('inAppBrowser.annotation.green'),
+        black: t('inAppBrowser.annotation.black'),
+        white: t('inAppBrowser.annotation.white'),
+        line: t('inAppBrowser.annotation.line'),
+        arrow: t('inAppBrowser.annotation.arrow'),
+        rectangle: t('inAppBrowser.annotation.rectangle'),
+        ellipse: t('inAppBrowser.annotation.ellipse'),
+        drawing: t('inAppBrowser.annotation.drawing'),
+        selectedElement: t('inAppBrowser.annotation.selectedElement'),
+        selectedElements: t('inAppBrowser.annotation.selectedElements'),
+        limit: t('inAppBrowser.annotation.limit'),
+        toolbar: t('inAppBrowser.annotation.toolbar'),
+      },
+    })
+  }, [i18n.language, theme, t])
+
+  const onAnnotationEvent = useEffectEvent((event: Parameters<Parameters<typeof window.linksense.onInAppBrowserAnnotation>[0]>[0]) => {
+    if (event.type === 'commit') {
+      send({ type: 'hide' })
+      return
+    }
+    emitBrowserAnnotationEvent(event)
+  })
+
+  useEffect(() => window.linksense.onInAppBrowserAnnotation(onAnnotationEvent), [])
 
   const canAddTab = state.tabs.length < desktopBrowserTabLimit
   return (
@@ -135,6 +214,14 @@ function BrowserPanel({ state, active }: { state: DesktopBrowserState; active: D
         <BrowserAddress active={active} focus={state.addressFocus} onNavigate={url => {
           send({ type: 'navigate', id: active.id, url })
         }} />
+        <button className="icon-btn browser-annotate-toggle" type="button"
+          aria-pressed={state.annotation.active}
+          disabled={!active.url || !!active.error || active.loading}
+          title={t(state.annotation.active ? 'inAppBrowser.exitAnnotate' : 'inAppBrowser.annotate')}
+          aria-label={t(state.annotation.active ? 'inAppBrowser.exitAnnotate' : 'inAppBrowser.annotate')}
+          onClick={() => sendAnnotation({ type: 'set-mode', active: !state.annotation.active })}>
+          <MousePointer2 size={16} aria-hidden="true" />
+        </button>
         <button className="icon-btn" type="button" disabled={!active.url} title={t('inAppBrowser.openExternal')}
           aria-label={t('inAppBrowser.openExternal')} onClick={() => send({ type: 'external' })}>
           <ArrowUpRight size={17} aria-hidden="true" />

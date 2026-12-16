@@ -54,6 +54,7 @@ export interface CloudTranscript {
   piSteerTurnId?: string | null
   contextUsage?: ContextUsage | null
   contextUsageCursor?: ContextUsageCursor | null
+  contextCompactedAt?: string | null
   messages: CloudMessage[]
   busy: boolean
   title: string | null
@@ -149,6 +150,11 @@ function cloudUsageReading(event: ConversationEvent) {
   }
 }
 
+function cloudCompaction(event: ConversationEvent): string | null {
+  if (event.event_type !== 'item/completed' || !event.turn_id || event.visibility === 'internal_sanitized') return null
+  return event.payload.params.item.type === 'contextCompaction' ? event.created_at : null
+}
+
 function isNewerContextReading(next: ContextUsageCursor, previous: ContextUsageCursor | null | undefined): boolean {
   if (!previous) return true
   if (next.sequence !== null && previous.sequence !== null) return next.sequence > previous.sequence
@@ -166,6 +172,8 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const lastTurn = detail.turns.at(-1)
   const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
   let lastContextReading: ReturnType<typeof cloudUsageReading> = null
+  let contextCompactedAt = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
+    ? previous.contextCompactedAt ?? null : null
   for (const event of detail.events ?? []) {
     if (!event.turn_id || event.conversation_id !== conversationId ||
         event.visibility === 'internal_sanitized') continue
@@ -181,6 +189,11 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
       if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
       tools.set(event.turn_id, byId)
     } else if (turns.has(event.turn_id)) {
+      const at = harness === 'codex' ? cloudCompaction(event) : null
+      if (at) {
+        if (!contextCompactedAt || Date.parse(at) > Date.parse(contextCompactedAt)) contextCompactedAt = at
+        continue
+      }
       const change = reportedFileChange(event)
       if (!change) continue
       const byId = fileChanges.get(event.turn_id) ?? new Map<string, CloudFileChange>()
@@ -262,6 +275,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     harness,
     contextUsage,
     contextUsageCursor,
+    contextCompactedAt,
     collaborationMode: detail.conversation.collaboration_mode ?? 'default',
     // A status event alone can't identify a managed Goal, Plan or compaction.
     piSteerTurnId: harness === 'pi' && running?.task_kind === 'turn' &&
@@ -516,6 +530,13 @@ export function applyCloudEvent(
     return reading && isNewerContextReading(reading.contextUsageCursor, transcript.contextUsageCursor)
       ? { ...transcript, ...reading }
       : transcript
+  }
+  if (event.event_type === 'item/completed' && transcript.conversationId === event.conversation_id &&
+      (transcript.harness ?? DEFAULT_AI_HARNESS) === 'codex') {
+    const at = cloudCompaction(event)
+    if (at && (!transcript.contextCompactedAt || Date.parse(at) > Date.parse(transcript.contextCompactedAt))) {
+      return { ...transcript, contextCompactedAt: at }
+    }
   }
   const record = event as unknown as EventRecord
   const payload = payloadRecord(record)

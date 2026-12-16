@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { session, shell, WebContentsView, type BrowserWindow, type Input } from 'electron'
 import {
-  browserAddress, browserShortcut, browserUrl, desktopBrowserCommandSchema, desktopBrowserTabLimit,
+  browserAddress, browserAnnotationBounds, browserShortcut, browserUrl, defaultDesktopBrowserAnnotationState,
+  desktopBrowserAnnotationCommandSchema, desktopBrowserAnnotationPageEventSchema,
+  desktopBrowserCommandSchema, desktopBrowserTabLimit,
+  type BrowserAnnotation, type DesktopBrowserAnnotationState,
   type DesktopBrowserState, type DesktopBrowserTab,
 } from '../shared/in-app-browser'
 import { fitViewBounds, type ViewBounds } from '../shared/view-bounds'
@@ -10,6 +14,8 @@ type BrowserTab = Omit<DesktopBrowserTab, 'canGoBack' | 'canGoForward'> & {
   view: WebContentsView | null
   requestedUrl: string | null
   request: number
+  annotation: DesktopBrowserAnnotationState
+  annotationIds: Set<string>
 }
 
 export class InAppBrowser {
@@ -22,6 +28,10 @@ export class InAppBrowser {
   private atTabLimit = false
   private queued = false
   private browserSession: Electron.Session | null = null
+  private appearance: { locale: string; theme: 'light' | 'dark'; labels: Record<string, string> } = {
+    locale: 'zh-CN', theme: 'light', labels: {},
+  }
+  private pendingCaptures = new Map<string, { resolve: () => void; timer: NodeJS.Timeout }>()
 
   constructor(private readonly parent: BrowserWindow, private readonly coverEditor: (covered: boolean) => void) {}
 
@@ -31,6 +41,7 @@ export class InAppBrowser {
       activeId: this.active?.id ?? null,
       addressFocus: this.addressFocus,
       atTabLimit: this.atTabLimit,
+      annotation: this.active?.annotation ?? { ...defaultDesktopBrowserAnnotationState },
       tabs: this.tabs.map(tab => {
         const contents = tab.view?.webContents
         const history = contents?.isDestroyed() === false ? contents.navigationHistory : null
@@ -65,12 +76,105 @@ export class InAppBrowser {
   }
 
   reset(): void {
+    this.clearPendingCaptures()
     this.hide()
     for (const tab of this.tabs) this.disposeView(tab)
     this.tabs = []
     this.active = null
     this.atTabLimit = false
     this.publish()
+  }
+
+  accepts(contents: Electron.WebContents): boolean {
+    return this.tabs.some(tab => tab.view?.webContents === contents)
+  }
+
+  handleAnnotationCommand(input: unknown): void {
+    const parsed = desktopBrowserAnnotationCommandSchema.safeParse(input)
+    if (!parsed.success) throw new Error('Invalid browser annotation command')
+    const command = parsed.data
+    if (command.type === 'configure') {
+      this.appearance = { locale: command.locale, theme: command.theme, labels: command.labels }
+      for (const tab of this.tabs) this.sendConfigure(tab)
+      return
+    }
+    const tab = this.active
+    const view = tab?.view
+    if (!tab || !view || view.webContents.isDestroyed()) return
+    if (command.type === 'set-mode') tab.annotation.active = command.active
+    if (command.type === 'set-tool') {
+      tab.annotation.tool = command.tool
+      tab.annotation.active = true
+      tab.annotation.toolsVisible = true
+    }
+    if (command.type === 'set-tools-visible') tab.annotation.toolsVisible = command.visible
+    if (command.type === 'clear') {
+      tab.annotationIds.clear()
+      tab.annotation.selectedId = null
+    }
+    if (command.type === 'remove') {
+      tab.annotationIds.delete(command.id)
+      if (tab.annotation.selectedId === command.id) tab.annotation.selectedId = null
+    }
+    view.webContents.send('in-app-browser:annotation-command', command)
+    this.publish()
+  }
+
+  async receiveAnnotationEvent(contents: Electron.WebContents, input: unknown): Promise<void> {
+    const parsed = desktopBrowserAnnotationPageEventSchema.safeParse(input)
+    if (!parsed.success) return
+    const event = parsed.data
+    const tab = this.tabs.find(item => item.view?.webContents === contents)
+    if (!tab) return
+    if (event.type === 'capture-ready') {
+      this.pendingCaptures.get(event.requestId)?.resolve()
+      return
+    }
+    if (event.type === 'ready') {
+      this.sendConfigure(tab)
+      return
+    }
+    if (event.type === 'state') {
+      tab.annotation = event.state
+      this.publish()
+      return
+    }
+    if (event.type === 'created') {
+      if (tab.annotationIds.has(event.annotation.id)) return
+      tab.annotationIds.add(event.annotation.id)
+      tab.annotation.selectedId = event.annotation.id
+      const screenshot = await this.captureAnnotation(tab, event.annotation).catch(() => undefined)
+      if (tab.view?.webContents !== contents || !tab.annotationIds.has(event.annotation.id)) return
+      this.parent.webContents.send('in-app-browser:annotation-event', {
+        ...event, annotation: { ...event.annotation, ...(screenshot && { screenshot }) },
+      })
+      this.publish()
+      return
+    }
+    if (event.type === 'updated') {
+      if (tab.annotationIds.has(event.annotation.id)) {
+        this.parent.webContents.send('in-app-browser:annotation-event', event)
+      }
+      return
+    }
+    if (event.type === 'removed') {
+      tab.annotationIds.delete(event.id)
+      if (tab.annotation.selectedId === event.id) tab.annotation.selectedId = null
+      this.parent.webContents.send('in-app-browser:annotation-event', event)
+      this.publish()
+      return
+    }
+    if (event.type === 'cleared') {
+      const hadAnnotations = tab.annotationIds.size > 0
+      tab.annotationIds.clear()
+      tab.annotation.selectedId = null
+      if (hadAnnotations) this.parent.webContents.send('in-app-browser:annotation-event', event)
+      this.publish()
+      return
+    }
+    if (event.type === 'commit' || event.type === 'notice') {
+      this.parent.webContents.send('in-app-browser:annotation-event', event)
+    }
   }
 
   shortcut(input: Input): boolean {
@@ -164,6 +268,7 @@ export class InAppBrowser {
     }
     const tab: BrowserTab = {
       id: randomUUID(), view: null, url, requestedUrl: url, title: '', loading: false, error: null, request: 0,
+      annotation: { ...defaultDesktopBrowserAnnotationState }, annotationIds: new Set(),
     }
     this.tabs.push(tab)
     if (foreground) this.select(tab)
@@ -204,6 +309,7 @@ export class InAppBrowser {
   private load(tab: BrowserTab, url: string): void {
     const view = tab.view ?? this.createView(tab)
     tab.view = view
+    this.sendConfigure(tab)
     const request = ++tab.request
     tab.requestedUrl = url
     tab.url ??= url
@@ -229,6 +335,7 @@ export class InAppBrowser {
     const view = new WebContentsView({
       webPreferences: {
         session: this.getSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true,
+        preload: join(__dirname, '../preload/in-app-browser.js'),
       },
     })
     const contents = view.webContents
@@ -242,6 +349,7 @@ export class InAppBrowser {
       if (!destination || tab.view !== view) return
       tab.url = tab.requestedUrl = destination
       tab.error = null
+      this.resetPageAnnotations(tab)
       this.place()
       this.publish()
     }
@@ -270,6 +378,7 @@ export class InAppBrowser {
     contents.on('did-redirect-navigation', recordDestination)
     contents.on('did-start-loading', () => loading(true))
     contents.on('did-stop-loading', () => loading(false))
+    contents.on('did-finish-load', () => this.sendConfigure(tab))
     contents.on('did-navigate', (_event, url) => committed(url))
     contents.on('did-navigate-in-page', (_event, url, mainFrame) => { if (mainFrame) committed(url) })
     contents.on('page-title-updated', (_event, title) => {
@@ -333,5 +442,89 @@ export class InAppBrowser {
       this.queued = false
       if (!this.parent.isDestroyed()) this.parent.webContents.send('in-app-browser:state', this.state())
     })
+  }
+
+  private sendConfigure(tab: BrowserTab): void {
+    const view = tab.view
+    if (!view || view.webContents.isDestroyed()) return
+    view.webContents.send('in-app-browser:annotation-command', { type: 'configure', ...this.appearance })
+    view.webContents.send('in-app-browser:annotation-command', { type: 'set-mode', active: tab.annotation.active })
+    if (!tab.annotation.toolsVisible) {
+      view.webContents.send('in-app-browser:annotation-command', { type: 'set-tools-visible', visible: false })
+    }
+  }
+
+  private resetPageAnnotations(tab: BrowserTab): void {
+    tab.annotation = { ...defaultDesktopBrowserAnnotationState }
+    tab.annotationIds.clear()
+    if (tab.view && !tab.view.webContents.isDestroyed()) {
+      tab.view.webContents.send('in-app-browser:annotation-command', { type: 'clear' })
+    }
+  }
+
+  private clearPendingCaptures(): void {
+    for (const pending of this.pendingCaptures.values()) clearTimeout(pending.timer)
+    this.pendingCaptures.clear()
+  }
+
+  private async captureAnnotation(tab: BrowserTab, annotation: BrowserAnnotation) {
+    const view = tab.view
+    if (!view || view.webContents.isDestroyed()) return undefined
+    const requestId = randomUUID()
+    const ready = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingCaptures.delete(requestId)
+        reject(new Error('CAPTURE_TIMEOUT'))
+      }, 2500)
+      this.pendingCaptures.set(requestId, {
+        timer,
+        resolve: () => {
+          clearTimeout(timer)
+          this.pendingCaptures.delete(requestId)
+          resolve()
+        },
+      })
+    })
+    view.webContents.send('in-app-browser:annotation-capture', requestId, true)
+    try {
+      await ready
+      const image = await view.webContents.capturePage()
+      if (image.isEmpty()) return undefined
+      const bounds = browserAnnotationBounds(annotation)
+      const viewport = annotation.viewport
+      const size = image.getSize()
+      const scaleX = size.width / viewport.width
+      const scaleY = size.height / viewport.height
+      const padding = 28
+      const desiredWidth = Math.max(260, bounds.width + padding * 2)
+      const desiredHeight = Math.max(150, bounds.height + padding * 2)
+      let left = bounds.x + bounds.width / 2 - desiredWidth / 2
+      let top = bounds.y + bounds.height / 2 - desiredHeight / 2
+      left = Math.max(0, Math.min(left, Math.max(0, viewport.width - desiredWidth)))
+      top = Math.max(0, Math.min(top, Math.max(0, viewport.height - desiredHeight)))
+      const right = Math.max(left + 1, Math.min(viewport.width, left + desiredWidth))
+      const bottom = Math.max(top + 1, Math.min(viewport.height, top + desiredHeight))
+      const x = Math.max(0, Math.floor(left * scaleX))
+      const y = Math.max(0, Math.floor(top * scaleY))
+      const width = Math.max(1, Math.min(size.width - x, Math.ceil((right - left) * scaleX)))
+      const height = Math.max(1, Math.min(size.height - y, Math.ceil((bottom - top) * scaleY)))
+      let result = image.crop({ x, y, width, height })
+      if (result.getSize().width > 1600) result = result.resize({ width: 1600 })
+      let mimeType: 'image/png' | 'image/jpeg' = 'image/png'
+      let buffer = result.toPNG()
+      if (buffer.length > 4_000_000) {
+        mimeType = 'image/jpeg'
+        buffer = result.toJPEG(82)
+      }
+      if (buffer.length > 5_500_000) {
+        result = result.resize({ width: 1200 })
+        mimeType = 'image/jpeg'
+        buffer = result.toJPEG(78)
+      }
+      if (buffer.length > 5_500_000) return undefined
+      return { mimeType, data: buffer.toString('base64') }
+    } finally {
+      if (!view.webContents.isDestroyed()) view.webContents.send('in-app-browser:annotation-capture', requestId, false)
+    }
   }
 }

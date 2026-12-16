@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import {
+  claudeContextUsageSchema, contextCompactedEvent, contextCompactedSchema, type ContextDetails,
+} from '../../shared/context-usage.ts'
 import type { AgentEvent, AgentId, Message } from '../../shared/protocol'
 
 const tokenCount = z.int().nonnegative()
@@ -17,13 +20,49 @@ const breakdownSchema = z.object({
 }).refine(usage => usage.cachedInputTokens <= usage.inputTokens &&
   usage.reasoningOutputTokens <= usage.outputTokens)
 const acpUsageSchema = z.object({ used: tokenCount, size: contextWindow })
-const claudeUsageSchema = z.object({ usedTokens: tokenCount, modelContextWindow: contextWindow })
 
 export type ContextUsage = Readonly<{
   usedTokens: number
   modelContextWindow: number | null
   breakdown: Readonly<z.infer<typeof breakdownSchema>> | null
+  details?: ContextDetails
 }>
+
+export type ContextPanelRow = ContextDetails['categories'][number] | {
+  id: 'used' | 'input' | 'cached' | 'output' | 'reasoning'
+  kind: 'used' | 'included'
+  tokens: number
+}
+
+export function contextPanelRows(usage: ContextUsage, total: number): ContextPanelRow[] {
+  const categories = usage.details?.categories ?? []
+  const used: ContextPanelRow[] = categories.filter(row => row.kind === 'used' && row.tokens > 0)
+    .sort((left, right) => right.tokens - left.tokens)
+  if (!used.length) {
+    const counts = usage.breakdown
+    if (counts) {
+      used.push(
+        { id: 'input', kind: 'used', tokens: counts.inputTokens - counts.cachedInputTokens },
+        { id: 'cached', kind: 'used', tokens: counts.cachedInputTokens },
+        { id: 'output', kind: 'used', tokens: counts.outputTokens },
+      )
+      if (counts.reasoningOutputTokens) {
+        used.push({ id: 'reasoning', kind: 'included', tokens: counts.reasoningOutputTokens })
+      }
+    } else used.push({ id: 'used', kind: 'used', tokens: usage.usedTokens })
+  }
+  const attributed = used.reduce((sum, row) => sum + row.tokens, 0)
+  if (attributed < usage.usedTokens) {
+    used.push({ id: 'other', kind: 'used', tokens: usage.usedTokens - attributed })
+  }
+  const buffers = categories.filter(row => row.kind === 'buffer' && row.tokens > 0)
+  const reserved = buffers.reduce((sum, row) => sum + row.tokens, 0)
+  const free = categories.find(row => row.kind === 'free') ?? {
+    id: 'free_space' as const, kind: 'free' as const, tokens: Math.max(0, total - usage.usedTokens - reserved),
+  }
+  return [...used.filter(row => row.tokens > 0 || row.id === 'used'), ...buffers, free,
+    ...categories.filter(row => row.kind === 'deferred' && row.tokens > 0)]
+}
 
 export function readCodexContextUsage(data: unknown): ContextUsage | null {
   const parsed = codexUsageSchema.safeParse(data)
@@ -37,7 +76,7 @@ export function readCodexContextUsage(data: unknown): ContextUsage | null {
 }
 
 export function isContextUsageEvent(kind: string): boolean {
-  return kind === 'usage.updated' || kind === 'usage_update' || kind === 'context.usage'
+  return kind === 'usage.updated' || kind === 'usage_update' || kind === 'context.usage' || kind === contextCompactedEvent
 }
 
 function readLocalContextUsage(agent: AgentId, kind: string, data: unknown): ContextUsage | null {
@@ -47,7 +86,7 @@ function readLocalContextUsage(agent: AgentId, kind: string, data: unknown): Con
     return usage ? { usedTokens: usage.used, modelContextWindow: usage.size, breakdown: null } : null
   }
   if (kind === 'context.usage' && agent === 'claude') {
-    const { data: usage } = claudeUsageSchema.safeParse(data)
+    const { data: usage } = claudeContextUsageSchema.safeParse(data)
     return usage ? { ...usage, breakdown: null } : null
   }
   return null
@@ -82,4 +121,34 @@ export function selectLocalContextUsage(
     }
   }
   return background?.usage ?? null
+}
+
+export function selectLocalCompaction(
+  messages: readonly Message[],
+  events: readonly AgentEvent[],
+  taskId: string | null,
+  agent: AgentId | null,
+): string | null {
+  if (!taskId || !agent) return null
+  let latest: string | null = null
+  let latestTime = -Infinity
+  function read(data: unknown) {
+    const parsed = contextCompactedSchema.safeParse(data)
+    if (!parsed.success) return
+    const time = Date.parse(parsed.data.at)
+    if (time > latestTime) {
+      latestTime = time
+      latest = parsed.data.at
+    }
+  }
+  for (const event of events) {
+    if (event.task_id === taskId && event.agent === agent && event.kind === contextCompactedEvent) read(event.data)
+  }
+  for (const message of messages) {
+    if (message.task_id !== taskId || message.agent !== agent || message.role !== 'assistant') continue
+    for (const part of message.parts) {
+      if (part.type === 'event' && part.kind === contextCompactedEvent) read(part.data)
+    }
+  }
+  return latest
 }

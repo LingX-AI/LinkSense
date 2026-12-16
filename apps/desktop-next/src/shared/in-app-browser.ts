@@ -13,6 +13,8 @@ export const desktopBrowserName: Readonly<Record<(typeof supportedLocales)[numbe
 
 export const desktopBrowserTabLimit = 8
 export const desktopBrowserUrlLimit = 8_192
+export const desktopBrowserAnnotationLimit = 12
+export const browserAnnotationNoteLimit = 1_200
 
 const address = z.string().max(desktopBrowserUrlLimit)
 const id = z.uuid()
@@ -41,7 +43,123 @@ export interface DesktopBrowserState {
   tabs: DesktopBrowserTab[]
   addressFocus: number
   atTabLimit: boolean
+  annotation: DesktopBrowserAnnotationState
 }
+
+export const browserAnnotationTool = z.enum(['select', 'pen', 'line', 'arrow', 'rectangle', 'ellipse', 'text'])
+export type BrowserAnnotationTool = z.infer<typeof browserAnnotationTool>
+export const browserAnnotationColor = z.enum(['clay', 'red', 'blue', 'green', 'black', 'white'])
+export type BrowserAnnotationColor = z.infer<typeof browserAnnotationColor>
+export const browserAnnotationLineWidth = z.enum(['thin', 'medium', 'thick', 'extra-thick'])
+export type BrowserAnnotationLineWidth = z.infer<typeof browserAnnotationLineWidth>
+export const browserAnnotationShape = z.enum(['pen', 'line', 'arrow', 'rectangle', 'ellipse'])
+export type BrowserAnnotationShape = z.infer<typeof browserAnnotationShape>
+
+export interface DesktopBrowserAnnotationState {
+  active: boolean
+  toolsVisible: boolean
+  tool: BrowserAnnotationTool
+  count: number
+  selectedId: string | null
+}
+
+export const defaultDesktopBrowserAnnotationState: DesktopBrowserAnnotationState = {
+  active: false, toolsVisible: true, tool: 'select', count: 0, selectedId: null,
+}
+
+const finite = z.number().finite()
+const annotationPoint = z.object({ x: finite, y: finite })
+const annotationRect = z.object({
+  x: finite, y: finite, width: finite.nonnegative(), height: finite.nonnegative(),
+})
+export type BrowserAnnotationRect = z.infer<typeof annotationRect>
+const annotationViewport = z.object({ width: z.int().positive(), height: z.int().positive() })
+const annotationImage = z.object({
+  mimeType: z.enum(['image/png', 'image/jpeg']),
+  data: z.string().min(1).max(8_000_000),
+})
+const pageUrl = z.string().max(desktopBrowserUrlLimit).refine(value => browserUrl(value) !== null)
+
+export const browserAnnotationSchema = z.strictObject({
+  id: z.uuid(),
+  number: z.int().positive().max(999),
+  kind: z.enum(['element', 'drawing', 'text']),
+  label: z.string().trim().min(1).max(180),
+  note: z.string().max(browserAnnotationNoteLimit),
+  url: pageUrl,
+  pageTitle: z.string().max(256),
+  selector: z.string().max(320).optional(),
+  element: z.string().max(320).optional(),
+  rect: annotationRect,
+  viewport: annotationViewport,
+  shape: browserAnnotationShape.optional(),
+  points: z.array(annotationPoint).max(1_000).optional(),
+  start: annotationPoint.optional(),
+  end: annotationPoint.optional(),
+  text: z.string().max(1_000).optional(),
+  color: browserAnnotationColor.optional(),
+  lineWidth: browserAnnotationLineWidth.optional(),
+  screenshot: annotationImage.optional(),
+})
+export type BrowserAnnotation = z.infer<typeof browserAnnotationSchema>
+export type BrowserAnnotationDraft = BrowserAnnotation & { included?: boolean }
+
+export function browserAnnotationBounds(
+  annotation: Pick<BrowserAnnotation, 'kind' | 'rect' | 'points' | 'start' | 'end'>,
+): BrowserAnnotationRect {
+  if (annotation.kind !== 'drawing') return annotation.rect
+  const points = annotation.points?.length
+    ? annotation.points
+    : annotation.start && annotation.end ? [annotation.start, annotation.end] : []
+  if (!points.length) return annotation.rect
+  const xs = points.map(point => point.x)
+  const ys = points.map(point => point.y)
+  const x = Math.min(...xs)
+  const y = Math.min(...ys)
+  return {
+    x, y, width: Math.max(1, Math.max(...xs) - x), height: Math.max(1, Math.max(...ys) - y),
+  }
+}
+
+export const desktopBrowserAnnotationStateSchema = z.strictObject({
+  active: z.boolean(),
+  toolsVisible: z.boolean(),
+  tool: browserAnnotationTool,
+  count: z.int().nonnegative().max(desktopBrowserAnnotationLimit),
+  selectedId: z.uuid().nullable(),
+})
+
+export const desktopBrowserAnnotationCommandSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('set-mode'), active: z.boolean() }),
+  z.strictObject({ type: z.literal('set-tool'), tool: browserAnnotationTool }),
+  z.strictObject({
+    type: z.literal('set-style'), color: browserAnnotationColor, lineWidth: browserAnnotationLineWidth,
+  }),
+  z.strictObject({ type: z.literal('set-tools-visible'), visible: z.boolean() }),
+  z.strictObject({ type: z.literal('remove'), id: z.uuid() }),
+  z.strictObject({ type: z.literal('clear') }),
+  z.strictObject({ type: z.literal('update-note'), id: z.uuid(), note: z.string().max(browserAnnotationNoteLimit) }),
+  z.strictObject({
+    type: z.literal('configure'),
+    locale: z.string().max(24),
+    theme: z.enum(['light', 'dark']),
+    labels: z.record(z.string(), z.string().max(160)),
+  }),
+])
+export type DesktopBrowserAnnotationCommand = z.infer<typeof desktopBrowserAnnotationCommandSchema>
+
+export const desktopBrowserAnnotationPageEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('state'), state: desktopBrowserAnnotationStateSchema }),
+  z.strictObject({ type: z.literal('created'), annotation: browserAnnotationSchema }),
+  z.strictObject({ type: z.literal('updated'), annotation: browserAnnotationSchema }),
+  z.strictObject({ type: z.literal('removed'), id: z.uuid() }),
+  z.strictObject({ type: z.literal('cleared') }),
+  z.strictObject({ type: z.literal('commit') }),
+  z.strictObject({ type: z.literal('notice'), kind: z.enum(['limit']) }),
+  z.strictObject({ type: z.literal('ready') }),
+  z.strictObject({ type: z.literal('capture-ready'), requestId: z.uuid() }),
+])
+export type DesktopBrowserAnnotationPageEvent = z.infer<typeof desktopBrowserAnnotationPageEventSchema>
 
 /** Only normal web destinations are sent to Chromium or the system browser. */
 export function browserUrl(value: string): string | null {

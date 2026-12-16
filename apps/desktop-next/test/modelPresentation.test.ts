@@ -13,12 +13,14 @@ import {
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 
-test('account failures use the same translated hints in the picker and the transcript', () => {
+test('local runtime failures use translated hints', () => {
   const t = (key: string) => 'translated/' + key
   assert.equal(localRuntimeError('DSH_ACCOUNT_REQUIRED', t), 'translated/models.dshLogin')
   assert.equal(localRuntimeError('DSH_UNAVAILABLE', t), 'translated/models.dshFailed')
   assert.equal(localRuntimeError('MAGPIE_UNAVAILABLE', t), 'translated/models.magpieOffline')
   assert.equal(localRuntimeError('MAGPIE_MODEL_MISSING', t), 'translated/models.magpieMissing')
+  assert.equal(localRuntimeError('CLAUDE_EFFORT_NOT_APPLIED', t), 'translated/chat.model.save')
+  assert.equal(localRuntimeError('CONTEXT_COMPACTION_UNAVAILABLE', t), 'translated/contextUsage.updateFailed')
   assert.equal(localRuntimeError('An unrelated error', t), 'An unrelated error')
 })
 

@@ -441,6 +441,27 @@ test('cloud meter ignores replays, other conversations, redacted events and supe
   assert.equal(missing.contextUsage, null)
 })
 
+test('the cloud context panel keeps the latest public native compaction after refresh', () => {
+  const at = '2026-12-10T12:03:00.000Z'
+  const finished = nativeConversationEventSchema.parse({
+    ...eventBase,
+    created_at: at,
+    event_type: 'item/completed',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/completed',
+      params: { threadId: 'thread-codex', turnId: 'turn-codex', item: { type: 'contextCompaction', id: 'compacted' } },
+    },
+  })
+  const detail = runningDetail()
+  const loaded = transcriptFromCloud(detail)
+  assert.equal(applyCloudEvent(loaded, { ...finished, visibility: 'internal_sanitized' }), loaded)
+  assert.equal(applyCloudEvent(loaded, { ...finished, conversation_id: messageId }), loaded)
+  const live = applyCloudEvent(loaded, finished)
+  assert.equal(live.contextCompactedAt, at)
+  assert.equal(transcriptFromCloud(detail, live).contextCompactedAt, at)
+  assert.equal(transcriptFromCloud({ ...detail, events: [finished] }).contextCompactedAt, at)
+})
+
 function fileChange(
   itemId = 'patch-1',
   status: 'completed' | 'failed' | 'declined' = 'completed',

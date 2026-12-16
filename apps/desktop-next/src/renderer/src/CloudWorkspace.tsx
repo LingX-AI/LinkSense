@@ -53,6 +53,9 @@ import type { SideChatTarget } from '../../shared/side-chat'
 import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
+import {
+  browserAnnotationFiles, browserAnnotationPrompt, useBrowserAnnotationDrafts,
+} from './browserAnnotationBridge'
 import { QueuedMessages, type QueuedMessageItem } from './RunningMessages'
 import type { MessageDelivery } from './useComposer'
 import {
@@ -74,6 +77,7 @@ import {
   type WorkbenchState,
 } from './workbenchTabs'
 import {
+  cloudAttachmentDraft,
   mergeCloudAttachments,
   stagedCloudAttachments,
   type CloudAttachmentDraft,
@@ -192,6 +196,7 @@ export function CloudWorkspace({
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
+  const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, selectedId ?? 'cloud-draft')
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const addReviewDraft = useCallback((request: string) => {
@@ -703,6 +708,7 @@ export function CloudWorkspace({
 
   const steer = useCallback(async (turnId: string): Promise<boolean> => {
     const conversationId = selectedRef.current
+    if (browserAnnotationDrafts.annotations.some(annotation => annotation.included !== false)) return false
     const text = promptWithQuotes(quotes, draft)
     if (!conversationId || !connectionScope || !text ||
         cloudSteerTarget(transcriptRef.current, harness) !== turnId) return false
@@ -744,11 +750,17 @@ export function CloudWorkspace({
     } finally {
       setSending(false)
     }
-  }, [commitTranscript, connectionScope, draft, harness, quotes, t])
+  }, [browserAnnotationDrafts, commitTranscript, connectionScope, draft, harness, quotes, t])
 
   const send = useCallback(async (delivery: MessageDelivery = 'send'): Promise<boolean> => {
-    const text = promptWithQuotes(quotes, draft)
-    const outgoingAttachments = attachments.slice()
+    const includedAnnotations = browserAnnotationDrafts.annotations.filter(annotation => annotation.included !== false)
+    const text = browserAnnotationPrompt(includedAnnotations, promptWithQuotes(quotes, draft))
+    const outgoingAttachments = [
+      ...attachments,
+      ...browserAnnotationFiles(includedAnnotations).map(file => cloudAttachmentDraft({
+        path: null, name: file.name, size: file.size, mimeType: file.type, pastedImage: file,
+      })),
+    ]
     if (
       (!text && outgoingAttachments.length === 0) ||
       !cloudTasksAvailable ||
@@ -924,6 +936,7 @@ export function CloudWorkspace({
         last_run_at: now,
         updated_at: now,
       })
+      if (sameView()) browserAnnotationDrafts.clear()
       return true
     } catch (error) {
       if (!sameAccount()) return false
@@ -968,6 +981,7 @@ export function CloudWorkspace({
     add,
     onCreated,
     attachments,
+    browserAnnotationDrafts,
     setAttachments,
     cloudTasksAvailable,
     commitTranscript,
@@ -1405,11 +1419,16 @@ export function CloudWorkspace({
                     inputRef={composerInput}
                     quotes={quotes}
                     onQuotesChange={setQuotes}
+                    browserAnnotations={browserAnnotationDrafts.annotations}
+                    onBrowserAnnotationNote={browserAnnotationDrafts.updateNote}
+                    onBrowserAnnotationRemove={browserAnnotationDrafts.remove}
+                    onBrowserAnnotationIncluded={browserAnnotationDrafts.setIncluded}
                     models={showModels ? models : undefined}
                     modelRequired={needsModel}
                     checkingModel={checkingModel}
                     contextIndicator={selectedId && <ContextUsageIndicator usage={transcript.contextUsage}
-                      catalogWindow={sessionModel?.context_window} onOpenUsage={onOpenUsage} />}
+                      catalogWindow={sessionModel?.context_window} onOpenUsage={onOpenUsage}
+                      lastCompactedAt={transcript.contextCompactedAt} />}
                     sessionContext={selectedId === null && !detailLoading && !sending ? (
                       <>
                         {locationPicker}

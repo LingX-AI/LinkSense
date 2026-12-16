@@ -9,6 +9,8 @@ export function localRuntimeError(message: string, t: (key: string) => string): 
   if (message === 'MAGPIE_MODEL_MISSING') return t('models.magpieMissing')
   if (message === 'DSH_ACCOUNT_REQUIRED') return t('models.dshLogin')
   if (message === 'DSH_UNAVAILABLE') return t('models.dshFailed')
+  if (message === 'CLAUDE_EFFORT_NOT_APPLIED') return t('chat.model.save')
+  if (message === 'CONTEXT_COMPACTION_UNAVAILABLE') return t('contextUsage.updateFailed')
   return message
 }
 

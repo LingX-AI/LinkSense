@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { magpieFailureSchema } from '../../shared/model-providers'
 import type {
@@ -22,12 +22,17 @@ import {
 } from './attachmentDrafts'
 import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
-import { blocksImageInput, localRuntimeError } from './modelPresentation'
+import { blocksImageInput, localRuntimeError, selectableEfforts } from './modelPresentation'
 import { TaskSuggestions } from './TaskWelcome'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { TaskAgentPicker } from './TaskAgentPicker'
 import { ComposerContextBar, ComposerSessionIdentity } from './ComposerContextBar'
 import { QuoteDrafts } from './MessageSelection'
+import { BrowserAnnotations } from './BrowserAnnotations'
+import {
+  browserAnnotationAttachments, browserAnnotationPrompt, useBrowserAnnotationFocus,
+} from './browserAnnotationBridge'
+import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
@@ -37,17 +42,17 @@ import {
   ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, File as IconFile, Hand as IconHand,
   CornerUpRight, FolderPlus, ListPlus,
   Paperclip as IconPaperclip, Plus as IconPlus, ShieldCheck as IconShield,
-  Square as IconStop, TriangleAlert as IconWarning, Wrench as IconTools, X as IconClose,
+  Square as IconStop, SquareSlash, TriangleAlert as IconWarning, X as IconClose,
 } from 'lucide-react'
+import { useComposerCommands } from './ComposerCommands'
 import {
-  filterCommands,
-  hasCommandQuery,
-  insertedCommand,
+  buildDesktopCommands, findSubmittedCommand, parseCommandSubmission, type DesktopCommand,
 } from './commandPresentation'
 import {
   composerCanSend,
   composerGuideShortcut,
   composerShortcut,
+  focusComposerFromToolbar,
   runningMessageDelivery,
   type MessageDelivery,
   usePendingAttachments,
@@ -81,6 +86,35 @@ function modeIcon(kind: string | undefined, size = 15) {
     default:
       return <IconHand size={size} />
   }
+}
+
+function clickComposerControl(root: HTMLElement | null, selector: string) {
+  const button = root?.querySelector<HTMLButtonElement>(selector)
+  if (!button || button.disabled || !button.getClientRects().length) return false
+  button.focus({ preventScroll: true })
+  button.click()
+  return true
+}
+
+function openModelPicker(root: HTMLElement | null, effort: boolean) {
+  const trigger = root?.querySelector<HTMLButtonElement>(
+    'button[aria-keyshortcuts~="Control+Shift+I"]',
+  )
+  if (!trigger || trigger.disabled) return false
+  trigger.focus({ preventScroll: true })
+  if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click()
+  if (effort) {
+    requestAnimationFrame(() => {
+      const id = trigger.getAttribute('aria-controls')
+      const control = id ? document.getElementById(id)?.querySelector<HTMLButtonElement>(
+        '.mp-effort-trigger:enabled',
+      ) : null
+      if (!control || control.getAttribute('aria-expanded') === 'true') return
+      control.focus({ preventScroll: true })
+      control.click()
+    })
+  }
+  return true
 }
 
 export interface LocalComposerDraft {
@@ -122,12 +156,18 @@ interface Props {
   onRecallQueued: (id: string) => Promise<Part[]>
   incomingDraft: { text: string; revision?: boolean } | null
   onReceiveDraft: () => void
+  browserAnnotations?: BrowserAnnotationDraft[]
+  onBrowserAnnotationNote?: (id: string, note: string) => void
+  onBrowserAnnotationRemove?: (id: string) => void
+  onBrowserAnnotationIncluded?: (id: string, included: boolean) => void
+  onBrowserAnnotationsClear?: () => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   configuring: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
   commands: AvailableCommand[]
+  onCommand?: (command: DesktopCommand, argument: string) => boolean
   streaming: boolean
   cancelling: boolean
   onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
@@ -163,11 +203,17 @@ export function Composer({
   onChooseAgent,
   incomingDraft,
   onReceiveDraft,
+  browserAnnotations = [],
+  onBrowserAnnotationNote,
+  onBrowserAnnotationRemove,
+  onBrowserAnnotationIncluded,
+  onBrowserAnnotationsClear,
   optionsByAgent,
   statusByAgent,
   configuring,
   onSetConfig,
   commands,
+  onCommand,
   streaming,
   cancelling,
   onSend,
@@ -188,11 +234,10 @@ export function Composer({
   }))
   const { pending: preparing, track } = usePendingAttachments()
   useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes)
-  const [commandOpen, setCommandOpen] = useState(false)
-  const [commandIndex, setCommandIndex] = useState(0)
-  const commandListId = useId()
-  const selectedCommand = useRef<HTMLButtonElement>(null)
+  const composerRef = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  useBrowserAnnotationFocus(textareaRef)
 
   useLayoutEffect(() => {
     onRememberDraft?.(() => ({ text, quotes, attachments, agent: draftAgent }))
@@ -215,35 +260,37 @@ export function Composer({
     textareaRef.current?.focus()
   }, [draft, incomingDraft, onReceiveDraft])
 
-  const showCommands = commands.length > 0 && commandOpen
-  const visibleCommands = showCommands ? filterCommands(commands, hasCommandQuery(text) ? text : '') : []
-  const activeIndex = Math.min(commandIndex, visibleCommands.length - 1)
-  useLayoutEffect(() => {
-    selectedCommand.current?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, showCommands])
-
-  const chooseCommand = (command: AvailableCommand) => {
-    const inserted = insertedCommand(command)
-    setText(previous => !previous || hasCommandQuery(previous)
-      ? inserted : inserted.trimEnd() + ' ' + previous)
-    setCommandOpen(false)
-    textareaRef.current?.focus({ preventScroll: true })
-  }
-
   const agentInfo = agents.find((a) => a.id === agent) ?? null
   const noAgent = !agentInfo?.available
   const needsChat = !hasChat
-  const hasContent = text.trim().length > 0 || attachments.length > 0 || quotes.length > 0
+  const commandPickerEnabled = !noAgent && !needsChat
+  const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
+  const annotationAttachments = browserAnnotationAttachments(includedAnnotations)
+  const hasContent = text.trim().length > 0 || attachments.length > 0 || quotes.length > 0 ||
+    includedAnnotations.length > 0
   const select = (category: string): SelectOption | undefined =>
     options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
   const imageErrorId = useId()
   const model = select('model')
-  const imageBlocked = blocksImageInput(agent, model, attachments)
+  const effortOption = select('thought_level')
+  const modeOption = select('mode')
+  const effortChoices = selectableEfforts(effortOption)
+  const effortIndex = effortChoices.findIndex(choice => choice.value === effortOption?.current_value)
+  const hasEffort = effortChoices.length > 1 || (effortIndex < 0 && effortChoices.length > 0)
+  const desktopCommands = useMemo(() => buildDesktopCommands(commands, {
+    agent, hasChat, draft, streaming,
+    hasModel: !!model,
+    hasEffort,
+    hasPermissions: !!modeOption,
+    hasContext: !!contextIndicator,
+  }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
+  const imageBlocked = blocksImageInput(agent, model, [...attachments, ...annotationAttachments])
   const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !model)
   const gatewayError = agent === 'codex' && status?.state === 'exited' &&
     magpieFailureSchema.safeParse(status.detail).success ? status.detail : null
   const unavailable = noAgent || accountPending || !!gatewayError || needsChat || configuring || imageBlocked || cancelling
-  const steerAvailable = canSteer && !attachments.length && (!!text.trim() || quotes.length > 0)
+  const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
+    (!!text.trim() || quotes.length > 0)
   const delivery = runningMessageDelivery(streaming, runningMessageAction, steerAvailable)
   const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
     : delivery === 'queue' ? 'runningMessages.queue' : 'chat.composer.sendMessage')
@@ -283,6 +330,28 @@ export function Composer({
       textareaRef.current?.focus({ preventScroll: true })
     }).catch(failedToAttach)
   }
+  const runComposerCommand = (command: DesktopCommand, argument: string): boolean => {
+    switch (command.action) {
+      case 'model':
+        return openModelPicker(areaRef.current, false)
+      case 'effort':
+        return openModelPicker(areaRef.current, true)
+      case 'permissions':
+        return clickComposerControl(areaRef.current, 'button[aria-keyshortcuts~="Control+Shift+M"]')
+      case 'context':
+        return clickComposerControl(areaRef.current, '.context-usage-trigger')
+      case 'add-dir':
+        pickFolder()
+        return true
+      default:
+        return onCommand?.(command, argument) ?? false
+    }
+  }
+  const commandPicker = useComposerCommands({
+    text, onTextChange: setText, input: textareaRef, anchor: composerRef, agent,
+    commands: desktopCommands, enabled: commandPickerEnabled,
+    loading: !status || status.state === 'starting', onCommand: runComposerCommand,
+  })
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...e.clipboardData.files]
     if (files.length === 0) return
@@ -298,15 +367,17 @@ export function Composer({
       const draftText = text
       const draftQuotes = quotes
       const draftAttachments = attachments
+      const draftAnnotations = includedAnnotations
       setText('')
       setQuotes([])
-      setCommandOpen(false)
+      commandPicker.close()
       setFiles({ attachments: [], attachmentNotice: null })
       const sent = await onSend(
-        promptWithQuotes(draftQuotes, draftText),
-        draftAttachments.map(toAttachment),
+        browserAnnotationPrompt(draftAnnotations, promptWithQuotes(draftQuotes, draftText)),
+        [...draftAttachments.map(toAttachment), ...browserAnnotationAttachments(draftAnnotations).map(toAttachment)],
         action,
       )
+      if (sent) onBrowserAnnotationsClear?.()
       if (!sent) {
         // A send can fail after the user has moved to a different task.
         onRememberDraft?.(previous => ({
@@ -361,13 +432,14 @@ export function Composer({
   }
 
   // The controls send the agent's original values.
-  const modeOpt = select('mode')
+  const modeOpt = modeOption
   const rest = (options ?? []).filter(
     (o) =>
       o !== modeOpt &&
       o.category !== 'model' &&
       o.category !== 'thought_level' &&
       o.category !== 'collaboration_mode' &&
+      o.category !== 'context' &&
       !(o.category === 'model_config' && /fast/i.test(`${o.id} ${o.name}`)) &&
       o.type !== 'unknown',
   )
@@ -447,16 +519,12 @@ export function Composer({
     icon: <FolderPlus size={16} />,
     onSelect: pickFolder,
   }]
-  if (commands.length) addEntries.push({
+  if (commandPickerEnabled) addEntries.push({
     id: 'commands',
     label: t('conversationActions.commands'),
     description: t('chat.composer.fromActiveAgent'),
-    icon: <IconTools size={16} />,
-    onSelect: () => {
-      setCommandIndex(0)
-      setCommandOpen(true)
-      requestAnimationFrame(() => textareaRef.current?.focus())
-    },
+    icon: <SquareSlash size={16} />,
+    onSelect: commandPicker.openFromAdd,
   })
 
   const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
@@ -465,44 +533,8 @@ export function Composer({
   const modeName = modeOpt && currentMode ? optionLabel(modeOpt, currentMode.value, currentMode.name) : permissionLabel
 
   return (
-    <div className="composer-area">
-      {showCommands && (
-        <div
-          className="composer-command-panel"
-          id={commandListId}
-          role="listbox"
-          aria-label={t('chat.composer.commandsAria')}
-        >
-          {visibleCommands.length > 0 ? (
-            visibleCommands.map((command, index) => {
-              const name = insertedCommand(command).trimEnd()
-              return (
-                <button
-                  key={command.name}
-                  type="button"
-                  role="option"
-                  id={`${commandListId}-${index}`}
-                  ref={index === activeIndex ? selectedCommand : undefined}
-                  tabIndex={-1}
-                  onMouseDown={event => event.preventDefault()}
-                  aria-selected={index === activeIndex}
-                  className={`composer-command${index === activeIndex ? ' is-selected' : ''}`}
-                  onMouseMove={() => { if (activeIndex !== index) setCommandIndex(index) }}
-                  onClick={() => chooseCommand(command)}
-                >
-                  <code>{name}</code>
-                  <span>{command.description}</span>
-                  {command.input?.hint && <small>{command.input.hint}</small>}
-                </button>
-              )
-            })
-          ) : (
-            <div className="composer-command-empty">
-              {t('chat.composer.noCommands')}
-            </div>
-          )}
-        </div>
-      )}
+    <div className="composer-area" ref={areaRef}>
+      {commandPicker.panel}
 
       <QueuedMessages
         items={queuedMessages.map(item => ({
@@ -513,10 +545,17 @@ export function Composer({
         onRecall={recall}
       />
       <div
+        ref={composerRef}
         className={`composer${dragging ? ' dragging' : ''}`}
         {...dragHandlers}
       >
         <QuoteDrafts quotes={quotes} onChange={setQuotes} />
+        <BrowserAnnotations
+          annotations={browserAnnotations}
+          onUpdateNote={(id, note) => onBrowserAnnotationNote?.(id, note)}
+          onRemove={id => onBrowserAnnotationRemove?.(id)}
+          onSetIncluded={(id, included) => onBrowserAnnotationIncluded?.(id, included)}
+        />
         {attachments.length > 0 && (
           <div className="attachments">
             {attachments.map((a) => (
@@ -573,55 +612,42 @@ export function Composer({
             {t('modelCapabilities.removeImages')}
           </p>
         )}
-        <textarea
-          ref={textareaRef}
-          aria-describedby={imageBlocked ? imageErrorId : undefined}
-          rows={1}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          aria-keyshortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
-          aria-controls={showCommands ? commandListId : undefined}
-          aria-autocomplete="list"
-          aria-activedescendant={activeIndex >= 0 ? `${commandListId}-${activeIndex}` : undefined}
-          value={text}
-          onFocus={onPrepare}
-          onBlur={() => setCommandOpen(false)}
-          onChange={(e) => {
-            setText(e.target.value)
-            setCommandOpen(hasCommandQuery(e.target.value) && !/\s$/.test(e.target.value))
-            setCommandIndex(0)
-          }}
-          onPaste={onPaste}
-          onKeyDown={(e) => {
-            if (streaming && !showCommands && composerGuideShortcut(e.nativeEvent)) {
-              e.preventDefault()
-              if (steerAvailable) submit('steer')
-              return
-            }
-            const key = composerShortcut(e.nativeEvent)
-            if (showCommands && activeIndex >= 0) {
-              if (key === 'ArrowDown' || key === 'ArrowUp') {
-                e.preventDefault()
-                const direction = key === 'ArrowDown' ? 1 : -1
-                setCommandIndex((activeIndex + direction + visibleCommands.length) % visibleCommands.length)
+        <div className="composer-command-input">
+          {commandPicker.overlay}
+          <textarea
+            {...commandPicker.inputProps}
+            ref={textareaRef}
+            aria-describedby={imageBlocked ? imageErrorId : undefined}
+            rows={1}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            aria-keyshortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
+            value={text}
+            onFocus={onPrepare}
+            onPaste={onPaste}
+            onKeyDown={(event) => {
+              if (commandPicker.handleKeyDown(event)) return
+              if (streaming && !commandPicker.open && composerGuideShortcut(event.nativeEvent)) {
+                event.preventDefault()
+                if (steerAvailable) submit('steer')
                 return
               }
-              if (key === 'Enter') {
-                e.preventDefault()
-                chooseCommand(visibleCommands[activeIndex])
-                return
+              if (composerShortcut(event.nativeEvent) === 'Enter') {
+                event.preventDefault()
+                const submission = parseCommandSubmission(text)
+                if (submission) {
+                  const command = findSubmittedCommand(desktopCommands, submission.name)
+                  if (command?.action && runComposerCommand(command, submission.argument)) {
+                    setText('')
+                    commandPicker.close()
+                    return
+                  }
+                }
+                submit()
               }
-            }
-            if (key === 'Escape' && showCommands) {
-              e.preventDefault()
-              setCommandOpen(false)
-            }
-            if (key === 'Enter') {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
+            }}
+          />
+        </div>
 
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {streaming && hasContent && !preparing && !imageBlocked && (
@@ -641,7 +667,7 @@ export function Composer({
           </p>
         )}
 
-        <div className="composer-row">
+        <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <div className="composer-group">
             <Menu plain className="composer-add" triggerClassName="plus composer-add-trigger"
               trigger={<IconPlus size={18} />} entries={addEntries}
@@ -702,7 +728,7 @@ export function Composer({
             preferredName={preferredName}
             disabled={submitting || preparing || !hasChat || streaming || configuring}
             inputRef={textareaRef}
-            onChoose={id => { onChooseAgent(id); setCommandOpen(false) }}
+            onChoose={id => { onChooseAgent(id); commandPicker.close() }}
             onSetup={onSetupAgent}
             onManage={onManageAgents}
           />

@@ -3,8 +3,18 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type MouseEvent,
 } from 'react'
 import type { RunningMessageAction } from '../../shared/linksense'
+
+export function focusComposerFromToolbar(event: MouseEvent<HTMLElement>, input: HTMLTextAreaElement | null) {
+  if (event.button !== 0 || event.ctrlKey || event.defaultPrevented || !input || input.disabled) return
+  const target = event.target
+  if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('button')) return
+
+  event.preventDefault()
+  input.focus({ preventScroll: true })
+}
 
 export type MessageDelivery = 'send' | RunningMessageAction
 export const runningMessageActions = ['queue', 'steer'] as const satisfies readonly RunningMessageAction[]
@@ -34,7 +44,8 @@ export function composerShortcut(event: ComposerKey) {
   if (!acceptsComposerShortcut(event) || event.ctrlKey) return null
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return event.key
   if (event.repeat) return null
-  return event.key === 'Enter' || event.key === 'Escape' ? event.key : null
+  return event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab' ||
+    event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? event.key : null
 }
 
 export function composerGuideShortcut(event: ComposerKey): boolean {

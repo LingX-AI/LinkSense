@@ -458,8 +458,8 @@ try {
   assert.ok(await contextRing.locator('svg').evaluate(ring => ring.clientWidth >= 14),
     'The context ring and percentage must fit together')
   await contextRing.click()
-  const contextDetails = page.getByRole('dialog', { name: 'Context window', exact: true })
-  await contextDetails.getByRole('button', { name: /Context window/ }).click()
+  const contextDetails = page.getByRole('dialog', { name: 'Context', exact: true })
+  await contextDetails.getByText('40% used', { exact: true }).waitFor()
   await contextDetails.getByText('Cached input', { exact: true }).waitFor()
   assert.match(await contextDetails.locator('.context-usage-breakdown div').filter({ hasText: 'Free space' }).textContent(), /120k.*60%/)
   await page.screenshot({ path: join(directory, 'context-usage.png') })

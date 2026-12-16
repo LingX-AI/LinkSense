@@ -33,6 +33,7 @@ export interface RuntimeSink {
 export interface NativeDriver {
   open(params: OpenParams): Promise<{ sessionId: string }>
   prompt(input: ObjectValue[]): Promise<ObjectValue>
+  command?(command: string, argument: string): Promise<ObjectValue>
   steer?(text: string): Promise<void>
   configure(id: string, value: unknown): Promise<void>
   cancel(): Promise<void>

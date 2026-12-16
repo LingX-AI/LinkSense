@@ -1000,6 +1000,15 @@ ipcMain.handle('in-app-browser:command', (event, input: unknown) => {
   if (!inAppBrowser) throw new Error('Browser is unavailable')
   return inAppBrowser.handle(input)
 })
+ipcMain.on('in-app-browser:annotation-event', (event, input: unknown) => {
+  if (!inAppBrowser?.accepts(event.sender)) return
+  void inAppBrowser.receiveAnnotationEvent(event.sender, input).catch(() => undefined)
+})
+ipcMain.handle('in-app-browser:annotation-command', (event, input: unknown) => {
+  assertBrowserSender(event)
+  if (!inAppBrowser) throw new Error('Browser is unavailable')
+  inAppBrowser.handleAnnotationCommand(input)
+})
 
 const requestFileContext: TaskContextRequest = (method, params) => {
   if (!core) throw new Error('Core is not running')

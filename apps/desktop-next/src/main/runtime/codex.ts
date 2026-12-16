@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { z } from 'zod'
+import { contextCompactedEvent } from '../../shared/context-usage.ts'
 import { magpieFailureSchema } from '../../shared/model-providers.ts'
 import { JsonRpcProcess } from './json-rpc.ts'
 import { outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
@@ -109,6 +110,10 @@ export class CodexDriver implements NativeDriver {
   private turnOutputBaseline: number | null = null
   private children = new Set<string>()
   private pending: {
+    resolve: (v: ObjectValue) => void
+    reject: (e: Error) => void
+  } | null = null
+  private compaction: {
     resolve: (v: ObjectValue) => void
     reject: (e: Error) => void
   } | null = null
@@ -483,6 +488,23 @@ export class CodexDriver implements NativeDriver {
       })
     return completion
   }
+  async command(command: string, argument: string): Promise<ObjectValue> {
+    if (command !== 'compact') throw new Error('COMMAND_UNAVAILABLE')
+    if (argument.trim()) throw new Error('COMPACT_ARGUMENTS_UNSUPPORTED')
+    if (!this.rpc || !this.threadId) throw new Error('COMMAND_UNAVAILABLE')
+    if (this.pending || this.compaction) throw new Error('COMMAND_UNAVAILABLE_WHILE_RUNNING')
+    this.cancelRequested = false
+    const completion = new Promise<ObjectValue>((resolve, reject) => {
+      this.compaction = { resolve, reject }
+    })
+    try {
+      await this.rpc.request('thread/compact/start', { threadId: this.threadId })
+    } catch (error) {
+      this.compaction = null
+      throw error
+    }
+    return completion
+  }
   async steer(text: string): Promise<void> {
     const expectedTurnId = this.turnId
     if (
@@ -572,6 +594,16 @@ export class CodexDriver implements NativeDriver {
           stopReason: turn.status === 'interrupted' ? 'cancelled' : 'end_turn',
         })
       this.pending = null
+      if (this.compaction) {
+        const compaction = this.compaction
+        this.compaction = null
+        if (turn.status === 'failed')
+          compaction.reject(new Error(string(error.message) || 'Codex compaction failed'))
+        else
+          compaction.resolve({
+            stopReason: turn.status === 'interrupted' ? 'cancelled' : 'end_turn',
+          })
+      }
       this.turnId = ''
       this.turnStarted = null
       this.abortRequests()
@@ -647,6 +679,10 @@ export class CodexDriver implements NativeDriver {
       return
     }
     if (type === 'userMessage') return
+    if (type === 'contextCompaction') {
+      if (done) this.sink.event(contextCompactedEvent, { at: new Date().toISOString() }, this.threadId)
+      return
+    }
     if (type === 'subAgentActivity') {
       this.sink.event('agent.updated', {
         id: item.agentThreadId,
@@ -912,6 +948,8 @@ export class CodexDriver implements NativeDriver {
   }
   close() {
     this.abortRequests()
+    this.compaction?.reject(new Error('Codex runtime closed'))
+    this.compaction = null
     this.rpc?.close()
   }
 }

@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { claudeHostOptions } from '../agent-host-profiles.ts'
+import {
+  autoCompactConfigId, autoCompactWindow, autoCompactWindowOptions, contextCompactedEvent, type AutoCompactWindow,
+} from '../../shared/context-usage.ts'
 import { outputTokenCountSchema, thinkingOutputEvent, turnOutputEvent } from '../../shared/output-sample.ts'
+import { normalizeClaudeContext } from './claude-context.ts'
 import {
   query,
   type Query,
@@ -41,13 +45,19 @@ export function claudeModelChoices(models: ModelInfo[], selected: string) {
 
 const sessionSettings = z.object({
   applied: z.object({ model: z.string().optional(), effort: z.string().nullish() }),
-  effective: z.object({ env: z.object({ CLAUDE_CODE_EFFORT_LEVEL: z.string().optional() }).optional() }).optional(),
 })
-const contextUsageSummary = z.object({
-  totalTokens: z.int().nonnegative(),
-  rawMaxTokens: z.int().positive(),
-})
+const claudeEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max'])
 const CONTEXT_SUMMARY_DEADLINE_MS = 2_000
+
+function sessionFlagSettings(explicitEffort: boolean, compact?: AutoCompactWindow) {
+  // The SDK shallow-merges flag settings, so each env adjustment must carry both overrides.
+  return {
+    env: {
+      ...(explicitEffort && { CLAUDE_CODE_EFFORT_LEVEL: '' }),
+      ...(compact && { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compact === 'auto' ? '' : compact }),
+    },
+  }
+}
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
   private queued: SDKUserMessage[] = []
@@ -78,9 +88,9 @@ export class ClaudeDriver implements NativeDriver {
   private sessionId = ''
   private values: ObjectValue = {}
   private models: ModelInfo[] = []
-  private fixedEffort = false
   private parts = new Map<string, Part>()
   private streamMessageId = ''
+  private streamBlockIndex: number | null = null
   private pending: {
     resolve: (v: ObjectValue) => void
     reject: (e: Error) => void
@@ -89,6 +99,8 @@ export class ClaudeDriver implements NativeDriver {
   private contextRevision = 0
   private contextSampling: Promise<void> | null = null
   private queuedContextRevision: number | null = null
+  private canSetAutoCompact = false
+  private explicitEffort = false
   private failure: Error | null = null
   private stepOutputTokens: number | null = null
   private completedOutputTokens = 0
@@ -120,13 +132,19 @@ export class ClaudeDriver implements NativeDriver {
         ? { linksense_computer: { type: 'http' as const, url: p.computerMcpUrl } }
         : {}),
     }
+    const effort = claudeEffort.safeParse(this.values.thought_level).data
+    this.explicitEffort = !!effort
+    const compact = autoCompactWindow.safeParse(this.values[autoCompactConfigId]).data
+    const flags = effort || compact ? sessionFlagSettings(!!effort, compact) : {}
+    const hostOptions = claudeHostOptions()
     const options: Options = {
       cwd: p.cwd,
       ...(p.sessionId
         ? { resume: p.sessionId }
         : { sessionId: this.sessionId }),
       systemPrompt: { type: 'preset', preset: 'claude_code', snapshot: true },
-      ...claudeHostOptions(),
+      ...hostOptions,
+      settings: { ...hostOptions.settings, ...flags },
       ...(Object.keys(mcpServers).length ? { mcpServers } : {}),
       settingSources: ['user', 'project', 'local'],
       includePartialMessages: true,
@@ -137,9 +155,7 @@ export class ClaudeDriver implements NativeDriver {
       ...(this.values.mode
         ? { permissionMode: this.permissionMode(string(this.values.mode)) }
         : {}),
-      ...(this.values.thought_level
-        ? { effort: string(this.values.thought_level) as Options['effort'] }
-        : {}),
+      ...(effort ? { effort } : {}),
       // Allows the user to choose bypass explicitly; does not enable it by default.
       allowDangerouslySkipPermissions: true,
       canUseTool: async (tool, input, context) => {
@@ -217,7 +233,7 @@ export class ClaudeDriver implements NativeDriver {
         skills: [],
         strictMcpConfig: true,
         mcpServers: {},
-        settings: { disableAllHooks: true },
+        settings: { disableAllHooks: true, ...flags },
         settingSources: ['user'],
         extraArgs: {},
         permissionMode: 'dontAsk',
@@ -230,6 +246,8 @@ export class ClaudeDriver implements NativeDriver {
     void this.consume()
     const init = await this.sdk.initializationResult()
     this.models = init.models
+    this.canSetAutoCompact = !this.sideChatEnv && init.commands.some(command => command.name === 'autocompact') &&
+      typeof this.sdk.applyFlagSettings === 'function' && typeof this.sdk.getContextUsage === 'function'
     await this.readSelection()
     this.sink.event('session.capabilities', {
       transport: 'claude-agent-sdk',
@@ -252,10 +270,9 @@ export class ClaudeDriver implements NativeDriver {
       try {
         const result = sessionSettings.safeParse(await sdk.getSettings())
         if (result.success) {
-          const { applied, effective } = result.data
+          const { applied } = result.data
           if (applied.model) this.values.model = applied.model
           this.values.thought_level = applied.effort
-          this.fixedEffort = !!(process.env.CLAUDE_CODE_EFFORT_LEVEL || effective?.env?.CLAUDE_CODE_EFFORT_LEVEL)
         }
       } catch {
         // Older Claude Code executables may reject get_settings.
@@ -287,7 +304,7 @@ export class ClaudeDriver implements NativeDriver {
   private emitConfig() {
     const { choices, current } = claudeModelChoices(this.models, string(this.values.model))
     const model = choices.find(row => row.value === current)
-    const levels = model?.supportedEffortLevels?.filter(level => !this.fixedEffort || level === this.values.thought_level)
+    const levels = model?.supportedEffortLevels
     const mode = string(this.values.mode)
     const permission = mode === 'plan' ? 'read-only'
       : mode === 'bypassPermissions' || mode === 'bypass-permissions' ? 'full-access'
@@ -322,6 +339,11 @@ export class ClaudeDriver implements NativeDriver {
           { value: 'full-access', name: 'Full access' },
         ],
       ),
+      ...(this.canSetAutoCompact ? [
+        selectOption(autoCompactConfigId, 'Auto-compact window', 'context',
+          autoCompactWindow.safeParse(this.values[autoCompactConfigId]).data ?? 'auto',
+          autoCompactWindowOptions.map(value => ({ value, name: value }))),
+      ] : []),
     ])
   }
   async configure(id: string, value: unknown) {
@@ -336,15 +358,25 @@ export class ClaudeDriver implements NativeDriver {
       const { current } = claudeModelChoices(this.models, string(this.values.model))
       const model = this.models.find(m => m.value === current)
       const level = model?.supportedEffortLevels?.find(level => level === value)
-      if (this.fixedEffort || !level)
-        throw new Error('Unsupported reasoning effort')
+      if (!level) throw new Error('Unsupported reasoning effort')
       await this.sdk!.applyFlagSettings({
+        ...sessionFlagSettings(true, autoCompactWindow.safeParse(this.values[autoCompactConfigId]).data),
         effortLevel: level,
       })
+      this.explicitEffort = true
+    } else if (id === autoCompactConfigId) {
+      const window = autoCompactWindow.safeParse(value).data
+      if (!this.canSetAutoCompact || !window || !this.sdk) throw new Error('CONTEXT_COMPACTION_UNAVAILABLE')
+      this.contextRevision++
+      await this.sdk.applyFlagSettings(sessionFlagSettings(this.explicitEffort, window))
     } else throw new Error('Unsupported setting')
     this.values[id] = value
-    if (id !== 'mode') await this.readSelection()
+    if (id === 'model' || id === 'thought_level') await this.readSelection()
     this.emitConfig()
+    if (id === 'thought_level' && this.values.thought_level !== value) {
+      throw new Error('CLAUDE_EFFORT_NOT_APPLIED')
+    }
+    if (id === 'model' || id === autoCompactConfigId) this.sampleContextUsage()
   }
   async prompt(blocks: ObjectValue[]): Promise<ObjectValue> {
     if (this.failure) throw this.failure
@@ -355,6 +387,7 @@ export class ClaudeDriver implements NativeDriver {
     this.completedOutputTokens = 0
     this.cancelled = false
     this.streamMessageId = ''
+    this.streamBlockIndex = null
     const content = blocks.flatMap<ObjectValue>((b) =>
       b.type === 'text'
         ? [{ type: 'text', text: b.text }]
@@ -388,9 +421,19 @@ export class ClaudeDriver implements NativeDriver {
     })
     return completion
   }
+  async command(command: string, argument: string): Promise<ObjectValue> {
+    if (command !== 'compact') throw new Error('COMMAND_UNAVAILABLE')
+    if (this.sideChatEnv) throw new Error('COMMAND_UNAVAILABLE')
+    const instruction = argument.trim()
+    await this.prompt([{
+      type: 'text',
+      text: instruction ? `/compact ${instruction}` : '/compact',
+    }])
+    return {}
+  }
   private sampleContextUsage() {
     const sdk = this.sdk
-    if (!sdk || typeof sdk.getContextUsage !== 'function') return
+    if (this.sideChatEnv || !sdk || typeof sdk.getContextUsage !== 'function') return
     const revision = this.contextRevision
     if (this.contextSampling) {
       this.queuedContextRevision = revision
@@ -403,13 +446,8 @@ export class ClaudeDriver implements NativeDriver {
       .then(() => sdk.getContextUsage({ detail: 'summary' }))
       .then(summary => {
         if (this.sdk !== sdk || this.contextRevision !== revision || performance.now() > deadline) return
-        const parsed = contextUsageSummary.safeParse(summary)
-        if (parsed.success) {
-          this.sink.event('context.usage', {
-            usedTokens: parsed.data.totalTokens,
-            modelContextWindow: parsed.data.rawMaxTokens,
-          }, this.sessionId)
-        }
+        const usage = normalizeClaudeContext(summary)
+        if (usage) this.sink.event('context.usage', usage, this.sessionId)
       })
       .catch(() => {
         // A CLI that rejects context summaries still completes the turn normally.
@@ -441,6 +479,16 @@ export class ClaudeDriver implements NativeDriver {
           continue
         }
         if (m.type === 'system') {
+          if (m.subtype === 'compact_boundary' && this.pending) {
+            this.sink.event(contextCompactedEvent, { at: new Date().toISOString() }, this.sessionId)
+          }
+          if (m.subtype === 'local_command_output') {
+            const text = string(m.content)
+            if (text) {
+              const key = `local-${string(m.uuid) || randomUUID()}`
+              this.put(key, { type: 'text', text, message_id: key })
+            }
+          }
           if (m.subtype === 'thinking_tokens' && this.pending && !this.cancelled) {
             const estimatedTokens = outputTokenCountSchema.safeParse(m.estimated_tokens).data
             if (estimatedTokens) this.sink.event(thinkingOutputEvent, { estimatedTokens })
@@ -572,6 +620,7 @@ export class ClaudeDriver implements NativeDriver {
   private stream(event: ObjectValue) {
     if (event.type === 'message_start') {
       this.streamMessageId = string(object(event.message).id)
+      this.streamBlockIndex = null
       this.stepOutputTokens = null
     }
     if (event.type === 'message_delta') this.reportOutput(event.usage)
@@ -580,9 +629,11 @@ export class ClaudeDriver implements NativeDriver {
         this.completedOutputTokens += this.stepOutputTokens ?? 0
       }
       this.stepOutputTokens = null
+      this.streamBlockIndex = null
     }
     const key = `${this.streamMessageId}:${event.index}`
     if (event.type === 'content_block_start') {
+      this.streamBlockIndex = typeof event.index === 'number' ? event.index : null
       const b = object(event.content_block)
       if (b.type === 'text' || b.type === 'thinking')
         this.put(key, {
@@ -603,13 +654,21 @@ export class ClaudeDriver implements NativeDriver {
           text: part.text + string(delta.text || delta.thinking),
         })
     }
+    if (event.type === 'content_block_stop' && event.index === this.streamBlockIndex) {
+      this.streamBlockIndex = null
+    }
   }
   private assistant(m: ObjectValue) {
     const message = object(m.message),
       id = string(message.id) || string(m.uuid)
-    array(message.content).forEach((block, index) => {
+    const content = array(message.content)
+    // The SDK emits each completed block before its stream stop, with a
+    // one-element content array. Use the wire index or the SDK frame UUID.
+    const streamedIndex = content.length === 1 && id === this.streamMessageId ? this.streamBlockIndex : null
+    const partId = content.length === 1 && streamedIndex === null ? string(m.uuid) || id : id
+    content.forEach((block, index) => {
       if (block.type === 'text' || block.type === 'thinking')
-        this.put(`${id}:${index}`, {
+        this.put(`${partId}:${streamedIndex ?? index}`, {
           type: block.type === 'text' ? 'text' : 'thought',
           text: string(block.text || block.thinking),
           message_id: id,

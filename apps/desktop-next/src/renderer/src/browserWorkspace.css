@@ -67,6 +67,10 @@
   background: var(--bg-elevated);
 }
 .browser-workspace .icon-btn:disabled { opacity: 0.37; cursor: default; }
+.browser-annotate-toggle[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--brand);
+}
 .browser-address {
   display: grid;
   flex: 1;

@@ -130,6 +130,10 @@ lines.on('line', (line) => {
       case 'turn.start':
         await configuration
         return driver.prompt(array(p.input))
+      case 'turn.command':
+        await configuration
+        if (!driver.command) throw new Error('COMMAND_UNAVAILABLE')
+        return driver.command(string(p.command), string(p.arguments))
       case 'turn.steer':
         await configuration
         if (!driver.steer) throw new Error('STEER_UNAVAILABLE')

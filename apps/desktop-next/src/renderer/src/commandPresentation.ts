@@ -1,34 +1,361 @@
-import type { AvailableCommand } from '../../shared/protocol'
+import { z } from 'zod'
+import type { AgentId, AvailableCommand } from '../../shared/protocol'
 
-const commandName = (command: AvailableCommand): string =>
-  command.name.startsWith('$') || command.name.startsWith('/') ? command.name : `/${command.name}`
+export type DesktopCommandAction =
+  | 'compact'
+  | 'model'
+  | 'effort'
+  | 'permissions'
+  | 'context'
+  | 'rename'
+  | 'resume'
+  | 'skills'
+  | 'mcp'
+  | 'settings'
+  | 'theme'
+  | 'add-dir'
+  | 'diff'
+  | 'new-chat'
+
+export interface DesktopCommand extends AvailableCommand {
+  action?: DesktopCommandAction
+}
+
+export interface DesktopCommandContext {
+  agent: AgentId | null
+  hasChat: boolean
+  draft: boolean
+  streaming: boolean
+  hasModel: boolean
+  hasEffort: boolean
+  hasPermissions: boolean
+  hasContext: boolean
+}
+
+const commandSchema = z.object({
+  name: z.string().trim().min(1),
+  description: z.string(),
+  input: z.object({ hint: z.string().optional() }).optional().catch(undefined),
+  argumentHint: z.string().optional().catch(undefined),
+  aliases: z.array(z.unknown()).optional().catch(undefined),
+})
+const commandEventSchema = z.object({ availableCommands: z.array(z.unknown()) })
+
+interface ClientCommandSpec {
+  name: string
+  aliases?: string[]
+  description: string
+  action: DesktopCommandAction
+  available: (context: DesktopCommandContext) => boolean
+  preferNativeDescription?: boolean
+}
+
+const clientCommands: readonly ClientCommandSpec[] = [
+  {
+    name: 'compact',
+    description: 'commands.compact',
+    action: 'compact',
+    preferNativeDescription: true,
+    available: context => context.hasChat && !context.draft && !context.streaming &&
+      (context.agent === 'claude' || context.agent === 'codex'),
+  },
+  {
+    name: 'model',
+    description: 'commands.model',
+    action: 'model',
+    preferNativeDescription: true,
+    available: context => context.hasModel,
+  },
+  {
+    name: 'effort',
+    description: 'commands.effort',
+    action: 'effort',
+    preferNativeDescription: true,
+    available: context => context.hasEffort,
+  },
+  {
+    name: 'permissions',
+    description: 'commands.permissions',
+    action: 'permissions',
+    available: context => context.hasPermissions,
+  },
+  {
+    name: 'context',
+    description: 'commands.context',
+    action: 'context',
+    preferNativeDescription: true,
+    available: context => context.hasContext,
+  },
+  {
+    name: 'autocompact',
+    description: 'commands.context',
+    action: 'context',
+    preferNativeDescription: true,
+    available: context => context.hasContext,
+  },
+  {
+    name: 'rename',
+    description: 'commands.rename',
+    action: 'rename',
+    preferNativeDescription: true,
+    available: context => context.hasChat && !context.draft,
+  },
+  {
+    name: 'resume',
+    description: 'commands.resume',
+    action: 'resume',
+    available: () => true,
+  },
+  {
+    name: 'skills',
+    description: 'commands.skills',
+    action: 'skills',
+    available: () => true,
+  },
+  {
+    name: 'mcp',
+    description: 'commands.mcp',
+    action: 'mcp',
+    preferNativeDescription: true,
+    available: () => true,
+  },
+  {
+    name: 'config',
+    aliases: ['settings'],
+    description: 'commands.settings',
+    action: 'settings',
+    available: () => true,
+  },
+  {
+    name: 'theme',
+    description: 'commands.theme',
+    action: 'theme',
+    available: () => true,
+  },
+  {
+    name: 'add-dir',
+    description: 'commands.addDir',
+    action: 'add-dir',
+    available: () => true,
+  },
+  {
+    name: 'diff',
+    description: 'commands.diff',
+    action: 'diff',
+    available: context => context.hasChat && !context.draft,
+  },
+  {
+    name: 'clear',
+    aliases: ['reset', 'new'],
+    description: 'commands.newChat',
+    action: 'new-chat',
+    preferNativeDescription: true,
+    available: context => context.hasChat && !context.draft,
+  },
+]
+
+const quickPriority = [
+  'compact', 'model', 'effort', 'permissions', 'context', 'rename', 'resume',
+  'skills', 'mcp', 'diff', 'add-dir', 'config', 'theme', 'autocompact',
+] as const
+
+const hiddenNativeCommands = new Set([
+  '__remote-workflow',
+  'workflow-launch-exec',
+  'heapdump',
+  'agents',
+])
+
+function bareCommandName(command: AvailableCommand): string {
+  return command.name.replace(/^[/$]/u, '').toLowerCase()
+}
+
+function mergeAliases(
+  nativeAliases: readonly string[] | undefined,
+  clientAliases: readonly string[] | undefined,
+): string[] | undefined {
+  const aliases = [...(nativeAliases ?? []), ...(clientAliases ?? [])]
+    .map(alias => alias.trim())
+    .filter(Boolean)
+  return aliases.length ? [...new Set(aliases)] : undefined
+}
+
+/** Merge native commands with LinkSense desktop actions without inventing unsupported runtime behavior. */
+export function buildDesktopCommands(
+  nativeCommands: readonly AvailableCommand[],
+  context: DesktopCommandContext,
+  describe: (key: string) => string,
+): DesktopCommand[] {
+  const nativeByName = new Map<string, AvailableCommand>()
+  for (const command of nativeCommands) {
+    const name = bareCommandName(command)
+    if (!hiddenNativeCommands.has(name) && !nativeByName.has(name)) nativeByName.set(name, command)
+  }
+  const clientByName = new Map(
+    clientCommands
+      .filter(command => command.available(context))
+      .map(command => [command.name, command]),
+  )
+  const clientSpecsByName = new Map(clientCommands.map(command => [command.name, command]))
+  const merged: DesktopCommand[] = []
+  for (const spec of clientCommands) {
+    if (!clientByName.has(spec.name)) continue
+    const native = nativeByName.get(spec.name)
+    const description = spec.preferNativeDescription && native?.description
+      ? native.description
+      : describe(spec.description)
+    const aliases = mergeAliases(native?.aliases, spec.aliases)
+    merged.push({
+      ...(native ?? { name: spec.name, description }),
+      name: native?.name ?? spec.name,
+      description,
+      ...(aliases ? { aliases } : {}),
+      action: spec.action,
+    })
+  }
+  for (const [name, command] of nativeByName) {
+    if (clientSpecsByName.has(name)) continue
+    merged.push(command)
+  }
+  return merged
+}
+
+export function commandPriority(command: AvailableCommand): number {
+  const index = quickPriority.indexOf(bareCommandName(command) as (typeof quickPriority)[number])
+  return index === -1 ? quickPriority.length : index
+}
 
 export function commandsFromEventData(data: unknown): AvailableCommand[] {
-  if (data == null || typeof data !== 'object') return []
-  const value = data as { availableCommands?: unknown }
-  if (!Array.isArray(value.availableCommands)) return []
-  return value.availableCommands.flatMap((candidate) => {
-    if (candidate == null || typeof candidate !== 'object') return []
-    const command = candidate as Record<string, unknown>
-    if (typeof command.name !== 'string' || typeof command.description !== 'string') return []
-    return [command as unknown as AvailableCommand]
+  const event = commandEventSchema.safeParse(data)
+  if (!event.success) return []
+  const seen = new Set<string>()
+  return event.data.availableCommands.flatMap(candidate => {
+    const result = commandSchema.safeParse(candidate)
+    if (!result.success) return []
+    const { name, description, input, argumentHint, aliases } = result.data
+    const hint = input?.hint?.trim() || argumentHint?.trim()
+    const names = aliases?.flatMap(alias => typeof alias === 'string' && alias.trim() ? [alias.trim()] : [])
+    const command = { name, description, ...(hint && { input: { hint } }), ...(names?.length && { aliases: names }) }
+    const key = commandName(command)
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [command]
   })
 }
 
-export function filterCommands(commands: AvailableCommand[], value: string): AvailableCommand[] {
-  const query = value.trim().replace(/^[$/]/, '').toLowerCase()
-  return commands
-    .filter((command) => {
-      if (!query) return true
-      return `${command.name} ${command.description}`.toLowerCase().includes(query)
-    })
-    .slice(0, 12)
+export function commandName(command: AvailableCommand): string {
+  return /^[/$]/u.test(command.name) ? command.name : '/' + command.name
 }
 
-export function insertedCommand(command: AvailableCommand): string {
-  return `${commandName(command)}${command.input?.hint ? ' ' : ''}`
+const searchName = (name: string) => name.replace(/^[$/]/u, '').toLowerCase()
+const joinName = (name: string) => name.replace(/[-_:]/gu, '')
+
+export function filterCommands(
+  commands: readonly AvailableCommand[],
+  prefix: '/' | '$',
+  query: string,
+): { commands: readonly AvailableCommand[]; highlightFirst: boolean } {
+  const available = prefix === '$' ? commands.filter(command => command.name.startsWith('$')) : commands
+  if (!query) return { commands: available, highlightFirst: true }
+  const term = query.toLowerCase()
+  const joined = joinName(term) || term
+  const matches = available.flatMap(command => {
+    const name = searchName(command.name)
+    const aliases = command.aliases?.map(searchName) ?? []
+    const names = [name, ...aliases]
+    if (name === term) return [{ command, rank: 0 }]
+    if (aliases.includes(term)) return [{ command, rank: 1 }]
+    if (names.some(candidate => joinName(candidate).startsWith(joined))) return [{ command, rank: 2 }]
+    if (names.some(candidate => candidate.split(/[-_:]/u).some(word => word.startsWith(term)))) {
+      return [{ command, rank: 3 }]
+    }
+    if (names.some(candidate => candidate.includes(term))) return [{ command, rank: 4 }]
+    return command.description.toLowerCase().includes(term) ? [{ command, rank: 5 }] : []
+  }).sort((left, right) => left.rank - right.rank)
+  return { commands: matches.map(match => match.command), highlightFirst: (matches[0]?.rank ?? Infinity) < 4 }
 }
 
-export function hasCommandQuery(value: string): boolean {
-  return /^[$/][^\s]*$/.test(value.trim())
+export interface CommandTrigger {
+  start: number
+  end: number
+  prefix: '/' | '$'
+  query: string
+}
+
+export function findCommandTrigger(value: string, caret: number, selectionEnd: number): CommandTrigger | null {
+  if (caret !== selectionEnd || caret < 0 || caret > value.length) return null
+  const before = /(^|\s)([/$])([\p{L}\p{N}_.:-]*)$/u.exec(value.slice(0, caret))
+  if (!before) return null
+  const [, separator, sigil, query] = before
+  const suffix = /^\S*/u.exec(value.slice(caret))?.[0] ?? ''
+  if (!/^[\p{L}\p{N}_.:-]*$/u.test(suffix)) return null
+  return {
+    start: before.index + separator.length,
+    end: caret + suffix.length,
+    prefix: sigil === '$' ? '$' : '/',
+    query,
+  }
+}
+
+export interface CommandDraftEdit {
+  text: string
+  caret: number
+}
+
+export function completeCommand(value: string, trigger: CommandTrigger, command: AvailableCommand): CommandDraftEdit {
+  const name = commandName(command)
+  const after = value.slice(trigger.end)
+  const head = value.slice(0, trigger.start) + name
+  return /^[\t ]/u.test(after)
+    ? { text: head + after, caret: head.length + 1 }
+    : { text: head + ' ' + after, caret: head.length + 1 }
+}
+
+export function openCommandDraft(value: string): CommandDraftEdit {
+  const caret = /^\S+/u.exec(value)?.[0].length ?? 0
+  if (value[0] === '/' && findCommandTrigger(value, caret, caret)) return { text: value, caret }
+  return { text: (value && !/^\s/u.test(value) ? '/ ' : '/') + value, caret: 1 }
+}
+
+export function removeCommand(value: string, trigger: CommandTrigger): CommandDraftEdit {
+  const before = value.slice(0, trigger.start)
+  const after = value.slice(trigger.end).replace(/^[\t ]/u, '')
+  return { text: before + after, caret: before.length }
+}
+
+export function parseCommandSubmission(value: string): { name: string; argument: string } | null {
+  const match = /^\s*\/([\p{L}\p{N}_.:-]+)(?:\s+([\s\S]*))?$/u.exec(value)
+  if (!match) return null
+  return { name: match[1], argument: match[2]?.trim() ?? '' }
+}
+
+export function findSubmittedCommand(
+  commands: readonly DesktopCommand[],
+  name: string,
+): DesktopCommand | undefined {
+  const target = name.toLowerCase()
+  return commands.find(command => {
+    if (command.name.startsWith('$')) return false
+    const names = [bareCommandName(command), ...(command.aliases ?? []).map(alias => alias.replace(/^[/$]/u, '').toLowerCase())]
+    return names.includes(target)
+  })
+}
+
+export function commandInputSegments(value: string, commands: readonly AvailableCommand[]) {
+  const tokens = new Set(commands.flatMap(command => [
+    commandName(command),
+    ...(command.aliases ?? []).map(alias => commandName({ ...command, name: alias })),
+  ]))
+  const segments: { text: string; command: boolean; start: number }[] = []
+  let start = 0
+  for (const match of value.matchAll(/(^|\s)([/$]\S+)/gu)) {
+    const [, separator, name] = match
+    if (!tokens.has(name)) continue
+    const index = match.index + separator.length
+    if (start < index) segments.push({ text: value.slice(start, index), command: false, start })
+    segments.push({ text: name, command: true, start: index })
+    start = index + name.length
+  }
+  if (start < value.length) segments.push({ text: value.slice(start), command: false, start })
+  return segments
 }

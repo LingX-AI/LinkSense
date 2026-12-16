@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AgentEvent, AgentId, Message, Part } from '../src/shared/protocol'
-import { isContextUsageEvent, selectLocalContextUsage } from '../src/renderer/src/contextUsage.ts'
+import {
+  contextPanelRows, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage,
+} from '../src/renderer/src/contextUsage.ts'
+import { normalizeClaudeContext } from '../src/main/runtime/claude-context.ts'
 
 const taskId = 'selected-task'
 const breakdown = { inputTokens: 9_000, cachedInputTokens: 2_000, outputTokens: 1000, reasoningOutputTokens: 500 }
@@ -82,4 +85,75 @@ test('only the dedicated Claude context event produces a meter, including after 
   assert.equal(selectLocalContextUsage([], [claudeUsage], taskId, 'codex'), null)
   assert.equal(isContextUsageEvent(claudeUsage.kind), true)
   assert.equal(isContextUsageEvent('provider.raw'), false)
+})
+
+test('Claude usage keeps native category totals and expandable attribution after reopening the task', () => {
+  const data = normalizeClaudeContext({
+    totalTokens: 25_000, rawMaxTokens: 200_000, autoCompactThreshold: 167_000, isAutoCompactEnabled: true,
+    categories: [
+      { id: 'messages', name: 'Messages', tokens: 20_000, kind: 'used' },
+      { name: 'Memory files', tokens: 300 },
+      { id: 'mcp_tools_deferred', name: 'MCP tools (deferred)', tokens: 41_000, isDeferred: true },
+      { id: 'free_space', tokens: 175_000, kind: 'free' },
+      { id: 'skills', tokens: -10 },
+    ],
+    memoryFiles: [{ path: '/private/local/project/CLAUDE.md', type: 'Project', tokens: 300 }],
+    mcpTools: [
+      { name: 'lookup', serverName: 'notes', tokens: 130, isLoaded: true },
+      { name: 'summarize', serverName: 'notes', tokens: 41_000, isLoaded: false },
+    ],
+    skills: { totalSkills: 12, includedSkills: 1, skillFrontmatter: [
+      { name: 'summaries', source: 'project', path: '/private/local/skill/SKILL.md', tokens: 90 },
+    ] },
+    apiUsage: { input_tokens: 800_000 },
+  })
+  assert.ok(data)
+  assert.equal(data.usedTokens, 25_000)
+  assert.deepEqual(data.details?.categories, [
+    { id: 'messages', kind: 'used', tokens: 20_000 },
+    { id: 'memory_files', kind: 'used', tokens: 300 },
+    { id: 'mcp_tools_deferred', kind: 'deferred', tokens: 41_000 },
+    { id: 'free_space', kind: 'free', tokens: 175_000 },
+  ])
+  assert.deepEqual(data.details?.autoCompact, { enabled: true, thresholdTokens: 167_000 })
+  assert.deepEqual(data.details?.groups.find(group => group.id === 'mcp_tools_deferred')?.items,
+    [{ name: 'summarize', source: 'notes', tokens: 41_000 }])
+  assert.deepEqual(data.details?.groups.find(group => group.id === 'memory_files')?.items,
+    [{ name: 'CLAUDE.md', source: 'Project', tokens: 300 }])
+  assert.equal(data.details?.groups.find(group => group.id === 'skills')?.count, 12)
+  assert.doesNotMatch(JSON.stringify(data), /\/private\/local|apiUsage/)
+  const restored = selectLocalContextUsage([], [event('claude', 'context.usage', data)], taskId, 'claude')
+  assert.deepEqual(restored?.details, data.details)
+})
+
+test('the last compaction comes from completed events for the selected local runtime', () => {
+  const old = event('claude', 'context.compacted', { at: '2026-12-16T01:02:00.000Z' })
+  const newest = reply('claude', [
+    { type: 'event', kind: 'context.compacted', data: { at: '2026-12-16T01:03:00.000Z' } },
+    { type: 'event', kind: 'context.compacted', data: { at: 'invalid' } },
+  ])
+  const unrelated = { ...event('claude', 'context.compacted', { at: '2026-12-16T01:05:00.000Z' }), task_id: 'other' }
+  assert.equal(selectLocalCompaction([newest], [old, unrelated], taskId, 'claude'), '2026-12-16T01:03:00.000Z')
+  assert.equal(selectLocalCompaction([newest], [old, unrelated], taskId, 'codex'), null)
+})
+
+test('context panel rows preserve category totals and account for unattributed usage', () => {
+  const rows = contextPanelRows({
+    usedTokens: 25_000,
+    modelContextWindow: 200_000,
+    breakdown: null,
+    details: {
+      categories: [
+        { id: 'messages', kind: 'used', tokens: 20_000 },
+        { id: 'memory_files', kind: 'used', tokens: 300 },
+        { id: 'free_space', kind: 'free', tokens: 175_000 },
+        { id: 'mcp_tools_deferred', kind: 'deferred', tokens: 41_000 },
+      ],
+      groups: [],
+    },
+  }, 200_000)
+  assert.deepEqual(rows.map(row => [row.id, row.tokens]), [
+    ['messages', 20_000], ['memory_files', 300], ['other', 4_700], ['free_space', 175_000],
+    ['mcp_tools_deferred', 41_000],
+  ])
 })

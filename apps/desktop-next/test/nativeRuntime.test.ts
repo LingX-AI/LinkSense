@@ -280,11 +280,62 @@ test('Claude changes model, effort and permission mode on the current streaming 
   assert.deepEqual(array(mode?.options).map(option => option.value), ['read-only', 'default', 'full-access'])
   await driver.configure('mode', 'full-access')
   assert.deepEqual(calls, [
-    ['model', 'opus'], ['settings', { effortLevel: 'high' }], ['permission', 'plan'], ['permission', 'bypassPermissions'],
+    ['model', 'opus'],
+    ['settings', { effortLevel: 'high', env: { CLAUDE_CODE_EFFORT_LEVEL: '' } }],
+    ['permission', 'plan'], ['permission', 'bypassPermissions'],
   ])
   await d.consume()
   assert.equal((await first).stopReason, 'end_turn')
 })
+test('Claude exposes all model effort levels and overrides an inherited effort only for the session', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink, { CLAUDE_CODE_EFFORT_LEVEL: 'max' })
+  const d = driver as unknown as {
+    sdk: unknown
+    values: ObjectValue
+    models: ObjectValue[]
+    readSelection(): Promise<void>
+    emitConfig(): void
+  }
+  d.models = [{ value: 'provider/model', displayName: 'Provider model', supportedEffortLevels: ['low', 'high', 'max'] }]
+  const updates: unknown[] = []
+  let inherited = 'max'
+  let chosen = 'high'
+  let lockedByPolicy = false
+  d.sdk = {
+    async getSettings() {
+      return {
+        applied: { model: 'provider/model', effort: inherited || chosen },
+        effective: { env: { CLAUDE_CODE_EFFORT_LEVEL: inherited } },
+      }
+    },
+    async applyFlagSettings(patch: { effortLevel: string; env?: { CLAUDE_CODE_EFFORT_LEVEL?: string } }) {
+      updates.push(patch)
+      if (!lockedByPolicy) inherited = patch.env?.CLAUDE_CODE_EFFORT_LEVEL ?? inherited
+      chosen = patch.effortLevel
+    },
+  }
+  await d.readSelection()
+  d.emitConfig()
+  const effort = () => h.configs.at(-1)?.map(object).find(option => option.id === 'thought_level')
+  assert.deepEqual(array(effort()?.options).map(option => option.value), ['low', 'high', 'max'])
+  assert.equal(effort()?.currentValue, 'max')
+  await driver.configure('thought_level', 'low')
+  assert.equal(effort()?.currentValue, 'low')
+  await driver.configure('thought_level', 'high')
+  assert.equal(effort()?.currentValue, 'high')
+  assert.deepEqual(updates, [
+    { effortLevel: 'low', env: { CLAUDE_CODE_EFFORT_LEVEL: '' } },
+    { effortLevel: 'high', env: { CLAUDE_CODE_EFFORT_LEVEL: '' } },
+  ])
+  await assert.rejects(driver.configure('thought_level', 'xhigh'), /Unsupported reasoning effort/)
+  assert.equal(updates.length, 2)
+  lockedByPolicy = true
+  inherited = 'max'
+  await assert.rejects(driver.configure('thought_level', 'low'), /CLAUDE_EFFORT_NOT_APPLIED/)
+  assert.equal(effort()?.currentValue, 'max')
+})
+
 test('Codex collaboration counts actual child threads, not the spawn/wait tool calls', () => {
   const h = harness(),
     driver = new CodexDriver(h.sink)
@@ -581,6 +632,171 @@ test('Claude samples the latest completed turn when a resume summary is still in
     endStream.resolve()
     await stream
   }
+})
+
+test('Claude applies and resets the per-session compaction window while keeping the explicit effort', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const flags: unknown[] = []
+  const d = driver as unknown as {
+    canSetAutoCompact: boolean
+    explicitEffort: boolean
+    sdk: { applyFlagSettings(settings: unknown): Promise<void>; getContextUsage(): Promise<unknown> }
+  }
+  d.canSetAutoCompact = true
+  d.explicitEffort = true
+  d.sdk = {
+    async applyFlagSettings(settings) { flags.push(settings) },
+    async getContextUsage() {
+      return { totalTokens: 50_000, rawMaxTokens: 300_000, isAutoCompactEnabled: true, autoCompactThreshold: 267_000 }
+    },
+  }
+  await driver.configure('auto_compact_window', '300000')
+  await setImmediate()
+  assert.deepEqual(flags[0], { env: { CLAUDE_CODE_EFFORT_LEVEL: '', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' } })
+  const setting = h.configs.at(-1)?.find(option => object(option).id === 'auto_compact_window')
+  assert.equal(object(setting).currentValue, '300000')
+  assert.equal(h.events.some(event => event.type === 'context.usage'), true)
+  await driver.configure('auto_compact_window', 'auto')
+  assert.deepEqual(flags[1], { env: { CLAUDE_CODE_EFFORT_LEVEL: '', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '' } })
+  await assert.rejects(driver.configure('auto_compact_window', '0'), /CONTEXT_COMPACTION_UNAVAILABLE/)
+  d.canSetAutoCompact = false
+  await assert.rejects(driver.configure('auto_compact_window', '300000'), /CONTEXT_COMPACTION_UNAVAILABLE/)
+  assert.equal(flags.length, 2)
+})
+
+test('Claude compact uses the native slash-command path', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const calls: unknown[] = []
+  const runtime = driver as unknown as { prompt(input: unknown[]): Promise<unknown> }
+  runtime.prompt = async input => {
+    calls.push(input)
+    return { stopReason: 'end_turn' }
+  }
+  await driver.command('compact', 'keep decisions')
+  assert.deepEqual(calls, [[{ type: 'text', text: '/compact keep decisions' }]])
+  await assert.rejects(driver.command('clear', ''), /COMMAND_UNAVAILABLE/)
+})
+
+test('Claude renders native local command output in the active reply', async () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const runtime = driver as unknown as {
+    sdk: AsyncIterable<unknown>
+    pending: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null
+    consume(): Promise<void>
+  }
+  runtime.pending = { resolve: () => {}, reject: () => {} }
+  runtime.sdk = {
+    async *[Symbol.asyncIterator]() {
+      yield {
+        type: 'system', subtype: 'local_command_output',
+        content: 'Usage summary', uuid: 'local-1', session_id: 'session',
+      }
+      yield {
+        type: 'result', subtype: 'success', is_error: false,
+        usage: {}, modelUsage: {},
+      }
+    },
+  }
+  await runtime.consume()
+  assert.deepEqual([...h.parts.values()].find(part => part.type === 'text'), {
+    type: 'text', text: 'Usage summary', message_id: 'local-local-1',
+  })
+})
+
+test('Codex compact uses the native thread command and waits for completion', async () => {
+  const h = harness()
+  const driver = new CodexDriver(h.sink)
+  const calls: { method: string; params: unknown }[] = []
+  const runtime = driver as unknown as {
+    threadId: string
+    rpc: { request(method: string, params: unknown): Promise<unknown> }
+    receive(message: unknown): void
+  }
+  runtime.threadId = 'thread'
+  runtime.rpc = {
+    async request(method, params) {
+      calls.push({ method, params })
+      return {}
+    },
+  }
+  const completion = driver.command('compact', '')
+  await setImmediate()
+  assert.deepEqual(calls, [{
+    method: 'thread/compact/start',
+    params: { threadId: 'thread' },
+  }])
+  runtime.receive({
+    method: 'turn/completed',
+    params: { threadId: 'thread', turn: { id: 'compact', status: 'completed' } },
+  })
+  assert.deepEqual(await completion, { stopReason: 'end_turn' })
+  await assert.rejects(driver.command('compact', 'custom'), /COMPACT_ARGUMENTS_UNSUPPORTED/)
+  await assert.rejects(driver.command('clear', ''), /COMMAND_UNAVAILABLE/)
+})
+
+test('Codex records a compaction only after its native item completes', () => {
+  const h = harness()
+  const driver = new CodexDriver(h.sink)
+  const receive = (driver as unknown as { receive(value: unknown): void }).receive.bind(driver)
+  const item = { id: 'compact', type: 'contextCompaction' }
+  receive({ method: 'item/started', params: { item } })
+  assert.equal(h.events.some(event => event.type === 'context.compacted'), false)
+  receive({ method: 'item/completed', params: { item } })
+  const completed = h.events.find(event => event.type === 'context.compacted')
+  const at = object(completed?.data).at
+  assert.ok(typeof at === 'string' && Number.isFinite(Date.parse(at)))
+})
+
+test('Claude keeps one text block per reply when the SDK completes thinking and text separately', () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const d = driver as unknown as {
+    stream: (event: unknown) => void
+    assistant: (message: unknown) => void
+  }
+
+  for (const [id, text] of [['first', 'First reply'], ['second', 'Follow-up reply']]) {
+    d.stream({ type: 'message_start', message: { id } })
+    d.stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } })
+    d.assistant({
+      type: 'assistant', uuid: id + '-thought',
+      message: { id, content: [{ type: 'thinking', thinking: 'Consider the request' }] },
+    })
+    d.stream({ type: 'content_block_stop', index: 0 })
+    d.stream({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } })
+    d.stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } })
+    const replyParts = () => [...h.parts.values()].filter(part => 'message_id' in part && part.message_id === id)
+    assert.ok(replyParts().some(part => part.type === 'text' && part.text === text))
+    d.assistant({
+      type: 'assistant', uuid: id + '-text',
+      message: { id, content: [{ type: 'text', text }] },
+    })
+    d.stream({ type: 'content_block_stop', index: 1 })
+    d.stream({ type: 'message_stop' })
+    assert.deepEqual(replyParts(), [
+      { type: 'thought', text: 'Consider the request', message_id: id },
+      { type: 'text', text, message_id: id },
+    ])
+  }
+})
+
+test('Claude preserves identical text in separate completed blocks without partial events', () => {
+  const h = harness()
+  const driver = new ClaudeDriver(h.sink)
+  const d = driver as unknown as { assistant: (message: unknown) => void }
+  for (const uuid of ['first-block', 'second-block']) {
+    d.assistant({
+      type: 'assistant', uuid,
+      message: { id: 'same-message', content: [{ type: 'text', text: 'Repeated on purpose' }] },
+    })
+  }
+  assert.deepEqual([...h.parts.values()], [
+    { type: 'text', text: 'Repeated on purpose', message_id: 'same-message' },
+    { type: 'text', text: 'Repeated on purpose', message_id: 'same-message' },
+  ])
 })
 
 test('Claude partial and completed messages share part identities; tool outputs stay structured', () => {

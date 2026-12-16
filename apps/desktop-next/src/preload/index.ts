@@ -170,6 +170,16 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('in-app-browser:command', command)
   },
 
+  inAppBrowserAnnotation(command) {
+    return ipcRenderer.invoke('in-app-browser:annotation-command', command)
+  },
+
+  onInAppBrowserAnnotation(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on('in-app-browser:annotation-event', listener)
+    return () => ipcRenderer.off('in-app-browser:annotation-event', listener)
+  },
+
   listProjectDirectory(taskId, directory) {
     return ipcRenderer.invoke('file:list-directory', taskId, directory)
   },

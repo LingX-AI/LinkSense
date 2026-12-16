@@ -158,6 +158,14 @@ struct ChatSend {
     attachments: Vec<Attachment>,
 }
 #[derive(Deserialize)]
+struct ChatCommand {
+    task_id: String,
+    agent: String,
+    command: String,
+    #[serde(default)]
+    arguments: String,
+}
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChatSteer {
     task_id: String,
@@ -349,6 +357,15 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "chat.send" => {
             let p: ChatSend = parse(params)?;
             chat_send(ctx, p).await?
+        }
+        "chat.command" => {
+            let p: ChatCommand = parse(params)?;
+            locate(ctx, &p.task_id, &p.agent)?;
+            ctx.agents
+                .run_command(&p.task_id, &p.agent, &p.command, &p.arguments)
+                .await
+                .map_err(RpcError::failed)?;
+            json!({})
         }
         "chat.active" => json!(store.active_tasks()?),
         "chat.queue.list" => {

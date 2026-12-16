@@ -262,15 +262,18 @@ impl Connection {
         } else {
             resumable_session(&self.ctx.store, &self.task_id, &key).map_err(|e| e.to_string())?
         };
-        // The worker reads named model settings. Keep native approval and sandbox
-        // policy on the provider thread instead of replaying persisted permissions.
+        // Restore task-scoped runtime settings. Approval and sandbox policy stay on
+        // the provider thread instead of replaying persisted permissions.
         let configs: serde_json::Map<String, Value> = self
             .ctx
             .store
             .config_values(&self.task_id, &self.agent)
             .map_err(|e| e.to_string())?
             .into_iter()
-            .filter(|(id, _)| matches!(id.as_str(), "model" | "thought_level"))
+            .filter(|(id, _)| {
+                matches!(id.as_str(), "model" | "thought_level")
+                    || (self.agent == "claude" && id == "auto_compact_window")
+            })
             .collect();
         let opened = tokio::time::timeout(
             Duration::from_secs(90),
@@ -300,6 +303,17 @@ impl Connection {
             };
             match cmd {
                 Command::RefreshDraft => return Ok(WorkerExit::RefreshDraft),
+                Command::Invoke {
+                    command,
+                    arguments,
+                    reply,
+                } => {
+                    if let Some(invoke) =
+                        self.start_native_command(client, command, arguments, reply)
+                    {
+                        invoke.await;
+                    }
+                }
                 Command::Prompt(work) => {
                     let Some(job) = self.start_work(work) else {
                         continue;
@@ -341,6 +355,9 @@ impl Connection {
                             } => return Err("native runtime did not acknowledge cancellation; session closed".into()),
                             cmd = commands.recv() => match cmd {
                                 Some(Command::Prompt(job)) => queued.push_back(job),
+                                Some(Command::Invoke { reply, .. }) => {
+                                    let _ = reply.send(Err("COMMAND_UNAVAILABLE_WHILE_RUNNING".into()));
+                                }
                                 Some(Command::Steer { assistant_message_id, text, reply }) => {
                                     if assistant_message_id != job.assistant_message_id || cancel_deadline.is_some() {
                                         let _ = reply.send(Err("STEER_UNAVAILABLE".into()));
@@ -439,6 +456,40 @@ impl Connection {
                     warn!("persist config value: {error:#}");
                 }
             }
+            let _ = reply.send(result);
+        })
+    }
+
+    fn start_native_command<'a>(
+        &'a self,
+        client: &'a NativeClient,
+        command: String,
+        arguments: String,
+        mut reply: oneshot::Sender<Result<(), String>>,
+    ) -> Option<impl std::future::Future<Output = ()> + 'a> {
+        if reply.is_closed() {
+            return None;
+        }
+        let (response, answer) = oneshot::channel();
+        let request_id = client.dispatch(
+            "turn.command",
+            json!({"command":command,"arguments":arguments}),
+            response,
+        );
+        let answer = tokio::time::timeout(Duration::from_secs(300), answer);
+        Some(async move {
+            let result = tokio::select! {
+                biased;
+                _ = reply.closed() => None,
+                response = answer => Some(match response {
+                    Ok(Ok(Ok(_))) => Ok(()),
+                    Ok(Ok(Err(error))) => Err(error),
+                    Ok(Err(_)) => Err("native runtime exited".into()),
+                    Err(_) => Err("native runtime command timed out".into()),
+                }),
+            };
+            client.pending.lock().unwrap().remove(&request_id);
+            let Some(result) = result else { return };
             let _ = reply.send(result);
         })
     }

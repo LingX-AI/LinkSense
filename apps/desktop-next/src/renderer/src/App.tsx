@@ -1,6 +1,6 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
-import { isContextUsageEvent, selectLocalContextUsage } from './contextUsage'
+import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage } from './contextUsage'
 import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -48,6 +48,7 @@ import { LocationIcon } from './ExecutionModeSwitch'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
 import { ChatRenameDialog } from './ChatRenameDialog'
 import { forgetReviews } from './revisionHistory'
+import { useBrowserAnnotationDrafts } from './browserAnnotationBridge'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
 import { canSteerLocal, localTaskAgent } from './taskStart'
 import { localAgentIdSchema } from '../../shared/local-agents'
@@ -69,7 +70,7 @@ import { SitesPage } from './SitesPage'
 import { AutomationsPage } from './AutomationsPage'
 import { KnowledgePage } from './KnowledgePage'
 import { readThemePreference, resolveThemePreference, THEME_KEY } from './theme'
-import { commandsFromEventData } from './commandPresentation'
+import { commandsFromEventData, type DesktopCommand } from './commandPresentation'
 import { shouldAutoPreviewArtifact } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
@@ -194,6 +195,7 @@ export function App() {
     'chat' | 'settings' | 'capabilities' | 'sites' | 'automations' | 'knowledge'
   >('chat')
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
+  const [taskSearchRequest, setTaskSearchRequest] = useState(0)
   const [cloudOpen, setCloudOpen] = useState(false)
   const [cloudMounted, setCloudMounted] = useState(false)
   const [cloudTaskId, setCloudTaskId] = useState<string | null>(null)
@@ -254,11 +256,13 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [tasksByProject, setTasksByProject] = useState<Record<string, Task[]>>({})
   const [taskId, setTaskId] = useState<string | null>(null)
+  const browserAnnotationDrafts = useBrowserAnnotationDrafts(activeView === 'chat' && !cloudOpen, taskId)
   const [messages, setMessages] = useState<Message[]>([])
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
+  const compactingTasks = useRef(new Set<string>())
   const [configuringSessions, setConfiguringSessions] = useState<ReadonlySet<string>>(new Set())
   const [permissions, setPermissions] = useState<PendingPermission[]>([])
   const [elicitations, setElicitations] = useState<PendingElicitation[]>([])
@@ -834,6 +838,8 @@ export function App() {
   const preferred = localTaskAgent({ draft, messages, draftAgent, deviceDefault: localDefault })
   const agent = isAvailable(preferred) ? preferred : null
   const contextUsage = useMemo(() => selectLocalContextUsage(messages, backgroundEvents, taskId, preferred),
+    [messages, backgroundEvents, taskId, preferred])
+  const lastCompactionAt = useMemo(() => selectLocalCompaction(messages, backgroundEvents, taskId, preferred),
     [messages, backgroundEvents, taskId, preferred])
   const preferredName = agents.find(item => item.id === preferred)?.name
   function showSetup(id: AgentId, draftId?: string) {
@@ -1462,6 +1468,9 @@ export function App() {
     : {}
   const modelOption = agent ? optionsByAgent[agent]?.find(option => option.type === 'select' && option.category === 'model') : undefined
   const sessionModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(agent, modelOption) : undefined
+  const compactionOption = agent === 'claude' && taskId
+    ? configs[pairKey(taskId, agent)]?.find(option => option.type === 'select' && option.id === 'auto_compact_window')
+    : undefined
   const statusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId
     ? Object.fromEntries(available.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
     : {}
@@ -1605,6 +1614,14 @@ export function App() {
     }
     setCloudDraftTransfer(null)
   }, [cloudDraftTransfer, draftProjectId, taskId])
+  const compaction = useMemo(() => {
+    if (agent !== 'claude' || !taskId || compactionOption?.type !== 'select') return undefined
+    return {
+      option: compactionOption,
+      disabled: configuringSessions.has(pairKey(taskId, 'claude')),
+      onChange: (value: string) => { void setConfig('claude', 'auto_compact_window', value) },
+    }
+  }, [agent, compactionOption, configuringSessions, setConfig, taskId])
   const useInCloud = (resource: CloudResource) => {
     if (account && !resource.checking && !resource.unavailable) openCloud(null, undefined, resource)
   }
@@ -1614,10 +1631,59 @@ export function App() {
   }
   const backToApp = () => leaveSettings(() => setActiveView('chat'))
 
-  const openDesktopSettings = (category: 'connection' | 'models' | 'device' | 'quota') => {
+  const openDesktopSettings = (category: SettingsCategory) => {
     setEditingMessage(null)
     setSettingsCategory(category)
     setActiveView('settings')
+  }
+  const handleDesktopCommand = (command: DesktopCommand, argument: string): boolean => {
+    switch (command.action) {
+      case 'compact': {
+        if (!taskId || !agent || (agent !== 'claude' && agent !== 'codex')) return false
+        if (streaming) {
+          fail(new Error(t('commands.compactBusy')))
+          return true
+        }
+        if (agent === 'codex' && argument) {
+          fail(new Error(t('commands.compactNoArguments')))
+          return true
+        }
+        const key = pairKey(taskId, agent)
+        if (compactingTasks.current.has(key)) return true
+        compactingTasks.current.add(key)
+        void request('chat.command', {
+          task_id: taskId, agent, command: 'compact', arguments: argument,
+        }).catch(fail).finally(() => compactingTasks.current.delete(key))
+        return true
+      }
+      case 'rename':
+        if (!task || draft) return false
+        openChatRename('local', task.id, task.title)
+        return true
+      case 'resume':
+        setTaskSearchRequest(value => value + 1)
+        return true
+      case 'skills':
+      case 'mcp':
+        openDesktopSettings('device')
+        return true
+      case 'settings':
+        openDesktopSettings('general')
+        return true
+      case 'theme':
+        openDesktopSettings('appearance')
+        return true
+      case 'diff':
+        if (!taskId) return false
+        openChanges()
+        return true
+      case 'new-chat':
+        if (task?.project_id) selectProject(task.project_id)
+        else newChat(true)
+        return true
+      default:
+        return false
+    }
   }
   const openConnectionSettings = () => openDesktopSettings('connection')
   const browseKnowledge = () => {
@@ -1699,6 +1765,7 @@ export function App() {
       <Sidebar
         open={sidebarOpen}
         onToggle={toggleSidebar}
+        taskSearchRequest={taskSearchRequest}
         settingsOpen={activeView === 'settings'}
         settingsNavigation={sidebarOpen && (
           <SettingsNavigation category={settingsCategory} onChange={changeSettings} searchInput={settingsSearch} />
@@ -1877,7 +1944,14 @@ export function App() {
                       projectName={project?.name}
                       incomingQuote={localQuote?.taskId === taskId ? localQuote?.quote : undefined}
                       onReceiveQuote={receiveLocalQuote}
-                      contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage} catalogWindow={sessionModel?.contextWindow} />}
+                      browserAnnotations={browserAnnotationDrafts.annotations}
+                      onBrowserAnnotationNote={browserAnnotationDrafts.updateNote}
+                      onBrowserAnnotationRemove={browserAnnotationDrafts.remove}
+                      onBrowserAnnotationIncluded={browserAnnotationDrafts.setIncluded}
+                      onBrowserAnnotationsClear={browserAnnotationDrafts.clear}
+                      contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage} catalogWindow={sessionModel?.contextWindow}
+                        lastCompactedAt={lastCompactionAt}
+                        compaction={compaction} />}
                       draftProjectId={draftProjectId}
                       agents={composerAgents}
                       agent={agent}
@@ -1894,6 +1968,7 @@ export function App() {
                       configuring={!!(taskId && agent && configuringSessions.has(pairKey(taskId, agent)))}
                       onSetConfig={setConfig}
                       commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
+                      onCommand={handleDesktopCommand}
                       streaming={streaming}
                       cancelling={cancelling}
                       onSend={send}
