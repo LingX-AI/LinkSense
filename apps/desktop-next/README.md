@@ -238,13 +238,18 @@ after building to exercise this flow with an isolated home and local MCP fixture
   provides them. Local Claude Code also exposes expandable skills, memory and
   MCP details, the session auto-compact window and the last compaction time.
   Each reply shows the output count reported for that turn.
-- Session details opens from the title bar with collapsible environment,
+- Activity Panel opens from the title bar with collapsible environment,
   outputs, file changes, and activity. Local file changes open a workbench
   tab alongside previews.
 - Select conversation text to quote it or ask a side question. Quotes and
   their notes can be edited in the draft. Native local Codex and Claude side
-  chats use a separate, temporary runtime. Cloud Codex side chats use the
-  LinkSense server's related conversations.
+  chats use a separate, temporary runtime. A local side chat can send an
+  explicit message to the main chat through `send_to_main_chat`; replies can
+  also be brought into the main composer without closing the side chat. Local
+  and cloud side chats receive a fresh snapshot of the main conversation for
+  each question, and messages forwarded to the main chat are marked as coming
+  from side chat. Cloud Codex side chats use the LinkSense server's related
+  conversations.
 - New cloud conversations use the instance default (Codex, Pi, DeepSeek
   Harness or Claude Agent). Claude requires the matching server, Runner package
   and a compatible model. A change during creation requires a draft review before upload.
@@ -271,22 +276,25 @@ after building to exercise this flow with an isolated home and local MCP fixture
   the same workspace. Back returns to the filtered list. These editors and
   account forms use a sandboxed view with a temporary sign-in scoped to the
   selected account and instance. Leaving the view closes its session.
-- Web links in chat and public sites open in the desktop window. Use View →
-  In-app Browser or Cmd/Ctrl+L to enter an address or return to open tabs.
-  The browser uses the Chromium engine bundled with Electron and an isolated
-  browser profile for the current app run. The toolbar can also open the page
-  in the system browser. Account sign-in keeps using the system browser.
+- Web links in chat open in a docked right-side workbench panel beside the
+  conversation, sharing the column with Side chat and file previews. The
+  title-bar browser toggle opens or hides it, and View → In-app Browser or
+  Cmd/Ctrl+L enters an address or returns to open tabs. Outside chat the same
+  browser opens over the current view. The browser uses the Chromium engine
+  bundled with Electron and an isolated browser profile for the current app
+  run. The toolbar can also open the page in the system browser. Account
+  sign-in keeps using the system browser.
 - In the in-app browser, enter annotation mode to select page elements or draw
   with the pen, shapes and text tools. Each annotation gets a numbered pin,
   an optional note and a cropped screenshot. Annotation drafts appear as
   removable cards above the active local or cloud composer; sending includes
   the notes, element metadata and screenshots with the message.
-- Local Browser Use through the bundled Playwright MCP server for Codex and
-  Claude Code. The first browser action opens a separate Chrome window on
-  macOS or Edge on Windows (with Chrome as a fallback). Each task has a
-  private browser session. It does not reuse personal tabs, cookies or
-  extensions. Close the last tab to end the session. File previews stay in
-  the chat sidebar. `LINKSENSE_BROWSER_EXECUTABLE` overrides browser selection.
+- Local Codex and Claude sessions use the Browser Use tool set against the
+  docked built-in browser, including `open_in_app_browser`, navigation,
+  snapshots, find, clicks, typing, form filling and tabs. The desktop client
+  does not open a separate host Chrome or Edge automation window for Browser
+  Use; browser actions stay in the app's isolated built-in browser. File
+  previews stay in the chat sidebar.
 - Computer Use through the checksum-pinned `agent-desktop 1.4.0` runtime,
   exposed to local Codex and Claude sessions as `linksense_computer`.
   See [macOS Computer Use permissions](#macos-computer-use-permissions).
