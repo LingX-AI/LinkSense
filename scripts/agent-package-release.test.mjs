@@ -8,6 +8,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
+import {
+  checkAgentPackageBuilderCompatibility,
+  readAgentPackageBuilder,
+} from "./agent-package-builder.mjs";
 import { packageManifest } from "./agent-package-release.mjs";
 
 const { parse, parseAllDocuments } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
@@ -101,9 +105,16 @@ test("a missing, empty, linked or unexpected package is never signed", async t =
 test("only a gated manual release signs both verified native builds, without taking over latest", () => {
   const workflow = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8"));
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.equal(workflow.concurrency.group, "agent-packages-release");
   const { prepare, build, scan, publish } = workflow.jobs;
   assert.match(prepare.steps[0].run, /ci.yml security.yml/u);
   assert.match(prepare.steps[0].run, /GITHUB_TRIGGERING_ACTOR/u);
+  const packageWorkflow = JSON.stringify(workflow);
+  assert.doesNotMatch(packageWorkflow, /baseline-adoption|deploy\/baselines\/images\.lock\.json|Dockerfile\.runner/u);
+  assert.match(packageWorkflow, /scripts\/agent-package-builder\.mjs/u);
+  assert.match(packageWorkflow, /deploy\/docker\/Dockerfile\.agent-packages/u);
+  assert.match(packageWorkflow, /--target smoke/u);
+  assert.doesNotMatch(JSON.stringify(build), /stage-agent-packages|worker-isolation-smoke/u);
   assert.deepEqual(build.strategy.matrix.include.map(job => job.architecture), ["amd64", "arm64"]);
   assert.equal(scan.needs, "build");
   assert.deepEqual(publish.needs, ["prepare", "scan"]);
@@ -130,6 +141,30 @@ test("only a gated manual release signs both verified native builds, without tak
   }
   assert.equal(mirror.steps.at(-1).env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN, "${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}");
   assert.match(mirror.steps.at(-1).run, /cmp.*agent-packages\.json/u);
+});
+
+test("Agent package builds use their own pinned builder instead of product image baselines", () => {
+  const images = readAgentPackageBuilder();
+  assert.match(images.node, /^ghcr\.io\/lingx-ai\/linksense-runtime-node@sha256:[a-f0-9]{64}$/u);
+  assert.match(images.worker, /^ghcr\.io\/lingx-ai\/linksense-runtime-worker@sha256:[a-f0-9]{64}$/u);
+  const dockerfile = readFileSync("deploy/docker/Dockerfile.agent-packages", "utf8");
+  assert.doesNotMatch(dockerfile, /deploy\/baselines|Dockerfile\.runner|runner-bake/u);
+  assert.match(dockerfile, /FROM \$\{BASELINE_NODE_IMAGE\} AS toolchain/u);
+  assert.match(dockerfile, /FROM \$\{BASELINE_WORKER_IMAGE\} AS smoke/u);
+  assert.match(dockerfile, /agent-packages-smoke\.mjs/u);
+  assert.match(dockerfile, /agent-packages-install-smoke\.mjs/u);
+  assert.match(dockerfile, /dsh-runtime-smoke\.mjs/u);
+  const packageBuild = dockerfile.split("FROM dependencies AS package-build\n")[1].split("\nFROM ")[0];
+  assert.doesNotMatch(packageBuild, /apps\/runner|@linksense\/runner/u);
+});
+
+test("the Agent package builder follows the verified product Worker runtime", () => {
+  const images = checkAgentPackageBuilderCompatibility();
+  const baseline = JSON.parse(readFileSync("deploy/baselines/images.lock.json", "utf8"));
+  assert.deepEqual(images, {
+    node: baseline.runtimes.node,
+    worker: baseline.runtimes.worker,
+  });
 });
 
 test("only the Controller receives the public CDN domain, never the upload credentials", () => {

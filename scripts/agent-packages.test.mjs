@@ -40,6 +40,30 @@ function fixture(t) {
   return { root, store, pi, agent, shared, exclusive };
 }
 
+function directAdapterFixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "linksense-agent-package-direct-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const modules = join(root, "adapter/node_modules");
+  const store = join(modules, ".pnpm");
+  function install(key, name) {
+    const base = join(store, key, "node_modules");
+    const entry = join(base, name);
+    mkdirSync(entry, { recursive: true });
+    writeFileSync(join(entry, "package.json"), JSON.stringify({ name }));
+    return { name, base, entry };
+  }
+  function link(base, { name, entry }) {
+    const path = join(base, name);
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(relative(dirname(path), entry), path);
+  }
+  const pi = install("pi", "@ai-sdk/harness-pi");
+  const agent = install("agent", "@earendil-works/pi-coding-agent");
+  link(modules, pi);
+  link(pi.base, agent);
+  return { root, store, pi, agent };
+}
+
 test("Pi ships as a relocatable closure including shared and cyclic dependencies, without leaking into the core", (t) => {
   const { root, store, pi, agent, shared, exclusive } = fixture(t);
   const destination = join(root, "agents/pi");
@@ -53,6 +77,18 @@ test("Pi ships as a relocatable closure including shared and cyclic dependencies
   }
   assert.ok(!existsSync(join(destination, "node_modules/.pnpm/adapter")));
   assert.ok(existsSync(join(store, "adapter/node_modules/shared-sdk/package.json")));
+});
+
+test("a direct ai-adapter deploy produces the same relocatable Pi closure", (t) => {
+  const { root, store, pi, agent } = directAdapterFixture(t);
+  const destination = join(root, "agents/pi");
+  run("split-pi", join(root, "adapter"), destination);
+  const entry = realpathSync(join(destination, "node_modules/@ai-sdk/harness-pi"));
+  assert.ok(entry.startsWith(destination + "/"));
+  for (const dependency of [pi, agent]) {
+    assert.ok(existsSync(join(destination, "node_modules/.pnpm", relative(store, dependency.entry), "package.json")));
+    assert.ok(!existsSync(dependency.entry));
+  }
 });
 
 test("the package split rejects dependencies outside the isolated deploy before moving files", (t) => {

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "images": {
+    "node": "ghcr.io/lingx-ai/linksense-runtime-node@sha256:f21fbcb46729364e30517cdbfb7dbb97c6504b43fd8fd8a3432d0911ff08e826",
+    "worker": "ghcr.io/lingx-ai/linksense-runtime-worker@sha256:9dd9307259e94637739a9df2c89deafaeb12312cd414f3d234287b220e8739d8"
+  }
+}

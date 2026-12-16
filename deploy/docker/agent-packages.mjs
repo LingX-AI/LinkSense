@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -22,8 +22,10 @@ function splitPi(deploy, destination) {
   const store = join(modules, ".pnpm");
   const target = join(destination, "node_modules");
   const sdk = "@ai-sdk/harness-pi";
-  const adapter = realpathSync(join(modules, "@linksense/ai-adapter"));
-  const entry = realpathSync(resolve(adapter, "../..", sdk));
+  const direct = join(modules, sdk);
+  const entry = existsSync(direct)
+    ? realpathSync(direct)
+    : realpathSync(resolve(realpathSync(join(modules, "@linksense/ai-adapter")), "../..", sdk));
 
   function closure(links, exclude) {
     const packages = new Set();
@@ -39,7 +41,9 @@ function splitPi(deploy, destination) {
     return packages;
   }
 
-  const runner = closure(dependencyLinks(modules), entry);
+  // A direct @linksense/ai-adapter deploy has no sibling Runner closure to
+  // preserve. The Runner deploy keeps shared packages in place for its own use.
+  const runner = existsSync(direct) ? new Set() : closure(dependencyLinks(modules), entry);
   const pi = closure([entry]);
   mkdirSync(join(target, ".pnpm"), { recursive: true });
   for (const key of pi) {
