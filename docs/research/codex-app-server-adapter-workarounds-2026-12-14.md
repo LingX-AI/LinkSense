@@ -41,6 +41,15 @@
 - [内置工具审批][approval]只接受全放行，驱动的服务端请求处理覆盖 `item/tool/call`，无法直接保留 Plan 的只读限制和交互式提问。
 - 仅在**显式恢复挂起回合**且无法接回进程或回放已结束的日志时，[继续逻辑][cont]可能另发 `Continue.`。该行为会创建新回合，有重复使用工具的风险。普通连接重试和正常轮间续聊没有这个结论。
 
+## 2026-12-16 复核
+
+以 [Codex 0.178.0](https://github.com/openai/codex/releases/tag/rust-v0.178.0) 的二进制、导出协议和 0.177.4 创建的会话复测。Runner 调用的 21 个请求均保留。Vercel 的 Codex 适配器 1.0.213 仍内置 CLI 0.172.0，[当前补丁](../../patches/@ai-sdk__harness-codex@1.0.213.patch) 同步 CLI、WebSocket 依赖和安装锁。
+
+- **运行中补充消息**。原生 `turn/steer` 可能发送 [`response.interrupt`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L1118-L1147)。网关只允许同一连接中上游声明的响应 ID 和 `discard_partial_items`，每个响应最多转发一次。完成帧与中断交错时继续传递原生回执。下一次创建响应后，旧 ID 失效。
+- **网关额度**。HTTP 429 仅在同时匹配[原生错误类型和代码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md#L1127-L1135) 时交给 Codex 生成提示。v31 事件继续使用 `usageLimitExceeded`，让旧 API 和回退后的 Worker 能消费待投递事件。原生历史保留 `gatewaySpendLimitExceeded`，重试和终态取自原生通知。
+- **历史与恢复**。实测 40,001 字节仍截断，同一 `clientUserMessageId` 仍可产生两个回合，手动压缩仍需等通知。保留现有分片、幂等和通知关联。新增的 `thread/images/read` 依赖分页读取生成的引用，当前 `thread/read` 调用不生成此类引用。
+- **其他适配器**。Pi 1.10.0 的短历史压缩仍以异常表示，Vercel Pi 1.0.214 仍丢弃压缩结果，保留摘要校验。DeepSeek Harness 0.3.0-rc.2 直接使用 Vercel ACP 的手动压缩能力声明。未打补丁的 ACP 在模型结束前没有输出文本，也未提供工具原名字段，保留流式输出补丁并补入标准 `name`。私有配置继续限制 Plan 写入与 Goal 轮次。
+
 ## 如何复核
 
 - [旧历史脚本][history]用 0.154.0、0.172.0 各自写入两轮，再用 0.177.4 读取和续聊。两组均通过上下文完整性、目标前分叉、普通分叉、原线程保持、Goal、中断和重启检查。每组 6 次本地模型请求，无外部推理。
@@ -81,7 +90,7 @@
 [web]: ../../apps/web/src/features/conversations/use-codex-retry-notice.ts
 [missing]: https://github.com/LingX-AI/LinkSense/blob/23d473cd9f17f9f6e13cea00c88163185c55bd5e/apps/runner/src/process-pool.ts#L6293-L6343
 [bridge]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness-codex/src/bridge/package.json#L6-L9
-[patch]: ../../patches/@ai-sdk__harness-codex@1.0.211.patch
+[patch]: https://github.com/LingX-AI/LinkSense/blob/76aa78f1ccb9b8747885b4716413a992ddbcd029/patches/@ai-sdk__harness-codex@1.0.211.patch
 [provenance]: https://registry.npmjs.org/-/npm/v1/attestations/@ai-sdk%2fharness-codex@1.0.211
 [cursor]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness/src/utils/sandbox-channel.ts#L574-L641
 [dedupe]: https://github.com/vercel/ai/blob/2c6308e770ace7cbce9d83e953e123571b5119ba/packages/harness/src/bridge/index.ts#L127-L164
