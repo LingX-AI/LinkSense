@@ -5149,7 +5149,11 @@ export const ptBR = {
     },
     aiHarness: {
       downloadNotice:
-        "No primeiro uso, o sistema baixa o agente escolhido do LinkSense e o reutiliza nas próximas tarefas.",
+        "Este agente ainda não está instalado. Baixe-o antes de salvá-lo como padrão.",
+      notInstalled: "Não instalado",
+      download: "Baixar agente",
+      downloading: "Baixando {{harness}}…",
+      verifying: "Verificando {{harness}}…",
       title: "Agente padrão",
       description:
         "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",

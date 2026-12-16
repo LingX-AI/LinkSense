@@ -4622,6 +4622,90 @@ describe("default Agent settings", () => {
     vi.unstubAllGlobals()
   })
 
+  it("requires selecting a not-installed Agent and shows download progress before it can be saved", async () => {
+    let installed = false
+    let finish!: () => void
+    const pending = new Promise<Response>((resolve) => {
+      finish = () => {
+        installed = true
+        resolve(envelope({ status: "ready" }))
+      }
+    })
+    const prepare = vi.fn()
+    prepare.mockResolvedValueOnce(
+      envelope({
+        status: "preparing",
+        phase: "downloading",
+        downloaded_bytes: 50 * 1024 * 1024,
+        total_bytes: 100 * 1024 * 1024,
+        bytes_per_second: 10 * 1024 * 1024,
+      })
+    )
+    prepare.mockImplementationOnce(async () => pending)
+    const put = vi.fn(async (_body: unknown) =>
+      envelope({ ...initial, effective: "pi", selected: "pi" })
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        if (pathname.endsWith("/ai-harness-settings/prepare"))
+          return prepare(JSON.parse(String(init?.body)))
+        if (pathname.endsWith("/ai-harness-settings"))
+          return init?.method === "PUT"
+            ? put(JSON.parse(String(init.body)))
+            : envelope({
+                ...initial,
+                available: installed ? ["codex", "pi"] : ["codex"],
+                ...(installed ? {} : { downloadable: ["pi"] }),
+              })
+        return envelope(settingsPayload(pathname))
+      })
+    )
+    renderSettings("default-agent")
+    const user = userEvent.setup()
+    expect(
+      await screen.findByText(i18n.t("admin.aiHarness.notInstalled"))
+    ).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: "下载 Agent" })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("radio", { name: "Pi" }))
+    expect(
+      screen.getByText(i18n.t("admin.aiHarness.downloadNotice"))
+    ).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "下载 Agent" }))
+    expect(
+      await screen.findByRole("progressbar", {
+        name: i18n.t("admin.aiHarness.downloading", { harness: "Pi" }),
+      })
+    ).toBeVisible()
+    expect(screen.getByText("50%")).toBeVisible()
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === "SPAN" &&
+          element.textContent?.includes(" / ") === true
+      )
+    ).toBeVisible()
+    expect(screen.getByText(/\/s$/)).toBeVisible()
+    await waitFor(() =>
+      expect(prepare).toHaveBeenCalledWith({ harness: "pi", start: true })
+    )
+    expect(
+      screen.getByRole("button", { name: "正在准备 Agent…" })
+    ).toBeDisabled()
+    finish()
+    await waitFor(() =>
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    )
+    expect(put).not.toHaveBeenCalled()
+    const save = screen.getByRole("button", { name: "保存默认 Agent" })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  })
+
   it("saves a keyboard-selected Agent and lets the administrator change it again", async () => {
     const put = vi.fn<(body: unknown) => Response>(() =>
       envelope({
@@ -4649,10 +4733,9 @@ describe("default Agent settings", () => {
     const user = userEvent.setup()
     const save = await screen.findByRole("button", { name: "保存默认 Agent" })
     expect(save).toBeDisabled()
-    expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toHaveAttribute(
-      "aria-disabled",
-      "true"
-    )
+    expect(
+      screen.getByRole("radio", { name: "DeepSeek Harness" })
+    ).toHaveAttribute("aria-disabled", "true")
     await user.tab()
     expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus()
     await user.keyboard("{ArrowRight}")

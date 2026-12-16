@@ -4777,7 +4777,11 @@ export const enUS = {
     },
     aiHarness: {
       downloadNotice:
-        "LinkSense downloads the selected Agent on first use and reuses it for future tasks.",
+        "This Agent isn't installed yet. Download it before saving it as the default.",
+      notInstalled: "Not installed",
+      download: "Download Agent",
+      downloading: "Downloading {{harness}}…",
+      verifying: "Verifying {{harness}}…",
       title: "Default Agent",
       description:
         "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",

@@ -4,7 +4,14 @@ import {
   type AgentRuntimeStatus,
   type AgentRuntimeVersion,
 } from "@linksense/shared"
-import { ChevronDownIcon, RefreshCwIcon } from "lucide-react"
+import {
+  CalendarClockIcon,
+  ChevronDownIcon,
+  Clock3Icon,
+  CpuIcon,
+  DownloadIcon,
+  RefreshCwIcon,
+} from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -34,6 +41,7 @@ import {
 import { normalizeLanguage } from "@/i18n"
 import { formatDateTime } from "@/i18n/date"
 import { agentIdentity } from "@/lib/agent-identity"
+import { cn } from "@/lib/utils"
 import {
   runtimeBusy,
   useAgentRuntimeAction,
@@ -104,15 +112,20 @@ function RuntimeOverview({
   const busy = runtimeBusy(status)
   const disabled = stale || pending || busy
   return (
-    <>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-        <dl className="flex min-w-0 flex-wrap gap-x-10 gap-y-3 tabular-nums">
-          <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">
-              {t("systemUpdate.currentVersion")}
-            </dt>
-            <dd className="mt-1 flex flex-wrap items-center gap-2 font-medium wrap-anywhere">
-              {current.version}
+    <div className="@container/agent-runtime grid min-w-0 gap-4">
+      <div className="grid min-w-0 gap-4 rounded-lg border border-border bg-muted/30 p-4 @min-[42rem]/agent-runtime:grid-cols-[minmax(0,1fr)_auto] @min-[42rem]/agent-runtime:items-center">
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="grid size-10 shrink-0 place-items-center rounded-md bg-accent text-primary"
+          >
+            <CpuIcon className="size-5" />
+          </span>
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("systemUpdate.currentVersion")}
+              </span>
               {supported &&
                 !busy &&
                 !status.error &&
@@ -126,36 +139,41 @@ function RuntimeOverview({
                     )}
                   </Badge>
                 )}
-            </dd>
+            </div>
+            <dl className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1 tabular-nums">
+              <dd className="text-2xl leading-8 font-semibold tracking-tight wrap-anywhere">
+                {current.version}
+              </dd>
+              {supported && latest && (
+                <div className="flex min-w-0 items-baseline gap-1.5 text-sm">
+                  <dt className="text-muted-foreground">
+                    {t("admin.agentRuntime.available")}
+                  </dt>
+                  <dd className="font-medium wrap-anywhere">
+                    {latest.version}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {supported && (
+              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>{t("systemUpdate.checkedAt")}</span>
+                <span className="font-medium text-foreground">
+                  {status.checked_at
+                    ? formatDateTime(status.checked_at, language)
+                    : t("admin.agentRuntime.neverChecked")}
+                </span>
+              </p>
+            )}
           </div>
-          {supported && latest && (
-            <div className="min-w-0">
-              <dt className="text-sm text-muted-foreground">
-                {t("admin.agentRuntime.available")}
-              </dt>
-              <dd className="mt-1 font-medium wrap-anywhere">
-                {latest.version}
-              </dd>
-            </div>
-          )}
-          {supported && (
-            <div>
-              <dt className="text-sm text-muted-foreground">
-                {t("systemUpdate.checkedAt")}
-              </dt>
-              <dd className="mt-1 font-medium">
-                {status.checked_at
-                  ? formatDateTime(status.checked_at, language)
-                  : t("admin.agentRuntime.neverChecked")}
-              </dd>
-            </div>
-          )}
-        </dl>
+        </div>
         {supported && (
-          <div className="flex min-w-0 flex-wrap gap-2">
+          <div className="flex min-w-0 flex-wrap gap-2 @min-[42rem]/agent-runtime:justify-end">
             <Button
               type="button"
               variant="outline"
+              className="max-sm:flex-1"
               disabled={disabled}
               onClick={() => run({ action: "check" })}
             >
@@ -165,7 +183,7 @@ function RuntimeOverview({
             {latest && (
               <Button
                 type="button"
-                className="h-auto min-h-9 max-w-full py-2 whitespace-normal"
+                className="h-auto min-h-9 max-w-full py-2 whitespace-normal max-sm:flex-1"
                 disabled={disabled}
                 onClick={() =>
                   run({ action: "install", version: latest.version })
@@ -214,9 +232,25 @@ function RuntimeOverview({
       ) : (
         <>
           {latest && <ReleaseChanges current={current} latest={latest} />}
-          <div className="grid min-w-0 gap-x-8 border-t pt-2 @min-[42rem]/shell-content:grid-cols-2">
-            <Label className="min-h-11 justify-between gap-4 py-2 leading-5">
-              {t("admin.agentRuntime.autoCheck")}
+          <div className="grid min-w-0 gap-2 border-t pt-4 @min-[40rem]/agent-runtime:grid-cols-2">
+            <Label
+              className={cn(
+                "min-h-14 min-w-0 items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3 leading-5 transition-colors duration-150 motion-reduce:transition-none",
+                !disabled && "hover:border-input-hover",
+                disabled && "opacity-60"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="grid size-8 shrink-0 place-items-center rounded-md bg-accent text-primary"
+                >
+                  <CalendarClockIcon className="size-4" />
+                </span>
+                <span className="min-w-0 font-medium text-pretty">
+                  {t("admin.agentRuntime.autoCheck")}
+                </span>
+              </span>
               <Switch
                 checked={status.auto_check}
                 disabled={disabled}
@@ -229,8 +263,24 @@ function RuntimeOverview({
                 }
               />
             </Label>
-            <Label className="min-h-11 justify-between gap-4 py-2 leading-5">
-              {t("admin.agentRuntime.autoInstall")}
+            <Label
+              className={cn(
+                "min-h-14 min-w-0 items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3 leading-5 transition-colors duration-150 motion-reduce:transition-none",
+                !disabled && "hover:border-input-hover",
+                (disabled || !status.auto_check) && "opacity-60"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="grid size-8 shrink-0 place-items-center rounded-md bg-accent text-primary"
+                >
+                  <DownloadIcon className="size-4" />
+                </span>
+                <span className="min-w-0 font-medium text-pretty">
+                  {t("admin.agentRuntime.autoInstall")}
+                </span>
+              </span>
               <Switch
                 checked={status.auto_install}
                 disabled={disabled || !status.auto_check}
@@ -255,7 +305,7 @@ function RuntimeOverview({
           rollback={(version) => run({ action: "rollback", version })}
         />
       )}
-    </>
+    </div>
   )
 }
 

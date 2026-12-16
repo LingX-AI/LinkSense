@@ -232,7 +232,11 @@ export const adminMessages = {
     },
     aiHarness: {
       downloadNotice:
-        "La primera vez se descarga el agente elegido desde LinkSense. Las siguientes tareas reutilizan esa descarga.",
+        "Este agente aún no está instalado. Descárgalo antes de guardarlo como predeterminado.",
+      notInstalled: "No instalado",
+      download: "Descargar agente",
+      downloading: "Descargando {{harness}}…",
+      verifying: "Verificando {{harness}}…",
       title: "Agente predeterminado",
       description:
         "Las nuevas tareas normales usan el agente elegido aquí. Las tareas existentes conservan su agente original.",
