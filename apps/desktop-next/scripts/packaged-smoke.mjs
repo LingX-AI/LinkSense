@@ -117,7 +117,8 @@ try {
   })
   await page.reload()
   await page.locator('.task-welcome').waitFor()
-  await page.getByRole('button', { name: '代码提示词', exact: true }).waitFor()
+  await page.locator('.task-welcome-actions').getByRole('button', { name: '了解项目', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '代码提示词', exact: true }).count(), 0)
   assert.equal(await page.locator('.composer-location .project-picker-trigger').count(), 1)
   if (windows) {
     assert.equal(await page.evaluate(async () =>
