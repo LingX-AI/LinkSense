@@ -95,7 +95,9 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
 
-1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和 Worker 隔离，再扫描六个归档。
+分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像；发布工作流本身不读取产品的 `deploy/baselines/images.lock.json`，也不复用产品的 `Dockerfile.runner` 或发布并发组。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。发布分包不需要先发布 LinkSense 产品版本。
+
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和包级启动检查，再扫描六个归档。
 2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
 3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先将六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 上传到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
 
