@@ -4653,7 +4653,7 @@ describe("default Agent settings", () => {
           return prepare(JSON.parse(String(init?.body)))
         if (pathname.endsWith("/ai-harness-settings"))
           return init?.method === "PUT"
-            ? put(JSON.parse(String(init.body)))
+            ? put()
             : envelope({
                 ...initial,
                 available: installed ? ["codex", "pi"] : ["codex"],
