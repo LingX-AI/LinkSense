@@ -139,27 +139,34 @@ export function useConversationScroll(
     )
   }, [])
 
-  const scrollToBottomImmediately = useCallback(() => {
-    cancelResizeFollow()
-    cancelScrollAnimation()
-    followingLatestRef.current = true
-    resumeOnUserScrollRef.current = false
-    const element = containerRef.current
-    if (!element) return
+  const scrollToBottomImmediately = useCallback(
+    (afterResize = false) => {
+      cancelResizeFollow()
+      cancelScrollAnimation()
+      followingLatestRef.current = true
+      resumeOnUserScrollRef.current = false
+      const element = containerRef.current
+      if (!element) return
 
-    if (navigationRef?.current?.scrollToLatest("auto")) {
+      if (afterResize) {
+        // ResizeObserver has the measured browser height. Avoid leaving a virtual
+        // row target pending behind the immediate reduced-motion scroll.
+        navigationRef?.current?.cancelScroll()
+      } else if (navigationRef?.current?.scrollToLatest("auto")) {
+        lastScrollTopRef.current = element.scrollTop
+        return
+      }
+
+      const top = element.scrollHeight
+      if (typeof element.scrollTo === "function") {
+        element.scrollTo({ top, behavior: "auto" })
+      } else {
+        element.scrollTop = top
+      }
       lastScrollTopRef.current = element.scrollTop
-      return
-    }
-
-    const top = element.scrollHeight
-    if (typeof element.scrollTo === "function") {
-      element.scrollTo({ top, behavior: "auto" })
-    } else {
-      element.scrollTop = top
-    }
-    lastScrollTopRef.current = element.scrollTop
-  }, [cancelResizeFollow, cancelScrollAnimation, navigationRef])
+    },
+    [cancelResizeFollow, cancelScrollAnimation, navigationRef]
+  )
 
   const followLatestSmoothly = useCallback(() => {
     const element = containerRef.current
@@ -169,7 +176,7 @@ export function useConversationScroll(
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     if (reducedMotion || typeof window.requestAnimationFrame !== "function") {
-      scrollToBottomImmediately()
+      scrollToBottomImmediately(true)
       setShowScrollToBottom(false)
       return
     }

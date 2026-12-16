@@ -188,11 +188,7 @@ function VirtualMessageList({
       cancelScroll: () => {
         if (!scrollElement || !navigationRequestRef.current) return
         navigationRequestRef.current = null
-        // Use the public offset API to replace the pending index target, so
-        // later measurements cannot keep reconciling back to the live reply.
-        virtualizer.scrollToOffset(scrollElement.scrollTop, {
-          behavior: "auto",
-        })
+        virtualizer.cancelScroll()
       },
     }),
     [rows, scrollElement, virtualizer]
