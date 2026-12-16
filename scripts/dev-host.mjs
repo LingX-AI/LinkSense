@@ -9,9 +9,11 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
+import dshPackage from "../packages/ai-adapter/src/dsh-bridge/package.json" with { type: "json" };
 
 import {
   assertApiPortAvailable,
@@ -31,6 +33,7 @@ import {
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..");
+const { satisfies } = createRequire(new URL("../packages/shared/package.json", import.meta.url))("semver");
 const composeOnlyHosts = new Set([
   "api",
   "host.docker.internal",
@@ -105,6 +108,15 @@ export function buildHostDevelopmentEnvironment(
 }
 
 const dshInstallStamp = ".linksense-install.json";
+
+export function assertHostDshNodeVersion(version) {
+  const range = dshPackage.engines.node;
+  if (!satisfies(version, range)) {
+    throw new Error(
+      `DeepSeek Harness requires Node.js ${range}. Found ${version}. Run fnm install 24 and fnm use 24 before pnpm dev:host.`,
+    );
+  }
+}
 
 /** The pinned manifest and lockfile decide when the frozen installation is stale. */
 export function readDshInstallState(bootstrapDirectory) {
@@ -411,6 +423,7 @@ export async function main(argumentsList = process.argv.slice(2)) {
     return;
   }
 
+  assertHostDshNodeVersion(process.versions.node);
   const source = loadHostEnvironment(repositoryRoot);
   const environment = buildHostDevelopmentEnvironment(source, repositoryRoot);
   assertHostDependencyEndpoints(environment);

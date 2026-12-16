@@ -110,6 +110,12 @@ test("branch checks build native runtime candidates without publishing or obtain
   assert.doesNotMatch(JSON.stringify(job) + script, /secrets\.|docker push|--push|gh release|type=registry|SIGNING_KEY|--write/u);
   assert.match(script, /git merge-base --is-ancestor/u);
   assert.match(script, /git archive "\$previous"[^|]*packages\/ai-adapter\/src\/dsh-bridge/u);
+  // The profile's native plugin names and bridge hooks change with DSH.
+  for (const file of ["dsh.ts", "dsh-session.ts"]) {
+    assert.ok(script.match(/git archive "\$previous"[^|]*/u)?.[0].includes(`packages/ai-adapter/src/${file}`));
+  }
+  assert.match(script, /git archive "\$previous"[^|]*tests\/dsh-runtime-smoke\.mjs/u);
+  assert.match(script, /git archive "\$previous"[^|]*tests\/fixtures\/core-mcp-fixture-server\.mjs/u);
   assert.match(script, /deploy\/baselines\/Dockerfile.runtime/u);
   assert.match(script, /deploy\/docker\/Dockerfile.runner/u);
   assert.match(script, /! command -v codex/u);
