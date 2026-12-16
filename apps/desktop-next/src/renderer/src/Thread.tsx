@@ -27,6 +27,8 @@ import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
 import { MessageItem } from './Message'
 import { RuntimeActivity } from './RuntimeActivity'
+import { MessageSelection, type SideChatSource } from './MessageSelection'
+import type { DraftQuote } from './promptQuotes'
 import type { Part } from '../../shared/protocol'
 import { IconArrowDown, IconArrowUp } from './icons'
 import { buildThreadWindow, mapWindow, markHeight, messageAtHeight, type ThreadPosition } from './threadWindow'
@@ -60,6 +62,9 @@ interface Props {
   onOpenFile?: (reference: ProjectFileReference) => void
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onAddReview?: (request: string) => void
+  onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
+  onQuote?: (quote: DraftQuote) => void
+  onSideChat?: (source: SideChatSource) => void
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
 }
@@ -242,14 +247,19 @@ export function Thread({
   onOpenFile,
   onOpenCloudFile,
   onAddReview,
+  onOpenChanges,
+  onQuote,
+  onSideChat,
   empty,
 }: Props) {
   const { t } = useTranslation()
   // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
   // completed rows memoized while clicks still use the current task and permissions.
-  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile }
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenChanges, onSideChat }
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
+  const canOpenChanges = Boolean(onOpenChanges)
+  const canOpenSideChat = Boolean(onSideChat)
   const actions = useMemo<typeof handlers>(() => ({
     onEdit: message => current.current.onEdit(message),
     onCancelEdit: () => current.current.onCancelEdit(),
@@ -259,7 +269,9 @@ export function Thread({
     onOpenArtifact: file => current.current.onOpenArtifact?.(file),
     onOpenFile: file => current.current.onOpenFile?.(file),
     onOpenCloudFile: file => current.current.onOpenCloudFile?.(file),
-  }), [])
+    onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
+    onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
+  }), [canOpenChanges, canOpenSideChat])
   const waiting = Boolean(permission || elicitation || footerContent)
   const ref = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
@@ -401,6 +413,7 @@ export function Thread({
 
   return (
     <div className="thread-shell">
+      {visible && (onQuote || onSideChat) && <MessageSelection scroller={ref} onQuote={onQuote} onSideChat={onSideChat} />}
       <div
         className={messages.length ? 'thread' : 'thread thread-empty'}
         ref={ref}

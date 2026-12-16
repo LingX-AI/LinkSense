@@ -215,3 +215,5 @@
 @media (prefers-reduced-motion: reduce) {
   :is(.composer, .cloud-composer) .cloud-spinner { animation: none; }
 }
+.queued-message-toggle { display: flex; align-items: center; gap: 6px; text-align: start; }
+.queued-message-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }

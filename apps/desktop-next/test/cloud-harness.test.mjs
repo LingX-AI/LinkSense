@@ -48,7 +48,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
       throw error
     }
   }
-  const name = page.locator('.session-agent')
+  const name = page.locator('.session-agent, .cloud-draft-agent')
   const input = page.locator('.cloud-composer-input')
   const send = page.locator('.cloud-send')
   await open('server=claude')
@@ -73,10 +73,10 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.equal(await input.inputValue(), unsent)
   await open('server=claude&legacy')
   await name.filter({ hasText: 'Codex' }).waitFor()
-  const sessionFooter = page.getByRole('region', { name: 'Session status', exact: true })
-  await sessionFooter.getByText('Cloud fixture project', { exact: true }).waitFor()
-  await sessionFooter.getByText('Preview', { exact: true }).waitFor()
-  assert.match(await sessionFooter.locator('.session-footer-tokens').getAttribute('title'), /15,326 input.*801 output/)
+  const controls = page.getByRole('group', { name: 'Session controls', exact: true })
+  await controls.getByText('Cloud fixture project', { exact: true }).waitFor()
+  await controls.getByText('Preview', { exact: true }).waitFor()
+  assert.equal(await page.locator('.session-footer').count(), 0)
   await page.locator('.msg-assistant').getByTitle('Output tokens this reply · 42', { exact: true }).waitFor()
   const title = page.locator('.main-title')
   await title.getByRole('button').click()
@@ -98,7 +98,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await page.keyboard.press('Escape')
   await context.waitFor({ state: 'hidden' })
   const dock = page.locator('.workspace-shell > .docked-review')
-  const review = page.getByRole('button', { name: 'Task review', exact: true })
+  const review = page.getByRole('button', { name: 'Session details', exact: true })
   assert.equal(await dock.count(), 0)
   await review.click()
   await dock.getByText('review.md', { exact: true }).waitFor()
@@ -124,7 +124,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await dock.waitFor({ state: 'detached' })
   await open('server=pi&assigned=claude&running')
   await name.filter({ hasText: 'Claude Agent' }).waitFor()
-  assert.equal(await sessionFooter.getByText('Cloud fixture project').count(), 0)
+  assert.equal(await controls.getByText('Cloud fixture project').count(), 0)
   assert.equal(await page.locator('.context-usage-trigger').count(), 0, 'Do not show a context reading from another task or runtime')
   await page.evaluate(() => {
     const api = window.linksense
@@ -157,7 +157,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await queue.waitFor({ state: 'detached' })
   assert.equal(await input.inputValue(), 'After Claude finishes')
   const stop = page.locator('.cloud-stop')
-  await page.getByRole('button', { name: 'Task review', exact: true }).click()
+  await review.click()
   const reviewPane = page.locator('.docked-review')
   await reviewPane.getByRole('button', { name: 'Hide preview panel' }).focus()
   await page.keyboard.press('Escape')

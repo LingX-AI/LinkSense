@@ -87,7 +87,7 @@ test('Codex reconciles streaming text with authoritative completion and preserve
   assert.ok(h.events.some((e) => e.type === 'provider.unknown'))
 })
 
-test('Codex measures one native usage sample after output and ignores duplicate snapshots', async () => {
+test('Codex reports output from the active reply and ignores duplicate snapshots', async () => {
   const h = harness()
   const driver = new CodexDriver(h.sink)
   const runtime = driver as unknown as {
@@ -108,10 +108,6 @@ test('Codex measures one native usage sample after output and ignores duplicate 
   receive('thread/tokenUsage/updated', usage)
   receive('turn/completed', { turn: { id: 'turn', status: 'completed' } })
   await completion
-  const samples = h.events.filter(event => event.type === 'model.output.measured')
-  assert.equal(samples.length, 1)
-  assert.equal(object(samples[0].data).outputTokens, 20)
-  assert.ok(Number(object(samples[0].data).decodeMs) > 0)
   assert.deepEqual(h.events.filter(event => event.type === 'model.output.tokens').map(event => event.data),
     [{ outputTokens: 20 }])
 })
@@ -475,9 +471,6 @@ test('Claude results trigger one native context summary without waiting for it t
       _meta: { usage: { input_tokens: 52 }, modelUsage: { sonnet: { inputTokens: 52 } } },
     })
     assert.deepEqual(detailModes, ['summary'])
-    const sample = h.events.find(event => event.type === 'model.output.measured')
-    assert.equal(object(sample?.data).outputTokens, 9)
-    assert.ok(Number(object(sample?.data).decodeMs) > 0)
     assert.deepEqual(h.events.filter(event => event.type === 'model.output.tokens').map(event => event.data),
       [{ outputTokens: 9 }, { outputTokens: 14 }])
     assert.deepEqual(h.events.filter(event => event.type === 'model.thinking.tokens').map(event => event.data),

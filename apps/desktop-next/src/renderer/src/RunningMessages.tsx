@@ -56,6 +56,7 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
   const { t } = useTranslation()
   const [acting, setActing] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const listId = useId()
   const action = useRef<string | null>(null)
   if (!items.length) return null
@@ -77,8 +78,13 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
 
   return (
     <section className="queued-messages" aria-label={t('runningMessages.pending')}>
-      <div className="queued-messages-heading">{t('runningMessages.pending')}</div>
-      <ol>
+      {items.length > 1 ? <button type="button" className="queued-messages-heading queued-message-toggle"
+        aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
+        onClick={() => setExpanded(value => !value)}>
+        <ChevronDown size={14} aria-hidden="true" />
+        {t('runningMessages.pending')} <span className="queued-message-meta">{items.length}</span>
+      </button> : <div className="queued-messages-heading">{t('runningMessages.pending')}</div>}
+      {(items.length === 1 || expanded) && <ol id={listId}>
         {items.map((item, index) => {
           const previewId = `${listId}-${item.id}`
           const attachments = item.attachmentCount
@@ -104,7 +110,7 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
             ><Undo2 size={15} aria-hidden="true" /></button>}
           </li>
         })}
-      </ol>
+      </ol>}
       {error && <p className="composer-hint is-error" role="alert">{error}</p>}
     </section>
   )

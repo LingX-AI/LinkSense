@@ -86,6 +86,9 @@ import { changeGroups, messageFileEdits } from './fileChanges'
 import { toolRichContent } from './toolContentPresentation'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
+import { MessageSquarePlus, Quote } from 'lucide-react'
+import { quoteLimit, readPromptQuotes } from './promptQuotes'
+import type { SideChatSource } from './MessageSelection'
 
 interface Props {
   message: Message
@@ -105,6 +108,8 @@ interface Props {
   onOpenFile?: (reference: ProjectFileReference) => void
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onAddReview?: (request: string) => void
+  onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
+  onSideChat?: (source: SideChatSource) => void
 }
 
 type TextPart = Extract<Part, { type: 'text' }>
@@ -158,6 +163,8 @@ export function MessageItem({
   onOpenFile,
   onOpenCloudFile,
   onAddReview,
+  onOpenChanges,
+  onSideChat,
 }: Props) {
   const { t } = useTranslation()
   // Parts arrive by index and can be sparse for a moment.
@@ -171,6 +178,7 @@ export function MessageItem({
     const images = parts.filter((p): p is ImagePart => p.type === 'image')
     const files = parts.filter((p): p is FilePart => p.type === 'file')
     const cloudFiles = cloudFilesFromParts(parts, 'cloud.attachment')
+    const prompt = readPromptQuotes(text)
     return (
       <div className="msg msg-user">
         <div className={`msg-user-content${editing ? ' is-editing' : ''}`}>
@@ -223,7 +231,13 @@ export function MessageItem({
                     ))}
                   </div>
                 )}
-                {text && <div className="bubble">{text}</div>}
+                {prompt.quotes.map((quote, index) => (
+                  <details key={quote + index} className="sent-quote">
+                    <summary><Quote size={13} aria-hidden="true" /><span>{quote}</span></summary>
+                    <blockquote dir="auto">{quote}</blockquote>
+                  </details>
+                ))}
+                {prompt.body && <div className="bubble">{prompt.body}</div>}
               </div>
               <div className="msg-actions msg-user-actions">
                 {text && (
@@ -301,7 +315,8 @@ export function MessageItem({
         })}
         {changes.length > 0 && <MessageChanges files={changes} project={projectPath}
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
-          onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview} />}
+          onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
+          onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))} />}
         {artifacts.length > 0 && (
           <div
             className="message-artifacts"
@@ -361,6 +376,13 @@ export function MessageItem({
               {copyableText && (
                 <CopyAction text={copyableText} label={t('chat.message.copyResponse')} />
               )}
+              {onSideChat && copyableText && message.status === 'done' && (
+                <button type="button" className="msg-action" aria-label={t('conversationActions.askSide')}
+                  title={t('conversationActions.askSide')}
+                  onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
+                  <MessageSquarePlus size={14} aria-hidden="true" />
+                </button>
+              )}
               {!hideMessageActions && message.status === 'cancelled' && (
                 <button
                   type="button"
@@ -378,7 +400,7 @@ export function MessageItem({
                   <span>{t('chat.message.continue')}</span>
                 </button>
               )}
-              {!hideMessageActions && (
+              {!hideMessageActions && latest && (
                 <button
                   type="button"
                   className="msg-action"
@@ -699,7 +721,7 @@ const MarkdownContent = memo(function MarkdownContent({ text, live }: { text: st
 })
 
 /** Smooth bursty deltas and keep completed Markdown blocks out of the hot render region. */
-function StreamingMarkdown({ text, live }: { text: string; live: boolean }) {
+export function StreamingMarkdown({ text, live }: { text: string; live: boolean }) {
   const initialText = initialStreamingText(text, live)
   const [frameText, setFrameText] = useState(initialText)
   const latestText = useRef(text)

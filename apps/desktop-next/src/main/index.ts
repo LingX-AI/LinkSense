@@ -15,6 +15,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -22,6 +23,8 @@ import { realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
+import { sideChatRequestSchema } from '../shared/side-chat'
+import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
 import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents'
 import { LocalRuntimes } from './local-runtimes'
 import { discoverRuntime } from './runtime-discovery'
@@ -136,6 +139,7 @@ import type { Task } from '../shared/protocol'
 let win: BrowserWindow | null = null
 let inAppBrowser: InAppBrowser | null = null
 let core: CoreClient | null = null
+const sideChatRuns = new Map<string, AbortController>()
 let coreGeneration = 0
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
@@ -768,6 +772,7 @@ function createWindow(): void {
     browser.reset()
     approvalSubscribers.clear()
     openTaskSubscribed = false
+    for (const controller of sideChatRuns.values()) controller.abort()
   }
   win.on('closed', () => {
     win = null
@@ -888,12 +893,56 @@ ipcMain.handle('dialog:pick-directory', async () => {
   return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0]
 })
 
-ipcMain.handle('dialog:pick-files', async () => {
+ipcMain.handle('dialog:pick-files', async (event, filesOnly?: unknown) => {
+  assertBrowserSender(event)
   const opts: Electron.OpenDialogOptions = {
-    properties: ['openFile', 'openDirectory', 'multiSelections'],
+    properties: filesOnly === true ? ['openFile', 'multiSelections'] : ['openFile', 'openDirectory', 'multiSelections'],
   }
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
   return r.canceled ? [] : r.filePaths
+})
+
+ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
+  assertBrowserSender(event)
+  const input = sideChatRequestSchema.parse(value)
+  if (sideChatRuns.has(input.requestId) || sideChatRuns.size >= 3) throw new Error('SIDE_CHAT_BUSY')
+  const controller = new AbortController()
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
+  sideChatRuns.set(input.requestId, controller)
+  const report = (text: string) => {
+    if (!signal.aborted && !event.sender.isDestroyed()) event.sender.send('side-chat:reply', { requestId: input.requestId, text })
+  }
+  try {
+    if (input.location === 'cloud') {
+      const client = linkSenseCloud
+      if (!client) throw new Error('SIDE_CHAT_UNAVAILABLE')
+      return await withLinkSenseSession(() => client.askSideChat(input, signal, report))
+    }
+    if (!core || !managedClis) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    const client = core
+    const { paths } = await runtimes.snapshot()
+    if (!paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    const history = await client.request('chat.history', { task_id: input.taskId })
+    if (client !== core) throw new Error('CORE_CHANGED')
+    const cwd = path.join(runtimeHomePath(capabilityDirs.dataDir), 'side-chat')
+    mkdirSync(cwd, { recursive: true, mode: 0o700 })
+    const env = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex, LINKSENSE_CLAUDE_BIN: paths.claude,
+      CLAUDE_CONFIG_DIR: capabilityDirs.claude }
+    const scope = linkSenseAccountScope(linkSenseStatus())
+    const catalog = serverCatalog?.scope === scope ? serverCatalog?.models : undefined
+    const resolveModel = () => resolveRuntimeModelRequest(capabilityDirs.dataDir, input.requestId, {
+      agent: 'codex', task_id: input.taskId, request_id: input.requestId,
+    }, localModelRelay, catalog, capabilityDirs.codex)
+    const { runLocalSideChat } = await import('./local-side-chat')
+    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report)
+  } finally {
+    sideChatRuns.delete(input.requestId)
+  }
+})
+
+ipcMain.handle('side-chat:stop', (event, requestId: unknown) => {
+  assertBrowserSender(event)
+  if (typeof requestId === 'string') sideChatRuns.get(requestId)?.abort()
 })
 
 ipcMain.handle('linksense:cloud:file-metadata', async (_event, filePath: unknown) =>
@@ -1565,6 +1614,18 @@ ipcMain.handle('linksense:cloud:upload-attachment', async (
   return withLinkSenseSession(() =>
     uploadCloudFile(linkSenseCloud!, conversationId, filePath),
   )
+})
+
+ipcMain.handle('linksense:cloud:upload-pasted-image', async (event, id: unknown, scope: unknown, mime: unknown, bytes: unknown) => {
+  assertBrowserSender(event)
+  const ext = typeof mime === 'string' ? pastedImageExtension(mime) : undefined
+  const client = linkSenseCloud
+  if (!client || typeof id !== 'string' || typeof scope !== 'string' || !scope || typeof mime !== 'string' || !ext ||
+      !(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > pastedImageLimit) {
+    throw new Error('INVALID_PASTED_IMAGE')
+  }
+  return withLinkSenseSession(() => client.uploadAttachment(id,
+    `image-${randomUUID().slice(0, 8)}.${ext}`, new Blob([bytes], { type: mime }), scope))
 })
 
 ipcMain.handle('linksense:cloud:remove-attachment', async (

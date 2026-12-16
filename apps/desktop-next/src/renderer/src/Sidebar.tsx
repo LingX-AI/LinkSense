@@ -857,10 +857,17 @@ export function Sidebar({
               </button>
             </div>
           }>
-          {projectsExpanded && orderedProjects.map((project) => (
+          {projectsExpanded && orderedProjects.map((project) => {
+            const collapsed = collapsedProjects.has(project.id)
+            const shownTasks = collapsed
+              ? !selectedInRecents && selectedTaskId
+                ? orderedTasks(project.id).filter(task => task.id === selectedTaskId)
+                : []
+              : orderedTasks(project.id)
+            return (
             <div
               key={project.id}
-              className={`project${collapsedProjects.has(project.id) ? ' is-collapsed' : ''}`}
+              className={`project${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
             >
               <div
                 className="nav-row project-nav-row"
@@ -873,7 +880,7 @@ export function Sidebar({
                   className={`nav-item${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   data-tooltip-ignore="true"
-                  aria-expanded={!collapsedProjects.has(project.id)}
+                  aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
                     sidebarPreview?.kind === 'project' && sidebarPreview.project.id === project.id
                       ? ' sidebar-project-preview'
@@ -955,11 +962,10 @@ export function Sidebar({
               <div
                 id={`project-tasks-${project.id}`}
                 className="project-tasks-shell"
-                aria-hidden={collapsedProjects.has(project.id)}
-                inert={collapsedProjects.has(project.id) ? true : undefined}
+                aria-hidden={collapsed && !shownTasks.length}
               >
                 <div className="project-tasks-inner">
-                  {!collapsedProjects.has(project.id) && orderedTasks(project.id).map((task) => (
+                  {shownTasks.map((task) => (
                     <div
                       key={task.id}
                       className="nav-row nav-task-row"
@@ -971,6 +977,7 @@ export function Sidebar({
                         type="button"
                         className={`nav-item nav-task${!selectedInRecents && task.id === selectedTaskId ? ' selected' : ''}`}
                         data-tooltip-ignore="true"
+                        aria-current={!selectedInRecents && task.id === selectedTaskId ? 'page' : undefined}
                         aria-keyshortcuts="F2"
                         onClick={event => {
                           if (event.detail > 1) return
@@ -1047,7 +1054,8 @@ export function Sidebar({
                 </div>
               </div>
             </div>
-          ))}
+            )
+          })}
           </SidebarSection>
 
             </>

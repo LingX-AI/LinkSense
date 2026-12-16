@@ -37,11 +37,11 @@ import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
-import { LocalSessionFooter } from './SessionFooter'
 import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
+import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { IconClose, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { LocationIcon } from './ExecutionModeSwitch'
@@ -74,6 +74,8 @@ import { shouldAutoPreviewArtifact } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
 import { WorkbenchPanel } from './WorkbenchPanel'
+import { quoteCount, type DraftQuote } from './promptQuotes'
+import type { SideChatSource } from './MessageSelection'
 import {
   activateWorkbenchTab,
   activeTabForTask,
@@ -85,6 +87,7 @@ import {
   removeTaskWorkbenchTabs,
   setWorkbenchVisibility,
   tabsForTask,
+  type LocalWorkbenchTab,
 } from './workbenchTabs'
 
 export interface PendingPermission {
@@ -273,8 +276,10 @@ export function App() {
   const [coreExited, setCoreExited] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
-  const [workbench, setWorkbench] = useState(() => emptyWorkbenchState())
+  const [workbench, setWorkbench] = useState(() => emptyWorkbenchState<LocalWorkbenchTab>())
   const composerDrafts = useRef(new Map<string, LocalComposerDraft>())
+  const [localQuote, setLocalQuote] = useState<{ taskId: string; quote: DraftQuote } | null>(null)
+  const receiveLocalQuote = useCallback(() => setLocalQuote(null), [])
   const threadPositions = useRef(new Map<string, ThreadPosition>())
   const rememberComposerDraft = useCallback((update: (previous: LocalComposerDraft) => LocalComposerDraft) => {
     if (!taskId) return
@@ -512,7 +517,7 @@ export function App() {
     const saved = readDraft(localStorage, draftKey('local', null))
     setDraftAgent(unsent.current?.agent ?? saved?.agent ?? null)
     composerDrafts.current.set(task.id, unsent.current ?? {
-      text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames,
+      text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes,
     })
     unsent.current = null
     taskRef.current = task.id
@@ -930,7 +935,7 @@ export function App() {
       setEditingMessage(null)
       if (!composerDrafts.current.has(id)) {
         const saved = readDraft(localStorage, draftKey('local', id))
-        composerDrafts.current.set(id, { text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames })
+        composerDrafts.current.set(id, { text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes })
       }
       taskRef.current = id
       setTaskId(id)
@@ -1456,7 +1461,7 @@ export function App() {
     ? Object.fromEntries(available.map((a) => [a.id, configs[pairKey(taskId, a.id)] ?? null]))
     : {}
   const modelOption = agent ? optionsByAgent[agent]?.find(option => option.type === 'select' && option.category === 'model') : undefined
-  const footerModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(agent, modelOption) : undefined
+  const sessionModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(agent, modelOption) : undefined
   const statusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId
     ? Object.fromEntries(available.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
     : {}
@@ -1526,6 +1531,46 @@ export function App() {
   const activeWorkbenchTab = activeTabForTask(workbench, taskId)
   const workbenchOpen = activeWorkbenchTab !== null
   const previewToggleRef = useRef<HTMLButtonElement>(null)
+  const changeOrigin = useRef<HTMLButtonElement | undefined>(undefined)
+  const openChanges = (messageId?: string, path?: string, trigger?: HTMLButtonElement) => {
+    if (!taskId) return
+    changeOrigin.current = trigger
+    const revision = ++previewRequestSequence.current
+    setWorkbench(current => openWorkbenchTab(current, {
+      kind: 'changes', taskId, key: `${taskId}:changes`, label: t('changeReview.title'),
+      messageId, path, revision,
+    }))
+  }
+  const openSideChat = (source: SideChatSource) => {
+    if (!taskId || (agent !== 'codex' && agent !== 'claude')) return
+    ++previewRequestSequence.current
+    const key = `${taskId}:side-chat:${source.messageId}`
+    const existing = taskWorkbenchTabs.find(tab => tab.key === key && tab.kind === 'side-chat' && tab.target.source.text === source.text)
+    if (existing) {
+      setWorkbench(current => activateWorkbenchTab(current, key))
+      return
+    }
+    const tabKey = taskWorkbenchTabs.some(tab => tab.key === key) ? `${key}:${crypto.randomUUID()}` : key
+    const effortOption = optionsByAgent[agent]?.find(option => option.category === 'thought_level' && option.type === 'select')
+    setWorkbench(current => openWorkbenchTab(current, {
+      kind: 'side-chat', taskId, key: tabKey, label: t('conversationActions.sideChat'),
+      target: {
+        location: 'local', taskId, source, agent,
+        model: sessionModel?.value === 'default' ? undefined : sessionModel?.value,
+        effort: effortOption?.type === 'select' ? effortOption.current_value : undefined,
+      },
+    }))
+  }
+  const closePreviewTab = (key: string) => {
+    if (activeWorkbenchTab?.key === key && taskWorkbenchTabs.length === 1) {
+      requestAnimationFrame(() => {
+        const origin = changeOrigin.current
+        if (origin?.isConnected) origin.focus({ preventScroll: true })
+        changeOrigin.current = undefined
+      })
+    }
+    setWorkbench(current => closeWorkbenchTab(current, key))
+  }
   const hideWorkbench = () => {
     if (!taskId) return
     setWorkbench(previous => setWorkbenchVisibility(previous, taskId, false))
@@ -1605,14 +1650,16 @@ export function App() {
           {t('nav.backToApp')}
         </button>
       ) : activeView === 'chat' && <>
-        {taskId && (!draft || projectPath) && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
-          host={workbenchOpen ? null : reviewHost} draft={draft}
-          projectPath={projectPath}
+        {taskId && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+          host={reviewHost} previewOpen={workbenchOpen}
+          projectPath={projectPath} projectName={project?.name} agentName={preferredName}
+          modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
+          onOpenChanges={path => openChanges(undefined, path)}
           onOpen={file => {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })
           }}
-          onReview={editingMessage || streaming || permission || elicitation ? undefined : addLocalReview}
+          onReview={draft || editingMessage || streaming || permission || elicitation ? undefined : addLocalReview}
           onAddReview={editingMessage ? undefined : addLocalReview} />}
         {taskId && taskWorkbenchTabs.length > 0 && (
           <button
@@ -1768,13 +1815,6 @@ export function App() {
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
-                footer={
-                  <LocalSessionFooter taskId={taskId} agent={preferred} agentName={preferredName} messages={messages}
-                    backgroundEvents={backgroundEvents}
-                    project={project?.name ?? null} projectHint={projectPath} context={contextUsage}
-                    modelName={footerModel?.value === 'default' ? t('chat.model.defaultModel') : footerModel?.name}
-                    catalogWindow={footerModel?.contextWindow} />
-                }
                 thread={
                   <Thread
                     key={`thread-${taskId ?? NO_TASK}`}
@@ -1800,6 +1840,12 @@ export function App() {
                     }
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
+                    onOpenChanges={openChanges}
+                    onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}
+                    onQuote={taskId && !editingMessage ? quote => {
+                      if ((composerDrafts.current.get(taskId)?.quotes?.length ?? 0) < quoteCount)
+                        setLocalQuote({ taskId, quote })
+                    } : undefined}
                     onAddReview={editingMessage ? undefined : addLocalReview}
                     empty={draft ? <TaskWelcome /> : null}
                   />
@@ -1828,6 +1874,10 @@ export function App() {
                       onReceiveDraft={consumeLocalDraftTransfer}
                       hasChat={task !== null}
                       projectPicker={projectPicker}
+                      projectName={project?.name}
+                      incomingQuote={localQuote?.taskId === taskId ? localQuote?.quote : undefined}
+                      onReceiveQuote={receiveLocalQuote}
+                      contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage} catalogWindow={sessionModel?.contextWindow} />}
                       draftProjectId={draftProjectId}
                       agents={composerAgents}
                       agent={agent}
@@ -1856,6 +1906,9 @@ export function App() {
                 <WorkbenchPanel
                   tabs={taskWorkbenchTabs}
                   active={activeWorkbenchTab}
+                  messages={messages}
+                  projectPath={projectPath}
+                  onOpenChangedFile={path => void previewProjectFile({ path })}
                   onHide={hideWorkbench}
                   onRequestRevision={text => {
                     setEditingMessage(null)
@@ -1863,7 +1916,7 @@ export function App() {
                     hideWorkbench()
                   }}
                   onSelect={(key) => setWorkbench((current) => activateWorkbenchTab(current, key))}
-                  onClose={key => setWorkbench(current => closeWorkbenchTab(current, key))}
+                  onClose={closePreviewTab}
                   onOpen={(tab) => {
                     const operation = tab.kind === 'artifact'
                       ? window.linksense.openArtifact(tab.taskId, tab.preview.path)

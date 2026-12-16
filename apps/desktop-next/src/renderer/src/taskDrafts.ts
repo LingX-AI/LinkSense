@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import { localAgentIdSchema } from '../../shared/local-agents.ts'
 import type { ExecutionLocation } from './taskStart'
+import { draftQuotesSchema } from './promptQuotes.ts'
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const draftSchema = z.strictObject({
   text: z.string(), fileNames: z.array(z.string()), projectId: z.string().optional(),
   agent: localAgentIdSchema.optional(),
+  quotes: draftQuotesSchema.optional(),
 })
 type TaskDraft = z.infer<typeof draftSchema>
 
@@ -27,7 +29,7 @@ export function readDraft(storage: StorageLike, key: string): TaskDraft | null {
 // Never re-authorize a local path or save pasted binary data just by restoring a draft.
 export function saveDraft(storage: StorageLike, key: string, draft: TaskDraft): void {
   try {
-    if (draft.text || draft.fileNames.length) storage.setItem(key, JSON.stringify(draft))
+    if (draft.text || draft.fileNames.length || draft.quotes?.length) storage.setItem(key, JSON.stringify(draft))
     else storage.removeItem(key)
   } catch {
     // Restricted or full storage must not prevent working in the current window.

@@ -71,5 +71,9 @@ export function sessionReview(messages: readonly Message[], taskId: string, sour
       files.set(file.key, file)
     }
   }
-  return { files: [...files.values()].reverse(), tools: tools.reverse(), changes: changeGroups(edits) }
+  const changes = changeGroups(edits)
+  for (const { path, latest } of changes) {
+    if (latest.operation === 'delete') files.delete('file:' + path)
+  }
+  return { files: [...files.values()].reverse(), tools: tools.reverse(), changes }
 }

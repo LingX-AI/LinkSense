@@ -14,11 +14,14 @@ import {
   knowledgeBaseIdsSchema,
   pendingRequestSchema,
   priorityCapabilityIdsSchema,
+  sideChatSchema,
+  sideChatSelectionSchema,
   type ConversationUserInputResponse,
   type ConversationEvent,
   type ConversationSessionStats,
 } from '@linksense/shared'
 import { z } from 'zod'
+import { sideChatReplyLimit, type SideChatRequest } from '../shared/side-chat.ts'
 
 import type {
   CloudRecalledMessage,
@@ -41,6 +44,10 @@ const JSON_LIMIT = 16 * 1024 * 1024
 const SSE_LIMIT = 4 * 1024 * 1024
 const UUID = z.uuid()
 const renameTitleSchema = z.string().trim().pipe(conversationSchema.shape.title)
+const deltaPayload = z.object({ delta: z.string().optional() })
+const sideStreamPayload = deltaPayload.extend({
+  source: z.string().optional(), method: z.string().optional(), role: z.string().optional(), params: deltaPayload.optional(),
+})
 
 const envelopeSchema = z.object({ data: z.unknown() }).passthrough()
 
@@ -350,9 +357,9 @@ export class LinkSenseCloudClient {
     return projectConversation(task)
   }
 
-  async get(conversationId: string): Promise<LinkSenseCloudDetail> {
+  async get(conversationId: string, scope?: string, signal?: AbortSignal): Promise<LinkSenseCloudDetail> {
     const id = UUID.parse(conversationId)
-    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`)
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`, { signal }, scope)
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
     const detail = conversationDetailSchema.parse(
       envelopeSchema.parse(await readJson(response)).data,
@@ -404,6 +411,69 @@ export class LinkSenseCloudClient {
     if (response.status === 404) return null
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
     return conversationSessionStatsSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+  }
+
+  async askSideChat(input: Extract<SideChatRequest, { location: 'cloud' }>, signal: AbortSignal, report: (text: string) => void) {
+    const { taskId, source, accountScope, question, requestId } = input
+    const selection = sideChatSelectionSchema.parse({
+      source_message_id: source.messageId, selection_text: source.text, include_recent_messages: true,
+    })
+    const opened = await this.auth.authorizedRequest(`/api/v1/conversations/${taskId}/side-chat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(selection), signal,
+    }, accountScope)
+    if (!opened.ok) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    const side = sideChatSchema.parse(envelopeSchema.parse(await readJson(opened)).data)
+    if (side.parent_conversation_id !== taskId || side.reference.source_conversation_id !== taskId ||
+        side.reference.source_message_id !== source.messageId ||
+        side.reference.selection_text !== selection.selection_text) throw new Error('SIDE_CHAT_WRONG_SOURCE')
+    const childId = side.conversation_id
+    const submitted = await this.auth.authorizedRequest(`/api/v1/conversations/${childId}/turns`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+      body: JSON.stringify({
+        idempotency_key: requestId,
+        message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: question },
+      }),
+    }, accountScope)
+    if (submitted.status !== 202) throw new Error('SIDE_CHAT_SEND_FAILED')
+    const { turn_id: turnId } = sendReceiptSchema.parse(envelopeSchema.parse(await readJson(submitted)).data)
+    const reply = (detail: LinkSenseCloudDetail) => detail.messages.filter(message => message.turn_id === turnId && message.role === 'assistant')
+      .map(message => message.content_text).join('\n\n').slice(0, sideChatReplyLimit)
+    const terminal = (detail: LinkSenseCloudDetail) => detail.turns.find(turn => turn.id === turnId && turn.status !== 'running')
+    try {
+      let detail = await this.get(childId, accountScope, signal)
+      if (!terminal(detail)) {
+        let text = reply(detail)
+        if (text) report(text)
+        const finished = new AbortController()
+        await this.stream(childId, detail.lastEventId, AbortSignal.any([signal, finished.signal]), event => {
+          if (event.turn_id !== turnId) return
+          const parsed = sideStreamPayload.safeParse(event.payload)
+          const payload = parsed.success ? parsed.data : undefined
+          if (event.event_type === 'conversation.completed' || event.event_type === 'conversation.error' ||
+              event.event_type === 'conversation.interrupted' ||
+              (payload?.source === 'codex_app_server' && payload.method === 'turn/completed')) {
+            finished.abort()
+            return
+          }
+          const delta = event.event_type === 'conversation.message.delta' && payload?.role === 'assistant'
+            ? payload.delta
+            : payload?.source === 'codex_app_server' && payload.method === 'item/agentMessage/delta'
+              ? payload.params?.delta : undefined
+          if (delta && text.length < sideChatReplyLimit) {
+            text = (text + delta).slice(0, sideChatReplyLimit)
+            report(text)
+          }
+        }, () => {}, accountScope)
+        signal.throwIfAborted()
+        detail = await this.get(childId, accountScope, signal)
+      }
+      if (terminal(detail)?.status !== 'completed') throw new Error('SIDE_CHAT_REPLY_FAILED')
+      const text = reply(detail).trim()
+      if (!text) throw new Error('SIDE_CHAT_EMPTY_REPLY')
+      return text
+    } finally {
+      if (signal.aborted) await this.interrupt(childId, turnId, accountScope).catch(() => undefined)
+    }
   }
 
   async send(
@@ -502,13 +572,14 @@ export class LinkSenseCloudClient {
     conversationId: string,
     filename: string,
     data: Blob,
+    scope?: string,
   ): Promise<LinkSenseCloudFile> {
     const id = UUID.parse(conversationId)
     const form = new FormData()
     form.append('file', data, filename)
     const response = await this.auth.authorizedRequest(
       `/api/v1/conversations/${id}/attachments`,
-      { method: 'POST', body: form },
+      { method: 'POST', body: form }, scope,
     )
     if (response.status !== 201) {
       throw new Error(errorMessage(response.status, await readError(response)))
@@ -563,7 +634,7 @@ export class LinkSenseCloudClient {
     )
   }
 
-  async interrupt(conversationId: string, turnId: string): Promise<void> {
+  async interrupt(conversationId: string, turnId: string, scope?: string): Promise<void> {
     const conversation = UUID.parse(conversationId)
     const turn = UUID.parse(turnId)
     const response = await this.auth.authorizedRequest(
@@ -572,7 +643,7 @@ export class LinkSenseCloudClient {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: '{}',
-      },
+      }, scope,
     )
     if (response.status !== 202) {
       throw new Error(errorMessage(response.status, await readError(response)))
@@ -652,6 +723,7 @@ export class LinkSenseCloudClient {
     signal: AbortSignal,
     onEvent: (event: ConversationEvent) => void,
     onState: (state: LinkSenseCloudStreamState['state'], error: string | null) => void,
+    scope?: string,
   ): Promise<void> {
     const id = UUID.parse(conversationId)
     let lastEventId = initialEventId ?? ''
@@ -665,7 +737,7 @@ export class LinkSenseCloudClient {
           : ''
         const response = await this.auth.authorizedRequest(
           `/api/v1/conversations/${id}/events${query}`,
-          { headers, signal },
+          { headers, signal }, scope,
         )
         if (response.status === 401 || response.status === 403) {
           onState('stopped', 'LinkSense session expired')

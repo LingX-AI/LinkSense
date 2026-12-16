@@ -12,6 +12,9 @@ import type { CloudResource } from './cloudResources'
 import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { CloudModelPicker } from './CloudModelPicker'
+import { ComposerContextBar } from './ComposerContextBar'
+import { QuoteDrafts } from './MessageSelection'
+import type { DraftQuote } from './promptQuotes'
 import type { CloudModelPreference } from './useCloudModelPreference'
 import {
   cloudFileSize,
@@ -32,6 +35,10 @@ import './composerFeedback.css'
 
 interface Props {
   inputRef?: RefObject<HTMLTextAreaElement | null>
+  sessionContext?: ReactNode
+  contextIndicator?: ReactNode
+  quotes?: DraftQuote[]
+  onQuotesChange?: (quotes: DraftQuote[]) => void
   draftControls?: ReactNode
   queue?: ReactNode
   models?: CloudModelPreference
@@ -59,6 +66,10 @@ interface Props {
 
 export function CloudComposer({
   inputRef,
+  sessionContext,
+  contextIndicator,
+  quotes,
+  onQuotesChange,
   draftControls,
   queue,
   models,
@@ -110,9 +121,9 @@ export function CloudComposer({
       setRemoving(current => current.filter(item => item !== id))
     }
   }
-  const hasContent = value.trim().length > 0 || attachments.length > 0
+  const hasContent = value.trim().length > 0 || attachments.length > 0 || !!quotes?.length
   const savingModel = models?.saving === true
-  const steerAvailable = canSteer && !!value.trim()
+  const steerAvailable = canSteer && (!!value.trim() || !!quotes?.length)
   const delivery = runningMessageDelivery(busy, runningMessageAction, steerAvailable)
   const waiting = busy && (cancelling || (!canQueue && delivery !== 'steer'))
   const allowFiles = !busy || canQueue
@@ -202,6 +213,7 @@ export function CloudComposer({
       )}
       {fileError && <div className="cloud-composer-warning" role="alert">{t('start.pickFailed')}</div>}
       <div className={`cloud-composer${disabled ? ' is-disabled' : ''}`}>
+        {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange} />}
         <CloudResourceChips {...resourceProps} />
         <input
           ref={fileInputRef}
@@ -213,7 +225,7 @@ export function CloudComposer({
           onChange={event => {
             const files = [...(event.currentTarget.files ?? [])]
             event.currentTarget.value = ''
-            if (files.length > 0 && !disabled && !busy && !submitting) addFiles(files)
+            if (files.length > 0 && !disabled && allowFiles && !submitting) addFiles(files)
           }}
         />
         {attachments.length > 0 && (
@@ -291,7 +303,6 @@ export function CloudComposer({
             </span>
           )}
           <div className="cloud-composer-actions">
-            {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
             {busy && (
               <button
                 type="button"
@@ -333,6 +344,12 @@ export function CloudComposer({
           </div>
         </div>
       </div>
+      {(sessionContext || models) && (
+        <ComposerContextBar context={sessionContext}>
+          {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
+          {contextIndicator}
+        </ComposerContextBar>
+      )}
       {draftControls}
     </form>
   )

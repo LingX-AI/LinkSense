@@ -75,6 +75,20 @@ test('a confirmed deletion is reviewable without becoming a source file preview'
   assert.equal(review.changes[0].latest.diff?.removed, 1)
 })
 
+test('a created deliverable is both an output and a change until the assistant removes it', () => {
+  const creation = assistant('one', [
+    output('report.md', 'a'), change('a', [{ path: 'report.md', operation: 'add', after: 'Report\n' }]),
+  ])
+  const created = sessionReview([creation], 'one', 'local')
+  assert.deepEqual(created.files.map(file => file.name), ['report.md'])
+  assert.equal(created.changes[0].latest.diff?.added, 1)
+  const removed = sessionReview([creation, assistant('two', [
+    change('b', [{ path: 'report.md', operation: 'delete', before: 'Report\n' }]),
+  ])], 'one', 'local')
+  assert.deepEqual(removed.files, [])
+  assert.equal(removed.changes[0].latest.operation, 'delete')
+})
+
 test('a sparse streaming transcript still shows confirmed files and does not replay stale running states', () => {
   const parts: Part[] = []
   parts[2] = output('notes.md', 'file')

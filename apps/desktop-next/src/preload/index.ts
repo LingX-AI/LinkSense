@@ -98,8 +98,22 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('dialog:pick-directory') as Promise<string | null>
   },
 
-  pickFiles(): Promise<string[]> {
-    return ipcRenderer.invoke('dialog:pick-files') as Promise<string[]>
+  pickFiles(filesOnly?: boolean): Promise<string[]> {
+    return ipcRenderer.invoke('dialog:pick-files', filesOnly) as Promise<string[]>
+  },
+
+  askSideChat(input) {
+    return ipcRenderer.invoke('side-chat:ask', input)
+  },
+
+  stopSideChat(requestId) {
+    return ipcRenderer.invoke('side-chat:stop', requestId)
+  },
+
+  onSideChatReply(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, reply: Parameters<typeof callback>[0]) => callback(reply)
+    ipcRenderer.on('side-chat:reply', listener)
+    return () => ipcRenderer.off('side-chat:reply', listener)
   },
 
   linksenseCloudFileMetadata(path) {
@@ -449,6 +463,9 @@ const api: LinkSenseApi = {
       conversationId,
       path,
     )
+  },
+  linksenseCloudUploadPastedImage(conversationId, accountScope, mimeType, bytes) {
+    return ipcRenderer.invoke('linksense:cloud:upload-pasted-image', conversationId, accountScope, mimeType, bytes)
   },
 
   linksenseCloudRemoveAttachment(conversationId, fileId) {

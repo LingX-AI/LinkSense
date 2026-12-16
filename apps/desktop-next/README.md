@@ -221,9 +221,16 @@ after building to exercise this flow with an isolated home and local MCP fixture
   effort at its next inference step, or uses the selection on the next turn
   when the current model lacks compatible metadata. Codex permissions apply
   from the next turn.
-- The conversation footer shows the Agent, project, model, recorded session tokens,
-  and context occupancy. Local Codex and Claude display measured output speed
-  once a completed reply provides both token counts and decode timing.
+- The composer shows the project, execution location, Agent, and available
+  model and permission controls. The Context ring opens the latest context
+  reading. Each reply shows the output count reported for that turn.
+- Session details opens from the title bar with collapsible environment,
+  outputs, file changes, and activity. Local file changes open a workbench
+  tab alongside previews.
+- Select conversation text to quote it or ask a side question. Quotes and
+  their notes can be edited in the draft. Native local Codex and Claude side
+  chats use a separate, temporary runtime. Cloud Codex side chats use the
+  LinkSense server's related conversations.
 - New cloud conversations use the instance default (Codex, Pi, DeepSeek
   Harness or Claude Agent). Claude requires the matching server, Runner package
   and a compatible model. A change during creation requires a draft review before upload.

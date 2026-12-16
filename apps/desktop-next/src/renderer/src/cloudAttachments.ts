@@ -11,12 +11,14 @@ export interface CloudAttachmentDraft {
   mimeType: string | null
   state: 'ready' | 'uploading' | 'uploaded' | 'error'
   fileId?: string
+  pastedImage?: File
 }
 
 let nextId = 1
+type AttachmentInput = Omit<LinkSenseCloudPickedFile, 'path'> & { path: string | null; pastedImage?: File }
 
 export function cloudAttachmentDraft(
-  file: LinkSenseCloudPickedFile,
+  file: AttachmentInput,
 ): CloudAttachmentDraft {
   return {
     ...file,
@@ -27,17 +29,17 @@ export function cloudAttachmentDraft(
 
 export function mergeCloudAttachments(
   current: CloudAttachmentDraft[],
-  incoming: LinkSenseCloudPickedFile[],
+  incoming: AttachmentInput[],
 ): { attachments: CloudAttachmentDraft[]; duplicates: number } {
   const seen = new Set(current.map(file => file.path))
   const additions: CloudAttachmentDraft[] = []
   let duplicates = 0
   for (const file of incoming) {
-    if (seen.has(file.path)) {
+    if (file.path && seen.has(file.path)) {
       duplicates += 1
       continue
     }
-    seen.add(file.path)
+    if (file.path) seen.add(file.path)
     additions.push(cloudAttachmentDraft(file))
   }
   return { attachments: [...current, ...additions], duplicates }

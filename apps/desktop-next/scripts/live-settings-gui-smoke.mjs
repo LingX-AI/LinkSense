@@ -31,6 +31,7 @@ const fixture = [
 ]
 const fixtureKey = 'fixture-key-for-local-test'
 const calls = []
+const sideInputs = []
 const finishFirstReply = Promise.withResolvers()
 let held
 const server = createServer(async (request, response) => {
@@ -44,12 +45,15 @@ const server = createServer(async (request, response) => {
   }
   let input = ''
   for await (const chunk of request) input += chunk
-  const { model, reasoning } = JSON.parse(input)
+  const payload = JSON.parse(input)
+  const { model, reasoning } = payload
   calls.push({ model, effort: reasoning?.effort })
+  if (calls.length > 4) sideInputs.push(payload)
   response.writeHead(200, { 'Content-Type': 'text/event-stream' })
   if (calls.length === 1 || calls.length === 4) held = response
   else {
-    const reply = sseResponse(calls.length === 2 ? 'Current turn complete' : 'Next turn complete')
+    const reply = sseResponse(calls.length > 4 ? 'Isolated side reply'
+      : calls.length === 2 ? 'Current turn complete' : 'Next turn complete')
     const outputDone = reply.indexOf('event: response.output_item.done')
     const firstReply = calls.length === 2
     response.write(reply.slice(0, outputDone))
@@ -105,11 +109,11 @@ try {
   const permission = page.locator('.permission-menu > button')
   const send = page.locator('.composer .send:not(.stop)')
   const stop = page.locator('.composer .send.stop')
-  const sessionFooter = page.getByRole('region', { name: 'Session status', exact: true })
-  await sessionFooter.getByText('Fixture project', { exact: true }).waitFor()
+  const controls = page.getByRole('group', { name: 'Session controls', exact: true })
+  await controls.getByText('Fixture project', { exact: true }).waitFor()
   await modelButton.click()
   await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
-  await sessionFooter.getByText('Fixture DeepSeek', { exact: true }).waitFor()
+  await controls.getByText('Fixture DeepSeek', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await input.fill('Test the current turn')
   await send.click()
@@ -120,7 +124,7 @@ try {
   await modelButton.click()
   await page.locator('.mp-model-list button').filter({ hasText: 'Fixture GPT' }).click()
   await modelButton.filter({ hasText: 'Fixture GPT' }).waitFor()
-  await sessionFooter.getByText('Fixture GPT', { exact: true }).waitFor()
+  await controls.getByText('Fixture GPT', { exact: true }).waitFor()
   await page.keyboard.press('ControlOrMeta+Shift+e')
   const effortMenu = page.getByRole('menu', { name: 'Reasoning effort', exact: true })
   await effortMenu.getByRole('menuitemradio', { name: /^High\b/ }).click()
@@ -220,8 +224,7 @@ try {
     'The first reply keeps its token count visible after a later reply completes')
   await page.locator('.msg-assistant').filter({ hasText: 'Next turn complete' })
     .getByTitle('Output tokens this reply · 2', { exact: true }).waitFor()
-  await sessionFooter.getByTitle('Session tokens · 20 input · 4 output', { exact: true }).waitFor()
-  await sessionFooter.locator('.session-footer-speed bdi').filter({ hasText: /^\d+(\.\d+)? tok\/s$/ }).waitFor()
+  assert.equal(await page.locator('.session-footer').count(), 0)
   if (outputScreenshots) await page.screenshot({ path: join(outputScreenshots, 'reply-completed.png') })
   assert.deepEqual(calls, [
     { model: 'fixture-deepseek', effort: 'low' },
@@ -244,6 +247,50 @@ try {
   await page.keyboard.press('Escape')
   await stop.waitFor({ state: 'detached' })
   assert.equal(calls.length, 4, 'Stopping must not send another model request')
+
+  const response = page.locator('.msg-assistant .md').filter({ hasText: 'Next turn complete' })
+  const selectResponse = async () => {
+    await response.evaluate(node => {
+      node.scrollIntoView({ block: 'center' })
+      const paragraph = node.querySelector('p')
+      const selection = window.getSelection()
+      const range = document.createRange()
+      range.selectNodeContents(paragraph)
+      selection.removeAllRanges()
+      selection.addRange(range)
+      node.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }))
+    })
+  }
+  await input.fill('Keep the main draft')
+  await selectResponse()
+  const selection = page.locator('.message-selection-popup')
+  await selection.getByRole('button', { name: 'Quote', exact: true }).click()
+  await selection.locator('textarea').fill('Explain this later')
+  await selection.getByRole('button', { name: 'Add to draft', exact: true }).click()
+  const quotation = page.locator('.quote-draft-row')
+  await quotation.getByText('Next turn complete', { exact: true }).waitFor()
+  assert.equal(await input.inputValue(), 'Keep the main draft')
+  await selectResponse()
+  await selection.getByRole('button', { name: 'Ask in side chat', exact: true }).click()
+  const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
+  const sideInput = side.getByRole('textbox', { name: 'Ask a quick question', exact: true })
+  await sideInput.fill('What does the sample reply say?')
+  await sideInput.press('Enter')
+  await side.getByText('Isolated side reply', { exact: true }).waitFor()
+  assert.match(JSON.stringify(sideInputs[0].input), /Next turn complete/)
+  assert.match(JSON.stringify(sideInputs[0].input), /What does the sample reply say/)
+  assert.equal(sideInputs[0].tools?.some(tool => /exec_command|apply_patch|mcp|web_search/.test(tool.name || tool.type)) ?? false, false)
+  assert.deepEqual(calls.at(-1), { model: 'fixture-gpt', effort: 'high' })
+  await sideInput.fill('One short follow-up')
+  await sideInput.press('Enter')
+  await side.getByText('Isolated side reply', { exact: true }).nth(1).waitFor()
+  assert.match(JSON.stringify(sideInputs[1].input), /Isolated side reply/)
+  await page.getByRole('button', { name: 'Close Side chat', exact: true }).click()
+  await side.waitFor({ state: 'detached' })
+  assert.equal(await input.inputValue(), 'Keep the main draft')
+  await quotation.getByRole('button', { name: 'Remove quote' }).click()
+  await quotation.waitFor({ state: 'detached' })
+
   await sidebar.getByRole('button', { name: 'Open settings', exact: true }).click()
   await page.getByRole('button', { name: 'General', exact: true }).click()
   assert.equal(await preference.inputValue(), 'queue')

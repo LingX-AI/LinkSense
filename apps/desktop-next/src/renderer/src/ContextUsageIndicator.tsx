@@ -41,7 +41,6 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({ usage
           {progress > 0 && <circle className="context-usage-arc" cx="10" cy="10" r="7" fill="none"
             strokeWidth="3" strokeLinecap="round" pathLength={100} strokeDasharray={`${progress} ${100 - progress}`} />}
         </svg>
-        <span aria-hidden="true">{percentages.format(usedTokens / total)}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" side="top" align="end" sideOffset={8} collisionPadding={10}>

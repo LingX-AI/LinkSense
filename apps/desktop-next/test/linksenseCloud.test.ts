@@ -560,6 +560,71 @@ test('cloud attention events are identified for a detail refresh', async () => {
   )
 })
 
+test('cloud side chat submits a reference to the child thread and reads only its own reply', async () => {
+  const child = '00000000-0000-4000-8000-000000000506'
+  const reference = '00000000-0000-4000-8000-000000000507'
+  const calls: string[] = []
+  const updates: string[] = []
+  let snapshots = 0
+  const auth = {
+    authorizedRequest: async (path: string, init?: RequestInit, scope?: string) => {
+      assert.equal(scope, 'active')
+      calls.push(path)
+      if (path.endsWith('/side-chat')) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          source_message_id: messageId, selection_text: 'The source excerpt', include_recent_messages: true,
+        })
+        return envelope({ conversation_id: child, parent_conversation_id: conversationId, reference: {
+          id: reference, source_conversation_id: conversationId, source_message_id: messageId,
+          selection_text: 'The source excerpt', include_recent_messages: true, source_title: 'Cloud task', recent_messages: [],
+        } })
+      }
+      assert.ok(path.startsWith(`/api/v1/conversations/${child}`))
+      if (path.endsWith('/turns')) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          idempotency_key: fileId, message_display: { kind: 'conversation_reference', reference_id: reference, request: 'Explain this' },
+        })
+        return Response.json({ data: { turn_id: turnId, accepted: true, status: 'starting' } }, { status: 202 })
+      }
+      if (path.includes('/events?')) {
+        const parentEvent = {
+          id: messageId, conversation_id: child, turn_id: turnId, visibility: 'user_visible',
+          created_at: '2026-12-10T12:00:00.000Z',
+        }
+        return new Response([
+          { ...parentEvent, sequence_no: 9, sse_event_id: `${child}:9`, event_type: 'conversation.message.delta',
+            payload: { schema_version: 1, role: 'assistant', message_id: messageId, delta: 'Finished.' } },
+          { ...parentEvent, sequence_no: 10, sse_event_id: `${child}:10`, event_type: 'conversation.completed',
+            payload: { schema_version: 1, turn_id: turnId, codex_turn_id: 'turn-1', status: 'completed' } },
+        ].map(event => `id: ${event.sse_event_id}\nevent: message\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+        { headers: { 'content-type': 'text/event-stream' } })
+      }
+      const snapshot = detail()
+      if (++snapshots === 1) return envelope({
+        ...snapshot, conversation: { ...snapshot.conversation, id: child }, turns: [], messages: [], last_event_id: `${child}:8`,
+      })
+      return envelope({
+        ...snapshot, conversation: { ...snapshot.conversation, id: child },
+        turns: snapshot.turns.map(turn => ({ ...turn, conversation_id: child })),
+        messages: snapshot.messages.map(message => ({ ...message, conversation_id: child })),
+      })
+    },
+  } as unknown as LinkSenseAuthClient
+  const result = await new LinkSenseCloudClient(auth).askSideChat({
+    location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
+    source: { messageId, text: 'The source excerpt' }, question: 'Explain this',
+  }, AbortSignal.timeout(1_000), text => updates.push(text))
+  assert.equal(result, 'Finished.')
+  assert.deepEqual(updates, ['Finished.'])
+  assert.deepEqual(calls, [
+    `/api/v1/conversations/${conversationId}/side-chat`,
+    `/api/v1/conversations/${child}/turns`,
+    `/api/v1/conversations/${child}`,
+    `/api/v1/conversations/${child}/events?last_event_id=${encodeURIComponent(child + ':8')}`,
+    `/api/v1/conversations/${child}`,
+  ])
+})
+
 test('opening a completed cloud task acknowledges only its read flag on the active account', async () => {
   let writes = 0
   const auth = {

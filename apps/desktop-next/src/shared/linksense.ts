@@ -162,6 +162,15 @@ export interface LinkSenseCloudPickedFile {
   mimeType: string | null
 }
 
+export const pastedImageLimit = 10 * 1024 * 1024
+export const pastedImageExtensions = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+} as const
+
+export function pastedImageExtension(type: string): string | undefined {
+  return Object.entries(pastedImageExtensions).find(([mime]) => mime === type)?.[1]
+}
+
 export interface LinkSenseCloudFileReference {
   conversationId: string
   fileId: string

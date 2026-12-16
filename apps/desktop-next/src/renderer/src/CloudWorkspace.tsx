@@ -29,7 +29,6 @@ import type {
 import type { ArtifactPreview } from '../../shared/protocol'
 import type {
   LinkSenseCloudFile,
-  LinkSenseCloudPickedFile,
 } from '../../shared/linksense'
 import {
   CloudPlanReviewCard,
@@ -43,9 +42,15 @@ import { useDraftStorage } from './useDraftStorage'
 import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
-import { SessionFooter, useCloudSessionStats } from './SessionFooter'
+import { ComposerSessionIdentity } from './ComposerContextBar'
+import { useCloudSessionStats } from './useCloudSessionStats'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
 import { SessionReview } from './SessionReview'
+import { ContextUsageIndicator } from './ContextUsageIndicator'
+import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
+import { SideChatPanel } from './SideChatPanel'
+import type { SideChatTarget } from '../../shared/side-chat'
+import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
 import { QueuedMessages, type QueuedMessageItem } from './RunningMessages'
@@ -109,6 +114,7 @@ function readableError(error: unknown): string {
 
 interface CloudTaskView {
   draft: string
+  quotes?: DraftQuote[]
   resources?: CloudResource[]
   localAttachments: CloudAttachmentDraft[]
   previewTabs?: WorkbenchState<CloudFileTab>
@@ -167,6 +173,7 @@ export function CloudWorkspace({
   const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null)
   const [reviewingPlanId, setReviewingPlanId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [quotes, setQuotes] = useState<DraftQuote[]>([])
   // Two metadata requests can resolve before React commits either update.
   const attachmentList = useRef<CloudAttachmentDraft[]>([])
   const [attachments, commitAttachments] = useState<CloudAttachmentDraft[]>([])
@@ -184,6 +191,7 @@ export function CloudWorkspace({
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
+  const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const addReviewDraft = useCallback((request: string) => {
@@ -211,11 +219,12 @@ export function CloudWorkspace({
   const storageKey = connectionScope && connectionScope === restoredScope.current && !detailLoading
     ? draftKey('cloud', selectedId, connectionScope) : null
   const localAttachments = useMemo(() => attachments.filter(item => !item.fileId), [attachments])
-  useDraftStorage(storageKey, draft, localAttachments)
+  useDraftStorage(storageKey, draft, localAttachments, undefined, undefined, quotes)
   const activeFileTab = connectionScope && previousScope.current === connectionScope
     ? selectedTabForTask(previewTabs, selectedId) : null
   const previewFile = activeFileTab?.file ?? null
   const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
+  const activeSideChat = sideChat?.taskId === selectedId ? sideChat : null
   const currentPreview = previewResult?.file === previewFile ? previewResult : null
   const failedPreviewFile = currentPreview && currentPreview.error !== undefined ? currentPreview.file : null
   const cloudTasksAvailable =
@@ -255,16 +264,13 @@ export function CloudWorkspace({
   })
   const { isSaving: isSavingModel } = models
   const selectedModelId = models.preference?.selected_model
-  const footerModelId = transcript.busy
+  const sessionModelId = transcript.busy
     ? transcript.turnModel ?? selectedModelId : selectedModelId ?? transcript.turnModel
-  const footerModel = models.preference?.models.find(model => model.id === footerModelId)
+  const sessionModel = models.preference?.models.find(model => model.id === sessionModelId)
   const sessionStats = useCloudSessionStats(
     selectedId, connectionScope, visible && cloudTasksAvailable && !detailLoading && !missingSnapshot, transcript.busy,
   )
-  const footerUsage = useMemo(() => sessionStats?.tokens ? {
-    tokens: { input: BigInt(sessionStats.tokens.input_tokens), output: BigInt(sessionStats.tokens.output_tokens) },
-    tokensPerSecond: null,
-  } : null, [sessionStats])
+  const sessionProject = sessionStats?.project_name ?? (transcript.projectId ? t('sessionDetails.cloudProject') : null)
   const outputTokensByMessage = useMemo(() => cloudOutputByMessage(transcript.messages, sessionStats?.turn_outputs),
     [transcript.messages, sessionStats?.turn_outputs])
   const needsModel = showModels && !transcript.busy && harness !== 'codex' &&
@@ -303,16 +309,18 @@ export function CloudWorkspace({
       setResources(undefined)
       setManagedApplication(false)
       rememberedViews.current.clear()
-      newTaskDraft.current = saved ? { draft: saved.text, localAttachments: [] } : null
+      newTaskDraft.current = saved ? { draft: saved.text, quotes: saved.quotes, localAttachments: [] } : null
       threadPositions.current.clear()
       setComposerSession(++detailGeneration.current)
       selectedRef.current = null
       setModelLocked(false)
       setSelectedId(null)
       setDraft(saved?.text ?? '')
+      setQuotes(saved?.quotes ?? [])
       setAttachments([])
       setPreviewTabs(emptyWorkbenchState())
       setPreviewResult(null)
+      setSideChat(null)
       setError(saved?.fileNames.length ? t('start.reselect', { files: saved.fileNames.join(', ') }) : null)
       commitTranscript(EMPTY_TRANSCRIPT)
       setDetailLoading(false)
@@ -326,17 +334,18 @@ export function CloudWorkspace({
   useLayoutEffect(() => {
     if (!selectedId || selectedRef.current !== selectedId || detailLoading ||
         !connectionScope || previousScope.current !== connectionScope) return
-    if (!draft && !localAttachments.length && !previewTabs.tabs.length && !resources) {
+    if (!draft && !quotes.length && !localAttachments.length && !previewTabs.tabs.length && !resources) {
       rememberedViews.current.delete(selectedId)
       return
     }
     rememberedViews.current.set(selectedId, {
       draft,
+      quotes,
       resources,
       localAttachments,
       previewTabs: previewTabs.tabs.length ? previewTabs : undefined,
     })
-  }, [localAttachments, connectionScope, detailLoading, draft, previewTabs, resources, selectedId])
+  }, [localAttachments, connectionScope, detailLoading, draft, previewTabs, quotes, resources, selectedId])
 
   const rememberThreadScroll = useCallback((top: ThreadPosition | null) => {
     if (!selectedId) return
@@ -513,6 +522,7 @@ export function CloudWorkspace({
       setModelLocked(true)
       setSelectedId(conversationId)
       setDraft(remembered?.draft ?? saved?.text ?? '')
+      setQuotes(remembered?.quotes ?? saved?.quotes ?? [])
       setResources(remembered?.resources)
       setManagedApplication(false)
       setAttachments(remembered?.localAttachments ?? [])
@@ -559,9 +569,9 @@ export function CloudWorkspace({
 
   useLayoutEffect(() => {
     if (!selectedId && connectionScope && !sending && !detailLoading) {
-      newTaskDraft.current = { draft, localAttachments: attachments, resources }
+      newTaskDraft.current = { draft, quotes, localAttachments: attachments, resources }
     }
-  }, [selectedId, draft, attachments, resources, connectionScope, sending, detailLoading])
+  }, [selectedId, draft, quotes, attachments, resources, connectionScope, sending, detailLoading])
 
   useEffect(() => {
     if (!signedIn) return
@@ -575,6 +585,7 @@ export function CloudWorkspace({
       setModelLocked(false)
       setSelectedId(null)
       setDraft(newTaskDraft.current?.draft ?? '')
+      setQuotes(newTaskDraft.current?.quotes ?? [])
       setAttachments(newTaskDraft.current?.localAttachments ?? [])
       setResources(newTaskDraft.current?.resources)
       setManagedApplication(false)
@@ -597,7 +608,7 @@ export function CloudWorkspace({
   }, [initialConversationId, signedIn, selectConversation, incomingDraft, onReceiveDraft, commitTranscript, setAttachments, stopStream])
 
   const addPickedFiles = useCallback(
-    (picked: LinkSenseCloudPickedFile[]) => {
+    (picked: Parameters<typeof mergeCloudAttachments>[1]) => {
       if (picked.length === 0) return
       const merged = mergeCloudAttachments(attachmentList.current, picked)
       setAttachments(merged.attachments)
@@ -616,16 +627,26 @@ export function CloudWorkspace({
     async (files: File[]) => {
       const generation = detailGeneration.current
       setError(null)
-      const paths = files
-        .map(file => window.linksense.pathForFile(file))
-        .filter(Boolean)
-      if (paths.length === 0) {
-        setError(t('cloud.errors.dropNeedsPath'))
-        return
+      const images = attachmentList.current.filter(item => item.pastedImage)
+      let imageBytes = images.reduce((total, item) => total + item.size, 0)
+      const paths: string[] = []
+      const pasted: Parameters<typeof mergeCloudAttachments>[1] = []
+      let ignored = false
+      for (const file of files) {
+        const path = window.linksense.pathForFile(file)
+        if (path) paths.push(path)
+        else if (pastedImageExtension(file.type) && file.size > 0 && imageBytes + file.size <= pastedImageLimit) {
+          imageBytes += file.size
+          pasted.push({ path: null, name: file.name || `image.${pastedImageExtension(file.type)}`,
+            size: file.size, mimeType: file.type, pastedImage: file })
+        } else ignored = true
       }
       try {
         const picked = await Promise.all(paths.map(path => window.linksense.linksenseCloudFileMetadata(path)))
-        if (generation === detailGeneration.current) addPickedFiles(picked)
+        if (generation === detailGeneration.current) {
+          addPickedFiles([...picked, ...pasted])
+          if (ignored) setError(t('cloud.errors.dropNeedsPath'))
+        }
       } catch (error) {
         if (generation === detailGeneration.current) setError(readableError(error))
       }
@@ -682,7 +703,7 @@ export function CloudWorkspace({
 
   const steer = useCallback(async (turnId: string): Promise<boolean> => {
     const conversationId = selectedRef.current
-    const text = draft.trim()
+    const text = promptWithQuotes(quotes, draft)
     if (!conversationId || !connectionScope || !text ||
         cloudSteerTarget(transcriptRef.current, harness) !== turnId) return false
     const input = cloudSteeringRequest(
@@ -698,10 +719,12 @@ export function CloudWorkspace({
       pendingGuidance.current.delete(conversationId)
       if (conversationId !== selectedRef.current) {
         const saved = rememberedViews.current.get(conversationId)
-        if (saved?.draft === draft) rememberedViews.current.set(conversationId, { ...saved, draft: '' })
+        if (saved?.draft === draft && saved.quotes === quotes)
+          rememberedViews.current.set(conversationId, { ...saved, draft: '', quotes: [] })
         return true
       }
       setDraft(current => current === draft ? '' : current)
+      setQuotes(current => current === quotes ? [] : current)
       const current = transcriptRef.current
       if (current.activeTurnId === turnId) {
         commitTranscript({
@@ -721,10 +744,10 @@ export function CloudWorkspace({
     } finally {
       setSending(false)
     }
-  }, [commitTranscript, connectionScope, draft, harness, t])
+  }, [commitTranscript, connectionScope, draft, harness, quotes, t])
 
   const send = useCallback(async (delivery: MessageDelivery = 'send'): Promise<boolean> => {
-    const text = draft.trim()
+    const text = promptWithQuotes(quotes, draft)
     const outgoingAttachments = attachments.slice()
     if (
       (!text && outgoingAttachments.length === 0) ||
@@ -764,6 +787,7 @@ export function CloudWorkspace({
     setSending(true)
     setError(null)
     setDraft('')
+    setQuotes([])
     if (!queuing) commitTranscript({
       ...transcriptRef.current,
       turnModel: selectedModelId ?? null,
@@ -830,9 +854,7 @@ export function CloudWorkspace({
         if (attachment.fileId) {
           continue
         }
-        if (!attachment.path) {
-          throw new Error(t('cloud.errors.chooseLocalFile'))
-        }
+        const { path, pastedImage } = attachment
         uploadingId = attachment.id
         if (sameView()) {
           setAttachments(current =>
@@ -841,15 +863,17 @@ export function CloudWorkspace({
             ),
           )
         }
-        const uploaded = await window.linksense.linksenseCloudUploadAttachment(
-          conversationId,
-          attachment.path,
-        )
+        const uploaded = path
+          ? await window.linksense.linksenseCloudUploadAttachment(conversationId, path)
+          : pastedImage ? await window.linksense.linksenseCloudUploadPastedImage(
+              conversationId, connectionScope, pastedImage.type, await pastedImage.arrayBuffer(),
+            ) : null
+        if (!uploaded) throw new Error(t('cloud.errors.chooseLocalFile'))
         if (sameView()) {
           setAttachments(current =>
             current.map(item =>
               item.id === attachment.id
-                ? { ...item, state: 'uploaded', fileId: uploaded.id }
+                ? { ...item, state: 'uploaded', fileId: uploaded.id, pastedImage: undefined }
                 : item,
             ),
           )
@@ -908,6 +932,7 @@ export function CloudWorkspace({
           const remembered = rememberedViews.current.get(conversationId)
           rememberedViews.current.set(conversationId, {
             draft: combineDraftText(originalDraft, remembered?.draft ?? ''),
+            quotes: [...quotes, ...(remembered?.quotes ?? [])],
             resources: remembered?.resources ?? resources,
             localAttachments: remembered?.localAttachments ?? outgoingAttachments.filter(file => !file.fileId),
             previewTabs: remembered?.previewTabs,
@@ -930,6 +955,7 @@ export function CloudWorkspace({
         busy: false,
       })
       setDraft(current => combineDraftText(originalDraft, current))
+      setQuotes(current => [...quotes, ...current])
       const message = readableError(error)
       setError(queuing ? t(message.includes('PENDING_REQUEST_LIMIT_REACHED')
         ? 'runningMessages.queueFull' : 'runningMessages.queueFailed') : message)
@@ -947,6 +973,7 @@ export function CloudWorkspace({
     commitTranscript,
     connectionScope,
     draft,
+    quotes,
     resources,
     steer,
     steerTarget,
@@ -997,19 +1024,23 @@ export function CloudWorkspace({
         ]
         const mergeResources = (current: CloudResource[] = []) =>
           [...current, ...restored.filter(item => !cloudResourceSelected(current, item))]
+        const prompt = readPromptQuotes(recalled.text)
+        const excerpts = prompt.quotes.map(text => ({ id: crypto.randomUUID(), text, note: '' }))
         if (sameView()) {
-          setDraft(current => combineDraftText(recalled.text, current))
+          setDraft(current => combineDraftText(prompt.body, current))
+          setQuotes(current => [...excerpts, ...current])
           setResources(mergeResources)
           composerInput.current?.focus({ preventScroll: true })
         } else {
           const remembered = rememberedViews.current.get(conversationId)
-          const draft = combineDraftText(recalled.text, remembered?.draft ?? '')
+          const draft = combineDraftText(prompt.body, remembered?.draft ?? '')
+          const quotes = [...excerpts, ...(remembered?.quotes ?? [])]
           rememberedViews.current.set(conversationId, {
-            ...remembered, draft, resources: mergeResources(remembered?.resources),
+            ...remembered, draft, quotes, resources: mergeResources(remembered?.resources),
             localAttachments: remembered?.localAttachments ?? [],
           })
           saveDraft(localStorage, draftKey('cloud', conversationId, connectionScope), {
-            text: draft, fileNames: remembered?.localAttachments?.map(file => file.name) ?? [],
+            text: draft, quotes, fileNames: remembered?.localAttachments?.map(file => file.name) ?? [],
           })
         }
       }
@@ -1251,7 +1282,9 @@ export function CloudWorkspace({
               )}
               {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
-                  host={previewOpen ? null : reviewHost}
+                  host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat)}
+                  projectName={sessionProject} agentName={cloudAgentName[harness]}
+                  modelName={sessionModel?.display_name ?? sessionModelId}
                   onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
                   onReview={sending || transcript.busy || composerBlocker ? undefined : text => void suggestTask(text, false)}
                   onAddReview={composerBlocker ? undefined : addReviewDraft} />
@@ -1273,7 +1306,7 @@ export function CloudWorkspace({
           }
         />
 
-        <div ref={visible ? setReviewHost : null} className={`workspace-shell${previewOpen ? ' has-workbench' : ''}`}>
+        <div ref={visible ? setReviewHost : null} className={`workspace-shell${previewOpen || activeSideChat ? ' has-workbench' : ''}`}>
           <div className="cloud-workspace">
             {!signedIn ? (
               <section className="cloud-gate">
@@ -1318,13 +1351,6 @@ export function CloudWorkspace({
             ) : (
               <ChatSurface
                 draft={selectedId === null && !detailLoading}
-                footer={
-                  <SessionFooter agentName={missingSnapshot ? null : cloudAgentName[harness]}
-                    project={sessionStats?.project_name ?? (transcript.projectId ? t('sessionFooter.cloudProject') : null)}
-                    modelName={footerModel?.display_name ?? footerModelId} catalogWindow={footerModel?.context_window}
-                    context={transcript.contextUsage} onOpenUsage={onOpenUsage}
-                    stats={footerUsage} />
-                }
                 thread={
                   missingSnapshot && !detailLoading && selectedId ? (
                     <div className="cloud-detail-loading">
@@ -1341,6 +1367,13 @@ export function CloudWorkspace({
                     <Thread
                       key={`cloud-${selectedId ?? 'new'}`}
                       visible={visible}
+                      onQuote={quotes.length < quoteCount && !composerBlocker ? quote => {
+                        setQuotes(current => current.length < quoteCount ? [...current, quote] : current)
+                        composerInput.current?.focus({ preventScroll: true })
+                      } : undefined}
+                      onSideChat={selectedId && connectionScope && harness === 'codex' && !managedApplication && !missingSnapshot
+                        ? source => setSideChat({ location: 'cloud', taskId: selectedId, accountScope: connectionScope, source })
+                        : undefined}
                       savedScrollTop={selectedId ? threadPositions.current.get(selectedId) : undefined}
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
@@ -1370,19 +1403,24 @@ export function CloudWorkspace({
                   <CloudComposer
                     key={composerSession}
                     inputRef={composerInput}
+                    quotes={quotes}
+                    onQuotesChange={setQuotes}
                     models={showModels ? models : undefined}
                     modelRequired={needsModel}
                     checkingModel={checkingModel}
-                    draftControls={selectedId === null && !detailLoading && !sending ? (
+                    contextIndicator={selectedId && <ContextUsageIndicator usage={transcript.contextUsage}
+                      catalogWindow={sessionModel?.context_window} onOpenUsage={onOpenUsage} />}
+                    sessionContext={selectedId === null && !detailLoading && !sending ? (
                       <>
-                        <div className="composer-location">
-                          {locationPicker}
-                          <span className="cloud-draft-agent" title={t('start.serverAgent', { name: cloudAgentName[harness] })}>
-                            <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
-                          </span>
-                        </div>
-                        <TaskSuggestions inputRef={composerInput} onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
+                        {locationPicker}
+                        <span className="cloud-draft-agent" title={t('start.serverAgent', { name: cloudAgentName[harness] })}>
+                          <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
+                        </span>
                       </>
+                    ) : <ComposerSessionIdentity location="cloud" project={sessionProject}
+                      agent={missingSnapshot ? null : cloudAgentName[harness]} />}
+                    draftControls={selectedId === null && !detailLoading && !sending ? (
+                      <TaskSuggestions inputRef={composerInput} onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                     ) : null}
                     value={draft}
                     resources={resources ?? []}
@@ -1410,7 +1448,10 @@ export function CloudWorkspace({
               />
             )}
           </div>
-          {visible && previewOpen && previewFile && (
+          {visible && activeSideChat && <SideChatPanel
+            key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}
+            onClose={() => setSideChat(null)} />}
+          {visible && !activeSideChat && previewOpen && previewFile && (
             <CloudFilePanel
               file={previewFile}
               tabs={previewTabs.tabs}

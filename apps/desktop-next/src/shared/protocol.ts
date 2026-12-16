@@ -460,7 +460,10 @@ export interface LinkSenseApi {
   onOpenTask(cb: (taskId: string) => void): () => void
   pickDirectory(): Promise<string | null>
   /** Files and/or folders chosen in the OS dialog; empty when cancelled. */
-  pickFiles(): Promise<string[]>
+  pickFiles(filesOnly?: boolean): Promise<string[]>
+  askSideChat(input: import('./side-chat').SideChatRequest): Promise<string>
+  stopSideChat(requestId: string): Promise<void>
+  onSideChatReply(callback: (reply: { requestId: string; text: string }) => void): () => void
   linksenseCloudFileMetadata(
     path: string,
   ): Promise<import('./linksense').LinkSenseCloudPickedFile>
@@ -604,6 +607,8 @@ export interface LinkSenseApi {
     conversationId: string,
     path: string,
   ): Promise<import('./linksense').LinkSenseCloudFile>
+  linksenseCloudUploadPastedImage(conversationId: string, accountScope: string, mimeType: string, bytes: ArrayBuffer):
+    Promise<import('./linksense').LinkSenseCloudFile>
   linksenseCloudRemoveAttachment(
     conversationId: string,
     fileId: string,

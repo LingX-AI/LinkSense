@@ -1,0 +1,80 @@
+.popover.message-selection-popup { padding: 4px; border-radius: 10px; }
+.selection-actions { display: flex; gap: 2px; }
+.selection-actions > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.selection-actions > button:hover { background: var(--bg-hover); }
+.quote-form {
+  display: grid;
+  gap: 8px;
+  width: min(340px, calc(var(--available-width, 360px) - 10px));
+  padding: 7px;
+}
+.quote-form blockquote,
+.sent-quote blockquote {
+  margin: 0;
+  padding: 3px 8px;
+  border-inline-start: 2px solid var(--desktop-edge);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow: auto;
+}
+.quote-form textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 7px 9px;
+  border: 1px solid var(--desktop-divider);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.quote-form .settings-action { justify-self: end; }
+.quote-drafts { display: grid; gap: 4px; margin: 4px 6px 0; max-height: 136px; overflow: auto; }
+.quote-draft-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  background: var(--bg-hover);
+  border-radius: 7px;
+  padding-inline-end: 4px;
+}
+.quote-draft-trigger {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 29px;
+  padding: 4px 7px;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: start;
+}
+.quote-draft-trigger svg { flex: none; }
+.quote-draft-trigger bdi,
+.quote-draft-note,
+.sent-quote summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-draft-note { margin-inline-start: auto; max-width: 38%; font-size: 11px; }
+.sent-quote { margin-block: 3px; font-size: 12px; }
+.sent-quote summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.sent-quote summary svg { flex: none; }

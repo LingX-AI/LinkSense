@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, MessageSquare, Plus, WrapText, X } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { artifactName } from './artifactPresentation'
 import { changeStats, reviewDiffRows, type ChangedFile, type RecordedEdit } from './fileChanges'
@@ -40,7 +40,7 @@ export function ChangedFileButton({ file, project, selected, onClick }: {
   file: ChangedFile
   project?: string | null
   selected?: boolean
-  onClick: () => void
+  onClick: (trigger: HTMLButtonElement) => void
 }) {
   const { t } = useTranslation()
   const { operation } = file.latest
@@ -49,7 +49,7 @@ export function ChangedFileButton({ file, project, selected, onClick }: {
   const path = displayPath(file.path, project)
   return (
     <button type="button" className="change-file-row" aria-current={selected || undefined}
-      title={file.path} onClick={onClick}>
+      title={file.path} onClick={event => onClick(event.currentTarget)}>
       <Icon size={15} className={`change-operation-${operation}`} aria-hidden="true" />
       <span className="change-file-label">
         <bdi>{name}</bdi>
@@ -61,42 +61,80 @@ export function ChangedFileButton({ file, project, selected, onClick }: {
   )
 }
 
-export function MessageChanges({ files, project, openable, onOpenFile, onAddReview }: {
+export function MessageChanges({ files, project, openable, onOpenFile, onAddReview, onOpenChanges }: {
   files: ChangedFile[]
   project?: string | null
   openable: ReadonlySet<string>
   onOpenFile?: (path: string) => void
   onAddReview?: (request: string) => void
+  onOpenChanges?: (path: string | undefined, trigger: HTMLButtonElement) => void
 }) {
   const { t } = useTranslation()
   const [reviewFiles, setReviewFiles] = useState<ChangedFile[] | null>(null)
   if (!files.length) return null
   return (
     <div className="message-change-review">
-      <button type="button" className="change-summary" aria-haspopup="dialog" onClick={() => setReviewFiles(files)}>
+      <button type="button" className="change-summary" aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
+        if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
+        else setReviewFiles(files)
+      }}>
         <span className="change-summary-icon"><FileDiff size={16} aria-hidden="true" /></span>
         <span className="change-summary-title">{t('changeReview.files', { count: files.length })}</span>
         <ChangeCounts files={files} showPartial />
         <ChevronRight size={15} className="change-summary-arrow" aria-hidden="true" />
       </button>
+      {onOpenChanges && <div className="message-change-files">
+        {files.slice(0, 5).map(file => <ChangedFileButton key={file.path} file={file} project={project}
+          onClick={trigger => onOpenChanges(file.path, trigger)} />)}
+      </div>}
       {reviewFiles && <ChangeReviewDialog files={reviewFiles} project={project} openable={openable}
         onOpenFile={onOpenFile} onAddReview={onAddReview} onClose={() => setReviewFiles(null)} />}
     </div>
   )
 }
 
-export function ChangeReviewDialog({ files, initialPath, project, openable, onOpenFile, onAddReview, onClose }: {
+interface ReviewProps {
   files: ChangedFile[]
   initialPath?: string
   project?: string | null
   openable: ReadonlySet<string>
   onOpenFile?: (path: string) => void
   onAddReview?: (request: string) => void
+}
+
+export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
   onClose: (returnFocus: boolean) => void
 }) {
-  const { t } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const transferred = useRef(false)
+  // Keep the window dimensions steady while moving between files.
+  const [compact] = useState(() => props.files.length <= 5 && props.files.every(file => file.edits.every(item =>
+    (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (element && !element.open) element.showModal()
+  }, [])
+  return createPortal(
+    <dialog className="change-dialog" data-compact={compact || undefined} ref={dialog} aria-labelledby={titleId}
+      onClose={() => onClose(!transferred.current)}>
+      <ChangeReviewContent {...props} titleId={titleId} onClose={() => dialog.current?.close()}
+        onOpenFile={props.onOpenFile && (path => { dialog.current?.close(); props.onOpenFile?.(path) })}
+        onAddReview={props.onAddReview && (request => {
+          transferred.current = true
+          dialog.current?.close()
+          props.onAddReview?.(request)
+        })} />
+    </dialog>, document.body,
+  )
+}
+
+export function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, titleId, onClose }: ReviewProps & {
+  titleId?: string
+  onClose?: () => void
+}) {
+  const { t } = useTranslation()
+  const contentRef = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState(() => initialPath ??
     files.find(file => file.latest.operation !== 'delete' && file.latest.diff?.hunks.length)?.path ?? files[0]?.path)
   const [fileLimit, setFileLimit] = useState(() => Math.max(FILE_PAGE, files.findIndex(file => file.path === initialPath) + 1))
@@ -104,17 +142,16 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
   const [wrap, setWrap] = useState(false)
   const [comments, setComments] = useState(() => new Map<string, DiffComment>())
   const [editing, setEditing] = useState<{ target: CommentTarget; button: HTMLButtonElement } | null>(null)
-  const transferred = useRef(false)
-  // Keep the window dimensions steady while moving between files. Small reviews need less space.
-  const [compact] = useState(() => files.length <= 5 && files.every(file => file.edits.every(item =>
-    (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
+  const [showFiles, setShowFiles] = useState(true)
   const selected = files.find(file => file.path === selection) ?? files[0]
   const editIndex = selected ? Math.max(0, selected.edits.length - editOffset - 1) : 0
   const edit = selected?.edits[editIndex]
+  const docked = !onClose
   useLayoutEffect(() => {
-    const element = dialog.current
-    if (element && !element.open) element.showModal()
-  }, [])
+    if (docked && !document.activeElement?.closest('.workbench-header')) {
+      contentRef.current?.focus({ preventScroll: true })
+    }
+  }, [docked])
 
   if (!selected || !edit) return null
   const fileTitle = displayPath(edit.path, project)
@@ -137,14 +174,11 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
     if (!onAddReview) return
     const request = diffReviewRequest(comments.values(), t)
     if (!request) return
-    transferred.current = true
-    dialog.current?.close()
     onAddReview(request)
   }
 
-  return createPortal(
-    <dialog className="change-dialog" data-compact={compact || undefined} ref={dialog} aria-labelledby={titleId}
-      onClose={() => onClose(!transferred.current)}
+  return (
+    <div className="change-review-content" ref={contentRef} tabIndex={onClose ? undefined : -1}
       onKeyDown={event => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
         if (event.key === 'Escape' && editing) {
@@ -162,12 +196,15 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
         <h2 id={titleId}>{t('changeReview.title')}</h2>
         <span className="change-dialog-file-count">{t('changeReview.files', { count: files.length })}</span>
         <ChangeCounts files={files} showPartial />
-        <button type="button" className="icon-btn" aria-label={t('changeReview.close')} onClick={() => dialog.current?.close()}>
+        {!onClose && <button type="button" className="icon-btn small change-toggle-files"
+          aria-label={t('changeReview.fileList')} title={t('changeReview.fileList')} aria-pressed={showFiles}
+          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></button>}
+        {onClose && <button type="button" className="icon-btn" aria-label={t('changeReview.close')} onClick={onClose}>
           <X size={17} aria-hidden="true" />
-        </button>
+        </button>}
       </header>
-      <div className="change-dialog-body">
-        <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>
+      <div className="change-dialog-body" data-hide-files={!showFiles || undefined}>
+        {showFiles && <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>
           {files.slice(0, fileLimit).map(file => (
             <ChangedFileButton key={file.path} file={file} project={project} selected={file.path === selected.path} onClick={() => {
               setSelection(file.path)
@@ -175,7 +212,7 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
             }} />
           ))}
           {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + FILE_PAGE)}>{t('workspace.more')}</button>}
-        </nav>
+        </nav>}
         <section className="change-detail" aria-label={fileTitle}>
           <div className="change-detail-bar">
             <div className="change-detail-heading">
@@ -198,10 +235,8 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
               <WrapText size={16} aria-hidden="true" />
             </button>}
             {sourceAvailable && <button type="button" className="icon-btn small"
-              aria-label={t('changeReview.openFile')} title={t('changeReview.openFile')} onClick={() => {
-                dialog.current?.close()
-                sourceAvailable(selected.path)
-              }}><ArrowUpRight size={16} aria-hidden="true" /></button>}
+              aria-label={t('changeReview.openFile')} title={t('changeReview.openFile')} onClick={() =>
+                sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></button>}
           </div>
           <DiffContent key={editKey} editKey={editKey} edit={edit} wrap={wrap} project={project}
             comments={comments} activeComment={editing?.target.key}
@@ -219,7 +254,7 @@ export function ChangeReviewDialog({ files, initialPath, project, openable, onOp
           )}
         </section>
       </div>
-    </dialog>, document.body,
+    </div>
   )
 }
 

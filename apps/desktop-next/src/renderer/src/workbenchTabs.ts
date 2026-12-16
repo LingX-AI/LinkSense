@@ -1,4 +1,5 @@
 import type { ArtifactPreview, ProjectFilePreview } from '../../shared/protocol'
+import type { SideChatTarget } from '../../shared/side-chat'
 
 export interface WorkbenchTabBase {
   key: string
@@ -16,6 +17,16 @@ type FileTab = WorkbenchTabBase & { previous?: PreviewSnapshot }
 export type WorkbenchTab =
   | (FileTab & { kind: 'artifact'; preview: ArtifactPreview })
   | (FileTab & { kind: 'project-file'; preview: ProjectFilePreview })
+
+export type ChangeWorkbenchTab = WorkbenchTabBase & {
+  kind: 'changes'
+  messageId?: string
+  path?: string
+  revision: number
+}
+
+export type SideChatWorkbenchTab = WorkbenchTabBase & { kind: 'side-chat'; target: SideChatTarget }
+export type LocalWorkbenchTab = WorkbenchTab | ChangeWorkbenchTab | SideChatWorkbenchTab
 
 export interface WorkbenchState<Tab extends WorkbenchTabBase = WorkbenchTab> {
   hiddenByTask?: Record<string, boolean>
@@ -144,7 +155,9 @@ export function closeWorkbenchTab<Tab extends WorkbenchTabBase>(state: Workbench
   return { ...state, tabs, activeByTask }
 }
 
-export function removeTaskWorkbenchTabs(state: WorkbenchState, taskIds: ReadonlySet<string>): WorkbenchState {
+export function removeTaskWorkbenchTabs<Tab extends WorkbenchTabBase>(
+  state: WorkbenchState<Tab>, taskIds: ReadonlySet<string>,
+): WorkbenchState<Tab> {
   const tabs = state.tabs.filter((tab) => !taskIds.has(tab.taskId))
   const activeByTask = Object.fromEntries(
     Object.entries(state.activeByTask).filter(([taskId]) => !taskIds.has(taskId)),
