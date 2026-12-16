@@ -324,7 +324,7 @@ describe("ModelGateway", () => {
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
       protocolMode, model: "model-a", toolPolicy: "harness-plan",
     });
-    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "write", "bash", "edit",
+    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "write", "bash", "edit", "apply_patch",
       "mcp__linksense_core__register_artifact", "mcp__other__search_knowledge_base"]
       .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
     const response = await requestGateway(gateway, lease.token, {
@@ -1328,6 +1328,72 @@ describe("ModelGateway", () => {
     ).toBe(403);
     expect(sourceReceived).toHaveLength(2);
   });
+
+  it.each(["native_responses", "responses_tool_compat"] as const)(
+    "relays a single native interrupt for this socket's response, including a racing completion in %s", async (protocolMode) => {
+      const received: JsonObject[] = [];
+      let completeResponse: () => void = () => { throw new Error("missing response"); };
+      let sequence = 0;
+      const upstream = await startWebSocketUpstream({ onConnection(socket) {
+        socket.on("message", data => {
+          const message = parseWebSocketJson(data.toString());
+          received.push(message);
+          if (message.type === "response.interrupt") {
+            socket.send(JSON.stringify({ type: "response.interrupt.accepted", response_id: message.response_id }));
+            return;
+          }
+          const id = `resp-${++sequence}`;
+          completeResponse = () => socket.send(JSON.stringify({
+            type: "response.completed", response: { id, status: "completed", output: [] },
+          }));
+          socket.send(JSON.stringify({ type: "response.created", response: { id, status: "in_progress" } }));
+        });
+      } });
+      const gateway = await startGateway();
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "interrupt-ws", revision: 1,
+        upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key", protocolMode, model: "model-a",
+      });
+      const { socket } = await connectGatewayWebSocket(gateway, lease.token);
+      const send = (body: JsonObject) => {
+        const result = nextWebSocketJson(socket);
+        socket.send(JSON.stringify(body));
+        return result;
+      };
+      const finish = async () => {
+        const result = nextWebSocketJson(socket);
+        completeResponse();
+        expect(await result).toMatchObject({ type: "response.completed" });
+      };
+      const create = { type: "response.create", model: "model-a", input: "continue" };
+      const interrupt = { type: "response.interrupt", response_id: "resp-1", mode: "discard_partial_items" };
+      expect(await send(interrupt)).toMatchObject({ type: "error" });
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      expect(await send({ ...interrupt, response_id: "another-session" })).toMatchObject({ type: "error" });
+      expect(await send({ ...interrupt, mode: "unknown" })).toMatchObject({ type: "error" });
+      expect(await send({ ...interrupt, input: "unapproved" })).toMatchObject({ type: "error" });
+      expect(received).toHaveLength(1);
+      expect(await send(interrupt)).toEqual({ type: "response.interrupt.accepted", response_id: "resp-1" });
+      expect(await send(interrupt)).toMatchObject({ type: "error" });
+      expect(await send(create)).toMatchObject({ type: "error", status: 409 });
+      await finish();
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      await finish();
+      const late = { ...interrupt, response_id: "resp-2" };
+      expect(await send(late)).toEqual({ type: "response.interrupt.accepted", response_id: "resp-2" });
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      await finish();
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      expect(await send({ ...interrupt, response_id: "resp-3" })).toMatchObject({ type: "error" });
+      expect(received.map(frame => frame.type)).toEqual([
+        "response.create", "response.interrupt", "response.create", "response.interrupt",
+        "response.create", "response.create",
+      ]);
+      expect(received[1]).toEqual(interrupt);
+      await finish();
+      await closeWebSocket(socket);
+    },
+  );
 
   it("bridges sequential native Responses over one WebSocket with provider credentials and safe response headers", async () => {
     const upstreamRequests: IncomingMessage[] = [];
@@ -3595,6 +3661,67 @@ describe("ModelGateway", () => {
     expect(body).toMatchObject({ error: { code } });
     expect(JSON.stringify(body)).not.toContain("private provider billing details");
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["native_responses", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["responses_tool_compat", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["chat_completions_bridge", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["native_responses", 403, "usage_limit_reached", "spend_limit_reached", false],
+    ["native_responses", 429, "rate_limit_error", "spend_limit_reached", false],
+    ["native_responses", 429, "usage_limit_reached", "unknown", false],
+  ] as const)("scopes Codex gateway spend limits to the native HTTP error in %s (%i, %s, %s)", async (
+    protocolMode, status, type, code, recognized,
+  ) => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => (
+      Response.json({
+        error: { type, code, message: "private provider billing details", account: "private account" },
+      }, { status, headers: { "retry-after": "30" } })
+    ));
+    const gateway = await startGateway({ fetch: fetcher });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "conversation-gateway-spend",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "spend-fixture-key",
+      protocolMode,
+      model: "model-a",
+    });
+
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue", stream: true });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(status);
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.stringify(body)).not.toContain("private");
+    if (recognized) {
+      expect(body).toEqual({ error: { type, code } });
+    } else {
+      expect(body).toMatchObject({ error: {
+        type: "model_gateway_error",
+        code: status === 429 ? "model_provider_rate_limited" : "model_provider_authentication_failed",
+      } });
+    }
+  });
+
+  it("keeps a sanitized error message for harness clients on a gateway spend limit", async () => {
+    const gateway = await startGateway({
+      fetch: async () => Response.json({
+        error: { type: "usage_limit_reached", code: "spend_limit_reached", message: "private account" },
+      }, { status: 429 }),
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-spend", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+      onHarnessUsage: async () => {},
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue" });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(429);
+    expect(body).toMatchObject({ error: { code: "model_provider_rate_limited", message: expect.any(String) } });
+    expect(JSON.stringify(body)).not.toContain("private account");
   });
 
   it("normalizes vLLM maximum context length errors as sanitized Responses failures", async () => {

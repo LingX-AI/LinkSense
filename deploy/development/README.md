@@ -1,6 +1,6 @@
 # Development startup and environment consistency
 
-The default `pnpm dev` applications continue to run in Linux containers. Development, API, Runner and Web builds pin the same Node base-image digest, and Prisma Client is generated inside Linux. PostgreSQL and Redis use the base Compose configuration, while task workers use the production Dockerfile. Development retains source hot reload; production runs compiled artifacts. Before release, run `pnpm build` and validate production images with `pnpm dev:prod`.
+The default `pnpm dev` applications run in Linux containers. Development and the runtime baseline pin Node images by digest for their respective Linux distributions. Prisma Client is generated inside Linux. PostgreSQL and Redis use the base Compose configuration, while task workers use the production Dockerfile. Development retains source hot reload. Production runs compiled artifacts. Before release, run `pnpm build` and validate production images with `pnpm dev:prod`.
 
 ## Host development without local Docker
 
@@ -16,7 +16,10 @@ checkout and Node.js runtime; it does not install a global command.
 
 ### Requirements
 
-- Node.js 24+ and the pnpm version declared in the root `package.json`.
+- Node.js 24.22.3 or newer in the 24.x line and the pnpm version declared in
+  the root `package.json`. The [DeepSeek Harness engine range](../../packages/ai-adapter/src/dsh-bridge/package.json)
+  also permits Node.js 26.13.1 and later. The launcher checks the active Node
+  version before stopping an existing session or changing the runtime cache.
 - Python 3.12+ with the standard-library `venv` module available. Host task
   workers create a per-user virtual environment with `python3 -m venv`; the
   launcher does not install Python or system packages.

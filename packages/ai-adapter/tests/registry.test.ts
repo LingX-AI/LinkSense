@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import harnessPackage from "@ai-sdk/harness/package.json" with { type: "json" };
+import acpPackage from "@ai-sdk/harness-acp/package.json" with { type: "json" };
 import codexPackage from "@ai-sdk/harness-codex/package.json" with {
   type: "json",
 };
@@ -79,8 +81,14 @@ describe("@linksense/ai-adapter", () => {
   });
 
   it("pins the latest verified upstream adapters and runtimes", () => {
+    expect(harnessPackage.version).toBe(AI_HARNESS_VERSIONS.specification);
+    expect(acpPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.dsh);
     expect(codexPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.codex);
     expect(piPackage.version).toBe(AI_HARNESS_VERSIONS.adapters.pi);
+    expect(JSON.parse(readFileSync(
+      new URL("../../../apps/runner/src/codex/runtime-version.json", import.meta.url),
+      "utf8",
+    ))).toEqual({ version: AI_HARNESS_VERSIONS.runtimes.codex });
 
     const dshBridgePackage = JSON.parse(
       readFileSync(
@@ -89,6 +97,9 @@ describe("@linksense/ai-adapter", () => {
       ),
     ) as { dependencies: Record<string, string> };
     expect(dshBridgePackage.dependencies["@deepseek-ai/dsh"]).toBe(
+      AI_HARNESS_VERSIONS.runtimes.dsh,
+    );
+    expect(dshBridgePackage.dependencies["@deepseek-ai/dsh-mcp-client"]).toBe(
       AI_HARNESS_VERSIONS.runtimes.dsh,
     );
   });

@@ -549,11 +549,11 @@ it.each(["default", "plan"] as const)("delivers a core business tool through Pi'
       else expect(parsed.tools?.map(({ name }) => name).sort()).toEqual(["find", "grep", "ls", coreToolName, "read"]);
       expect(parsed.tools?.map(({ name }) => name)).toContain(coreToolName);
       if (index === 0) {
-        respondWithToolCall(response, index, coreToolName, { query: "handbook" });
+        respondWithToolCall(response, index, coreToolName, { input: "handbook" });
         return;
       }
       const outputs = parsed.input.filter((item) => typedInputItem(item)?.type === "function_call_output");
-      expect(outputs.some((item) => JSON.stringify(item).includes(marker)),
+      expect(outputs.some((item) => JSON.stringify(item).includes(marker) && JSON.stringify(item).includes("handbook")),
         "the core MCP result must return to the model");
       respond(response, index, false);
     } catch (error) {

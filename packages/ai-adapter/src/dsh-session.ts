@@ -284,9 +284,6 @@ export async function openDshSession(
       doDetach: rejectContinuation,
       doContinueTurn: rejectContinuation,
       doSuspendTurn: rejectContinuation,
-      async doCompact() {
-        throw unsupported("Manual DSH compaction is not supported");
-      },
     },
   };
 
@@ -499,9 +496,16 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
   // the default base bundle's provider discovery, permission, and sandbox
   // services. Isolation comes from the Worker container, as it does for Codex.
   return JSON.stringify([{ insert: [
-    ...["llm", "session", "session-projection", "agent", "system-prompt", "tools", "tool-executor-native", "agent-loop"]
-      .map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` })),
+    { id: "session", name: "@deepseek-ai/dsh-session-store" },
     ...[
+      "llm",
+      "session-data-persisted",
+      "session-projection",
+      "agent",
+      "system-prompt",
+      "tools",
+      "tool-registry-native",
+      "agent-loop",
       "subprocess-local",
       "fs-local",
       "shell-env",
@@ -512,10 +516,19 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       name: "@deepseek-ai/dsh-working-directory",
       config: { defaultDirectory: workspace },
     },
+    { id: "working-directory-context", name: "@deepseek-ai/dsh-working-directory-context" },
     ...(plan
       ? [{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs",
         config: { read: true, readImage: false, edit: false, write: false, applyPatch: false } }]
-      : ["tool-bash", "tool-fs", "tool-fs-search"].map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` }))),
+      : [
+        { id: "tool-bash", name: "@deepseek-ai/dsh-tool-bash" },
+        { id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" },
+        {
+          id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search",
+          config: { sampleOverCapGlobResults: false },
+        },
+        { id: "timeout-policy", name: "@deepseek-ai/dsh-tool-call-timeout-policy" },
+      ]),
     {
       id: "plan-mode", name: "@deepseek-ai/dsh-plan-mode",
       config: { section: "Read-only. Return the requested <proposed_plan> for LinkSense review. Do not execute changes." },

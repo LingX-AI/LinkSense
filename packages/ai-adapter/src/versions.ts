@@ -1,16 +1,16 @@
 import metadata from "../package.json" with { type: "json" };
 
 export const AI_HARNESS_VERSIONS = {
-  specification: "1.0.209",
+  specification: "1.0.211",
   adapters: {
-    codex: "1.0.211",
-    pi: "1.0.212",
-    dsh: "1.0.149",
+    codex: "1.0.213",
+    pi: "1.0.214",
+    dsh: "1.0.151",
   },
   runtimes: {
-    codex: "0.177.4",
+    codex: "0.178.0",
     pi: "1.10.0",
-    dsh: "0.2.2-rc.5",
+    dsh: "0.3.0-rc.2",
   },
   agUi: "1.0",
 } as const;

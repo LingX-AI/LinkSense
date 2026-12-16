@@ -2237,6 +2237,9 @@ function parseKnowledgeSearchFailureCode(
 }
 
 function sanitizeCodexErrorInfo(value: unknown) {
+  // The v31 API and rollback outbox accept the parent usage-limit category.
+  // Leave the native message, willRetry and terminal status unchanged.
+  if (value === "gatewaySpendLimitExceeded") return "usageLimitExceeded";
   const parsed = runnerCodexErrorInfoSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }

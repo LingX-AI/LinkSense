@@ -83,6 +83,7 @@ async function run(
     { name: string; namespace?: string; type: string }
   >();
   let generation = 0;
+  let executionRequested = false;
   let responseSequence = 0;
   let releaseModel: (() => void) | undefined;
   const modelGate = new Promise<void>((resolve) => {
@@ -139,9 +140,15 @@ async function run(
     sockets.handleUpgrade(request, socket, head, (ws) => {
       ws.on("message", (data) => {
         void (async () => {
-          const output = await respond(
-            object.parse(JSON.parse(data.toString())),
-          );
+          const message = object.parse(JSON.parse(data.toString()));
+          if (message.type === "response.interrupt") {
+            assert.equal(message.mode, "discard_partial_items");
+            assert.equal(typeof message.response_id, "string");
+            ws.send(JSON.stringify({ type: "response.interrupt.accepted", response_id: message.response_id }));
+            return;
+          }
+          assert.equal(message.type, "response.create");
+          const output = await respond(message);
           for (const event of responseEvents(output))
             ws.send(JSON.stringify(event));
         })().catch((error: unknown) => {
@@ -402,22 +409,20 @@ async function run(
         }),
       ];
     if (answerDuringTurn && generation === 2) await modelGate;
-    const executionRequest = answerDuringTurn ? 2 : 3;
-    if (generation === executionRequest) {
+    // A steer can interrupt an already-started response. Only ask for the
+    // side effect once the provider has actually seen the user's answer.
+    const answered = requests.some((request) =>
+      JSON.stringify(request.input ?? request.messages).includes(
+        JSON.stringify(answer).slice(1, -1),
+      ),
+    );
+    if (answered && !executionRequested) {
+      executionRequested = true;
       const code =
         'text(await tools.update_plan({plan:[{step:"Verify upgrade",status:"in_progress"}]})); text(await tools.exec_command({cmd:"printf \'All features\\n\' > functional-result.txt",yield_time_ms:1000}));';
       return [toolCall("exec", code)];
     }
-    if (generation > executionRequest) {
-      assert(
-        requests.some((request) =>
-          JSON.stringify(request.input ?? request.messages).includes(
-            JSON.stringify(answer).slice(1, -1),
-          ),
-        ),
-        "answer was not sent to the provider",
-      );
-    }
+    if (generation > 2) assert(answered, "answer was not sent to the provider");
     return [
       {
         id: `partial-${generation}`,

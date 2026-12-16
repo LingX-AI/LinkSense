@@ -56,7 +56,10 @@ scratch=$(mktemp -d "$RUNNER_TEMP/runtime-check.XXXXXXXX")
 git archive "$GITHUB_SHA" | tar -x -C "$scratch"
 git archive "$previous" pnpm-lock.yaml pnpm-workspace.yaml patches \
   apps/runner/src/codex/runtime-version.json packages/ai-adapter/package.json \
-  packages/ai-adapter/src/versions.ts packages/ai-adapter/src/dsh-bridge | tar -x -C "$scratch"
+  packages/ai-adapter/src/versions.ts packages/ai-adapter/src/dsh-bridge \
+  packages/ai-adapter/src/dsh-session.ts packages/ai-adapter/src/dsh.ts \
+  packages/ai-adapter/tests/dsh-runtime-smoke.mjs \
+  packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs | tar -x -C "$scratch"
 node --input-type=module - "$scratch" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

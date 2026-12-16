@@ -8,6 +8,7 @@ import { parseEnv } from "node:util";
 
 import {
   assertHostDependencyEndpoints,
+  assertHostDshNodeVersion,
   buildHostDevelopmentEnvironment,
   hostDevelopmentCommands,
   hostPreparationCommands,
@@ -122,6 +123,15 @@ test("host development selects the non-isolated provider and preserves the confi
     "/tmp/linksense/.data/host-users",
   );
   assert.equal(environment.LINKSENSE_USER_DATA_VOLUME, undefined);
+});
+
+test("host development checks the DeepSeek Harness Node engine before preparing the runtime", () => {
+  for (const version of ["24.22.1", "24.22.2", "25.0.0", "26.13.0"]) {
+    assert.throws(() => assertHostDshNodeVersion(version), /DeepSeek Harness.*24\.22\.3.*fnm/u);
+  }
+  for (const version of ["24.22.3", "24.24.0", "26.13.1"]) {
+    assert.doesNotThrow(() => assertHostDshNodeVersion(version));
+  }
 });
 
 test("host development keeps the DSH runtime inside the user data root", () => {
