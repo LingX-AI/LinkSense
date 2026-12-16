@@ -32,6 +32,7 @@ for (const [file, expectedInstalls, user] of [
   ["deploy/docker/Dockerfile.api", 2, "root"],
   ["deploy/docker/Dockerfile.runner", 2, "root"],
   ["deploy/docker/Dockerfile.web", 1, "root"],
+  ["deploy/docker/Dockerfile.agent-packages", 2, "root"],
   ["deploy/baselines/Dockerfile.runtime", 3, "root"],
 ]) {
   test(`${file} reuses pnpm downloads after dependency layers change`, async () => {

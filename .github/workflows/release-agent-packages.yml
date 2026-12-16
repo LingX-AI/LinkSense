@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: linksense-release
+  group: agent-packages-release
   cancel-in-progress: false
 
 jobs:
@@ -54,16 +54,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          run_install: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Freeze the verified baseline and package version
+      - name: Freeze the package builder and package version
         id: freeze
         env:
-          GH_TOKEN: ${{ github.token }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           RUNTIME_NOTES: ${{ inputs.notes }}
         run: |
@@ -77,13 +73,8 @@ jobs:
             echo "$tag already exists." >&2
             exit 1
           fi
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @linksense/shared build
           node scripts/agent-runtime-release.mjs verify-key
-          node scripts/baseline-adoption.mjs --check
-          tool=deploy/baselines/tools/baseline-images.mjs
-          node "$tool" verify-proof deploy/baselines/images.lock.json
-          node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
+          node scripts/agent-package-builder.mjs >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
@@ -103,21 +94,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Exercise native archives on the slim Worker
+      - name: Exercise native archives with the package builder
         env:
           ARCH: ${{ matrix.architecture }}
           NODE_BASE: ${{ needs.prepare.outputs.node }}
           WORKER_BASE: ${{ needs.prepare.outputs.worker }}
         run: |
           set -euo pipefail
-          image=linksense-worker:package-check
-          build=(docker buildx build --platform "linux/$ARCH" -f deploy/docker/Dockerfile.runner
+          image=linksense-agent-packages-smoke:package-check
+          build=(docker buildx build --platform "linux/$ARCH" -f deploy/docker/Dockerfile.agent-packages
             --build-arg "BASELINE_NODE_IMAGE=$NODE_BASE" --build-arg "BASELINE_WORKER_IMAGE=$WORKER_BASE")
           "${build[@]}" --target agent-packages --output "type=local,dest=$RUNNER_TEMP/packages" .
-          "${build[@]}" --target worker --load -t "$image" .
-          export LINKSENSE_SMOKE_AGENTS
-          LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$image" "$RUNNER_TEMP/packages")
-          node scripts/worker-isolation-smoke.mjs "$image"
+          "${build[@]}" --target smoke --load -t "$image" .
+          docker run --rm --pull never --network none "$image"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: agent-packages-${{ matrix.architecture }}
