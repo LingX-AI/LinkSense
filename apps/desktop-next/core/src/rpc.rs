@@ -322,6 +322,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         "chat.history" => {
             let p: TaskId = parse(params)?;
             let mut messages = store.list_messages(&p.task_id)?;
+            store.reconcile_claude_history(&p.task_id, &mut messages)?;
             for message in &mut messages {
                 // Never append synthetic indices to an actively streaming transcript.
                 if message.role == "assistant" && message.status != "streaming" {
@@ -660,6 +661,90 @@ mod file_context_tests {
             .unwrap_or_else(|e| panic!("{}", e.message));
         assert_eq!(history[0]["parts"][1]["kind"], "file.output");
         assert_eq!(ctx.store.list_messages(&task.id).unwrap()[0].parts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn chat_history_uses_claude_blocks_to_remove_only_a_confirmed_mirror() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(tx),
+            agents: crate::agents::AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let task = ctx.store.create_task(None, "Claude history").unwrap();
+        let cases: [(&str, &str, &[&str], &[&str], &[&str]); 4] = [
+            (
+                "mirrored",
+                "done",
+                &["Last", "First", "Last"],
+                &["First", "Last"],
+                &["First", "Last"],
+            ),
+            (
+                "repeated",
+                "done",
+                &["Echo", "Echo"],
+                &["Echo", "Echo"],
+                &["Echo", "Echo"],
+            ),
+            (
+                "unrecorded",
+                "done",
+                &["Keep", "Keep"],
+                &[],
+                &["Keep", "Keep"],
+            ),
+            (
+                "streaming",
+                "streaming",
+                &["Partial", "Partial"],
+                &["Partial"],
+                &["Partial", "Partial"],
+            ),
+        ];
+
+        for (id, status, stored, canonical, _) in cases {
+            let parts = stored
+                .iter()
+                .map(|text| Part::Text {
+                    text: (*text).into(),
+                    message_id: Some(id.into()),
+                    meta: None,
+                })
+                .collect::<Vec<_>>();
+            ctx.store
+                .insert_message(&task.id, "assistant", Some("claude"), &parts, status)
+                .unwrap();
+            for text in canonical {
+                ctx.store
+                    .insert_event(
+                        &task.id,
+                        "claude",
+                        "provider.raw",
+                        json!({"data":{"type":"assistant","parent_tool_use_id":null,
+                            "message":{"id":id,"content":[{"type":"text","text":text}]}}}),
+                    )
+                    .unwrap();
+            }
+        }
+
+        let history = handle(&ctx, "chat.history", json!({"task_id":task.id}))
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        let raw_history = ctx.store.list_messages(&task.id).unwrap();
+        for (index, (_, _, stored, _, expected)) in cases.into_iter().enumerate() {
+            let text = history[index]["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(text, expected);
+            assert_eq!(raw_history[index].parts.len(), stored.len());
+        }
     }
 }
 

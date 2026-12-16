@@ -2,6 +2,7 @@
 //! state that makes agent switching work: the transcript cursor, the native ACP session id,
 //! and the config values the user picked.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -597,6 +598,92 @@ impl Store {
             })?
             .collect()
         })
+    }
+
+    /// Older Claude replies could save the final text in the first slot as well
+    /// as its actual streamed slot. Confirm that prefix against the SDK log.
+    pub fn reconcile_claude_history(&self, task_id: &str, messages: &mut [Message]) -> Result<()> {
+        let mut candidates = Vec::new();
+        for (message_index, message) in messages.iter().enumerate() {
+            if message.role != "assistant"
+                || message.agent.as_deref() != Some("claude")
+                || message.status != "done"
+            {
+                continue;
+            }
+            let mut by_source = HashMap::<&str, Vec<(usize, &str)>>::new();
+            for (index, part) in message.parts.iter().enumerate() {
+                if let Part::Text {
+                    text,
+                    message_id: Some(id),
+                    ..
+                } = part
+                {
+                    by_source.entry(id).or_default().push((index, text));
+                }
+            }
+            for (id, parts) in by_source {
+                if parts.len() > 1 && parts[0].1 == parts[parts.len() - 1].1 {
+                    candidates.push((message_index, id, parts));
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+
+        let source_ids: Vec<_> = candidates.iter().map(|(_, id, _)| *id).collect();
+        let ids = serde_json::to_string(&source_ids)?;
+        let canonical = self.with(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT data FROM agent_events
+                 WHERE task_id = ?1 AND agent = 'claude' AND kind = 'provider.raw'
+                   AND CASE WHEN json_valid(data) THEN
+                     json_extract(data, '$.data.type') = 'assistant'
+                     AND json_extract(data, '$.data.parent_tool_use_id') IS NULL
+                     AND json_extract(data, '$.data.message.id') IN (SELECT value FROM json_each(?2))
+                   ELSE 0 END
+                 ORDER BY rowid",
+            )?;
+            let mut rows = statement.query(params![task_id, ids])?;
+            let mut messages = HashMap::<String, Vec<String>>::new();
+            while let Some(row) = rows.next()? {
+                let serialized: String = row.get(0)?;
+                let Ok(raw) = serde_json::from_str::<Value>(&serialized) else {
+                    continue;
+                };
+                let message = &raw["data"]["message"];
+                let (Some(id), Some(blocks)) =
+                    (message["id"].as_str(), message["content"].as_array())
+                else {
+                    continue;
+                };
+                messages.entry(id.to_owned()).or_default().extend(
+                    blocks
+                        .iter()
+                        .filter(|block| block["type"] == "text")
+                        .filter_map(|block| block["text"].as_str().map(str::to_owned)),
+                );
+            }
+            Ok(messages)
+        })?;
+
+        let mut mirrors = Vec::new();
+        for (message_index, id, parts) in candidates {
+            if canonical.get(id).is_some_and(|recorded| {
+                parts[1..]
+                    .iter()
+                    .map(|(_, text)| *text)
+                    .eq(recorded.iter().map(String::as_str))
+            }) {
+                mirrors.push((message_index, parts[0].0));
+            }
+        }
+        mirrors.sort_unstable();
+        for (message_index, part_index) in mirrors.into_iter().rev() {
+            messages[message_index].parts.remove(part_index);
+        }
+        Ok(())
     }
 
     /// The Web handoff consumes recent visible text, never the native tool event log.
