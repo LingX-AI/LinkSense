@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileOutputsFromParts } from '../src/renderer/src/fileOutputPresentation.ts'
+import {
+  fileOutputsFromParts,
+  withoutChangedFileOutputs,
+} from '../src/renderer/src/fileOutputPresentation.ts'
 
 test('file cards only consume common file output events, not prose or provider tool names', () => {
   assert.deepEqual(fileOutputsFromParts([
@@ -23,4 +26,18 @@ test('an out-of-order file event keeps its part index without reading an empty s
   sparse[2] = { type: 'event', kind: 'file.output',
     data: { schema_version: 1, tool_call_id: 'write', files: [{ path: 'report.md' }] } }
   assert.equal(fileOutputsFromParts(sparse)[0].key, 'file:write:2:report.md')
+})
+
+test('file cards already represented by the change summary stay hidden', () => {
+  const outputs = fileOutputsFromParts([{
+    type: 'event', kind: 'file.output',
+    data: {
+      schema_version: 1, tool_call_id: 'write',
+      files: [{ path: '/repo/index.vue' }, { path: '/repo/i18n.ts' }, { path: '/repo/report.md' }],
+    },
+  }])
+  assert.deepEqual(
+    withoutChangedFileOutputs(outputs, ['/repo/index.vue/', '/repo/i18n.ts']).map(output => output.reference.path),
+    ['/repo/report.md'],
+  )
 })

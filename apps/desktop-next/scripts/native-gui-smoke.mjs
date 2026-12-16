@@ -36,10 +36,10 @@ try {
     localStorage.setItem('linksense.providers.default', 'codex'),
   )
   await page.reload()
-  await page.getByPlaceholder('Do anything').waitFor()
+  await page.getByPlaceholder('How can I help you today?').waitFor()
   console.log('initial', await page.locator('body').innerText())
   await page
-    .getByPlaceholder('Do anything')
+    .getByPlaceholder('How can I help you today?')
     .fill(
       'Reply with exactly: gui-native-ok. Do not use tools or modify files.',
     )

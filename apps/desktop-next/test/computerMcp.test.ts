@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computerPermission, ComputerSession, DeviceAvailability } from '../src/main/computer-mcp.ts'
 import { BrowserHost } from '../src/main/browser-host.ts'
+import type { InAppBrowserAutomationHost } from '../src/main/in-app-browser-automation.ts'
+import type { WebContents } from 'electron'
 import { chromium } from 'playwright'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -176,6 +178,72 @@ test('listing Browser Use tools stays lazy and blocked or unsafe calls never sta
   const [options] = launch.mock.calls[0].arguments
   assert.deepEqual(options?.args, ['--window-size=912,513', '--window-position=-968,67'])
   assert.equal(options?.headless, false)
+})
+
+test('browser tools use the built-in browser instead of starting a native Browser Use window', async t => {
+  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('fixture does not open a window') })
+  const opened: string[] = []
+  let navigatedBack = 0
+  const fakeContents = {
+    getURL: () => 'https://example.com/',
+    getTitle: () => 'Example',
+    isDestroyed: () => false,
+    executeJavaScript: async () => 'Example',
+  } as unknown as WebContents
+  const bridge: InAppBrowserAutomationHost = {
+    tabs: () => [],
+    ensureVisible: () => {},
+    activeWebContents: () => fakeContents,
+    openInApp: async url => { opened.push(url) },
+    navigate: async url => { opened.push(url) },
+    newTab: async url => { if (url) opened.push(url) },
+    selectTab: async () => {},
+    closeTab: async () => {},
+    goBack: async () => { navigatedBack += 1 },
+    waitForIdle: async () => {},
+  }
+  const host = new BrowserHost(undefined, undefined, () => bridge)
+  await host.start()
+  const client = new Client({ name: 'fixture', version: '1' })
+  t.after(async () => {
+    await client.close()
+    await host.close()
+  })
+  const { LINKSENSE_BROWSER_HOST: origin, LINKSENSE_BROWSER_SECRET: secret } = host.environment()
+  const response = await fetch(origin + '/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + secret },
+    body: JSON.stringify({ taskId: 'open', cwd: process.cwd() }),
+    signal: AbortSignal.timeout(5000),
+  })
+  const { url } = await response.json()
+  await client.connect(new StreamableHTTPClientTransport(new URL(url)))
+
+  const tools = (await client.listTools()).tools
+  assert.ok(tools.some(tool => tool.name === 'open_in_app_browser'))
+  assert.ok(tools.some(tool => tool.name === 'browser_find'))
+  assert.equal(tools.some(tool => tool.name === 'browser_file_upload'), false)
+  assert.match(tools.find(tool => tool.name === 'browser_navigate')?.description ?? '', /built-in browser/i)
+
+  const open = await client.callTool({ name: 'open_in_app_browser', arguments: { url: 'https://example.com/' } })
+  assert.notEqual(open.isError, true)
+  assert.deepEqual(opened, ['https://example.com/'])
+
+  const navigate = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://example.com/next' } })
+  assert.notEqual(navigate.isError, true)
+  assert.deepEqual(opened, ['https://example.com/', 'https://example.com/next'])
+  assert.equal(launch.mock.callCount(), 0)
+
+  const back = await client.callTool({ name: 'browser_navigate_back', arguments: {} })
+  assert.notEqual(back.isError, true)
+  assert.equal(navigatedBack, 1)
+
+  const invalid = await client.callTool({ name: 'open_in_app_browser', arguments: { url: 'file:///private.txt' } })
+  assert.equal(invalid.isError, true)
+  assert.deepEqual(opened, ['https://example.com/', 'https://example.com/next'])
+
+  const unsupported = await client.callTool({ name: 'browser_file_upload', arguments: { paths: [] } })
+  assert.equal(unsupported.isError, true)
+  assert.equal(launch.mock.callCount(), 0)
 })
 
 /** A local stdio fixture only. Never invoke the real desktop binary in tests. */

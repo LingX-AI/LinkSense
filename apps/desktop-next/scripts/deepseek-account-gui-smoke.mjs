@@ -148,7 +148,7 @@ try {
   assert.equal(await input.inputValue(), 'Account-only request')
   await send.click()
   await page.getByText('account-reply', { exact: true }).first().waitFor()
-  await page.locator('.session-agent').filter({ hasText: 'DeepSeek Harness' }).waitFor()
+  assert.equal(await page.locator('.session-agent').count(), 0)
   assert.equal(await agentPicker.count(), 0)
   const [task] = await request('task.list', { project_id: null })
   const current = { task_id: task.id, agent: 'dsh' }

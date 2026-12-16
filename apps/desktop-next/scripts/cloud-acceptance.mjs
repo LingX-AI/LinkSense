@@ -516,7 +516,7 @@ try {
   assert.ok(planReview, 'Cloud plan review did not become pending')
 
   await current.page.reload()
-  await current.page.getByPlaceholder('Do anything').waitFor()
+  await current.page.getByPlaceholder('How can I help you today?').waitFor()
   await openCloud(current.page)
   await current.page.locator('.recent-tasks [data-location=cloud]').first().click()
   const planCard = current.page.locator('.cloud-plan-review')

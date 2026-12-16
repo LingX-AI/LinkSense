@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCloudPage, tasksNeedingInput, mergeRecentTasks, appendSuggestion, canSteerLocal, localTaskAgent } from '../src/renderer/src/taskStart.ts'
+import { mergeCloudPage, tasksNeedingInput, mergeRecentTasks, appendSuggestion, canSteerLocal, greetingPeriod, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
 import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspaceShortcuts.ts'
 
@@ -22,6 +22,16 @@ test('cycling between recent tasks respects source, sort order, wraparound and e
   assert.equal(nextRecentTask(items, null, 1)?.key, 'cloud:same')
   assert.equal(nextRecentTask([], null, 1), undefined)
   assert.equal(nextRecentTask([items[0]], items[0].key, 1), undefined)
+})
+
+test('welcome greetings follow local time-of-day boundaries', () => {
+  assert.equal(greetingPeriod(4), 'evening')
+  assert.equal(greetingPeriod(5), 'morning')
+  assert.equal(greetingPeriod(11), 'morning')
+  assert.equal(greetingPeriod(12), 'afternoon')
+  assert.equal(greetingPeriod(17), 'afternoon')
+  assert.equal(greetingPeriod(18), 'evening')
+  assert.equal(greetingPeriod(23), 'evening')
 })
 
 test('desktop shortcuts respect IME, handled events, native modifiers and auto-repeat', () => {

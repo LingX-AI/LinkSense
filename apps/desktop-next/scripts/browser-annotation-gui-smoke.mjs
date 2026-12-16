@@ -56,9 +56,9 @@ try {
     await app.evaluate(({ BrowserWindow, Menu }) => {
       Menu.getApplicationMenu().getMenuItemById('in-app-browser').click(undefined, BrowserWindow.getAllWindows()[0], {})
     })
-    const dialog = page.getByRole('dialog', { name: 'In-app Browser', exact: true })
-    await dialog.waitFor()
-    return dialog
+    const panel = page.locator('.workbench-panel .browser-panel')
+    await panel.waitFor()
+    return panel
   }
   const browser = await openBrowser()
   const address = browser.getByRole('textbox', { name: 'Address', exact: true })
@@ -93,9 +93,17 @@ try {
   await browser.getByRole('button', { name: 'Exit selection mode', exact: true }).waitFor()
   await page.waitForTimeout(250)
   assert.equal(await browserScript("document.querySelector('#linksense-browser-annotation-root')?.dataset.mode"), 'on')
+  assert.equal(await browserScript("document.querySelector('.lsa-button[data-tool=\"select\"]')?.getAttribute('data-tooltip')"), 'Select element')
+  assert.equal(await browserScript("getComputedStyle(document.querySelector('.lsa-button[data-tool=\"select\"]'), '::after').content"), '"Select element"')
   await clickWeb('#heading')
   const chip = page.locator('.browser-annotation-chip')
   await chip.waitFor({ state: 'attached' })
+  let noteFocused = false
+  for (let attempt = 0; attempt < 20 && !noteFocused; attempt++) {
+    noteFocused = await browserScript('document.activeElement === document.querySelector(".lsa-note input")')
+    if (!noteFocused) await page.waitForTimeout(50)
+  }
+  assert.equal(noteFocused, true)
   await page.locator('.browser-annotation-mini').waitFor({ state: 'attached' })
   assert.match(await page.locator('.browser-annotation-label').first().textContent(), /Annotation fixture heading/)
 
@@ -174,7 +182,7 @@ try {
   await textBrowser.getByRole('tab', { name: 'Annotation fixture', exact: true, selected: true }).waitFor()
   await browserScript("document.querySelector('.lsa-button[data-tool=\"text\"]').click()")
   await page.waitForTimeout(150)
-  await app.evaluate(async ({ webContents }, id) => {
+  const textPoint = await app.evaluate(async ({ webContents }, id) => {
     const contents = webContents.fromId(id)
     const point = await contents.executeJavaScript(`(() => {
       const rect = document.querySelector('#draw').getBoundingClientRect()
@@ -183,8 +191,17 @@ try {
     contents.focus()
     contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
     contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+    return point
   }, contentsId)
   assert.equal(await browserScript("!!document.querySelector('.lsa-text-input')"), true)
+  const textPlacement = await browserScript(`(() => {
+    const input = document.querySelector('.lsa-text-input')
+    const rect = input.getBoundingClientRect()
+    return { left: rect.left, top: rect.top, active: document.activeElement === input }
+  })()`)
+  assert.ok(Math.abs(textPlacement.left - textPoint.x) <= 1, 'Text input should open at the click position')
+  assert.ok(Math.abs(textPlacement.top - textPoint.y) <= 1, 'Text input should open at the click position')
+  assert.equal(textPlacement.active, true)
   await browserScript(`(() => {
     const input = document.querySelector('.lsa-text-input')
     input.value = 'Make this blue'

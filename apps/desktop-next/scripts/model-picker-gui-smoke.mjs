@@ -49,11 +49,25 @@ async function exercise(count) {
     if (count) await trigger.filter({ hasText: models[0].name }).waitFor()
     else await trigger.locator('.mp-level').waitFor()
     const selection = await trigger.innerText()
+    const triggerSize = () => trigger.evaluate(button => {
+      const style = getComputedStyle(button)
+      return {
+        width: button.getBoundingClientRect().width,
+        height: button.getBoundingClientRect().height,
+        paddingLeft: style.paddingLeft,
+        paddingRight: style.paddingRight,
+        gap: style.gap,
+      }
+    })
+    const restingSize = await triggerSize()
+    await trigger.hover()
+    assert.deepEqual(await triggerSize(), restingSize, 'Hovering the model control keeps its compact size')
     const effortShortcut = 'ControlOrMeta+Shift+e'
     await trigger.click()
     const panel = page.locator('.mp')
     const rows = panel.locator('.mp-model-list button')
     await panel.waitFor()
+    assert.deepEqual(await triggerSize(), restingSize, 'Opening the model picker keeps its compact size')
     assert.equal(await trigger.innerText(), selection, 'opening the picker preserves the active model and effort')
     assert.equal(await rows.filter({ has: page.locator('.popover-item-check') }).count(), 1)
     if (count) assert.equal(await rows.count(), count)
@@ -74,6 +88,14 @@ async function exercise(count) {
       await page.locator('.sidebar-back-to-app').click()
     } else if (count > 1) {
       assert.ok(await search.evaluate(input => document.activeElement === input))
+      const searchField = await panel.locator('.project-search').evaluate(element => ({
+        borderWidth: getComputedStyle(element).borderTopWidth,
+        borderColor: getComputedStyle(element).borderTopColor,
+        shadow: getComputedStyle(element).boxShadow,
+      }))
+      assert.equal(searchField.borderWidth, '1px', 'Model search keeps a visible field border')
+      assert.notEqual(searchField.borderColor, 'rgba(0, 0, 0, 0)')
+      assert.notEqual(searchField.shadow, 'none', 'Focused model search has a visible focus ring')
       assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth))
       await search.fill('unlisted')
       assert.equal(await rows.count(), 0)
@@ -105,6 +127,25 @@ async function exercise(count) {
     } else {
       const effortMenu = page.getByRole('menu', { name: 'Reasoning effort', exact: true })
       await panel.locator('.mp-effort-trigger').waitFor({ timeout: 3000 })
+      const compactControls = await panel.evaluate(node => {
+        const effort = node.querySelector('.mp-effort-trigger')
+        const manage = node.querySelector('.mp-manage')
+        const separator = effort?.nextElementSibling
+        return {
+          effortHeight: effort.getBoundingClientRect().height,
+          effortPadding: getComputedStyle(effort).paddingTop,
+          manageHeight: manage?.getBoundingClientRect().height,
+          managePadding: manage ? getComputedStyle(manage).paddingTop : undefined,
+          separatorMargin: separator?.matches('.popover-separator') ? getComputedStyle(separator).marginTop : undefined,
+        }
+      })
+      assert.equal(compactControls.effortHeight, 28)
+      assert.equal(compactControls.effortPadding, '3px')
+      if (compactControls.manageHeight !== undefined) {
+        assert.equal(compactControls.manageHeight, 28)
+        assert.equal(compactControls.managePadding, '3px')
+        assert.equal(compactControls.separatorMargin, '3px')
+      }
       const focusEffort = async () => {
         await page.keyboard.press(effortShortcut)
         await effortMenu.waitFor()

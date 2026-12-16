@@ -74,7 +74,9 @@ try {
   assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), 1)
   await composer.fill('Keep the original composer draft')
   await page.getByRole('link', { name: 'Open fixture webpage', exact: true }).click()
-  const browser = page.getByRole('dialog', { name: 'In-app Browser', exact: true })
+  const browser = page.locator('.workbench-panel .browser-panel')
+  await browser.waitFor()
+  assert.equal(await composer.isVisible(), true, 'Chat stays visible beside the docked browser')
   const address = browser.getByRole('textbox', { name: 'Address', exact: true })
   const expectTab = async name => browser.getByRole('tab', { name, exact: true, selected: true }).waitFor()
   const visibleContents = () => app.evaluate(({ BrowserWindow }) => {
@@ -98,6 +100,88 @@ try {
   }
   await expectTab('First fixture')
   assert.equal(await address.inputValue(), origin + '/first')
+
+  const splitter = page.getByRole('separator', { name: 'Resize panel', exact: true })
+  await splitter.waitFor()
+  const paneWidth = () => page.locator('.workspace-shell > .preview-pane').evaluate(element => element.getBoundingClientRect().width)
+  const chatWidth = () => page.locator('.workspace-shell > .chat-workspace').evaluate(element => element.getBoundingClientRect().width)
+  const beforePanel = await paneWidth()
+  const beforeChat = await chatWidth()
+  const splitterBox = await splitter.boundingBox()
+  assert.ok(splitterBox)
+  await page.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(splitterBox.x + splitterBox.width / 2 - 80, splitterBox.y + splitterBox.height / 2, { steps: 4 })
+  await page.mouse.up()
+  const expandedPanel = await paneWidth()
+  assert.ok(expandedPanel > beforePanel + 50, `Dragging the splitter should widen the workbench (${beforePanel} -> ${expandedPanel})`)
+  assert.ok(await chatWidth() < beforeChat - 50, 'Dragging the splitter should narrow the chat column')
+  const storedWidth = await page.evaluate(() => Number(localStorage.getItem('linksense.workbench.width')))
+  assert.ok(Math.abs(storedWidth - expandedPanel) <= 1, 'The split width should be persisted')
+  const resizedSurface = await browser.getByRole('tabpanel').boundingBox()
+  assert.ok(resizedSurface)
+  const expectedBounds = {
+    x: Math.round(resizedSurface.x),
+    y: Math.round(resizedSurface.y),
+    width: Math.round(resizedSurface.width),
+    height: Math.round(resizedSurface.height),
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const view = await visibleContents()
+    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.deepEqual((await visibleContents()).bounds, expectedBounds, 'The native browser view should follow the resized workbench')
+  const nativeBrowser = await visibleContents()
+  assert.ok(nativeBrowser)
+  const activity = page.getByRole('button', { name: 'Activity Panel', exact: true })
+  await activity.click()
+  const activityPanel = page.locator('.popover.session-review[aria-label="Activity Panel"]')
+  await activityPanel.waitFor()
+  for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal(await visibleContents(), null, 'Activity Panel must hide the native browser page so it cannot cover the popover')
+  assert.ok(await activityPanel.isVisible())
+  await page.keyboard.press('Escape')
+  await activityPanel.waitFor({ state: 'hidden' })
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const view = await visibleContents()
+    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.deepEqual((await visibleContents())?.bounds, expectedBounds,
+    'The native browser page should return after closing Activity Panel')
+  assert.equal((await visibleContents())?.id, nativeBrowser.id,
+    'The existing browser page should be reattached without reloading')
+  await splitter.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(previous => {
+    const pane = document.querySelector('.workspace-shell > .preview-pane')
+    return pane !== null && Math.abs(pane.getBoundingClientRect().width - (previous - 16)) <= 1
+  }, expandedPanel)
+  const maxBox = await splitter.boundingBox()
+  assert.ok(maxBox)
+  await page.mouse.move(maxBox.x + maxBox.width / 2, maxBox.y + maxBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(1, maxBox.y + maxBox.height / 2, { steps: 4 })
+  await page.mouse.up()
+  assert.ok(await chatWidth() >= 319, 'The chat column should keep its minimum width')
+  await splitter.dblclick()
+  await page.waitForFunction(() => localStorage.getItem('linksense.workbench.width') === null)
+  await page.waitForFunction(before => {
+    const pane = document.querySelector('.workspace-shell > .preview-pane')
+    return pane !== null && Math.abs(pane.getBoundingClientRect().width - before) <= 2
+  }, beforePanel)
+
+  const browserToggle = page.getByRole('button', { name: 'In-app Browser', exact: true })
+  assert.equal(await browserToggle.getAttribute('aria-pressed'), 'true')
+  await browserToggle.click()
+  await browser.waitFor({ state: 'detached' })
+  assert.equal(await visibleContents(), null)
+  await browserToggle.click()
+  await browser.waitFor()
+  await expectTab('First fixture')
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
   assert.deepEqual(await app.evaluate(() => globalThis.fixtureExternalLinks), [])
   const first = await visibleContents()
@@ -153,13 +237,17 @@ try {
   await page.waitForFunction(() => window.innerWidth === 760)
   const surface = browser.getByRole('tabpanel')
   const box = await surface.boundingBox()
+  assert.ok(box)
+  const expected = {
+    x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height),
+  }
   for (let attempt = 0; attempt < 20; attempt++) {
     const view = await visibleContents()
-    if (view?.bounds.width === 760 && view.bounds.y === Math.round(box.y)) break
+    if (view && JSON.stringify(view.bounds) === JSON.stringify(expected)) break
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   const resized = await visibleContents()
-  assert.deepEqual(resized.bounds, { x: 0, y: Math.round(box.y), width: 760, height: Math.round(box.height) })
+  assert.deepEqual(resized.bounds, expected)
   await app.evaluate(({ webContents }, { id, modifier }) => {
     const contents = webContents.fromId(id)
     contents.focus()
@@ -190,7 +278,7 @@ try {
   await browser.getByRole('button', { name: 'Stop loading', exact: true }).click()
   await browser.getByRole('button', { name: 'Reload', exact: true }).waitFor()
   assert.equal(await address.inputValue(), origin + '/popup')
-  await browser.getByRole('button', { name: 'Back to app', exact: true }).click()
+  await page.getByRole('button', { name: 'Close In-app Browser', exact: true }).click()
   await browser.waitFor({ state: 'detached' })
   assert.equal(await visibleContents(), null)
   assert.equal(await composer.inputValue(), 'Keep the original composer draft')

@@ -5,6 +5,8 @@ import {
   activateWorkbenchTab,
   activeTabForTask,
   artifactTab,
+  browserWorkbenchTab,
+  browserWorkbenchTabKey,
   closeWorkbenchTab,
   emptyWorkbenchState,
   openWorkbenchTab,
@@ -12,6 +14,15 @@ import {
   tabsForTask,
   setWorkbenchVisibility,
 } from '../src/renderer/src/workbenchTabs.ts'
+
+test('the browser workbench tab keeps one stable global key', () => {
+  const first = browserWorkbenchTab('In-app Browser', 'task-a')
+  const second = browserWorkbenchTab('In-app Browser', 'task-b')
+  assert.equal(first.kind, 'browser')
+  assert.equal(first.key, browserWorkbenchTabKey)
+  assert.equal(second.key, first.key)
+  assert.equal(browserWorkbenchTabKey, 'browser')
+})
 
 test('closing the final preview removes the toggle without losing another task’s hidden files', () => {
   const report = projectFileTab('a', file('report.md'))

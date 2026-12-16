@@ -11,14 +11,22 @@ const provider = {
   apiKeyConfigured: true, defaultModel: 'sample', models: [{ id: 'sample', name: 'Example model' }],
 }
 
-test('instance addresses require an origin, provider endpoints may include a path', () => {
-  for (const input of ['https://example.com?x=1', 'ftp://example.com', 'https://user@example.com',
-    'api.example.com', 'https://example.com#foo', 'https://example.com/?', 'https://example.com/#']) {
+test('server addresses accept friendly input while provider endpoints stay strict', () => {
+  for (const input of ['ftp://example.com', 'https://user@example.com']) {
     assert.equal(cleanSettingsUrl(input, 'server'), null)
     assert.equal(cleanSettingsUrl(input, 'provider'), null)
   }
+  for (const input of ['https://example.com?x=1', 'api.example.com', 'https://example.com#foo',
+    'https://example.com/?', 'https://example.com/#']) {
+    assert.equal(cleanSettingsUrl(input, 'provider'), null)
+  }
+  assert.equal(cleanSettingsUrl(provider.baseUrl, 'server'), 'https://api.example.com')
+  assert.equal(cleanSettingsUrl('https://example.com?x=1', 'server'), 'https://example.com')
+  assert.equal(cleanSettingsUrl('api.example.com', 'server'), 'https://api.example.com')
+  assert.equal(cleanSettingsUrl('https://example.com#foo', 'server'), 'https://example.com')
+  assert.equal(cleanSettingsUrl('https://example.com/?', 'server'), 'https://example.com')
+  assert.equal(cleanSettingsUrl('https://example.com/#', 'server'), 'https://example.com')
   assert.equal(cleanSettingsUrl('  http://localhost:8642/  ', 'server'), 'http://localhost:8642')
-  assert.equal(cleanSettingsUrl(provider.baseUrl, 'server'), null)
   assert.equal(cleanSettingsUrl(provider.baseUrl + '//', 'provider'), provider.baseUrl)
 })
 

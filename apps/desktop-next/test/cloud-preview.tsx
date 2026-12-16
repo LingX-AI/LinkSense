@@ -9,7 +9,6 @@ import type {
   LinkSenseCloudFile,
   LinkSenseConnectionState,
 } from '../src/shared/linksense'
-import { ChatRenameDialog } from '../src/renderer/src/ChatRenameDialog'
 import { KeyboardShortcuts } from '../src/renderer/src/KeyboardShortcuts'
 import '../src/renderer/src/styles.css'
 
@@ -273,19 +272,24 @@ const api = {
     streamListeners.add(listener)
     return () => streamListeners.delete(listener)
   },
+  inAppBrowserState: async () => null,
+  onInAppBrowserState: () => () => undefined,
+  inAppBrowser: async () => undefined,
+  inAppBrowserAnnotation: async () => undefined,
+  onInAppBrowserAnnotation: () => () => undefined,
   openExternal: async () => undefined,
 }
 
 Object.assign(window, { linksense: api })
 
-void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
+void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }) => {
+  const { BrowserWorkspaceProvider } = await import('../src/renderer/src/BrowserWorkspace')
   function Preview() {
     const [id, setId] = React.useState<string | null>(
       query.has('legacy') ? conversationId : query.has('running') ? secondId : null,
     )
     const [items, setItems] = React.useState(conversations)
-    const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
-    const [failRename, setFailRename] = React.useState(true)
+    const failRename = React.useRef(true)
     return (
       <>
         <div hidden><KeyboardShortcuts onCycle={() => undefined} /></div>
@@ -300,18 +304,18 @@ void import('../src/renderer/src/CloudWorkspace').then(({ CloudWorkspace }) => {
           onSidebarOpenChange={() => undefined}
           onChooseLocal={() => undefined}
           onOpenSettings={() => undefined}
-          onRenameChat={(id, title) => setRenaming({ id, title })}
-        />
-        {renaming && <ChatRenameDialog title={renaming.title} onClose={() => setRenaming(null)}
-          onSave={async title => {
-            if (failRename) {
-              setFailRename(false)
+          onRenameChat={async (id, title) => {
+            if (failRename.current) {
+              failRename.current = false
               throw new Error('Fixture failed to save')
             }
-            setItems(current => current.map(item => item.id === renaming.id ? { ...item, title, title_source: 'manual' } : item))
-          }} />}
+            setItems(current => current.map(item => item.id === id ? { ...item, title, title_source: 'manual' } : item))
+          }}
+        />
       </>
     )
   }
-  createRoot(document.getElementById('root')!).render(<Preview />)
+  createRoot(document.getElementById('root')!).render(
+    <BrowserWorkspaceProvider><Preview /></BrowserWorkspaceProvider>,
+  )
 })

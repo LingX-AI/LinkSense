@@ -136,6 +136,87 @@ try {
 
   const ring = page.locator('.context-usage-trigger')
   await ring.waitFor()
+  const footerOrder = await page.locator('.composer-context-options').evaluate(element =>
+    [...element.children].flatMap(child =>
+      child.matches('.context-usage-trigger') ? ['context']
+        : child.querySelector('.pill-model') ? ['model']
+          : child.matches('.permission-menu') ? ['permission']
+            : []))
+  assert.deepEqual(footerOrder.slice(0, 3), ['context', 'model', 'permission'],
+    'Context, model and permission controls keep their compact left-to-right order')
+  const nativeWindow = await app.browserWindow(page)
+  const windowSize = await nativeWindow.evaluate(win => win.getSize())
+  await nativeWindow.evaluate(win => win.setSize(760, 620))
+  const compactFooter = await page.locator('.composer-context-bar').evaluate(element => {
+    const options = element.querySelector('.composer-context-options')
+    const model = element.querySelector('.pill-model')
+    const permission = element.querySelector('.permission-menu .pill')
+    return {
+      height: element.getBoundingClientRect().height,
+      optionRows: new Set([...options.children].map(child =>
+        Math.round(child.getBoundingClientRect().top + child.getBoundingClientRect().height / 2))).size,
+      modelWidth: model.getBoundingClientRect().width,
+      modelHeight: model.getBoundingClientRect().height,
+      modelPadding: parseFloat(getComputedStyle(model).paddingLeft),
+      modelLabelDisplay: getComputedStyle(model.querySelector('.pill-label')).display,
+      modelEffortDisplay: model.querySelector('.mp-level')
+        ? getComputedStyle(model.querySelector('.mp-level')).display : null,
+      modelChevronDisplay: getComputedStyle(model.querySelector('.pill-chevron')).display,
+      modelIconDisplay: getComputedStyle(model.querySelector('.pill-model-icon')).display,
+      permissionWidth: permission.getBoundingClientRect().width,
+      permissionHeight: permission.getBoundingClientRect().height,
+      permissionPadding: parseFloat(getComputedStyle(permission).paddingLeft),
+      permissionLabelDisplay: getComputedStyle(permission.querySelector('.pill-label')).display,
+      permissionChevronDisplay: getComputedStyle(permission.querySelector('.pill-chevron')).display,
+    }
+  })
+  assert.ok(compactFooter.height <= 29, 'Narrow composer controls stay on one row')
+  assert.equal(compactFooter.optionRows, 1, 'Context, model and permission stay vertically aligned')
+  assert.equal(compactFooter.modelWidth, 24)
+  assert.equal(compactFooter.modelHeight, 24)
+  assert.equal(compactFooter.modelPadding, 0)
+  assert.equal(compactFooter.modelLabelDisplay, 'none')
+  if (compactFooter.modelEffortDisplay !== null) assert.equal(compactFooter.modelEffortDisplay, 'none')
+  assert.equal(compactFooter.modelChevronDisplay, 'none')
+  assert.notEqual(compactFooter.modelIconDisplay, 'none')
+  await model.hover()
+  assert.equal(await model.evaluate(button => button.getBoundingClientRect().width), 24,
+    'Hovering keeps the compact model control icon-only')
+  await model.click()
+  const modelPopup = page.locator('.popover.mp')
+  await modelPopup.waitFor()
+  const openModel = await model.evaluate(button => ({
+    width: button.getBoundingClientRect().width,
+    label: getComputedStyle(button.querySelector('.pill-label')).display,
+    chevron: getComputedStyle(button.querySelector('.pill-chevron')).display,
+    icon: getComputedStyle(button.querySelector('.pill-model-icon')).display,
+  }))
+  assert.equal(openModel.width, 24)
+  assert.equal(openModel.label, 'none')
+  assert.equal(openModel.chevron, 'none')
+  assert.notEqual(openModel.icon, 'none')
+  await page.keyboard.press('Escape')
+  await modelPopup.waitFor({ state: 'hidden' })
+  assert.equal(compactFooter.permissionWidth, 24)
+  assert.equal(compactFooter.permissionHeight, 24)
+  assert.equal(compactFooter.permissionPadding, 0)
+  assert.equal(compactFooter.permissionLabelDisplay, 'none')
+  assert.equal(compactFooter.permissionChevronDisplay, 'none')
+  await permission.hover()
+  assert.equal(await permission.evaluate(button => button.getBoundingClientRect().width), 24,
+    'Hovering keeps the compact permission control icon-only')
+  await permission.click()
+  await page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') }).waitFor()
+  const openPermission = await permission.evaluate(button => ({
+    width: button.getBoundingClientRect().width,
+    label: getComputedStyle(button.querySelector('.pill-label')).display,
+    chevron: getComputedStyle(button.querySelector('.pill-chevron')).display,
+  }))
+  assert.deepEqual(openPermission, { width: 24, label: 'none', chevron: 'none' },
+    'Opening the permission menu keeps the compact icon-only control')
+  await page.keyboard.press('Escape')
+  await page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') }).waitFor({ state: 'hidden' })
+  await nativeWindow.evaluate((win, size) => win.setSize(...size), windowSize)
   assert.match(await ring.getAttribute('aria-label'), /^Context /)
   await ring.click()
   const dialog = page.getByRole('dialog', { name: 'Context', exact: true })

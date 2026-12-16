@@ -13,12 +13,13 @@ const descriptor = {
   minimum_desktop_version: '0.1.0',
 }
 
-test('normalizeLinkSenseOrigin accepts only a clean HTTP(S) origin', () => {
+test('normalizeLinkSenseOrigin normalizes friendly HTTP(S) server addresses', () => {
   assert.equal(normalizeLinkSenseOrigin('https://linksense.example.com/').origin, 'https://linksense.example.com')
+  assert.equal(normalizeLinkSenseOrigin('linksense.example.com/app/settings').origin, 'https://linksense.example.com')
+  assert.equal(normalizeLinkSenseOrigin('https://linksense.example.com/app?x=1#top').origin, 'https://linksense.example.com')
+  assert.equal(normalizeLinkSenseOrigin('10.0.0.5:3100/app/settings').origin, 'http://10.0.0.5:3100')
   assert.throws(() => normalizeLinkSenseOrigin('ftp://linksense.example.com'))
-  assert.throws(() => normalizeLinkSenseOrigin('https://linksense.example.com/app'))
   assert.throws(() => normalizeLinkSenseOrigin('https://user:pass@linksense.example.com'))
-  assert.throws(() => normalizeLinkSenseOrigin('https://linksense.example.com?tenant=1'))
 })
 
 test('inspectLinkSenseInstance reads and validates the public descriptor', async () => {

@@ -117,8 +117,17 @@ try {
   const stop = page.locator('.composer .send.stop')
   const controls = page.getByRole('group', { name: 'Session controls', exact: true })
   await controls.getByText('Fixture project', { exact: true }).waitFor()
+  assert.equal(await controls.getByText('Local', { exact: true }).count(), 0,
+    'The local composer does not repeat the redundant execution-mode label')
   const add = page.locator('.composer-add-trigger')
   const composerRow = page.locator('.composer-row')
+  const plusOffset = await page.locator('.composer').evaluate(composer => {
+    const input = composer.querySelector('textarea').getBoundingClientRect()
+    const icon = composer.querySelector('.composer-add-trigger svg')
+    const bounds = icon.getBoundingClientRect()
+    return Math.abs(bounds.left + bounds.width * 5 / 24 - input.left)
+  })
+  assert.ok(plusOffset <= 1, 'The plus glyph aligns with the composer text edge')
   await add.focus()
   await composerRow.click()
   assert.ok(await input.evaluate(field => field === document.activeElement), 'Clicking between Add and Send focuses the local input')
@@ -234,6 +243,19 @@ try {
     label: getComputedStyle(button.querySelector('.pill-label')).color,
   }))
   assert.equal(accessColors.arrow, accessColors.label, 'The Full access chevron uses the warning color')
+  const permissionSize = () => permission.evaluate(button => {
+    const style = getComputedStyle(button)
+    return {
+      width: button.getBoundingClientRect().width,
+      height: button.getBoundingClientRect().height,
+      paddingLeft: style.paddingLeft,
+      paddingRight: style.paddingRight,
+      gap: style.gap,
+    }
+  })
+  const restingPermissionSize = await permissionSize()
+  await permission.hover()
+  assert.deepEqual(await permissionSize(), restingPermissionSize, 'Hovering the permission control keeps its compact size')
   assert.ok(await stop.isVisible())
   assert.equal(calls.length, 1, 'Changing settings must not restart the in-flight request')
 
@@ -247,19 +269,27 @@ try {
       const diameter = element.querySelector('.nav-working-spinner').offsetWidth
       const box = element.getBoundingClientRect()
       const ringRight = box.left + (box.width + diameter) / 2
+      const menu = row.querySelector('.nav-more').getBoundingClientRect()
       return {
         diameter,
         rightGap: Math.round(row.getBoundingClientRect().right - ringRight),
-        menuGap: Math.round(ringRight - diameter - row.querySelector('.nav-more').getBoundingClientRect().right),
+        ringCenter: Math.round(box.left + box.width / 2),
+        menuCenter: Math.round(menu.left + menu.width / 2),
+        menuCoversRing: menu.left <= ringRight - diameter && menu.right >= ringRight,
+        itemPaddingRight: parseFloat(getComputedStyle(row.querySelector('.nav-item')).paddingRight),
       }
     })
     const normal = await layout()
     assert.equal(normal.diameter, 10, 'The running ring uses a compact diameter')
     assert.equal(normal.rightGap, 9, 'The running ring aligns with the right padding of the row')
-    assert.ok(normal.menuGap >= 4, 'The action button sits to the left of the running ring')
+    assert.equal(normal.menuCenter, normal.ringCenter, 'The action button shares the running ring slot')
+    assert.ok(normal.menuCoversRing, 'The action button covers the running ring')
+    assert.equal(normal.itemPaddingRight, 34, 'Running tasks do not reserve a separate action slot')
     await row.locator('.nav-item').hover()
     assert.deepEqual(await layout(), normal, 'Showing the row actions keeps the running ring in place')
-    assert.equal(await status.evaluate(element => getComputedStyle(element).opacity), '1')
+    await delay(180)
+    assert.equal(await status.evaluate(element => getComputedStyle(element).opacity), '0',
+      'The action button replaces the visible running ring on hover')
   }
   await recent.locator('.nav-more').click()
   const renameAction = page.getByRole('menuitem', { name: 'Rename', exact: true })
@@ -306,6 +336,8 @@ try {
   completeWithTool(held)
   const firstReply = page.locator('.msg-assistant').filter({ hasText: 'Current turn complete' })
   const liveOutput = firstReply.locator('.work-details .msg-output-count')
+  assert.equal(await firstReply.locator('.work-details .lucide-activity').count(), 0,
+    'Completed work details do not add a leading wave icon')
   await liveOutput.getByText('21 chars', { exact: true }).waitFor()
   assert.equal(await liveOutput.getAttribute('title'), 'Characters received in this reply · 21')
   const outputScreenshots = process.env.LINKSENSE_MESSAGE_OUTPUT_SCREENSHOTS
@@ -355,6 +387,10 @@ try {
   const shortcuts = page.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
   await shortcuts.click()
   await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor()
+  await page.mouse.click(4, 4)
+  await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor({ state: 'hidden' })
+  await shortcuts.click()
+  await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor({ state: 'hidden' })
   assert.ok(await stop.isVisible(), 'Closing a dialog must not interrupt a task')
@@ -380,8 +416,8 @@ try {
   await selectResponse()
   const selection = page.locator('.message-selection-popup')
   await selection.getByRole('button', { name: 'Quote', exact: true }).click()
-  await selection.locator('textarea').fill('Explain this later')
-  await selection.getByRole('button', { name: 'Add to draft', exact: true }).click()
+  await selection.locator('input').fill('Explain this later')
+  await selection.locator('input').press('Enter')
   const quotation = page.locator('.quote-draft-row')
   await quotation.getByText('Next turn complete', { exact: true }).waitFor()
   assert.equal(await input.inputValue(), 'Keep the main draft')
@@ -389,20 +425,54 @@ try {
   await selection.getByRole('button', { name: 'Ask in side chat', exact: true }).click()
   const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
   const sideInput = side.getByRole('textbox', { name: 'Ask a quick question', exact: true })
+  const composerQuote = side.locator('.side-chat-composer .sent-quote')
+  await composerQuote.waitFor()
+  await sideInput.focus()
+  await delay(180)
+  const sideFocus = await side.locator('.side-chat-composer').evaluate(form => ({
+    inputOutline: getComputedStyle(form.querySelector('textarea')).outlineStyle,
+    ring: getComputedStyle(form).boxShadow,
+  }))
+  assert.equal(sideFocus.inputOutline, 'none', 'The inner side-chat textarea has no rectangular focus outline')
+  assert.notEqual(sideFocus.ring, 'none', 'The outer side-chat composer shows the focus ring')
   await sideInput.fill('What does the sample reply say?')
   await sideInput.press('Enter')
   await side.getByText('Isolated side reply', { exact: true }).waitFor()
+  const firstSideTurn = side.locator('.side-chat-turn').first()
+  assert.equal(await firstSideTurn.locator('.msg-user .bubble').innerText(),
+    'What does the sample reply say?')
+  assert.equal(await firstSideTurn.locator('.msg-assistant .msg-response-footer').count(), 1,
+    'Side-chat replies use the main message footer')
+  assert.equal(await firstSideTurn.locator('.msg-assistant .msg-actions [data-copy]').count(), 1,
+    'Side-chat replies share the main chat copy action')
+  await composerQuote.waitFor({ state: 'detached' })
+  const sentSource = firstSideTurn.locator('.sent-quote')
+  await sentSource.waitFor()
+  assert.match(await sentSource.innerText(), /Next turn complete/)
+  await sentSource.locator('summary').click()
+  assert.equal(await sentSource.locator('.sent-quote-preview').evaluate(element =>
+    getComputedStyle(element).display), 'none')
+  assert.equal(await sentSource.locator('.sent-quote-label').innerText(), 'Quote')
+  await sentSource.locator('summary').click()
   assert.match(JSON.stringify(sideInputs[0].input), /Next turn complete/)
   assert.match(JSON.stringify(sideInputs[0].input), /What does the sample reply say/)
-  assert.equal(sideInputs[0].tools?.some(tool => /exec_command|apply_patch|mcp|web_search/.test(tool.name || tool.type)) ?? false, false)
+  const sideTools = sideInputs[0].tools ?? []
+  assert.equal(sideTools.some(tool => /exec_command|apply_patch|web_search/.test(tool.name || tool.type)), false)
+  const sideMcpNamespace = sideTools.find(tool => tool.name === 'mcp__linksense_side_chat')
+  assert.deepEqual(sideMcpNamespace?.tools?.map(tool => tool.name), ['send_to_main_chat'])
   assert.deepEqual(calls.at(-1), { model: 'fixture-gpt', effort: 'high' })
   await sideInput.fill('One short follow-up')
   await sideInput.press('Enter')
   await side.getByText('Isolated side reply', { exact: true }).nth(1).waitFor()
+  assert.equal(await side.locator('.side-chat-composer .sent-quote').count(), 0)
+  assert.equal(await side.locator('.side-chat-turn').nth(1).locator('.sent-quote').count(), 0)
   assert.match(JSON.stringify(sideInputs[1].input), /Isolated side reply/)
-  await page.getByRole('button', { name: 'Close Side chat', exact: true }).click()
-  await side.waitFor({ state: 'detached' })
-  assert.equal(await input.inputValue(), 'Keep the main draft')
+  await side.getByRole('button', { name: 'Bring to main chat', exact: true }).last().click()
+  await side.waitFor()
+  assert.equal(await input.inputValue(), 'Keep the main draft\n\nIsolated side reply')
+  assert.equal(await input.evaluate(field => field === document.activeElement), true,
+    'Bringing a side-chat reply back focuses the main composer')
+  await input.fill('Keep the main draft')
   await quotation.getByRole('button', { name: 'Remove quote' }).click()
   await quotation.waitFor({ state: 'detached' })
 

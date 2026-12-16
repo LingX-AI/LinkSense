@@ -27,9 +27,13 @@ test('browser commands reject unrecognized fields and bounds and require a stabl
   const id = '00000000-0000-4000-8000-000000000001'
   assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'navigate', id, url: 'example.com' }).success)
   assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'bounds', bounds: { x: 0, y: 85, width: 760, height: 435 } }).success)
+  assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'show' }).success)
+  assert.ok(desktopBrowserCommandSchema.safeParse({ type: 'occlude', occluded: true }).success)
+  assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'show', url: 'https://example.com' }).success, false)
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'navigate', url: 'https://example.com' }).success, false)
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'hide', url: 'https://example.com' }).success, false)
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'bounds', bounds: { x: -1, y: 8, width: 760, height: 435 } }).success, false)
+  assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'occlude' }).success, false)
 })
 
 test('native browsing shortcuts ignore modified key combinations, IME and held keys', () => {

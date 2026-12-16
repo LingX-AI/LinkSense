@@ -580,6 +580,19 @@ test('cloud side chat submits a reference to the child thread and reads only its
         } })
       }
       assert.ok(path.startsWith(`/api/v1/conversations/${child}`))
+      if (path.endsWith('/attachments')) {
+        assert.equal(init?.method, 'POST')
+        assert.ok(init?.body instanceof FormData)
+        const file = init.body.get('file')
+        assert.ok(file instanceof File)
+        assert.match(file.name, /^image-[a-f0-9]{8}\.png$/u)
+        return Response.json({
+          data: {
+            ...conversationFile(), id: fileId, conversation_id: child,
+            status: 'staged', turn_id: null,
+          },
+        }, { status: 201 })
+      }
       if (path.endsWith('/turns')) {
         assert.deepEqual(JSON.parse(String(init?.body)), {
           idempotency_key: fileId, message_display: { kind: 'conversation_reference', reference_id: reference, request: 'Explain this' },
@@ -613,11 +626,13 @@ test('cloud side chat submits a reference to the child thread and reads only its
   const result = await new LinkSenseCloudClient(auth).askSideChat({
     location: 'cloud', taskId: conversationId, requestId: fileId, accountScope: 'active',
     source: { messageId, text: 'The source excerpt' }, question: 'Explain this',
+    attachments: [{ type: 'image', name: 'screen.png', mime_type: 'image/png', data: 'QUJD' }],
   }, AbortSignal.timeout(1_000), text => updates.push(text))
   assert.equal(result, 'Finished.')
   assert.deepEqual(updates, ['Finished.'])
   assert.deepEqual(calls, [
     `/api/v1/conversations/${conversationId}/side-chat`,
+    `/api/v1/conversations/${child}/attachments`,
     `/api/v1/conversations/${child}/turns`,
     `/api/v1/conversations/${child}`,
     `/api/v1/conversations/${child}/events?last_event_id=${encodeURIComponent(child + ':8')}`,
