@@ -5,6 +5,7 @@ import {
   agentRuntimeStatusSchema,
   aiHarnessSettingsSchema,
   type AgentPackageFailure,
+  type AgentPackagePreparingProgress,
   type AgentRuntimeAction,
   type AgentRuntimeStatus,
   type AiHarnessKind,
@@ -35,7 +36,8 @@ export class AgentPackageError extends Error {
 export async function prepareAgentPackage(
   harness: AiHarnessKind,
   loginSessionBoundary: LoginSessionBoundary,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onProgress?: (progress: AgentPackagePreparingProgress) => void
 ): Promise<void> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)])
   for (let start = true; ; start = false) {
@@ -51,7 +53,8 @@ export async function prepareAgentPackage(
     })
     if (result.status === "ready") return
     if (result.status === "failed") throw new AgentPackageError(result.error)
-    await new Promise((resolve) => setTimeout(resolve, 2000))
+    onProgress?.(result)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
   }
 }
 export const aiHarnessSettingsQueryKey = [

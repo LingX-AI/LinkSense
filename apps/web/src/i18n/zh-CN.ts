@@ -4453,7 +4453,11 @@ export const zhCN = {
     },
     aiHarness: {
       downloadNotice:
-        "首次使用时，系统会从 LinkSense 下载所选 Agent，后续可直接复用。",
+        "此 Agent 尚未安装。先点击“下载 Agent”完成下载，再保存为默认。",
+      notInstalled: "未安装",
+      download: "下载 Agent",
+      downloading: "正在下载 {{harness}}…",
+      verifying: "正在校验 {{harness}}…",
       title: "默认 Agent",
       description:
         "新建的普通任务会使用此处选择的 Agent。已有任务继续使用原来的 Agent。",

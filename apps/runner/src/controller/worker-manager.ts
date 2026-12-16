@@ -139,6 +139,13 @@ type RuntimeIdentities = {
   sharedGid: number
 }
 
+type PackagePreparationProgress = {
+  phase: "resolving" | "downloading" | "verifying"
+  downloaded_bytes: number
+  total_bytes: number | null
+  bytes_per_second: number
+}
+
 const taskOwnedDirectoryPreparationDependencies: TaskOwnedDirectoryPreparationDependencies = {
   mkdir,
   assertSafeDirectory,
@@ -163,6 +170,7 @@ export class WorkerManager {
   private expectedRuntime: AgentRuntimeVersion | undefined
   private readonly preparationErrors = new Map<AiHarnessKind, AgentPackageFailure>()
   private readonly preparations = new Map<AiHarnessKind, Promise<void>>()
+  private readonly preparationProgress = new Map<AiHarnessKind, PackagePreparationProgress>()
   private verifiedRuntime: { revision: string; health: WorkerHealth } | undefined
   private readonly startingRevisions = new Map<string, string>()
 
@@ -298,12 +306,25 @@ export class WorkerManager {
   // Readiness is recovered from a real Worker probe after every restart.
   prepareAgentPackage(kind: AiHarnessKind, start: boolean): AgentPackageProgress {
     if (this.availableHarnesses.includes(kind)) return { status: "ready" }
-    if (this.preparations.has(kind)) return { status: "preparing" }
+    if (this.preparations.has(kind)) return this.preparationStatus(kind)
     if (!start || !this.options.packages) {
       return { status: "failed", error: this.preparationErrors.get(kind) ?? "download_failed" }
     }
+    this.preparationProgress.set(kind, {
+      phase: "resolving",
+      downloaded_bytes: 0,
+      total_bytes: null,
+      bytes_per_second: 0,
+    })
     void this.prepareHarness(kind).catch(() => this.logger.warn({ harness: kind }, "Agent package preparation failed"))
-    return { status: "preparing" }
+    return this.preparationStatus(kind)
+  }
+
+  private preparationStatus(kind: AiHarnessKind): AgentPackageProgress {
+    const progress = this.preparationProgress.get(kind)
+    return progress
+      ? { status: "preparing", ...progress }
+      : { status: "preparing" }
   }
 
   private async prepareHarness(kind: AiHarnessKind): Promise<void> {
@@ -315,7 +336,16 @@ export class WorkerManager {
     this.preparationErrors.delete(kind)
     let failure: AgentPackageFailure = "download_failed"
     const prepare = async () => {
-      await packages.ensure(runtime, kind)
+      await packages.ensure(runtime, kind, (progress) => {
+        this.preparationProgress.set(kind, progress)
+      })
+      const total = this.preparationProgress.get(kind)?.total_bytes ?? null
+      this.preparationProgress.set(kind, {
+        phase: "verifying",
+        downloaded_bytes: total ?? 0,
+        total_bytes: total,
+        bytes_per_second: 0,
+      })
       failure = "verification_failed"
       const health = await this.probeWorkerRuntime(true)
       assertRuntimeHealth(health, runtime, [kind])
@@ -326,7 +356,10 @@ export class WorkerManager {
       this.preparationErrors.set(kind, error instanceof InvalidRuntimeSignature ? "invalid_signature"
         : error instanceof IncompatibleRuntime ? "incompatible" : failure)
       throw error
-    }).finally(() => { this.preparations.delete(kind) })
+    }).finally(() => {
+      this.preparations.delete(kind)
+      this.preparationProgress.delete(kind)
+    })
     this.preparations.set(kind, operation)
     await operation
   }
