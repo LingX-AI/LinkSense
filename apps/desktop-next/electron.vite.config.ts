@@ -4,30 +4,33 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { agentCdnDomain } from './src/shared/local-agents'
 
-const fontDirectory = process.platform === 'win32' ? resolve('resources/fonts') : undefined
-const domain = process.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN?.trim()
-const agentCdn = JSON.stringify(domain ? agentCdnDomain.parse(domain) : '')
+export default defineConfig(({ mode }) => {
+  const targetPlatform = mode === 'win32' ? 'win32' : process.platform
+  const fontDirectory = targetPlatform === 'win32' ? resolve('resources/fonts') : undefined
+  const domain = process.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN?.trim()
+  const agentCdn = JSON.stringify(domain ? agentCdnDomain.parse(domain) : '')
 
-export default defineConfig({
-  main: { define: { __AGENT_CDN__: agentCdn }, plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
-    index: resolve('src/main/index.ts'),
-    'runtime-worker': resolve('src/main/runtime/worker.ts'),
-  } } } },
-  preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
-    index: resolve('src/preload/index.ts'),
-    'inline-editor': resolve('src/preload/inline-editor.ts'),
-    'in-app-browser': resolve('src/preload/in-app-browser.ts'),
-  } } } },
-  renderer: {
-    plugins: [react()],
-    build: { minify: 'esbuild' },
-    // Keep the original font and its notice together in out/renderer on Windows only.
-    publicDir: fontDirectory,
-    define: {
-      __AGENT_CDN__: agentCdn,
-      __OPPO_SANS_LICENSE__: JSON.stringify(fontDirectory
-        ? readFileSync(resolve(fontDirectory, 'OPPO Sans 4.0 License Notice.txt'), 'utf8')
-        : null),
+  return {
+    main: { define: { __AGENT_CDN__: agentCdn }, plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
+      index: resolve('src/main/index.ts'),
+      'runtime-worker': resolve('src/main/runtime/worker.ts'),
+    } } } },
+    preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
+      index: resolve('src/preload/index.ts'),
+      'inline-editor': resolve('src/preload/inline-editor.ts'),
+      'in-app-browser': resolve('src/preload/in-app-browser.ts'),
+    } } } },
+    renderer: {
+      plugins: [react()],
+      build: { minify: 'esbuild' },
+      // Keep the original font and its notice together in out/renderer on Windows only.
+      publicDir: fontDirectory,
+      define: {
+        __AGENT_CDN__: agentCdn,
+        __OPPO_SANS_LICENSE__: JSON.stringify(fontDirectory
+          ? readFileSync(resolve(fontDirectory, 'OPPO Sans 4.0 License Notice.txt'), 'utf8')
+          : null),
+      },
     },
-  },
+  }
 })

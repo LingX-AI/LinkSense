@@ -16,13 +16,17 @@
     "dev": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite dev",
     "build:shared": "pnpm --filter @linksense/shared build",
     "build:core": "cargo build --release --manifest-path core/Cargo.toml",
+    "build:core:win": "node scripts/build-core-win.mjs",
+    "prepare:fonts:win": "node scripts/prepare-desktop-font.mjs win32",
+    "prepare:computer:win": "node scripts/prepare-computer-runtime.mjs win32 x64",
     "build": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite build",
+    "build:win": "pnpm prepare:fonts:win && pnpm prepare:computer:win && pnpm build:shared && pnpm build:core:win && electron-vite build --mode win32",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "pnpm typecheck",
     "test": "node --test --experimental-strip-types test/*.test.ts",
     "package:dir": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac dmg zip --publish never",
-    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never",
+    "package:win": "pnpm build:win && electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never",
     "cloud-acceptance": "node scripts/cloud-acceptance.mjs"
   },
   "dependencies": {

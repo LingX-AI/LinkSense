@@ -57,7 +57,8 @@ mac:
     - from: resources/computer
       to: computer
       filter:
-        - bin/**
+        - bin/agent-desktop
+        - bin/agent-desktop-macos-helper
         - LICENSE
         - NOTICE.txt
 

@@ -25,14 +25,23 @@ pnpm desktop-next:build
 
 ### Windows x64
 
-Use native x64 Windows, Node 24, the workspace pnpm version, rustup with
-the MSVC toolchain pinned in `rust-toolchain.toml`, Visual Studio C++ Build
-Tools and a Windows SDK. From the repository root, after installing dependencies:
+`pnpm desktop-next:package:win` builds the per-user NSIS installer. It can run
+on x64 Windows or cross-build from macOS/Linux. From the repository root, after
+installing dependencies:
 
-```powershell
-pnpm --filter @linksense/desktop-next exec node -e "require('electron')"
+```bash
 pnpm desktop-next:package:win
 ```
+
+Native Windows builds need Node 24, the workspace pnpm version, rustup with the
+toolchain pinned in `rust-toolchain.toml`, Visual Studio C++ Build Tools and a
+Windows SDK. Cross-builds also need `cargo install cargo-xwin` and
+`rustup target add x86_64-pc-windows-msvc`.
+
+The Windows target prepares its own OPPO Sans files, Computer Use runtime,
+x64 Rust Core and Windows Electron. `electron-builder.win.yml` clears the host
+`electronDist` so packaging never places the macOS Electron binary inside the
+Windows app.
 
 The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
 Computer Use, and the original OPPO Sans font and notice. It registers

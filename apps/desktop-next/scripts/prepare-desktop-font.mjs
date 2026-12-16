@@ -57,4 +57,4 @@ export async function prepareDesktopFont({
   }
 }
 
-if (import.meta.main) await prepareDesktopFont()
+if (import.meta.main) await prepareDesktopFont({ platform: process.argv[2] ?? process.platform })

@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -14,9 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const target = join(root, 'resources', 'computer')
-const windows = process.platform === 'win32'
-const binary = join(target, 'bin', windows ? 'agent-desktop.exe' : 'agent-desktop')
+const defaultTarget = join(root, 'resources', 'computer')
 
 const runtimeUrl =
   'https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.0/agent-desktop-v1.4.0'
@@ -36,7 +35,41 @@ const artifacts = {
   },
 }
 
-async function ensureAttribution(artifact) {
+export function computerRuntimeArtifact(platform, arch) {
+  return artifacts[`${platform}-${arch}`]
+}
+
+export function computerRuntimeExecutables(platform) {
+  return platform === 'win32' ? ['agent-desktop.exe'] : ['agent-desktop', 'agent-desktop-macos-helper']
+}
+
+function fileDigest(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function runtimeStampPath(target, platform, arch) {
+  return join(target, 'bin', `.agent-desktop-${platform}-${arch}.json`)
+}
+
+function runtimeReady(target, artifact, platform, arch) {
+  try {
+    const stamp = JSON.parse(readFileSync(runtimeStampPath(target, platform, arch), 'utf8'))
+    if (
+      stamp.version !== '1.4.0' ||
+      stamp.platform !== platform ||
+      stamp.arch !== arch ||
+      stamp.archiveSha256 !== artifact.sha256
+    ) return false
+    return computerRuntimeExecutables(platform).every(name => {
+      const path = join(target, 'bin', name)
+      return existsSync(path) && fileDigest(path) === stamp.files?.[name]
+    })
+  } catch {
+    return false
+  }
+}
+
+async function ensureAttribution(target, artifact) {
   const licensePath = join(target, 'LICENSE')
   const noticePath = join(target, 'NOTICE.txt')
   if (existsSync(licensePath) && existsSync(noticePath)) return
@@ -64,51 +97,63 @@ async function ensureAttribution(artifact) {
   }
 }
 
-if (process.platform !== 'darwin' && !windows) {
-  console.log('[computer] agent-desktop runtime is prepared on macOS and Windows x64')
-  process.exit(0)
-}
+export async function prepareComputerRuntime({
+  platform = process.platform,
+  arch = process.arch,
+  target = defaultTarget,
+} = {}) {
+  if (platform !== 'darwin' && platform !== 'win32') {
+    console.log('[computer] agent-desktop runtime is prepared on macOS and Windows x64')
+    return
+  }
 
-const artifact = artifacts[`${process.platform}-${process.arch}`]
-if (!artifact) throw new Error(`Unsupported desktop target: ${process.platform}-${process.arch}`)
+  const artifact = computerRuntimeArtifact(platform, arch)
+  if (!artifact) throw new Error(`Unsupported desktop target: ${platform}-${arch}`)
 
-if (existsSync(binary)) {
+  if (runtimeReady(target, artifact, platform, arch)) {
+    await ensureAttribution(target, artifact)
+    console.log(`[computer] agent-desktop 1.4.0 is ready for ${platform}-${arch}`)
+    return
+  }
+
+  mkdirSync(join(target, 'bin'), { recursive: true })
+  const work = mkdtempSync(join(tmpdir(), 'linksense-computer-runtime-'))
   try {
-    const version = execFileSync(binary, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim()
-    if (version === 'agent-desktop 1.4.0') {
-      await ensureAttribution(artifact)
-      console.log('[computer] agent-desktop 1.4.0 is ready')
-      process.exit(0)
+    console.log(`[computer] downloading agent-desktop 1.4.0 for ${platform}-${arch}`)
+    const response = await fetch(artifact.url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
+    if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    if (digest !== artifact.sha256) {
+      throw new Error(`agent-desktop checksum mismatch: ${digest}`)
     }
-  } catch {
-    // Replace an incomplete or non-executable runtime below.
+    const archive = join(work, 'agent-desktop.tar.gz')
+    writeFileSync(archive, bytes)
+    execFileSync('tar', ['-xzf', archive, '-C', work], { stdio: 'inherit' })
+    const files = {}
+    for (const name of computerRuntimeExecutables(platform)) {
+      const source = join(work, name)
+      if (!existsSync(source)) throw new Error(`Runtime archive is missing ${name}`)
+      const destination = join(target, 'bin', name)
+      copyFileSync(source, destination)
+      if (platform !== 'win32') chmodSync(destination, 0o755)
+      files[name] = fileDigest(destination)
+    }
+    await ensureAttribution(target, artifact)
+    writeFileSync(runtimeStampPath(target, platform, arch), JSON.stringify({
+      version: '1.4.0',
+      platform,
+      arch,
+      archiveSha256: artifact.sha256,
+      files,
+    }, null, 2) + '\n')
+    console.log(`[computer] agent-desktop 1.4.0 prepared for ${platform}-${arch}`)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
   }
 }
 
-mkdirSync(join(target, 'bin'), { recursive: true })
-const work = mkdtempSync(join(tmpdir(), 'linksense-computer-runtime-'))
-try {
-  console.log(`[computer] downloading agent-desktop 1.4.0 for ${process.arch}`)
-  const response = await fetch(artifact.url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
-  if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
-  const digest = createHash('sha256').update(bytes).digest('hex')
-  if (digest !== artifact.sha256) {
-    throw new Error(`agent-desktop checksum mismatch: ${digest}`)
-  }
-  const archive = join(work, 'agent-desktop.tar.gz')
-  writeFileSync(archive, bytes)
-  execFileSync('tar', ['-xzf', archive, '-C', work], { stdio: 'inherit' })
-  const executables = windows ? ['agent-desktop.exe'] : ['agent-desktop', 'agent-desktop-macos-helper']
-  for (const name of executables) {
-    const source = join(work, name)
-    if (!existsSync(source)) throw new Error(`Runtime archive is missing ${name}`)
-    const destination = join(target, 'bin', name)
-    copyFileSync(source, destination)
-    if (!windows) chmodSync(destination, 0o755)
-  }
-  await ensureAttribution(artifact)
-  console.log('[computer] agent-desktop 1.4.0 prepared')
-} finally {
-  rmSync(work, { recursive: true, force: true })
+if (import.meta.main) {
+  const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
+  await prepareComputerRuntime({ platform, arch })
 }
