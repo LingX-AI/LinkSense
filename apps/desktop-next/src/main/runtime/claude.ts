@@ -43,6 +43,14 @@ export function claudeModelChoices(models: ModelInfo[], selected: string) {
   return { choices: [...byTarget.values()], current: byTarget.get(target)?.value ?? selected }
 }
 
+export function claudeKeychainHome(
+  sourceHome: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+) {
+  if (platform !== 'darwin' || !sourceHome) return undefined
+  return { HOME: sourceHome, USERPROFILE: sourceHome }
+}
+
 const sessionSettings = z.object({
   applied: z.object({ model: z.string().optional(), effort: z.string().nullish() }),
 })

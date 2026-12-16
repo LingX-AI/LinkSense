@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
 import { CodexDriver, providerModelChoices } from '../src/main/runtime/codex.ts'
-import { ClaudeDriver } from '../src/main/runtime/claude.ts'
+import { ClaudeDriver, claudeKeychainHome } from '../src/main/runtime/claude.ts'
 import { childAgents } from '../src/renderer/src/runtimePresentation.ts'
 import { array, object, questionForm, type RuntimeSink } from '../src/main/runtime/protocol.ts'
 import type { Part } from '../src/shared/protocol.ts'
@@ -287,6 +287,15 @@ test('Claude changes model, effort and permission mode on the current streaming 
   await d.consume()
   assert.equal((await first).stopReason, 'end_turn')
 })
+
+test('Claude keeps the macOS login home for its own Keychain access', () => {
+  assert.deepEqual(claudeKeychainHome('/Users/example', 'darwin'), {
+    HOME: '/Users/example', USERPROFILE: '/Users/example',
+  })
+  assert.equal(claudeKeychainHome('/Users/example', 'win32'), undefined)
+  assert.equal(claudeKeychainHome(undefined, 'darwin'), undefined)
+})
+
 test('Claude exposes all model effort levels and overrides an inherited effort only for the session', async () => {
   const h = harness()
   const driver = new ClaudeDriver(h.sink, { CLAUDE_CODE_EFFORT_LEVEL: 'max' })

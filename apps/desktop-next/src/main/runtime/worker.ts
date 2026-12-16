@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { CodexDriver } from './codex'
-import { ClaudeDriver } from './claude'
+import { ClaudeDriver, claudeKeychainHome } from './claude'
 import { resolveClaudeBinary } from '../claude-binary'
 import { mcpConfigForSession } from '../local-mcp'
 import {
@@ -32,6 +32,8 @@ if (provider === 'claude' && home && !process.env.LINKSENSE_CLAUDE_BIN) {
   if (binary) process.env.LINKSENSE_CLAUDE_BIN = binary
   else delete process.env.LINKSENSE_CLAUDE_BIN
 }
+const keychainHome = provider === 'claude' ? claudeKeychainHome(home) : undefined
+if (keychainHome) Object.assign(process.env, keychainHome)
 const linkedMcp = home && codex && dataDir ? () => mcpConfigForSession({ home, codex, dataDir }) : undefined
 let sequence = 0
 const pending = new Map<
