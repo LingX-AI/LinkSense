@@ -1,0 +1,31 @@
+{
+  "name": "@linksense/install-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "tsx manager.ts",
+    "test": "node --import tsx --test *.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build:native": "tsx scripts/build-manager.ts"
+  },
+  "pnpm": {
+    "supportedArchitectures": {
+      "os": ["darwin", "linux"],
+      "cpu": ["x64", "arm64"],
+      "libc": ["glibc"]
+    }
+  },
+  "dependencies": {
+    "tui": "0.5.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "scriptc": "0.6.0",
+    "tsx": "4.23.2",
+    "typescript": "5.9.3"
+  }
+}

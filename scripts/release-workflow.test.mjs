@@ -102,15 +102,13 @@ test("installer platform suites exercise the manager event channel on native and
 })
 
 function checkManagerToolchain(steps, command) {
-  const setup = steps.find(step => step.uses?.startsWith("actions/setup-go@"))
-  assert.ok(setup, "Do not rely on a preinstalled Go toolchain on the host")
-  assert.match(setup.uses, /^actions\/setup-go@[a-f0-9]{40}$/u)
+  const setup = steps.find(step => step.uses?.startsWith("pnpm/action-setup@"))
+  assert.ok(setup, "Do not rely on a preinstalled pnpm toolchain on the host")
+  assert.match(setup.uses, /^pnpm\/action-setup@[a-f0-9]{40}$/u)
   assert.equal(setup.if, command.if)
   assert.ok(steps.indexOf(setup) < steps.indexOf(command))
-  assert.equal(setup.with["go-version"], "1.26.12")
-  assert.equal(setup.with.cache, false)
-  assert.equal(command.env.GOTOOLCHAIN, "local")
-  assert.equal(command.env.CGO_ENABLED, "0")
+  assert.equal(setup.with.version, "12.25.1")
+  assert.equal(setup.with.run_install, false)
 }
 
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
@@ -125,8 +123,8 @@ test("installer platform jobs distinguish native scripts, distribution container
   }
   const native = platforms.jobs["native-scripts"].steps
   const upload = native.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
-  const manager = native.slice(upload + 1).find(step => step.run === "go test -mod=readonly ./...")
-  assert.ok(manager, "Run native Go tests after saving the shell reports")
+  const manager = native.slice(upload + 1).find(step => step.run?.includes("pnpm test"))
+  assert.ok(manager, "Run native manager tests after saving the shell reports")
   assert.equal(manager["working-directory"], "deploy/release")
   assert.equal(manager["continue-on-error"], undefined)
   assert.equal(manager.if, "${{ !cancelled() }}")
@@ -172,13 +170,12 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(build.run, /Dockerfile\.web/u)
   assert.doesNotMatch(build.run, /--push|--load|registry\.insecure|type=registry|push=true/u)
   const check = ubuntu.steps.find(step => step.run?.includes("installer-candidate-smoke.mjs"))
-  const managerBuild = ubuntu.steps.find(step => step.run?.includes("go build"))
+  const managerBuild = ubuntu.steps.find(step => step.run?.includes("pnpm build:native"))
   assert.equal(managerBuild.if, "inputs.manager")
   checkManagerToolchain(ubuntu.steps, managerBuild)
   assert.equal(managerBuild["working-directory"], "deploy/release")
   assert.ok(ubuntu.steps.indexOf(build) < ubuntu.steps.indexOf(managerBuild) && ubuntu.steps.indexOf(managerBuild) < ubuntu.steps.indexOf(check))
-  assert.match(managerBuild.run, /-o [.]\/linksense-manager [.]$/mu)
-  assert.match(managerBuild.run, /-buildvcs=false/u)
+  assert.match(managerBuild.run, /pnpm install --frozen-lockfile/u)
   assert.ok(lifecycle.jobs.assets.steps.at(-1).with.path.split("\n").includes("published-assets/"))
   assert.match(check.run, /elif \[ "\$MANAGER" = true \]; then\s+args\[0\]=published-assets/u)
   assert.equal(check.env.MANAGER, "${{ inputs.manager }}")

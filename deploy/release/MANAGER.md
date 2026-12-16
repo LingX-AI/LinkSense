@@ -12,8 +12,8 @@ session. On macOS, run it as your Docker Desktop user. Choose Core or Full
 for a new installation. Existing installations open the maintenance menu.
 Press `q` to leave the menu.
 
-The manager is a single Go executable for Linux and macOS on AMD64 and ARM64.
-Bubble Tea handles terminal input and output. The executable embeds this
+The manager is a TypeScript executable compiled to native code with Vercel's
+`tui` renderer for Linux and macOS on AMD64 and ARM64. The executable embeds this
 directory's installer, host helpers and CLI, so interactive and scripted runs
 use the same validation, locks, backups, checkpoints and readiness checks.
 The existing [shell commands](../../Install.md) remain available for automation.
@@ -93,6 +93,10 @@ speed and remaining time refer to the displayed layer. Stale estimates
 disappear automatically. Ctrl+C requests cancellation while safe.
 During configuration writes in repair, migrations and other protected
 operations, wait for completion.
+
+Use `--simulate` to preview the complete progress experience without Docker,
+network access or filesystem changes. It is safe on a host missing every
+runtime prerequisite and supports both `core` and `full` editions.
 After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
 operation. Conflicting or absent checkpoints stop recovery.
 
@@ -175,11 +179,12 @@ Review diagnostics privately before sharing them.
 
 ## Package and verify downloads
 
-From the repository root, prepare the pinned Go toolchain and module cache.
-The packaging step runs offline and requires a new output directory.
+From the repository root, install the pinned Node dependencies. The packaging
+step builds native executables for all four targets and requires a new output
+directory. Cross compilation requires the matching `scriptc` target toolchain.
 
 ```sh
-(cd deploy/release && GOTOOLCHAIN=go1.26.12 go mod download)
+pnpm --dir deploy/release install --frozen-lockfile --ignore-workspace
 scripts/package-install-manager.sh ./manager-packages
 node scripts/prepare-manager-bootstrap.mjs ./manager-packages
 ```
@@ -193,8 +198,8 @@ The launcher uses curl, tar and either sha256sum or shasum.
 
 ## Verify a candidate
 
-Run `go test -race ./...` and `go vet ./...` in this directory with the pinned
-toolchain, then `pnpm test:deployment` from the repository root. The manual
+Run `pnpm --dir deploy/release test` and `pnpm --dir deploy/release typecheck`,
+then `pnpm test:deployment` from the repository root. The manual
 Installer lifecycle workflow with `manager=true` runs the manager through
 its JSON interface on disposable native Linux runners. It uses the original
 published release files by default. Enable `source_images` to exercise the
