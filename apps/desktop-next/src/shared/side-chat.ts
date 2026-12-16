@@ -5,7 +5,23 @@ const ulid = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/u)
 const sourceText = z.string().trim().min(1).max(sideChatSelectionMaximumLength)
 export const sideChatHistoryLimit = 8
 export const sideChatReplyLimit = 24_000
-const question = z.string().trim().min(1).max(12_000)
+export const sideChatMainMessageLimit = 12_000
+const question = z.string().trim().max(12_000)
+export const sideChatAttachmentSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('image'),
+    name: z.string().trim().min(1).max(255),
+    mime_type: z.string().min(1).max(160),
+    data: z.string().min(1).max(14_000_000),
+  }),
+  z.strictObject({
+    type: z.literal('file'),
+    name: z.string().trim().min(1).max(255),
+    path: z.string().min(1).max(4096),
+  }),
+])
+export type SideChatAttachment = z.infer<typeof sideChatAttachmentSchema>
+const attachments = z.array(sideChatAttachmentSchema).max(20).optional()
 const history = z.array(z.strictObject({
   role: z.enum(['user', 'assistant']),
   text: z.string().min(1).max(sideChatReplyLimit),
@@ -17,17 +33,32 @@ export const sideChatRequestSchema = z.discriminatedUnion('location', [
     agent: z.enum(['codex', 'claude']),
     model: z.string().min(1).max(256).optional(),
     effort: z.string().min(1).max(32).optional(),
-    question, history,
+    question, attachments, history,
   }),
   z.strictObject({
     location: z.literal('cloud'), requestId: z.uuid(), taskId: z.uuid(),
     source: z.strictObject({ messageId: z.uuid(), text: sourceText }),
     accountScope: z.string().min(1).max(2000),
-    question,
+    question, attachments,
   }),
-])
+]).refine(input => input.question.length > 0 || (input.attachments?.length ?? 0) > 0,
+  { message: 'SIDE_CHAT_EMPTY', path: ['question'] })
 export type SideChatRequest = z.infer<typeof sideChatRequestSchema>
 export type SideChatLocalRequest = Extract<SideChatRequest, { location: 'local' }>
 export type SideChatHistory = z.infer<typeof history>
-export type SideChatTarget = Omit<SideChatLocalRequest, 'requestId' | 'question' | 'history'> |
-  Omit<Extract<SideChatRequest, { location: 'cloud' }>, 'requestId' | 'question'>
+export type SideChatTarget = Omit<SideChatLocalRequest, 'requestId' | 'question' | 'attachments' | 'history'> |
+  Omit<Extract<SideChatRequest, { location: 'cloud' }>, 'requestId' | 'question' | 'attachments'>
+
+export const sideChatActionSchema = z.strictObject({
+  requestId: z.uuid(),
+  actionId: z.uuid(),
+  kind: z.literal('send_to_main_chat'),
+  text: z.string().trim().min(1).max(sideChatMainMessageLimit),
+})
+export type SideChatAction = z.infer<typeof sideChatActionSchema>
+
+export const sideChatActionResultSchema = z.strictObject({
+  requestId: z.uuid(),
+  actionId: z.uuid(),
+  ok: z.boolean(),
+})

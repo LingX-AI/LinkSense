@@ -465,6 +465,9 @@ export interface LinkSenseApi {
   askSideChat(input: import('./side-chat').SideChatRequest): Promise<string>
   stopSideChat(requestId: string): Promise<void>
   onSideChatReply(callback: (reply: { requestId: string; text: string }) => void): () => void
+  onSideChatAction(
+    callback: (action: import('./side-chat').SideChatAction) => Promise<{ ok: boolean } | null>,
+  ): () => void
   linksenseCloudFileMetadata(
     path: string,
   ): Promise<import('./linksense').LinkSenseCloudPickedFile>

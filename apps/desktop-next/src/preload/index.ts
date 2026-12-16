@@ -116,6 +116,25 @@ const api: LinkSenseApi = {
     return () => ipcRenderer.off('side-chat:reply', listener)
   },
 
+  onSideChatAction(callback) {
+    const listener = async (_event: Electron.IpcRendererEvent, action: Parameters<typeof callback>[0]) => {
+      let result: { ok: boolean } | null = null
+      try {
+        result = await callback(action)
+      } catch {
+        result = { ok: false }
+      }
+      if (!result) return
+      ipcRenderer.send('side-chat:action-result', {
+        requestId: action.requestId,
+        actionId: action.actionId,
+        ok: result.ok === true,
+      })
+    }
+    ipcRenderer.on('side-chat:action', listener)
+    return () => ipcRenderer.off('side-chat:action', listener)
+  },
+
   linksenseCloudFileMetadata(path) {
     return ipcRenderer.invoke('linksense:cloud:file-metadata', path)
   },

@@ -19,11 +19,13 @@ export const browserAnnotationNoteLimit = 1_200
 const address = z.string().max(desktopBrowserUrlLimit)
 const id = z.uuid()
 export const desktopBrowserCommandSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('show') }),
   z.strictObject({ type: z.literal('open'), url: address }),
   z.strictObject({ type: z.literal('navigate'), id, url: address }),
   z.strictObject({ type: z.enum(['select', 'close']), id }),
   z.strictObject({ type: z.enum(['new-tab', 'hide', 'back', 'forward', 'reload', 'stop', 'external', 'focus-page']) }),
   z.strictObject({ type: z.literal('bounds'), bounds: viewBoundsSchema }),
+  z.strictObject({ type: z.literal('occlude'), occluded: z.boolean() }),
 ])
 export type DesktopBrowserCommand = z.infer<typeof desktopBrowserCommandSchema>
 
@@ -41,6 +43,7 @@ export interface DesktopBrowserState {
   visible: boolean
   activeId: string | null
   tabs: DesktopBrowserTab[]
+  activation: number
   addressFocus: number
   atTabLimit: boolean
   annotation: DesktopBrowserAnnotationState

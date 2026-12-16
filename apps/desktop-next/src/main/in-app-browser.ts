@@ -9,6 +9,7 @@ import {
   type DesktopBrowserState, type DesktopBrowserTab,
 } from '../shared/in-app-browser'
 import { fitViewBounds, type ViewBounds } from '../shared/view-bounds'
+import type { InAppBrowserAutomationHost } from './in-app-browser-automation.ts'
 
 type BrowserTab = Omit<DesktopBrowserTab, 'canGoBack' | 'canGoForward'> & {
   view: WebContentsView | null
@@ -22,8 +23,10 @@ export class InAppBrowser {
   private tabs: BrowserTab[] = []
   private active: BrowserTab | null = null
   private visible = false
+  private occluded = false
   private bounds: ViewBounds | null = null
   private attached: WebContentsView | null = null
+  private activation = 0
   private addressFocus = 0
   private atTabLimit = false
   private queued = false
@@ -39,6 +42,7 @@ export class InAppBrowser {
     return {
       visible: this.visible,
       activeId: this.active?.id ?? null,
+      activation: this.activation,
       addressFocus: this.addressFocus,
       atTabLimit: this.atTabLimit,
       annotation: this.active?.annotation ?? { ...defaultDesktopBrowserAnnotationState },
@@ -54,6 +58,7 @@ export class InAppBrowser {
   }
 
   show(): void {
+    this.activation++
     if (!this.active) this.addTab(null)
     this.setVisible(true)
     this.focusAddress()
@@ -62,12 +67,87 @@ export class InAppBrowser {
   open(value: string): boolean {
     const url = browserUrl(value)
     if (!url) return false
+    this.activation++
     this.setVisible(true)
     const existing = this.tabs.find(tab => tab.url === url || tab.requestedUrl === url)
     if (existing) this.select(existing)
     else if (this.active && !this.active.requestedUrl) this.load(this.active, url)
     else this.addTab(url)
+    this.publish()
     return true
+  }
+
+  automation(): InAppBrowserAutomationHost {
+    const tabs = () => this.tabs.map((tab, index) => ({
+      id: tab.id, index, url: tab.url, title: tab.title, active: tab === this.active,
+    }))
+    const ensureVisible = () => {
+      if (!this.active) return
+      if (!this.visible) this.setVisible(true)
+      else this.place()
+    }
+    const waitForIdle = async (timeoutMs = 15_000) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        const tab = this.active
+        if (!tab) return
+        if (tab.error) throw new Error(`Browser page failed to load (${tab.error})`)
+        if (!tab.loading) return
+        await new Promise(resolve => setTimeout(resolve, 40))
+      }
+      throw new Error('Browser page load timed out')
+    }
+    return {
+      tabs,
+      ensureVisible,
+      activeWebContents: () => {
+        const contents = this.active?.view?.webContents
+        return contents && !contents.isDestroyed() ? contents : null
+      },
+      openInApp: async url => {
+        if (!this.open(url)) throw new Error('Invalid web address')
+        await waitForIdle()
+      },
+      navigate: async url => {
+        if (!this.active) this.addTab(url)
+        else this.load(this.active, url)
+        if (!this.visible) this.setVisible(true)
+        this.publish()
+        await waitForIdle()
+      },
+      newTab: async (url = null) => {
+        if (this.tabs.length >= desktopBrowserTabLimit) throw new Error('Browser tab limit reached')
+        this.addTab(url)
+        if (!this.visible) this.setVisible(true)
+        this.publish()
+        if (url) await waitForIdle()
+      },
+      selectTab: async index => {
+        const tab = this.tabs[index]
+        if (!tab) throw new Error('Browser tab not found')
+        if (!this.visible) this.setVisible(true)
+        this.select(tab)
+        await waitForIdle()
+      },
+      closeTab: async index => {
+        const tab = index === undefined ? this.active : this.tabs[index]
+        if (tab) this.close(tab)
+      },
+      goBack: async () => {
+        const tab = this.active
+        const contents = tab?.view?.webContents
+        if (!tab || !contents || contents.isDestroyed()) throw new Error('No active browser page')
+        if (!contents.navigationHistory.canGoBack()) throw new Error('Cannot go back')
+        const before = contents.getURL()
+        contents.navigationHistory.goBack()
+        const start = Date.now()
+        while (Date.now() - start < 1_000 && !tab.loading && contents.getURL() === before) {
+          await new Promise(resolve => setTimeout(resolve, 30))
+        }
+        await waitForIdle()
+      },
+      waitForIdle,
+    }
   }
 
   hide(): void {
@@ -190,8 +270,19 @@ export class InAppBrowser {
 
   handle(input: unknown): void | Promise<void> {
     const command = desktopBrowserCommandSchema.parse(input)
+    if (command.type === 'show') {
+      this.show()
+      return
+    }
     if (command.type === 'open') {
       if (!this.open(command.url)) throw new Error('Invalid web address')
+      return
+    }
+    if (command.type === 'occlude') {
+      if (this.occluded !== command.occluded) {
+        this.occluded = command.occluded
+        this.place()
+      }
       return
     }
     if (!this.visible) return
@@ -417,7 +508,7 @@ export class InAppBrowser {
 
   private place(): void {
     if (this.parent.isDestroyed()) return
-    const panel = this.visible && this.active && !this.active.error ? this.bounds : null
+    const panel = this.visible && !this.occluded && this.active && !this.active.error ? this.bounds : null
     const [width, height] = this.parent.getContentSize()
     const bounds = panel && fitViewBounds(panel, width, height, this.parent.webContents.getZoomFactor())
     const next = bounds && bounds.width > 0 && bounds.height > 0 ? this.active?.view ?? null : null

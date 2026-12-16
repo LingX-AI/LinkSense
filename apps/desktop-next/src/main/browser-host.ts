@@ -12,6 +12,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ListRootsRequestSchema }
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { BrowserControl, browserUrl, taskBrowserTarget, taskBrowserWindowArgs } from './browser-control.ts'
+import {
+  callInAppBrowserTool, inAppBrowserAutomationToolNames, openInAppBrowserTool,
+  type InAppBrowserAutomationHost,
+} from './in-app-browser-automation.ts'
 import { ComputerSession, DeviceAvailability } from './computer-mcp.ts'
 
 /** One task owns one isolated, visible browser. Tool discovery never opens it. */
@@ -27,6 +31,7 @@ class TaskBrowser {
   private official?: Awaited<ReturnType<typeof createConnection>>
   private readonly cwd: string
   private readonly getWorkArea?: () => Rectangle
+  private readonly getInApp?: () => InAppBrowserAutomationHost | null
   readonly computer: ComputerSession | null
 
   constructor(
@@ -34,11 +39,13 @@ class TaskBrowser {
     device: DeviceAvailability,
     computer: ComputerSession | null,
     getWorkArea?: () => Rectangle,
+    getInApp?: () => InAppBrowserAutomationHost | null,
   ) {
     this.cwd = cwd
     this.control = new BrowserControl(device)
     this.computer = computer
     this.getWorkArea = getWorkArea
+    this.getInApp = getInApp
   }
 
   private closeWindow(): Promise<void> {
@@ -130,6 +137,31 @@ class TaskBrowser {
 
   private async registerBrowserTools(proxy: Server) {
     const client = await this.client()
+    if (this.getInApp) {
+      proxy.setRequestHandler(ListToolsRequestSchema, async () => {
+        const { tools } = await client.listTools()
+        return {
+          tools: [
+            openInAppBrowserTool,
+            ...tools
+              .filter(tool => inAppBrowserAutomationToolNames.has(tool.name))
+              .map(tool => tool.name === 'browser_navigate'
+                ? { ...tool, description: 'Navigate the current LinkSense built-in browser tab to a URL.' }
+                : tool.name === 'browser_tabs'
+                  ? { ...tool, description: 'List, create, close, or select tabs in the LinkSense built-in browser.' }
+                  : tool.name === 'browser_snapshot'
+                    ? { ...tool, description: 'Capture an accessibility snapshot of the current LinkSense built-in browser page.' }
+                    : tool),
+          ],
+        }
+      })
+      proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+        const host = this.getInApp?.()
+        if (!host) return { isError: true, content: [{ type: 'text', text: 'Built-in browser is unavailable.' }] }
+        return callInAppBrowserTool(host, request.params.name, request.params.arguments, extra.signal)
+      })
+      return
+    }
     proxy.setRequestHandler(ListToolsRequestSchema, () => client.listTools())
     proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
@@ -181,9 +213,15 @@ export class BrowserHost {
   private origin = ''
   private readonly computerLaunch?: (taskId: string) => StdioServerParameters | null
   private readonly getWorkArea?: () => Rectangle
-  constructor(computerLaunch?: (taskId: string) => StdioServerParameters | null, getWorkArea?: () => Rectangle) {
+  private readonly getInApp?: () => InAppBrowserAutomationHost | null
+  constructor(
+    computerLaunch?: (taskId: string) => StdioServerParameters | null,
+    getWorkArea?: () => Rectangle,
+    getInApp?: () => InAppBrowserAutomationHost | null,
+  ) {
     this.computerLaunch = computerLaunch
     this.getWorkArea = getWorkArea
+    this.getInApp = getInApp
   }
   async start() {
     await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve))
@@ -196,7 +234,9 @@ export class BrowserHost {
     let task = this.tasks.get(taskId)
     if (!task) {
       const launch = this.computerLaunch?.(taskId)
-      task = new TaskBrowser(cwd, this.device, launch ? new ComputerSession(this.device, launch) : null, this.getWorkArea)
+      task = new TaskBrowser(
+        cwd, this.device, launch ? new ComputerSession(this.device, launch) : null, this.getWorkArea, this.getInApp,
+      )
       this.tasks.set(taskId, task)
     }
     return task

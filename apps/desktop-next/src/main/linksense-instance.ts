@@ -3,6 +3,7 @@ import {
   desktopInstanceDescriptorSchema,
   type DesktopInstanceDescriptor,
 } from '@linksense/shared/desktop-device'
+import { normalizeLinkSenseServerUrl } from '../shared/linksense-server-url.ts'
 
 const DESCRIPTOR_TIMEOUT_MS = 10_000
 const DESCRIPTOR_MAX_BYTES = 64 * 1024
@@ -31,27 +32,10 @@ function versionAtLeast(current: string, minimum: string): boolean {
 }
 
 export function normalizeLinkSenseOrigin(input: string): URL {
-  const value = input.trim()
-  if (!value) throw new Error('Enter a LinkSense server URL')
-
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new Error('Enter a valid HTTP or HTTPS URL')
-  }
-
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('LinkSense server URL must use HTTP or HTTPS')
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw new Error('LinkSense server URL cannot include credentials, a query, or a fragment')
-  }
-  if (url.pathname !== '/' && url.pathname !== '') {
-    throw new Error('LinkSense server URL must be an origin without a path')
-  }
-
-  return new URL(url.origin)
+  if (!input.trim()) throw new Error('Enter a LinkSense server URL')
+  const normalized = normalizeLinkSenseServerUrl(input)
+  if (!normalized) throw new Error('Enter a valid HTTP or HTTPS URL')
+  return new URL(normalized)
 }
 
 export async function inspectLinkSenseInstance(

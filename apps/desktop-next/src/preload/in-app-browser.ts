@@ -308,13 +308,13 @@ function renderPins() {
       ? `${label('selectedElement')}: ${annotation.label}` : annotation.label
     pin.title = pinLabel
     pin.setAttribute('aria-label', pinLabel)
-    pin.style.left = `${clamp(bounds.x - 9, 4, Math.max(4, window.innerWidth - 28))}px`
-    pin.style.top = `${clamp(bounds.y - 10, 4, Math.max(4, window.innerHeight - 28))}px`
+    pin.style.setProperty('--lsa-x', `${clamp(bounds.x - 9, 4, Math.max(4, window.innerWidth - 28))}px`)
+    pin.style.setProperty('--lsa-y', `${clamp(bounds.y - 10, 4, Math.max(4, window.innerHeight - 28))}px`)
     pin.addEventListener('pointerdown', event => {
       event.preventDefault()
       event.stopPropagation()
       active.selectedId = annotation.id
-      if (annotation.kind === 'element') openNote(annotation)
+      openNote(annotation)
       render()
       sendState()
     })
@@ -342,7 +342,13 @@ function openNote(annotation: BrowserAnnotation) {
   noteInput.placeholder = label('notePlaceholder')
   positionNote(annotation)
   renderSelection()
-  if (!captureMode) noteInput.focus({ preventScroll: true })
+  focusNoteInput()
+  window.requestAnimationFrame(focusNoteInput)
+}
+
+function focusNoteInput() {
+  if (captureMode || !note || note.hidden || !noteInput) return
+  if (document.activeElement !== noteInput) noteInput.focus({ preventScroll: true })
 }
 
 function closeNote() {
@@ -548,8 +554,8 @@ function openTextInput(point: Point) {
   input.className = 'lsa-text-input'
   input.maxLength = 240
   input.placeholder = label('text')
-  input.style.left = `${clamp(point.x, 8, Math.max(8, window.innerWidth - 220))}px`
-  input.style.top = `${clamp(point.y, 8, Math.max(8, window.innerHeight - 44))}px`
+  input.style.setProperty('--lsa-x', `${clamp(point.x, 8, Math.max(8, window.innerWidth - 220))}px`)
+  input.style.setProperty('--lsa-y', `${clamp(point.y, 8, Math.max(8, window.innerHeight - 44))}px`)
   input.addEventListener('pointerdown', event => event.stopPropagation())
   isolate(input)
   input.addEventListener('keydown', event => {
@@ -613,7 +619,12 @@ function applyLabels() {
   for (const element of host.querySelectorAll<HTMLElement>('[data-label]')) {
     const text = label(element.dataset.label!)
     if (text) {
-      element.title = text
+      if (element.matches('.lsa-toolbar .lsa-button')) {
+        element.dataset.tooltip = text
+        element.removeAttribute('title')
+      } else {
+        element.title = text
+      }
       element.setAttribute('aria-label', text)
     }
   }
@@ -896,12 +907,15 @@ function injectStyles() {
 #${rootId} .lsa-hover-box{border-style:dashed!important;opacity:.75!important}
 #${rootId} .lsa-svg{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;overflow:visible!important;pointer-events:none!important;z-index:3!important}
 #${rootId} .lsa-pins{position:absolute!important;inset:0!important;z-index:5!important;pointer-events:none!important}
-#${rootId} .lsa-pin{all:unset!important;position:absolute!important;width:22px!important;height:22px!important;display:grid!important;place-items:center!important;border-radius:7px!important;background:var(--lsa-accent)!important;color:#fff!important;font:600 12px/1 system-ui,sans-serif!important;box-shadow:0 2px 8px rgba(37,99,235,.35)!important;cursor:pointer!important;pointer-events:auto!important}
+#${rootId} .lsa-pin{all:unset!important;position:absolute!important;left:var(--lsa-x)!important;top:var(--lsa-y)!important;width:22px!important;height:22px!important;display:grid!important;place-items:center!important;border-radius:7px!important;background:var(--lsa-accent)!important;color:#fff!important;font:600 12px/1 system-ui,sans-serif!important;box-shadow:0 2px 8px rgba(37,99,235,.35)!important;cursor:pointer!important;pointer-events:auto!important}
 #${rootId}[data-mode=off] .lsa-pin{pointer-events:none!important}
 #${rootId} .lsa-note{position:absolute!important;z-index:8!important;display:flex!important;align-items:center!important;gap:6px!important;padding:5px!important;border:1px solid var(--lsa-border)!important;border-radius:12px!important;background:var(--lsa-bg)!important;box-shadow:var(--lsa-shadow)!important;pointer-events:auto!important}
 #${rootId} .lsa-note input{all:unset!important;flex:1!important;min-width:0!important;height:30px!important;padding:0 8px!important;color:var(--lsa-text)!important;font:13px/1.3 system-ui,sans-serif!important}
 #${rootId} .lsa-note input::placeholder{color:var(--lsa-muted)!important}
 #${rootId} .lsa-toolbar{position:absolute!important;left:50%!important;bottom:16px!important;transform:translateX(-50%)!important;z-index:10!important;display:flex!important;align-items:center!important;gap:2px!important;max-width:calc(100vw - 24px)!important;padding:4px!important;border:1px solid var(--lsa-border)!important;border-radius:12px!important;background:var(--lsa-bg)!important;box-shadow:var(--lsa-shadow)!important;pointer-events:auto!important}
+#${rootId} .lsa-toolbar .lsa-button{position:relative!important}
+#${rootId} .lsa-toolbar .lsa-button::after{content:attr(data-tooltip)!important;position:absolute!important;left:50%!important;bottom:calc(100% + 9px)!important;box-sizing:border-box!important;padding:7px 10px 8px!important;border-radius:11px!important;background:#303030!important;color:#f4f4f4!important;box-shadow:0 8px 24px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.1)!important;font:450 13px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;letter-spacing:-.005em!important;white-space:nowrap!important;pointer-events:none!important;opacity:0!important;visibility:hidden!important;transform:translate(-50%,3px) scale(.985)!important;transition:opacity .1s ease,transform .1s ease,visibility 0s linear .1s!important;z-index:20!important}
+#${rootId} .lsa-toolbar .lsa-button:is(:hover,:focus-visible)::after{opacity:1!important;visibility:visible!important;transform:translate(-50%,0) scale(1)!important;transition:opacity .13s cubic-bezier(.2,.75,.25,1) .28s,transform .13s cubic-bezier(.2,.75,.25,1) .28s,visibility 0s linear .28s!important}
 #${rootId} .lsa-button{all:unset!important;flex:none!important;width:30px!important;height:30px!important;display:grid!important;place-items:center!important;border-radius:8px!important;color:var(--lsa-muted)!important;cursor:pointer!important}
 #${rootId} .lsa-button svg{width:17px!important;height:17px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.8!important;stroke-linecap:round!important;stroke-linejoin:round!important}
 #${rootId} .lsa-button:hover{background:var(--lsa-hover)!important;color:var(--lsa-text)!important}
@@ -916,11 +930,13 @@ function injectStyles() {
 #${rootId} .lsa-popover-item svg{width:16px!important;height:16px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.8!important}
 #${rootId} .lsa-swatch{width:14px!important;height:14px!important;border-radius:50%!important;box-shadow:0 0 0 1px var(--lsa-border)!important}
 #${rootId} .lsa-line-sample{width:20px!important;border-radius:4px!important;background:currentColor!important}
-#${rootId} .lsa-text-input{all:unset!important;position:absolute!important;z-index:9!important;min-width:180px!important;height:34px!important;padding:0 9px!important;border:1px solid var(--lsa-accent)!important;border-radius:8px!important;background:var(--lsa-bg)!important;color:var(--lsa-text)!important;font:14px/1.3 system-ui,sans-serif!important;box-shadow:var(--lsa-shadow)!important;pointer-events:auto!important}
+#${rootId} .lsa-text-input{all:unset!important;position:absolute!important;left:var(--lsa-x)!important;top:var(--lsa-y)!important;z-index:9!important;min-width:180px!important;height:34px!important;padding:0 9px!important;border:1px solid var(--lsa-accent)!important;border-radius:8px!important;background:var(--lsa-bg)!important;color:var(--lsa-text)!important;font:14px/1.3 system-ui,sans-serif!important;box-shadow:var(--lsa-shadow)!important;pointer-events:auto!important}
 #${rootId} .lsa-toast{position:absolute!important;left:50%!important;bottom:64px!important;transform:translateX(-50%)!important;z-index:12!important;padding:6px 10px!important;border-radius:8px!important;background:var(--lsa-text)!important;color:var(--lsa-bg)!important;font:12px/1.3 system-ui,sans-serif!important;pointer-events:none!important}
 #${rootId} .lsa-toolbar[hidden],#${rootId} .lsa-note[hidden],#${rootId} .lsa-popover[hidden],#${rootId} .lsa-toast[hidden],#${rootId} .lsa-hover-box[hidden],#${rootId} .lsa-selection-box[hidden],#${rootId} .lsa-button[hidden],#${rootId} .lsa-count[hidden]{display:none!important}
 #${rootId}[data-capture=true] .lsa-chrome,#${rootId}[data-capture=true] .lsa-hit,#${rootId}[data-capture=true] .lsa-toolbar,#${rootId}[data-capture=true] .lsa-popover,#${rootId}[data-capture=true] .lsa-toast,#${rootId}[data-capture=true] .lsa-pins{display:none!important}
+#${rootId}[data-capture=true] .lsa-note:not([hidden]){display:flex!important;opacity:0!important;pointer-events:none!important}
 #${rootId}[data-capture=true] .lsa-element-outline{display:none!important}
+@media (prefers-reduced-motion:reduce){#${rootId} .lsa-toolbar .lsa-button::after{transition:none!important;transform:translate(-50%,0)!important}}
 `
   try { webFrame.insertCSS(css) } catch { /* Page CSP can reject the fallback, not the inserted sheet. */ }
   const style = document.createElement('style')

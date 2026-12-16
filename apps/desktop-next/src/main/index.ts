@@ -23,7 +23,7 @@ import { realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
-import { sideChatRequestSchema } from '../shared/side-chat'
+import { sideChatActionSchema, sideChatActionResultSchema, sideChatRequestSchema } from '../shared/side-chat'
 import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
 import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents'
 import { LocalRuntimes } from './local-runtimes'
@@ -79,6 +79,7 @@ import { ComputerHost } from './computer-host'
 import { ComputerPermissionGuide } from './computer-guide'
 import { computerPermission } from './computer-mcp'
 import { createDesktopShell } from './desktop-shell'
+import { SideChatToolHost } from './side-chat-tool-host'
 import {
   createSystemNotificationController,
   type NotificationController,
@@ -140,6 +141,11 @@ let win: BrowserWindow | null = null
 let inAppBrowser: InAppBrowser | null = null
 let core: CoreClient | null = null
 const sideChatRuns = new Map<string, AbortController>()
+const pendingSideChatActions = new Map<string, {
+  senderId: number
+  requestId: string
+  finish(ok: boolean): void
+}>()
 let coreGeneration = 0
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
@@ -180,7 +186,7 @@ const computerHost = new ComputerHost()
 const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId), () => {
   const display = win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()
   return display.workArea
-})
+}, () => inAppBrowser?.automation() ?? null)
 const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
   const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
@@ -376,6 +382,52 @@ function assertBrowserSender(event: Electron.IpcMainInvokeEvent) {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame)
     throw new Error('Untrusted browser controller')
 }
+
+function deliverSideChatToMain(
+  sender: Electron.WebContents,
+  requestId: string,
+  text: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (!win || sender !== win.webContents || sender.isDestroyed() || signal.aborted) return Promise.resolve(false)
+  const action = sideChatActionSchema.parse({
+    requestId,
+    actionId: randomUUID(),
+    kind: 'send_to_main_chat',
+    text,
+  })
+  return new Promise(resolve => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout>
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      pendingSideChatActions.delete(action.actionId)
+      resolve(ok)
+    }
+    const abort = () => finish(false)
+    timer = setTimeout(() => finish(false), 30_000)
+    signal.addEventListener('abort', abort, { once: true })
+    pendingSideChatActions.set(action.actionId, { senderId: sender.id, requestId, finish })
+    try {
+      sender.send('side-chat:action', action)
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+ipcMain.on('side-chat:action-result', (event, value) => {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return
+  const parsed = sideChatActionResultSchema.safeParse(value)
+  if (!parsed.success) return
+  const pending = pendingSideChatActions.get(parsed.data.actionId)
+  if (!pending || pending.senderId !== event.sender.id || pending.requestId !== parsed.data.requestId) return
+  pending.finish(parsed.data.ok)
+})
+
 ipcMain.handle('codex:windows-sandbox-status', event => {
   assertBrowserSender(event)
   if (process.platform !== 'win32') return 'failed'
@@ -773,6 +825,7 @@ function createWindow(): void {
     approvalSubscribers.clear()
     openTaskSubscribed = false
     for (const controller of sideChatRuns.values()) controller.abort()
+    for (const action of [...pendingSideChatActions.values()]) action.finish(false)
   }
   win.on('closed', () => {
     win = null
@@ -912,6 +965,7 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
   const report = (text: string) => {
     if (!signal.aborted && !event.sender.isDestroyed()) event.sender.send('side-chat:reply', { requestId: input.requestId, text })
   }
+  let localToolHost: SideChatToolHost | null = null
   try {
     if (input.location === 'cloud') {
       const client = linkSenseCloud
@@ -934,8 +988,12 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
       agent: 'codex', task_id: input.taskId, request_id: input.requestId,
     }, localModelRelay, catalog, capabilityDirs.codex)
     const { runLocalSideChat } = await import('./local-side-chat')
-    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report)
+    localToolHost = new SideChatToolHost(text =>
+      deliverSideChatToMain(event.sender, input.requestId, text, signal))
+    await localToolHost.start()
+    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url())
   } finally {
+    await localToolHost?.close()
     sideChatRuns.delete(input.requestId)
   }
 })

@@ -20,21 +20,27 @@ import {
   type ConversationEvent,
   type ConversationSessionStats,
 } from '@linksense/shared'
+import { randomUUID } from 'node:crypto'
+import { openAsBlob } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
 import { z } from 'zod'
 import { sideChatReplyLimit, type SideChatRequest } from '../shared/side-chat.ts'
 
-import type {
-  CloudRecalledMessage,
-  LinkSenseCloudConversation,
-  LinkSenseCloudConversationPage,
-  LinkSenseCloudDetail,
-  LinkSenseCloudFile,
-  LinkSenseCloudMessage,
-  LinkSenseCloudSendInput,
-  LinkSenseCloudSendReceipt,
-  LinkSenseCloudStreamState,
-  LinkSenseCloudTurn,
-} from '../shared/linksense'
+import {
+  pastedImageExtension,
+  pastedImageLimit,
+  type CloudRecalledMessage,
+  type LinkSenseCloudConversation,
+  type LinkSenseCloudConversationPage,
+  type LinkSenseCloudDetail,
+  type LinkSenseCloudFile,
+  type LinkSenseCloudMessage,
+  type LinkSenseCloudSendInput,
+  type LinkSenseCloudSendReceipt,
+  type LinkSenseCloudStreamState,
+  type LinkSenseCloudTurn,
+} from '../shared/linksense.ts'
 import {
   LinkSenseAuthClient,
   LinkSenseSessionExpiredError,
@@ -42,6 +48,7 @@ import {
 
 const JSON_LIMIT = 16 * 1024 * 1024
 const SSE_LIMIT = 4 * 1024 * 1024
+const SIDE_CHAT_FILE_LIMIT = 200 * 1024 * 1024
 const UUID = z.uuid()
 const renameTitleSchema = z.string().trim().pipe(conversationSchema.shape.title)
 const deltaPayload = z.object({ delta: z.string().optional() })
@@ -414,7 +421,7 @@ export class LinkSenseCloudClient {
   }
 
   async askSideChat(input: Extract<SideChatRequest, { location: 'cloud' }>, signal: AbortSignal, report: (text: string) => void) {
-    const { taskId, source, accountScope, question, requestId } = input
+    const { taskId, source, accountScope, question, requestId, attachments = [] } = input
     const selection = sideChatSelectionSchema.parse({
       source_message_id: source.messageId, selection_text: source.text, include_recent_messages: true,
     })
@@ -427,11 +434,44 @@ export class LinkSenseCloudClient {
         side.reference.source_message_id !== source.messageId ||
         side.reference.selection_text !== selection.selection_text) throw new Error('SIDE_CHAT_WRONG_SOURCE')
     const childId = side.conversation_id
+    for (const attachment of attachments) {
+      if (attachment.type === 'file') {
+        if (!path.isAbsolute(attachment.path)) throw new Error('SIDE_CHAT_ATTACHMENT_INVALID')
+        const name = path.basename(attachment.path)
+        if (!name || name === '.' || name === '..' || /[\u0000-\u001f\u007f]/u.test(name)) {
+          throw new Error('SIDE_CHAT_ATTACHMENT_INVALID')
+        }
+        const info = await stat(attachment.path)
+        if (!info.isFile() || info.size <= 0 || info.size > SIDE_CHAT_FILE_LIMIT) {
+          throw new Error('SIDE_CHAT_ATTACHMENT_INVALID')
+        }
+        await this.uploadAttachment(
+          childId,
+          name,
+          await openAsBlob(attachment.path),
+          accountScope,
+        )
+        continue
+      }
+      const extension = pastedImageExtension(attachment.mime_type)
+      const bytes = Uint8Array.from(Buffer.from(attachment.data, 'base64'))
+      if (!extension || bytes.length === 0 || bytes.length > pastedImageLimit) {
+        throw new Error('SIDE_CHAT_ATTACHMENT_INVALID')
+      }
+      await this.uploadAttachment(
+        childId,
+        `image-${randomUUID().slice(0, 8)}.${extension}`,
+        new Blob([bytes], { type: attachment.mime_type }),
+        accountScope,
+      )
+    }
+    const requestText = (question || attachments.map(attachment => attachment.name).join(', ')).slice(0, 20_000)
+    if (!requestText) throw new Error('SIDE_CHAT_EMPTY')
     const submitted = await this.auth.authorizedRequest(`/api/v1/conversations/${childId}/turns`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, signal,
       body: JSON.stringify({
         idempotency_key: requestId,
-        message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: question },
+        message_display: { kind: 'conversation_reference', reference_id: side.reference.id, request: requestText },
       }),
     }, accountScope)
     if (submitted.status !== 202) throw new Error('SIDE_CHAT_SEND_FAILED')

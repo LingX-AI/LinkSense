@@ -37,7 +37,8 @@
     "pi-acp": "0.0.36",
     "playwright": "1.63.0-alpha-2026-08-31",
     "smol-toml": "1.9.1",
-    "tar": "8.1.7"
+    "tar": "8.1.7",
+    "ufo": "^1.6.4"
   },
   "devDependencies": {
     "@base-ui/react": "1.6.0",
