@@ -52,6 +52,7 @@ test("release and verification workflows resolve every application Dockerfile fr
           assert.equal(step.with.source, ".");
           const plan = JSON.parse(execFileSync("docker", [
             "buildx", "bake", "--file", path.join(root, "deploy/docker/runner-bake.hcl"),
+            ...(step.with.load ? ["--load", ...step.with.set.trim().split("\n").flatMap(entry => ["--set", entry])] : []),
             "--print", ...step.with.targets.split(","),
           ], {
             cwd: root, env: { ...process.env, ARCHITECTURE: "amd64" }, encoding: "utf8",
@@ -62,6 +63,12 @@ test("release and verification workflows resolve every application Dockerfile fr
             assert.equal(path.resolve(root, target.context), root);
             dockerfiles.add(target.dockerfile);
             assert.deepEqual(target["cache-from"], [{ type: "gha", scope: `${name}-amd64` }]);
+            if (step.with.load) {
+              assert.deepEqual(target.tags, [`linksense-preflight-${name}:local`]);
+              assert.deepEqual(target.output, [{ type: "docker" }]);
+              assert.equal(target["cache-to"], undefined);
+              continue;
+            }
             assert.deepEqual(target["cache-to"], [
               { type: "gha", scope: `${name}-amd64`, mode: "min", timeout: "2m", "ignore-error": "true" },
             ]);

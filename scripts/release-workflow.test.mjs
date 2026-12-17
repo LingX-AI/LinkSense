@@ -407,14 +407,24 @@ test("Migrate runs the local Prisma and tsx scripts in order without invoking pn
 test("native application verification builds every thin image without publishing images or product Releases", () => {
   const verification = parse(readFileSync(path.join(root, ".github/workflows/verify-application-images.yml"), "utf8"))
   assert.deepEqual(Object.keys(verification.on), ["workflow_dispatch"])
-  assert.equal(verification.jobs.build.strategy.matrix.application.length, 5)
+  const { application } = verification.jobs.build.strategy.matrix
+  assert.deepEqual(application.map(entry => entry.name), ["api", "web", "migrate", "runner-worker"])
+  const bake = verification.jobs.build.steps.find(step => step.uses?.startsWith("docker/bake-action@"))
+  assert.equal(bake.if, "matrix.application.name == 'runner-worker'")
+  assert.equal(bake.with.files, "deploy/docker/runner-bake.hcl")
+  assert.equal(bake.with.targets, "runner,worker")
+  assert.equal(bake.with.push, false)
+  assert.equal(bake.with.load, true)
+  assert.equal(bake.env.ARCHITECTURE, "${{ matrix.platform.architecture }}")
   assert.deepEqual(verification.jobs.build.strategy.matrix.platform.map(p => p.runner), ["ubuntu-24.04", "ubuntu-24.04-arm"])
   const build = verification.jobs.build.steps.find(step => step.uses?.startsWith("docker/build-push-action@"))
+  assert.equal(build.if, "matrix.application.name != 'runner-worker'")
   assert.equal(build.with.push, false)
   assert.equal(build.with.load, true)
   assert.deepEqual(verification.jobs.build.permissions, { contents: "read", packages: "read" })
   assert.equal(verification.jobs.identities.needs, "build")
   const smoke = verification.jobs.build.steps.find(step => step.name?.startsWith("Check inherited tools"))
+  assert.match(smoke.run, /runner-worker\)[\s\S]+linksense-preflight-runner:local --version[\s\S]+IMAGE=linksense-preflight-worker:local[\s\S]+worker-isolation-smoke\.mjs/u)
   for (const [run, candidate] of [
     [smoke.run, '"$IMAGE"'],
     [parse(workflow).jobs.images.steps.find(step => step.name?.startsWith("Smoke-test")).run, '"$image"'],

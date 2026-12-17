@@ -91,8 +91,7 @@ jobs:
           - { name: api, dockerfile: deploy/docker/Dockerfile.api, target: runtime }
           - { name: web, dockerfile: deploy/docker/Dockerfile.web, target: runtime }
           - { name: migrate, dockerfile: deploy/docker/Dockerfile.api, target: migration }
-          - { name: runner, dockerfile: deploy/docker/Dockerfile.runner, target: controller }
-          - { name: worker, dockerfile: deploy/docker/Dockerfile.runner, target: worker }
+          - { name: runner-worker }
         platform:
           - { architecture: amd64, os: linux/amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, os: linux/arm64, runner: ubuntu-24.04-arm }
@@ -100,6 +99,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Build the application on its native architecture
+        if: matrix.application.name != 'runner-worker'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
@@ -114,8 +114,27 @@ jobs:
           sbom: false
           tags: linksense-preflight-${{ matrix.application.name }}:local
           cache-from: type=gha,scope=${{ matrix.application.name }}-${{ matrix.platform.architecture }}
+      - name: Build Runner and Worker with shared layers on the native host
+        if: matrix.application.name == 'runner-worker'
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7
+        env:
+          ARCHITECTURE: ${{ matrix.platform.architecture }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
+        with:
+          source: .
+          files: deploy/docker/runner-bake.hcl
+          targets: runner,worker
+          set: |
+            *.cache-to=
+            runner.tags=linksense-preflight-runner:local
+            worker.tags=linksense-preflight-worker:local
+          push: false
+          load: true
+          provenance: false
+          sbom: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: matrix.application.name == 'api'
+        if: matrix.application.name == 'api' || matrix.application.name == 'runner-worker'
         with:
           node-version: 24
       - name: Install the API voice fixture encoder
@@ -144,8 +163,9 @@ jobs:
               docker run --rm --network none --entrypoint cat "$IMAGE" /usr/share/nginx/html/build-info.json > "build-identities/web-$ARCHITECTURE.json"
               ;;
             migrate) docker run --rm --pull never --network none --env DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build --entrypoint ./node_modules/.bin/prisma "$IMAGE" --version ;;
-            runner) docker run --rm --network none --entrypoint node "$IMAGE" --version ;;
-            worker)
+            runner-worker)
+              docker run --rm --pull never --network none --entrypoint node linksense-preflight-runner:local --version
+              IMAGE=linksense-preflight-worker:local
               export LINKSENSE_SMOKE_AGENTS
               LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$IMAGE")
               node scripts/worker-isolation-smoke.mjs "$IMAGE"
@@ -170,6 +190,9 @@ jobs:
           pattern: application-identity-*
           path: build-identities
           merge-multiple: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - name: Require the same Web and API source identity on both architectures
         run: |
           node -e 'const fs=require("fs"); const files=fs.readdirSync("build-identities"); if(files.length!==4) throw Error("Missing native application identity"); const ids=files.map(file=>JSON.parse(fs.readFileSync("build-identities/"+file)).build_id); if(ids.some(id=>!/^[a-f0-9]{64}$/.test(id))||new Set(ids).size!==1) throw Error("Web/API build identities do not match")'
