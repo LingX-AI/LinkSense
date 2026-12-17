@@ -178,7 +178,6 @@
   overflow: hidden;
   width: min(320px, var(--available-width, 95vw));
   max-width: none;
-  max-height: min(75vh, var(--available-height, 95vh));
   padding: 0;
 }
 .session-review header,

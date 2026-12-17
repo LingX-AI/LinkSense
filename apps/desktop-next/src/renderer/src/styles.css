@@ -57,6 +57,7 @@
   --compact-menu-hover: color-mix(in srgb, var(--ls-primary) 8%, transparent);
   --compact-menu-separator: var(--desktop-divider);
   --compact-menu-shadow: 0 6px 20px rgba(17, 19, 20, 0.08);
+  --popup-max-height: min(320px, 42vh);
   --settings-card-bg: var(--ls-card);
 
   --titlebar: 46px;
@@ -4427,8 +4428,11 @@ body.workbench-resize-active * {
 }
 
 .popover.project-popover {
+  display: flex;
+  flex-direction: column;
   width: min(296px, var(--available-width));
 }
+.project-popover > :not(.project-list) { flex-shrink: 0; }
 .project-search {
   height: 38px;
   display: flex;
@@ -4457,6 +4461,7 @@ body.workbench-resize-active * {
   opacity: 0.55;
 }
 .project-list {
+  min-height: 0;
   max-height: 224px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4675,10 +4680,13 @@ body.workbench-resize-active * {
   z-index: 140;
   -webkit-app-region: no-drag;
 }
+.popover,
+.composer-command-panel {
+  max-height: min(var(--popup-max-height), var(--available-height, 100vh));
+}
 .popover {
   min-width: min(196px, var(--available-width, 95vw));
   max-width: min(320px, var(--available-width, 95vw));
-  max-height: min(62vh, var(--available-height, 95vh));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;
@@ -4692,15 +4700,14 @@ body.workbench-resize-active * {
 .popover:focus { outline: none; }
 .composer-command-panel {
   display: grid;
-  grid-auto-rows: minmax(0, auto);
   gap: 6px;
   width: min(266px, var(--anchor-width, 95vw), var(--available-width, 95vw));
-  max-height: min(324px, var(--available-height, 45vh));
   outline: none;
 }
 .composer-command-panel.has-preview {
   width: min(512px, var(--anchor-width, 95vw), var(--available-width, 95vw));
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+  grid-auto-rows: minmax(0, 1fr);
 }
 .composer-command-results.popover {
   display: flex;
@@ -4713,6 +4720,7 @@ body.workbench-resize-active * {
 }
 .composer-command-heading {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   padding: 4px 8px;
@@ -4725,7 +4733,9 @@ body.workbench-resize-active * {
   height: 22px;
   margin-left: -4px;
 }
-.composer-command-list {
+.composer-command-list,
+.composer-mention-list {
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4771,8 +4781,9 @@ body.workbench-resize-active * {
 .composer-command-preview.popover {
   align-self: start;
   min-width: 0;
+  min-height: 0;
   max-width: none;
-  max-height: min(180px, var(--available-height, 45vh));
+  max-height: min(180px, 100%);
   overflow: auto;
   padding: 9px 10px;
   color: var(--text-secondary);
@@ -4798,14 +4809,7 @@ body.workbench-resize-active * {
   min-width: 0;
   width: min(560px, var(--anchor-width, 95vw), var(--available-width, 95vw));
   max-width: var(--available-width, 95vw);
-  max-height: min(384px, var(--available-height, 45vh));
   overflow: hidden;
-}
-.composer-mention-list {
-  flex: 1;
-  min-width: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .composer-mention-row {
   display: flex;
@@ -5582,7 +5586,6 @@ body.workbench-resize-active * {
 .context-usage-arc { stroke: var(--brand); }
 .popover.context-usage-popup {
   width: min(352px, var(--available-width, 95vw));
-  max-height: min(74vh, var(--available-height, 74vh));
   padding: 9px 10px;
   border-radius: 12px;
   overscroll-behavior: contain;

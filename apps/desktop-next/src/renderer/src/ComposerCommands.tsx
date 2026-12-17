@@ -212,7 +212,7 @@ export function useComposerCommands({
     }}>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" anchor={anchor}
-          side="bottom" align="start" sideOffset={7} collisionPadding={10}
+          side="top" align="start" sideOffset={7} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
           <Popover.Popup className={'composer-command-panel' + (preview ? ' has-preview' : '')}
             initialFocus={false} finalFocus={false}>
