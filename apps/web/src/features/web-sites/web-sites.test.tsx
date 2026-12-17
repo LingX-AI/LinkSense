@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query"
 import {
   act,
   cleanup,
@@ -15,6 +19,7 @@ import { webSiteSchema, webSiteUpdateSchema } from "@linksense/shared"
 import i18n from "@/i18n"
 import { notify } from "@/components/feedback/notification"
 import { OfficePreviewShell } from "@/components/media/office-preview/office-preview-shell"
+import { pendingResponse } from "@/test/pending-response"
 import { SiteLibrary } from "./site-library"
 import { ConversationSiteCard } from "./conversation-site-card"
 import { SiteDialog } from "./site-dialog"
@@ -1365,7 +1370,9 @@ describe("website management", () => {
     )
     expect(screen.getByRole("button", { name: "发布为站点" })).toBeVisible()
   })
-  it("shows the existing site immediately when its original HTML is published, including after reopening", async () => {
+  it("checks the current site before showing a cached link when reopening", async () => {
+    const pending = pendingResponse()
+    let reopening = false
     const fetch = vi.fn(async (input: string, options?: RequestInit) => {
       expect(options?.method).toBe("GET")
       expect(
@@ -1373,6 +1380,7 @@ describe("website management", () => {
           "origin_file_id"
         )
       ).toBe(fileId)
+      if (reopening) return pending.promise
       return success({ items: [site], next_cursor: null })
     })
     vi.stubGlobal("fetch", fetch)
@@ -1399,7 +1407,12 @@ describe("website management", () => {
       screen.queryByRole("button", { name: "发布站点" })
     ).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "完成" }))
+    reopening = true
     await userEvent.click(screen.getByRole("button", { name: "发布为站点" }))
+    expect(
+      screen.queryByRole("textbox", { name: "站点链接" })
+    ).not.toBeInTheDocument()
+    pending.resolve(success({ items: [site], next_cursor: null }))
     expect(
       await screen.findByRole("heading", { name: "此网页已有站点" })
     ).toBeVisible()
@@ -1452,6 +1465,38 @@ describe("website management", () => {
     expect(
       await screen.findByRole("button", { name: "发布站点" })
     ).toBeEnabled()
+  })
+  it("keeps the publish form focused while rechecking the site on window focus", async () => {
+    const user = userEvent.setup()
+    const pending = pendingResponse()
+    const fetch = vi
+      .fn(() => pending.promise)
+      .mockResolvedValueOnce(success({ items: [], next_cursor: null }))
+    vi.stubGlobal("fetch", fetch)
+    mount(
+      <SiteShareButton
+        conversationId={id}
+        file={{
+          id: fileId,
+          name: "page.html",
+          size: 10,
+          download_available: true,
+          kind: "artifact",
+        }}
+      />
+    )
+    await user.click(screen.getByRole("button", { name: "发布为站点" }))
+    const name = await screen.findByRole("textbox", { name: "站点名称" })
+    const publish = screen.getByRole("button", { name: "发布站点" })
+    await user.type(name, " draft")
+    act(() => focusManager.onFocus())
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(publish).toBeDisabled())
+    expect(name).toHaveFocus()
+    await user.paste(" 2")
+    pending.resolve(success({ items: [], next_cursor: null }))
+    await waitFor(() => expect(publish).toBeEnabled())
+    expect(name).toHaveValue("page draft 2")
   })
   it("shows the created site's link when the same HTML is opened again after publishing", async () => {
     let published = false

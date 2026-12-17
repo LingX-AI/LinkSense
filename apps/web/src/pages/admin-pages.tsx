@@ -57,7 +57,12 @@ import {
   type DockerResourceServiceUsage,
 } from "@linksense/shared"
 
-import { ApiError, apiRequest, downloadApiFile } from "@/api/client"
+import {
+  ApiError,
+  apiRequest,
+  downloadApiFile,
+  isRetryableApiError,
+} from "@/api/client"
 import {
   auditConversationMetadataSchema,
   auditRecordSchema,
@@ -3997,27 +4002,37 @@ function RegistrationSettingsToggle({
   )
 }
 
+// Keep drafts during a temporary outage, but never retain the editor after
+// an authorization failure or an invalid response.
+function modelFormData<T>(query: {
+  data: T | undefined
+  error: Error | null
+}): T | undefined {
+  return !query.error || isRetryableApiError(query.error)
+    ? query.data
+    : undefined
+}
+
 function ModelSettingsPage() {
   const { t } = useTranslation()
   const { bootstrap } = useBootstrap()
   const knowledgeEnabled = bootstrap?.knowledge?.enabled !== false
   const [searchParams] = useSearchParams()
   const [selectedChannelId, setSelectedChannelId] = useState("")
-  const [selectedTab, setSelectedTab] = useState<ModelSettingsTab>(() => {
+  const [selection, setSelection] = useState<{
+    tab: ModelSettingsTab
+    refreshing: boolean
+  }>(() => {
     const requestedTab = searchParams.get("tab")
-    return isModelSettingsTab(requestedTab) ? requestedTab : "channels"
+    return {
+      tab: isModelSettingsTab(requestedTab) ? requestedTab : "channels",
+      refreshing: false,
+    }
   })
   const activeTab =
-    selectedTab === "knowledge" && !knowledgeEnabled ? "channels" : selectedTab
-  const [tabRenderVersions, setTabRenderVersions] = useState<
-    Record<ModelSettingsTab, number>
-  >({
-    channels: 0,
-    knowledge: 0,
-    voiceTranscription: 0,
-    imageGeneration: 0,
-    webSearch: 0,
-  })
+    selection.tab === "knowledge" && !knowledgeEnabled
+      ? "channels"
+      : selection.tab
   const modelProviderQuery = useQuery({
     queryKey: ["admin", "model-provider-settings"],
     queryFn: ({ signal }) =>
@@ -4061,7 +4076,8 @@ function ModelSettingsPage() {
       }),
   })
   const refreshTab = (nextTab: ModelSettingsTab) => {
-    setSelectedTab(nextTab)
+    const next = { tab: nextTab, refreshing: nextTab !== "webSearch" }
+    setSelection(next)
     if (nextTab === "webSearch") return
     const queries =
       nextTab === "knowledge"
@@ -4072,43 +4088,44 @@ function ModelSettingsPage() {
             ? [modelProviderQuery, imageGenerationQuery]
             : [modelProviderQuery]
     const markRefreshed = () => {
-      setTabRenderVersions((current) => ({
-        ...current,
-        [nextTab]: current[nextTab] + 1,
-      }))
+      setSelection((current) =>
+        current === next ? { ...current, refreshing: false } : current
+      )
     }
     void Promise.all(queries.map((query) => query.refetch())).then(
       markRefreshed,
       markRefreshed
     )
   }
+  // Only an explicit tab switch should replace an existing form with a loader.
+  // A focus or reconnect refetch must leave its dialog and inputs mounted.
+  const refreshingTab = selection.refreshing ? selection.tab : null
+  const modelSettings = modelFormData(modelProviderQuery)
+  const knowledgeSettings = modelFormData(knowledgeModelQuery)
+  const imageUnderstanding = modelFormData(imageUnderstandingQuery)
+  const imageGeneration = modelFormData(imageGenerationQuery)
+  const voiceTranscription = modelFormData(voiceTranscriptionQuery)
   const channelsLoading =
-    modelProviderQuery.isLoading ||
-    (activeTab === "channels" && modelProviderQuery.isFetching)
+    modelProviderQuery.isPending || refreshingTab === "channels"
   const knowledgeLoading =
-    knowledgeModelQuery.isLoading ||
-    imageUnderstandingQuery.isLoading ||
-    modelProviderQuery.isLoading ||
-    (activeTab === "knowledge" &&
-      (knowledgeModelQuery.isFetching ||
-        imageUnderstandingQuery.isFetching ||
-        modelProviderQuery.isFetching))
+    knowledgeModelQuery.isPending ||
+    imageUnderstandingQuery.isPending ||
+    modelProviderQuery.isPending ||
+    refreshingTab === "knowledge"
   const imageGenerationLoading =
-    imageGenerationQuery.isLoading ||
-    modelProviderQuery.isLoading ||
-    (activeTab === "imageGeneration" &&
-      (imageGenerationQuery.isFetching || modelProviderQuery.isFetching))
+    imageGenerationQuery.isPending ||
+    modelProviderQuery.isPending ||
+    refreshingTab === "imageGeneration"
   const voiceTranscriptionLoading =
-    voiceTranscriptionQuery.isLoading ||
-    modelProviderQuery.isLoading ||
-    (activeTab === "voiceTranscription" &&
-      (voiceTranscriptionQuery.isFetching || modelProviderQuery.isFetching))
+    voiceTranscriptionQuery.isPending ||
+    modelProviderQuery.isPending ||
+    refreshingTab === "voiceTranscription"
   return (
     <PageLayout
       title={t("settings.modelSettings")}
       description={t("settings.modelSettingsDescription")}
     >
-      {modelProviderQuery.data?.management_enabled === false && (
+      {modelSettings?.management_enabled === false && (
         <StatusBanner>{t("admin.modelProvider.readOnlyNotice")}</StatusBanner>
       )}
       <Tabs
@@ -4146,16 +4163,18 @@ function ModelSettingsPage() {
               }}
             />
           )}
-          {!channelsLoading &&
-            !modelProviderQuery.error &&
-            modelProviderQuery.data && (
-              <ModelProviderSettingsForm
-                key={`model-channels-${modelProviderQuery.data.revision}-${tabRenderVersions.channels}`}
-                settings={modelProviderQuery.data}
-                selectedChannelId={selectedChannelId}
-                onSelectedChannelChange={setSelectedChannelId}
-              />
-            )}
+          {!channelsLoading && modelSettings && (
+            <ModelProviderSettingsForm
+              key={
+                modelSettings.management_enabled === false
+                  ? "readonly"
+                  : "editable"
+              }
+              settings={modelSettings}
+              selectedChannelId={selectedChannelId}
+              onSelectedChannelChange={setSelectedChannelId}
+            />
+          )}
         </TabsContent>
         {knowledgeEnabled && (
           <TabsContent value="knowledge" className="min-w-0" keepMounted>
@@ -4176,17 +4195,13 @@ function ModelSettingsPage() {
                 }}
               />
             )}
-            {!knowledgeLoading &&
-              !modelProviderQuery.error &&
-              !knowledgeModelQuery.error &&
-              knowledgeModelQuery.data &&
-              modelProviderQuery.data && (
-                <KnowledgeModelSettingsForm
-                  key={`knowledge-models-${knowledgeModelQuery.data.revision}-${modelProviderQuery.data.revision}-${tabRenderVersions.knowledge}`}
-                  settings={knowledgeModelQuery.data}
-                  modelSettings={modelProviderQuery.data}
-                />
-              )}
+            {!knowledgeLoading && knowledgeSettings && modelSettings && (
+              <KnowledgeModelSettingsForm
+                key={`knowledge-models-${knowledgeSettings.revision}-${modelSettings.revision}`}
+                settings={knowledgeSettings}
+                modelSettings={modelSettings}
+              />
+            )}
             {!knowledgeLoading && imageUnderstandingQuery.error && (
               <ErrorState
                 message={getErrorMessage(imageUnderstandingQuery.error, t)}
@@ -4195,17 +4210,13 @@ function ModelSettingsPage() {
                 }}
               />
             )}
-            {!knowledgeLoading &&
-              !modelProviderQuery.error &&
-              !imageUnderstandingQuery.error &&
-              imageUnderstandingQuery.data &&
-              modelProviderQuery.data && (
-                <ImageUnderstandingSettingsForm
-                  key={`image-understanding-${imageUnderstandingQuery.data.revision}-${modelProviderQuery.data.revision}-${tabRenderVersions.knowledge}`}
-                  settings={imageUnderstandingQuery.data}
-                  modelSettings={modelProviderQuery.data}
-                />
-              )}
+            {!knowledgeLoading && imageUnderstanding && modelSettings && (
+              <ImageUnderstandingSettingsForm
+                key={`image-understanding-${imageUnderstanding.revision}-${modelSettings.revision}`}
+                settings={imageUnderstanding}
+                modelSettings={modelSettings}
+              />
+            )}
           </TabsContent>
         )}
         <TabsContent value="voiceTranscription" className="min-w-0" keepMounted>
@@ -4227,14 +4238,12 @@ function ModelSettingsPage() {
             />
           )}
           {!voiceTranscriptionLoading &&
-            !modelProviderQuery.error &&
-            !voiceTranscriptionQuery.error &&
-            voiceTranscriptionQuery.data &&
-            modelProviderQuery.data && (
+            voiceTranscription &&
+            modelSettings && (
               <VoiceTranscriptionSettingsForm
-                key={`voice-transcription-${voiceTranscriptionQuery.data.revision}-${modelProviderQuery.data.revision}-${tabRenderVersions.voiceTranscription}`}
-                settings={voiceTranscriptionQuery.data}
-                modelSettings={modelProviderQuery.data}
+                key={voiceTranscription.revision}
+                settings={voiceTranscription}
+                modelSettings={modelSettings}
               />
             )}
         </TabsContent>
@@ -4256,17 +4265,13 @@ function ModelSettingsPage() {
               }}
             />
           )}
-          {!imageGenerationLoading &&
-            !modelProviderQuery.error &&
-            !imageGenerationQuery.error &&
-            imageGenerationQuery.data &&
-            modelProviderQuery.data && (
-              <ImageGenerationSettingsForm
-                key={`image-generation-${imageGenerationQuery.data.revision}-${modelProviderQuery.data.revision}-${tabRenderVersions.imageGeneration}`}
-                settings={imageGenerationQuery.data}
-                modelSettings={modelProviderQuery.data}
-              />
-            )}
+          {!imageGenerationLoading && imageGeneration && modelSettings && (
+            <ImageGenerationSettingsForm
+              key={imageGeneration.revision}
+              settings={imageGeneration}
+              modelSettings={modelSettings}
+            />
+          )}
         </TabsContent>
       </Tabs>
     </PageLayout>

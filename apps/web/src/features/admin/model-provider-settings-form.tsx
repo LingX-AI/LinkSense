@@ -57,14 +57,16 @@ export function ModelProviderSettingsForm({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const { settings, pending, error, execute, clearError } =
-    useModelSettings(initial)
   const [editor, setEditor] = useState<EditorSelection | null>(null)
   const [deletion, setDeletion] = useState<
     | { kind: "model"; model: ManagedPricedModel }
     | { kind: "channel"; channel: ModelChannel }
     | null
   >(null)
+  const { settings, pending, error, execute, clearError } = useModelSettings(
+    initial,
+    editor !== null || deletion !== null
+  )
   const channel =
     settings.providers.find((provider) => provider.id === selectedChannelId) ??
     settings.providers[0]
