@@ -42,7 +42,7 @@ import type {
 import { fileServiceErrorFromApi } from "./file-service-error.js";
 import { ImagePreviewRequestError } from "./image-preview-error.js";
 import { imageGenerationErrorFromApi, imageGenerationErrorFromTransport } from "./image-generation-error.js";
-import { imageGenerationInternalPath, imageGenerationTransport, readImageGenerationResponse } from "./image-generation-http.js";
+import { fetchImageGeneration, imageGenerationInternalPath, readImageGenerationResponse } from "./image-generation-http.js";
 import { knowledgeSearchErrorFromApi } from "./knowledge-search-error.js";
 import { knowledgeServiceErrorFromApi } from "./knowledge-service-error.js";
 import { knowledgeDownloadInternalPath, knowledgeDownloadIssueInternalPath } from "./knowledge-download-relay.js";
@@ -748,11 +748,10 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     ownerId: string,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const response = await this.request(
-      imageGenerationInternalPath,
-      body,
-      ownerId,
-      signal,
+    const response = await fetchImageGeneration(
+      new URL(imageGenerationInternalPath, this.apiUrl),
+      this.requestOptions(imageGenerationInternalPath, body, ownerId, signal),
+      this.options.fetch,
     ).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error); });
     const responseBody = await readImageGenerationResponse(response);
     if (!response.ok) {
@@ -1008,6 +1007,19 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     callerSignal?: AbortSignal,
     timeoutOverrideMs?: number,
   ): Promise<Response> {
+    return (this.options.fetch ?? globalThis.fetch)(
+      new URL(pathname, this.apiUrl),
+      this.requestOptions(pathname, body, ownerId, callerSignal, timeoutOverrideMs),
+    );
+  }
+
+  private requestOptions(
+    pathname: string,
+    body: unknown,
+    ownerId: string,
+    callerSignal?: AbortSignal,
+    timeoutOverrideMs?: number,
+  ) {
     const timeoutMs = timeoutOverrideMs ?? (pathname === "/internal/runner/heartbeat" || pathname === "/internal/runner/start-settled" ||
       pathname === "/internal/runner/attachments-ready"
       ? 5_000
@@ -1029,22 +1041,19 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       this.stopController.signal,
       ...(callerSignal ? [callerSignal] : []),
     ]);
-    return (this.options.fetch ?? globalThis.fetch)(
-      new URL(pathname, this.apiUrl),
-      {
-        method: "POST",
-        ...(pathname === knowledgeDownloadInternalPath ? { redirect: "error" } : {}),
-        headers: {
-          authorization: `Bearer ${this.sharedSecret}`,
-          "content-type": "application/json",
-          ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
-          "x-linksense-owner-id": ownerId,
-          ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
-        },
-        body: JSON.stringify(body),
-        ...(pathname === imageGenerationInternalPath ? imageGenerationTransport(signal) : { signal }),
+    return {
+      method: "POST" as const,
+      ...(pathname === knowledgeDownloadInternalPath ? { redirect: "error" as const } : {}),
+      headers: {
+        authorization: `Bearer ${this.sharedSecret}`,
+        "content-type": "application/json",
+        ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
+        "x-linksense-owner-id": ownerId,
+        ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
       },
-    );
+      body: JSON.stringify(body),
+      signal,
+    };
   }
 }
 

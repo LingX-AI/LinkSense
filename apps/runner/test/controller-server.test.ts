@@ -3,6 +3,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { imageGenerationTimeouts, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
+import Fastify from "fastify"
+import { Agent } from "undici"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseRunnerConfig } from "../src/config.js"
@@ -956,9 +958,8 @@ describe("controller authentication and routing", () => {
     await server.close()
   })
 
-  it("relays image generation to the API with the full inference timeout", async () => {
-    const { server } = await createServer()
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+  it("relays image generation over HTTP through the worker and controller with the full inference timeout", async () => {
+    const api = Fastify()
     const apiResponse = {
       success: true,
       provider: "alibaba_bailian",
@@ -969,49 +970,51 @@ describe("controller authentication and routing", () => {
       currency: "USD",
       images: [],
     }
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(apiResponse), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    )
-    vi.stubGlobal("fetch", fetchMock)
+    const receive = vi.fn()
+    api.post("/internal/image-generation/generate", async (req) => {
+      receive(req.headers, req.body)
+      return apiResponse
+    })
+    const apiUrl = await api.listen({ host: "127.0.0.1", port: 0 })
+    const { server } = await createServer({ apiUrl })
+    const controllerUrl = await server.listen({ host: "127.0.0.1", port: 0 })
+    const root = await mkdtemp(path.join(tmpdir(), "linksense-image-relay-"))
+    roots.push(root)
+    const sink = new HttpRunnerEventSink(controllerUrl, ownerWorkerSecret(ownerId, secret),
+      new WorkspaceManager(root, undefined, { fixedOwnerId: ownerId }))
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    const dispatch = vi.spyOn(Agent.prototype, "dispatch")
+    const nativeFetch = vi.spyOn(globalThis, "fetch")
     const payload = {
       conversationId: "01900000-0000-7000-8000-000000000001",
       turnId: "01900000-0000-7000-8000-000000000004",
       request: {
         prompt: "A white dog watching television",
+        image_name: "White dog",
+        background: "opaque" as const,
+        transparency_mode: "auto" as const,
         count: 1,
         size: "1024x1536",
       },
     }
 
-    const response = await server.inject({
-      method: "POST",
-      url: "/internal/image-generation/generate",
-      headers: {
-        authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}`,
-        "x-linksense-owner-id": ownerId,
-      },
-      payload,
-    })
-
-    expect(response.statusCode).toBe(200)
-    expect(response.json()).toEqual(apiResponse)
-    expect(fetchMock).toHaveBeenCalledOnce()
-    const [url, init] = fetchMock.mock.calls[0]!
-    expect(String(url)).toBe(
-      "http://api:4000/internal/image-generation/generate",
-    )
-    expect(init?.method).toBe("POST")
-    expect(new Headers(init?.headers).get("authorization")).toBe(
-      `Bearer ${secret}`,
-    )
-    expect(new Headers(init?.headers).get("x-linksense-owner-id")).toBe(ownerId)
-    expect(JSON.parse(String(init?.body))).toEqual(payload)
-    expect(timeoutSpy).toHaveBeenCalledWith(imageGenerationTimeouts.apiProxyMs)
-    expect(init).toHaveProperty("dispatcher")
-    await server.close()
+    try {
+      await expect(sink.generateImage(payload)).resolves.toEqual(apiResponse)
+      expect(receive).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        authorization: `Bearer ${secret}`, "x-linksense-owner-id": ownerId,
+      }), payload)
+      expect(timeoutSpy).toHaveBeenCalledWith(imageGenerationTimeouts.workerRelayMs)
+      expect(timeoutSpy).toHaveBeenCalledWith(imageGenerationTimeouts.apiProxyMs)
+      expect(dispatch.mock.calls.map(([options]) => String(options.origin))).toEqual([controllerUrl, apiUrl])
+      expect(nativeFetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ dispatcher: expect.anything() }))
+    } finally {
+      nativeFetch.mockRestore()
+      dispatch.mockRestore()
+      timeoutSpy.mockRestore()
+      await sink.close()
+      await server.close()
+      await api.close()
+    }
   })
 
   it("maps an unavailable API relay to a stable 503 without exposing the transport error", async () => {
@@ -1337,6 +1340,7 @@ describe("controller authentication and routing", () => {
 
 async function createServer(
   options: {
+    apiUrl?: string
     developmentEndpoints?: boolean
     requestError?: Error
     knowledgeSearchTimeoutMs?: number
@@ -1350,7 +1354,7 @@ async function createServer(
     LINKSENSE_USER_DATA_ROOT: path.join(root, "users"),
     LINKSENSE_RUNNER_SHARED_SECRET: secret,
     LINKSENSE_RUNNER_INSTANCE_ID: runnerInstanceId,
-    LINKSENSE_API_INTERNAL_URL: "http://api:4000",
+    LINKSENSE_API_INTERNAL_URL: options.apiUrl ?? "http://api:4000",
     ...(options.knowledgeSearchTimeoutMs === undefined
       ? {}
       : {

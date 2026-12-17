@@ -18,7 +18,7 @@ import sharp from "sharp"
 
 import { readWorkspaceDocument } from "./document-conversion.js"
 import { ImageGenerationRequestError, imageGenerationErrorFromTransport } from "../../image-generation-error.js"
-import { imageGenerationTransport, readImageGenerationResponse } from "../../image-generation-http.js"
+import { fetchImageGeneration, readImageGenerationResponse } from "../../image-generation-http.js"
 
 import {
   removeSharedWorkspaceFile,
@@ -55,7 +55,7 @@ export const imageGenerationCoreMcpModule = {
   key: "image_generation",
   modes: ["default"],
   toolNames: ["generate_image"],
-  create({ environment, workspaceRoot }): CoreMcpToolModule {
+  create({ environment, workspaceRoot, fetch: requestFetch = globalThis.fetch }): CoreMcpToolModule {
     const endpoint = z
       .url()
       .parse(environment.LINKSENSE_IMAGE_GENERATION_ENDPOINT)
@@ -135,7 +135,7 @@ export const imageGenerationCoreMcpModule = {
           }
           if (arguments_.mask) requestBody.mask = await readImage(arguments_.mask)
           input.signal.throwIfAborted()
-          const result = await requestImages({
+          const result = await requestImages(requestFetch, {
             endpoint,
             token,
             body: requestBody,
@@ -154,7 +154,7 @@ export const imageGenerationCoreMcpModule = {
                 index,
               })
               input.signal.throwIfAborted()
-              const artifact = await registerArtifact({
+              const artifact = await registerArtifact(requestFetch, {
                 endpoint: fileServiceEndpoint,
                 token: fileServiceToken,
                 workspaceRelativePath,
@@ -205,22 +205,22 @@ export const imageGenerationCoreMcpModule = {
   },
 } satisfies CoreMcpModuleDefinition
 
-async function requestImages(input: {
+async function requestImages(requestFetch: typeof fetch, input: {
   endpoint: string
   token: string
   body: z.infer<typeof imageGenerationRequestSchema>
   signal: AbortSignal
 }) {
   const signal = withRequestTimeout(input.signal, imageGenerationTimeouts.mcpHelperMs)
-  const response = await fetch(input.endpoint, {
+  const response = await fetchImageGeneration(input.endpoint, {
     method: "POST",
     headers: {
       authorization: `Bearer ${input.token}`,
       "content-type": "application/json",
     },
     body: JSON.stringify(input.body),
-    ...imageGenerationTransport(signal),
-  }).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error) })
+    signal,
+  }, requestFetch).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error) })
   const result = await readImageGenerationResponse(response)
   if (signal.aborted) throw imageGenerationErrorFromTransport(signal.reason)
   if (!response.ok) {
@@ -267,7 +267,7 @@ async function writeGeneratedImage(input: {
   return relativeTarget.split(path.sep).join("/")
 }
 
-async function registerArtifact(input: {
+async function registerArtifact(requestFetch: typeof fetch, input: {
   endpoint: string
   token: string
   workspaceRelativePath: string
@@ -276,7 +276,7 @@ async function registerArtifact(input: {
   signal: AbortSignal
 }) {
   try {
-    const response = await fetch(input.endpoint, {
+    const response = await requestFetch(input.endpoint, {
       method: "POST",
       headers: {
         authorization: `Bearer ${input.token}`,

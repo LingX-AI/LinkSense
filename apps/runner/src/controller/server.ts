@@ -7,7 +7,7 @@ import { z } from "zod"
 import { runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
-import { imageGenerationInternalPath, imageGenerationTransport } from "../image-generation-http.js"
+import { fetchImageGeneration, imageGenerationInternalPath, type ImageGenerationResponse } from "../image-generation-http.js"
 import {
   knowledgeDownloadInternalPath,
   knowledgeDownloadIssueInternalPath,
@@ -467,9 +467,10 @@ async function proxyToApi(
     ...(callerSignal ? [callerSignal] : []),
   ])
   try {
-    response = await fetch(new URL(requestPath, config.LINKSENSE_API_INTERNAL_URL), {
-      method: "POST",
-      ...(downloadsOriginal ? { redirect: "error" } : {}),
+    const url = new URL(requestPath, config.LINKSENSE_API_INTERNAL_URL)
+    const init = {
+      method: "POST" as const,
+      ...(downloadsOriginal ? { redirect: "error" as const } : {}),
       headers: {
         authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
         "content-type": "application/json",
@@ -478,8 +479,12 @@ async function proxyToApi(
         "x-linksense-owner-id": ownerId,
       },
       body: JSON.stringify(body ?? {}),
-      ...(isImageGeneration ? imageGenerationTransport(signal) : { signal }),
-    })
+      signal,
+    }
+    if (isImageGeneration) {
+      return await sendBufferedApiResponse(reply, await fetchImageGeneration(url, init))
+    }
+    response = await fetch(url, init)
   } catch {
     return reply.code(503).send({ error_code: isImageGeneration ? "IMAGE_GENERATION_UNAVAILABLE" : "RUNNER_UNAVAILABLE" })
   }
@@ -491,13 +496,14 @@ async function proxyToApi(
       return reply.code(503).send({ error_code: "KNOWLEDGE_ORIGINAL_UNAVAILABLE" })
     }
   }
-  let responseBody: Buffer
-  try {
-    responseBody = Buffer.from(await response.arrayBuffer())
-  } catch (error) {
-    if (!isImageGeneration) throw error
-    return reply.code(503).send({ error_code: "IMAGE_GENERATION_UNAVAILABLE" })
-  }
+  return sendBufferedApiResponse(reply, response)
+}
+
+async function sendBufferedApiResponse(
+  reply: FastifyReply,
+  response: Pick<ImageGenerationResponse, "headers" | "status" | "arrayBuffer">,
+) {
+  const responseBody = Buffer.from(await response.arrayBuffer())
   const contentType = response.headers.get("content-type")
   if (contentType) reply.header("content-type", contentType)
   return reply.code(response.status).send(responseBody)
