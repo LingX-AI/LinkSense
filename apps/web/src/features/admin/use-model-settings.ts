@@ -17,16 +17,18 @@ type ModelSettingsAction =
   | { kind: "deleteModel"; modelId: string; onSaved: () => void }
   | { kind: "deleteChannel"; channelId: string; onSaved: () => void }
 
-export function useModelSettings(initial: ModelProviderSettings) {
+export function useModelSettings(
+  initial: ModelProviderSettings,
+  dialogOpen: boolean
+) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [settings, setSettings] = useState(initial)
-  const savedRef = useRef(initial)
   const lockedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: (action: ModelSettingsAction) => {
-      const revision = savedRef.current.revision
+      const revision = settings.revision
       const request =
         action.kind === "save"
           ? {
@@ -75,7 +77,6 @@ export function useModelSettings(initial: ModelProviderSettings) {
         ...result.settings,
         management_enabled: initial.management_enabled,
       }
-      savedRef.current = next
       setSettings(next)
       queryClient.setQueryData(["admin", "model-provider-settings"], next)
       setError(null)
@@ -105,6 +106,15 @@ export function useModelSettings(initial: ModelProviderSettings) {
       lockedRef.current = false
     },
   })
+  // A dialog edits a full catalog snapshot. Keep its expected_revision until
+  // it closes so another administrator's changes cannot be overwritten.
+  if (
+    !dialogOpen &&
+    !mutation.isPending &&
+    initial.revision > settings.revision
+  ) {
+    setSettings(initial)
+  }
   function execute(action: ModelSettingsAction): void {
     if (initial.management_enabled === false || lockedRef.current) return
     lockedRef.current = true
