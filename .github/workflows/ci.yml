@@ -75,9 +75,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
       - name: Build shared and Agent adapter packages
-        run: |
-          pnpm --filter @linksense/shared build
-          pnpm --filter '@linksense/ai-adapter...' build
+        run: pnpm --filter '@linksense/ai-adapter...' build
       - name: Verify native DSH continuation
         run: |
           dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
@@ -152,23 +150,63 @@ jobs:
     timeout-minutes: 25
     env:
       VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &pr_checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &pr_pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.25.1
           run_install: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &pr_node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - &pr_web_install
+        run: pnpm --filter '@linksense/web...' install --frozen-lockfile
+      - name: Plan shards from affected Vitest files
+        id: plan
+        run: |
+          set -euo pipefail
+          git merge-base "$VITEST_BASE_SHA" HEAD > /dev/null
+          pnpm --filter @linksense/web exec vitest list --filesOnly --changed "$VITEST_BASE_SHA" --json="$RUNNER_TEMP/web-tests.json"
+          node apps/web/ci-shards.mjs "$RUNNER_TEMP/web-tests.json"
       - name: Run affected application tests
+        if: steps.plan.outputs.shards == '[]'
         run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --changed "$VITEST_BASE_SHA"
       - name: Run affected component and Node tests
+        if: steps.plan.outputs.shards == '[]'
         run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --changed "$VITEST_BASE_SHA"
+
+  web_pr_shards:
+    name: Web tests (affected ${{ matrix.suite }} ${{ matrix.shard }})
+    needs: web_pr_unit
+    if: github.event_name == 'pull_request' && needs.web_pr_unit.outputs.shards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.web_pr_unit.outputs.shards) }}
+    env:
+      VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - *pr_checkout
+      - *pr_pnpm
+      - *pr_node
+      - *pr_web_install
+      - name: Run affected application tests
+        if: matrix.suite == 'application'
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --changed "$VITEST_BASE_SHA" --shard="$SHARD"
+      - name: Run affected component and Node tests
+        if: matrix.suite == 'components'
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --changed "$VITEST_BASE_SHA" --shard="$SHARD"
 
   deployment:
     name: Deployment tests
@@ -187,9 +225,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build shared and Agent adapter packages
-        run: |
-          pnpm --filter @linksense/shared build
-          pnpm --filter '@linksense/ai-adapter...' build
+        run: pnpm --filter '@linksense/ai-adapter...' build
       - run: pnpm test:deployment
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_patch_*.py'
 
@@ -218,9 +254,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
       - name: Build shared and Agent adapter packages
-        run: |
-          pnpm --filter @linksense/shared build
-          pnpm --filter '@linksense/ai-adapter...' build
+        run: pnpm --filter '@linksense/ai-adapter...' build
       - name: Verify interactive upload migrations
         if: matrix.check == 'interactive-files'
         run: pnpm test:interactive-files:postgres
@@ -266,7 +300,7 @@ jobs:
     # Keep the historical check name for branch protection compatibility.
     name: verify
     if: always()
-    needs: [static, backend_unit, web_unit, web_pr_unit, deployment, integration, build]
+    needs: [static, backend_unit, web_unit, web_pr_unit, web_pr_shards, deployment, integration, build]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every check selected for this event
@@ -275,6 +309,8 @@ jobs:
           BACKEND: ${{ needs.backend_unit.result }}
           WEB: ${{ needs.web_unit.result }}
           PR_WEB: ${{ needs.web_pr_unit.result }}
+          SHARDS: ${{ needs.web_pr_unit.outputs.shards }}
+          PR_SHARDS: ${{ needs.web_pr_shards.result }}
           DEPLOYMENT: ${{ needs.deployment.result }}
           INTEGRATION: ${{ needs.integration.result }}
           BUILD: ${{ needs.build.result }}
@@ -282,14 +318,18 @@ jobs:
           set -euxo pipefail
           test "$STATIC" = success
           test "$BACKEND" = success
+          shard_result=skipped
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$PR_WEB" = success
+            test -n "$SHARDS"
+            if [ "$SHARDS" != '[]' ]; then shard_result=success; fi
             main_result=skipped
           else
             test "$PR_WEB" = skipped
             main_result=success
           fi
           test "$WEB" = "$main_result"
+          test "$PR_SHARDS" = "$shard_result"
           test "$DEPLOYMENT" = "$main_result"
           test "$INTEGRATION" = "$main_result"
           test "$BUILD" = "$main_result"

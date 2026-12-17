@@ -1841,7 +1841,7 @@ test("pull requests run affected package tests while main keeps the full suite",
   assert.match(full.run, /--filter @linksense\/docs test$/u)
   assert.doesNotMatch(full.run, /--changed/u)
 
-  const { web_unit: web, web_pr_unit: pr } = jobs
+  const { web_unit: web, web_pr_unit: pr, web_pr_shards: shards } = jobs
   assert.equal(web.if, "github.event_name != 'pull_request'")
   assert.deepEqual(web.strategy.matrix.include.map(({ suite, shard }) => [suite, shard]), [
     ["application", "1/2"], ["application", "2/2"],
@@ -1851,14 +1851,38 @@ test("pull requests run affected package tests while main keeps the full suite",
   assert.equal(pr.strategy, undefined)
   assert.equal(pr.steps[0].with["fetch-depth"], 0)
   assert.equal(pr.env.VITEST_BASE_SHA, base)
+  const plan = pr.steps.find(step => step.id === "plan")
+  assert.match(plan.run, /vitest list --filesOnly --changed "\$VITEST_BASE_SHA"/u)
+  assert.match(plan.run, /node apps\/web\/ci-shards\.mjs/u)
+  assert.equal(pr.outputs.shards, "${{ steps.plan.outputs.shards }}")
+  assert.equal(shards.needs, "web_pr_unit")
+  assert.equal(shards.if, "github.event_name == 'pull_request' && needs.web_pr_unit.outputs.shards != '[]'")
+  assert.equal(shards.strategy["fail-fast"], false)
+  assert.equal(shards.strategy.matrix.include, "${{ fromJSON(needs.web_pr_unit.outputs.shards) }}")
+  assert.equal(shards.steps[0].with["fetch-depth"], 0)
+  assert.equal(shards.env.VITEST_BASE_SHA, base)
+  assert.equal(shards.env.SHARD, "${{ matrix.shard }}")
   const webPackage = JSON.parse(await readFile(path.join(root, "apps/web/package.json"), "utf8"))
   const commands = webPackage.scripts["test:unit"].split(" && ").map(cmd => "pnpm --filter @linksense/web exec " + cmd)
   const vitest = job => job.steps.filter(step => step.run?.includes("vitest run"))
   assert.deepEqual(vitest(pr).map(step => step.run), commands.map(cmd => cmd + ' --changed "$VITEST_BASE_SHA"'))
+  assert.deepEqual(vitest(pr).map(step => step.if), commands.map(() => "steps.plan.outputs.shards == '[]'"))
+  assert.deepEqual(vitest(shards).map(step => step.run), commands.map(cmd => cmd + ' --changed "$VITEST_BASE_SHA" --shard="$SHARD"'))
+  assert.deepEqual(vitest(shards).map(step => step.if), vitest(web).map(step => step.if))
   assert.deepEqual(vitest(web).map(step => step.run), commands.map(cmd => cmd + " --shard=${{ matrix.shard }}"))
   assert.deepEqual(vitest(web).map(step => step.if), ["matrix.suite == 'application'", "matrix.suite == 'components'"])
   for (const job of [jobs.deployment, jobs.integration, jobs.build]) {
     assert.equal(job.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+  }
+})
+
+test("CI builds shared only once via the adapter dependency graph", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const adapter = JSON.parse(await readFile(path.join(root, "packages/ai-adapter/package.json"), "utf8"))
+  assert.ok(adapter.dependencies["@linksense/shared"])
+  for (const job of [jobs.static, jobs.backend_unit, jobs.deployment, jobs.integration]) {
+    const builds = job.steps.flatMap(step => step.run?.split("\n").filter(line => line.includes(" build")) ?? [])
+    assert.deepEqual(builds, ["pnpm --filter '@linksense/ai-adapter...' build"])
   }
 })
 
@@ -1879,26 +1903,29 @@ test("verify rejects failures, cancellations and unexpected skips on both PRs an
   const { verify } = jobs
   assert.equal(verify.if, "always()")
   assert.deepEqual(verify.needs.toSorted(), Object.keys(jobs).filter(name => name !== "verify").sort())
-  for (const [event, skipped] of [
-    ["pull_request", ["web_unit", "deployment", "integration", "build"]],
-    ["push", ["web_pr_unit"]],
+  for (const [event, plan, skipped] of [
+    ["pull_request", "[]", ["web_unit", "web_pr_shards", "deployment", "integration", "build"]],
+    ["pull_request", '[{"suite":"application","shard":"1/2"},{"suite":"application","shard":"2/2"}]', ["web_unit", "deployment", "integration", "build"]],
+    ["push", "", ["web_pr_unit", "web_pr_shards"]],
   ]) {
     const results = Object.fromEntries(verify.needs.map(job => [job, skipped.includes(job) ? "skipped" : "success"]))
-    const check = overrides => {
+    const check = (overrides, shards = plan) => {
       const values = { ...results, ...overrides }
       const [step] = verify.steps
       const env = { GITHUB_EVENT_NAME: event }
       for (const [key, expression] of Object.entries(step.env)) {
         env[key] = expression.replace(/\$\{\{ needs\.(\w+)\.result \}\}/gu, (_, job) => values[job])
+          .replace("${{ needs.web_pr_unit.outputs.shards }}", shards)
       }
       return spawnSync("bash", ["-ec", step.run], { env }).status
     }
     assert.equal(check({}), 0, event)
     for (const job of verify.needs) {
       assert.notEqual(check({ [job]: "failure" }), 0, job)
-      if (!skipped.includes(job)) assert.notEqual(check({ [job]: "skipped" }), 0, job)
+      assert.notEqual(check({ [job]: "cancelled" }), 0, job)
+      assert.notEqual(check({ [job]: skipped.includes(job) ? "success" : "skipped" }), 0, job)
     }
-    assert.notEqual(check({ backend_unit: "cancelled" }), 0)
+    if (event === "pull_request") assert.notEqual(check({}, ""), 0)
   }
 })
 
