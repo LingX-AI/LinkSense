@@ -1909,9 +1909,10 @@ export class ApplicationService {
             applicationId: conversation.applicationId,
             runtimePrincipalId: actorId,
             status: "active",
+            initializationExpiresAt: null,
             absoluteExpiresAt: { gt: new Date() },
           },
-          select: { externalAccessId: true },
+          select: { externalAccessId: true, credentialVersion: true, origin: true },
         });
       const externalAccess = externalSession
         ? await this.prisma.applicationExternalAccess.findFirst({
@@ -1919,6 +1920,10 @@ export class ApplicationService {
               id: externalSession.externalAccessId,
               applicationId: conversation.applicationId,
               enabled: true,
+              // 切换认证模式或来源会轮换凭证版本，旧会话不能沿用授权。
+              credentialVersion: externalSession.credentialVersion,
+              authMode: { in: ["required", "public"] },
+              allowedOriginsJson: { array_contains: [externalSession.origin] },
             },
             select: { id: true },
           })
