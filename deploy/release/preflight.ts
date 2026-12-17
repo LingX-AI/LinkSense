@@ -1,7 +1,6 @@
 import { drawMeter, text, truncate, widthOf, type Frame, type StyleInput } from "tui"
 import type { ManagerEvent } from "./protocol.js"
-
-const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+import { spinnerMark } from "./spinner.js"
 
 export function nextPreflightPhase(current: number, event: ManagerEvent): number {
   if (event.type === "stage" && (event.step ?? 0) >= 2) return Math.max(current, 1)
@@ -20,9 +19,8 @@ export function drawPreflightChecks(
   reduced: boolean,
 ): number {
   if (labels.length === 0) return y
-  if (running && !reduced) frame.animate()
   const active = Math.max(0, Math.min(labels.length - 1, Math.floor(phase)))
-  const mark = reduced ? "•" : spinner[Math.floor(frame.time / 80) % spinner.length]
+  const mark = running ? spinnerMark(frame, reduced) : ""
   let row = y
   for (const [index, label] of labels.entries()) {
     const done = !running || index < active

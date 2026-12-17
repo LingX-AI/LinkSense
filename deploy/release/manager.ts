@@ -1,10 +1,12 @@
 import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
-import { clear, drawMeter, createSpring, defaultTheme, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
+import { clear, createSpring, defaultTheme, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
 import { drawBrandMark } from "./branding.js"
 import { confirmationChoices, errorChoices, moveChoice } from "./controls.js"
 import { previewUninstall, runEngine, runInteractiveAction, type PurgeScope } from "./engine.js"
+import { drawInstallProgress } from "./install-progress.js"
 import { drawNetworkCheck } from "./network.js"
 import { drawPreflightChecks, nextPreflightPhase } from "./preflight.js"
+import { spinnerMark } from "./spinner.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
 import { failureAdvice } from "./failures.js"
@@ -55,10 +57,6 @@ interface State {
   preflightPhase: number
   imageCurrent: number
   imageTotal: number
-  layerCurrent: number
-  layerTotal: number
-  rate: string
-  eventCount: number
   networkResults: ManagerEvent[]
   installStep: number
   host: Host
@@ -91,9 +89,6 @@ function stageLabel(copy: ReturnType<typeof copyFor>, name: string): string {
   const step = /^step-(\d+)$/.exec(name)?.[1]
   return step ? `${copy.stage} ${step}` : name
 }
-
-const dashboardStages = ["preflight", "download", "configure", "network", "start", "verify"] as const
-const stageThresholds = [0.2, 0.48, 0.72, 0.8, 0.94, 1]
 
 function fit(value: string, width: number): string {
   return width <= 0 ? "" : truncate(value, width)
@@ -248,50 +243,21 @@ function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof cop
 function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, spring: ReturnType<typeof createSpring>) {
   const action = state.actions[state.index]
   const body = header(frame, copy, state.title || copy.runningInstaller, state.simulate)
-  if (action === "network") return drawNetworkCheck(frame, body, screen, state.networkResults, process.env.REDUCE_MOTION === "1")
+  const reduced = process.env.REDUCE_MOTION === "1"
+  if (action === "network") return drawNetworkCheck(frame, body, screen, state.networkResults, reduced)
   const room = body.columns - 4
   if (action !== "install") {
-    text(frame, 2, body.y + 1, fit(state.status, room), accent)
+    const mark = state.running ? spinnerMark(frame, reduced) : "●"
+    text(frame, 2, body.y + 1, fit(`${mark} ${state.status}`, room), accent)
     return
   }
   spring.to(state.progress)
   const stageProgress = Math.min(1, Math.max(0, spring.update(frame)))
-  const percent = `${Math.round(stageProgress * 100)}%`
-  const label = state.running ? copy.live : copy.ready
-  const percentX = body.columns - 2 - widthOf(percent)
-  const stacked = percentX - widthOf(label) - 6 < 12
-  const meterY = body.y + (stacked ? 2 : 1)
-  const meterX = stacked ? 2 : 4 + widthOf(label)
-  text(frame, 2, body.y + 1, fit(label, stacked ? room : percentX - 4), state.running ? green : muted)
-  drawMeter(frame, { x: meterX, y: meterY, columns: Math.max(0, percentX - meterX - 2), rows: 1 }, stageProgress, { style: green, track: { fg: "#334155" } })
-  text(frame, percentX, meterY, percent, muted)
-  text(frame, 2, meterY + 2, fit(state.status || copy.preparing, room), muted)
-
-  const wide = body.columns >= 64
-  const right = wide ? Math.floor(body.columns * 0.6) : body.columns - 2
-  const stepsY = meterY + 4
-  const steps = state.installStep ? screen.installSteps.length : copy.checklist.length
-  for (let index = 0; index < steps; index += 1) {
-    const done = state.installStep ? index + 1 < state.installStep : stageProgress >= (stageThresholds[index] ?? 1)
-    const current = state.installStep ? index + 1 === state.installStep : !done && state.stage === dashboardStages[index]
-    text(frame, 2, stepsY + index, done ? "✓" : current ? "◆" : "·", done ? green : current ? accent : muted)
-    text(frame, 4, stepsY + index, fit(state.installStep ? screen.installSteps[index] : copy.checklist[index], right - (wide ? 5 : 4)), done ? white : current ? accent : muted)
-  }
-  const imageValue = state.imageTotal ? `${state.imageCurrent}/${state.imageTotal}` : "—"
-  const layerValue = !state.layerTotal ? "—" : state.simulate ? `${state.layerCurrent}/${state.layerTotal}` : `${Math.floor(state.layerCurrent / state.layerTotal * 100)}%`
-  const metrics = [
-    `${copy.metricImages}   ${imageValue}`,
-    `${copy.metricLayers}   ${layerValue}`,
-    `${copy.metricRate}    ${state.rate || "—"}`,
-    `${copy.metricEdition}  ${copy[state.edition]}`,
-    `${copy.metricEvents}   ${state.eventCount}`,
-  ]
-  if (wide) {
-    metrics.forEach((metric, index) => text(frame, right, stepsY + index, fit(metric, body.columns - right - 2), muted))
-  } else {
-    const summary = metrics.slice(0, 3).join(" · ")
-    wrap(summary, Math.max(1, room)).forEach((line, index) => text(frame, 2, stepsY + steps + 1 + index, line, muted))
-  }
+  drawInstallProgress(frame, body, copy, screen, {
+    running: state.running, status: state.status, progress: stageProgress, stage: state.stage,
+    installStep: state.installStep, imageCurrent: state.imageCurrent, imageTotal: state.imageTotal,
+    edition: copy[state.edition],
+  })
 }
 
 function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, locale: Locale) {
@@ -516,7 +482,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     preflightPhase: 0,
     networkResults: [],
     choice: 0, purged: false, page: 0, pages: 1,
-    imageCurrent: 0, imageTotal: 0, layerCurrent: 0, layerTotal: 0, rate: "", eventCount: 0, installStep: 0, credentialCopied: false,
+    imageCurrent: 0, imageTotal: 0, installStep: 0, credentialCopied: false,
     copyRequested: false, address: `http://localhost:${port ?? 18081}`,
   }
   const readOverview = async (): Promise<Host> => {
@@ -734,10 +700,6 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     state.progress = 0
     state.imageCurrent = 0
     state.imageTotal = 0
-    state.layerCurrent = 0
-    state.layerTotal = 0
-    state.rate = ""
-    state.eventCount = 0
     if (selected === "network") state.networkResults = []
     state.installStep = 0
     state.credential = undefined
@@ -787,7 +749,6 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     const events: ManagerEvent[] = []
     const handleEvent = (event: ManagerEvent) => {
       events.push(event)
-      state.eventCount += 1
       if (event.type === "network" && selected === "network") state.networkResults.push(event)
       if (event.type === "stage" && (!simulate || selected === "install")) {
         state.installStep = selected === "install" && event.total === 7 ? event.step ?? 0 : 0
@@ -803,11 +764,6 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       if (event.type === "image" && state.imageCurrent < state.imageTotal) {
         state.imageCurrent += 1
         if (state.installStep === 4) state.progress = (3 + state.imageCurrent / state.imageTotal) / 7
-      }
-      if (event.type === "layer") {
-        state.rate = event.rate ? `${Math.round(event.rate / 1024 / 1024)} MB/s` : ""
-        state.layerCurrent = event.current
-        state.layerTotal = event.total
       }
       if (event.type === "network" && selected === "install") { state.stage = "network"; state.status = event.status ?? state.status; state.progress = Math.max(state.progress, 0.76) }
       if (event.type === "credential" && selected === "install" && event.credential) {
