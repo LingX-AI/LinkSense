@@ -32,7 +32,7 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 - GitHub 原生私有仓库 artifact attestations
 - 私有仓库 CodeQL 和 Dependency Review
 
-发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 在 PR 和 `main` 上验证 DSH 原生续聊。PR 用 `vitest list --filesOnly --changed <base.sha>` 统计受影响的文件，少量测试复用当前 Runner，大范围变更按项目动态分配至多 2 个应用分片和 4 个组件及 Node 分片。`main` 保留六个 Web 分片、全量单元测试、部署测试、集成检查和生产构建。Security 每次运行都会扫描 Git 历史中的密钥，并审计工作区和 DSH 的生产依赖。
+发布流程生成 BuildKit SBOM 和最小 provenance，并要求待发布提交通过 CI 和 Security。CI 在 PR 和 `main` 上验证 DSH 原生续聊。PR 使用 Vitest 的 `--changed <base.sha>` 选择受影响的测试。工作区锁文件、依赖配置、补丁或 DSH 嵌入依赖变化时运行全量测试。少量 Web 测试复用当前 Runner，大范围变更按历史文件耗时分配至多 2 个应用分片和 4 个组件及 Node 分片。`main` 保留六个 Web 分片、全量单元测试、部署测试、集成检查和生产构建。Security 每次运行都会扫描 Git 历史中的密钥，并审计工作区和 DSH 的生产依赖。
 
 发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
 
@@ -99,7 +99,7 @@ CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品
 
 分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像；发布工作流本身不读取产品的 `deploy/baselines/images.lock.json`，也不复用产品的 `Dockerfile.runner` 或发布并发组。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。发布分包不需要先发布 LinkSense 产品版本。
 
-1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和包级启动检查，再扫描六个归档。
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出六个归档并扫描。
 2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
 3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先并行上传六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
 
@@ -166,6 +166,8 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 准备阶段只下载一次上一正式版本的附件。各安装任务使用同一份运行制品，分别核对主机架构、版本和附件校验和。升级夹具使用该版本未经修改的镜像、配置、数据库迁移和状态写入函数，建立管理员与持久化测试数据，再通过本次真实 `upgrade.sh` 升级。夹具初始化不执行旧版有缺陷的 Full readiness / OCR 判断，因此它用于验证既有状态的升级，不代表旧版一键安装通过。目标版本的全新安装、升级和修复始终执行全部原生检查。首次发布没有上一正式版本时仅无升级夹具，其他检查照常执行。
 
+正式安装验收保留 17 个组合。托管 Runner 有足够的 Docker 存储空间和 inode 时，直接执行验收。容量不足或无法测量时，清理预装的 SDK。安装器仍执行自己的资源和制品检查。
+
 Full 的 Docling 基线使用 Serve 1.40.0、Core 2.108.0 和 Jobkit 3.10.0，文档契约固定为 DoclingDocument 1.12.0。Core 2.108.0 保留表格切分时计足标题 token 的修复，并包含后续的标题上下文保留修复；Full 安装验收会用一份带标题的长表格检查片段是否超限。基线镜像与后端契约必须一起更新。既有已索引文档保留原有索引与切块来源，解析器摘要变化后重试或重新处理会从原文件重新解析。索引重建沿用文档自身已保存的来源信息。
 
 失败报告保存在 `installation-<edition>-<architecture>-<cpu-mode>-<harness>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口；不指定运行时则验证默认的 Codex：
@@ -216,6 +218,8 @@ Worker 保留本地编译所需的 `linux-libc-dev`，而非删除编译能力�
 `Installer lifecycle` 仅手动触发，默认使用最新稳定 Release，也可输入 `vX.Y.Z`。它冻结该版本及前一稳定版附件，用当前提交的安装器/CLI 和共享 Compose 模型替换测试目录中的对应文件并重新计算校验和；保持发布的镜像、版本专用 Compose、tokenizer、运行时版本和运行时源 SHA 不变，不修改 GitHub Release。`installer-test.json` 将 `source-installer-with-published-runtime`、安装器提交和运行时提交分别记录。因此该流程验证当前脚本与已发布运行时的组合；正式发布仍由 `installation-smoke` 验证全部候选制品。
 
 独立生命周期覆盖 Ubuntu 22.04 的 Core/Full，以及可选的 CentOS Stream 9 Core/Full VM 试点。它复用安装、重复安装、修复、同版本升级、冻结上一版数据升级和备份可读性断言。CentOS 使用官方日期固定且校验 SHA-256 的 cloud image、自己的内核、SELinux 和 Docker daemon；不使用特权发行版容器冒充真实宿主。VM 内只传测试源码和制品，不传 GitHub Token。测试要求空白可销毁 daemon，不能在日常或生产主机执行。
+
+使用已发布镜像时，Full 的全新安装和旧数据升级在两台干净的同架构 Runner 上并行运行。两条路径均核对镜像占用。升级报告的 artifact 名称以 `-upgrade` 结尾。使用本地构建镜像或 CentOS VM 时，继续在同一宿主执行完整生命周期。
 
 CentOS 嵌套 VM 依赖托管 Runner 的 KVM，GitHub 不保证嵌套虚拟化的稳定性；试点失败会使独立流程失败，目前不新增正式发布门禁。macOS 完整 Docker Desktop 生命周期不在本轮自动化覆盖范围，不能从脚本测试推断成功。运行结束后查看对应 `installer-*` artifact；环境/网络准备失败与应用验收失败应分别定位，不能放宽资源、安全或数据保护断言。
 
