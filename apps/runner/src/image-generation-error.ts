@@ -1,9 +1,9 @@
-import type { ImageGenerationMcpFailure } from "@linksense/shared";
+import { imageEditingFailureDetailsSchema, type ImageGenerationMcpFailure } from "@linksense/shared";
 
 export type ImageGenerationErrorCode = ImageGenerationMcpFailure["code"];
 type ImageGenerationProviderFailureDetails = Pick<
   ImageGenerationMcpFailure,
-  "provider_code" | "provider_message" | "provider_request_id"
+  "provider_code" | "provider_message" | "provider_request_id" | "edit_reason" | "max_input_images"
 >;
 
 export class ImageGenerationRequestError extends Error {
@@ -34,8 +34,10 @@ export function imageGenerationErrorFromApi(
         503,
         providerDetails,
       );
-    case "IMAGE_GENERATION_EDIT_UNSUPPORTED":
-      return new ImageGenerationRequestError("IMAGE_GENERATION_EDIT_UNSUPPORTED", false, 422);
+    case "IMAGE_GENERATION_EDIT_UNSUPPORTED": {
+      const details = imageEditingFailureDetailsSchema.safeParse(value.params);
+      return new ImageGenerationRequestError(apiCode, false, 422, details.success ? details.data : {});
+    }
     case "IMAGE_GENERATION_INPUT_INVALID":
       return new ImageGenerationRequestError("IMAGE_GENERATION_INPUT_INVALID", false, 400);
     case "IMAGE_GENERATION_NOT_CONFIGURED":
@@ -137,7 +139,7 @@ function providerDetailsFromResponse(
 }
 
 function optionalString(
-  key: keyof ImageGenerationProviderFailureDetails,
+  key: "provider_code" | "provider_message" | "provider_request_id",
   value: Record<string, unknown>,
 ): ImageGenerationProviderFailureDetails {
   const item = value[key];

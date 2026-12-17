@@ -6,6 +6,7 @@ import {
   imageGenerationMcpFailureSchema,
   imageGenerationMcpSuccessSchema,
   imageGenerationRequestSchema,
+  imageGenerationTimeouts,
   imageGenerationToolRequestSchema,
   imageEditingLimits,
   type ImageGenerationMcpFailure,
@@ -17,6 +18,7 @@ import sharp from "sharp"
 
 import { readWorkspaceDocument } from "./document-conversion.js"
 import { ImageGenerationRequestError, imageGenerationErrorFromTransport } from "../../image-generation-error.js"
+import { imageGenerationTransport, readImageGenerationResponse } from "../../image-generation-http.js"
 
 import {
   removeSharedWorkspaceFile,
@@ -108,6 +110,7 @@ export const imageGenerationCoreMcpModule = {
           }
           let remainingBytes: number = imageEditingLimits.maxTotalBytes
           const readImage = async (inputPath: string): Promise<NonNullable<z.infer<typeof imageGenerationRequestSchema>["input_images"]>[number]> => {
+            input.signal.throwIfAborted()
             try {
               const { bytes } = await readWorkspaceDocument(workspaceRoot, inputPath,
                 Math.min(imageEditingLimits.maxImageBytes, remainingBytes))
@@ -131,7 +134,7 @@ export const imageGenerationCoreMcpModule = {
             }
           }
           if (arguments_.mask) requestBody.mask = await readImage(arguments_.mask)
-          if (input.signal.aborted) throw input.signal.reason
+          input.signal.throwIfAborted()
           const result = await requestImages({
             endpoint,
             token,
@@ -140,6 +143,7 @@ export const imageGenerationCoreMcpModule = {
           })
           const artifacts: ImageGenerationMcpSuccess["artifacts"] = []
           for (const [index, image] of result.images.entries()) {
+            input.signal.throwIfAborted()
             let workspaceRelativePath: string | undefined
             try {
               workspaceRelativePath = await writeGeneratedImage({
@@ -149,6 +153,7 @@ export const imageGenerationCoreMcpModule = {
                 dataBase64: image.data_base64,
                 index,
               })
+              input.signal.throwIfAborted()
               const artifact = await registerArtifact({
                 endpoint: fileServiceEndpoint,
                 token: fileServiceToken,
@@ -192,7 +197,7 @@ export const imageGenerationCoreMcpModule = {
             }),
           )
         } catch (error) {
-          if (input.signal.aborted) throw error
+          input.signal.throwIfAborted()
           return failureToolResult(classifyFailure(error))
         }
       },
@@ -206,6 +211,7 @@ async function requestImages(input: {
   body: z.infer<typeof imageGenerationRequestSchema>
   signal: AbortSignal
 }) {
+  const signal = withRequestTimeout(input.signal, imageGenerationTimeouts.mcpHelperMs)
   const response = await fetch(input.endpoint, {
     method: "POST",
     headers: {
@@ -213,9 +219,10 @@ async function requestImages(input: {
       "content-type": "application/json",
     },
     body: JSON.stringify(input.body),
-    signal: withRequestTimeout(input.signal, 180_000),
+    ...imageGenerationTransport(signal),
   }).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error) })
-  const result = await parseResponse(response)
+  const result = await readImageGenerationResponse(response)
+  if (signal.aborted) throw imageGenerationErrorFromTransport(signal.reason)
   if (!response.ok) {
     throw new ImageGenerationMcpError(
       mcpFailureFromResponse(result) ?? {
@@ -281,7 +288,7 @@ async function registerArtifact(input: {
         mimeType: input.mimeType,
         artifactKind: "generated_image",
       }),
-      signal: withRequestTimeout(input.signal, 30_000),
+      signal: withRequestTimeout(input.signal, imageGenerationTimeouts.artifactRegistrationMs),
     })
     const result = await response.json().catch(() => {
       throw artifactRegistrationFailure()
@@ -304,17 +311,6 @@ function artifactRegistrationFailure(): ImageGenerationMcpError {
   })
 }
 
-async function parseResponse(response: Response): Promise<unknown> {
-  try {
-    return await response.json()
-  } catch {
-    throw new ImageGenerationMcpError({
-      code: "INTERNAL_ERROR",
-      retryable: false,
-    })
-  }
-}
-
 function classifyFailure(error: unknown): ImageGenerationMcpFailure {
   if (error instanceof ImageGenerationMcpError) return error.failure
   if (error instanceof ImageGenerationRequestError) {
@@ -329,26 +325,8 @@ function classifyFailure(error: unknown): ImageGenerationMcpFailure {
 function mcpFailureFromResponse(
   value: unknown,
 ): ImageGenerationMcpFailure | null {
-  const record = asRecord(value)
-  const base = imageGenerationMcpFailureSchema.safeParse({
-    code: record.code,
-    retryable: record.retryable,
-  })
-  if (!base.success) return null
-  return {
-    ...base.data,
-    ...optionalString("provider_code", record),
-    ...optionalString("provider_message", record),
-    ...optionalString("provider_request_id", record),
-  }
-}
-
-function optionalString(
-  key: "provider_code" | "provider_message" | "provider_request_id",
-  value: Record<string, unknown>,
-): Partial<ImageGenerationMcpFailure> {
-  const item = value[key]
-  return typeof item === "string" && item.trim() ? { [key]: item } : {}
+  const failure = imageGenerationMcpFailureSchema.safeParse(value)
+  return failure.success ? failure.data : null
 }
 
 function safeGeneratedImageName(
@@ -376,12 +354,6 @@ function safeGeneratedImageName(
   )}.${extension}`
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-}
-
 const generateImageTool = {
   name: "generate_image",
   description:
@@ -394,7 +366,7 @@ const generateImageTool = {
       input_images: {
         type: "array", minItems: 1, maxItems: imageEditingLimits.maxImages,
         items: { type: "string" },
-        description: "Original or reference image paths relative to this task workspace, including attachments/ uploads or artifacts/ from an earlier generation. Preserve input order. PNG, JPEG and WebP only; at most 8 MiB per image and 10 MiB total including a mask. Do not pass URLs, absolute paths or Base64.",
+        description: "Original or reference image paths relative to this task workspace, including attachments/ uploads or artifacts/ from an earlier generation. For a composite, send all references together in order in one call. Never retry with fewer references or switch to text-only generation after an edit fails. PNG, JPEG and WebP only, at most 8 MiB per image and 10 MiB total including a mask. Do not pass URLs, absolute paths or Base64.",
       },
       mask: {
         type: "string",
@@ -407,7 +379,10 @@ const generateImageTool = {
         description:
           "A short, meaningful scene name in the user's language, such as 午后窗台上的柯基. Use the current image subject and setting, never the provider or model name. Do not include a path or file extension.",
       },
-      count: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+      count: {
+        type: "integer", minimum: 1, maximum: 10, default: 1,
+        description: "Number of finished images. To combine multiple references into a single image, use 1.",
+      },
       size: { type: "string", examples: ["1024x1024", "1024x768"] },
       negative_prompt: { type: "string" },
       seed: { type: "integer", minimum: 0, maximum: 4_294_967_295 },

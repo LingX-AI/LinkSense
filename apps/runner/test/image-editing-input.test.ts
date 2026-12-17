@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 import sharp from "sharp"
-import { imageGenerationRequestSchema } from "@linksense/shared"
+import { imageGenerationRequestSchema, imageGenerationTimeouts } from "@linksense/shared"
 
 import { imageGenerationCoreMcpModule } from "../src/mcp/core-services/image-generation-service.js"
 
@@ -45,14 +45,70 @@ async function harness(generated = original) {
     LINKSENSE_FILE_SERVICE_TOKEN: "files-token-000000000000000000000000000000",
     LINKSENSE_CONVERSATION_ID: conversationId,
   } })
-  const call = (argumentsValue: Record<string, unknown>) => module.callTool({
+  const call = (argumentsValue: Record<string, unknown>, signal = new AbortController().signal) => module.callTool({
     toolName: "generate_image", argumentsValue: { prompt: "Change the background", image_name: "Edited portrait", ...argumentsValue },
-    signal: new AbortController().signal,
+    signal,
   })
   return { root, fetchMock, call }
 }
 
 describe("image editing file boundary", () => {
+  it("submits four task files together for a single output and registers exactly one artifact", async () => {
+    const { root, fetchMock, call } = await harness()
+    const paths = ["attachments/1.png", "attachments/2.png", "attachments/3.png", "attachments/4.png"]
+    const inputs = await Promise.all(paths.map(async (path, index) => {
+      const png = await sharp({ create: { width: index + 1, height: 1, channels: 3, background: "red" } }).png().toBuffer()
+      await writeFile(join(root, path), png)
+      return { mime_type: "image/png", data_base64: png.toString("base64") }
+    }))
+    const timer = vi.spyOn(AbortSignal, "timeout")
+    try {
+      const result = await call({ input_images: paths, count: 1 })
+      expect(result.isError).toBe(false)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ input_images: inputs, count: 1 })
+      expect(timer).toHaveBeenCalledWith(imageGenerationTimeouts.mcpHelperMs)
+      expect(timer).toHaveBeenCalledWith(imageGenerationTimeouts.artifactRegistrationMs)
+      expect(fetchMock.mock.calls[0]?.[1]).toHaveProperty("dispatcher")
+      expect((await call({ input_images: [...paths, paths[0]], count: 1 })).isError).toBe(true)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally { timer.mockRestore() }
+  })
+
+  it("returns the original refusal without removing inputs, retrying, or registering an artifact", async () => {
+    const { fetchMock, call } = await harness()
+    const failure = { code: "IMAGE_GENERATION_PROVIDER_REJECTED", retryable: false, provider_message: "Only one input is supported." }
+    fetchMock.mockResolvedValueOnce(Response.json(failure, { status: 422 }))
+    const result = await call({ input_images: ["attachments/original.png", "attachments/original.png"] })
+    expect(result).toMatchObject({ isError: true, content: [{ text: JSON.stringify(failure) }] })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("propagates cancellation during inference even when the relay returns a late success", async () => {
+    const { fetchMock, call } = await harness()
+    const caller = new AbortController()
+    const send = fetchMock.getMockImplementation()
+    if (!send) throw new Error("Missing test transport")
+    fetchMock.mockImplementationOnce(async (...args) => {
+      caller.abort()
+      return send(...args)
+    })
+    await expect(call({ input_images: ["attachments/original.png"] }, caller.signal)).rejects.toMatchObject({ name: "AbortError" })
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("reports a timed-out response body without a second generation", async () => {
+    const { fetchMock, call } = await harness()
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.error(new DOMException("expired", "TimeoutError")) },
+    })))
+    expect(await call({ input_images: ["attachments/original.png"] })).toMatchObject({
+      isError: true, content: [{ text: JSON.stringify({ code: "IMAGE_GENERATION_UNAVAILABLE", retryable: true }) }],
+    })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it("generates a 4 MiB PNG, edits an original WebP and edits the generated artifact again", async () => {
     const generated = await sharp({ create: { width: 1024, height: 1024, channels: 4, background: "blue" } }).png({ compressionLevel: 0 }).toBuffer()
     expect(generated.length).toBeGreaterThan(4 * 1024 * 1024)
