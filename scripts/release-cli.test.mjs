@@ -268,6 +268,29 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("fresh menu reads a verified latest release without creating an installation", async () => {
+    const fixture = await createFixture()
+    try {
+      const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+      const digest = createHash("sha256").update(manifest).digest("hex")
+      const fresh = path.join(fixture.directory, "fresh")
+      const latest = sha => runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: sha },
+      })
+      assert.equal((await latest(digest)).stdout, `release v0.10.0 ${digest}\n`)
+      assert.notEqual((await latest("0".repeat(64))).status, 0)
+      const cancel = await runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_LOOKUP_FILE: path.join(fixture.directory, "cancelled"),
+          MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest },
+      })
+      assert.notEqual(cancel.status, 0)
+      assert.equal(cancel.stdout, "")
+      assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("manager upgrade --check only offers verified newer releases and never changes the installation", async () => {
     const fixture = await createFixture({ manifestSha256: "a".repeat(64) })
     try {
@@ -2738,7 +2761,13 @@ exec /bin/sh -c "$2"
 url=
 target=/dev/stdout
 while [ "$#" -gt 0 ]; do
-  case "$1" in -o) target=$2; shift 2 ;; *) url=$1; shift ;; esac
+  case "$1" in
+    --max-time)
+      if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ] && [ "$2" -lt 10 ]; then exit 28; fi
+      shift 2 ;;
+    -o) target=$2; shift 2 ;;
+    *) url=$1; shift ;;
+  esac
 done
 if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   printf '%s\\n' "$url" >> "$HOME/requests"

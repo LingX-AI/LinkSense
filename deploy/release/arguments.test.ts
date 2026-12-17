@@ -3,7 +3,7 @@ import test from "node:test"
 import { parseManagerArgs } from "./arguments.js"
 
 test("real host changes require explicit approval and reject ambiguous commands", () => {
-  for (const command of ["install core", "convert full", "upgrade", "resume", "repair", "start", "stop", "uninstall"]) {
+  for (const command of ["install core", "convert full", "upgrade", "resume", "repair", "start", "restart", "stop", "uninstall"]) {
     const args = command.split(" ")
     assert.equal(parseManagerArgs(args), undefined, command)
     assert.equal(parseManagerArgs(["--yes", ...args])?.action, args[0])

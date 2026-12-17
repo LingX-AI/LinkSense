@@ -1,10 +1,13 @@
+import { isFailureCode, isFailureReason } from "./failures.js"
 import { copyFor, type Locale } from "./i18n.js"
 
 export type Edition = "core" | "full"
 
 export type ManagerEvent =
   | { type: "stage"; name: string; status?: string; progress?: number; step?: number; total?: number }
-  | { type: "status"; code: string; edition?: Edition; version?: string; port?: number }
+  | { type: "status"; code: string; edition?: Edition; version?: string; port?: number; address?: string }
+  | { type: "update"; edition: Edition; version: string; target: string; manifest_sha256: string }
+  | { type: "reason"; reason: string }
   | { type: "port"; port: number }
   | { type: "memory" | "startup" | "storage"; available: number; required: number }
   | { type: "image"; image: string; source: string }
@@ -20,7 +23,18 @@ export type ManagerEvent =
 const finite = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined
 
-export function parseManagerEvent(line: string): ManagerEvent | undefined {
+function newerRelease(target: string, version: string): boolean {
+  const parts = (tag: string) => tag.slice(1).split(".").map(Number)
+  const next = parts(target)
+  const current = parts(version)
+  for (let i = 0; i < 3; i++) if (next[i] !== current[i]) return next[i] > current[i]
+  return false
+}
+
+const releaseTag = (tag: unknown): tag is string => typeof tag === "string" && tag.length <= 64 &&
+  /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)
+
+export function parseManagerEvent(line: string, overview = false): ManagerEvent | undefined {
   line = line.trim()
   if (!line) return undefined
   if (!line.startsWith("LINKSENSE_EVENT ")) {
@@ -30,9 +44,20 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
         const event = value as Record<string, unknown>
         if (event.state === "fresh" && Object.keys(event).length === 1) return { type: "status", code: "fresh" }
         const { state, ready, pending, edition, version, http_port: port } = event
+        const { target, manifest_sha256 } = event
+        if (Object.keys(event).length === 4 && (edition === "core" || edition === "full") &&
+          releaseTag(version) && releaseTag(target) && newerRelease(target, version) &&
+          typeof manifest_sha256 === "string" && /^[0-9a-f]{64}$/.test(manifest_sha256)) {
+          return { type: "update", edition, version, target, manifest_sha256 }
+        }
         if ((edition === "core" || edition === "full") && typeof version === "string" && /^v\d+\.\d+\.\d+$/.test(version)
           && typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535) {
           if (typeof state === "string" && /^(ready|starting|running|stopped|pending|retained|legacy|legacy-pending|unknown)$/.test(state)) {
+            const address = event.public_base_url
+            if (overview && typeof address === "string" && address.length <= 300 &&
+              /^https?:\/\/(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$/.test(address)) {
+              return { type: "status", code: state, edition, version, port, address }
+            }
             return { type: "status", code: state, edition, version, port }
           }
           if (typeof ready === "boolean" && typeof pending === "boolean") {
@@ -82,7 +107,8 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
       return { type: "release", version: fields[1], manifest_sha256: fields[2] }
     }
     if (kind === "network" && /^(terminal|docker|credentials|pull|tokenizer)$/.test(fields[1] ?? "") && fields[2] && ["pass", "fail"].includes(fields[2])) return { type: "network", code: fields[1], source: fields[2], status: `${fields[1]} ${fields[2]}` }
-    if (kind === "failure" && fields[1] && /^[a-z_]+$/.test(fields[1])) return { type: "failure", message: fields[1] }
+    if (kind === "reason" && fields.length === 2 && isFailureReason(fields[1])) return { type: "reason", reason: fields[1] }
+    if (kind === "failure" && fields.length === 2 && isFailureCode(fields[1])) return { type: "failure", message: fields[1] }
     if (line === "installed") return { type: "finish", ok: true }
     return undefined
   }
@@ -110,7 +136,7 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
           : undefined
       }
       case "failure":
-        return typeof event.message === "string" ? { type: "failure", message: event.message } : undefined
+        return typeof event.message === "string" && isFailureCode(event.message) ? { type: "failure", message: event.message } : undefined
       case "finish":
         return { type: "finish", ok: event.ok === true, message: typeof event.message === "string" ? event.message : undefined }
       default:
@@ -119,6 +145,22 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
   } catch {
     return undefined
   }
+}
+
+export function failureDetails(events: ManagerEvent[], fallback = "unknown"): { code: string; reason?: string } {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    const previous = events[index - 1]
+    if (event.type === "failure") return previous?.type === "reason"
+      ? { code: event.message, reason: previous.reason } : { code: event.message }
+  }
+  const network = events.find(event => event.type === "network" && event.source === "fail")
+  if (network?.type === "network") {
+    const code = network.code === "docker" ? "docker_unreachable" : network.code === "credentials" ? "credential"
+      : network.code === "pull" ? "pull" : "download"
+    return { code }
+  }
+  return { code: fallback }
 }
 
 export function approvedInstallation(events: ManagerEvent[], port?: number, version?: string):

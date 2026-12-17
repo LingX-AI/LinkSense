@@ -3,7 +3,7 @@ import test from "node:test"
 import { embeddedScripts } from "./embedded-scripts.js"
 import { runEngine, runInteractiveAction } from "./engine.js"
 import { actionIds, copyFor, screenCopy, supportedLocales } from "./i18n.js"
-import { approvedInstallation, parseManagerEvent, simulationEvents } from "./protocol.js"
+import { approvedInstallation, failureDetails, parseManagerEvent, simulationEvents } from "./protocol.js"
 
 test("parses only the bounded manager event protocol", () => {
   assert.deepEqual(parseManagerEvent('LINKSENSE_EVENT {"type":"stage","name":"download","progress":0.5}'), { type: "stage", name: "download", status: undefined, progress: 0.5 })
@@ -39,9 +39,10 @@ test("interactive copy covers every supported locale and action", () => {
       assert.ok(copy.actions[action].detail)
     }
     assert.ok(copy.simulationComplete)
-    assert.ok(copy.navigation.includes("l"))
+    assert.ok(copy.navigation.includes("L"))
     const screens = screenCopy(locale)
     assert.ok(screens.welcome)
+    assert.ok(screens.updateFailed.includes("R"), locale)
     assert.ok(screens.confirmAction)
     assert.equal(screens.installSteps.length, 7)
     assert.ok(screens.installSteps.every(label => label.length > 0))
@@ -161,4 +162,66 @@ esac
     for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
     Object.assign(embeddedScripts, original)
   }
+})
+
+test("only verified update metadata reaches the home menu", () => {
+  const update = { edition: "full", version: "v0.2.1", target: "v0.10.0", manifest_sha256: "a".repeat(64) }
+  assert.deepEqual(parseManagerEvent(JSON.stringify(update)), { type: "update", ...update })
+  for (const invalid of [{ target: "v0.1.9" }, { target: update.version }, { target: "v0.010.0" }, { target: "other" },
+    { manifest_sha256: "unsafe" }, { edition: "other" }, { version: undefined }, { secret: "ignored" }]) {
+    assert.equal(parseManagerEvent(JSON.stringify({ ...update, ...invalid })), undefined)
+  }
+})
+
+test("recognizes only public failure reasons and never reflects arbitrary error text", () => {
+  assert.deepEqual(parseManagerEvent("reason http_port"), { type: "reason", reason: "http_port" })
+  assert.deepEqual(parseManagerEvent("failure invalid_config"), { type: "failure", message: "invalid_config" })
+  for (const line of ["reason unknown_value", "reason http_port private", "failure private", "failure invalid_config private",
+    'LINKSENSE_EVENT {"type":"failure","message":"not public"}']) assert.equal(parseManagerEvent(line), undefined)
+})
+
+test("an interrupted migration takes precedence over earlier configuration advice", () => {
+  assert.deepEqual(failureDetails([{ type: "reason", reason: "volume" }, { type: "failure", message: "invalid_config" },
+    { type: "failure", message: "migration_pending" }]), { code: "migration_pending" })
+  assert.deepEqual(failureDetails([{ type: "network", source: "fail", code: "credentials" }]), { code: "credential" })
+  assert.deepEqual(failureDetails([]), { code: "unknown" })
+})
+
+test("overview uses the configured public address only in interactive output", () => {
+  const host = { state: "ready", edition: "core", version: "v1.0.0", http_port: 18081 }
+  for (const url of ["https://app.example.org", "https://[::1]:8443", "https://user@example.org", "https://example.org/private", "http://host\n"]) {
+    const line = JSON.stringify({ ...host, public_base_url: url })
+    const event = parseManagerEvent(line, true)
+    assert.ok(event?.type === "status")
+    assert.equal(event.address, ["https://app.example.org", "https://[::1]:8443"].includes(url) ? url : undefined)
+    assert.ok(!JSON.stringify(parseManagerEvent(line)).includes("address"))
+  }
+})
+
+test("the selected upgrade pins the reviewed release and restart delegates to the CLI", async () => {
+  const original = { ...embeddedScripts }
+  try {
+    const digest = "a".repeat(64)
+    embeddedScripts["linksense-host.sh"] = "#!/bin/sh\n"
+    embeddedScripts["linksense-cli.sh"] = '#!/bin/sh\ntest "$*" = restart\n'
+    embeddedScripts["linksense-installer.sh"] = `#!/bin/sh
+test "$LINKSENSE_INSTALL_ACTION:$LINKSENSE_VERSION:$LINKSENSE_MANAGER_MANIFEST" = "upgrade:v0.10.0:${digest}"
+`
+    assert.equal((await runEngine({ action: "upgrade", version: "v0.10.0", manifest: digest }, () => {})).code, 0)
+    assert.equal((await runEngine({ action: "restart" }, () => {})).code, 0)
+  } finally {
+    for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
+    Object.assign(embeddedScripts, original)
+  }
+})
+
+test("a lookup cancelled during startup exits before the CLI can run", async () => {
+  const lookup: { cancel?: () => void } = {}
+  const query = runEngine({ action: "status", args: ["status", "--overview"], lookup }, () => {})
+  assert.ok(lookup.cancel)
+  lookup.cancel()
+  const result = await query
+  assert.equal(result.code, 1)
+  assert.deepEqual(result.events, [])
+  assert.equal(lookup.cancel, undefined)
 })

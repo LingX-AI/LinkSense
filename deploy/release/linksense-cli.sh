@@ -1196,20 +1196,31 @@ manager_upgrade_check() (
   [ -n "$(read_key "$STATE_FILE" STATE_INSTALLED_AT)" ] || exit 1
   installed_digest=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256)
   printf '%s' "$installed_digest" | grep -Eq '^[a-f0-9]{64}$' || exit 1
+  manager_release_check "$1" "$VERSION" "$installed_digest"
+)
+
+# The welcome screen can verify the same release before an installation exists.
+manager_release_check() (
   base=$1
+  current=$2
+  installed_digest=$3
   work=$(mktemp -d)
   trap 'rm -r "$work"' EXIT
   manifest=$work/release-manifest.env
   set -- curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 3 --max-time 5 --max-filesize 131072 -fsSL
+    --connect-timeout 8 --max-time 18 --max-filesize 131072 -fsSL
+  if [ -n "${LINKSENSE_MANAGER_LOOKUP_FILE:-}" ]; then
+    HOST_TRANSFER_ACTIVE_FILE=$LINKSENSE_MANAGER_LOOKUP_FILE
+    set -- host_bounded 19 "$@"
+  fi
   "$@" -o "$manifest" "$base/release-manifest.env"
   latest=$(read_key "$manifest" RELEASE_VERSION)
   validate_version "$latest" || exit 1
-  for tag in "$VERSION" "$latest"; do
+  for tag in "$current" "$latest"; do
     [ "${#tag}" -le 64 ] || exit 1
     case "$tag" in v0[0-9]*|*.0[0-9]*) exit 1 ;; esac
   done
-  if host_version_ge "$VERSION" "$latest"; then exit 0; fi
+  if [ -n "$current" ] && host_version_ge "$current" "$latest"; then exit 0; fi
   [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
     [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
     [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || exit 1
@@ -1220,8 +1231,12 @@ manager_upgrade_check() (
     "$digest"|"$digest  release-manifest.env") ;;
     *) exit 1 ;;
   esac
-  printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
-    "$EDITION" "$VERSION" "$latest" "$digest"
+  if [ -z "$current" ]; then
+    printf 'release %s %s\n' "$latest" "$digest"
+  else
+    printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
+      "$EDITION" "$current" "$latest" "$digest"
+  fi
 )
 
 command_upgrade() {
@@ -1627,9 +1642,14 @@ case "$command" in
   help|-h|--help) text usage; printf '\n'; exit 0 ;;
 esac
 
-if [ "$command" = status ] && [ "$#" = 2 ] && [ "$2" = --overview ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
-  manager_overview
-  exit 0
+if [ "$command" = status ] && [ "$#" = 2 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  case "$2" in
+    --overview) manager_overview; exit 0 ;;
+    --latest)
+      latest_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
+      manager_release_check "${latest_base%/}" "" ""
+      exit 0 ;;
+  esac
 fi
 
 # The manager checks this host before asking for an edition. Never interpret

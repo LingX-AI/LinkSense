@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
@@ -16,12 +17,12 @@ export interface EngineRequest {
   version?: string
   port?: number
   lang?: string
+  lookup?: { cancel?: () => void }
 }
 
 export interface EngineResult {
   code: number
   events: ManagerEvent[]
-  output: string
 }
 
 async function materializeScripts(): Promise<{ directory: string; cleanup: () => Promise<void> }> {
@@ -38,16 +39,29 @@ async function materializeScripts(): Promise<{ directory: string; cleanup: () =>
 
 export async function runEngine(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
   if (request.simulate) {
-    const events = simulationEvents(request.edition ?? "core", resolveLocale(request.lang), request.action === "install")
+    const events: ManagerEvent[] = request.action === "install"
+      ? simulationEvents(request.edition ?? "core", resolveLocale(request.lang))
+      : [{ type: "finish", ok: true }]
     for (const event of events) {
       await new Promise((resolve) => setTimeout(resolve, 100))
       onEvent(event)
     }
-    return { code: 0, events, output: "" }
+    return { code: 0, events }
   }
+  let cancelled = false
+  if (request.lookup) request.lookup.cancel = () => { cancelled = true }
   const scripts = await materializeScripts()
   const events: ManagerEvent[] = []
-  const output: string[] = []
+  const lookupFile = request.lookup ? path.join(scripts.directory, "lookup") : ""
+  if (request.lookup) {
+    await writeFile(lookupFile, "", { mode: 0o600 })
+    if (cancelled) {
+      request.lookup.cancel = undefined
+      await scripts.cleanup()
+      return { code: 1, events }
+    }
+    request.lookup.cancel = () => rmSync(lookupFile, { force: true })
+  }
   const installerAction = new Set(["plan", "install", "network", "convert", "check-convert", "repair", "resume", "upgrade"]).has(request.action)
   const args = request.args ?? (installerAction
     ? request.action === "plan" ? ["--plan"] : request.action === "network" ? ["--check-network"] : []
@@ -60,6 +74,7 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     LINKSENSE_MANAGER_EVENTS: "1",
+    LINKSENSE_MANAGER_LOOKUP_FILE: lookupFile,
     LINKSENSE_INSTALL_ACTION: installerAction ? shellAction : "",
     LINKSENSE_CONVERT_TO: shellAction === "convert" ? request.edition ?? "" : "",
     LINKSENSE_CONVERT_CHECK: request.action === "check-convert" ? "true" : "",
@@ -73,11 +88,11 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
   const command = installerAction ? 'exec 3>&1; exec "$@" >/dev/null' : 'exec 3>&1; exec "$@"'
   const child = spawn("/bin/sh", ["-c", command, "linksense-manager", path.join(scripts.directory, file), ...args], {
     env: environment,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "ignore"],
   })
   let pending = ""
   const consume = (line: string) => {
-    const event = parseManagerEvent(line)
+    const event = parseManagerEvent(line, request.args?.[1] === "--overview")
     if (!event || (event.type === "credential" && request.action !== "credential")) return
     if (event.type === "finish" && (!installerAction || line.trim() !== "installed")) return
     events.push(event)
@@ -88,14 +103,14 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     pending = lines.pop() ?? ""
     for (const line of lines) if (line) consume(line)
   })
-  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")))
   const code = await new Promise<number>((resolve) => {
     child.on("error", () => resolve(1))
     child.on("close", (value) => resolve(value ?? 1))
   })
   if (pending) consume(pending)
+  if (request.lookup) request.lookup.cancel = undefined
   await scripts.cleanup()
-  return { code, events, output: output.join("").trimEnd() }
+  return { code, events }
 }
 
 // Only the first successful installation emits "installed". A healthy re-run also exits 0.
@@ -108,7 +123,7 @@ export async function runInteractiveAction(request: EngineRequest, onEvent: (eve
     const setup = await runEngine({ action: "credential", lang: request.lang }, () => {})
     const credential = setup.events.find(event => event.type === "credential")
     if (setup.code === 0 && credential?.type === "credential" && credential.status === "pending") onEvent(credential)
-    else if (setup.code !== 0 || !credential) onEvent({ type: "failure", message: "credential" })
+    else if (setup.code !== 0 || !credential) onEvent({ type: "failure", message: "setup_credential" })
   }
   return result
 }
