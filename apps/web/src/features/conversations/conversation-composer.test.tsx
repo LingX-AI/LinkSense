@@ -709,6 +709,7 @@ describe("conversation voice input", () => {
     })
     screen.getByRole("button", { name: "添加内容" }).focus()
     await interaction.keyboard("{Enter}")
+    await waitFor(() => expect(screen.getByRole("listbox")).toHaveFocus())
     await interaction.keyboard("{End}{Enter}")
     const search = await screen.findByPlaceholderText(
       i18n.t("conversation.capabilitySearch")
