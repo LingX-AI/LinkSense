@@ -233,3 +233,17 @@ test("piping to sh reconnects the terminal and elevates only a verified interact
   assert.match(blocked.stdout, /LS_MANAGER_digest/u)
   assert.equal(readdirSync(dir).some(name => name.startsWith("linksense-bootstrap.")), false)
 })
+
+test("bootstrap recovers from a non-executable temporary directory before attempting a download", async t => {
+  const { dir, build } = fixture(t)
+  const run = launcher(dir, (await build()).root)
+  const chmod = execFileSync("sh", ["-c", "command -v chmod"], { encoding: "utf8" }).trim()
+  writeFileSync(path.join(dir, "chmod"), `#!/bin/sh
+case "$2" in "$ROOT"/*) exit 0 ;; esac
+exec "${chmod}" "$@"
+`, { mode: 0o700 })
+  const result = run("linux-amd64")
+  assert.equal(result.status, 42, result.stderr)
+  assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
+  assert.equal(readdirSync(dir).some(name => name.startsWith("linksense-bootstrap.")), false)
+})

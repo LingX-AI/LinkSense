@@ -85,7 +85,7 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     LINKSENSE_CLI_LANGUAGE: request.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? "",
   }
   // The installer sends public events on fd 3. Its ordinary stdout is not an event source.
-  const command = installerAction ? 'exec 3>&1; exec "$@" >/dev/null' : 'exec 3>&1; exec "$@"'
+  const command = installerAction ? 'exec 3>&1; exec /bin/sh "$@" >/dev/null' : 'exec 3>&1; exec /bin/sh "$@"'
   const child = spawn("/bin/sh", ["-c", command, "linksense-manager", path.join(scripts.directory, file), ...args], {
     env: environment,
     stdio: ["ignore", "pipe", "ignore"],
