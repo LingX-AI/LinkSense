@@ -1,24 +1,69 @@
 import { conversationSchema } from '@linksense/shared'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconSidebarToggle } from './icons'
 
 const isMac = navigator.platform.startsWith('Mac')
 
-export function SidebarTitlebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+export interface TitlebarNavigation {
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+}
+
+function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigation }) {
   const { t } = useTranslation()
   return (
-    <div className={`titlebar sidebar-titlebar${isMac ? ' with-traffic-lights' : ''}`}>
+    <div className="titlebar-navigation" role="group" aria-label={t('nav.navigation')}>
       <button
         type="button"
-        className="icon-btn no-drag"
-        onClick={onClose}
-        aria-label={t('nav.closeSidebar')}
-        title={t('nav.closeSidebar')}
-        tabIndex={open ? 0 : -1}
+        className="icon-btn titlebar-history-button"
+        disabled={!navigation.canGoBack}
+        onClick={navigation.onBack}
+        aria-label={t('nav.back')}
+        title={t('nav.back')}
       >
-        <IconSidebarToggle open size={17} />
+        <ChevronLeft size={18} aria-hidden="true" />
       </button>
+      <button
+        type="button"
+        className="icon-btn titlebar-history-button"
+        disabled={!navigation.canGoForward}
+        onClick={navigation.onForward}
+        aria-label={t('nav.forward')}
+        title={t('nav.forward')}
+      >
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
+export function SidebarTitlebar({ open, onClose, navigation }: {
+  open: boolean
+  onClose: () => void
+  navigation?: TitlebarNavigation
+}) {
+  const { t } = useTranslation()
+  const toggle = (
+    <button
+      type="button"
+      className="icon-btn sidebar-toggle no-drag"
+      onClick={onClose}
+      aria-label={t('nav.closeSidebar')}
+      title={t('nav.closeSidebar')}
+      tabIndex={open ? 0 : -1}
+    >
+      <IconSidebarToggle open size={17} />
+    </button>
+  )
+  return (
+    <div className={`titlebar sidebar-titlebar${isMac ? ' with-traffic-lights' : ''}`}>
+      {!isMac && toggle}
+      {open && navigation && <TitlebarNavigationButtons navigation={navigation} />}
+      {isMac && toggle}
     </div>
   )
 }
@@ -27,13 +72,14 @@ interface Props {
   title: string
   sidebarOpen: boolean
   onOpenSidebar: () => void
+  navigation?: TitlebarNavigation
   onRename?: (title: string) => Promise<void>
   renameKey?: string | null
   mode?: ReactNode
   actions?: ReactNode
 }
 
-export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, renameKey, mode, actions }: Props) {
+export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, navigation, onRename, renameKey, mode, actions }: Props) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
@@ -115,7 +161,7 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, r
       {!sidebarOpen && (
         <button
           type="button"
-          className="icon-btn no-drag"
+          className="icon-btn sidebar-toggle no-drag"
           onClick={onOpenSidebar}
           aria-label={t('nav.openSidebar')}
           title={t('nav.openSidebar')}
@@ -123,6 +169,7 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, onRename, r
           <IconSidebarToggle open={false} size={17} />
         </button>
       )}
+      {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
       <div className={`main-title${editing ? ' is-editing' : ''}`} title={editing ? undefined : title}>
         {editing ? (
           <span className="main-title-edit">

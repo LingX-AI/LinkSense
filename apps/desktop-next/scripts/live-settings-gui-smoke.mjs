@@ -33,6 +33,8 @@ const fixtureKey = 'fixture-key-for-local-test'
 const calls = []
 const sideInputs = []
 const finishFirstReply = Promise.withResolvers()
+const finishCompaction = Promise.withResolvers()
+let holdCompaction = false
 let held
 const server = createServer(async (request, response) => {
   if (request.method !== 'POST' || request.url !== '/v1/responses') {
@@ -58,6 +60,7 @@ const server = createServer(async (request, response) => {
     const firstReply = calls.length === 2
     response.write(reply.slice(0, outputDone))
     if (firstReply) await finishFirstReply.promise
+    else if (holdCompaction) await finishCompaction.promise
     else await delay(80)
     response.end(reply.slice(outputDone))
   }
@@ -82,11 +85,14 @@ try {
     const name = 'fixture-command-' + String(i).padStart(2, '0')
     const skill = join(directory, '.agents', 'skills', name)
     await mkdir(skill, { recursive: true })
-    await writeFile(join(skill, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Describe fixture ' + i + '\n---\nConfirm the fixture selection.\n')
+    const description = ('This fixture has a long command description that should remain readable while scrolling. ').repeat(9).trim()
+    await writeFile(join(skill, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + description + '\n---\nConfirm the fixture selection.\n')
   }
   await mkdir(join(directory, 'samples'))
   await writeFile(join(directory, 'samples', 'picked note.txt'), 'SELECTED_FIXTURE_CONTENT')
   await writeFile(join(directory, 'samples', 'other.txt'), 'NOT_SELECTED_CONTENT')
+  await Promise.all(Array.from({ length: 24 }, (_, index) =>
+    writeFile(join(directory, 'samples', 'file-' + index + '.txt'), '')))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
@@ -148,6 +154,33 @@ try {
   await attachFiles.waitFor({ state: 'hidden' })
   const slashCommands = page.getByRole('listbox', { name: 'Agent skills and commands', exact: true })
   const allCommands = slashCommands.getByRole('option', { name: 'All commands', exact: true })
+  const checkCommandPopup = async ({ stacked = false } = {}) => {
+    await page.locator('.composer-command-preview').waitFor()
+    const bounds = await slashCommands.evaluate(list => {
+      const box = element => element.getBoundingClientRect().toJSON()
+      const popup = list.closest('.composer-command-panel')
+      const preview = popup.querySelector('.composer-command-preview')
+      return {
+        popup: box(popup), results: box(list.parentElement), preview: box(preview),
+        viewport: innerHeight, listHeight: list.clientHeight,
+        listScrolls: list.scrollHeight > list.clientHeight,
+        previewScrolls: preview.scrollHeight > preview.clientHeight,
+      }
+    })
+    const { popup, results, preview, viewport } = bounds
+    assert.ok(popup.top >= 0 && popup.bottom <= viewport, 'The command popup fits a short window')
+    assert.ok(popup.height <= Math.min(320, viewport * 0.42) + 1, 'The command popup has a responsive height cap')
+    assert.ok(results.bottom <= popup.bottom + 1 && preview.bottom <= popup.bottom + 1,
+      'The command list and description stay within the popup: ' + JSON.stringify(bounds))
+    assert.ok(stacked ? preview.top >= results.bottom : Math.abs(preview.top - results.top) < 1,
+      'The command description follows the width of the compose area')
+    assert.ok(bounds.listHeight >= 32 && bounds.listScrolls && bounds.previewScrolls,
+      'The command list and description both remain readable and scroll within the popup: ' + JSON.stringify(bounds))
+  }
+  const resize = async (width, height) => {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height])
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height])
+  }
   const beforeSlash = await input.boundingBox()
   await input.fill('/')
   await allCommands.waitFor()
@@ -168,6 +201,15 @@ try {
   await slashCommands.getByRole('option', { name: '$fixture-command-16', exact: true }).waitFor({ state: 'attached' })
   await input.press('ArrowUp')
   assert.ok(await slashCommands.evaluate(list => list.scrollTop > 0), 'Keyboard selection scrolls the full catalog')
+  await resize(800, 540)
+  await checkCommandPopup()
+  const commandPreview = page.locator('.composer-command-preview')
+  const listScrollTop = await slashCommands.evaluate(list => list.scrollTop)
+  await commandPreview.hover()
+  await page.mouse.wheel(0, 160)
+  await page.waitForFunction(() => document.querySelector('.composer-command-preview')?.scrollTop > 0)
+  assert.equal(await slashCommands.evaluate(list => list.scrollTop), listScrollTop, 'The description scrolls independently')
+  await resize(1200, 800)
   await input.press('ArrowLeft')
   await allCommands.waitFor()
   await input.fill('/fixture-command-1')
@@ -216,9 +258,26 @@ try {
   await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
   await controls.getByText('Fixture DeepSeek', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await input.fill('Test the current turn')
+  await input.fill('Test the current turn @sam')
+  const firstMentions = page.getByRole('listbox', { name: 'Workspace file mentions' })
+  await firstMentions.getByRole('option', { selected: true }).filter({ hasText: 'samples' }).waitFor()
+  await input.press('ArrowRight')
+  await firstMentions.getByRole('option', { name: 'picked note.txt', exact: true }).click()
+  await page.keyboard.insertText('and mail@example.com')
   await send.click()
   await stop.waitFor()
+  const firstBubble = page.locator('.msg-user .bubble').first()
+  const sentReference = firstBubble.getByRole('button', { name: 'picked note.txt', exact: true })
+  await sentReference.waitFor()
+  assert.equal(await sentReference.getAttribute('title'), 'samples/picked note.txt')
+  assert.equal(await sentReference.locator('svg.lucide-file').count(), 1)
+  assert.equal(await firstBubble.textContent(), 'Test the current turn picked note.txt and mail@example.com')
+  assert.equal(await page.getByRole('button', { name: 'mail@example.com', exact: true }).count(), 0)
+  await sentReference.press('Enter')
+  const fileTab = page.getByRole('tab', { name: 'picked note.txt', exact: true, selected: true })
+  await fileTab.waitFor()
+  await page.locator('.preview-pane').getByText('SELECTED_FIXTURE_CONTENT', { exact: true }).waitFor()
+  await page.locator('.preview-pane').getByRole('button', { name: 'Hide preview panel', exact: true }).click()
   for (let tries = 0; !held && tries < 80; tries++) await delay(100)
   assert.deepEqual(calls, [{ model: 'fixture-deepseek', effort: 'low' }])
   assert.ok(await modelButton.isEnabled(), 'The current turn must leave the model switch available')
@@ -432,6 +491,15 @@ try {
   const sideInput = side.getByRole('textbox', { name: 'Ask a quick question', exact: true })
   const composerQuote = side.locator('.side-chat-composer .sent-quote')
   await composerQuote.waitFor()
+  await resize(1200, 540)
+  const splitter = page.getByRole('separator', { name: 'Resize panel', exact: true })
+  await splitter.press('End')
+  await input.fill('/fixture-command-1')
+  await checkCommandPopup({ stacked: true })
+  await input.press('Escape')
+  await input.fill('Keep the main draft')
+  await splitter.dblclick()
+  await resize(1200, 800)
   await sideInput.focus()
   await delay(180)
   const sideFocus = await side.locator('.side-chat-composer').evaluate(form => ({
@@ -450,6 +518,17 @@ try {
   await options.getByRole('option', { selected: true }).filter({ hasText: 'samples' }).waitFor()
   await sideInput.press('ArrowRight')
   assert.match(await sideInput.innerText(), /@samples\/$/)
+  await options.getByRole('option', { name: 'picked note.txt', exact: true }).waitFor({ state: 'attached' })
+  const mentionList = await options.evaluate(list => ({
+    height: list.closest('.composer-mention-panel').getBoundingClientRect().height,
+    viewport: innerHeight, scrollable: list.scrollHeight > list.clientHeight,
+  }))
+  assert.ok(mentionList.height <= Math.min(320, mentionList.viewport * 0.42) + 1, 'The side-chat file picker uses the same height cap')
+  assert.ok(mentionList.scrollable, 'Long file lists scroll inside the popup')
+  await sideInput.press('ArrowUp')
+  assert.equal(await options.getByRole('option', { selected: true }).innerText(), 'picked note.txt')
+  assert.ok(await options.evaluate(list => list.scrollTop > 0), 'Keyboard selection scrolls the file picker')
+  assert.ok(await page.getByRole('button', { name: 'Parent folder' }).isVisible(), 'The parent folder control stays visible')
   await options.getByRole('option').filter({ hasText: 'picked note.txt' }).click()
   await chips.nth(1).waitFor()
   assert.deepEqual(await chips.allTextContents(), ['samples/', 'picked note.txt'])
@@ -460,8 +539,10 @@ try {
   await sideInput.press('Enter')
   await side.getByText('Isolated side reply', { exact: true }).waitFor()
   const firstSideTurn = side.locator('.side-chat-turn').first()
-  assert.equal(await firstSideTurn.locator('.msg-user .bubble').innerText(),
-    'What does the sample reply say? @samples/ @samples/picked note.txt and @samples/other.txt')
+  await firstSideTurn.getByRole('button', { name: 'picked note.txt', exact: true }).waitFor()
+  await firstSideTurn.getByRole('button', { name: 'other.txt', exact: true }).waitFor()
+  assert.equal(await firstSideTurn.locator('.msg-user .bubble').textContent(),
+    'What does the sample reply say? @samples/ picked note.txt and other.txt')
   assert.equal(await firstSideTurn.locator('.msg-assistant .msg-response-footer').count(), 1,
     'Side-chat replies use the main message footer')
   assert.equal(await firstSideTurn.locator('.msg-assistant .msg-actions [data-copy]').count(), 1,
@@ -521,8 +602,37 @@ try {
   await preference.selectOption('steer')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'steer')
   await page.getByRole('button', { name: 'Back to app', exact: true }).click()
+  const messageCount = await page.locator('.msg').count()
+  const callsBeforeCompaction = calls.length
+  holdCompaction = true
+  await page.evaluate(() => localStorage.removeItem('linksense.recent-commands.codex'))
   await input.fill('/')
-  await slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/ }).click()
+  const compactOption = slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/, selected: true })
+  await compactOption.waitFor()
+  await input.press('Enter')
+  await slashCommands.waitFor({ state: 'hidden' })
+  assert.equal(await input.locator('.cm-placeholder').count(), 1, 'Enter consumes the compact command')
+  assert.equal(await input.evaluate(field => field === document.activeElement), true)
+  const compactingText = 'Compacting context…'
+  const compactedText = 'Context compacted'
+  const thread = page.locator('.thread')
+  await thread.getByText(compactingText, { exact: true }).waitFor({ timeout: 3000 })
+  assert.equal(await page.locator('.composer').getByText(compactingText, { exact: true }).count(), 0)
+  await input.fill('/')
+  await compactOption.waitFor()
+  await input.press('Enter')
+  await slashCommands.waitFor({ state: 'hidden' })
+  await input.fill('Keep this draft during compaction')
+  assert.equal(await send.isEnabled(), false)
+  await input.press('Enter')
+  assert.equal(await input.innerText(), 'Keep this draft during compaction')
+  finishCompaction.resolve()
+  await thread.getByText(compactedText, { exact: true }).waitFor()
+  assert.equal(await thread.getByText(compactedText, { exact: true }).count(), 1)
+  assert.equal(await thread.getByText(compactingText, { exact: true }).count(), 0)
+  assert.equal(await page.locator('.composer').getByText(compactedText, { exact: true }).count(), 0)
+  assert.equal(await send.isEnabled(), true)
+  assert.equal(calls.length, callsBeforeCompaction + 1)
   await page.waitForFunction(async () => {
     const tasks = await window.linksense.request('task.list', {})
     const task = tasks.find(item => item.message_count > 0)
@@ -530,11 +640,22 @@ try {
     const events = await window.linksense.request('chat.events', { task_id: task.id })
     return events.some(event => event.kind === 'context.compacted')
   }, null, { timeout: 20_000 })
-  console.log('Native Codex compact produced context.compacted without adding a chat message')
+  assert.equal(await page.locator('.msg').count(), messageCount, 'Compaction adds no chat bubbles')
+  await input.press('Enter')
+  await page.waitForFunction(({ activity, draft }) => {
+    const thread = document.querySelector('.thread')
+    if (!thread) return false
+    const activities = [...thread.querySelectorAll('.tool-compaction')].filter(row => row.textContent === activity)
+    const message = [...thread.querySelectorAll('.msg-user .bubble')].find(row => row.textContent === draft)
+    return message && activities.length === 1 &&
+      Boolean(activities[0].compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING)
+  }, { activity: compactedText, draft: 'Keep this draft during compaction' })
+  console.log('Native Codex compact shows one activity in the thread without adding a chat message')
   console.log('Running status, queue, recall, native guidance and the default send preference passed')
   console.log('Live task controls saved the new model, effort and permissions for the next turn of a custom-provider task')
 } finally {
   finishFirstReply.resolve()
+  finishCompaction.resolve()
   if (held && !held.writableEnded) held.end(sseResponse('Fixture ended'))
   server.closeAllConnections()
   server.close()

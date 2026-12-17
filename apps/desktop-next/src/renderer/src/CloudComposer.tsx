@@ -10,6 +10,7 @@ import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
 import type { CloudResource } from './cloudResources'
 import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
+import type { AgentId } from '../../shared/protocol'
 import { CloudModelPicker } from './CloudModelPicker'
 import { ComposerTextInput } from './ComposerInput'
 import type { ComposerMentionProps } from './ComposerMentions'
@@ -37,6 +38,8 @@ import { RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
 
 interface Props extends ComposerMentionProps {
+  agent?: AgentId | null
+  agentName?: string
   inputRef?: RefObject<HTMLElement | null>
   sessionContext?: ReactNode
   contextIndicator?: ReactNode
@@ -72,6 +75,8 @@ interface Props extends ComposerMentionProps {
 }
 
 export function CloudComposer({
+  agent,
+  agentName,
   inputRef,
   workspace,
   mentions,
@@ -355,7 +360,7 @@ export function CloudComposer({
         </div>
       </div>
       {(sessionContext || models) && (
-        <ComposerContextBar context={sessionContext}>
+        <ComposerContextBar agent={agent} agentName={agentName} context={sessionContext}>
           {contextIndicator}
           {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
         </ComposerContextBar>

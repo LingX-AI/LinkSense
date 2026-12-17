@@ -366,8 +366,11 @@ body.sidebar-resize-active * {
   flex-direction: column;
 }
 .sidebar-titlebar {
-  justify-content: flex-end;
+  gap: 8px;
   padding: 0 13px;
+}
+.sidebar-titlebar.with-traffic-lights > .sidebar-toggle {
+  margin-left: auto;
 }
 .sidebar-titlebar.with-traffic-lights {
   padding-left: 84px;
@@ -1178,6 +1181,23 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 :root[data-desktop-os='windows'] .main-titlebar {
   /* Keep the workbench actions out of the native caption buttons at every DPI. */
   padding-right: calc(14px + max(0px, 100vw - env(titlebar-area-width, calc(100vw - 138px))));
+}
+.titlebar-navigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+.titlebar-history-button {
+  width: 28px;
+  height: 28px;
+}
+.titlebar-history-button:disabled,
+.titlebar-history-button:disabled:hover {
+  color: var(--text-tertiary);
+  background: transparent;
+  opacity: .42;
+  cursor: default;
 }
 .main-title {
   min-width: 0;

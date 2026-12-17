@@ -622,22 +622,27 @@ export function Composer({
           </div>
         </div>
       </div>
-      <ComposerContextBar onPrepare={onPrepare} context={draft ? (
-        <>
-          {projectPicker}
-          <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
-          <TaskAgentPicker
-            agents={agents}
-            selected={agent}
-            preferredName={preferredName}
-            disabled={submitting || preparing || !hasChat || streaming || configuring}
-            inputRef={textareaRef}
-            onChoose={id => { onChooseAgent(id); commandPicker.close() }}
-            onSetup={onSetupAgent}
-            onManage={onManageAgents}
-          />
-        </>
-      ) : <ComposerSessionIdentity project={projectName} />}>
+      <ComposerContextBar
+        agent={draft ? null : agent}
+        agentName={preferredName ?? agents.find(item => item.id === agent)?.name}
+        onPrepare={onPrepare}
+        context={draft ? (
+          <>
+            {projectPicker}
+            <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
+            <TaskAgentPicker
+              agents={agents}
+              selected={agent}
+              preferredName={preferredName}
+              disabled={submitting || preparing || !hasChat || streaming || configuring}
+              inputRef={textareaRef}
+              onChoose={id => { onChooseAgent(id); commandPicker.close() }}
+              onSetup={onSetupAgent}
+              onManage={onManageAgents}
+            />
+          </>
+        ) : <ComposerSessionIdentity project={projectName} />}
+      >
         {contextIndicator}
         <ModelPicker
           agents={agents}

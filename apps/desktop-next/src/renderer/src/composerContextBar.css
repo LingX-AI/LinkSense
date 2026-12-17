@@ -16,6 +16,24 @@
   overflow: hidden;
   padding: 0;
 }
+.composer-context-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+}
+.composer-context-agent img {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+.composer-context-agent img[data-agent='pi'] {
+  width: 14px;
+  height: 14px;
+}
 .composer-context-options {
   display: flex;
   flex: 0 1 auto;

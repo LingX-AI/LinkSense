@@ -29,7 +29,7 @@ import { mergeRecentTasks, tasksNeedingInput } from './taskStart'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
-import { SidebarTitlebar } from './DesktopTitlebar'
+import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { TaskSearch } from './TaskSearch'
@@ -154,6 +154,7 @@ function folderName(value: string) {
 interface Props {
   open: boolean
   onToggle: () => void
+  navigation?: TitlebarNavigation
   taskSearchRequest?: number
   settingsOpen: boolean
   settingsNavigation?: ReactNode
@@ -195,6 +196,7 @@ interface Props {
 export function Sidebar({
   open,
   onToggle,
+  navigation,
   taskSearchRequest = 0,
   settingsOpen,
   settingsNavigation,
@@ -731,7 +733,7 @@ export function Sidebar({
       style={{ '--sidebar': `${sidebarWidth}px` } as CSSProperties}
     >
       <div className="sidebar-inner" inert={!open}>
-        <SidebarTitlebar open={open} onClose={onToggle} />
+        <SidebarTitlebar open={open} onClose={onToggle} navigation={navigation} />
 
         <div
           className={`sidebar-scroll${settingsOpen ? ' sidebar-settings-navigation' : ''}`}

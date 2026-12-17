@@ -53,7 +53,7 @@ import { SideChatPanel } from './SideChatPanel'
 import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatTarget } from '../../shared/side-chat'
 import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
-import { DesktopTitlebar } from './DesktopTitlebar'
+import { DesktopTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
 import {
   browserAnnotationFiles, browserAnnotationPrompt, useBrowserAnnotationDrafts,
@@ -150,6 +150,7 @@ interface Props {
   onOpenUsage?: () => void
   onRenameChat: (id: string, title: string) => Promise<void>
   onBrowseKnowledge: () => void
+  navigation?: TitlebarNavigation
 }
 
 export function CloudWorkspace({
@@ -168,6 +169,7 @@ export function CloudWorkspace({
   onOpenUsage,
   onRenameChat,
   onBrowseKnowledge,
+  navigation,
 }: Props) {
   const { t } = useTranslation()
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
@@ -1324,6 +1326,7 @@ export function CloudWorkspace({
           } : undefined}
           sidebarOpen={sidebarOpen}
           onOpenSidebar={() => onSidebarOpenChange(true)}
+          navigation={navigation}
           actions={
             <>
               {streamState?.conversationId === selectedId && (
@@ -1480,6 +1483,8 @@ export function CloudWorkspace({
                   <CloudComposer
                     key={composerSession}
                     inputRef={composerInput}
+                    agent={missingSnapshot || selectedId === null ? null : harness}
+                    agentName={cloudAgentName[harness]}
                     workspace={selectedId ? { location: 'cloud', taskId: selectedId, messages: transcript.messages } : null}
                     mentions={mentions}
                     onMentionsChange={setMentions}

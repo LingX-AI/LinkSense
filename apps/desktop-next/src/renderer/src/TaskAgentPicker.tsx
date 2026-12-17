@@ -2,22 +2,12 @@ import { Bot, ChevronRight, Settings2 } from 'lucide-react'
 import { useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Agent, AgentId } from '../../shared/protocol'
+import { AgentIcon } from './AgentIcon'
 import { Menu, type MenuEntry } from './Menu'
-import claudeLogo from './assets/provider-logos/claude.svg?url'
-import codexLogo from './assets/provider-logos/codex.svg?url'
-import dshLogo from './assets/provider-logos/dsh.svg?url'
-import piLogo from './assets/provider-logos/pi.svg?url'
-
-const agentLogos: Record<AgentId, string> = {
-  codex: codexLogo,
-  claude: claudeLogo,
-  dsh: dshLogo,
-  pi: piLogo,
-}
 
 function AgentGlyph({ id }: { id: AgentId }) {
   return <span className="task-agent-glyph" aria-hidden="true">
-    <img src={agentLogos[id]} alt="" width={18} height={18} data-agent={id} />
+    <AgentIcon agent={id} size={18} />
   </span>
 }
 
@@ -34,7 +24,6 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
   const { t } = useTranslation()
   const choosing = useRef(false)
   const title = t('runtimeSetup.choose')
-  const selectedLogo = selected ? agentLogos[selected] : null
   const available = agents.filter(agent => agent.available)
   const setupRows = agents.flatMap((agent): MenuEntry[] => {
     const runtime = agent.runtime
@@ -83,8 +72,8 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
       disabled={disabled}
       ariaLabel={preferredName ? t('start.chooseAgent', { name: preferredName }) : title}
       trigger={<>
-        {selectedLogo
-          ? <img className="task-agent-trigger-logo" src={selectedLogo} alt="" width={16} height={16} data-agent={selected ?? undefined} />
+        {selected
+          ? <AgentIcon agent={selected} className="task-agent-trigger-logo" />
           : <Bot size={15} aria-hidden="true" />}
         <span className="pill-label">{preferredName ?? title}</span>
       </>}

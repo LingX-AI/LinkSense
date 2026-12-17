@@ -94,6 +94,18 @@ import {
   type LocalWorkbenchTab,
 } from './workbenchTabs'
 import { useWorkspaceSplit } from './workspaceSplit'
+import {
+  emptyAppHistory, findAppHistoryStep, pushAppHistory, replaceAppHistory,
+  type AppHistory, type AppHistoryDestination, type AppHistoryPage,
+} from './appHistory'
+import {
+  configPreferenceToApply,
+  readAgentConfigPreference,
+  readPreferredProjectId,
+  saveAgentConfigPreference,
+  savePreferredProjectId,
+  type AgentConfigCategory,
+} from './newChatPreferences'
 
 export interface PendingPermission {
   request: PermissionRequest
@@ -121,6 +133,12 @@ const isDraft = (t: Task | null | undefined): boolean => !!t && t.message_count 
 type ChatRenameTarget =
   | { location: 'local'; id: string; title: string }
   | { location: 'cloud'; id: string; title: string; account: string }
+
+interface NewChatRequest {
+  keepCurrentDraft?: boolean
+  fromHistory?: boolean
+  projectId?: string | null
+}
 
 function localPromptTitle(parts: Message['parts'], fallback: string, imageTitle: string): string {
   const text = parts.find(part => part.type === 'text')?.text
@@ -198,6 +216,12 @@ export function App() {
   const [activeView, setActiveView] = useState<
     'chat' | 'settings' | 'capabilities' | 'sites' | 'automations' | 'knowledge'
   >('chat')
+  const [appHistory, setAppHistory] = useState<AppHistory>(emptyAppHistory)
+  const historyRef = useRef(appHistory)
+  const resetAppHistory = useCallback(() => {
+    historyRef.current = emptyAppHistory
+    setAppHistory(emptyAppHistory)
+  }, [])
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
   const [taskSearchRequest, setTaskSearchRequest] = useState(0)
   const [cloudOpen, setCloudOpen] = useState(false)
@@ -238,6 +262,7 @@ export function App() {
     if (!connection) return
     if (accountRef.current !== account) {
       accountRef.current = account
+      resetAppHistory()
       setCloudTaskId(null)
       setCloudDraftTransfer(null)
       setRenameTarget(current => current?.location === 'cloud' ? null : current)
@@ -251,7 +276,7 @@ export function App() {
       setCloudMounted(true)
       setCloudOpen(true)
     }
-  }, [account, connection, activeView])
+  }, [account, connection, activeView, resetAppHistory])
   const cloudHistory = useCloudHistory(account, '')
   const cloudVisible = cloudOpen && activeView === 'chat'
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference)
@@ -268,6 +293,7 @@ export function App() {
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
+  const configPreferenceSync = useRef(new Set<string>())
   const [compactingSessions, setCompactingSessions] = useState<ReadonlyMap<string, number>>(new Map())
   const [configuringSessions, setConfiguringSessions] = useState<ReadonlySet<string>>(new Set())
   const [permissions, setPermissions] = useState<PendingPermission[]>([])
@@ -570,8 +596,11 @@ export function App() {
     request<Project[]>('project.list')
       .then(async (ps) => {
         setProjects(ps)
-        const savedProject = readDraft(localStorage, draftKey('local', null))?.projectId
-        const initial = ps.find(project => project.id === savedProject)?.id ?? null
+        const savedDraft = readDraft(localStorage, draftKey('local', null))
+        const preferredProject = savedDraft
+          ? savedDraft.projectId ?? null
+          : readPreferredProjectId(localStorage)
+        const initial = ps.find(project => project.id === preferredProject)?.id ?? null
         const tasks = await loadTasks(initial)
         if (!taskRef.current) await openDraft(initial, tasks)
         await Promise.all([null, ...ps.map(p => p.id)].filter(id => id !== initial).map(loadTasks))
@@ -836,6 +865,37 @@ export function App() {
         .find((t) => t.id === taskId) ?? null)
     : null
   const draft = !task || isDraft(task)
+  const currentDestinationRef = useRef<AppHistoryDestination | null>(null)
+  useLayoutEffect(() => {
+    currentDestinationRef.current = activeView === 'settings'
+      ? { kind: 'settings' }
+      : activeView === 'chat'
+        ? cloudOpen
+          ? { kind: 'cloud', conversationId: cloudTaskId }
+          : draft
+            ? { kind: 'local-new', projectId: task?.project_id ?? null }
+            : taskId ? { kind: 'local-task', taskId } : null
+        : { kind: 'page', view: activeView }
+  }, [activeView, cloudOpen, cloudTaskId, draft, task, taskId])
+  const publishHistory = useCallback((next: AppHistory) => {
+    if (next === historyRef.current) return
+    historyRef.current = next
+    setAppHistory(next)
+  }, [])
+  const recordNavigation = useCallback((destination: AppHistoryDestination) => {
+    let history = historyRef.current
+    if (history.entries.length === 0) {
+      const current = currentDestinationRef.current
+      if (current) history = pushAppHistory(history, current)
+    }
+    history = pushAppHistory(history, destination)
+    currentDestinationRef.current = destination
+    publishHistory(history)
+  }, [publishHistory])
+  const replaceCurrentDestination = useCallback((destination: AppHistoryDestination) => {
+    currentDestinationRef.current = destination
+    publishHistory(replaceAppHistory(historyRef.current, destination))
+  }, [publishHistory])
   // Disabled providers can be set up here, but never participate in execution or handoff.
   const composerAgents = useMemo(() => agents.map((candidate) => ({
     ...candidate,
@@ -939,21 +999,42 @@ export function App() {
     [],
   )
 
-  const newChat = useCallback((keepProject = false) => {
+  const rememberedProjectId = useCallback(() => {
+    const saved = readPreferredProjectId(localStorage)
+    return saved && projectsRef.current.some(project => project.id === saved) ? saved : null
+  }, [])
+
+  const newChat = useCallback((request: NewChatRequest = {}) => {
     setCloudOpen(false)
     setActiveView('chat')
     const current = currentTask()
-    if (isDraft(current) && (keepProject || current?.project_id === null)) return
+    const explicitProject = Object.prototype.hasOwnProperty.call(request, 'projectId')
+    const projectId = explicitProject
+      ? request.projectId ?? null
+      : request.keepCurrentDraft
+        ? isDraft(current) ? current?.project_id ?? null : rememberedProjectId()
+        : current?.project_id ?? rememberedProjectId()
+    if (current && isDraft(current) && current.project_id === projectId) {
+      if (!request.fromHistory) recordNavigation({ kind: 'local-new', projectId })
+      return
+    }
+    if (!request.fromHistory) recordNavigation({ kind: 'local-new', projectId })
     dropIfDraft(taskRef.current)
     setEditingMessage(null)
-    void openDraft(null).catch(fail)
-  }, [currentTask, dropIfDraft, openDraft, fail])
+    void openDraft(projectId).catch(fail)
+  }, [currentTask, dropIfDraft, fail, openDraft, recordNavigation, rememberedProjectId])
 
   const selectTask = useCallback(
-    (id: string) => {
+    (id: string, fromHistory = false) => {
       setCloudOpen(false)
       setActiveView('chat')
       ++draftSequence.current
+      if (!fromHistory) {
+        const selected = Object.values(tasksRef.current).flat().find(task => task.id === id)
+        recordNavigation(isDraft(selected)
+          ? { kind: 'local-new', projectId: selected?.project_id ?? null }
+          : { kind: 'local-task', taskId: id })
+      }
       if (id === taskRef.current) return
       dropIfDraft(taskRef.current)
       setCancelling(false)
@@ -968,16 +1049,20 @@ export function App() {
       setTaskId(id)
       setMessages([])
     },
-    [dropIfDraft],
+    [dropIfDraft, recordNavigation],
   )
 
   const openNotifiedTask = useEffectEvent((id: string) => leaveSettings(() => selectTask(id)))
   useEffect(() => window.linksense.onOpenTask(id => openNotifiedTask(id)), [])
 
   const selectProject = useCallback(
-    (pid: string | null) => {
+    (pid: string | null, fromHistory = false) => {
       setCloudOpen(false)
       setActiveView('chat')
+      if (!fromHistory) {
+        savePreferredProjectId(localStorage, pid)
+        recordNavigation({ kind: 'local-new', projectId: pid })
+      }
       const current = currentTask()
       if (current && isDraft(current) && current.project_id === pid) return
       dropIfDraft(taskRef.current)
@@ -985,7 +1070,7 @@ export function App() {
       setEditingMessage(null)
       void openDraft(pid).catch(fail)
     },
-    [currentTask, dropIfDraft, openDraft, fail],
+    [currentTask, dropIfDraft, fail, openDraft, recordNavigation],
   )
 
   const addProject = useCallback(async () => {
@@ -999,10 +1084,12 @@ export function App() {
       setTasksByProject((prev) => ({ ...prev, [p.id]: [] }))
       dropIfDraft(taskRef.current)
       await openDraft(p.id, [])
+      savePreferredProjectId(localStorage, p.id)
+      recordNavigation({ kind: 'local-new', projectId: p.id })
     } catch (err) {
       fail(err)
     }
-  }, [dropIfDraft, openDraft, fail])
+  }, [dropIfDraft, fail, openDraft, recordNavigation])
 
   const updateProject = useCallback(
     async (id: string, name: string, path: string) => {
@@ -1055,6 +1142,7 @@ export function App() {
       try {
         setError(null)
         await request('project.delete', { project_id: id })
+        if (readPreferredProjectId(localStorage) === id) savePreferredProjectId(localStorage, null)
 
         const remainingProjects = projectsRef.current.filter((project) => project.id !== id)
         const nextTasks = { ...tasksRef.current }
@@ -1101,12 +1189,13 @@ export function App() {
         setEditingMessage(null)
         setCancelling(false)
         await openDraft(null, nextTasks[PROJECTLESS_TASKS] ?? [])
+        replaceCurrentDestination({ kind: 'local-new', projectId: null })
       } catch (err) {
         fail(err)
         throw err
       }
     },
-    [elicitation, fail, openDraft, permission, setPermission, setElicitation],
+    [elicitation, fail, openDraft, permission, replaceCurrentDestination, setPermission, setElicitation],
   )
 
   const deleteTask = useCallback(
@@ -1154,12 +1243,13 @@ export function App() {
         setEditingMessage(null)
         setCancelling(false)
         await openDraft(task.project_id, remaining)
+        replaceCurrentDestination({ kind: 'local-new', projectId: task.project_id })
       } catch (err) {
         fail(err)
         throw err
       }
     },
-    [elicitation, fail, markTaskWorking, openDraft, permission, setPermission, setElicitation],
+    [elicitation, fail, markTaskWorking, openDraft, permission, replaceCurrentDestination, setPermission, setElicitation],
   )
 
 
@@ -1268,6 +1358,7 @@ export function App() {
           agent,
         ),
       )
+      if (firstMessage) replaceCurrentDestination({ kind: 'local-task', taskId: id })
       if (optimisticTitle && originalTask) {
         saveDraft(localStorage, draftKey('local', null), { text: '', fileNames: [] })
         void persistAutomaticTitle(id, optimisticTitle, originalTask.title).catch(fail)
@@ -1442,6 +1533,9 @@ export function App() {
     async (target: AgentId, configId: string, value: string | boolean) => {
       if (!taskId || taskRef.current !== taskId) return
       const key = pairKey(taskId, target)
+      const option = configs[key]?.find(candidate => candidate.id === configId && candidate.type === 'select')
+      const preferenceCategory: AgentConfigCategory | null = option?.category === 'mode' || option?.category === 'model'
+        ? option.category : null
       const pending = configRequests.current
       if (pending.has(key)) return
       pending.add(key)
@@ -1454,6 +1548,9 @@ export function App() {
           config_id: configId,
           value,
         })
+        if (preferenceCategory && typeof value === 'string') {
+          saveAgentConfigPreference(localStorage, target, preferenceCategory, value)
+        }
       } catch (err) {
         if (taskRef.current === taskId) fail(err)
       } finally {
@@ -1461,8 +1558,27 @@ export function App() {
         setConfiguringSessions(new Set(pending))
       }
     },
-    [taskId, fail],
+    [taskId, configs, fail],
   )
+
+  useEffect(() => {
+    if (!taskId || !draft || !agent) return
+    const key = pairKey(taskId, agent)
+    if (configRequests.current.has(key)) return
+    for (const category of ['mode', 'model'] as const) {
+      const target = configPreferenceToApply(
+        configs[key],
+        category,
+        readAgentConfigPreference(localStorage, agent, category),
+      )
+      if (!target) continue
+      const syncKey = `${key}:${category}:${target.configId}:${target.value}`
+      if (configPreferenceSync.current.has(syncKey)) continue
+      configPreferenceSync.current.add(syncKey)
+      void setConfig(agent, target.configId, target.value)
+      return
+    }
+  }, [agent, configs, draft, setConfig, taskId])
 
   const resolvePermission = useCallback(
     (optionId: string | null) => {
@@ -1669,11 +1785,12 @@ export function App() {
     }
     if (taskId) setWorkbench(previous => setWorkbenchVisibility(previous, taskId, true))
   }
-  const openCloud = (id: string | null, text?: string, resource?: CloudResource) => {
+  const openCloud = (id: string | null, text?: string, resource?: CloudResource, fromHistory = false) => {
     if (account !== accountRef.current) return
     setEditingMessage(null)
     setActiveView('chat')
     setCloudTaskId(id)
+    if (!fromHistory) recordNavigation({ kind: 'cloud', conversationId: id })
     setCloudDraftTransfer(account && (text || resource) ? { account, text, resource } : null)
     setCloudMounted(true)
     setCloudOpen(true)
@@ -1706,13 +1823,56 @@ export function App() {
     if (cloudOpen && account) openCloud(null)
     else newChat()
   }
-  const backToApp = () => leaveSettings(() => setActiveView('chat'))
+  const backToApp = () => leaveSettings(() => {
+    recordNavigation(cloudOpen
+      ? { kind: 'cloud', conversationId: cloudTaskId }
+      : draft
+        ? { kind: 'local-new', projectId: task?.project_id ?? null }
+        : taskId ? { kind: 'local-task', taskId } : { kind: 'local-new', projectId: null })
+    setActiveView('chat')
+  })
 
-  const openDesktopSettings = (category: SettingsCategory) => {
+  const openDesktopSettings = (category: SettingsCategory, fromHistory = false) => {
     setEditingMessage(null)
     setSettingsCategory(category)
+    if (!fromHistory) recordNavigation({ kind: 'settings' })
     setActiveView('settings')
   }
+  const openPage = (view: AppHistoryPage) => {
+    setEditingMessage(null)
+    recordNavigation({ kind: 'page', view })
+    setActiveView(view)
+  }
+  const destinationIsAvailable = (destination: AppHistoryDestination) => {
+    if (destination.kind === 'cloud') return Boolean(account)
+    if (destination.kind === 'local-new') {
+      return destination.projectId === null ||
+        projectsRef.current.some(project => project.id === destination.projectId)
+    }
+    if (destination.kind === 'local-task') {
+      return Object.values(tasksRef.current)
+        .some(tasks => tasks.some(task => task.id === destination.taskId && task.message_count > 0))
+    }
+    return true
+  }
+  const applyHistoryDestination = (destination: AppHistoryDestination) => {
+    switch (destination.kind) {
+      case 'local-task': selectTask(destination.taskId, true); break
+      case 'local-new':
+        if (destination.projectId) selectProject(destination.projectId, true)
+        else newChat({ projectId: null, fromHistory: true })
+        break
+      case 'cloud': openCloud(destination.conversationId, undefined, undefined, true); break
+      case 'settings': setEditingMessage(null); setActiveView('settings'); break
+      case 'page': setEditingMessage(null); setActiveView(destination.view); break
+    }
+  }
+  const moveHistory = (direction: -1 | 1) => leaveSettings(() => {
+    const step = findAppHistoryStep(historyRef.current, direction, destinationIsAvailable)
+    if (!step) return
+    publishHistory(step.history)
+    applyHistoryDestination(step.destination)
+  })
   const handleDesktopCommand = (command: DesktopCommand, argument: string): boolean => {
     switch (command.action) {
       case 'compact': {
@@ -1766,17 +1926,14 @@ export function App() {
         return true
       case 'new-chat':
         if (task?.project_id) selectProject(task.project_id)
-        else newChat(true)
+        else newChat({ keepCurrentDraft: true })
         return true
       default:
         return false
     }
   }
   const openConnectionSettings = () => openDesktopSettings('connection')
-  const browseKnowledge = () => {
-    setEditingMessage(null)
-    setActiveView('knowledge')
-  }
+  const browseKnowledge = () => openPage('knowledge')
   const projectPicker = draft && <ProjectPicker projects={projects} selectedId={draftProjectId}
     onChoose={selectProject} onAdd={addProject} />
   const mainTitle = activeView === 'settings' ? t('app.settings')
@@ -1785,6 +1942,14 @@ export function App() {
         : activeView === 'automations' ? t('automations.title')
           : activeView === 'knowledge' ? t('knowledge.title')
             : task && !draft ? task.title : t('app.newChat')
+  const canGoBack = findAppHistoryStep(appHistory, -1, destinationIsAvailable) !== null
+  const canGoForward = findAppHistoryStep(appHistory, 1, destinationIsAvailable) !== null
+  const titlebarNavigation = {
+    canGoBack,
+    canGoForward,
+    onBack: () => moveHistory(-1),
+    onForward: () => moveHistory(1),
+  }
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
@@ -1794,6 +1959,7 @@ export function App() {
       } : undefined}
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => updateSidebarOpen(true)}
+      navigation={titlebarNavigation}
       mode={activeView === 'chat' && !draft && account && taskId && (
         <span className="execution-mode-badge">
           <HandoffStatus key={account + taskId} taskId={taskId} />
@@ -1852,6 +2018,7 @@ export function App() {
           if (!found.some(item => item.id === id && item.available)) return false
           if (!enabledProviders[id]) updateProviderEnabled(id, true)
           if (setup.draftId && taskRef.current === setup.draftId && draft) {
+            chooseDefaultProvider(id)
             setDraftAgent(id)
             setPreparedTask(setup.draftId)
           }
@@ -1863,6 +2030,7 @@ export function App() {
       <Sidebar
         open={sidebarOpen}
         onToggle={toggleSidebar}
+        navigation={titlebarNavigation}
         taskSearchRequest={taskSearchRequest}
         settingsOpen={activeView === 'settings'}
         settingsNavigation={sidebarOpen && (
@@ -1872,23 +2040,11 @@ export function App() {
         sitesOpen={activeView === 'sites'}
         automationsOpen={activeView === 'automations'}
         knowledgeOpen={activeView === 'knowledge'}
-        onOpenCapabilities={() => {
-          setEditingMessage(null)
-          setActiveView('capabilities')
-        }}
-        onOpenSites={() => {
-          setEditingMessage(null)
-          setActiveView('sites')
-        }}
-        onOpenAutomations={() => {
-          setEditingMessage(null)
-          setActiveView('automations')
-        }}
+        onOpenCapabilities={() => openPage('capabilities')}
+        onOpenSites={() => openPage('sites')}
+        onOpenAutomations={() => openPage('automations')}
         onOpenKnowledge={browseKnowledge}
-        onOpenSettings={() => {
-          setEditingMessage(null)
-          setActiveView('settings')
-        }}
+        onOpenSettings={() => openDesktopSettings(settingsCategory)}
         onBackToApp={backToApp}
         projects={projects}
         tasksByProject={tasksByProject}
@@ -2071,6 +2227,7 @@ export function App() {
                       draftAgent={draft ? draftAgent ?? undefined : undefined}
                       onChooseAgent={next => {
                         if (!draft || !taskId || taskRef.current !== taskId || !isAvailable(next)) return
+                        chooseDefaultProvider(next)
                         setDraftAgent(next)
                         setPreparedTask(taskId)
                         setError(null)
@@ -2158,7 +2315,10 @@ export function App() {
         <CloudWorkspace
           key={account ?? 'signed-out'}
           initialConversationId={accountRef.current === account ? cloudTaskId : null}
-          onCreated={setCloudTaskId}
+          onCreated={id => {
+            setCloudTaskId(id)
+            replaceCurrentDestination({ kind: 'cloud', conversationId: id })
+          }}
           connection={connection}
           runningMessageAction={runningMessageAction}
           history={cloudHistory}
@@ -2167,11 +2327,12 @@ export function App() {
           visible={cloudVisible}
           sidebarOpen={sidebarOpen}
           onSidebarOpenChange={updateSidebarOpen}
+          navigation={titlebarNavigation}
           onBrowseKnowledge={browseKnowledge}
           onChooseLocal={text => {
             setCloudDraftTransfer(null)
             setLocalDraftTransfer(text ? { text } : null)
-            newChat(true)
+            newChat({ keepCurrentDraft: true })
           }}
           onOpenSettings={openConnectionSettings}
           onOpenUsage={() => openDesktopSettings('quota')}
