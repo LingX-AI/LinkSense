@@ -1,8 +1,10 @@
 import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
 import { clear, drawMeter, createSpring, defaultTheme, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
+import { drawBrandMark } from "./branding.js"
 import { confirmationChoices, errorChoices, moveChoice } from "./controls.js"
 import { previewUninstall, runEngine, runInteractiveAction, type PurgeScope } from "./engine.js"
 import { drawNetworkCheck } from "./network.js"
+import { drawPreflightChecks, nextPreflightPhase } from "./preflight.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
 import { failureAdvice } from "./failures.js"
@@ -50,6 +52,7 @@ interface State {
   measurement?: string
   stage: string
   progress: number
+  preflightPhase: number
   imageCurrent: number
   imageTotal: number
   layerCurrent: number
@@ -109,40 +112,29 @@ function footer(frame: Frame, y: number, value: string) {
   hints.forEach((hint, index) => text(frame, 2, start + index, hint, muted))
 }
 
-// Sampled from apps/web/public/brand/linksense-icon.png at two by four dots per cell.
-const mark = [
-  " ⠑⠒⠦⠤⠤⠤⢴⣶⡶⢶⣦⣤⡶ ",
-  "          ⠾⣖⣻⠆ ",
-  "     ⣀⣠⣤⣤⣐⣛⣷⣖⡧ ",
-  "  ⠠⢖⣒⣾⣛⣳⣶⠾⠭⠭⢷⣾⠗",
-  " ⢀⣮⠽⠒⠚⠉⠁  ⠐⠉⠉⠁ ",
-  "⠰⠋             ",
-]
-
-const compactMark = [
-  "  ⠒⠒⠒⠖⣦⡖ ",
-  "  ⣄⣰⣶⣶⣿⣿⠄",
-  "⠠⠒⠉⠁     ",
-]
-
 function header(frame: Frame, copy: ReturnType<typeof copyFor>, title: string, simulate: boolean) {
   const columns = Math.min(90, frame.rect.columns)
-  const nameX = 13
+  const fullLogo = frame.rect.columns >= 64 && frame.rect.rows >= 18
+  const nameX = fullLogo ? 20 : 13
+  const brandY = fullLogo ? 1 : 0
   const right = columns - nameX - 2
   const brand = "LinkSense"
   const mode = " · " + copy.simulation
   const inline = widthOf(brand + mode) <= right
-  compactMark.forEach((row, index) => text(frame, 2, index, row, accent))
-  text(frame, nameX, 0, fit(brand, right), { ...white, bold: true })
+  const reduced = process.env.REDUCE_MOTION === "1" || Boolean(process.env.NO_COLOR)
+  drawBrandMark(frame, 2, 0, !fullLogo, reduced)
+  text(frame, nameX, brandY, fit(brand, right), { ...white, bold: true })
   if (simulate) {
-    if (inline) text(frame, nameX + widthOf(brand), 0, mode, muted)
-    else text(frame, nameX, 1, fit(copy.simulation, right), muted)
+    if (inline) text(frame, nameX + widthOf(brand), brandY, mode, muted)
+    else text(frame, nameX, brandY + 1, fit(copy.simulation, right), muted)
   }
   const titleInline = widthOf(title) <= right
-  const titleY = titleInline ? 2 : compactMark.length
-  const titleX = titleInline ? nameX : 2
-  text(frame, titleX, titleY, fit(title, columns - titleX - 2), { ...white, bold: true })
-  const y = titleY + 1
+  const titleY = fullLogo ? brandY + 2 : titleInline ? brandY + 2 : 3
+  const titleX = fullLogo || titleInline ? nameX : 2
+  const titleWidth = titleX === nameX ? right : columns - titleX - 2
+  const titleLines = wrap(title, Math.max(1, titleWidth))
+  titleLines.forEach((line, index) => text(frame, titleX, titleY + index, line, { ...white, bold: true }))
+  const y = Math.max(fullLogo ? 6 : 3, titleY + titleLines.length)
   return { x: 0, y, columns, rows: Math.max(0, frame.rect.rows - y - 1) }
 }
 
@@ -167,14 +159,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
   const x = compact ? 2 : 20
   const y = compact ? 0 : 1
   if (!compact) {
-    const sweep = process.env.NO_COLOR || process.env.REDUCE_MOTION === "1" ? 20 : Math.floor(frame.time / 41) - 2
-    if (sweep < 18) frame.animate()
-    for (let row = 0; row < mark.length; row++) {
-      text(frame, 2, row, mark[row], { fg: "#438cff" })
-      for (let col = Math.max(0, sweep - 1); col <= Math.min(14, sweep + 1); col++) {
-        text(frame, col + 2, row, mark[row][col], col === sweep ? white : accent)
-      }
-    }
+    drawBrandMark(frame, 2, 0, false, process.env.REDUCE_MOTION === "1" || Boolean(process.env.NO_COLOR))
   }
   const room = width - x - 1
   const title = state.simulate ? screen.welcome + "  ·  " + copy.simulation : screen.welcome
@@ -246,16 +231,15 @@ function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof cop
   let y = body.y + 1
   const checks = [screen.installSteps[0], screen.installSteps[1], `${copy.edition}: ${copy[state.edition]}`]
   const summaryY = bodyEnd - targetLines.length
-  if (y + description.length + checks.length + 4 <= summaryY) {
+  const progressRows = state.running ? 1 : 0
+  if (y + description.length + checks.length + progressRows + 3 <= summaryY) {
     text(frame, 2, y++, fit(selected.label, room), { ...white, bold: true })
     for (const line of description) text(frame, 2, y++, line, muted)
     y++
   }
-  for (const check of checks.slice(-Math.max(1, summaryY - y - 1))) {
-    if (y >= summaryY - 1) break
-    text(frame, 2, y++, fit((state.running ? "· " : "✓ ") + check, room), state.running ? muted : green)
-  }
-  if (y < summaryY) text(frame, 2, y++, fit(state.running ? copy.stages.preflight : screen.readyToInstall, room), state.running ? muted : green)
+  y = drawPreflightChecks(frame, 2, y, room, checks, state.running, state.preflightPhase, process.env.REDUCE_MOTION === "1")
+  const activeCheck = checks[Math.min(state.preflightPhase, checks.length - 1)]
+  if (y < summaryY) text(frame, 2, y++, fit(state.running ? activeCheck : screen.readyToInstall, room), state.running ? muted : green)
   for (const line of targetLines.slice(0, Math.max(0, bodyEnd - y))) text(frame, 2, y++, line, white)
   if (!state.running) y = menu(frame, Math.min(y + 1, bodyEnd), state.choice, [selected.label, copy.edition])
   footer(frame, y + 1, nav)
@@ -529,6 +513,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     screen: "home", languageReturn: "home", languageIndex: supportedLocales.indexOf(locale), index: 0, simulate, edition: initialEdition,
     host: { type: "status", code: simulate ? "fresh" : "unknown" }, actions: [], issue: { code: "unknown" },
     running: false, ok: true, initialInstall: false, title: "", status: "", stage: "", progress: 0,
+    preflightPhase: 0,
     networkResults: [],
     choice: 0, purged: false, page: 0, pages: 1,
     imageCurrent: 0, imageTotal: 0, layerCurrent: 0, layerTotal: 0, rate: "", eventCount: 0, installStep: 0, credentialCopied: false,
@@ -664,6 +649,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     state.screen = "preflight"
     state.plan = undefined
     state.running = !simulate
+    state.preflightPhase = 0
     app.redraw()
     if (simulate) return
     state.setup = undefined
@@ -674,7 +660,13 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
         return showError([], action === "install" ? "docker_missing" : "docker_unreachable")
       }
     }
-    const plan = await runEngine({ action: "plan", edition: state.edition, lang: currentLocale, port, version }, () => {})
+    const plan = await runEngine({ action: "plan", edition: state.edition, lang: currentLocale, port, version }, (event) => {
+      const phase = nextPreflightPhase(state.preflightPhase, event)
+      if (phase !== state.preflightPhase) {
+        state.preflightPhase = phase
+        if (state.screen === "preflight") app.redraw()
+      }
+    })
     state.running = false
     state.plan = approvedInstallation(plan.events, port, version)
     if (plan.code !== 0 || !state.plan) {
