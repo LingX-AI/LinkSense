@@ -153,6 +153,7 @@ test("Agent package builds use their own pinned builder instead of product image
   assert.match(dockerfile, /FROM \$\{BASELINE_WORKER_IMAGE\} AS smoke/u);
   assert.match(dockerfile, /agent-packages-smoke\.mjs/u);
   assert.match(dockerfile, /agent-packages-install-smoke\.mjs/u);
+  assert.match(dockerfile, /if ! codex --version >\/dev\/null 2>&1/u);
   assert.match(dockerfile, /dsh-runtime-smoke\.mjs/u);
   const packageBuild = dockerfile.split("FROM dependencies AS package-build\n")[1].split("\nFROM ")[0];
   assert.doesNotMatch(packageBuild, /apps\/runner|@linksense\/runner/u);
