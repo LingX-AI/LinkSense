@@ -28,6 +28,26 @@ function fixture(selected: string[], accessible: string[], delegated: string[] =
 }
 
 describe("turn knowledge access", () => {
+  it("restricts external search, listing and reading to live application grants", async () => {
+    const { scope, knowledge, applications } = fixture([], ["personal"], ["app"]);
+    const visitor = { ...actor, role: "external" as const, requestedIds: ["app", "other"] };
+    const list = { status: "ready" as const, limit: 100, turnId: "turn" };
+    const chunk = { byteOffset: 0, maxBytes: 1024, verifyIntegrity: true, turnId: "turn" };
+    expect((await scope.getTurnRetrievalScope(visitor, locator)).usable_ids).toEqual(["app"]);
+    expect(knowledge.getTurnRetrievalScope).not.toHaveBeenCalled();
+    await scope.listDocuments(visitor, "app", list);
+    await scope.getParsedContentChunk(visitor, "app", "doc", "version", chunk);
+    expect(knowledge.listDocumentsForAuthorizedApplicationTurn).toHaveBeenCalledOnce();
+    expect(knowledge.getParsedContentChunkForAuthorizedApplicationTurn).toHaveBeenCalledOnce();
+    applications.resolveUsableKnowledgeBaseIdsForTurn.mockResolvedValue([]);
+    expect((await scope.getTurnRetrievalScope(visitor, locator)).usable_ids).toEqual([]);
+    await expect(scope.listDocuments(visitor, "app", list)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(scope.getParsedContentChunk(visitor, "app", "doc", "version", chunk))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(knowledge.listDocuments).not.toHaveBeenCalled();
+    expect(knowledge.getParsedContentChunk).not.toHaveBeenCalled();
+  });
+
   it.each([[], ["personal"], ["shared"], ["personal", "shared"], ["revoked"]].map((selected) => ({ selected })))(
     "preserves all user access independently of selection %j",
     async ({ selected }) => {
