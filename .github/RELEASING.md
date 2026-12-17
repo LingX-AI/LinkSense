@@ -38,6 +38,10 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 
 公开仓库发版时，会进一步确认选中的 Security 运行中 `codeql` job 已成功。私有阶段跳过 CodeQL 的成功记录不能用于公开发版；须等待公开后的 Security 通过，或在 `main` 上手动运行 Security。CI 必须来自同一提交的成功 `push` 运行；Security 可以来自同一提交、`main` 分支的 `push`、`public`、`workflow_dispatch` 或 `schedule` 运行，不接受 PR 检查替代。
 
+PR 作业使用仓库内共享队列。多个 PR 合计最多同时运行三个 Vitest 分片，其中一条队列也供 Web 测试规划使用。常规 CI、Security、安装平台和 Actions 依赖检查合计最多占 10 个作业，包括两种 macOS 各一个。同一 PR 的新提交仍会取消旧运行。`main` 的全量 Web 和集成矩阵分别限制为 3 和 2 个同时运行的作业，macOS 原生检查使用单独的队列。
+
+产品、Agent Runtime、Agent 分包、基线维护、镜像预检和独立安装验收共用 `linksense-release` 队列。一次只运行一条流程，后续派发排队。正式发布的 17 个安装组合分批执行，每批最多 4 个。发布与这些 PR 检查重叠时，本仓库最多使用 17 个槽位，余量供 `main` 和其他作业使用。GitHub Free 的容量由组织共享，macOS 还受对应标签的供给影响。
+
 ## 一次性 GitHub 配置
 
 1. 在 `LingX-AI/linksense` 仓库启用 Issues 和 Discussions。仓库公开与否由维护者单独设置，发布工作流不执行此操作。
@@ -97,7 +101,7 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
 
-分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像；发布工作流本身不读取产品的 `deploy/baselines/images.lock.json`，也不复用产品的 `Dockerfile.runner` 或发布并发组。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。发布分包不需要先发布 LinkSense 产品版本。
+分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。分包与产品共用发布队列，可以独立派发。
 
 1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出六个归档并扫描。
 2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
