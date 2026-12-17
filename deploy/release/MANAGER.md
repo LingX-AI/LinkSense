@@ -1,6 +1,6 @@
 # LinkSense terminal installer
 
-On a supported host with Docker, run the launcher in an interactive terminal.
+On a supported host, run the launcher in an interactive terminal.
 
 ```sh
 curl -fsSL https://linksense.org/manager/install.sh | sh
@@ -19,9 +19,10 @@ for updates. The idle menu also checks the host every 15 seconds. Press `Q`
 to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
 
 - On a new host, choose Install, health diagnostics or the network check.
-  Press `C` to switch between Core and Full. Installation starts with a
-  read-only preflight. Press Enter to install the exact release and port
-  reviewed there. Progress tracks verified images and seven stages.
+  Install opens the Core / Full selector. Use ↑/↓ and press Enter to check
+  the selected edition against the latest stable release. Press `C` to change
+  editions or Enter to install the exact release and port shown in preflight.
+  Progress tracks verified images and seven stages.
 - A running installation offers Restart and Stop. A stopped installation
   offers Start. Upgrade appears only when the manager verifies a newer
   release for this installation. Confirmation pins the version and manifest.
@@ -31,6 +32,15 @@ to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
 
 Confirm maintenance with `Y` or return with Esc. A changed host state cancels
 the pending action. After completion press Enter to return home.
+
+If Docker is unavailable, follow the action shown during preflight.
+On macOS, `O` opens Docker Desktop or downloads its official disk image
+for Apple silicon or Intel. Complete the macOS installation and first launch.
+On Linux, `Y` can start a stopped local systemd service. On a clean Debian
+or Ubuntu host with systemd, `Y` can add Docker's signed APT repository,
+install Engine and Compose, and start Docker. Other hosts receive manual
+instructions. The manager checks for readiness for up to three minutes
+after the action. Press `R` to recheck after a manual fix.
 
 The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
 French and Japanese. Use `L` inside the menu or select a language with `--lang`
@@ -78,19 +88,19 @@ interactive menu use the selected locale. Credential events are redacted to a
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6` |
-| [Pinned launcher](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/install-manager.sh) | `4b3ec297993d11af95c36e854fd7a129ab141f23d66736c05cb7b6861dc552a1` |
+| SHA256SUMS | `ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a` |
+| [Pinned launcher](https://linksense.org/manager/ea8506983409bfb651d91e89c2ce94790fc0d0fcf6641f53e9e9a5cb0f37c86a/install-manager.sh) | `35b930a0191f2ac2c6f3c05d44e5d8699dee8c0572083612c3d97e03f247c86f` |
 
 ## Noninteractive use
 

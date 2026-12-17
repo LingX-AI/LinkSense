@@ -8,8 +8,11 @@ in the next release containing this installer and its matching Runner images.
 
 A working, local Linux Docker Engine with API 1.45+, `curl`, and `script`
 (from util-linux) is required. macOS includes `script`. On macOS, start
-Docker Desktop with Linux containers and enough VM memory. The installer does
-not install, upgrade, restart, or reconfigure a shared Docker daemon.
+Docker Desktop with Linux containers and enough VM memory. The
+[interactive manager](MANAGER.md#interactive-menu) can offer to start Docker
+or install it on a clean host with explicit confirmation. Scripted operations
+require a working engine. The installer does not upgrade, restart or
+reconfigure a running daemon.
 
 Linux admission depends on architecture and actual Docker/kernel capabilities,
 not a distribution whitelist. Deepin can pass when its capabilities meet the
