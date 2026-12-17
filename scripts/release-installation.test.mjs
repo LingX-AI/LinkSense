@@ -1447,34 +1447,25 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /uses: [^\n]+@(v|main|master)\b/u)
 })
 
-test("private CI scans secrets and enables GitHub security gates only when public", async () => {
+test("CI scans secrets and keeps public-repository security gates on pull requests", async () => {
   const workflows = await Promise.all(
     ["ci.yml", "release.yml", "security.yml"].map((filename) =>
       readFile(path.join(root, ".github/workflows", filename), "utf8"),
     ),
   )
   const combined = workflows.join("\n")
-  const securityTriggers = workflows[2].split("\npermissions:")[0]
-  assert.match(securityTriggers, /^  public:$/mu)
-  assert.match(securityTriggers, /^  workflow_dispatch:$/mu)
-  assert.match(
-    combined,
-    /pnpm audit --registry=https:\/\/registry\.npmjs\.org --prod --audit-level high/u,
-  )
-  assert.match(combined, /github\/codeql-action\/analyze@[0-9a-f]{40}/u)
-  assert.match(
-    combined,
-    /actions\/dependency-review-action@[0-9a-f]{40}/u,
-  )
-  assert.match(combined, /scripts\/run-gitleaks\.sh/u)
-  assert.match(
-    combined,
-    /dependency-review:\n\s+if: github\.event_name == 'pull_request' && github\.event\.repository\.visibility == 'public'/u,
-  )
-  assert.match(
-    combined,
-    /codeql:\n(?:\s+#.*\n)*\s+if: github\.event\.repository\.visibility == 'public' && github\.event_name != 'pull_request'/u,
-  )
+  const security = parseYaml(workflows[2])
+  for (const event of ["public", "workflow_dispatch", "pull_request", "schedule", "push"]) {
+    assert.ok(Object.hasOwn(security.on, event))
+  }
+  assert.deepEqual(security.on.push.branches, ["main"])
+  const { codeql, "dependency-review": review, "secret-scan": scan } = security.jobs
+  assert.equal(scan.if, undefined)
+  assert.ok(scan.steps.some(step => step.run === "scripts/run-gitleaks.sh" && !step.if))
+  assert.equal(review.if, "github.event_name == 'pull_request' && github.event.repository.visibility == 'public'")
+  assert.ok(review.steps.some(step => /^actions\/dependency-review-action@[0-9a-f]{40}$/u.test(step.uses)))
+  assert.equal(codeql.if, "github.event.repository.visibility == 'public'")
+  assert.ok(codeql.steps.some(step => /^github\/codeql-action\/analyze@[0-9a-f]{40}$/u.test(step.uses)))
   assert.doesNotMatch(combined, /uses: [^\n]+@(v|main|master)\b/u)
 })
 
@@ -1828,25 +1819,87 @@ test("hosted workflows install the Redis runtime required by API tests", async (
 })
 
 test("pull requests run affected package tests while main keeps the full suite", async () => {
-  const source = await readFile(
-    path.join(root, ".github/workflows/ci.yml"),
-    "utf8",
-  )
-  const backendJob = source.split("\n  backend_unit:")[1].split("\n  web_unit:")[0]
-  const webJob = source.split("\n  web_unit:")[1].split("\n  deployment:")[0]
+  const source = await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8")
+  const { on, jobs } = parseYaml(source)
+  assert.deepEqual(on.push.branches, ["main"])
+  assert.ok(Object.hasOwn(on, "pull_request"))
   assert.match(source, /pnpm typecheck & pids\+=\("\$!"\)/u)
   assert.match(source, /pnpm lint & pids\+=\("\$!"\)/u)
-  assert.match(backendJob, /if: github\.event_name == 'pull_request'/u)
-  assert.match(backendJob, /--filter @linksense\/api exec vitest run[\s\S]+--changed "\$VITEST_BASE_SHA"/u)
-  assert.match(backendJob, /if: github\.event_name != 'pull_request'/u)
-  assert.match(webJob, /fetch-depth: 0/u)
-  assert.match(webJob, /VITEST_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| '' \}\}/u)
-  assert.match(webJob, /args\+=\(--changed "?\$VITEST_BASE_SHA"?\)/u)
-  assert.match(webJob, /--shard=\$\{\{ matrix\.shard \}\}/u)
-  assert.match(
-    source,
-    /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/u,
-  )
+
+  const base = "${{ github.event.pull_request.base.sha }}"
+  const backend = jobs.backend_unit
+  const affected = backend.steps.find(step => step.if === "github.event_name == 'pull_request'")
+  const full = backend.steps.find(step => step.if === "github.event_name != 'pull_request'")
+  assert.equal(affected.env.VITEST_BASE_SHA, base)
+  assert.equal(backend.steps[0].with["fetch-depth"], 0)
+  for (const pkg of ["shared", "ai-adapter", "api", "runner"]) {
+    const command = affected.run.split("\n").find(line => line.includes("@linksense/" + pkg + " exec vitest run"))
+    assert.ok(command?.includes('--changed "$VITEST_BASE_SHA"'), pkg)
+    assert.ok(full.run.includes("--filter @linksense/" + pkg))
+  }
+  assert.ok(affected.run.includes("pnpm --filter @linksense/docs test"))
+  assert.match(full.run, /--filter @linksense\/docs test$/u)
+  assert.doesNotMatch(full.run, /--changed/u)
+
+  const { web_unit: web, web_pr_unit: pr } = jobs
+  assert.equal(web.if, "github.event_name != 'pull_request'")
+  assert.deepEqual(web.strategy.matrix.include.map(({ suite, shard }) => [suite, shard]), [
+    ["application", "1/2"], ["application", "2/2"],
+    ["components", "1/4"], ["components", "2/4"], ["components", "3/4"], ["components", "4/4"],
+  ])
+  assert.equal(pr.if, "github.event_name == 'pull_request'")
+  assert.equal(pr.strategy, undefined)
+  assert.equal(pr.steps[0].with["fetch-depth"], 0)
+  assert.equal(pr.env.VITEST_BASE_SHA, base)
+  const webPackage = JSON.parse(await readFile(path.join(root, "apps/web/package.json"), "utf8"))
+  const commands = webPackage.scripts["test:unit"].split(" && ").map(cmd => "pnpm --filter @linksense/web exec " + cmd)
+  const vitest = job => job.steps.filter(step => step.run?.includes("vitest run"))
+  assert.deepEqual(vitest(pr).map(step => step.run), commands.map(cmd => cmd + ' --changed "$VITEST_BASE_SHA"'))
+  assert.deepEqual(vitest(web).map(step => step.run), commands.map(cmd => cmd + " --shard=${{ matrix.shard }}"))
+  assert.deepEqual(vitest(web).map(step => step.if), ["matrix.suite == 'application'", "matrix.suite == 'components'"])
+  for (const job of [jobs.deployment, jobs.integration, jobs.build]) {
+    assert.equal(job.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+  }
+})
+
+test("CI smoke tests the frozen native DSH runtime after building the adapter on PRs and main", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const { steps } = jobs.backend_unit
+  const build = steps.findIndex(step => step.run?.includes("pnpm --filter '@linksense/ai-adapter...' build"))
+  const smoke = steps.find(step => step.run?.includes("dsh-runtime-smoke.mjs"))
+  assert.ok(build >= 0 && steps.indexOf(smoke) > build)
+  assert.equal(jobs.backend_unit.if, undefined)
+  assert.equal(smoke.if, undefined)
+  assert.equal(smoke["continue-on-error"], undefined)
+  assert.match(smoke.run, /writeDshBootstrap[\s\S]+install --prod --frozen-lockfile[\s\S]+node packages\/ai-adapter\/tests\/dsh-runtime-smoke\.mjs "\$dsh_runtime"/u)
+})
+
+test("verify rejects failures, cancellations and unexpected skips on both PRs and main", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const { verify } = jobs
+  assert.equal(verify.if, "always()")
+  assert.deepEqual(verify.needs.toSorted(), Object.keys(jobs).filter(name => name !== "verify").sort())
+  for (const [event, skipped] of [
+    ["pull_request", ["web_unit", "deployment", "integration", "build"]],
+    ["push", ["web_pr_unit"]],
+  ]) {
+    const results = Object.fromEntries(verify.needs.map(job => [job, skipped.includes(job) ? "skipped" : "success"]))
+    const check = overrides => {
+      const values = { ...results, ...overrides }
+      const [step] = verify.steps
+      const env = { GITHUB_EVENT_NAME: event }
+      for (const [key, expression] of Object.entries(step.env)) {
+        env[key] = expression.replace(/\$\{\{ needs\.(\w+)\.result \}\}/gu, (_, job) => values[job])
+      }
+      return spawnSync("bash", ["-ec", step.run], { env }).status
+    }
+    assert.equal(check({}), 0, event)
+    for (const job of verify.needs) {
+      assert.notEqual(check({ [job]: "failure" }), 0, job)
+      if (!skipped.includes(job)) assert.notEqual(check({ [job]: "skipped" }), 0, job)
+    }
+    assert.notEqual(check({ backend_unit: "cancelled" }), 0)
+  }
 })
 
 test("hosted workflows execute the privileged runner filesystem test as root", async () => {
@@ -1886,15 +1939,13 @@ test("dependency auditing is not duplicated across CI and branch security runs",
 
   assert.doesNotMatch(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
   assert.doesNotMatch(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
-  assert.match(
-    securityWorkflow,
-    /production-audit:\n(?:\s+#.*\n)*\s+if: github\.event_name == 'push' \|\| github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'/u,
-  )
-  assert.match(
-    securityWorkflow,
-    new RegExp(auditCommand.replaceAll(".", "\\."), "u"),
-  )
-  assert.match(securityWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
+  const audit = parseYaml(securityWorkflow).jobs["production-audit"]
+  assert.equal(audit.if, undefined)
+  assert.equal(audit["continue-on-error"], undefined)
+  for (const command of [auditCommand, "sh scripts/audit-dsh-dependencies.sh"]) {
+    const step = audit.steps.find(item => item.run === command)
+    assert.ok(step && !step.if && !step["continue-on-error"], command)
+  }
 })
 
 test("the DSH production audit checks the Worker lockfile and propagates a failing audit", async (t) => {

@@ -52,7 +52,7 @@ jobs:
   backend_unit:
     name: Backend and package tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -78,6 +78,13 @@ jobs:
         run: |
           pnpm --filter @linksense/shared build
           pnpm --filter '@linksense/ai-adapter...' build
+      - name: Verify native DSH continuation
+        run: |
+          dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
+          trap 'rm -r -- "$dsh_runtime"' EXIT
+          node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap(process.argv[1]);' "$dsh_runtime"
+          pnpm --dir "$dsh_runtime" install --prod --frozen-lockfile --registry=https://registry.npmjs.org
+          node packages/ai-adapter/tests/dsh-runtime-smoke.mjs "$dsh_runtime"
       - name: Run full package tests in parallel
         if: github.event_name != 'pull_request'
         run: pnpm --parallel --filter @linksense/shared --filter @linksense/ai-adapter --filter @linksense/api --filter @linksense/runner --filter @linksense/docs test
@@ -101,7 +108,7 @@ jobs:
 
   web_unit:
     name: Web tests (${{ matrix.suite }} ${{ matrix.shard }})
-    # shortcut: PRs run affected tests only, run the full main suite before release.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -122,8 +129,6 @@ jobs:
             shard: 4/4
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.25.1
@@ -135,20 +140,35 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Run application tests
         if: matrix.suite == 'application'
-        env:
-          VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
-        run: |
-          args=(--project application --maxWorkers=2 --shard=${{ matrix.shard }})
-          if [ -n "$VITEST_BASE_SHA" ]; then args+=(--changed "$VITEST_BASE_SHA"); fi
-          pnpm --filter @linksense/web exec vitest run "${args[@]}"
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --shard=${{ matrix.shard }}
       - name: Run component and Node tests
         if: matrix.suite == 'components'
-        env:
-          VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
-        run: |
-          args=(--project components --project shared-components --project node --maxWorkers=4 --shard=${{ matrix.shard }})
-          if [ -n "$VITEST_BASE_SHA" ]; then args+=(--changed "$VITEST_BASE_SHA"); fi
-          pnpm --filter @linksense/web exec vitest run "${args[@]}"
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --shard=${{ matrix.shard }}
+
+  web_pr_unit:
+    name: Web tests (affected)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run affected application tests
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --changed "$VITEST_BASE_SHA"
+      - name: Run affected component and Node tests
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --changed "$VITEST_BASE_SHA"
 
   deployment:
     name: Deployment tests
@@ -246,23 +266,30 @@ jobs:
     # Keep the historical check name for branch protection compatibility.
     name: verify
     if: always()
-    needs: [static, backend_unit, web_unit, deployment, integration, build]
+    needs: [static, backend_unit, web_unit, web_pr_unit, deployment, integration, build]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require fast checks and accept skipped main-only checks on pull requests
+      - name: Require every check selected for this event
         env:
-          RESULTS: >-
-            ${{ needs.static.result }}
-            ${{ needs.backend_unit.result }}
-            ${{ needs.web_unit.result }}
-            ${{ needs.deployment.result }}
-            ${{ needs.integration.result }}
-            ${{ needs.build.result }}
+          STATIC: ${{ needs.static.result }}
+          BACKEND: ${{ needs.backend_unit.result }}
+          WEB: ${{ needs.web_unit.result }}
+          PR_WEB: ${{ needs.web_pr_unit.result }}
+          DEPLOYMENT: ${{ needs.deployment.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          BUILD: ${{ needs.build.result }}
         run: |
-          set -euo pipefail
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "CI check failed with result: $result" >&2; exit 1 ;;
-            esac
-          done
+          set -euxo pipefail
+          test "$STATIC" = success
+          test "$BACKEND" = success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$PR_WEB" = success
+            main_result=skipped
+          else
+            test "$PR_WEB" = skipped
+            main_result=success
+          fi
+          test "$WEB" = "$main_result"
+          test "$DEPLOYMENT" = "$main_result"
+          test "$INTEGRATION" = "$main_result"
+          test "$BUILD" = "$main_result"

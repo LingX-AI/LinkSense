@@ -32,7 +32,9 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 - GitHub 原生私有仓库 artifact attestations
 - 私有仓库 CodeQL 和 Dependency Review
 
-发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 执行生产依赖审计和部署测试，Security 执行 Gitleaks 历史扫描。发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
+发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 在 PR 和 `main` 上验证 DSH 原生续聊。PR 在一个 Runner 上按基线提交运行受影响的 Web 测试，`main` 保留六个 Web 分片、全量单元测试、部署测试、集成检查和生产构建。Security 每次运行都会扫描 Git 历史中的密钥，并审计工作区和 DSH 的生产依赖。
+
+发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
 
 公开仓库发版时，会进一步确认选中的 Security 运行中 `codeql` job 已成功。私有阶段跳过 CodeQL 的成功记录不能用于公开发版；须等待公开后的 Security 通过，或在 `main` 上手动运行 Security。CI 必须来自同一提交的成功 `push` 运行；Security 可以来自同一提交、`main` 分支的 `push`、`public`、`workflow_dispatch` 或 `schedule` 运行，不接受 PR 检查替代。
 
