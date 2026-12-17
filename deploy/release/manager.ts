@@ -1,7 +1,8 @@
-import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, matchesShortcut } from "tui"
+import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
+import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, matchesShortcut, truncate, widthOf } from "tui"
 import { runEngine, runInteractiveAction } from "./engine.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
-import type { Edition, ManagerEvent } from "./protocol.js"
+import { approvedInstallation, type Edition, type ManagerEvent } from "./protocol.js"
 
 const accent = { fg: "#7dd3fc" as const }
 const green = { fg: "#86efac" as const }
@@ -18,7 +19,7 @@ const localeNames: Record<Locale, string> = {
 }
 
 type Action = { id: ActionId }
-type Screen = "home" | "preflight" | "running" | "complete" | "error" | "language"
+type Screen = "home" | "preflight" | "confirm" | "running" | "complete" | "error" | "language"
 type ReturnScreen = Exclude<Screen, "language">
 const actions: Action[] = [
   { id: "install" }, { id: "status" }, { id: "doctor" }, { id: "network" }, { id: "diagnose" }, { id: "start" }, { id: "stop" },
@@ -50,7 +51,7 @@ interface State {
   installStep: number
   hostState?: string
   installedVersion?: string
-  targetVersion?: string
+  plan?: ReturnType<typeof approvedInstallation>
   credential?: string
   credentialCopied: boolean
   copyRequested: boolean
@@ -59,18 +60,6 @@ interface State {
 
 function isInteractive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY && process.env.TERM !== "dumb")
-}
-
-function parseArgs(argv: string[]) {
-  const flags = new Set(argv)
-  const simulate = flags.has("--simulate")
-  const json = flags.has("--json")
-  const plain = flags.has("--plain")
-  const edition = argv.includes("full") ? "full" : "core"
-  const valueAfter = (name: string) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : undefined }
-  const action = argv.find((value) => ["plan", "install", "status", "doctor", "network", "diagnose", "upgrade", "repair", "resume", "start", "stop", "uninstall", "convert", "check-convert", "address", "credential", "check-update"].includes(value))
-  const portValue = Number(valueAfter("--port"))
-  return { simulate, json, plain, edition: edition as Edition, action, lang: valueAfter("--lang"), version: valueAfter("--version"), manifest: valueAfter("--manifest"), port: Number.isInteger(portValue) && portValue > 0 ? portValue : undefined }
 }
 
 function printUsage() {
@@ -96,8 +85,7 @@ function clockLabel(milliseconds: number): string {
 }
 
 function fit(value: string, width: number): string {
-  if (width <= 0) return ""
-  return value.length <= width ? value : `${value.slice(0, Math.max(0, width - 1))}…`
+  return width <= 0 ? "" : truncate(value, width)
 }
 
 function lines(value: string, width: number): string[] {
@@ -112,7 +100,7 @@ function header(frame: Frame, width: number, copy: ReturnType<typeof copyFor>, t
   text(frame, 16, 0, "─".repeat(Math.max(8, width - 34)), { fg: "#475569" })
   text(frame, 2, 1, title, { fg: "#f8fafc", bold: true })
   const mode = simulate ? copy.simulation : copy.production
-  text(frame, Math.max(2, width - mode.length - 12), 1, mode, muted)
+  text(frame, Math.max(2, width - widthOf(mode) - 12), 1, mode, muted)
   text(frame, Math.max(2, width - 11), 1, clockLabel(frame.time), muted)
 }
 
@@ -153,7 +141,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
     : state.hostState === "pending" || state.hostState === "legacy-pending" ? screen.pending
     : state.installedVersion ? screen.installed : "—"
   text(frame, split, card.y + 10, `● ${status}`, state.hostState === "ready" ? green : muted)
-  const version = state.installedVersion ? `${screen.installedVersion}  ${state.installedVersion}` : `${screen.latest}  ${state.targetVersion ?? "—"}`
+  const version = state.installedVersion ? `${screen.installedVersion}  ${state.installedVersion}` : `${screen.latest}  ${state.plan?.version ?? "—"}`
   text(frame, split, card.y + 12, version, muted)
   text(frame, split, card.y + 13, `${copy.edition}       ${state.edition === "core" ? copy.core : copy.full}`, muted)
   text(frame, split, card.y + 15, state.simulate ? copy.simulationMode : copy.production, state.simulate ? accent : muted)
@@ -162,13 +150,21 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
 
 function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
   const width = Math.max(58, frame.rect.columns)
-  header(frame, width, copy, screen.preflightTitle, state.simulate)
+  const confirm = state.screen === "confirm"
+  header(frame, width, copy, confirm ? screen.confirmAction : screen.preflightTitle, state.simulate)
   const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(18, Math.min(21, frame.rect.rows - 6)) }
   const card = drawBox(frame.cells, outer, { border: "rounded" })
-  const selected = copy.actions.install
+  const action = actions[state.index].id
+  const selected = copy.actions[action]
   text(frame, card.x + 2, card.y + 1, selected.label, { fg: "#f8fafc", bold: true })
-  text(frame, card.x + 2, card.y + 2, screen.preflightDescription, muted)
   const edition = state.edition === "core" ? copy.core : copy.full
+  if (confirm) {
+    text(frame, card.x + 2, card.y + 3, fit(selected.detail, card.columns - 4), muted)
+    if (action === "convert") text(frame, card.x + 2, card.y + 5, `→ ${edition}`, accent)
+    text(frame, card.x + 2, card.y + 8, `y  ${screen.confirmAction}    esc  ${screen.backHome}`, white)
+    return
+  }
+  text(frame, card.x + 2, card.y + 2, screen.preflightDescription, muted)
   const checks = [
     screen.installSteps[0],
     screen.installSteps[1],
@@ -179,7 +175,7 @@ function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof cop
     text(frame, card.x + 6, card.y + 5 + index, value, white)
   })
   text(frame, card.x + 2, card.y + 11, state.running ? copy.stages.preflight : screen.readyToInstall, state.running ? muted : green)
-  const target = state.targetVersion ? `LinkSense ${state.targetVersion}   ${state.address}` : state.simulate ? copy.simulationMode : copy.production
+  const target = state.plan ? `LinkSense ${state.plan.version}   ${state.address}` : state.simulate ? copy.simulationMode : copy.production
   text(frame, card.x + 2, card.y + 13, target, white)
   footer(frame, outer.y + outer.rows + 1, state.running ? copy.preparing : `enter ${selected.label} · c ${copy.edition} · esc ${screen.backHome} · l`)
 }
@@ -219,11 +215,13 @@ function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyF
 
 function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
   const width = Math.max(58, frame.rect.columns)
-  header(frame, width, copy, screen.completeTitle, state.simulate)
+  const action = actions[state.index].id
+  const title = action === "install" ? screen.completeTitle : copy.actions[action].label
+  header(frame, width, copy, title, state.simulate)
   const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(18, Math.min(21, frame.rect.rows - 6)) }
   const card = drawBox(frame.cells, outer, { border: "rounded" })
   text(frame, card.x + 2, card.y + 1, "●", green)
-  text(frame, card.x + 5, card.y + 1, state.simulate ? copy.simulationComplete : copy.installationComplete, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 5, card.y + 1, state.simulate ? copy.simulationComplete : action === "install" ? copy.installationComplete : title, { fg: "#f8fafc", bold: true })
   text(frame, card.x + 2, card.y + 3, `${copy.edition}: ${state.edition === "core" ? copy.core : copy.full}`, muted)
   text(frame, card.x + 2, card.y + 4, `${screen.openAddress}: ${state.address}`, white)
   if (state.initialInstall) {
@@ -287,7 +285,7 @@ function viewFor(state: State, getLocale: () => Locale) {
     const screen = screenCopy(locale)
     clear(frame.cells)
     if (state.screen === "home") renderHome(frame, state, copy, screen)
-    else if (state.screen === "preflight") renderPreflight(frame, state, copy, screen)
+    else if (state.screen === "preflight" || state.screen === "confirm") renderPreflight(frame, state, copy, screen)
     else if (state.screen === "running") renderRunning(frame, state, copy, screen, spring)
     else if (state.screen === "complete") renderComplete(frame, state, copy, screen)
     else if (state.screen === "error") renderError(frame, state, copy, screen)
@@ -295,8 +293,8 @@ function viewFor(state: State, getLocale: () => Locale) {
   }
 }
 
-async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Locale) {
-  const { simulate, edition: initialEdition, port, version, manifest } = options
+async function runInteractive(options: ManagerArgs, locale: Locale) {
+  const { simulate, edition: initialEdition, port, version } = options
   let currentLocale = locale
   const state: State = {
     screen: "home", languageReturn: "home", languageIndex: supportedLocales.indexOf(locale), index: 0, simulate, edition: initialEdition,
@@ -328,22 +326,23 @@ async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Loc
   }
   const preflight = async () => {
     state.screen = "preflight"
-    state.targetVersion = undefined
+    state.plan = undefined
     state.errorMessage = ""
     state.running = !simulate
     app.redraw()
     if (simulate) return
     const copy = copyFor(currentLocale)
-    const plan = await runEngine({ action: "plan", edition: state.edition, lang: currentLocale, port, version, manifest }, event => {
-      if (event.type === "release") state.targetVersion = event.version
-      if (event.type === "port") state.address = `http://localhost:${event.port}`
+    const plan = await runEngine({ action: "plan", edition: state.edition, lang: currentLocale, port, version }, event => {
       if (event.type === "failure") state.errorMessage = event.message
       app.redraw()
     })
     state.running = false
-    if (plan.code !== 0 || state.errorMessage) {
-      state.status = copy.failure(state.errorMessage || String(plan.code))
+    state.plan = approvedInstallation(plan.events, port, version)
+    if (plan.code !== 0 || state.errorMessage || !state.plan) {
+      state.status = copy.failure(state.errorMessage || (plan.code ? String(plan.code) : "invalid_plan"))
       state.screen = "error"
+    } else {
+      state.address = `http://localhost:${state.plan.port}`
     }
     app.redraw()
   }
@@ -413,7 +412,8 @@ async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Loc
       if (event.type === "failure") { state.ok = false; state.errorMessage = event.message; state.status = copy.failure(event.message) }
       app.redraw()
     }
-    const result = await runInteractiveAction({ action: selected.id, edition: state.edition, simulate, lang: currentLocale, port, version, manifest }, handleEvent)
+    const target = selected.id === "install" ? state.plan : undefined
+    const result = await runInteractiveAction({ action: selected.id, edition: state.edition, simulate, lang: currentLocale, ...target }, handleEvent)
     state.ok = result.code === 0 && state.ok
     if (!simulate) await readOverview()
     if (!state.ok && !state.errorMessage) state.status = copy.failure(String(result.code))
@@ -421,7 +421,15 @@ async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Loc
     state.screen = state.ok ? "complete" : "error"
     app.redraw()
   }
+  const choose = () => {
+    const action = actions[state.index].id
+    if (action === "install") void preflight()
+    else if (requiresConfirmation(action)) { state.screen = "confirm"; app.redraw() }
+    else void start()
+  }
   app = runApp({ rows: 28, fps: 30, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
+    // Keep the supervisor alive while the bundled installer holds the installation lock.
+    if (state.running && !simulate) return true
     if (matchesShortcut(key, "q") || matchesShortcut(key, "ctrl+c")) { app.exit(0); return true }
     if (state.running) return true
     if (state.screen === "language") {
@@ -433,13 +441,17 @@ async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Loc
     }
     if (matchesShortcut(key, "l")) { openLanguage(); return true }
     if (matchesShortcut(key, "escape")) { goHome(); return true }
+    if (state.screen === "confirm") {
+      if (matchesShortcut(key, "y")) void start()
+      return true
+    }
     if (state.screen === "complete") {
       if (matchesShortcut(key, "p") && state.initialInstall && state.credential) { state.copyRequested = true; app.redraw(); return true }
       if (matchesShortcut(key, "enter")) { goHome(); return true }
       return false
     }
     if (state.screen === "error") {
-      if (matchesShortcut(key, "enter")) { if (actions[state.index]?.id === "install") void preflight(); else void start(); return true }
+      if (matchesShortcut(key, "enter")) { choose(); return true }
       return false
     }
     if (state.screen === "preflight") {
@@ -450,7 +462,7 @@ async function runInteractive(options: ReturnType<typeof parseArgs>, locale: Loc
     if (matchesShortcut(key, "up")) { state.index = (state.index + actions.length - 1) % actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "down")) { state.index = (state.index + 1) % actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "c")) { state.edition = state.edition === "core" ? "full" : "core"; app.redraw(); return true }
-    if (matchesShortcut(key, "enter")) { if (actions[state.index]?.id === "install") void preflight(); else void start(); return true }
+    if (matchesShortcut(key, "enter")) { choose(); return true }
     return false
   } })
   await app.done()
@@ -462,10 +474,12 @@ function publicEvent(event: ManagerEvent): Record<string, unknown> {
 }
 
 async function main() {
-  const parsed = parseArgs(process.argv.slice(2))
-  if (process.argv.includes("--help") || process.argv.includes("-h")) { printUsage(); return }
+  const argv = process.argv.slice(2)
+  if (argv.includes("--help") || argv.includes("-h")) { printUsage(); return }
+  const parsed = parseManagerArgs(argv)
+  if (!parsed) { printUsage(); process.exitCode = 64; return }
   const locale = resolveLocale(parsed.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? process.env.LC_ALL ?? process.env.LANG)
-  if (!parsed.action && isInteractive()) return runInteractive(parsed, locale)
+  if (!parsed.action && !parsed.json && !parsed.plain && isInteractive()) return runInteractive(parsed, locale)
   if (parsed.simulate) {
     const events: ManagerEvent[] = []
     const result = await runEngine({ action: parsed.action ?? "install", edition: parsed.edition, simulate: true, lang: locale }, (event) => events.push(event))
@@ -474,7 +488,7 @@ async function main() {
     process.exitCode = result.code
     return
   }
-  if (!parsed.action) { printUsage(); process.exitCode = 2; return }
+  if (!parsed.action) { printUsage(); process.exitCode = 64; return }
   const started = Date.now()
   const report = (event: Record<string, unknown>) => {
     if (parsed.json) process.stdout.write(`${JSON.stringify({ ...event, action: parsed.action, elapsed_ms: Date.now() - started })}\n`)

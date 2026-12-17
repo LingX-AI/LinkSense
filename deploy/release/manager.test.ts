@@ -3,7 +3,7 @@ import test from "node:test"
 import { embeddedScripts } from "./embedded-scripts.js"
 import { runEngine, runInteractiveAction } from "./engine.js"
 import { actionIds, copyFor, screenCopy, supportedLocales } from "./i18n.js"
-import { parseManagerEvent, simulationEvents } from "./protocol.js"
+import { approvedInstallation, parseManagerEvent, simulationEvents } from "./protocol.js"
 
 test("parses only the bounded manager event protocol", () => {
   assert.deepEqual(parseManagerEvent('LINKSENSE_EVENT {"type":"stage","name":"download","progress":0.5}'), { type: "stage", name: "download", status: undefined, progress: 0.5 })
@@ -42,6 +42,7 @@ test("interactive copy covers every supported locale and action", () => {
     assert.ok(copy.navigation.includes("l"))
     const screens = screenCopy(locale)
     assert.ok(screens.welcome)
+    assert.ok(screens.confirmAction)
     assert.equal(screens.installSteps.length, 7)
     assert.ok(screens.installSteps.every(label => label.length > 0))
     assert.equal(screens.installSteps.length, new Set(screens.installSteps).size)
@@ -116,6 +117,46 @@ printf 'BOX cache\\nimage POSTGRES origin\\nstage 6 7\\n' >&3
     assert.deepEqual(result.events[1], { type: "image", image: "BUSYBOX", source: "cache" })
     assert.equal(parseManagerEvent("image UNEXPECTED cache"), undefined)
     assert.equal(parseManagerEvent("image BUSYBOX unknown"), undefined)
+  } finally {
+    for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
+    Object.assign(embeddedScripts, original)
+  }
+})
+
+test("preflight keeps the exact approved release digest and port", () => {
+  const digest = "b".repeat(64)
+  const release = parseManagerEvent(`release v0.3.16 ${digest}`)
+  assert.deepEqual(release, { type: "release", version: "v0.3.16", manifest_sha256: digest })
+  assert.ok(release)
+  const port = parseManagerEvent("port 18083")
+  assert.ok(port)
+  assert.deepEqual(approvedInstallation([port, release]), { version: "v0.3.16", manifest: digest, port: 18083 })
+  assert.equal(approvedInstallation([port]), undefined)
+  assert.equal(approvedInstallation([release]), undefined)
+  assert.equal(approvedInstallation([port, release, port]), undefined)
+  assert.equal(approvedInstallation([port, release], 18081), undefined)
+  assert.equal(approvedInstallation([port, release], undefined, "v0.3.17"), undefined)
+  assert.equal(approvedInstallation([port, release, { type: "failure", message: "port" }]), undefined)
+  assert.equal(parseManagerEvent("release v0.3.16"), undefined)
+  assert.equal(parseManagerEvent("release v0.3.16 invalid"), undefined)
+  assert.equal(parseManagerEvent(`release v0.3.16 ${digest} extra`), undefined)
+})
+
+test("conversion passes the chosen target, while upgrade uses the installed edition", async () => {
+  const original = { ...embeddedScripts }
+  try {
+    embeddedScripts["linksense-host.sh"] = "#!/bin/sh\n"
+    embeddedScripts["linksense-cli.sh"] = "#!/bin/sh\n"
+    embeddedScripts["linksense-installer.sh"] = `#!/bin/sh
+case "$LINKSENSE_INSTALL_ACTION:$LINKSENSE_INSTALL_EDITION:$LINKSENSE_CONVERT_TO:$LINKSENSE_CONVERT_CHECK" in
+  convert:full:full:true|convert:core:core:|upgrade:::) exit 0 ;;
+  *) exit 1 ;;
+esac
+`
+    for (const [action, edition] of [["check-convert", "full"], ["convert", "core"], ["upgrade", "core"]] as const) {
+      const result = await runEngine({ action, edition }, () => {})
+      assert.equal(result.code, 0, action)
+    }
   } finally {
     for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
     Object.assign(embeddedScripts, original)

@@ -56,15 +56,17 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
         : request.action === "status" || request.action === "diagnose" ? [request.action, "--json"] : [request.action])
   const file = installerAction ? "linksense-installer.sh" : "linksense-cli.sh"
   const shellAction = request.action === "plan" || request.action === "network" ? "install" : request.action === "check-convert" ? "convert" : request.action
+  const install = request.action === "plan" || request.action === "install"
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     LINKSENSE_MANAGER_EVENTS: "1",
     LINKSENSE_INSTALL_ACTION: installerAction ? shellAction : "",
+    LINKSENSE_CONVERT_TO: shellAction === "convert" ? request.edition ?? "" : "",
     LINKSENSE_CONVERT_CHECK: request.action === "check-convert" ? "true" : "",
-    LINKSENSE_INSTALL_EDITION: request.action === "resume" ? "" : request.edition ?? "core",
-    LINKSENSE_MANAGER_MANIFEST: request.manifest ?? process.env.LINKSENSE_MANAGER_MANIFEST ?? "",
-    LINKSENSE_VERSION: request.version ?? process.env.LINKSENSE_VERSION ?? "",
-    LINKSENSE_HTTP_PORT: request.port ? String(request.port) : process.env.LINKSENSE_HTTP_PORT ?? "",
+    LINKSENSE_INSTALL_EDITION: ["resume", "repair", "upgrade"].includes(request.action) ? "" : request.edition ?? "core",
+    LINKSENSE_MANAGER_MANIFEST: request.manifest ?? "",
+    LINKSENSE_VERSION: install || request.action === "upgrade" || request.action === "network" ? request.version ?? process.env.LINKSENSE_VERSION ?? "" : "",
+    LINKSENSE_HTTP_PORT: install ? String(request.port ?? process.env.LINKSENSE_HTTP_PORT ?? "") : "",
     LINKSENSE_CLI_LANGUAGE: request.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? "",
   }
   // The installer sends public events on fd 3. Its ordinary stdout is not an event source.

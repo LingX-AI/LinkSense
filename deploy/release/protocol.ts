@@ -11,7 +11,7 @@ export type ManagerEvent =
   | { type: "probe"; code: "full" }
   | { type: "images"; current: number; total: number }
   | { type: "layer"; image?: string; current: number; total: number; bytes?: number; rate?: number }
-  | { type: "release"; version?: string }
+  | { type: "release"; version?: string; manifest_sha256?: string }
   | { type: "network"; status?: string; code?: string; source?: string }
   | { type: "credential"; status: "pending" | "expired" | "not_required"; credential?: string }
   | { type: "failure"; message: string }
@@ -77,7 +77,10 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
       const current = number(fields[3]); const total = number(fields[4])
       return current !== undefined && total !== undefined && total > 0 ? { type: "layer", image: fields[1], current, total } : undefined
     }
-    if (kind === "release" && /^v[0-9]+(?:\.[0-9]+){1,3}$/.test(fields[1] ?? "")) return { type: "release", version: fields[1] }
+    if (kind === "release" && fields.length === 3 && fields[1].length <= 64 &&
+      /^v\d+\.\d+\.\d+$/.test(fields[1]) && /^[0-9a-f]{64}$/.test(fields[2])) {
+      return { type: "release", version: fields[1], manifest_sha256: fields[2] }
+    }
     if (kind === "network" && /^(terminal|docker|credentials|pull|tokenizer)$/.test(fields[1] ?? "") && fields[2] && ["pass", "fail"].includes(fields[2])) return { type: "network", code: fields[1], source: fields[2], status: `${fields[1]} ${fields[2]}` }
     if (kind === "failure" && fields[1] && /^[a-z_]+$/.test(fields[1])) return { type: "failure", message: fields[1] }
     if (line === "installed") return { type: "finish", ok: true }
@@ -116,6 +119,16 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
   } catch {
     return undefined
   }
+}
+
+export function approvedInstallation(events: ManagerEvent[], port?: number, version?: string):
+  { version: string; manifest: string; port: number } | undefined {
+  const releases = events.filter(event => event.type === "release")
+  const ports = events.filter(event => event.type === "port")
+  if (releases.length !== 1 || ports.length !== 1 || events.some(event => event.type === "failure")) return undefined
+  const release = releases[0]
+  if (!release.version || !release.manifest_sha256 || (version && version !== release.version) || (port && port !== ports[0].port)) return undefined
+  return { version: release.version, manifest: release.manifest_sha256, port: ports[0].port }
 }
 
 export function simulationEvents(edition: Edition, locale: Locale = "zh-CN", includeCredential = true): ManagerEvent[] {
