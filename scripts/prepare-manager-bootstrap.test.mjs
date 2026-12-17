@@ -18,6 +18,7 @@ function fixture(t) {
     writeFileSync(path.join(dir, "linksense-manager"), `#!/bin/sh
 if [ -t 0 ]; then echo tty; fi
 echo "${platform} $*"
+if [ -t 0 ]; then tty; fi
 exit 42
 `)
     execFileSync("tar", ["czf", name, "linksense-manager"], { cwd: dir, env: { ...process.env, COPYFILE_DISABLE: "1" } })
@@ -204,6 +205,15 @@ test("interactive Linux sudo preserves only the selected instance, display, mirr
   assert.match(result.stdout, /elevated\s+tty\s+linux-arm64/u, result.stderr)
   assert.deepEqual(readFileSync(path.join(dir, "sudo-settings"), "utf8").trim().split("\n"), Object.values(settings))
   assert.equal(readFileSync(path.join(dir, "sudo-locale"), "utf8"), "ja_JP.UTF-8")
+})
+
+test("a piped macOS launcher gives the native keyboard reader the actual terminal device", async t => {
+  const { dir, build } = fixture(t)
+  const run = launcher(dir, (await build()).root)
+  for (const platform of ["darwin-amd64", "darwin-arm64"]) {
+    const result = run(platform, {}, { tty: true })
+    assert.match(result.stdout, /\/dev\/(?:ttys[0-9]+|pts\/[0-9]+)/u, result.stdout + result.stderr)
+  }
 })
 
 test("piping to sh reconnects the terminal and elevates only a verified interactive Linux launch by a regular user", async t => {
