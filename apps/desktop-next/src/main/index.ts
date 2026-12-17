@@ -777,11 +777,6 @@ function installApplicationMenu(): void {
 // title-bar area (macOS traffic lights sit over the sidebar) blends in.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f7f7f8')
 const windowsClose = quitOnWindowClose(() => app.quit())
-const windowsCaption = () => ({
-  color: '#00000000',
-  symbolColor: nativeTheme.shouldUseDarkColors ? '#f5f5f5' : '#20242c',
-  height: 46,
-})
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -798,8 +793,6 @@ function createWindow(): void {
       trafficLightPosition: { x: 16, y: 15 },
     }),
     ...(process.platform === 'win32' && {
-      titleBarStyle: 'hidden',
-      titleBarOverlay: windowsCaption(),
       autoHideMenuBar: true,
     }),
     webPreferences: {
@@ -861,7 +854,6 @@ function showWindow(): void {
 
 nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
-  if (process.platform === 'win32') win?.setTitleBarOverlay(windowsCaption())
 })
 
 ipcMain.on('core:approval-listen', (event, kind: unknown) => {

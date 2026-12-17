@@ -127,20 +127,25 @@ try {
   }
   for (const width of [800, 1200]) {
     await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 680), width)
-    await page.locator('.sidebar-titlebar button').click()
-    await page.locator('.main-titlebar > button').waitFor()
+    await page.locator('.sidebar-titlebar .sidebar-toggle').click()
+    await page.locator('.main-titlebar .sidebar-toggle').waitFor()
     assert.equal(await page.locator('.titlebar [role=radiogroup]').count(), 0)
     if (windows) {
-      const metrics = await page.locator('.main-titlebar').evaluate(el => {
-        const rect = navigator.windowControlsOverlay.getTitlebarAreaRect()
-        return { width: rect.width, innerWidth, right: el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) }
+      const hasNativeTitleBar = await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        return window.getContentBounds().y > window.getBounds().y
       })
-      assert.ok(metrics.width > 0 && metrics.width < metrics.innerWidth && metrics.right <= metrics.width, JSON.stringify(metrics))
+      assert.ok(hasNativeTitleBar, 'The title bar reserves space above the window content')
+      assert.equal(await page.evaluate(() => navigator.windowControlsOverlay?.visible ?? false), false)
+      const titlebar = page.locator('.main-titlebar')
+      assert.equal(await titlebar.evaluate(el => getComputedStyle(el).paddingRight), '14px')
+      assert.notEqual(await titlebar.evaluate(el => getComputedStyle(el).getPropertyValue('app-region')), 'drag')
     }
-    await page.locator('.main-titlebar > button').click()
-    await page.locator('.sidebar-titlebar button').waitFor()
+    await page.locator('.main-titlebar .sidebar-toggle').click()
+    await page.locator('.sidebar-titlebar .sidebar-toggle').waitFor()
     assert.equal(await page.locator('.titlebar [role=radiogroup]').count(), 0)
   }
+  if (windows) console.log('Windows native title bar verified at 800px and 1200px without a window-controls overlay')
   const inventory = tab => tab.evaluate(() => window.linksense.request('agent.list'))
   const empty = await inventory(page)
   assert.equal(empty.length, 4)
