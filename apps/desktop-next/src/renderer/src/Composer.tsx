@@ -40,7 +40,7 @@ import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
-import { combineDraftText } from './taskDrafts'
+import { combineDraftText, type MentionSpan } from './taskDrafts'
 import { useDraftStorage } from './useDraftStorage'
 import {
   ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, Hand as IconHand,
@@ -114,9 +114,11 @@ export interface LocalComposerDraft {
   attachments: AttachmentDraft[]
   missingFiles?: string[]
   quotes?: DraftQuote[]
+  mentions?: MentionSpan[]
 }
 
 interface Props {
+  taskId?: string | null
   savedDraft?: LocalComposerDraft
   onRememberDraft?: (update: (previous: LocalComposerDraft) => LocalComposerDraft) => void
   /** The chat has no messages yet: the project can still be changed. */
@@ -166,6 +168,7 @@ interface Props {
 }
 
 export function Composer({
+  taskId = null,
   draft,
   draftStorageKey,
   onPrepare,
@@ -212,6 +215,7 @@ export function Composer({
 }: Props) {
   const { t } = useTranslation()
   const [text, setText] = useState(() => savedDraft?.text ?? '')
+  const [mentions, setMentions] = useState(() => savedDraft?.mentions)
   const [quotes, setQuotes] = useState(() => savedDraft?.quotes ?? [])
   const options = agent ? (optionsByAgent[agent] ?? null) : null
   const status = agent ? (statusByAgent[agent] ?? null) : null
@@ -223,7 +227,7 @@ export function Composer({
   const needsChat = !hasChat
   const composerRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const textareaRef = useRef<HTMLElement>(null)
   const {
     attachments,
     notice: attachmentNotice,
@@ -245,7 +249,7 @@ export function Composer({
     dropDisabled: noAgent,
     inputRef: textareaRef,
   })
-  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes)
+  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes, mentions)
   useBrowserAnnotationFocus(textareaRef)
 
   useEffect(() => {
@@ -253,8 +257,8 @@ export function Composer({
   }, [])
 
   useLayoutEffect(() => {
-    onRememberDraft?.(() => ({ text, quotes, attachments, agent: draftAgent }))
-  }, [attachments, onRememberDraft, text, draftAgent, quotes])
+    onRememberDraft?.(() => ({ text, quotes, attachments, agent: draftAgent, mentions }))
+  }, [attachments, onRememberDraft, text, draftAgent, quotes, mentions])
 
   useEffect(() => {
     if (!incomingQuote) return
@@ -344,6 +348,7 @@ export function Composer({
       const draftAttachments = attachments
       const draftAnnotations = includedAnnotations
       setText('')
+      setMentions(undefined)
       setQuotes([])
       commandPicker.close()
       clearAttachments()
@@ -358,10 +363,12 @@ export function Composer({
         onRememberDraft?.(previous => ({
           ...previous,
           text: combineDraftText(draftText, previous.text),
+          mentions,
           quotes: [...draftQuotes, ...(previous.quotes ?? [])],
           attachments: mergeDrafts(previous.attachments, draftAttachments).drafts,
         }))
         setText(current => combineDraftText(draftText, current))
+        setMentions(mentions)
         setQuotes(current => [...draftQuotes, ...current])
         restoreAttachments(draftAttachments)
       }
@@ -555,6 +562,9 @@ export function Composer({
             ariaDescribedBy={imageBlocked ? imageErrorId : undefined}
             ariaKeyShortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
             commandPicker={commandPicker}
+            workspace={taskId ? { location: 'local', taskId } : null}
+            mentions={mentions}
+            onMentionsChange={setMentions}
             commands={desktopCommands}
             onCommand={runComposerCommand}
             onSubmit={() => submit()}

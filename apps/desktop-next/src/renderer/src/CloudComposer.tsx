@@ -4,7 +4,6 @@ import {
   type FormEvent,
   type ReactNode,
   type RefObject,
-  type KeyboardEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
@@ -12,6 +11,8 @@ import type { CloudResource } from './cloudResources'
 import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { CloudModelPicker } from './CloudModelPicker'
+import { ComposerTextInput } from './ComposerInput'
+import type { ComposerMentionProps } from './ComposerMentions'
 import { ComposerContextBar } from './ComposerContextBar'
 import { QuoteDrafts } from './MessageSelection'
 import { BrowserAnnotations } from './BrowserAnnotations'
@@ -25,8 +26,6 @@ import {
 } from './cloudAttachments'
 import {
   composerCanSend,
-  composerGuideShortcut,
-  composerShortcut,
   focusComposerFromToolbar,
   runningMessageDelivery,
   type MessageDelivery,
@@ -37,8 +36,8 @@ import {
 import { RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
 
-interface Props {
-  inputRef?: RefObject<HTMLTextAreaElement | null>
+interface Props extends ComposerMentionProps {
+  inputRef?: RefObject<HTMLElement | null>
   sessionContext?: ReactNode
   contextIndicator?: ReactNode
   quotes?: DraftQuote[]
@@ -74,6 +73,9 @@ interface Props {
 
 export function CloudComposer({
   inputRef,
+  workspace,
+  mentions,
+  onMentionsChange,
   sessionContext,
   contextIndicator,
   quotes,
@@ -107,7 +109,7 @@ export function CloudComposer({
   onCancel,
 }: Props) {
   const { t } = useTranslation()
-  const ownInput = useRef<HTMLTextAreaElement>(null)
+  const ownInput = useRef<HTMLElement>(null)
   const textareaRef = inputRef ?? ownInput
   useBrowserAnnotationFocus(textareaRef)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -177,18 +179,6 @@ export function CloudComposer({
     // Restore focus on activation only. Finishing an async submit must never steal focus.
     textareaRef.current?.focus({ preventScroll: true })
     void submitDraft(override)
-  }
-
-  const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (busy && composerGuideShortcut(event.nativeEvent)) {
-      event.preventDefault()
-      if (steerAvailable) submit('steer')
-      return
-    }
-    const key = composerShortcut(event.nativeEvent)
-    if (key !== 'Enter') return
-    event.preventDefault()
-    submit()
   }
 
   const formSubmit = (event: FormEvent) => {
@@ -300,24 +290,22 @@ export function CloudComposer({
             <Paperclip size={16} />
           </button>
           {resourcePickerAvailable && <CloudResourcePicker key={skillsAvailable ? 'all' : 'knowledge'} {...resourceProps} />}
-          <textarea
-            ref={textareaRef}
-            className="cloud-composer-input"
-            rows={1}
+          <ComposerTextInput
+            inputRef={textareaRef}
             value={value}
+            workspace={workspace}
+            mentions={mentions}
+            onMentionsChange={onMentionsChange}
             disabled={disabled}
             placeholder={placeholder}
-            aria-label={t('cloud.composer.messageAria')}
-            aria-keyshortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
-            aria-describedby={disabledReason ? 'cloud-composer-warning' : undefined}
-            onChange={event => onChange(event.currentTarget.value)}
-            onKeyDown={keyDown}
-            onPaste={event => {
-              const files = [...event.clipboardData.files]
-              if (files.length === 0 || !allowFiles || submitting) return
-              event.preventDefault()
-              addFiles(files)
-            }}
+            ariaLabel={t('cloud.composer.messageAria')}
+            ariaKeyShortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
+            ariaDescribedBy={disabledReason ? 'cloud-composer-warning' : undefined}
+            onChange={onChange}
+            onSubmit={() => submit()}
+            guideShortcutEnabled={busy}
+            onGuideShortcut={() => { if (steerAvailable) submit('steer') }}
+            onPasteFiles={allowFiles && !submitting ? addFiles : undefined}
           />
           {dragging && (
             <span className="cloud-composer-hint" aria-hidden="true">

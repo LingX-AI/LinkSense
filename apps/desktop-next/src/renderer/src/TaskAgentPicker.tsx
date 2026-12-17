@@ -26,7 +26,7 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
   selected: AgentId | null
   preferredName?: string
   disabled: boolean
-  inputRef: RefObject<HTMLTextAreaElement | null>
+  inputRef: RefObject<HTMLElement | null>
   onChoose: (id: AgentId) => void
   onSetup: (id: AgentId) => void
   onManage: () => void

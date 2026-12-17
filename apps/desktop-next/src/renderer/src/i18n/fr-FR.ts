@@ -1423,6 +1423,8 @@ export const frFR: Messages = {
       backToQuickCommands: 'Retour aux raccourcis',
       loadingCommands: 'Chargement des commandes…',
       noCommands: 'Aucune compétence ou commande correspondante',
+      mentionsAria: 'Mentions de fichiers de l’espace de travail',
+      browseFolder: 'Parcourir {{name}}',
       removeAttachment: 'Retirer {{name}}',
       dismissNotice: 'Fermer le message sur les pièces jointes',
       on: 'Activé',

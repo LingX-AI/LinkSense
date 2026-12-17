@@ -40,7 +40,7 @@ export function subscribeBrowserAnnotationFocus(listener: FocusListener) {
   return () => { focusListeners.delete(listener) }
 }
 
-export function useBrowserAnnotationFocus(ref: RefObject<HTMLTextAreaElement | null>) {
+export function useBrowserAnnotationFocus(ref: RefObject<HTMLElement | null>) {
   useEffect(() => subscribeBrowserAnnotationFocus(() => ref.current?.focus({ preventScroll: true })), [ref])
 }
 

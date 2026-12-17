@@ -1417,6 +1417,8 @@ export const ptBR: Messages = {
       backToQuickCommands: 'Voltar à lista rápida',
       loadingCommands: 'Carregando comandos…',
       noCommands: 'Nenhuma habilidade ou comando correspondente',
+      mentionsAria: 'Menções de arquivos do espaço de trabalho',
+      browseFolder: 'Explorar {{name}}',
       removeAttachment: 'Remover {{name}}',
       dismissNotice: 'Fechar aviso de anexos',
       on: 'Ativado',

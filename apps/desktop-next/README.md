@@ -238,6 +238,17 @@ after building to exercise this flow with an isolated home and local MCP fixture
   provides them. Local Claude Code also exposes expandable skills, memory and
   MCP details, the session auto-compact window and the last compaction time.
   Each reply shows the output count reported for that turn.
+- Type `@` in the main or side composer to browse the root, or `@name` to search
+  across folders. Click a folder’s chevron, press →, or type `@folder/` to see
+  its direct children. Click the path above the list or press ← after the
+  slash to go up one level. Clicking a name or pressing Enter or Tab inserts
+  a reference. Backspace at its edge removes it in one step. All local agents
+  browse the task directory. Cloud suggestions use only known attachment,
+  output and changed-file paths in that conversation.
+  Local side chats receive only explicitly picked UTF-8 text (up to 12 KiB
+  per file) or one directory level (up to 200 entries). Each question can
+  include up to 20 selections and 48 KiB of reference data in total.
+  Typing a path by hand does not attach file contents.
 - Activity Panel opens from the title bar with collapsible environment,
   outputs, file changes, and activity. Local file changes open a workbench
   tab alongside previews.

@@ -1,13 +1,14 @@
 import { Popover } from '@base-ui/react/popover'
+import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import {
   useId, useLayoutEffect, useMemo, useRef, useState,
-  type ChangeEvent, type CompositionEvent, type KeyboardEvent, type RefObject, type SyntheticEvent,
+  type KeyboardEvent, type RefObject,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentId } from '../../shared/protocol'
 import {
-  commandInputSegments, commandName, commandPriority, completeCommand, filterCommands, findCommandTrigger,
+  commandName, commandPriority, completeCommand, filterCommands, findCommandTrigger,
   openCommandDraft, removeCommand, type CommandDraftEdit, type CommandTrigger, type DesktopCommand,
 } from './commandPresentation'
 import { composerShortcut } from './useComposer'
@@ -16,6 +17,11 @@ const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
 const browseOption = 'browse'
 const quickLimit = (prefix: '/' | '$') => prefix === '$' ? 3 : 7
+
+function placeCaret(field: HTMLElement, edit: CommandDraftEdit) {
+  field.focus({ preventScroll: true })
+  EditorView.findFromDOM(field)?.dispatch({ selection: { anchor: edit.caret }, scrollIntoView: true })
+}
 
 function recentKey(agent: AgentId | null) {
   return 'linksense.recent-commands.' + agent
@@ -62,7 +68,7 @@ function quickCommands(
 interface Options {
   text: string
   onTextChange: (text: string) => void
-  input: RefObject<HTMLTextAreaElement | null>
+  input: RefObject<HTMLElement | null>
   anchor: RefObject<HTMLElement | null>
   commands: readonly DesktopCommand[]
   agent: AgentId | null
@@ -76,10 +82,8 @@ export function useComposerCommands({
 }: Options) {
   const { t } = useTranslation()
   const listId = useId()
-  const highlight = useRef<HTMLDivElement>(null)
   const selectedRow = useRef<HTMLButtonElement>(null)
   const pendingSelection = useRef<CommandDraftEdit | null>(null)
-  const composing = useRef(false)
   const [queryDraft, setQueryDraft] = useState<{ text: string; agent: AgentId | null; token: CommandTrigger } | null>(null)
   const [active, setActive] = useState<string | null>(null)
   const [all, setAll] = useState(false)
@@ -103,23 +107,15 @@ export function useComposerCommands({
     ? current : null
 
   const showFilterHint = !!trigger && text === trigger.prefix
-  const segments = useMemo(() => text && commands.length && /(^|\s)[/$]/u.test(text)
-    ? commandInputSegments(text, commands) : [], [text, commands])
-  const highlightInput = showFilterHint || segments.some(segment => segment.command)
-  const syncHighlight = () => {
-    if (highlight.current && input.current) highlight.current.scrollTop = input.current.scrollTop
-  }
 
   useLayoutEffect(() => {
     const selection = pendingSelection.current
     const field = input.current
     if (selection && field && selection.text === text) {
       pendingSelection.current = null
-      field.focus({ preventScroll: true })
-      field.setSelectionRange(selection.caret, selection.caret)
+      placeCaret(field, selection)
     }
-    if (highlight.current && field) highlight.current.scrollTop = field.scrollTop
-  }, [highlightInput, input, text])
+  }, [input, text])
 
   useLayoutEffect(() => {
     selectedRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -133,7 +129,7 @@ export function useComposerCommands({
 
   function update(field: Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'selectionEnd'>) {
     const { value, selectionStart, selectionEnd } = field
-    const token = enabled && !composing.current ? findCommandTrigger(value, selectionStart, selectionEnd) : null
+    const token = enabled ? findCommandTrigger(value, selectionStart, selectionEnd) : null
     if (!token) return close()
     if (trigger && value === text && token.start === trigger.start && token.end === trigger.end &&
       token.query === trigger.query) return
@@ -145,8 +141,7 @@ export function useComposerCommands({
 
   function apply(edit: CommandDraftEdit) {
     if (edit.text === text) {
-      input.current?.focus({ preventScroll: true })
-      input.current?.setSelectionRange(edit.caret, edit.caret)
+      if (input.current) placeCaret(input.current, edit)
       return
     }
     pendingSelection.current = edit
@@ -160,9 +155,9 @@ export function useComposerCommands({
     // The attachment menu may restore focus to its trigger when it closes.
     requestAnimationFrame(() => {
       const field = input.current
-      if (field?.value !== edit.text || document.activeElement === field) return
-      field.focus({ preventScroll: true })
-      field.setSelectionRange(edit.caret, edit.caret)
+      if (!field || document.activeElement === field) return
+      const value = EditorView.findFromDOM(field)?.state.doc.toString()
+      if (value === edit.text) placeCaret(field, edit)
     })
   }
 
@@ -193,8 +188,8 @@ export function useComposerCommands({
     setActive(browseOption)
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-    if (!trigger || composing.current) return false
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>): boolean {
+    if (!trigger) return false
     const key = composerShortcut(event.nativeEvent)
     if (key === 'Escape') close()
     else if ((key === 'ArrowDown' || key === 'ArrowUp') && choices.length) {
@@ -213,7 +208,7 @@ export function useComposerCommands({
   const descriptionId = listId + '-details'
   const panel = trigger && (
     <Popover.Root open onOpenChange={(next, details) => {
-      if (!next && details.event.target !== input.current) close()
+      if (!next && !(details.event.target instanceof Node && input.current?.contains(details.event.target))) close()
     }}>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" anchor={anchor}
@@ -270,41 +265,13 @@ export function useComposerCommands({
     </Popover.Root>
   )
 
-  const overlay = highlightInput && (
-    <div className="composer-command-highlight" ref={highlight} aria-hidden="true">
-      {showFilterHint ? <>{text}<span className="composer-command-filter-hint">
-        {t('chat.composer.filterCommands')}
-      </span></> : segments.map(segment => (
-        segment.command ? <mark key={segment.start}>{segment.text}</mark> : segment.text
-      ))}
-      {text.endsWith('\n') && '\u200b'}
-    </div>
-  )
-
   return {
-    close, openFromAdd, panel, overlay, handleKeyDown, open: !!trigger,
+    close, openFromAdd, panel, handleKeyDown, open: !!trigger, update, available: commands,
+    filterHint: showFilterHint ? t('chat.composer.filterCommands') : undefined,
     inputProps: {
-      className: highlightInput ? 'has-command-highlight' : undefined,
       'aria-controls': trigger ? listId : undefined,
       'aria-autocomplete': 'list' as const,
       'aria-activedescendant': activeIndex >= 0 ? listId + '-' + activeIndex : undefined,
-      onBlur: close,
-      onScroll: syncHighlight,
-      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
-        onTextChange(event.currentTarget.value)
-        update(event.currentTarget)
-      },
-      onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => {
-        if (trigger) update(event.currentTarget)
-      },
-      onCompositionStart: () => {
-        composing.current = true
-        close()
-      },
-      onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => {
-        composing.current = false
-        update(event.currentTarget)
-      },
     },
   }
 }

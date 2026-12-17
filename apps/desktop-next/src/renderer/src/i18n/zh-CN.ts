@@ -1393,6 +1393,8 @@ export const zhCN: Messages = {
       backToQuickCommands: '返回快捷列表',
       loadingCommands: '正在读取命令…',
       noCommands: '没有匹配的技能或命令',
+      mentionsAria: '工作区文件引用',
+      browseFolder: '浏览文件夹 {{name}}',
       removeAttachment: '移除 {{name}}',
       dismissNotice: '关闭附件提示',
       on: '开',

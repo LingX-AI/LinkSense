@@ -1,13 +1,17 @@
 import { z } from 'zod'
+import { mentionSpan } from '../../shared/project-mentions.ts'
 import { localAgentIdSchema } from '../../shared/local-agents.ts'
 import type { ExecutionLocation } from './taskStart'
 import { draftQuotesSchema } from './promptQuotes.ts'
+
+export type { MentionSpan } from '../../shared/project-mentions.ts'
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const draftSchema = z.strictObject({
   text: z.string(), fileNames: z.array(z.string()), projectId: z.string().optional(),
   agent: localAgentIdSchema.optional(),
   quotes: draftQuotesSchema.optional(),
+  mentions: z.array(mentionSpan).optional().catch(undefined),
 })
 type TaskDraft = z.infer<typeof draftSchema>
 

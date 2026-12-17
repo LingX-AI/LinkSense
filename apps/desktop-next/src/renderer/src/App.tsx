@@ -247,7 +247,7 @@ export function App() {
     initialAccount.current = false
     if (account && readDraft(localStorage, draftKey('cloud', null, account)) &&
         !readDraft(localStorage, draftKey('local', null)) && activeView === 'chat' &&
-        !document.querySelector('.composer-area textarea:focus')) {
+        !document.querySelector('.composer-area .composer-command-input [role="textbox"]:focus')) {
       setCloudMounted(true)
       setCloudOpen(true)
     }
@@ -535,7 +535,7 @@ export function App() {
     const saved = readDraft(localStorage, draftKey('local', null))
     setDraftAgent(unsent.current?.agent ?? saved?.agent ?? null)
     composerDrafts.current.set(task.id, unsent.current ?? {
-      text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes,
+      text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes, mentions: saved?.mentions,
     })
     unsent.current = null
     taskRef.current = task.id
@@ -955,7 +955,9 @@ export function App() {
       setEditingMessage(null)
       if (!composerDrafts.current.has(id)) {
         const saved = readDraft(localStorage, draftKey('local', id))
-        composerDrafts.current.set(id, { text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes })
+        composerDrafts.current.set(id, {
+          text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes, mentions: saved?.mentions,
+        })
       }
       taskRef.current = id
       setTaskId(id)
@@ -1675,7 +1677,7 @@ export function App() {
     if (cloudDraftTransfer?.text && taskId && cloudDraftTransfer.account === accountRef.current) {
       const source = composerDrafts.current.get(taskId)
       if (source && source.text === cloudDraftTransfer.text) {
-        composerDrafts.current.set(taskId, { ...source, text: '' })
+        composerDrafts.current.set(taskId, { ...source, text: '', mentions: undefined })
         saveDraft(localStorage, draftKey('local', null), {
           text: '', fileNames: source.attachments.map(file => file.name), projectId: draftProjectId ?? undefined,
           agent: source.agent,
@@ -2013,6 +2015,7 @@ export function App() {
                   !editingMessage ? (
                     <Composer
                       key={taskId ?? NO_TASK}
+                      taskId={taskId}
                       savedDraft={taskId ? composerDrafts.current.get(taskId) : undefined}
                       onRememberDraft={rememberComposerDraft}
                       draft={draft}

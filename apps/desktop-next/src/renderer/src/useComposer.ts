@@ -7,11 +7,11 @@ import {
 } from 'react'
 import type { RunningMessageAction } from '../../shared/linksense'
 
-export function focusComposerFromToolbar(event: MouseEvent<HTMLElement>, input: HTMLTextAreaElement | null) {
-  if (event.button !== 0 || event.ctrlKey || event.defaultPrevented || !input || input.disabled) return
+export function focusComposerFromToolbar(event: MouseEvent<HTMLElement>, input: HTMLElement | null) {
+  if (event.button !== 0 || event.ctrlKey || event.defaultPrevented || !input || input.matches(':disabled, [aria-disabled="true"]')) return
   const target = event.target
   if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('button')) return
-  if (target === input) return
+  if (input.contains(target)) return
 
   event.preventDefault()
   input.focus({ preventScroll: true })

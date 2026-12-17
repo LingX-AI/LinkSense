@@ -1407,6 +1407,8 @@ export const enUS = {
       backToQuickCommands: 'Back to quick picks',
       loadingCommands: 'Loading commands…',
       noCommands: 'No matching skills or commands',
+      mentionsAria: 'Workspace file mentions',
+      browseFolder: 'Browse {{name}}',
       removeAttachment: 'Remove {{name}}',
       dismissNotice: 'Dismiss attachment notice',
       on: 'On',

@@ -1418,6 +1418,8 @@ export const esES: Messages = {
       backToQuickCommands: 'Volver a la lista rápida',
       loadingCommands: 'Cargando comandos…',
       noCommands: 'No hay habilidades ni comandos coincidentes',
+      mentionsAria: 'Menciones de archivos del espacio de trabajo',
+      browseFolder: 'Explorar {{name}}',
       removeAttachment: 'Quitar {{name}}',
       dismissNotice: 'Cerrar aviso de adjuntos',
       on: 'Activado',

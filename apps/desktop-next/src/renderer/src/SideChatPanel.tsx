@@ -9,6 +9,7 @@ import {
   type SideChatTarget,
 } from '../../shared/side-chat'
 import type { AvailableCommand, Message } from '../../shared/protocol'
+import type { MentionSpan } from './taskDrafts'
 import type { AttachmentDraft } from './attachmentDrafts'
 import { buildDesktopCommands, type DesktopCommand } from './commandPresentation'
 import { useComposerCommands } from './ComposerCommands'
@@ -69,6 +70,7 @@ function historyQuestion(turn: SideTurn) {
 
 export function SideChatPanel({
   target,
+  cloudMessages,
   onClose,
   onBringToMain,
   onSendToMain,
@@ -77,6 +79,7 @@ export function SideChatPanel({
   tab = false,
 }: {
   target: SideChatTarget
+  cloudMessages?: readonly Message[]
   onClose: () => void
   onBringToMain?: (text: string) => void
   onSendToMain?: (text: string) => Promise<boolean>
@@ -85,10 +88,12 @@ export function SideChatPanel({
   tab?: boolean
 }) {
   const { t } = useTranslation()
-  const [question, setQuestion] = useState('')
+  const [draft, setDraft] = useState<{ question: string; mentions?: MentionSpan[] }>({ question: '' })
+  const { question, mentions } = draft
+  const setQuestion = (question: string) => setDraft(current => ({ ...current, question }))
   const [turns, setTurns] = useState<SideTurn[]>([])
   const running = useRef<string | null>(null)
-  const input = useRef<HTMLTextAreaElement>(null)
+  const input = useRef<HTMLElement>(null)
   const composerRef = useRef<HTMLFormElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -190,7 +195,7 @@ export function SideChatPanel({
       ])
     running.current = requestId
     follow.current = true
-    setQuestion('')
+    setDraft({ question: '' })
     commandPicker.close()
     clearAttachments()
     const createdAt = new Date().toISOString()
@@ -204,7 +209,8 @@ export function SideChatPanel({
         attachments: sideChatAttachments(outgoing),
         ...target,
       }
-      const reply = await window.linksense.askSideChat(request.location === 'local' ? { ...request, history } : request)
+      const reply = await window.linksense.askSideChat(request.location === 'local'
+        ? { ...request, question, mentions, history } : request)
       if (running.current === requestId)
         setTurns(current => current.map(turn => turn.id === requestId ? {
           ...turn, reply, state: 'done', duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
@@ -214,7 +220,7 @@ export function SideChatPanel({
         setTurns(current => current.map(turn => turn.id === requestId ? {
           ...turn, state: 'failed', duration_ms: Math.max(0, Date.now() - Date.parse(turn.created_at)),
         } : turn))
-        setQuestion(current => current || text)
+        setDraft(current => current.question ? current : draft)
         restoreAttachments(outgoing)
       }
     } finally {
@@ -300,6 +306,11 @@ export function SideChatPanel({
           </div>
           <ComposerTextInput
             inputRef={input}
+            sideChat
+            workspace={target.location === 'local' ? target :
+              cloudMessages ? { location: 'cloud', taskId: target.taskId, messages: cloudMessages } : null}
+            mentions={mentions}
+            onMentionsChange={mentions => setDraft(current => ({ ...current, mentions }))}
             value={question}
             onChange={setQuestion}
             placeholder={t('conversationActions.question')}

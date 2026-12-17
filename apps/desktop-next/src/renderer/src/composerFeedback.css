@@ -183,34 +183,6 @@
   flex: 1 1 0;
   min-width: 0;
 }
-.composer-command-input textarea { display: block; }
-.composer-command-highlight {
-  position: absolute;
-  inset: 0;
-  overflow: auto;
-  padding: 4px 0;
-  color: var(--text);
-  font: 400 14px/1.55 var(--font);
-  overflow-wrap: break-word;
-  pointer-events: none;
-  scrollbar-color: transparent transparent;
-  white-space: pre-wrap;
-}
-.composer-command-highlight mark {
-  background: transparent;
-  color: var(--brand);
-}
-.composer-command-highlight .composer-command-filter-hint {
-  margin-left: 5px;
-  color: var(--text-tertiary);
-}
-:is(.composer, .side-chat-composer) .composer-command-input .has-command-highlight {
-  position: relative;
-  color: transparent;
-}
-.composer-command-input .has-command-highlight::selection {
-  background: var(--bg-selected);
-  color: var(--text);
 }
 @container main-workspace (max-width: 490px) {
   .cloud-composer .cloud-resource-trigger span {

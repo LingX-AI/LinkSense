@@ -90,6 +90,17 @@ test('the provider name placeholder uses DeepSeek in every locale', () => {
   }
 })
 
+test('folder browsing labels name the target in every language and fall back to Chinese', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh-CN', fallbackLng: 'zh-CN',
+    resources: Object.fromEntries(Object.entries(messagesByLocale).map(([locale, translation]) => [locale, { translation }])),
+  })
+  const label = (lng: string) => i18n.t('chat.composer.browseFolder', { lng, name: 'assets' })
+  for (const locale of Object.keys(messagesByLocale)) assert.match(label(locale), /assets/u, locale)
+  assert.equal(label('unknown'), '浏览文件夹 assets')
+})
+
 test('file review counts resolve in all desktop languages and the default fallback', async () => {
   const i18n = createInstance()
   await i18n.init({

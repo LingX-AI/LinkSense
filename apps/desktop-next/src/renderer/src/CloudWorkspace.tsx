@@ -36,7 +36,7 @@ import {
 } from './CloudAttention'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { cloudAccount, type CloudHistory } from './useCloudHistory'
-import { combineDraftText, draftKey, readDraft, saveDraft } from './taskDrafts'
+import { combineDraftText, draftKey, readDraft, saveDraft, type MentionSpan } from './taskDrafts'
 import { useCloudModelPreference } from './useCloudModelPreference'
 import { useDraftStorage } from './useDraftStorage'
 import { appendRevisionRequest } from './previewRevision'
@@ -121,6 +121,7 @@ function readableError(error: unknown): string {
 
 interface CloudTaskView {
   draft: string
+  mentions?: MentionSpan[]
   quotes?: DraftQuote[]
   resources?: CloudResource[]
   localAttachments: CloudAttachmentDraft[]
@@ -180,6 +181,7 @@ export function CloudWorkspace({
   const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null)
   const [reviewingPlanId, setReviewingPlanId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [mentions, setMentions] = useState<MentionSpan[]>()
   const [quotes, setQuotes] = useState<DraftQuote[]>([])
   // Two metadata requests can resolve before React commits either update.
   const attachmentList = useRef<CloudAttachmentDraft[]>([])
@@ -202,7 +204,7 @@ export function CloudWorkspace({
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, selectedId ?? 'cloud-draft')
   const browser = useInAppBrowser()
   const previewToggleRef = useRef<HTMLButtonElement>(null)
-  const composerInput = useRef<HTMLTextAreaElement>(null)
+  const composerInput = useRef<HTMLElement>(null)
   const addReviewDraft = useCallback((request: string) => {
     const input = composerInput.current
     setDraft(previous => appendRevisionRequest(previous, request))
@@ -234,7 +236,7 @@ export function CloudWorkspace({
   const storageKey = connectionScope && connectionScope === restoredScope.current && !detailLoading
     ? draftKey('cloud', selectedId, connectionScope) : null
   const localAttachments = useMemo(() => attachments.filter(item => !item.fileId), [attachments])
-  useDraftStorage(storageKey, draft, localAttachments, undefined, undefined, quotes)
+  useDraftStorage(storageKey, draft, localAttachments, undefined, undefined, quotes, mentions)
   const activeFileTab = connectionScope && previousScope.current === connectionScope
     ? selectedTabForTask(previewTabs, selectedId) : null
   const previewFile = activeFileTab?.file ?? null
@@ -353,6 +355,7 @@ export function CloudWorkspace({
       setModelLocked(false)
       setSelectedId(null)
       setDraft(saved?.text ?? '')
+      setMentions(saved?.mentions)
       setQuotes(saved?.quotes ?? [])
       setAttachments([])
       setPreviewTabs(emptyWorkbenchState())
@@ -377,12 +380,13 @@ export function CloudWorkspace({
     }
     rememberedViews.current.set(selectedId, {
       draft,
+      mentions,
       quotes,
       resources,
       localAttachments,
       previewTabs: previewTabs.tabs.length ? previewTabs : undefined,
     })
-  }, [localAttachments, connectionScope, detailLoading, draft, previewTabs, quotes, resources, selectedId])
+  }, [localAttachments, connectionScope, detailLoading, draft, mentions, previewTabs, quotes, resources, selectedId])
 
   const rememberThreadScroll = useCallback((top: ThreadPosition | null) => {
     if (!selectedId) return
@@ -560,6 +564,7 @@ export function CloudWorkspace({
       setModelLocked(true)
       setSelectedId(conversationId)
       setDraft(remembered?.draft ?? saved?.text ?? '')
+      setMentions(remembered ? remembered.mentions : saved?.mentions)
       setQuotes(remembered?.quotes ?? saved?.quotes ?? [])
       setResources(remembered?.resources)
       setManagedApplication(false)
@@ -607,9 +612,9 @@ export function CloudWorkspace({
 
   useLayoutEffect(() => {
     if (!selectedId && connectionScope && !sending && !detailLoading) {
-      newTaskDraft.current = { draft, quotes, localAttachments: attachments, resources }
+      newTaskDraft.current = { draft, mentions, quotes, localAttachments: attachments, resources }
     }
-  }, [selectedId, draft, quotes, attachments, resources, connectionScope, sending, detailLoading])
+  }, [selectedId, draft, mentions, quotes, attachments, resources, connectionScope, sending, detailLoading])
 
   useEffect(() => {
     if (!signedIn) return
@@ -623,6 +628,7 @@ export function CloudWorkspace({
       setModelLocked(false)
       setSelectedId(null)
       setDraft(newTaskDraft.current?.draft ?? '')
+      setMentions(newTaskDraft.current?.mentions)
       setQuotes(newTaskDraft.current?.quotes ?? [])
       setAttachments(newTaskDraft.current?.localAttachments ?? [])
       setResources(newTaskDraft.current?.resources)
@@ -760,7 +766,7 @@ export function CloudWorkspace({
       if (conversationId !== selectedRef.current) {
         const saved = rememberedViews.current.get(conversationId)
         if (saved?.draft === draft && saved.quotes === quotes)
-          rememberedViews.current.set(conversationId, { ...saved, draft: '', quotes: [] })
+          rememberedViews.current.set(conversationId, { ...saved, draft: '', mentions: undefined, quotes: [] })
         return true
       }
       setDraft(current => current === draft ? '' : current)
@@ -833,6 +839,7 @@ export function CloudWorkspace({
     setSending(true)
     setError(null)
     setDraft('')
+    setMentions(undefined)
     setQuotes([])
     if (!queuing) commitTranscript({
       ...transcriptRef.current,
@@ -979,6 +986,7 @@ export function CloudWorkspace({
           const remembered = rememberedViews.current.get(conversationId)
           rememberedViews.current.set(conversationId, {
             draft: combineDraftText(originalDraft, remembered?.draft ?? ''),
+            mentions,
             quotes: [...quotes, ...(remembered?.quotes ?? [])],
             resources: remembered?.resources ?? resources,
             localAttachments: remembered?.localAttachments ?? outgoingAttachments.filter(file => !file.fileId),
@@ -1002,6 +1010,7 @@ export function CloudWorkspace({
         busy: false,
       })
       setDraft(current => combineDraftText(originalDraft, current))
+      setMentions(mentions)
       setQuotes(current => [...quotes, ...current])
       const message = readableError(error)
       setError(queuing ? t(message.includes('PENDING_REQUEST_LIMIT_REACHED')
@@ -1021,6 +1030,7 @@ export function CloudWorkspace({
     commitTranscript,
     connectionScope,
     draft,
+    mentions,
     quotes,
     resources,
     steer,
@@ -1465,6 +1475,9 @@ export function CloudWorkspace({
                   <CloudComposer
                     key={composerSession}
                     inputRef={composerInput}
+                    workspace={selectedId ? { location: 'cloud', taskId: selectedId, messages: transcript.messages } : null}
+                    mentions={mentions}
+                    onMentionsChange={setMentions}
                     quotes={quotes}
                     onQuotesChange={setQuotes}
                     browserAnnotations={browserAnnotationDrafts.annotations}
@@ -1520,6 +1533,7 @@ export function CloudWorkspace({
           {visible && browserActive && <BrowserPanel className="preview-pane" onHide={() => void browser.hide().catch(() => undefined)} />}
           {visible && !browserActive && activeSideChat && <SideChatPanel
             key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}
+            cloudMessages={transcript.messages}
             onBringToMain={bringSideChatToMain} onClose={() => setSideChat(null)} />}
           {visible && !browserActive && !activeSideChat && previewOpen && previewFile && (
             <CloudFilePanel

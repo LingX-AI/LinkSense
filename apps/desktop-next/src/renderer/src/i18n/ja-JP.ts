@@ -1418,6 +1418,8 @@ export const jaJP: Messages = {
       backToQuickCommands: 'クイック候補に戻る',
       loadingCommands: 'コマンドを読み込み中…',
       noCommands: '一致するスキルやコマンドはありません',
+      mentionsAria: 'ワークスペースのファイル参照',
+      browseFolder: '{{name}} の中を見る',
       removeAttachment: '{{name}} を削除',
       dismissNotice: '添付通知を閉じる',
       on: 'オン',

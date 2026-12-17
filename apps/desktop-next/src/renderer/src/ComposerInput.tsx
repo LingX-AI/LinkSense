@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { useState, type RefObject, type KeyboardEvent, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   File as IconFile,
@@ -17,6 +17,8 @@ import {
 } from './attachmentDrafts'
 import { findSubmittedCommand, parseCommandSubmission, type DesktopCommand } from './commandPresentation'
 import type { ComposerCommandController } from './ComposerCommands'
+import { ComposerMentionEditor } from './ComposerMentionEditor'
+import { useComposerMentions, type ComposerMentionProps } from './ComposerMentions'
 import { Menu, type MenuEntry } from './Menu'
 import {
   composerGuideShortcut,
@@ -39,7 +41,7 @@ export function useComposerAttachments({
   initialAttachments?: AttachmentDraft[]
   initialNotice?: string | null
   dropDisabled?: boolean
-  inputRef?: RefObject<HTMLTextAreaElement | null>
+  inputRef?: RefObject<HTMLElement | null>
 } = {}) {
   const { t } = useTranslation()
   const [state, setState] = useState(() => ({
@@ -263,15 +265,20 @@ export function ComposerTextInput({
   ariaKeyShortcuts,
   maxLength,
   commandPicker,
-  commands,
+  workspace,
+  mentions,
+  onMentionsChange,
+  disabled = false,
+  sideChat,
+  commands = [],
   onCommand,
   onSubmit,
   onFocus,
   onPasteFiles,
   guideShortcutEnabled = false,
   onGuideShortcut,
-}: {
-  inputRef: RefObject<HTMLTextAreaElement | null>
+}: ComposerMentionProps & {
+  inputRef: RefObject<HTMLElement | null>
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -279,8 +286,10 @@ export function ComposerTextInput({
   ariaDescribedBy?: string
   ariaKeyShortcuts?: string
   maxLength?: number
-  commandPicker: ComposerCommandController
-  commands: readonly DesktopCommand[]
+  disabled?: boolean
+  sideChat?: boolean
+  commandPicker?: ComposerCommandController
+  commands?: readonly DesktopCommand[]
   onCommand?: (command: DesktopCommand, argument: string) => boolean
   onSubmit: () => void
   onFocus?: () => void
@@ -288,50 +297,49 @@ export function ComposerTextInput({
   guideShortcutEnabled?: boolean
   onGuideShortcut?: () => void
 }) {
+  const mentionPicker = useComposerMentions({
+    text: value, input: inputRef, workspace, mentions, onMentionsChange, sideChat,
+  })
+
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (disabled || mentionPicker.handleKeyDown(event) || commandPicker?.handleKeyDown(event)) return
+    if (guideShortcutEnabled && !commandPicker?.open && composerGuideShortcut(event.nativeEvent)) {
+      event.preventDefault()
+      onGuideShortcut?.()
+      return
+    }
+    if (composerShortcut(event.nativeEvent) !== 'Enter') return
+    event.preventDefault()
+    const submission = parseCommandSubmission(value)
+    if (submission) {
+      const command = findSubmittedCommand(commands, submission.name)
+      if (command?.action && onCommand?.(command, submission.argument)) {
+        onChange('')
+        commandPicker?.close()
+        return
+      }
+    }
+    onSubmit()
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLElement>) {
+    if (disabled || !onPasteFiles) return
+    const files = [...event.clipboardData.files]
+    if (!files.length) return
+    event.preventDefault()
+    onPasteFiles(files)
+  }
+
   return (
     <>
-      {commandPicker.panel}
-      <div className="composer-command-input">
-        {commandPicker.overlay}
-        <textarea
-          {...commandPicker.inputProps}
-          ref={inputRef}
-          aria-describedby={ariaDescribedBy}
-          rows={1}
-          placeholder={placeholder}
-          aria-label={ariaLabel}
-          aria-keyshortcuts={ariaKeyShortcuts}
-          maxLength={maxLength}
-          value={value}
-          onFocus={onFocus}
-          onPaste={event => {
-            if (!onPasteFiles) return
-            const files = [...event.clipboardData.files]
-            if (files.length === 0) return
-            event.preventDefault()
-            onPasteFiles(files)
-          }}
-          onKeyDown={event => {
-            if (commandPicker.handleKeyDown(event)) return
-            if (guideShortcutEnabled && !commandPicker.open && composerGuideShortcut(event.nativeEvent)) {
-              event.preventDefault()
-              onGuideShortcut?.()
-              return
-            }
-            if (composerShortcut(event.nativeEvent) !== 'Enter') return
-            event.preventDefault()
-            const submission = parseCommandSubmission(value)
-            if (submission) {
-              const command = findSubmittedCommand(commands, submission.name)
-              if (command?.action && onCommand?.(command, submission.argument)) {
-                onChange('')
-                commandPicker.close()
-                return
-              }
-            }
-            onSubmit()
-          }}
-        />
+      {mentionPicker.panel}
+      {commandPicker?.panel}
+      <div className="composer-command-input" onKeyDownCapture={handleKeyDown} onPasteCapture={handlePaste}
+        onFocus={onFocus}>
+        <ComposerMentionEditor inputRef={inputRef} value={value} onChange={onChange}
+          placeholder={placeholder} ariaLabel={ariaLabel} ariaKeyShortcuts={ariaKeyShortcuts}
+          disabled={disabled} maxLength={maxLength} ariaDescribedBy={ariaDescribedBy}
+          commands={commandPicker} picker={mentionPicker} />
       </div>
     </>
   )
