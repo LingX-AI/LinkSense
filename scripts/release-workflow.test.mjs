@@ -609,20 +609,22 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
-test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {
+test("publication requires representative Core and Full installations across release dimensions and Agents", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
-  assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
-  assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
-  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh"])
-  assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
-  assert.deepEqual(gate.strategy.matrix.exclude, [
-    { harness: "pi", "cpu-mode": "compatible" },
-    { harness: "dsh", "cpu-mode": "compatible" },
+  const matrix = gate.strategy.matrix.include
+  assert.deepEqual(matrix.map(entry => [entry.edition, entry["cpu-mode"], entry.harness, entry.platform.architecture, entry.platform.runner]), [
+    ["core", "strict", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "compatible", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "pi", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "dsh", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "codex", "arm64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}"],
+    ["core", "strict", "codex", "amd64", "ubuntu-22.04"],
   ])
-  const legacyUbuntu = gate.strategy.matrix.include.find(
+  const legacyUbuntu = matrix.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
   )
   assert.equal(legacyUbuntu.edition, "core")

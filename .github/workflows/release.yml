@@ -753,24 +753,51 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        edition: [core, full]
-        cpu-mode: [strict, compatible]
-        harness: [codex, pi, dsh]
-        platform:
-          - architecture: amd64
-            label: ubuntu-24
-            runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
-          - architecture: arm64
-            label: ubuntu-24
-            runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
-        # Each strict job also exercises a same-version switch to compatible mode.
-        exclude:
-          - harness: pi
-            cpu-mode: compatible
-          - harness: dsh
-            cpu-mode: compatible
-        # An additional strict Core check on the older hosted Ubuntu image.
         include:
+          # Keep one fast representative for each release dimension and Agent.
+          # Additional Ubuntu and CentOS lifecycle coverage remains in installer-smoke.yml.
+          - edition: core
+            cpu-mode: strict
+            harness: codex
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            harness: codex
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: compatible
+            harness: codex
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            harness: pi
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            harness: dsh
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            harness: codex
+            platform:
+              architecture: arm64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
           - edition: core
             cpu-mode: strict
             harness: codex
