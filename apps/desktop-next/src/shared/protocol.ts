@@ -226,6 +226,12 @@ export interface ProjectDirectory {
   branch: string | null
 }
 
+export interface ProjectFileSearchResult {
+  name: string
+  path: string
+  directory: boolean
+}
+
 export interface ResolvedProjectFile extends ProjectFileReference {
   /** Canonical absolute path, validated to be inside the active project. */
   path: string
@@ -496,6 +502,8 @@ export interface LinkSenseApi {
   ): Promise<import('./notification-preferences').NotificationPreferences>
   /** Browse one level of an attached project. The empty string selects its root. */
   listProjectDirectory(taskId: string, directory: string): Promise<ProjectDirectory>
+  /** Search visible files and folders under the active task workspace. */
+  searchProjectFiles(taskId: string, query: string): Promise<ProjectFileSearchResult[]>
   /** Resolve inside the Task's execution cwd, determined by Core (including projectless Chats). */
   resolveProjectFile(
     taskId: string,

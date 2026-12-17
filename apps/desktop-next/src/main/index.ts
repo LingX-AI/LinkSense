@@ -92,7 +92,7 @@ import {
 } from './notification-preferences'
 import type { NotificationPreferences } from '../shared/notification-preferences'
 import { resolveProjectFile } from './project-file-host'
-import { listProjectDirectory } from './project-tree'
+import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
 import { localAgentList } from './cli-models'
 import {
@@ -986,6 +986,8 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     const { paths } = await runtimes.snapshot()
     if (!paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
     const history = await client.request('chat.history', { task_id: input.taskId })
+    const references = await sideChatReferences(input, (method, params) => client.request(method, params))
+    signal.throwIfAborted()
     if (client !== core) throw new Error('CORE_CHANGED')
     const cwd = path.join(runtimeHomePath(capabilityDirs.dataDir), 'side-chat')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
@@ -1000,7 +1002,7 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     localToolHost = new SideChatToolHost(text =>
       deliverSideChatToMain(event.sender, input.requestId, text, signal))
     await localToolHost.start()
-    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url())
+    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references)
   } finally {
     await localToolHost?.close()
     sideChatRuns.delete(input.requestId)
@@ -1086,6 +1088,10 @@ const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
 ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {
   assertBrowserSender(event)
   return listProjectDirectory(task, directory, requestFileContext)
+})
+ipcMain.handle('file:search', (event, task: unknown, query: unknown) => {
+  assertBrowserSender(event)
+  return searchProjectFiles(task, query, requestFileContext)
 })
 
 ipcMain.handle('file:resolve', async (_event, task: unknown, reference: unknown) =>

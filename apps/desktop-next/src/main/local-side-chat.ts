@@ -3,6 +3,7 @@ import {
   sideChatReplyLimit,
   type SideChatAttachment,
   type SideChatLocalRequest,
+  type SideChatReference,
 } from '../shared/side-chat.ts'
 import { sideChatPrompt } from '../shared/side-chat-context.ts'
 import type { CodexModelConfig } from './model-providers.ts'
@@ -10,10 +11,6 @@ import { CodexDriver } from './runtime/codex.ts'
 import { ClaudeDriver } from './runtime/claude.ts'
 import type { ObjectValue, RuntimeSink } from './runtime/protocol.ts'
 import { sideChatMainToolName, sideChatMcpServerName } from './side-chat-tool-host.ts'
-
-export function sideChatInput(history: unknown, input: SideChatLocalRequest): string {
-  return sideChatPrompt(history, input)
-}
 
 export function sideChatPromptBlocks(text: string, attachments: SideChatAttachment[]): ObjectValue[] {
   return [
@@ -27,9 +24,9 @@ export function sideChatPromptBlocks(text: string, attachments: SideChatAttachme
 export async function runLocalSideChat(
   input: SideChatLocalRequest, messages: unknown, cwd: string, env: NodeJS.ProcessEnv,
   resolveModel: () => Promise<CodexModelConfig>, signal: AbortSignal, report: (text: string) => void,
-  mainChatToolUrl?: string,
+  mainChatToolUrl?: string, references?: SideChatReference[],
 ): Promise<string> {
-  const text = sideChatInput(messages, input)
+  const text = sideChatPrompt(messages, input, references)
   const parts = new Map<string, string>()
   let result = ''
   let reportTimer: ReturnType<typeof setTimeout> | undefined

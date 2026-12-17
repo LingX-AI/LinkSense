@@ -329,6 +329,7 @@ test('cloud detail maps staged files without inventing attachment ids', async ()
   const snapshot = await client.get(conversationId)
   assert.equal(snapshot.files[0]?.filename, 'release-notes.md')
   assert.equal(snapshot.files[0]?.kind, 'attachment')
+  assert.equal(snapshot.files[0]?.workspacePath, conversationFile().workspace_relative_path)
   await client.send(conversationId, 'Review the attachment')
   const body = JSON.parse(String(requests[1]?.init?.body)) as Record<string, unknown>
   assert.equal('file_ids' in body, false)

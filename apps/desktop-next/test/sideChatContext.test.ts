@@ -32,6 +32,7 @@ test('local side chat receives the latest main-chat snapshot on every turn', () 
     { role: 'assistant', text: 'latest main answer' },
   ])
   assert.deepEqual(context.sideChat, [{ role: 'user', text: 'Earlier side question' }])
+  assert.equal(context.references, undefined)
   assert.match(prompt, /latest snapshot of the main conversation/)
 })
 
@@ -50,7 +51,10 @@ test('local side chat keeps source context and caps the latest snapshot', () => 
     agent: 'claude',
     question: 'What changed?',
     history: [],
-  })
+  }, [{ path: 'file.txt', text: 'quoted\ncontent', truncated: false }])
+  assert.deepEqual(JSON.parse(prompt.split('\n')[1]).references, [
+    { path: 'file.txt', text: 'quoted\ncontent', truncated: false },
+  ])
   const context = JSON.parse(prompt.split('\n')[1] ?? '{}')
   assert.deepEqual(context.sourceContext, [{ role: 'user', text: 'source context' }])
   assert.equal(context.mainChat.length, 8)

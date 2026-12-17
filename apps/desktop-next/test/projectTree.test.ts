@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { listProjectDirectory } from '../src/main/project-tree.ts'
+import { listProjectDirectory, searchProjectFiles, sideChatReferences } from '../src/main/project-tree.ts'
 
 const unavailable = { message: 'PROJECT_DIRECTORY_UNAVAILABLE' }
 
@@ -95,4 +95,90 @@ test('non-branch or oversized HEAD is omitted and large folders are bounded', as
   const result = await list('')
   assert.equal(result.entries.length, 200)
   assert.equal(result.truncated, true)
+})
+
+test('searches visible workspace files for mention autocomplete without following links', async t => {
+  const { base, cwd, context } = await project(t)
+  await mkdir(path.join(cwd, 'src', 'nested'), { recursive: true })
+  await writeFile(path.join(cwd, 'src', 'nested', 'qq.com.ts'), '')
+  await writeFile(path.join(cwd, 'README.md'), '')
+  await mkdir(path.join(base, 'outside'))
+  await writeFile(path.join(base, 'outside', 'secret.ts'), '')
+  await symlink(path.join(base, 'outside'), path.join(cwd, 'linked'), 'junction')
+  const search = (query: unknown) => searchProjectFiles(context.task_id, query, async (method, params) => {
+    assert.equal(method, 'task.context')
+    assert.deepEqual(params, { task_id: context.task_id })
+    return context
+  })
+  assert.deepEqual(await search('qq.com'), [{ name: 'qq.com.ts', path: 'src/nested/qq.com.ts', directory: false }])
+  assert.deepEqual((await search('')).map(item => item.path), ['src', 'README.md'])
+  assert.deepEqual((await search('src/')).map(item => item.path), ['src/nested'])
+  assert.deepEqual((await search('src/nested/')).map(item => item.path), ['src/nested/qq.com.ts'])
+  assert.deepEqual(await search('src/nested/nested'), [], 'the directory name cannot match a child')
+  assert.deepEqual(await search('src/qq'), [], 'only a plain name searches recursively')
+  assert.deepEqual(await search('/'), [])
+  for (const query of ['src//', '../', 'src/../outside/', 'src/.git/', 'src\\nested/', 'node_modules/']) {
+    assert.deepEqual(await search(query), [], query)
+  }
+  await assert.rejects(search('linked/'), { message: 'PROJECT_FILES_UNAVAILABLE' })
+  assert.deepEqual(await search('../private'), [])
+})
+
+test('folder completion goes directly to the requested level, including deep paths with spaces', async t => {
+  const { cwd, context } = await project(t)
+  const folder = 'docs and notes/' + 'level/'.repeat(9)
+  await mkdir(path.join(cwd, folder), { recursive: true })
+  await writeFile(path.join(cwd, folder, '测试 file.md'), '')
+  await writeFile(path.join(cwd, folder, '.hidden'), '')
+  const result = await searchProjectFiles(context.task_id, folder + 'md', async () => ({ ...context, project_id: null }))
+  assert.deepEqual(result.map(item => item.path), [folder + '测试 file.md'])
+})
+
+test('side chat reads just the selected text and one level of a selected directory in its parent task', async t => {
+  const { cwd, context } = await project(t)
+  await mkdir(path.join(cwd, 'docs', 'sub'), { recursive: true })
+  await writeFile(path.join(cwd, 'docs', '测试 file.md'), 'selected text')
+  await writeFile(path.join(cwd, 'docs', 'sub', 'untouched'), 'never read recursively')
+  await writeFile(path.join(cwd, 'docs', '.env'), 'never returned')
+  const resolve = async () => ({ ...context, project_id: null })
+  const question = '看 @docs/ @docs/测试 file.md @docs/sub/untouched'
+  const selected = [{ from: 2, to: 8 }, { from: 9, to: question.indexOf(' @docs/sub') }]
+  const get = (mentions = selected) => sideChatReferences({ taskId: context.task_id, question, mentions }, resolve)
+  assert.deepEqual(await get(), [
+    { path: 'docs/', entries: ['sub/', '测试 file.md'], truncated: false },
+    { path: 'docs/测试 file.md', text: 'selected text', truncated: false },
+  ])
+  assert.deepEqual(await get([]), [])
+  await assert.rejects(sideChatReferences({ taskId: 'another', question, mentions: selected }, resolve))
+})
+
+test('side chat excludes traversal, links, binary data and hidden entries and bounds the total prompt', async t => {
+  const { cwd, base, context } = await project(t)
+  await writeFile(path.join(base, 'private.txt'), 'outside')
+  await writeFile(path.join(cwd, '.hidden'), 'outside')
+  await link(path.join(base, 'private.txt'), path.join(cwd, 'alias'))
+  await symlink(base, path.join(cwd, 'linked'), 'junction')
+  await writeFile(path.join(cwd, 'bytes'), Buffer.from([0, 12, 35]))
+  await writeFile(path.join(cwd, 'invalid'), Buffer.from([255, 255]))
+  const read = (paths: string[]) => {
+    let question = ''
+    const mentions = paths.map(name => {
+      const from = question.length
+      question += '@' + name + ' '
+      return { from, to: question.length - 1 }
+    })
+    return sideChatReferences({ taskId: context.task_id, question, mentions }, async () => context)
+  }
+  for (const name of ['../private.txt', '/private.txt', '.hidden', 'linked/private.txt', 'alias', 'bytes', 'invalid', 'missing']) {
+    assert.deepEqual(await read([name]), [{ path: name, unavailable: true }])
+  }
+  const names = ['big1', 'big2', 'big3', 'big4']
+  for (const name of names) await writeFile(path.join(cwd, name), '长'.repeat(30000))
+  const results = await read([...names, 'big1'])
+  assert.ok('text' in results[0] && results[0].truncated && !results[0].text.includes('�'))
+  assert.ok(Buffer.byteLength(JSON.stringify(results)) <= 48 * 1024)
+  assert.equal(results.filter(result => result.path === 'big1').length, 1)
+  assert.ok(results[3] && 'text' in results[3] && results[3].truncated && results[3].text.length > 0)
+  assert.deepEqual(await sideChatReferences({ taskId: context.task_id, question: ' big1',
+    mentions: [{ from: 0, to: 5 }] }, async () => context), [])
 })

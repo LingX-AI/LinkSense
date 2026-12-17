@@ -203,6 +203,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:list-directory', taskId, directory)
   },
 
+  searchProjectFiles(taskId, query) {
+    return ipcRenderer.invoke('file:search', taskId, query)
+  },
+
   resolveProjectFile(taskId, reference) {
     return ipcRenderer.invoke('file:resolve', taskId, reference)
   },

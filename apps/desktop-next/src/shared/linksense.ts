@@ -141,6 +141,7 @@ export interface LinkSenseCloudMessage {
 }
 
 export interface LinkSenseCloudFile {
+  workspacePath?: string
   id: string
   conversation_id: string
   turn_id: string | null

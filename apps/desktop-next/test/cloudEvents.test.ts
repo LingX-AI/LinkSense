@@ -13,7 +13,7 @@ import {
   isCloudTerminalEvent,
   transcriptFromCloud,
 } from '../src/renderer/src/cloudEvents.ts'
-import { cloudFilesFromParts } from '../src/renderer/src/cloudFilePresentation.ts'
+import { cloudFilePart, cloudFilesFromParts, cloudMentionResults } from '../src/renderer/src/cloudFilePresentation.ts'
 
 test('a manual cloud title survives a delayed naming event and a pre-rename snapshot', () => {
   const stale = runningDetail()
@@ -276,6 +276,7 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
     source: 'user_upload' as const,
     status: 'bound' as const,
     filename: 'brief.md',
+    workspacePath: 'input/brief.md',
     mime_type: 'text/markdown',
     size_bytes: 12,
     downloadable: false,
@@ -289,6 +290,7 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
     source: 'agent_generated' as const,
     status: 'registered' as const,
     filename: 'report.md',
+    workspacePath: 'output/report.md',
     size_bytes: 24,
     downloadable: true,
   }
@@ -353,6 +355,18 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
     cloudFilesFromParts(transcript.messages[1]?.parts ?? [], 'cloud.artifact'),
     [artifact],
   )
+  assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, '').map(item => item.path),
+    ['input', 'output'])
+  assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'input/').map(item => item.path), ['input/brief.md'])
+  assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'output/rep').map(item => item.path), ['output/report.md'])
+  assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'input/report'), [])
+  assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'bri').map(item => item.path), ['input/brief.md'])
+  const mixed = { ...transcript.messages[0], parts: [
+    cloudFilePart('cloud.attachment', { ...attachment, conversation_id: 'another' }),
+    ...['../secret', '/root/test', '.private/file', 'a\\b', undefined].map(workspacePath =>
+      cloudFilePart('cloud.attachment', { ...attachment, workspacePath })),
+  ] }
+  assert.deepEqual(cloudMentionResults(conversationId, [mixed], ''), [])
   assert.deepEqual(transcript.messages[2]?.parts, [{ type: 'text', text: 'Also include totals' }])
   assert.equal(
     cloudFilesFromParts(transcript.messages[0]?.parts ?? [], 'cloud.artifact').length,
@@ -497,6 +511,14 @@ test('cloud detail restores a completed edit once on the final assistant with sa
   )
   detail.events.push(fileChange(), { ...fileChange(), sequence_no: 5 })
   const view = transcriptFromCloud(detail)
+  assert.deepEqual(cloudMentionResults('other', view.messages, ''), [])
+  assert.deepEqual(cloudMentionResults(conversationId, view.messages, ''), [
+    { name: 'src', path: 'src', directory: true },
+    { name: 'new.ts', path: 'new.ts', directory: false },
+  ])
+  assert.deepEqual(cloudMentionResults(conversationId, view.messages, 'src/'), [
+    { name: 'app.ts', path: 'src/app.ts', directory: false },
+  ])
   assert.deepEqual(changedFiles(view.messages[1]), [])
   assert.deepEqual(changedFiles(view.messages[2]), [{
     schema_version: 1, tool_call_id: 'patch-1', files: [

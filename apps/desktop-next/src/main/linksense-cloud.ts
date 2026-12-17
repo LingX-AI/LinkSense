@@ -1,3 +1,4 @@
+import { workspacePath } from '../shared/project-mentions.ts'
 import {
   conversationEventSchema,
   conversationFileSchema,
@@ -195,6 +196,7 @@ function projectFile(
   value: z.infer<typeof conversationFileSchema>,
 ): LinkSenseCloudFile {
   return {
+    workspacePath: workspacePath(value.workspace_relative_path),
     id: value.id,
     conversation_id: value.conversation_id,
     turn_id: value.turn_id,

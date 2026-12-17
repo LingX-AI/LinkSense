@@ -1,5 +1,7 @@
 import type { LinkSenseCloudFile } from '../../shared/linksense'
-import type { Part } from '../../shared/protocol'
+import type { Message, Part, ProjectFileSearchResult } from '../../shared/protocol'
+import { matchingProjectFiles, workspacePath } from '../../shared/project-mentions.ts'
+import { messageFileEdits } from './fileChanges.ts'
 
 export type CloudFilePartKind = 'cloud.attachment' | 'cloud.artifact'
 
@@ -34,4 +36,35 @@ function isCloudFile(value: unknown): value is LinkSenseCloudFile {
     typeof file.filename === 'string' &&
     typeof file.size_bytes === 'number'
   )
+}
+
+// Cloud transcripts expose known files, not a local working directory.
+export function cloudMentionResults(taskId: string, messages: readonly Message[], query: string): ProjectFileSearchResult[] {
+  const files = new Set<string>()
+  for (const message of messages) {
+    if (message.task_id !== taskId) continue
+    for (const kind of ['cloud.attachment', 'cloud.artifact'] as const) {
+      for (const file of cloudFilesFromParts(message.parts, kind)) {
+        const path = workspacePath(file.workspacePath)
+        if (path && file.conversation_id === taskId) files.add(path)
+      }
+    }
+    for (const edit of messageFileEdits(message)) {
+      const previous = workspacePath(edit.previousPath)
+      if (previous && edit.operation === 'rename') files.delete(previous)
+      const path = workspacePath(edit.path)
+      if (!path) continue
+      if (edit.operation === 'delete') files.delete(path)
+      else files.add(path)
+    }
+  }
+  const entries = new Map<string, ProjectFileSearchResult>()
+  for (const file of files) {
+    let path = ''
+    for (const name of file.split('/')) {
+      path = path ? `${path}/${name}` : name
+      entries.set(path, { name, path, directory: path !== file })
+    }
+  }
+  return matchingProjectFiles([...entries.values()], query)
 }
