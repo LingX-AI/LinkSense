@@ -1819,6 +1819,62 @@ test("hosted workflows install the Redis runtime required by API tests", async (
   assert.ok(testPosition > installPosition)
 })
 
+test("dependency-only PRs select full Vitest runs and ordinary changes keep the base SHA", async t => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const getStep = job => job.steps.find(step => step.name === "Select PR test scope")
+  const scope = getStep(jobs.web_pr_unit)
+  assert.ok(scope)
+  assert.deepEqual(getStep(jobs.backend_unit), scope)
+  assert.deepEqual(getStep(jobs.web_pr_shards), scope)
+  const cwd = await mkdtemp(path.join(tmpdir(), "linksense-ci-test-scope-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const git = (...args) => execFileSync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.test", ...args], { cwd, encoding: "utf8" }).trim()
+  const commit = () => git("commit", "--no-gpg-sign", "--no-verify", "-qm", "Fixture change")
+  git("init", "-q")
+  git("commit", "--allow-empty", "--no-gpg-sign", "--no-verify", "-qm", "Fixture base")
+  const envFile = path.join(cwd, "selection.env")
+  const select = async (base, expected) => {
+    await writeFile(envFile, "")
+    const env = { ...process.env, VITEST_BASE_SHA: base, GITHUB_ENV: envFile }
+    const result = spawnSync("bash", ["-euc", scope.run], { cwd, env, encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(await readFile(envFile, "utf8"), `VITEST_CHANGED_SINCE=${expected}\n`)
+  }
+  for (const [file, full] of [
+    ["apps/web/src/ordinary.ts", false], ["examples/pnpm-workspace.yaml", false], ["patches/README.md", false],
+    ["pnpm-lock.yaml", true], ["pnpm-workspace.yaml", true], [".npmrc", true],
+    [".pnpmfile.cjs", true], [".pnpmfile.mjs", true], ["patches/fixture.patch", true],
+    ["patches/nested/quoted [name]\n.patch", true],
+    ["packages/ai-adapter/src/dsh-bridge/package.json", true],
+    ["packages/ai-adapter/src/dsh-bridge/pnpm-lockfile.yaml", true],
+    ["packages/ai-adapter/src/dsh-bridge/pnpm-workspace.yaml", true],
+    ["packages/ai-adapter/src/dsh-bridge/dependency.patch", true],
+    ["packages/ai-adapter/src/dsh-bridge/linksense-modes.mjs", false],
+  ]) {
+    const base = git("rev-parse", "HEAD")
+    await mkdir(path.dirname(path.join(cwd, file)), { recursive: true })
+    await writeFile(path.join(cwd, file), "Fixture change\n")
+    git("add", "--", file)
+    commit()
+    await select(base, full ? "" : base)
+  }
+  const beforeDeletion = git("rev-parse", "HEAD")
+  git("rm", "-q", "--", "patches/fixture.patch")
+  commit()
+  await select(beforeDeletion, "")
+  const beforeRename = git("rev-parse", "HEAD")
+  git("mv", "--", "patches/nested/quoted [name]\n.patch", "relocated.txt")
+  commit()
+  await select(beforeRename, "")
+  const unrelated = git("commit-tree", git("write-tree"), "--no-gpg-sign", "-m", "Unrelated fixture")
+  for (const base of ["missing-base", unrelated]) {
+    const failed = spawnSync("bash", ["-euc", scope.run], {
+      cwd, env: { ...process.env, VITEST_BASE_SHA: base, GITHUB_ENV: envFile },
+    })
+    assert.equal(failed.status, 1)
+  }
+})
+
 test("pull requests run affected package tests while main keeps the full suite", async () => {
   const source = await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8")
   const { on, jobs } = parseYaml(source)
@@ -1829,14 +1885,18 @@ test("pull requests run affected package tests while main keeps the full suite",
 
   const base = "${{ github.event.pull_request.base.sha }}"
   const backend = jobs.backend_unit
-  const affected = backend.steps.find(step => step.if === "github.event_name == 'pull_request'")
+  const select = backend.steps.find(step => step.name === "Select PR test scope")
+  const affected = backend.steps.find(step => step.name === "Run affected package tests in parallel")
   const full = backend.steps.find(step => step.if === "github.event_name != 'pull_request'")
-  assert.equal(affected.env.VITEST_BASE_SHA, base)
+  const changed = '${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}'
+  assert.equal(select.if, "github.event_name == 'pull_request'")
+  assert.equal(select.env.VITEST_BASE_SHA, base)
+  assert.equal(affected.if, select.if)
   assert.equal(backend.steps[0].with["fetch-depth"], 0)
-  for (const pkg of ["shared", "ai-adapter", "api", "runner"]) {
-    const command = affected.run.split("\n").find(line => line.includes("@linksense/" + pkg + " exec vitest run"))
-    assert.ok(command?.includes('--changed "$VITEST_BASE_SHA"'), pkg)
-    assert.ok(full.run.includes("--filter @linksense/" + pkg))
+  for (const pkg of ["packages/shared", "packages/ai-adapter", "apps/api", "apps/runner"]) {
+    const { name, scripts } = JSON.parse(await readFile(path.join(root, pkg, "package.json"), "utf8"))
+    assert.ok(affected.run.split("\n").includes(`pnpm --filter ${name} exec ${scripts.test} ${changed} & pids+=("$!")`), pkg)
+    assert.ok(full.run.includes(`--filter ${name}`), pkg)
   }
   assert.ok(affected.run.includes("pnpm --filter @linksense/docs test"))
   assert.match(full.run, /--filter @linksense\/docs test$/u)
@@ -1851,9 +1911,8 @@ test("pull requests run affected package tests while main keeps the full suite",
   assert.equal(pr.if, "github.event_name == 'pull_request'")
   assert.equal(pr.strategy, undefined)
   assert.equal(pr.steps[0].with["fetch-depth"], 0)
-  assert.equal(pr.env.VITEST_BASE_SHA, base)
   const plan = pr.steps.find(step => step.id === "plan")
-  assert.match(plan.run, /vitest list --filesOnly --changed "\$VITEST_BASE_SHA"/u)
+  assert.ok(plan.run.includes(`vitest list --filesOnly ${changed}`))
   assert.match(plan.run, /node apps\/web\/ci-shards\.mjs/u)
   assert.equal(pr.outputs.shards, "${{ steps.plan.outputs.shards }}")
   assert.equal(shards.needs, "web_pr_unit")
@@ -1861,14 +1920,14 @@ test("pull requests run affected package tests while main keeps the full suite",
   assert.equal(shards.strategy["fail-fast"], false)
   assert.equal(shards.strategy.matrix.include, "${{ fromJSON(needs.web_pr_unit.outputs.shards) }}")
   assert.equal(shards.steps[0].with["fetch-depth"], 0)
-  assert.equal(shards.env.VITEST_BASE_SHA, base)
   assert.equal(shards.env.SHARD, "${{ matrix.shard }}")
+  assert.equal(shards.env.LINKSENSE_BALANCED_WEB_SHARDS, "1")
   const webPackage = JSON.parse(await readFile(path.join(root, "apps/web/package.json"), "utf8"))
   const commands = webPackage.scripts["test:unit"].split(" && ").map(cmd => "pnpm --filter @linksense/web exec " + cmd)
   const vitest = job => job.steps.filter(step => step.run?.includes("vitest run"))
-  assert.deepEqual(vitest(pr).map(step => step.run), commands.map(cmd => cmd + ' --changed "$VITEST_BASE_SHA"'))
+  assert.deepEqual(vitest(pr).map(step => step.run), commands.map(cmd => `${cmd} ${changed}`))
   assert.deepEqual(vitest(pr).map(step => step.if), commands.map(() => "steps.plan.outputs.shards == '[]'"))
-  assert.deepEqual(vitest(shards).map(step => step.run), commands.map(cmd => cmd + ' --changed "$VITEST_BASE_SHA" --shard="$SHARD"'))
+  assert.deepEqual(vitest(shards).map(step => step.run), commands.map(cmd => `${cmd} ${changed} --shard="$SHARD"`))
   assert.deepEqual(vitest(shards).map(step => step.if), vitest(web).map(step => step.if))
   assert.deepEqual(vitest(web).map(step => step.run), commands.map(cmd => cmd + " --shard=${{ matrix.shard }}"))
   assert.deepEqual(vitest(web).map(step => step.if), ["matrix.suite == 'application'", "matrix.suite == 'components'"])
