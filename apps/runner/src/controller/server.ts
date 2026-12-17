@@ -1,4 +1,4 @@
-import { AUTOMATION_TOOL_BODY_LIMIT, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
+import { AUTOMATION_TOOL_BODY_LIMIT, imageEditingLimits, imageGenerationTimeouts, MICROSOFT_CONNECTION_BODY_LIMIT, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, WEB_SITE_TOOL_BODY_LIMIT } from "@linksense/shared"
 import { timingSafeEqual } from "node:crypto"
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify"
@@ -7,6 +7,7 @@ import { z } from "zod"
 import { runnerRequestIdHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
+import { imageGenerationInternalPath, imageGenerationTransport } from "../image-generation-http.js"
 import {
   knowledgeDownloadInternalPath,
   knowledgeDownloadIssueInternalPath,
@@ -192,7 +193,7 @@ export function buildControllerServer(
     "/internal/runner/process-exit",
     "/internal/image-previews",
     "/internal/file-service/register-artifact",
-    "/internal/image-generation/generate",
+    imageGenerationInternalPath,
     "/internal/knowledge/search",
     "/internal/knowledge/documents",
     "/internal/knowledge/document-markdown",
@@ -221,6 +222,7 @@ export function buildControllerServer(
     "/internal/web-sites",
   ]) {
     const bodyLimit = route === "/internal/connections/execute" ? MICROSOFT_CONNECTION_BODY_LIMIT
+      : route === imageGenerationInternalPath ? imageEditingLimits.requestBodyBytes
       : route === "/internal/automations/execute" ? AUTOMATION_TOOL_BODY_LIMIT
       : route === "/internal/local-tools/execute" ? 8 * 1024 * 1024
       : route.startsWith("/internal/web-sites/") ? WEB_SITE_TOOL_BODY_LIMIT : undefined
@@ -246,8 +248,8 @@ export function buildControllerServer(
           route.startsWith("/internal/knowledge/")
             ? knowledgeSearchTimeouts.apiProxyMs
             : route.startsWith("/internal/web-search/") ? 70_000
-            : route.startsWith("/internal/image-generation/")
-              ? 180_000
+            : route === imageGenerationInternalPath
+              ? imageGenerationTimeouts.apiProxyMs
             : route === "/internal/runner/process-exit"
               ? 130_000
             : route === "/internal/local-tools/execute"
@@ -459,6 +461,11 @@ async function proxyToApi(
     reply.header("cache-control", "private, no-store")
   }
   let response: Response
+  const isImageGeneration = requestPath === imageGenerationInternalPath
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(timeoutMs),
+    ...(callerSignal ? [callerSignal] : []),
+  ])
   try {
     response = await fetch(new URL(requestPath, config.LINKSENSE_API_INTERNAL_URL), {
       method: "POST",
@@ -471,13 +478,10 @@ async function proxyToApi(
         "x-linksense-owner-id": ownerId,
       },
       body: JSON.stringify(body ?? {}),
-      signal: AbortSignal.any([
-        AbortSignal.timeout(timeoutMs),
-        ...(callerSignal ? [callerSignal] : []),
-      ]),
+      ...(isImageGeneration ? imageGenerationTransport(signal) : { signal }),
     })
   } catch {
-    return reply.code(503).send({ error_code: "RUNNER_UNAVAILABLE" })
+    return reply.code(503).send({ error_code: isImageGeneration ? "IMAGE_GENERATION_UNAVAILABLE" : "RUNNER_UNAVAILABLE" })
   }
   if (downloadsOriginal && response.ok) {
     try {
@@ -487,7 +491,13 @@ async function proxyToApi(
       return reply.code(503).send({ error_code: "KNOWLEDGE_ORIGINAL_UNAVAILABLE" })
     }
   }
-  const responseBody = Buffer.from(await response.arrayBuffer())
+  let responseBody: Buffer
+  try {
+    responseBody = Buffer.from(await response.arrayBuffer())
+  } catch (error) {
+    if (!isImageGeneration) throw error
+    return reply.code(503).send({ error_code: "IMAGE_GENERATION_UNAVAILABLE" })
+  }
   const contentType = response.headers.get("content-type")
   if (contentType) reply.header("content-type", contentType)
   return reply.code(response.status).send(responseBody)

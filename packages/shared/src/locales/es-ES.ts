@@ -63,6 +63,7 @@ export const errorMessages = {
 
   "SERVICE_TEMPORARILY_UNAVAILABLE": "El sistema no está disponible temporalmente. Inténtalo de nuevo en unos instantes.",
   "APPLICATION_VERSION_TOO_LOW": "La versión debe ser superior a la más alta existente, v{{version}}. Elige una versión superior.",
+  "APPLICATION_SAVE_BUSY": "Tu cuenta está procesando otra operación. Espera un momento y vuelve a guardar.",
   "APPLICATION_RUNTIME_BUSY": "Esta aplicación tiene tareas normales en curso y no se puede guardar ni actualizar. Detén las tareas o espera a que terminen e inténtalo de nuevo.",
   "APPLICATION_CENTER_UNAVAILABLE": "Esta aplicación se ha retirado del centro de aplicaciones.",
   "APPLICATION_RUNTIME_UPDATING": "La aplicación se está actualizando. Inténtalo de nuevo cuando termine.",

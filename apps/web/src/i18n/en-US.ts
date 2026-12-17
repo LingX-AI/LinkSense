@@ -5801,6 +5801,7 @@ export const enUS = {
         "This user or group already has access to the application.",
       packageInvalid:
         "The interactive application package is invalid. Check manifest.json, index.html, and the file structure.",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "en-US"),
       runtimeBusy: errorCatalog.APPLICATION_RUNTIME_BUSY.messages["en-US"],
       centerUnavailable:
         errorCatalog.APPLICATION_CENTER_UNAVAILABLE.messages["en-US"],

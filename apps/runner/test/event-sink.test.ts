@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  imageGenerationTimeouts,
   runnerEventBatchSchema,
   type RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
@@ -59,6 +60,26 @@ describe("HttpRunnerEventSink", () => {
       await expect(sink.searchWeb(body)).rejects.toMatchObject({ code: "WEB_SEARCH_UNAVAILABLE", message: "WEB_SEARCH_UNAVAILABLE", retryable: true });
       expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally { await sink.close(); }
+  });
+
+  it("relays image rejection details and cancellation with enough time for the API proxy", async () => {
+    const { workspaceManager } = await createWorkspaceManager();
+    const params = { provider_code: "one_input", provider_message: "Only one image supported." };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error_code: "IMAGE_GENERATION_PROVIDER_REJECTED", params }, { status: 422 }));
+    const sink = new HttpRunnerEventSink("http://api:4000", "runner-secret", workspaceManager, { fetch: fetchMock });
+    const timer = vi.spyOn(AbortSignal, "timeout");
+    const caller = new AbortController();
+    try {
+      await expect(sink.generateImage({
+        conversationId, turnId: ownerId, signal: caller.signal,
+        request: { prompt: "Combine", image_name: "Merged", count: 1, background: "opaque", transparency_mode: "auto" },
+      })).rejects.toMatchObject({ code: "IMAGE_GENERATION_PROVIDER_REJECTED", retryable: false, providerDetails: params });
+      expect(timer).toHaveBeenCalledWith(imageGenerationTimeouts.workerRelayMs);
+      expect(fetchMock.mock.calls[0]?.[1]).toHaveProperty("dispatcher");
+      caller.abort();
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally { timer.mockRestore(); await sink.close(); }
   });
 
   it("preserves an API internal image error through the relay without retries or sensitive details", async () => {

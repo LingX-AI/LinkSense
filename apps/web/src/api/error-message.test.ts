@@ -6,6 +6,25 @@ import { getErrorMessage } from "@/api/error-message"
 import i18n from "@/i18n"
 
 describe("getErrorMessage", () => {
+  it.each(supportedLocales)("distinguishes a busy account from an active application task in %s", (locale) => {
+    const message = getErrorMessage(
+      new ApiError({ status: 409, errorCode: "APPLICATION_SAVE_BUSY" }),
+      i18n.getFixedT(locale)
+    )
+    expect(message).toBe(localizedErrorMessage("APPLICATION_SAVE_BUSY", locale))
+    expect(message).not.toBe(localizedErrorMessage("APPLICATION_RUNTIME_BUSY", locale))
+    expect(message).not.toBe(localizedErrorMessage("CONFLICT", locale))
+  })
+
+  it("falls back to the Chinese save guidance when the selected language is unavailable", () => {
+    const instance = i18n.cloneInstance({ forkResourceStore: true })
+    instance.removeResourceBundle("en-US", "translation")
+    const error = new ApiError({ status: 409, errorCode: "APPLICATION_SAVE_BUSY" })
+    expect(getErrorMessage(error, instance.getFixedT("en-US"))).toBe(
+      localizedErrorMessage("APPLICATION_SAVE_BUSY", "zh-CN")
+    )
+  })
+
   it.each(supportedLocales)(
     "localizes model discovery, connection and image editing errors in %s",
     (locale) => {

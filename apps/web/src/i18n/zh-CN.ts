@@ -5356,6 +5356,7 @@ export const zhCN = {
       grantConflict: "该用户或用户组已经可以访问此应用。",
       packageInvalid:
         "交互式应用包无效，请检查 manifest.json、index.html 和文件结构。",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "zh-CN"),
       runtimeBusy: errorCatalog.APPLICATION_RUNTIME_BUSY.messages["zh-CN"],
       centerUnavailable:
         errorCatalog.APPLICATION_CENTER_UNAVAILABLE.messages["zh-CN"],

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
+import { imageGenerationTimeouts, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseRunnerConfig } from "../src/config.js"
@@ -1009,7 +1009,8 @@ describe("controller authentication and routing", () => {
     )
     expect(new Headers(init?.headers).get("x-linksense-owner-id")).toBe(ownerId)
     expect(JSON.parse(String(init?.body))).toEqual(payload)
-    expect(timeoutSpy).toHaveBeenCalledWith(180_000)
+    expect(timeoutSpy).toHaveBeenCalledWith(imageGenerationTimeouts.apiProxyMs)
+    expect(init).toHaveProperty("dispatcher")
     await server.close()
   })
 

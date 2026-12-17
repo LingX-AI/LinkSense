@@ -6203,6 +6203,7 @@ export const ptBR = {
       grantConflict: "Este usuário ou grupo já tem acesso ao aplicativo.",
       packageInvalid:
         "O pacote do aplicativo interativo é inválido. Verifique manifest.json, index.html e a estrutura dos arquivos.",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "pt-BR"),
       runtimeBusy:
         "Este aplicativo tem tarefas comuns em andamento e não pode ser salvo nem atualizado. Interrompa-as ou aguarde a conclusão e tente novamente.",
       centerUnavailable:
