@@ -189,11 +189,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
           SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if test -f scripts/agent-runtime-release.mjs; then
+          set -euo pipefail
+          if grep -q '^ARG LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=' deploy/docker/Dockerfile.runner; then
+            # Use the dispatched verifier with the frozen source's version and components.
+            (cd scripts && git show "$GITHUB_SHA:scripts/agent-package-release.mjs" | node --input-type=module - --verify-mirror)
+          elif test -f scripts/agent-runtime-release.mjs; then
             node scripts/agent-runtime-release.mjs verify-key
           fi
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/

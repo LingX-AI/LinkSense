@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -85,6 +85,48 @@ test("the signing job binds the exact six files to the pinned runtime, rejecting
   }
   bytes[1] ^= 1;
   assert(!verify(null, bytes, publicKey, signature));
+});
+
+test("product and runtime preparation require matching signed GitHub and CDN manifests before image builds", async t => {
+  const root = fixture(t);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const env = {
+    PATH: root + ":" + process.env.PATH,
+    GITHUB_REPOSITORY: "example/repo",
+    LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: "packages.example.org",
+  };
+  const version = AGENT_RUNTIME_VERSION.version;
+  const manifest = await packageManifest(root);
+  const signed = value => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return JSON.stringify({ manifest: bytes.toString("base64"), signature: sign(null, bytes, privateKey).toString("base64") });
+  };
+  const original = signed(manifest);
+  writeFileSync(join(root, "gh"), `#!/bin/sh
+test "$*" = "release download agent-packages-v${version} --repo example/repo --pattern agent-packages.json --output -" || exit 1
+printf %s "$ORIGIN"`, { mode: 0o755 });
+  writeFileSync(join(root, "curl"), `#!/bin/bash
+test "\${!#}" = "https://packages.example.org/linksense/agent-packages/v${version}/agent-packages.json" || exit 1
+printf %s "$CDN"`, { mode: 0o755 });
+  const run = (origin, cdn = origin, extra = {}) => spawnSync(process.execPath, ["scripts/agent-package-release.mjs", "--verify-mirror"], {
+    env: { ...env, ORIGIN: origin, CDN: cdn, ...extra }, encoding: "utf8", timeout: 5_000,
+  });
+  const correct = run(original);
+  assert.equal(correct.status, 0, correct.stderr);
+  assert.notEqual(run(original, original + "\n").status, 0);
+  assert.notEqual(run(original, original, { LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: "packages.example.org/path" }).status, 0);
+  assert.notEqual(run(JSON.stringify({ ...JSON.parse(original), signature: "AAAA" })).status, 0);
+  assert.notEqual(run(signed({ ...manifest, components: {} })).status, 0);
+  delete manifest.files.arm64.dsh;
+  assert.notEqual(run(signed(manifest)).status, 0);
+  for (const workflow of ["release", "release-agent-runtime"]) {
+    const { jobs } = parse(readFileSync(`.github/workflows/${workflow}.yml`, "utf8"));
+    const step = jobs.prepare.steps.find(step => step.run?.includes("--verify-mirror"));
+    assert.equal(step.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN, "${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}");
+    assert.equal(step.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY, "${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}");
+    assert.equal(step["continue-on-error"], undefined);
+  }
 });
 
 test("a missing, empty, linked or unexpected package is never signed", async t => {

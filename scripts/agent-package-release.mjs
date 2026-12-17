@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, verify } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
 import { releasePublicKey, signRuntimeManifest } from "./agent-runtime-release.mjs";
 
@@ -29,9 +29,46 @@ export async function packageManifest(directory, signed = false) {
   return { ...AGENT_RUNTIME_VERSION, format: 1, files };
 }
 
-// Both protected jobs rehash the six files without installing dependencies
-// or executing downloaded artifacts. The mirror only has the public key.
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function verifiedManifest(raw, publicKey) {
+  const { manifest, signature } = JSON.parse(raw);
+  const bytes = Buffer.from(manifest, "base64");
+  const proof = Buffer.from(signature, "base64");
+  assert(raw === JSON.stringify({ manifest: bytes.toString("base64"), signature: proof.toString("base64") }),
+    "Unexpected signed package envelope");
+  assert(verify(null, bytes, releasePublicKey(publicKey), proof), "Invalid package signature");
+  return bytes;
+}
+
+function verifyMirror() {
+  const domain = process.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN;
+  assert.match(domain, /^(?:[a-zA-Z0-9][a-zA-Z0-9-]{0,62}\.)+[a-zA-Z]{2,63}$/u, "Invalid package CDN domain");
+  const { version } = AGENT_RUNTIME_VERSION;
+  assert.match(version, /^\d+\.\d+\.\d+$/u);
+  const raw = execFileSync("gh", ["release", "download", "agent-packages-v" + version,
+    "--repo", process.env.GITHUB_REPOSITORY, "--pattern", manifestName, "--output", "-"],
+    { maxBuffer: 64_000, timeout: 60_000 });
+  const bytes = verifiedManifest(raw.toString("utf8"), process.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY);
+  const { files, format, ...runtime } = JSON.parse(bytes);
+  assert.equal(format, 1);
+  assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
+  assert.deepEqual(Object.keys(files).sort(), ["amd64", "arm64"]);
+  for (const platform of Object.values(files)) {
+    assert.deepEqual(Object.keys(platform).sort(), Object.keys(runtime.components.runtimes).sort());
+    for (const file of Object.values(platform)) {
+      assert.match(file.sha256, /^[a-f0-9]{64}$/u);
+      assert(Number.isSafeInteger(file.bytes) && file.bytes > 0 && file.bytes <= 512 * 1024 * 1024);
+    }
+  }
+  const mirror = execFileSync("curl", ["--proto", "=https", "-fsS", "--max-time", "30", "--retry", "3",
+    "--retry-all-errors", "--max-filesize", "64000", `https://${domain}/linksense/agent-packages/v${version}/${manifestName}`],
+    { maxBuffer: 64_000, timeout: 140_000 });
+  assert(raw.equals(mirror), "CDN and signed GitHub package manifests differ");
+}
+
+// The protected jobs still rehash the six actual archives before signing or mirroring.
+if (import.meta.main && process.argv[2] === "--verify-mirror") {
+  verifyMirror();
+} else if (import.meta.main) {
   const [, , directory, tag, mode] = process.argv;
   assert.match(AGENT_RUNTIME_VERSION.version, /^\d+\.\d+\.\d+$/u);
   assert.equal(tag, "agent-packages-v" + AGENT_RUNTIME_VERSION.version);
@@ -40,13 +77,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (mode === "--verify") {
     const stat = await lstat(file);
     assert(stat.isFile() && stat.size <= 64_000, "Invalid Agent package manifest");
-    const raw = await readFile(file, "utf8");
-    const { manifest, signature } = JSON.parse(raw);
-    const bytes = Buffer.from(manifest, "base64");
-    const proof = Buffer.from(signature, "base64");
-    assert(raw === JSON.stringify({ manifest: bytes.toString("base64"), signature: proof.toString("base64") }),
-      "Unexpected signed package envelope");
-    assert(verify(null, bytes, releasePublicKey(publicKey), proof), "Invalid package signature");
+    const bytes = verifiedManifest(await readFile(file, "utf8"), publicKey);
     assert(bytes.equals(Buffer.from(JSON.stringify(await packageManifest(directory, true)))), "Agent package mismatch");
   } else {
     assert.equal(mode, undefined);
