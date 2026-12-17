@@ -167,7 +167,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   ])
   assert.equal(ubuntu.strategy["fail-fast"], false)
   assert.match(ubuntu.steps.find(step => step.env?.MACHINE).run, /test "\$\(uname -m\)" = "\$MACHINE"/u)
-  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}")
+  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}${{ matrix.suite == 'upgrade' && '-upgrade' || '' }}")
   assert.equal(lifecycle.on.workflow_dispatch.inputs.source_images.default, false)
   const baseline = lifecycle.jobs.assets.steps.find(step => step.id === "docling")
   assert.equal(baseline.if, "inputs.source_images")
@@ -274,6 +274,50 @@ test("root-run installation reports return to the runner user before upload, eve
     assert.match(handoff.run, /sudo chown -hR "\$\(id -u\):\$\(id -g\)" installation-reports/u)
     assert.doesNotMatch(handoff.run, /\bchmod\b/u)
   }
+})
+
+test("published Full lifecycle verifies both suites on each native runner and keeps source-image tests combined", () => {
+  const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+  const { ubuntu } = lifecycle.jobs
+  const { matrix } = ubuntu.strategy
+  assert.equal(matrix.suite, "${{ fromJSON(inputs.source_images && '[\"all\"]' || '[\"fresh\",\"upgrade\"]') }}")
+  assert.deepEqual(matrix.exclude, [{ edition: "core", suite: "upgrade" }])
+  const assets = ubuntu.steps.find(step => step.with?.name === "installer-lifecycle-assets")
+  const prep = ubuntu.steps.find(step => step.run?.includes("scripts/prepare-installation-host.sh"))
+  const smoke = ubuntu.steps.find(step => step.run?.includes("scripts/release-installation-smoke.mjs"))
+  assert.ok(assets && prep && smoke && ubuntu.steps.indexOf(assets) < ubuntu.steps.indexOf(prep))
+  assert.equal(prep.env.SMOKE_SUITE, "${{ matrix.edition == 'full' && matrix.suite || 'all' }}")
+  assert.equal(smoke.env.SMOKE_SUITE, prep.env.SMOKE_SUITE)
+  assert.match(smoke.run, /"LINKSENSE_SMOKE_SUITE=\$SMOKE_SUITE"/u)
+  assert.match(smoke.run, /if \[ "\$SMOKE_SUITE" != fresh \]; then args\+=\(previous-release-assets\); fi/u)
+  assert.equal(ubuntu.steps.find(step => step.name === "Measure installed image footprints").if, undefined)
+})
+
+test("release host preparation uses the frozen manifests and also runs for older approved source revisions", t => {
+  const gate = parse(workflow).jobs["installation-smoke"]
+  const prep = gate.steps.find(step => step.name === "Prepare the disposable host")
+  const previous = gate.steps.find(step => step.with?.name === "previous-release-assets")
+  assert.ok(gate.steps.indexOf(previous) < gate.steps.indexOf(prep))
+  assert.equal(prep.env.PREVIOUS_VERSION, "${{ needs.prepare.outputs.previous_version }}")
+  assert.doesNotMatch(prep.run, /\b(?:gh|git|curl)\b|TOKEN/u)
+
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-release-host-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(path.join(directory, "installation-reports"))
+  const run = (version, runner = "github-hosted") => {
+    const result = spawnSync("bash", ["-c", `sudo() { echo "$*"; }\ndf() { echo 'disk stats'; }\n${prep.run}`], {
+      cwd: directory, encoding: "utf8", env: { ...process.env, EDITION: "full", PREVIOUS_VERSION: version, RUNNER_ENVIRONMENT: runner },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim().split("\n")
+  }
+  assert.deepEqual(run("v0.3.16"), ["rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup", "sysctl -w vm.max_map_count=262144"])
+  assert.deepEqual(run("v0.3.16", "self-hosted"), ["sysctl -w vm.max_map_count=262144"])
+  mkdirSync(path.join(directory, "scripts"))
+  writeFileSync(path.join(directory, "scripts/prepare-installation-host.sh"), "printf '%s\\n' \"$@\"\n")
+  const current = ["full", "installation-reports", "release-assets/release-manifest.env"]
+  assert.deepEqual(run(""), current)
+  assert.deepEqual(run("v0.3.16"), [...current, "previous-release-assets/release-manifest.env"])
 })
 
 test("CodeQL initialization and analysis use the same pinned release", () => {

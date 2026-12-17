@@ -1336,7 +1336,7 @@ test("release installation uses native hosted runners by default without requiri
   assert.doesNotMatch(workflow, /must name a disposable native runner|test -n "\$\{!runner_variable\}"/u)
   assert.match(workflow, /runner: \$\{\{ vars\.LINKSENSE_INSTALLATION_RUNNER_AMD64 \|\| 'ubuntu-24\.04' \}\}/u)
   assert.match(workflow, /runner: \$\{\{ vars\.LINKSENSE_INSTALLATION_RUNNER_ARM64 \|\| 'ubuntu-24\.04-arm' \}\}/u)
-  const step = workflow.match(/      - name: Check memory and free space on the disposable hosted runner\n([\s\S]*?)(?=\n      -)/u)?.[1]
+  const step = workflow.match(/      - name: Check memory on the disposable runner\n([\s\S]*?)(?=\n      -)/u)?.[1]
   assert.ok(step)
   const script = step.split("        run: |\n")[1]?.replace(/^          /gmu, "")
   assert.ok(script)
@@ -1344,7 +1344,7 @@ test("release installation uses native hosted runners by default without requiri
     for (const memory of [minimum * 1024 ** 3 - 1, minimum * 1024 ** 3]) {
       const directory = await mkdtemp(path.join(tmpdir(), "linksense-runner-memory-"))
       try {
-        const result = spawnSync("bash", ["-c", `set -euo pipefail\ndocker() { echo "$MEMORY_BYTES"; }\nsudo() { :; }\ndf() { :; }\n${script}`], {
+        const result = spawnSync("bash", ["-c", `set -euo pipefail\ndocker() { echo "$MEMORY_BYTES"; }\n${script}`], {
           cwd: directory,
           encoding: "utf8",
           env: { ...process.env, EDITION: edition, MEMORY_BYTES: String(memory), RUNNER_ENVIRONMENT: "github-hosted" },
@@ -1355,6 +1355,71 @@ test("release installation uses native hosted runners by default without requiri
         await rm(directory, { recursive: true, force: true })
       }
     }
+  }
+})
+
+test("hosted installation runners keep SDKs only with verified disk and inode headroom", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-runner-disk-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const candidate = path.join(directory, "candidate.env")
+  const previous = path.join(directory, "previous.env")
+  for (const [file, digest] of [[candidate, "a"], [previous, "b"]]) {
+    await writeFile(file, `IMAGE_BUSYBOX=example.org/busybox@sha256:${"c".repeat(64)}\nIMAGE_LINKSENSE_API=example.org/api@sha256:${digest.repeat(64)}\n`)
+  }
+  const neededKiB = (2048 + 8 + 2 * 2048) * 1024
+  const neededInodes = 10000 + 256 + 2 * 70000
+  await writeFile(path.join(directory, "docker"), `#!/bin/sh
+    case "$*" in
+      'info --format {{.DockerRootDir}}') echo /docker-store ;;
+      'info --format {{.Driver}}') echo "$DRIVER" ;;
+      *) exit 100 ;;
+    esac
+  `, { mode: 0o700 })
+  const script = `
+    sudo() {
+      case "$1" in
+        test) [[ "$*" == 'test -d /docker-store' || "$*" == 'test -d /containerd-store' ]] ;;
+        containerd) echo 'root = "/containerd-store"' ;;
+        env) shift 2; "$@" ;;
+        rm) echo "SDK cleanup: $*" ;;
+        sysctl) echo "sysctl: $*" ;;
+        *) return 100 ;;
+      esac
+    }
+    df() {
+      case "$*" in
+        '-Pk -- /docker-store') printf 'header\\ndev 99999999 1 %s 1%% /docker-store\\n' "$FREE_KIB"; test "$PROBE" != failed ;;
+        '-Pi -- /docker-store'|'-Pi -- /containerd-store') printf 'header\\ndev 999999 1 %s 1%% %s\\n' "$FREE_INODES" "$3" ;;
+        '-Pk -- /containerd-store') printf 'header\\ndev 99999999 1 %s 1%% /containerd-store\\n' "$CONTAINERD_KIB" ;;
+        '-h /') echo 'root disk' ;;
+        *) return 100 ;;
+      esac
+    }
+    . "$SCRIPT" full "$REPORT" "$CANDIDATE" "$PREVIOUS"
+  `
+  const scenarios = [
+    { name: "enough space and inodes on both stores", DRIVER: "overlayfs", cleanup: false },
+    { name: "Docker root short on blocks", FREE_KIB: neededKiB - 1, cleanup: true },
+    { name: "Docker root short on inodes", FREE_INODES: neededInodes - 1, cleanup: true },
+    { name: "non-overlay2 driver has a separate low containerd root", DRIVER: "overlayfs", CONTAINERD_KIB: neededKiB - 1, cleanup: true },
+    { name: "a failed probe prints misleading data", PROBE: "failed", cleanup: true },
+    { name: "self-hosted with low disk", RUNNER_ENVIRONMENT: "self-hosted", FREE_KIB: 0, cleanup: false },
+  ]
+  for (const { name, cleanup, ...fixture } of scenarios) {
+    const result = spawnSync("bash", ["-c", script], {
+      cwd: root, encoding: "utf8",
+      env: {
+        ...process.env, PATH: `${directory}:${process.env.PATH}`, RUNNER_ENVIRONMENT: "github-hosted", PROBE: "ok", DRIVER: "overlay2",
+        FREE_KIB: String(neededKiB), FREE_INODES: String(neededInodes), CONTAINERD_KIB: String(neededKiB),
+        SCRIPT: path.join(root, "scripts/prepare-installation-host.sh"), REPORT: directory,
+        CANDIDATE: candidate, PREVIOUS: previous, ...fixture,
+      },
+    })
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`)
+    assert.equal(result.stdout.includes("SDK cleanup: rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup"), cleanup, `${name}: ${result.stdout}`)
+    assert.match(result.stdout, /sysctl: sysctl -w vm.max_map_count=262144/u, name)
+    assert.match(await readFile(path.join(directory, "disk.txt"), "utf8"), /\/docker-store/u, name)
+    if (fixture.DRIVER === "overlayfs") assert.match(result.stdout, /\/containerd-store/u, name)
   }
 })
 

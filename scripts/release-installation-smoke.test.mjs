@@ -6,8 +6,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runManager, runSmokeCommand, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
+
+test("an upgrade-only installation acceptance requires published baseline assets", async () => {
+  await assert.rejects(runInstallationSmoke({ edition: "full", suite: "upgrade" }), /requires previous release assets/u)
+  await assert.rejects(runInstallationSmoke({ edition: "full", suite: "unknown" }), /Invalid installation smoke suite/u)
+})
 
 test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
   const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1" }
