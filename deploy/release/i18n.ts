@@ -1,0 +1,142 @@
+export const supportedLocales = ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"] as const
+export type Locale = (typeof supportedLocales)[number]
+
+export const actionIds = [
+  "install", "status", "doctor", "network", "diagnose", "start", "stop", "resume", "upgrade", "repair", "convert", "address", "credential", "uninstall",
+] as const
+export type ActionId = (typeof actionIds)[number]
+
+export interface UiCopy {
+  subtitle: string
+  live: string
+  ready: string
+  chooseOperation: string
+  edition: string
+  core: string
+  full: string
+  navigation: string
+  simulationMode: string
+  runningInstaller: string
+  preparing: string
+  stage: string
+  eventUpdates: (count: number) => string
+  noChanges: string
+  returnMenu: string
+  quit: string
+  images: (current: number, total: number) => string
+  layer: string
+  networkPassed: string
+  simulationComplete: string
+  installationComplete: string
+  failure: (message: string) => string
+  stages: Record<string, string>
+  actions: Record<ActionId, { label: string; detail: string }>
+}
+
+const actionCopy = (
+  install: [string, string], status: [string, string], doctor: [string, string], network: [string, string], diagnose: [string, string],
+  start: [string, string], stop: [string, string], resume: [string, string], upgrade: [string, string], repair: [string, string],
+  convert: [string, string], address: [string, string], credential: [string, string], uninstall: [string, string],
+): Record<ActionId, { label: string; detail: string }> => ({
+  install: { label: install[0], detail: install[1] }, status: { label: status[0], detail: status[1] }, doctor: { label: doctor[0], detail: doctor[1] },
+  network: { label: network[0], detail: network[1] }, diagnose: { label: diagnose[0], detail: diagnose[1] }, start: { label: start[0], detail: start[1] },
+  stop: { label: stop[0], detail: stop[1] }, resume: { label: resume[0], detail: resume[1] }, upgrade: { label: upgrade[0], detail: upgrade[1] },
+  repair: { label: repair[0], detail: repair[1] }, convert: { label: convert[0], detail: convert[1] }, address: { label: address[0], detail: address[1] },
+  credential: { label: credential[0], detail: credential[1] }, uninstall: { label: uninstall[0], detail: uninstall[1] },
+})
+
+const copies: Record<Locale, UiCopy> = {
+  "zh-CN": {
+    subtitle: "原生安装管理器  /  tui", live: "● 运行中", ready: "● 就绪", chooseOperation: "选择操作", edition: "版本", core: "Core", full: "Full",
+    navigation: "↑↓ 导航  enter 执行  c 切换版本  q 退出", simulationMode: "模拟模式 · 不修改主机", runningInstaller: "正在运行内置安装器", preparing: "准备中",
+    eventUpdates: (count) => `${count} 个事件更新`, noChanges: "未进行任何更改", returnMenu: "enter 返回菜单", quit: "q 退出", images: (current, total) => `镜像  ${current}/${total}`, layer: "层", networkPassed: "网关健康检查通过", stage: "阶段",
+    simulationComplete: "模拟完成，主机未被修改", installationComplete: "安装完成", failure: (message) => `失败：${message}`,
+    stages: { preflight: "检查主机环境", download: "拉取运行时镜像", configure: "写入隔离配置", start: "启动服务" },
+    actions: actionCopy(
+      ["安装 LinkSense", "创建新的隔离部署"], ["服务状态", "查看当前安装状态"], ["健康诊断", "检查主机和服务是否就绪"], ["网络检查", "验证镜像仓库和版本访问"],
+      ["生成诊断", "写入脱敏诊断包"], ["启动服务", "启动已有安装"], ["停止服务", "停止服务和活动任务"], ["继续安装", "继续已验证的待处理操作"],
+      ["升级版本", "应用下一个可用版本"], ["修复版本", "修复部分完成或已停止的安装"], ["转换版本", "在 Core 和 Full 之间切换"], ["访问地址", "显示已配置的公开地址"],
+      ["初始化凭证", "读取一次性设置凭证"], ["卸载", "移除服务并保留数据"],
+    ),
+  },
+  "en-US": {
+    subtitle: "Native install manager  /  tui", live: "● LIVE", ready: "● READY", chooseOperation: "Choose an operation", edition: "Edition", core: "Core", full: "Full",
+    navigation: "↑↓ navigate  enter run  c toggle edition  q quit", simulationMode: "Simulation mode · host untouched", runningInstaller: "Running bundled installer", preparing: "Preparing",
+    eventUpdates: (count) => `${count} event updates received`, noChanges: "No changes were made", returnMenu: "enter return to menu", quit: "q quit", images: (current, total) => `Images  ${current}/${total}`, layer: "Layer", networkPassed: "Gateway health check passed", stage: "Stage",
+    simulationComplete: "Simulation completed without changing this host", installationComplete: "Installation completed", failure: (message) => `Failure: ${message}`,
+    stages: { preflight: "Checking host readiness", download: "Pulling runtime images", configure: "Writing isolated configuration", start: "Starting services" },
+    actions: actionCopy(
+      ["Install LinkSense", "Provision a new isolated deployment"], ["Service status", "Inspect the current installation"], ["Health diagnostics", "Check host and service readiness"], ["Network check", "Verify registry and release access"],
+      ["Create diagnostics", "Write a redacted diagnostic bundle"], ["Start services", "Start a retained installation"], ["Stop services", "Stop services and active tasks"], ["Resume install", "Continue a verified pending operation"],
+      ["Upgrade release", "Apply the next available release"], ["Repair release", "Reconcile a partial or stopped install"], ["Convert edition", "Switch between Core and Full"], ["Access address", "Show the configured public URL"],
+      ["Initialization credential", "Read the one-time setup credential"], ["Uninstall", "Remove services while retaining data"],
+    ),
+  },
+  "es-ES": {
+    subtitle: "Gestor de instalación nativo  /  tui", live: "● EN EJECUCIÓN", ready: "● LISTO", chooseOperation: "Elige una operación", edition: "Edición", core: "Core", full: "Full",
+    navigation: "↑↓ navegar  enter ejecutar  c cambiar edición  q salir", simulationMode: "Modo simulación · el equipo no se modifica", runningInstaller: "Ejecutando el instalador incluido", preparing: "Preparando",
+    eventUpdates: (count) => `${count} actualizaciones de eventos recibidas`, noChanges: "No se realizaron cambios", returnMenu: "enter volver al menú", quit: "q salir", images: (current, total) => `Imágenes  ${current}/${total}`, layer: "Capa", networkPassed: "Comprobación de salud de la puerta de enlace correcta", stage: "Etapa",
+    simulationComplete: "La simulación terminó sin modificar el equipo", installationComplete: "Instalación completada", failure: (message) => `Error: ${message}`,
+    stages: { preflight: "Comprobando el equipo", download: "Descargando imágenes de ejecución", configure: "Escribiendo la configuración aislada", start: "Iniciando servicios" },
+    actions: actionCopy(
+      ["Instalar LinkSense", "Preparar un despliegue aislado"], ["Estado del servicio", "Consultar la instalación actual"], ["Diagnóstico de salud", "Comprobar el equipo y los servicios"], ["Comprobar red", "Verificar el registro y la versión"],
+      ["Crear diagnósticos", "Escribir un paquete de diagnóstico sin secretos"], ["Iniciar servicios", "Iniciar una instalación existente"], ["Detener servicios", "Detener servicios y tareas activas"], ["Reanudar instalación", "Continuar una operación verificada"],
+      ["Actualizar versión", "Aplicar la siguiente versión disponible"], ["Reparar versión", "Reconciliar una instalación parcial o detenida"], ["Convertir edición", "Cambiar entre Core y Full"], ["Dirección de acceso", "Mostrar la URL pública configurada"],
+      ["Credencial de inicialización", "Leer la credencial de configuración única"], ["Desinstalar", "Eliminar servicios y conservar los datos"],
+    ),
+  },
+  "pt-BR": {
+    subtitle: "Gerenciador nativo de instalação  /  tui", live: "● ATIVO", ready: "● PRONTO", chooseOperation: "Escolha uma operação", edition: "Edição", core: "Core", full: "Full",
+    navigation: "↑↓ navegar  enter executar  c alternar edição  q sair", simulationMode: "Modo de simulação · o host não será alterado", runningInstaller: "Executando o instalador incluído", preparing: "Preparando",
+    eventUpdates: (count) => `${count} atualizações de eventos recebidas`, noChanges: "Nenhuma alteração foi feita", returnMenu: "enter voltar ao menu", quit: "q sair", images: (current, total) => `Imagens  ${current}/${total}`, layer: "Camada", networkPassed: "Verificação de integridade do gateway concluída", stage: "Etapa",
+    simulationComplete: "A simulação foi concluída sem alterar este host", installationComplete: "Instalação concluída", failure: (message) => `Falha: ${message}`,
+    stages: { preflight: "Verificando o host", download: "Baixando imagens de runtime", configure: "Gravando a configuração isolada", start: "Iniciando serviços" },
+    actions: actionCopy(
+      ["Instalar o LinkSense", "Preparar uma implantação isolada"], ["Status do serviço", "Inspecionar a instalação atual"], ["Diagnóstico de integridade", "Verificar o host e os serviços"], ["Verificação de rede", "Verificar o registro e a versão"],
+      ["Criar diagnósticos", "Gravar um pacote de diagnóstico sem segredos"], ["Iniciar serviços", "Iniciar uma instalação existente"], ["Parar serviços", "Parar serviços e tarefas ativas"], ["Retomar instalação", "Continuar uma operação verificada"],
+      ["Atualizar versão", "Aplicar a próxima versão disponível"], ["Reparar versão", "Reconciliar uma instalação parcial ou parada"], ["Converter edição", "Alternar entre Core e Full"], ["Endereço de acesso", "Mostrar a URL pública configurada"],
+      ["Credencial de inicialização", "Ler a credencial única de configuração"], ["Desinstalar", "Remover serviços e manter os dados"],
+    ),
+  },
+  "fr-FR": {
+    subtitle: "Gestionnaire d’installation natif  /  tui", live: "● EN COURS", ready: "● PRÊT", chooseOperation: "Choisissez une opération", edition: "Édition", core: "Core", full: "Full",
+    navigation: "↑↓ naviguer  enter exécuter  c changer d’édition  q quitter", simulationMode: "Mode simulation · l’hôte reste inchangé", runningInstaller: "Exécution de l’installeur intégré", preparing: "Préparation",
+    eventUpdates: (count) => `${count} mises à jour reçues`, noChanges: "Aucune modification effectuée", returnMenu: "enter revenir au menu", quit: "q quitter", images: (current, total) => `Images  ${current}/${total}`, layer: "Couche", networkPassed: "Vérification de santé de la passerelle réussie", stage: "Étape",
+    simulationComplete: "Simulation terminée sans modifier cet hôte", installationComplete: "Installation terminée", failure: (message) => `Échec : ${message}`,
+    stages: { preflight: "Vérification de l’hôte", download: "Téléchargement des images d’exécution", configure: "Écriture de la configuration isolée", start: "Démarrage des services" },
+    actions: actionCopy(
+      ["Installer LinkSense", "Préparer un déploiement isolé"], ["État du service", "Inspecter l’installation actuelle"], ["Diagnostic de santé", "Vérifier l’hôte et les services"], ["Vérification réseau", "Vérifier le registre et la version"],
+      ["Créer un diagnostic", "Écrire un paquet de diagnostic expurgé"], ["Démarrer les services", "Démarrer une installation existante"], ["Arrêter les services", "Arrêter les services et tâches actives"], ["Reprendre l’installation", "Poursuivre une opération vérifiée"],
+      ["Mettre à niveau", "Appliquer la prochaine version disponible"], ["Réparer la version", "Réconcilier une installation partielle ou arrêtée"], ["Convertir l’édition", "Passer de Core à Full ou inversement"], ["Adresse d’accès", "Afficher l’URL publique configurée"],
+      ["Identifiant d’initialisation", "Lire l’identifiant de configuration unique"], ["Désinstaller", "Supprimer les services en conservant les données"],
+    ),
+  },
+  "ja-JP": {
+    subtitle: "ネイティブインストールマネージャー  /  tui", live: "● 実行中", ready: "● 準備完了", chooseOperation: "操作を選択", edition: "エディション", core: "Core", full: "Full",
+    navigation: "↑↓ 移動  enter 実行  c エディション切替  q 終了", simulationMode: "シミュレーション · ホストは変更されません", runningInstaller: "組み込みインストーラーを実行中", preparing: "準備中",
+    eventUpdates: (count) => `${count} 件のイベント更新を受信`, noChanges: "変更はありません", returnMenu: "enter メニューに戻る", quit: "q 終了", images: (current, total) => `イメージ  ${current}/${total}`, layer: "レイヤー", networkPassed: "ゲートウェイのヘルスチェックに成功", stage: "ステージ",
+    simulationComplete: "シミュレーションが完了しました。ホストは変更されていません", installationComplete: "インストールが完了しました", failure: (message) => `失敗：${message}`,
+    stages: { preflight: "ホストの準備状態を確認", download: "実行イメージを取得", configure: "分離構成を書き込み", start: "サービスを起動" },
+    actions: actionCopy(
+      ["LinkSense をインストール", "新しい分離環境を構築"], ["サービス状態", "現在のインストールを確認"], ["ヘルス診断", "ホストとサービスの準備状態を確認"], ["ネットワーク確認", "レジストリとリリースへの接続を確認"],
+      ["診断を作成", "秘匿情報を除いた診断パッケージを作成"], ["サービスを起動", "既存のインストールを起動"], ["サービスを停止", "サービスと実行中のタスクを停止"], ["インストールを再開", "確認済みの保留中操作を続行"],
+      ["リリースを更新", "利用可能な次のリリースを適用"], ["リリースを修復", "途中または停止したインストールを修復"], ["エディションを変換", "Core と Full を切り替え"], ["アクセスアドレス", "設定済みの公開 URL を表示"],
+      ["初期化資格情報", "一度だけ使う設定資格情報を表示"], ["アンインストール", "データを残してサービスを削除"],
+    ),
+  },
+}
+
+export function resolveLocale(value?: string): Locale {
+  if (value && supportedLocales.includes(value as Locale)) return value as Locale
+  const lower = value?.toLowerCase() ?? ""
+  if (lower.startsWith("en")) return "en-US"
+  if (lower.startsWith("es")) return "es-ES"
+  if (lower.startsWith("pt")) return "pt-BR"
+  if (lower.startsWith("fr")) return "fr-FR"
+  if (lower.startsWith("ja")) return "ja-JP"
+  return "zh-CN"
+}
+
+export function copyFor(locale: Locale): UiCopy {
+  return copies[locale]
+}

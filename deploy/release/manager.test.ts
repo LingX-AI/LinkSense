@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { actionIds, copyFor, supportedLocales } from "./i18n.js"
 import { parseManagerEvent, simulationEvents } from "./protocol.js"
 
 test("parses only the bounded manager event protocol", () => {
@@ -7,7 +8,7 @@ test("parses only the bounded manager event protocol", () => {
   assert.equal(parseManagerEvent('{"type":"stage","name":"download"}'), undefined)
   assert.equal(parseManagerEvent('LINKSENSE_EVENT {"type":"unknown","value":"secret"}'), undefined)
   assert.deepEqual(parseManagerEvent("stage 2 7"), { type: "stage", name: "step-2", progress: 2 / 7 })
-  assert.deepEqual(parseManagerEvent("installed"), { type: "finish", ok: true, message: "Installation completed" })
+  assert.deepEqual(parseManagerEvent("installed"), { type: "finish", ok: true })
 })
 
 test("simulation creates a complete full-edition walkthrough without host access", () => {
@@ -15,4 +16,18 @@ test("simulation creates a complete full-edition walkthrough without host access
   assert.equal(events.at(0)?.type, "stage")
   assert.equal(events.at(-1)?.type, "finish")
   assert.ok(events.some((event) => event.type === "images" && event.total === 6))
+})
+
+test("interactive copy covers every supported locale and action", () => {
+  for (const locale of supportedLocales) {
+    const copy = copyFor(locale)
+    for (const action of actionIds) {
+      assert.ok(copy.actions[action].label)
+      assert.ok(copy.actions[action].detail)
+    }
+    assert.ok(copy.simulationComplete)
+    const finish = simulationEvents("core", locale).at(-1)
+    assert.equal(finish?.type, "finish")
+    if (finish?.type === "finish") assert.equal(finish.message, copy.simulationComplete)
+  }
 })

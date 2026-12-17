@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
 import { embeddedScripts } from "./embedded-scripts.js"
+import { resolveLocale } from "./i18n.js"
 import type { Edition, ManagerEvent } from "./protocol.js"
 import { parseManagerEvent, simulationEvents } from "./protocol.js"
 
@@ -37,7 +38,7 @@ async function materializeScripts(): Promise<{ directory: string; cleanup: () =>
 
 export async function runEngine(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
   if (request.simulate) {
-    const events = simulationEvents(request.edition ?? "core")
+    const events = simulationEvents(request.edition ?? "core", resolveLocale(request.lang))
     for (const event of events) {
       await new Promise((resolve) => setTimeout(resolve, 100))
       onEvent(event)
@@ -47,13 +48,15 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
   const scripts = await materializeScripts()
   const events: ManagerEvent[] = []
   const output: string[] = []
-  const args = request.args ?? []
+  const args = request.args ?? (request.action === "plan" ? ["--plan"] : request.action === "network" ? ["--check-network"] : [])
   const installerAction = new Set(["plan", "install", "network", "convert", "check-convert", "repair", "resume", "upgrade"]).has(request.action)
   const file = installerAction ? "linksense-installer.sh" : "linksense-cli.sh"
+  const shellAction = request.action === "plan" || request.action === "network" ? "install" : request.action === "check-convert" ? "convert" : request.action
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     LINKSENSE_MANAGER_EVENTS: "1",
-    LINKSENSE_INSTALL_ACTION: installerAction ? request.action : "",
+    LINKSENSE_INSTALL_ACTION: installerAction ? shellAction : "",
+    LINKSENSE_CONVERT_CHECK: request.action === "check-convert" ? "true" : "",
     LINKSENSE_INSTALL_EDITION: request.edition ?? "core",
     LINKSENSE_MANAGER_MANIFEST: request.manifest ?? "",
     LINKSENSE_VERSION: request.version ?? "",

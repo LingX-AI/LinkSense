@@ -1,5 +1,6 @@
 import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, matchesShortcut } from "tui"
 import { runEngine } from "./engine.js"
+import { copyFor, resolveLocale, type ActionId, type Locale } from "./i18n.js"
 import type { Edition, ManagerEvent } from "./protocol.js"
 
 const accent = { fg: "#7dd3fc" as const }
@@ -7,22 +8,10 @@ const green = { fg: "#86efac" as const }
 const muted = { fg: "#94a3b8" as const }
 const danger = { fg: "#fb7185" as const }
 
-type Action = { id: string; label: string; detail: string }
+type Action = { id: ActionId }
 const actions: Action[] = [
-  { id: "install", label: "Install LinkSense", detail: "Provision a new isolated deployment" },
-  { id: "status", label: "Service status", detail: "Inspect the current installation" },
-  { id: "doctor", label: "Health diagnostics", detail: "Check host and service readiness" },
-  { id: "network", label: "Network check", detail: "Verify registry and release access" },
-  { id: "diagnose", label: "Create diagnostics", detail: "Write a redacted diagnostic bundle" },
-  { id: "start", label: "Start services", detail: "Start a retained installation" },
-  { id: "stop", label: "Stop services", detail: "Stop services and active tasks" },
-  { id: "resume", label: "Resume install", detail: "Continue a verified pending operation" },
-  { id: "upgrade", label: "Upgrade release", detail: "Apply the next available release" },
-  { id: "repair", label: "Repair release", detail: "Reconcile a partial or stopped install" },
-  { id: "convert", label: "Convert edition", detail: "Switch between Core and Full" },
-  { id: "address", label: "Access address", detail: "Show the configured public URL" },
-  { id: "credential", label: "Initialization credential", detail: "Read the one-time setup credential" },
-  { id: "uninstall", label: "Uninstall", detail: "Remove services while retaining data" },
+  { id: "install" }, { id: "status" }, { id: "doctor" }, { id: "network" }, { id: "diagnose" }, { id: "start" }, { id: "stop" },
+  { id: "resume" }, { id: "upgrade" }, { id: "repair" }, { id: "convert" }, { id: "address" }, { id: "credential" }, { id: "uninstall" },
 ]
 
 interface State {
@@ -58,56 +47,65 @@ function parseArgs(argv: string[]) {
 
 function printUsage() {
   console.log("LinkSense install manager")
-  console.log("Usage: linksense-manager [--lang en-US|zh-CN] [--json|--plain] [--yes] [--simulate] [action] [core|full]")
+  console.log("Usage: linksense-manager [--lang zh-CN|en-US|es-ES|pt-BR|fr-FR|ja-JP] [--json|--plain] [--yes] [--simulate] [action] [core|full]")
   console.log("Actions: plan, install, status, doctor, network, diagnose, upgrade, repair, resume, start, stop, uninstall, convert, check-convert")
   console.log("--simulate runs a complete visual installation walkthrough without Docker, network, or filesystem changes.")
 }
 
-function renderProgress(frame: Frame, state: State) {
+function stageLabel(copy: ReturnType<typeof copyFor>, name: string): string {
+  const known = copy.stages[name]
+  if (known) return known
+  const step = /^step-(\d+)$/.exec(name)?.[1]
+  return step ? `${copy.stage} ${step}` : name
+}
+
+function renderProgress(frame: Frame, state: State, copy: ReturnType<typeof copyFor>) {
   const width = Math.max(24, frame.rect.columns - 6)
   const bar = { x: 3, y: 9, columns: width, rows: 1 }
   drawBox(frame.cells, { x: 1, y: 7, columns: frame.rect.columns - 2, rows: 5 }, { border: "rounded" })
-  text(frame, 3, 8, state.stage || "Preparing", accent)
+  text(frame, 3, 8, state.stage ? stageLabel(copy, state.stage) : copy.preparing, accent)
   drawMeter(frame, bar, state.progress, { style: accent, track: { fg: "#334155" } })
   text(frame, 3, 10, `${Math.round(state.progress * 100)}%  ${state.status}`, muted)
   text(frame, 3, 11, `${state.images}${state.rate ? `  •  ${state.rate}` : ""}`, muted)
 }
 
-function viewFor(state: State, editionLabel: string) {
+function viewFor(state: State, copy: ReturnType<typeof copyFor>) {
   const spring = createSpring(0)
   return (frame: Frame) => {
     spring.to(state.progress)
     const progress = spring.update(frame)
     clear(frame.cells)
     text(frame, 2, 1, "LINKSENSE", { fg: "#e2e8f0", bold: true })
-    text(frame, 2, 2, "Native install manager  /  tui", muted)
-    text(frame, Math.max(2, frame.rect.columns - 18), 1, state.running ? "● LIVE" : "● READY", state.running ? green : muted)
+    text(frame, 2, 2, copy.subtitle, muted)
+    text(frame, Math.max(2, frame.rect.columns - 18), 1, state.running ? copy.live : copy.ready, state.running ? green : muted)
     if (!state.running && !state.finished) {
-      text(frame, 3, 4, "Choose an operation", accent)
+      text(frame, 3, 4, copy.chooseOperation, accent)
       for (let i = 0; i < actions.length; i++) {
         const item = actions[i]
         if (!item) continue
+        const action = copy.actions[item.id]
         const selected = i === state.index
         text(frame, 3, 6 + i, selected ? "▸" : "·", selected ? accent : muted)
-        text(frame, 6, 6 + i, item.label, selected ? { fg: "#f8fafc", bold: true } : muted)
-        if (selected) text(frame, 30, 6 + i, item.detail, muted)
+        text(frame, 6, 6 + i, action.label, selected ? { fg: "#f8fafc", bold: true } : muted)
+        if (selected) text(frame, 30, 6 + i, action.detail, muted)
       }
-      text(frame, 3, actions.length + 7, `Edition  ${editionLabel}    ↑↓ navigate  enter run  c toggle edition  q quit`, muted)
+      text(frame, 3, actions.length + 7, `${copy.edition}  ${state.edition === "core" ? copy.core : copy.full}    ${copy.navigation}`, muted)
       return
     }
     text(frame, 3, 4, state.title, state.ok ? green : danger)
     if (state.running) {
       state.progress = progress
-      renderProgress(frame, state)
+      renderProgress(frame, state, copy)
     } else {
       text(frame, 3, 7, state.status, state.ok ? green : danger)
-      text(frame, 3, 9, state.events.length ? `${state.events.length} event updates received` : "No changes were made", muted)
-      text(frame, 3, 12, "enter return to menu    q quit", muted)
+      text(frame, 3, 9, state.events.length ? copy.eventUpdates(state.events.length) : copy.noChanges, muted)
+      text(frame, 3, 12, `${copy.returnMenu}    ${copy.quit}`, muted)
     }
   }
 }
 
-async function runInteractive(simulate: boolean, initialEdition: Edition) {
+async function runInteractive(simulate: boolean, initialEdition: Edition, locale: Locale) {
+  const copy = copyFor(locale)
   const state: State = { index: 0, edition: initialEdition, running: false, finished: false, ok: true, title: "", status: "", stage: "", progress: 0, images: "", rate: "", events: [] }
   let app: ReturnType<typeof runApp>
   const start = async () => {
@@ -116,19 +114,19 @@ async function runInteractive(simulate: boolean, initialEdition: Edition) {
     state.running = true
     state.finished = false
     state.ok = true
-    state.title = selected.label
-    state.status = simulate ? "Simulation mode · host untouched" : "Running bundled installer"
+    state.title = copy.actions[selected.id].label
+    state.status = simulate ? copy.simulationMode : copy.runningInstaller
     state.progress = 0
     state.events = []
     app.redraw()
-    const result = await runEngine({ action: selected.id, edition: state.edition, simulate, args: selected.id === "install" ? ["install"] : [selected.id] }, (event) => {
+    const result = await runEngine({ action: selected.id, edition: state.edition, simulate, lang: locale }, (event) => {
       state.events.push(event)
-      if (event.type === "stage") { state.stage = event.name; state.status = event.status ?? state.status; state.progress = event.progress ?? state.progress }
-      if (event.type === "images") state.images = `Images  ${event.current}/${event.total}`
-      if (event.type === "layer") { state.rate = event.rate ? `${Math.round(event.rate / 1024 / 1024)} MB/s` : ""; state.images = `${event.image ?? "Layer"}  ${event.current}/${event.total}`; state.progress = Math.max(state.progress, event.current / event.total) }
+      if (event.type === "stage") { state.stage = event.name; state.status = event.status ?? stageLabel(copy, event.name); state.progress = event.progress ?? state.progress }
+      if (event.type === "images") state.images = copy.images(event.current, event.total)
+      if (event.type === "layer") { state.rate = event.rate ? `${Math.round(event.rate / 1024 / 1024)} MB/s` : ""; state.images = `${event.image ?? copy.layer}  ${event.current}/${event.total}`; state.progress = Math.max(state.progress, event.current / event.total) }
       if (event.type === "network") state.status = event.status ?? state.status
-      if (event.type === "finish") { state.ok = event.ok; state.status = event.message ?? state.status; state.progress = event.ok ? 1 : state.progress }
-      if (event.type === "failure") { state.ok = false; state.status = event.message }
+      if (event.type === "finish") { state.ok = event.ok; state.status = event.message ?? (event.ok ? (simulate ? copy.simulationComplete : copy.installationComplete) : state.status); state.progress = event.ok ? 1 : state.progress }
+      if (event.type === "failure") { state.ok = false; state.status = copy.failure(event.message) }
       app.redraw()
     })
     state.ok = result.code === 0 && state.ok
@@ -136,7 +134,7 @@ async function runInteractive(simulate: boolean, initialEdition: Edition) {
     state.finished = true
     app.redraw()
   }
-  app = runApp({ rows: actions.length + 9, fps: 30, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, state.edition), keys: (key) => {
+  app = runApp({ rows: actions.length + 9, fps: 30, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, copy), keys: (key) => {
     if (matchesShortcut(key, "q") || matchesShortcut(key, "ctrl+c")) { app.exit(0); return true }
     if (state.running) return true
     if (state.finished && matchesShortcut(key, "enter")) { state.finished = false; state.title = ""; state.status = ""; state.progress = 0; app.redraw(); return true }
@@ -152,10 +150,11 @@ async function runInteractive(simulate: boolean, initialEdition: Edition) {
 async function main() {
   const parsed = parseArgs(process.argv.slice(2))
   if (process.argv.includes("--help") || process.argv.includes("-h")) { printUsage(); return }
-  if (!parsed.action && isInteractive()) return runInteractive(parsed.simulate, parsed.edition)
+  const locale = resolveLocale(parsed.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? process.env.LC_ALL ?? process.env.LANG)
+  if (!parsed.action && isInteractive()) return runInteractive(parsed.simulate, parsed.edition, locale)
   if (parsed.simulate) {
     const events: ManagerEvent[] = []
-    const result = await runEngine({ action: parsed.action ?? "install", edition: parsed.edition, simulate: true }, (event) => events.push(event))
+    const result = await runEngine({ action: parsed.action ?? "install", edition: parsed.edition, simulate: true, lang: locale }, (event) => events.push(event))
     if (parsed.json) console.log(JSON.stringify({ ok: result.code === 0, events }))
     else for (const event of events) console.log(`[simulate] ${event.type}${event.type === "stage" ? ` ${event.name}` : ""}`)
     process.exitCode = result.code
@@ -164,7 +163,7 @@ async function main() {
   if (!parsed.action) { printUsage(); process.exitCode = 2; return }
   const installerAction = new Set(["plan", "install", "network", "convert", "check-convert", "repair", "resume", "upgrade"]).has(parsed.action)
   const args = installerAction
-    ? [parsed.action, ...(parsed.action === "install" || parsed.action === "plan" ? [parsed.edition] : [])]
+    ? parsed.action === "plan" ? ["--plan"] : parsed.action === "network" ? ["--check-network"] : []
     : parsed.action === "check-update" ? ["upgrade", "--check"]
       : parsed.action === "uninstall" ? ["uninstall", "--keep-data"]
         : parsed.action === "status" || parsed.action === "diagnose" ? [parsed.action, "--json"] : [parsed.action]

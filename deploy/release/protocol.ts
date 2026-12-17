@@ -1,3 +1,5 @@
+import { copyFor, type Locale } from "./i18n.js"
+
 export type Edition = "core" | "full"
 
 export type ManagerEvent =
@@ -34,7 +36,7 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
     if (kind === "release" && /^v[0-9]+(?:\.[0-9]+){1,3}$/.test(fields[1] ?? "")) return { type: "release", version: fields[1] }
     if (kind === "network" && fields[2] && ["pass", "fail"].includes(fields[2])) return { type: "network", status: `${fields[1]} ${fields[2]}` }
     if (kind === "failure" && fields[1] && /^[a-z_]+$/.test(fields[1])) return { type: "failure", message: fields[1] }
-    if (kind === "installed") return { type: "finish", ok: true, message: "Installation completed" }
+    if (kind === "installed") return { type: "finish", ok: true }
     return undefined
   }
   try {
@@ -64,18 +66,19 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
   }
 }
 
-export function simulationEvents(edition: Edition): ManagerEvent[] {
+export function simulationEvents(edition: Edition, locale: Locale = "zh-CN"): ManagerEvent[] {
+  const copy = copyFor(locale)
   const images = edition === "full" ? 6 : 3
   return [
-    { type: "stage", name: "preflight", status: "Checking host readiness", progress: 0.12 },
+    { type: "stage", name: "preflight", status: copy.stages.preflight, progress: 0.12 },
     { type: "images", current: 0, total: images },
-    { type: "stage", name: "download", status: "Pulling runtime images", progress: 0.38 },
+    { type: "stage", name: "download", status: copy.stages.download, progress: 0.38 },
     { type: "images", current: images, total: images },
     { type: "layer", image: "linksense-api", current: 15, total: 24, bytes: 438 * 1024 * 1024, rate: 38 * 1024 * 1024 },
-    { type: "stage", name: "configure", status: "Writing isolated configuration", progress: 0.68 },
-    { type: "network", status: "Gateway health check passed" },
-    { type: "stage", name: "start", status: "Starting services", progress: 0.88 },
+    { type: "stage", name: "configure", status: copy.stages.configure, progress: 0.68 },
+    { type: "network", status: copy.networkPassed },
+    { type: "stage", name: "start", status: copy.stages.start, progress: 0.88 },
     { type: "release", version: "simulation" },
-    { type: "finish", ok: true, message: "Simulation completed without changing this host" },
+    { type: "finish", ok: true, message: copy.simulationComplete },
   ]
 }
