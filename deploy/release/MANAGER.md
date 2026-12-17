@@ -12,11 +12,13 @@ validated shell engine as scripted operations.
 
 ## Interactive menu
 
-Run `./linksense-manager` without an action to open the menu. Use the arrow
-keys to select an operation, Enter to run it, `c` to switch Core or Full, `l`
-to cycle languages and `q` to quit. The menu includes installation, status, diagnostics, network,
-service lifecycle, resume, upgrade, repair, edition conversion, address,
-credential and uninstall operations.
+Run `./linksense-manager` without an action to open the LinkSense home menu.
+Use the arrow keys to select an operation and Enter to open it. Installation
+opens a preflight page before the progress view. `c` switches Core or Full,
+`l` opens the language picker, and `q` quits. After an operation, Enter returns
+to Home. The menu includes installation, status, diagnostics, network, service
+lifecycle, resume, upgrade, repair, edition conversion, address, credential
+and uninstall operations.
 
 The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
 French and Japanese. Use `l` inside the menu or select a language with `--lang`
@@ -28,7 +30,9 @@ before opening it. The default is Simplified Chinese, matching the shell install
 ```
 
 The progress screen shows the current stage, animated progress, image and
-layer counts, download rate and the final result. Interactive simulation never
+layer counts, download rate and the final result. The initial-install completion
+page displays the initialization credential once and offers `p` to copy it.
+Other operations never display that credential. Interactive simulation never
 touches Docker, the network or the filesystem.
 
 ## Simulation
@@ -43,7 +47,8 @@ host that is missing Docker or any other prerequisite.
 ```
 
 JSON mode emits the bounded manager event protocol. Simulation events and the
-interactive menu use the selected locale.
+interactive menu use the selected locale. Credential events are redacted to a
+`credential_present` flag in JSON mode.
 
 ## Noninteractive use
 

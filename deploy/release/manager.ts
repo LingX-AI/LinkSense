@@ -1,28 +1,44 @@
 import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, matchesShortcut } from "tui"
 import { runEngine } from "./engine.js"
-import { copyFor, resolveLocale, supportedLocales, type ActionId, type Locale } from "./i18n.js"
+import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import type { Edition, ManagerEvent } from "./protocol.js"
 
 const accent = { fg: "#7dd3fc" as const }
 const green = { fg: "#86efac" as const }
 const muted = { fg: "#94a3b8" as const }
 const danger = { fg: "#fb7185" as const }
+const white = { fg: "#f8fafc" as const }
+const localeNames: Record<Locale, string> = {
+  "zh-CN": "简体中文",
+  "en-US": "English",
+  "es-ES": "Español",
+  "pt-BR": "Português (Brasil)",
+  "fr-FR": "Français",
+  "ja-JP": "日本語",
+}
 
 type Action = { id: ActionId }
+type Screen = "home" | "preflight" | "running" | "complete" | "error" | "language"
+type ReturnScreen = Exclude<Screen, "language">
 const actions: Action[] = [
   { id: "install" }, { id: "status" }, { id: "doctor" }, { id: "network" }, { id: "diagnose" }, { id: "start" }, { id: "stop" },
   { id: "resume" }, { id: "upgrade" }, { id: "repair" }, { id: "convert" }, { id: "address" }, { id: "credential" }, { id: "uninstall" },
 ]
+const toolStart = 7
 
 interface State {
+  screen: Screen
+  languageReturn: ReturnScreen
+  languageIndex: number
   index: number
   simulate: boolean
   edition: Edition
   running: boolean
-  finished: boolean
   ok: boolean
+  initialInstall: boolean
   title: string
   status: string
+  errorMessage: string
   stage: string
   progress: number
   imageCurrent: number
@@ -31,6 +47,11 @@ interface State {
   layerTotal: number
   rate: string
   events: ManagerEvent[]
+  credential?: string
+  credentialStatus?: "pending" | "expired" | "not_required"
+  credentialCopied: boolean
+  copyRequested: boolean
+  address: string
 }
 
 function isInteractive(): boolean {
@@ -71,74 +92,227 @@ function clockLabel(milliseconds: number): string {
   return `00:${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
 }
 
-function viewFor(state: State, getCopy: () => ReturnType<typeof copyFor>) {
+function fit(value: string, width: number): string {
+  if (width <= 0) return ""
+  return value.length <= width ? value : `${value.slice(0, Math.max(0, width - 1))}…`
+}
+
+function lines(value: string, width: number): string[] {
+  if (width < 1) return [value]
+  const result: string[] = []
+  for (let offset = 0; offset < value.length; offset += width) result.push(value.slice(offset, offset + width))
+  return result.length ? result : [""]
+}
+
+function header(frame: Frame, width: number, copy: ReturnType<typeof copyFor>, title: string, simulate: boolean) {
+  text(frame, 2, 0, "▲ linksense", accent)
+  text(frame, 16, 0, "─".repeat(Math.max(8, width - 34)), { fg: "#475569" })
+  text(frame, 2, 1, title, { fg: "#f8fafc", bold: true })
+  const mode = simulate ? copy.simulation : copy.production
+  text(frame, Math.max(2, width - mode.length - 12), 1, mode, muted)
+  text(frame, Math.max(2, width - 11), 1, clockLabel(frame.time), muted)
+}
+
+function footer(frame: Frame, y: number, value: string) {
+  text(frame, 2, Math.min(frame.rect.rows - 1, y), fit(value, Math.max(1, frame.rect.columns - 4)), muted)
+}
+
+function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, screen.welcome, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(19, Math.min(23, frame.rect.rows - 6)) }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  const split = card.x + Math.max(29, Math.floor(card.columns * 0.44))
+  text(frame, card.x + 2, card.y + 1, copy.chooseOperation, { fg: "#f8fafc", bold: true })
+  text(frame, split, card.y + 1, screen.host, { fg: "#f8fafc", bold: true })
+  let y = card.y + 3
+  for (let index = 0; index < actions.length; index += 1) {
+    if (index === toolStart) {
+      text(frame, card.x + 2, y, screen.tools, muted)
+      y += 1
+    }
+    const action = actions[index]
+    const selected = index === state.index
+    const label = fit(copy.actions[action.id].label, Math.max(18, split - card.x - 7))
+    text(frame, card.x + 2, y, selected ? "▸" : " ", selected ? accent : muted)
+    text(frame, card.x + 4, y, label, selected ? { fg: "#f8fafc", bold: true } : white)
+    y += 1
+  }
+
+  const selected = actions[state.index]
+  const selectedCopy = selected ? copy.actions[selected.id] : copy.actions.install
+  text(frame, split, card.y + 3, screen.welcome, accent)
+  for (const [offset, line] of lines(selectedCopy.detail, Math.max(18, card.x + card.columns - split - 3)).entries()) {
+    text(frame, split, card.y + 5 + offset, line, muted)
+  }
+  text(frame, split, card.y + 9, screen.host, muted)
+  text(frame, split, card.y + 10, `● ${screen.notInstalled}`, danger)
+  text(frame, split, card.y + 12, `${screen.latest}      —`, muted)
+  text(frame, split, card.y + 13, `${copy.edition}       ${state.edition === "core" ? copy.core : copy.full}`, muted)
+  text(frame, split, card.y + 15, state.simulate ? copy.simulationMode : copy.production, state.simulate ? accent : muted)
+  footer(frame, outer.y + outer.rows + 1, copy.navigation)
+}
+
+function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, screen.preflightTitle, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(18, Math.min(21, frame.rect.rows - 6)) }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  const selected = copy.actions.install
+  text(frame, card.x + 2, card.y + 1, selected.label, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 2, card.y + 2, screen.preflightDescription, muted)
+  const edition = state.edition === "core" ? copy.core : copy.full
+  const checks = [
+    copy.stages.preflight,
+    copy.actions.doctor.label,
+    copy.actions.network.label,
+    `${copy.edition}: ${edition}`,
+  ]
+  checks.forEach((value, index) => {
+    text(frame, card.x + 3, card.y + 5 + index, "·", muted)
+    text(frame, card.x + 6, card.y + 5 + index, value, white)
+  })
+  text(frame, card.x + 2, card.y + 11, screen.readyToInstall, green)
+  text(frame, card.x + 2, card.y + 13, state.simulate ? copy.simulationMode : copy.production, muted)
+  text(frame, card.x + 2, card.y + 15, `${copy.edition}: ${edition}`, muted)
+  footer(frame, outer.y + outer.rows + 1, `${copy.preparing}  enter · c ${copy.edition} · esc ${screen.backHome} · l`)
+}
+
+function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, spring: ReturnType<typeof createSpring>) {
+  spring.to(state.progress)
+  const progress = spring.update(frame)
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, state.title || copy.runningInstaller, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(17, Math.min(20, frame.rect.rows - 6)) }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  const right = card.x + Math.max(31, Math.floor(card.columns * 0.58))
+  const stageProgress = Math.min(1, Math.max(0, progress))
+  const imageValue = state.imageTotal ? `${state.imageCurrent}/${state.imageTotal}` : "—"
+  const layerValue = state.layerTotal ? `${state.layerCurrent}/${state.layerTotal}` : "—"
+  text(frame, card.x + 2, card.y + 1, state.running ? copy.live : copy.ready, state.running ? green : muted)
+  const meterX = card.x + 12
+  const meterWidth = Math.max(18, right - meterX - 2)
+  drawMeter(frame, { x: meterX, y: card.y + 1, columns: meterWidth, rows: 1 }, stageProgress, { style: green, track: { fg: "#334155" } })
+  text(frame, card.x + card.columns - 7, card.y + 1, `${Math.round(stageProgress * 100)}%`, muted)
+  text(frame, card.x + 2, card.y + 3, `${copy.operation}  ${state.title}`, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 2, card.y + 4, state.status || copy.preparing, muted)
+  for (let index = 0; index < dashboardStages.length; index += 1) {
+    const done = stageProgress >= (stageThresholds[index] ?? 1)
+    const current = !done && state.stage === dashboardStages[index]
+    text(frame, card.x + 2, card.y + 6 + index, done ? "✓" : current ? "◆" : "·", done ? green : current ? accent : muted)
+    text(frame, card.x + 5, card.y + 6 + index, copy.checklist[index] ?? dashboardStages[index], done ? white : current ? accent : muted)
+  }
+  text(frame, right, card.y + 6, `${copy.metricImages}   ${imageValue}`, muted)
+  text(frame, right, card.y + 7, `${copy.metricLayers}   ${layerValue}`, muted)
+  text(frame, right, card.y + 8, `${copy.metricRate}    ${state.rate || "—"}`, muted)
+  text(frame, right, card.y + 9, `${copy.metricEdition}  ${state.edition === "core" ? copy.core : copy.full}`, muted)
+  text(frame, right, card.y + 10, `${copy.metricEvents}   ${state.events.length}`, muted)
+  footer(frame, outer.y + outer.rows + 1, copy.simulationMode)
+}
+
+function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, screen.completeTitle, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: Math.max(18, Math.min(21, frame.rect.rows - 6)) }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  text(frame, card.x + 2, card.y + 1, "●", green)
+  text(frame, card.x + 5, card.y + 1, state.simulate ? copy.simulationComplete : copy.installationComplete, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 2, card.y + 3, `${copy.edition}: ${state.edition === "core" ? copy.core : copy.full}`, muted)
+  text(frame, card.x + 2, card.y + 4, `${screen.openAddress}: ${state.address}`, white)
+  if (state.initialInstall) {
+    text(frame, card.x + 2, card.y + 6, copy.actions.credential.label, { fg: "#f8fafc", bold: true })
+    if (state.credential) {
+      const credentialLines = lines(state.credential, Math.max(24, Math.min(48, card.columns - 5)))
+      credentialLines.forEach((line, index) => text(frame, card.x + 3, card.y + 8 + index, line, { fg: "#fbbf24", bold: true }))
+      text(frame, card.x + 2, card.y + 9 + credentialLines.length, state.simulate ? screen.credentialSimulation : screen.credentialHint, muted)
+      text(frame, card.x + 2, card.y + 11 + credentialLines.length, state.credentialCopied ? screen.copied : screen.copyCredential, accent)
+      if (state.copyRequested) {
+        frame.copy(state.credential)
+        state.copyRequested = false
+        state.credentialCopied = true
+      }
+    } else {
+      text(frame, card.x + 3, card.y + 8, copy.actions.credential.detail, danger)
+    }
+  } else {
+    text(frame, card.x + 2, card.y + 6, copy.actions[actions[state.index]?.id ?? "install"].detail, muted)
+  }
+  footer(frame, outer.y + outer.rows + 1, state.initialInstall ? `p ${screen.copyCredential} · enter ${screen.backHome} · l` : `enter ${screen.backHome} · l`)
+}
+
+function renderError(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, screen.errorTitle, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: 17 }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  text(frame, card.x + 2, card.y + 1, "●", danger)
+  text(frame, card.x + 5, card.y + 1, screen.errorTitle, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 2, card.y + 3, state.status || copy.failure(state.errorMessage || "1"), danger)
+  text(frame, card.x + 2, card.y + 5, copy.actions[actions[state.index]?.id ?? "install"].label, white)
+  text(frame, card.x + 2, card.y + 7, state.simulate ? copy.simulationMode : copy.production, muted)
+  text(frame, card.x + 2, card.y + 10, `${screen.retry}  enter`, accent)
+  footer(frame, outer.y + outer.rows + 1, `esc ${screen.backHome} · l`)
+}
+
+function renderLanguage(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, currentLocale: Locale) {
+  const width = Math.max(58, frame.rect.columns)
+  header(frame, width, copy, screen.languageTitle, state.simulate)
+  const outer = { x: 1, y: 2, columns: width - 2, rows: 15 }
+  const card = drawBox(frame.cells, outer, { border: "rounded" })
+  text(frame, card.x + 2, card.y + 1, screen.languageTitle, { fg: "#f8fafc", bold: true })
+  text(frame, card.x + 2, card.y + 2, screen.languageDescription, muted)
+  supportedLocales.forEach((locale, index) => {
+    const selected = index === state.languageIndex
+    const current = locale === currentLocale ? "●" : ""
+    text(frame, card.x + 3, card.y + 4 + index, selected ? "▸" : " ", selected ? accent : muted)
+    text(frame, card.x + 6, card.y + 4 + index, localeNames[locale], selected ? { fg: "#f8fafc", bold: true } : white)
+    text(frame, card.x + 28, card.y + 4 + index, locale, muted)
+    if (current) text(frame, card.x + 39, card.y + 4 + index, current, muted)
+  })
+  footer(frame, outer.y + outer.rows + 1, `${screen.applyLanguage} enter · ${screen.cancelLanguage} esc`)
+}
+
+function viewFor(state: State, getLocale: () => Locale) {
   const spring = createSpring(0)
   return (frame: Frame) => {
-    const copy = getCopy()
-    spring.to(state.progress)
-    const progress = spring.update(frame)
+    const locale = getLocale()
+    const copy = copyFor(locale)
+    const screen = screenCopy(locale)
     clear(frame.cells)
-    const selected = actions[state.index]
-    const selectedCopy = selected ? copy.actions[selected.id] : undefined
-    const title = state.title || selectedCopy?.label || "LinkSense"
-    const width = Math.max(54, frame.rect.columns)
-    const outer = { x: 1, y: 2, columns: width - 2, rows: 16 }
-    const card = drawBox(frame.cells, outer, { border: "rounded" })
-    const right = card.x + Math.max(32, Math.floor(card.columns * 0.58))
-    const status = state.running ? copy.live : state.finished ? (state.ok ? copy.ready : state.status) : copy.ready
-    const statusStyle = state.running ? green : state.finished && !state.ok ? danger : green
-    const stageProgress = state.finished && state.ok ? 1 : progress
-    const imageValue = state.imageTotal ? `${state.imageCurrent}/${state.imageTotal}` : "—"
-    const layerValue = state.layerTotal ? `${state.layerCurrent}/${state.layerTotal}` : "—"
-
-    text(frame, 2, 0, "▲ deploy", muted)
-    text(frame, 14, 0, "─".repeat(Math.max(8, width - 32)), { fg: "#475569" })
-    text(frame, 2, 1, "▲", accent)
-    text(frame, 4, 1, "tui/linksense", { fg: "#f8fafc", bold: true })
-    text(frame, 18, 1, state.simulate ? copy.simulation : copy.production, muted)
-    text(frame, Math.max(2, width - 12), 1, clockLabel(frame.time), muted)
-
-    text(frame, card.x + 1, card.y, status, statusStyle)
-    text(frame, card.x + 1, card.y + 1, `${Math.round(stageProgress * 100)}%`, { fg: "#e2e8f0", bold: true })
-    const meterX = card.x + 9
-    const meterWidth = Math.max(20, right - meterX - 2)
-    drawMeter(frame, { x: meterX, y: card.y + 1, columns: meterWidth, rows: 1 }, stageProgress, { style: green, track: { fg: "#334155" } })
-    text(frame, card.x + card.columns - 7, card.y + 1, `${Math.round(stageProgress * 100)}%`, muted)
-    text(frame, card.x + 1, card.y + 3, `${copy.operation}  ${title}`, { fg: "#f8fafc", bold: true })
-    text(frame, card.x + 1, card.y + 4, state.running || state.finished ? state.status : (selectedCopy?.detail ?? ""), muted)
-
-    for (let i = 0; i < dashboardStages.length; i++) {
-      const done = state.finished ? state.ok : stageProgress >= (stageThresholds[i] ?? 1)
-      const current = !done && state.running && state.stage === dashboardStages[i]
-      text(frame, card.x + 1, card.y + 6 + i, done ? "✓" : current ? "◆" : "·", done ? green : current ? accent : muted)
-      text(frame, card.x + 4, card.y + 6 + i, copy.checklist[i] ?? dashboardStages[i], done ? { fg: "#f8fafc" } : current ? accent : muted)
-    }
-
-    text(frame, right, card.y + 6, `${copy.metricImages}       ${imageValue}`, muted)
-    text(frame, right, card.y + 7, `${copy.metricLayers}       ${layerValue}`, muted)
-    text(frame, right, card.y + 8, `${copy.metricRate}        ${state.rate || "—"}`, muted)
-    text(frame, right, card.y + 9, `${copy.metricEdition}      ${state.edition === "core" ? copy.core : copy.full}`, muted)
-    text(frame, right, card.y + 10, `${copy.metricEvents}       ${state.events.length}`, muted)
-    text(frame, right, card.y + 11, `${copy.metricChanges}      ${state.finished ? "100%" : "—"}`, muted)
-    text(frame, card.x + 1, card.y + 14, `${copy.metricEvents} ${state.events.length}  ·  0 B ${copy.metricSent}`, muted)
-    text(frame, 2, outer.y + outer.rows + 1, copy.help, muted)
-    text(frame, Math.max(2, width - 22), outer.y + outer.rows + 1, `${copy.edition}  ${state.edition === "core" ? copy.core : copy.full}`, muted)
+    if (state.screen === "home") renderHome(frame, state, copy, screen)
+    else if (state.screen === "preflight") renderPreflight(frame, state, copy, screen)
+    else if (state.screen === "running") renderRunning(frame, state, copy, spring)
+    else if (state.screen === "complete") renderComplete(frame, state, copy, screen)
+    else if (state.screen === "error") renderError(frame, state, copy, screen)
+    else renderLanguage(frame, state, copy, screen, locale)
   }
 }
 
-async function runInteractive(simulate: boolean, initialEdition: Edition, locale: Locale) {
+async function runInteractive(simulate: boolean, initialEdition: Edition, locale: Locale, port?: number) {
   let currentLocale = locale
-  let copy = copyFor(currentLocale)
-  const state: State = { index: 0, simulate, edition: initialEdition, running: false, finished: false, ok: true, title: "", status: "", stage: "", progress: 0, imageCurrent: 0, imageTotal: 0, layerCurrent: 0, layerTotal: 0, rate: "", events: [] }
+  const state: State = {
+    screen: "home", languageReturn: "home", languageIndex: supportedLocales.indexOf(locale), index: 0, simulate, edition: initialEdition,
+    running: false, ok: true, initialInstall: false, title: "", status: "", errorMessage: "", stage: "", progress: 0,
+    imageCurrent: 0, imageTotal: 0, layerCurrent: 0, layerTotal: 0, rate: "", events: [], credentialCopied: false,
+    copyRequested: false, address: `http://localhost:${port ?? 18081}`,
+  }
   let app: ReturnType<typeof runApp>
-  const start = async () => {
-    const selected = actions[state.index]
-    if (!selected) return
+  const openLanguage = () => {
+    if (state.running) return
+    state.languageReturn = state.screen === "language" ? "home" : state.screen
+    state.languageIndex = supportedLocales.indexOf(currentLocale)
+    state.screen = "language"
+    app.redraw()
+  }
+  const resetRunState = (selected: Action) => {
+    const copy = copyFor(currentLocale)
     state.running = true
-    state.finished = false
+    state.screen = "running"
     state.ok = true
+    state.initialInstall = selected.id === "install"
     state.title = copy.actions[selected.id].label
     state.status = simulate ? copy.simulationMode : copy.runningInstaller
+    state.errorMessage = ""
     state.stage = ""
     state.progress = 0
     state.imageCurrent = 0
@@ -147,55 +321,91 @@ async function runInteractive(simulate: boolean, initialEdition: Edition, locale
     state.layerTotal = 0
     state.rate = ""
     state.events = []
+    state.credential = undefined
+    state.credentialStatus = undefined
+    state.credentialCopied = false
+    state.copyRequested = false
+  }
+  const start = async () => {
+    const selected = actions[state.index]
+    if (!selected || state.running) return
+    resetRunState(selected)
     app.redraw()
-    const result = await runEngine({ action: selected.id, edition: state.edition, simulate, lang: currentLocale }, (event) => {
+    const copy = copyFor(currentLocale)
+    const handleEvent = (event: ManagerEvent) => {
       state.events.push(event)
       if (event.type === "stage") { state.stage = event.name; state.status = event.status ?? stageLabel(copy, event.name); state.progress = event.progress ?? state.progress }
       if (event.type === "images") { state.imageCurrent = event.current; state.imageTotal = event.total }
       if (event.type === "layer") { state.rate = event.rate ? `${Math.round(event.rate / 1024 / 1024)} MB/s` : ""; state.layerCurrent = event.current; state.layerTotal = event.total; state.progress = Math.max(state.progress, event.current / event.total) }
       if (event.type === "network") { state.stage = "network"; state.status = event.status ?? state.status; state.progress = Math.max(state.progress, 0.76) }
+      if (event.type === "credential" && selected.id === "install") { state.credentialStatus = event.status; state.credential = event.credential }
       if (event.type === "finish") { state.ok = event.ok; state.status = event.message ?? (event.ok ? (simulate ? copy.simulationComplete : copy.installationComplete) : state.status); state.progress = event.ok ? 1 : state.progress }
-      if (event.type === "failure") { state.ok = false; state.status = copy.failure(event.message) }
+      if (event.type === "failure") { state.ok = false; state.errorMessage = event.message; state.status = copy.failure(event.message) }
       app.redraw()
-    })
+    }
+    const result = await runEngine({ action: selected.id, edition: state.edition, simulate, lang: currentLocale, args: selected.id === "credential" ? ["credential"] : undefined }, handleEvent)
+    if (selected.id === "install" && result.code === 0 && state.ok && !simulate) {
+      await runEngine({ action: "credential", edition: state.edition, simulate: false, lang: currentLocale, args: ["credential"] }, handleEvent)
+      if (!state.credential) {
+        state.ok = false
+        state.errorMessage = copy.actions.credential.detail
+        state.status = copy.failure(state.errorMessage)
+      }
+    }
     state.ok = result.code === 0 && state.ok
     state.running = false
-    state.finished = true
+    state.screen = state.ok ? "complete" : "error"
     app.redraw()
   }
-  app = runApp({ rows: 22, fps: 30, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => copy), keys: (key) => {
+  app = runApp({ rows: 28, fps: 30, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
     if (matchesShortcut(key, "q") || matchesShortcut(key, "ctrl+c")) { app.exit(0); return true }
     if (state.running) return true
-    if (state.finished && matchesShortcut(key, "enter")) { state.finished = false; state.title = ""; state.status = ""; state.progress = 0; app.redraw(); return true }
+    if (state.screen === "language") {
+      if (matchesShortcut(key, "escape")) { state.screen = state.languageReturn; app.redraw(); return true }
+      if (matchesShortcut(key, "up")) { state.languageIndex = (state.languageIndex + supportedLocales.length - 1) % supportedLocales.length; app.redraw(); return true }
+      if (matchesShortcut(key, "down")) { state.languageIndex = (state.languageIndex + 1) % supportedLocales.length; app.redraw(); return true }
+      if (matchesShortcut(key, "enter")) { currentLocale = supportedLocales[state.languageIndex] ?? "zh-CN"; state.screen = state.languageReturn; app.redraw(); return true }
+      return true
+    }
+    if (matchesShortcut(key, "l")) { openLanguage(); return true }
+    if (matchesShortcut(key, "escape")) { state.screen = "home"; app.redraw(); return true }
+    if (state.screen === "complete") {
+      if (matchesShortcut(key, "p") && state.initialInstall && state.credential) { state.copyRequested = true; app.redraw(); return true }
+      if (matchesShortcut(key, "enter")) { state.screen = "home"; state.title = ""; app.redraw(); return true }
+      return false
+    }
+    if (state.screen === "error") {
+      if (matchesShortcut(key, "enter")) { if (actions[state.index]?.id === "install") state.screen = "preflight"; else void start(); app.redraw(); return true }
+      return false
+    }
+    if (state.screen === "preflight") {
+      if (matchesShortcut(key, "c")) { state.edition = state.edition === "core" ? "full" : "core"; app.redraw(); return true }
+      if (matchesShortcut(key, "enter")) { void start(); return true }
+      return false
+    }
     if (matchesShortcut(key, "up")) { state.index = (state.index + actions.length - 1) % actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "down")) { state.index = (state.index + 1) % actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "c")) { state.edition = state.edition === "core" ? "full" : "core"; app.redraw(); return true }
-    if (matchesShortcut(key, "l")) {
-      const next = (supportedLocales.indexOf(currentLocale) + 1) % supportedLocales.length
-      currentLocale = supportedLocales[next] ?? "zh-CN"
-      copy = copyFor(currentLocale)
-      if (!state.running) {
-        state.title = copy.actions[actions[state.index]?.id ?? "install"].label
-        if (state.finished && state.ok) state.status = state.simulate ? copy.simulationComplete : copy.installationComplete
-      }
-      app.redraw()
-      return true
-    }
-    if (matchesShortcut(key, "enter")) { void start(); return true }
+    if (matchesShortcut(key, "enter")) { if (actions[state.index]?.id === "install") { state.screen = "preflight"; app.redraw() } else void start(); return true }
     return false
   } })
   await app.done()
+}
+
+function publicEvent(event: ManagerEvent): Record<string, unknown> {
+  if (event.type === "credential") return { type: "credential", status: event.status, credential_present: Boolean(event.credential) }
+  return event
 }
 
 async function main() {
   const parsed = parseArgs(process.argv.slice(2))
   if (process.argv.includes("--help") || process.argv.includes("-h")) { printUsage(); return }
   const locale = resolveLocale(parsed.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? process.env.LC_ALL ?? process.env.LANG)
-  if (!parsed.action && isInteractive()) return runInteractive(parsed.simulate, parsed.edition, locale)
+  if (!parsed.action && isInteractive()) return runInteractive(parsed.simulate, parsed.edition, locale, parsed.port)
   if (parsed.simulate) {
     const events: ManagerEvent[] = []
     const result = await runEngine({ action: parsed.action ?? "install", edition: parsed.edition, simulate: true, lang: locale }, (event) => events.push(event))
-    if (parsed.json) console.log(JSON.stringify({ ok: result.code === 0, events }))
+    if (parsed.json) console.log(JSON.stringify({ ok: result.code === 0, events: events.map(publicEvent) }))
     else for (const event of events) console.log(`[simulate] ${event.type}${event.type === "stage" ? ` ${event.name}` : ""}`)
     process.exitCode = result.code
     return
@@ -207,7 +417,7 @@ async function main() {
     : parsed.action === "check-update" ? ["upgrade", "--check"]
       : parsed.action === "uninstall" ? ["uninstall", "--keep-data"]
         : parsed.action === "status" || parsed.action === "diagnose" ? [parsed.action, "--json"] : [parsed.action]
-  const result = await runEngine({ action: parsed.action, edition: parsed.edition, args, lang: parsed.lang, version: parsed.version, manifest: parsed.manifest, port: parsed.port }, (event) => { if (parsed.json) process.stdout.write(`${JSON.stringify(event)}\n`) })
+  const result = await runEngine({ action: parsed.action, edition: parsed.edition, args, lang: parsed.lang, version: parsed.version, manifest: parsed.manifest, port: parsed.port }, (event) => { if (parsed.json) process.stdout.write(`${JSON.stringify(publicEvent(event))}\n`) })
   if (!parsed.json && (parsed.plain || result.output)) process.stdout.write(result.output + (result.output ? "\n" : ""))
   process.exitCode = result.code
 }

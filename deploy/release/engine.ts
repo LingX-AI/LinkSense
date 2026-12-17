@@ -38,7 +38,7 @@ async function materializeScripts(): Promise<{ directory: string; cleanup: () =>
 
 export async function runEngine(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
   if (request.simulate) {
-    const events = simulationEvents(request.edition ?? "core", resolveLocale(request.lang))
+    const events = simulationEvents(request.edition ?? "core", resolveLocale(request.lang), request.action === "install")
     for (const event of events) {
       await new Promise((resolve) => setTimeout(resolve, 100))
       onEvent(event)

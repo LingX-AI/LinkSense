@@ -61,11 +61,11 @@ const actionCopy = (
 const copies: Record<Locale, UiCopy> = {
   "zh-CN": {
     subtitle: "原生安装管理器  /  tui", live: "● 运行中", ready: "● 就绪", chooseOperation: "选择操作", edition: "版本", core: "Core", full: "Full",
-    navigation: "↑↓ 导航  enter 执行  c 切换版本  l 切换语言  q 退出", simulationMode: "模拟模式 · 不修改主机", runningInstaller: "正在运行内置安装器", preparing: "准备中",
+    navigation: "↑↓ 导航  enter 执行  c 切换版本  l 打开语言面板  q 退出", simulationMode: "模拟模式 · 不修改主机", runningInstaller: "正在运行内置安装器", preparing: "准备中",
     eventUpdates: (count) => `${count} 个事件更新`, noChanges: "未进行任何更改", returnMenu: "enter 返回菜单", quit: "q 退出", images: (current, total) => `镜像  ${current}/${total}`, layer: "层", networkPassed: "网关健康检查通过", stage: "阶段",
     simulationComplete: "模拟完成，主机未被修改", installationComplete: "安装完成", failure: (message) => `失败：${message}`,
     operation: "操作", environment: "模拟环境", simulation: "模拟", production: "生产", checklist: ["预检", "下载", "配置", "健康检查", "启动", "验证"],
-    metricImages: "镜像", metricLayers: "层", metricRate: "速率", metricEdition: "版本", metricEvents: "事件", metricChanges: "变化", metricSent: "已发送", help: "l 切换语言 · c 切换版本 · q 退出",
+    metricImages: "镜像", metricLayers: "层", metricRate: "速率", metricEdition: "版本", metricEvents: "事件", metricChanges: "变化", metricSent: "已发送", help: "l 打开语言面板 · c 切换版本 · q 退出",
     stages: { preflight: "检查主机环境", download: "拉取运行时镜像", configure: "写入隔离配置", start: "启动服务" },
     actions: actionCopy(
       ["安装 LinkSense", "创建新的隔离部署"], ["服务状态", "查看当前安装状态"], ["健康诊断", "检查主机和服务是否就绪"], ["网络检查", "验证镜像仓库和版本访问"],
@@ -76,11 +76,11 @@ const copies: Record<Locale, UiCopy> = {
   },
   "en-US": {
     subtitle: "Native install manager  /  tui", live: "● LIVE", ready: "● READY", chooseOperation: "Choose an operation", edition: "Edition", core: "Core", full: "Full",
-    navigation: "↑↓ navigate  enter run  c toggle edition  l change language  q quit", simulationMode: "Simulation mode · host untouched", runningInstaller: "Running bundled installer", preparing: "Preparing",
+    navigation: "↑↓ navigate  enter run  c toggle edition  l open language panel  q quit", simulationMode: "Simulation mode · host untouched", runningInstaller: "Running bundled installer", preparing: "Preparing",
     eventUpdates: (count) => `${count} event updates received`, noChanges: "No changes were made", returnMenu: "enter return to menu", quit: "q quit", images: (current, total) => `Images  ${current}/${total}`, layer: "Layer", networkPassed: "Gateway health check passed", stage: "Stage",
     simulationComplete: "Simulation completed without changing this host", installationComplete: "Installation completed", failure: (message) => `Failure: ${message}`,
     operation: "Operation", environment: "Environment", simulation: "simulation", production: "production", checklist: ["Preflight", "Download", "Configure", "Health check", "Start", "Verify"],
-    metricImages: "Images", metricLayers: "Layers", metricRate: "Rate", metricEdition: "Edition", metricEvents: "Events", metricChanges: "Changes", metricSent: "sent", help: "l change language · c toggle edition · q quit",
+    metricImages: "Images", metricLayers: "Layers", metricRate: "Rate", metricEdition: "Edition", metricEvents: "Events", metricChanges: "Changes", metricSent: "sent", help: "l open language panel · c toggle edition · q quit",
     stages: { preflight: "Checking host readiness", download: "Pulling runtime images", configure: "Writing isolated configuration", start: "Starting services" },
     actions: actionCopy(
       ["Install LinkSense", "Provision a new isolated deployment"], ["Service status", "Inspect the current installation"], ["Health diagnostics", "Check host and service readiness"], ["Network check", "Verify registry and release access"],
@@ -91,11 +91,11 @@ const copies: Record<Locale, UiCopy> = {
   },
   "es-ES": {
     subtitle: "Gestor de instalación nativo  /  tui", live: "● EN EJECUCIÓN", ready: "● LISTO", chooseOperation: "Elige una operación", edition: "Edición", core: "Core", full: "Full",
-    navigation: "↑↓ navegar  enter ejecutar  c cambiar edición  l cambiar idioma  q salir", simulationMode: "Modo simulación · el equipo no se modifica", runningInstaller: "Ejecutando el instalador incluido", preparing: "Preparando",
+    navigation: "↑↓ navegar  enter ejecutar  c cambiar edición  l abrir panel de idioma  q salir", simulationMode: "Modo simulación · el equipo no se modifica", runningInstaller: "Ejecutando el instalador incluido", preparing: "Preparando",
     eventUpdates: (count) => `${count} actualizaciones de eventos recibidas`, noChanges: "No se realizaron cambios", returnMenu: "enter volver al menú", quit: "q salir", images: (current, total) => `Imágenes  ${current}/${total}`, layer: "Capa", networkPassed: "Comprobación de salud de la puerta de enlace correcta", stage: "Etapa",
     simulationComplete: "La simulación terminó sin modificar el equipo", installationComplete: "Instalación completada", failure: (message) => `Error: ${message}`,
     operation: "Operación", environment: "Entorno", simulation: "simulación", production: "producción", checklist: ["Precomprobación", "Descarga", "Configuración", "Salud", "Inicio", "Verificación"],
-    metricImages: "Imágenes", metricLayers: "Capas", metricRate: "Velocidad", metricEdition: "Edición", metricEvents: "Eventos", metricChanges: "Cambios", metricSent: "enviados", help: "l cambiar idioma · c cambiar edición · q salir",
+    metricImages: "Imágenes", metricLayers: "Capas", metricRate: "Velocidad", metricEdition: "Edición", metricEvents: "Eventos", metricChanges: "Cambios", metricSent: "enviados", help: "l abrir panel de idioma · c cambiar edición · q salir",
     stages: { preflight: "Comprobando el equipo", download: "Descargando imágenes de ejecución", configure: "Escribiendo la configuración aislada", start: "Iniciando servicios" },
     actions: actionCopy(
       ["Instalar LinkSense", "Preparar un despliegue aislado"], ["Estado del servicio", "Consultar la instalación actual"], ["Diagnóstico de salud", "Comprobar el equipo y los servicios"], ["Comprobar red", "Verificar el registro y la versión"],
@@ -106,11 +106,11 @@ const copies: Record<Locale, UiCopy> = {
   },
   "pt-BR": {
     subtitle: "Gerenciador nativo de instalação  /  tui", live: "● ATIVO", ready: "● PRONTO", chooseOperation: "Escolha uma operação", edition: "Edição", core: "Core", full: "Full",
-    navigation: "↑↓ navegar  enter executar  c alternar edição  l mudar idioma  q sair", simulationMode: "Modo de simulação · o host não será alterado", runningInstaller: "Executando o instalador incluído", preparing: "Preparando",
+    navigation: "↑↓ navegar  enter executar  c alternar edição  l abrir painel de idioma  q sair", simulationMode: "Modo de simulação · o host não será alterado", runningInstaller: "Executando o instalador incluído", preparing: "Preparando",
     eventUpdates: (count) => `${count} atualizações de eventos recebidas`, noChanges: "Nenhuma alteração foi feita", returnMenu: "enter voltar ao menu", quit: "q sair", images: (current, total) => `Imagens  ${current}/${total}`, layer: "Camada", networkPassed: "Verificação de integridade do gateway concluída", stage: "Etapa",
     simulationComplete: "A simulação foi concluída sem alterar este host", installationComplete: "Instalação concluída", failure: (message) => `Falha: ${message}`,
     operation: "Operação", environment: "Ambiente", simulation: "simulação", production: "produção", checklist: ["Pré-verificação", "Download", "Configuração", "Integridade", "Início", "Verificação"],
-    metricImages: "Imagens", metricLayers: "Camadas", metricRate: "Velocidade", metricEdition: "Edição", metricEvents: "Eventos", metricChanges: "Alterações", metricSent: "enviados", help: "l mudar idioma · c alternar edição · q sair",
+    metricImages: "Imagens", metricLayers: "Camadas", metricRate: "Velocidade", metricEdition: "Edição", metricEvents: "Eventos", metricChanges: "Alterações", metricSent: "enviados", help: "l abrir painel de idioma · c alternar edição · q sair",
     stages: { preflight: "Verificando o host", download: "Baixando imagens de runtime", configure: "Gravando a configuração isolada", start: "Iniciando serviços" },
     actions: actionCopy(
       ["Instalar o LinkSense", "Preparar uma implantação isolada"], ["Status do serviço", "Inspecionar a instalação atual"], ["Diagnóstico de integridade", "Verificar o host e os serviços"], ["Verificação de rede", "Verificar o registro e a versão"],
@@ -121,11 +121,11 @@ const copies: Record<Locale, UiCopy> = {
   },
   "fr-FR": {
     subtitle: "Gestionnaire d’installation natif  /  tui", live: "● EN COURS", ready: "● PRÊT", chooseOperation: "Choisissez une opération", edition: "Édition", core: "Core", full: "Full",
-    navigation: "↑↓ naviguer  enter exécuter  c changer d’édition  l changer de langue  q quitter", simulationMode: "Mode simulation · l’hôte reste inchangé", runningInstaller: "Exécution de l’installeur intégré", preparing: "Préparation",
+    navigation: "↑↓ naviguer  enter exécuter  c changer d’édition  l ouvrir le panneau de langue  q quitter", simulationMode: "Mode simulation · l’hôte reste inchangé", runningInstaller: "Exécution de l’installeur intégré", preparing: "Préparation",
     eventUpdates: (count) => `${count} mises à jour reçues`, noChanges: "Aucune modification effectuée", returnMenu: "enter revenir au menu", quit: "q quitter", images: (current, total) => `Images  ${current}/${total}`, layer: "Couche", networkPassed: "Vérification de santé de la passerelle réussie", stage: "Étape",
     simulationComplete: "Simulation terminée sans modifier cet hôte", installationComplete: "Installation terminée", failure: (message) => `Échec : ${message}`,
     operation: "Opération", environment: "Environnement", simulation: "simulation", production: "production", checklist: ["Précontrôle", "Téléchargement", "Configuration", "Santé", "Démarrage", "Vérification"],
-    metricImages: "Images", metricLayers: "Couches", metricRate: "Débit", metricEdition: "Édition", metricEvents: "Événements", metricChanges: "Changements", metricSent: "envoyés", help: "l changer de langue · c changer d’édition · q quitter",
+    metricImages: "Images", metricLayers: "Couches", metricRate: "Débit", metricEdition: "Édition", metricEvents: "Événements", metricChanges: "Changements", metricSent: "envoyés", help: "l ouvrir le panneau de langue · c changer d’édition · q quitter",
     stages: { preflight: "Vérification de l’hôte", download: "Téléchargement des images d’exécution", configure: "Écriture de la configuration isolée", start: "Démarrage des services" },
     actions: actionCopy(
       ["Installer LinkSense", "Préparer un déploiement isolé"], ["État du service", "Inspecter l’installation actuelle"], ["Diagnostic de santé", "Vérifier l’hôte et les services"], ["Vérification réseau", "Vérifier le registre et la version"],
@@ -136,11 +136,11 @@ const copies: Record<Locale, UiCopy> = {
   },
   "ja-JP": {
     subtitle: "ネイティブインストールマネージャー  /  tui", live: "● 実行中", ready: "● 準備完了", chooseOperation: "操作を選択", edition: "エディション", core: "Core", full: "Full",
-    navigation: "↑↓ 移動  enter 実行  c エディション切替  l 言語切替  q 終了", simulationMode: "シミュレーション · ホストは変更されません", runningInstaller: "組み込みインストーラーを実行中", preparing: "準備中",
+    navigation: "↑↓ 移動  enter 実行  c エディション切替  l 言語パネルを開く  q 終了", simulationMode: "シミュレーション · ホストは変更されません", runningInstaller: "組み込みインストーラーを実行中", preparing: "準備中",
     eventUpdates: (count) => `${count} 件のイベント更新を受信`, noChanges: "変更はありません", returnMenu: "enter メニューに戻る", quit: "q 終了", images: (current, total) => `イメージ  ${current}/${total}`, layer: "レイヤー", networkPassed: "ゲートウェイのヘルスチェックに成功", stage: "ステージ",
     simulationComplete: "シミュレーションが完了しました。ホストは変更されていません", installationComplete: "インストールが完了しました", failure: (message) => `失敗：${message}`,
     operation: "操作", environment: "環境", simulation: "シミュレーション", production: "本番", checklist: ["事前確認", "ダウンロード", "構成", "ヘルスチェック", "起動", "検証"],
-    metricImages: "イメージ", metricLayers: "レイヤー", metricRate: "速度", metricEdition: "エディション", metricEvents: "イベント", metricChanges: "変更", metricSent: "送信済み", help: "l 言語切替 · c エディション切替 · q 終了",
+    metricImages: "イメージ", metricLayers: "レイヤー", metricRate: "速度", metricEdition: "エディション", metricEvents: "イベント", metricChanges: "変更", metricSent: "送信済み", help: "l 言語パネルを開く · c エディション切替 · q 終了",
     stages: { preflight: "ホストの準備状態を確認", download: "実行イメージを取得", configure: "分離構成を書き込み", start: "サービスを起動" },
     actions: actionCopy(
       ["LinkSense をインストール", "新しい分離環境を構築"], ["サービス状態", "現在のインストールを確認"], ["ヘルス診断", "ホストとサービスの準備状態を確認"], ["ネットワーク確認", "レジストリとリリースへの接続を確認"],
@@ -149,6 +149,74 @@ const copies: Record<Locale, UiCopy> = {
       ["初期化資格情報", "一度だけ使う設定資格情報を表示"], ["アンインストール", "データを残してサービスを削除"],
     ),
   },
+}
+
+export interface ScreenCopy {
+  welcome: string
+  operations: string
+  tools: string
+  host: string
+  notInstalled: string
+  latest: string
+  preflightTitle: string
+  preflightDescription: string
+  readyToInstall: string
+  completeTitle: string
+  credentialHint: string
+  credentialSimulation: string
+  copyCredential: string
+  copied: string
+  openAddress: string
+  backHome: string
+  errorTitle: string
+  retry: string
+  languageTitle: string
+  languageDescription: string
+  applyLanguage: string
+  cancelLanguage: string
+}
+
+const screenCopies: Record<Locale, ScreenCopy> = {
+  "zh-CN": {
+    welcome: "欢迎使用 LinkSense", operations: "常用操作", tools: "工具", host: "主机状态", notInstalled: "尚未安装", latest: "最新版本",
+    preflightTitle: "安装前检查", preflightDescription: "确认主机环境和安装参数，然后开始安装。", readyToInstall: "可以开始安装", completeTitle: "安装完成",
+    credentialHint: "请保存此 credential，用它创建第一个管理员。初始化后不会再次显示。", credentialSimulation: "这是 simulate 使用的示例值，不是真实凭据。", copyCredential: "复制 credential", copied: "已复制",
+    openAddress: "打开访问地址", backHome: "返回首页", errorTitle: "安装失败", retry: "重试", languageTitle: "选择语言", languageDescription: "使用 ↑↓ 选择语言，按 Enter 应用。", applyLanguage: "应用语言", cancelLanguage: "取消",
+  },
+  "en-US": {
+    welcome: "Welcome to LinkSense", operations: "Operations", tools: "Tools", host: "Host status", notInstalled: "Not installed", latest: "Latest release",
+    preflightTitle: "Preflight", preflightDescription: "Review host readiness and install settings before starting.", readyToInstall: "Ready to install", completeTitle: "Installation complete",
+    credentialHint: "Save this credential to create the first administrator. It will not be shown again after initialization.", credentialSimulation: "This is a simulate-only example, not a real credential.", copyCredential: "Copy credential", copied: "Copied",
+    openAddress: "Open address", backHome: "Return home", errorTitle: "Installation failed", retry: "Retry", languageTitle: "Choose language", languageDescription: "Use ↑↓ to choose a language, then press Enter to apply.", applyLanguage: "Apply language", cancelLanguage: "Cancel",
+  },
+  "es-ES": {
+    welcome: "Bienvenido a LinkSense", operations: "Operaciones", tools: "Herramientas", host: "Estado del equipo", notInstalled: "No instalado", latest: "Última versión",
+    preflightTitle: "Precomprobación", preflightDescription: "Revisa el equipo y la configuración antes de comenzar.", readyToInstall: "Listo para instalar", completeTitle: "Instalación completada",
+    credentialHint: "Guarda esta credencial para crear el primer administrador. No volverá a mostrarse tras la inicialización.", credentialSimulation: "Este es un ejemplo de simulate, no una credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
+    openAddress: "Abrir dirección", backHome: "Volver al inicio", errorTitle: "Error de instalación", retry: "Reintentar", languageTitle: "Elegir idioma", languageDescription: "Usa ↑↓ para elegir un idioma y pulsa Enter para aplicarlo.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
+  },
+  "pt-BR": {
+    welcome: "Bem-vindo ao LinkSense", operations: "Operações", tools: "Ferramentas", host: "Status do host", notInstalled: "Não instalado", latest: "Versão mais recente",
+    preflightTitle: "Pré-verificação", preflightDescription: "Revise o host e as configurações antes de iniciar.", readyToInstall: "Pronto para instalar", completeTitle: "Instalação concluída",
+    credentialHint: "Salve esta credencial para criar o primeiro administrador. Ela não será exibida novamente após a inicialização.", credentialSimulation: "Este é um exemplo somente do simulate, não uma credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
+    openAddress: "Abrir endereço", backHome: "Voltar ao início", errorTitle: "Falha na instalação", retry: "Tentar novamente", languageTitle: "Escolher idioma", languageDescription: "Use ↑↓ para escolher um idioma e pressione Enter para aplicar.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
+  },
+  "fr-FR": {
+    welcome: "Bienvenue dans LinkSense", operations: "Opérations", tools: "Outils", host: "État de l’hôte", notInstalled: "Non installé", latest: "Dernière version",
+    preflightTitle: "Précontrôle", preflightDescription: "Vérifiez l’hôte et les paramètres avant de commencer.", readyToInstall: "Prêt à installer", completeTitle: "Installation terminée",
+    credentialHint: "Enregistrez cet identifiant pour créer le premier administrateur. Il ne sera plus affiché après l’initialisation.", credentialSimulation: "Ceci est un exemple de simulation, pas un identifiant réel.", copyCredential: "Copier l’identifiant", copied: "Copié",
+    openAddress: "Ouvrir l’adresse", backHome: "Retour à l’accueil", errorTitle: "Échec de l’installation", retry: "Réessayer", languageTitle: "Choisir la langue", languageDescription: "Utilisez ↑↓ puis appuyez sur Entrée pour appliquer.", applyLanguage: "Appliquer la langue", cancelLanguage: "Annuler",
+  },
+  "ja-JP": {
+    welcome: "LinkSense へようこそ", operations: "操作", tools: "ツール", host: "ホストの状態", notInstalled: "未インストール", latest: "最新リリース",
+    preflightTitle: "事前確認", preflightDescription: "開始前にホストの準備状態と設定を確認します。", readyToInstall: "インストール可能", completeTitle: "インストール完了",
+    credentialHint: "この credential を保存して最初の管理者を作成してください。初期化後は再表示されません。", credentialSimulation: "これは simulate 専用の例で、実際の credential ではありません。", copyCredential: "credential をコピー", copied: "コピーしました",
+    openAddress: "アドレスを開く", backHome: "ホームに戻る", errorTitle: "インストールに失敗しました", retry: "再試行", languageTitle: "言語を選択", languageDescription: "↑↓ で選択し、Enter で適用します。", applyLanguage: "言語を適用", cancelLanguage: "キャンセル",
+  },
+}
+
+export function screenCopy(locale: Locale): ScreenCopy {
+  return screenCopies[locale]
 }
 
 export function resolveLocale(value?: string): Locale {

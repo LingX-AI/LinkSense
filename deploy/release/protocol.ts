@@ -8,6 +8,7 @@ export type ManagerEvent =
   | { type: "layer"; image?: string; current: number; total: number; bytes?: number; rate?: number }
   | { type: "release"; version?: string }
   | { type: "network"; status?: string }
+  | { type: "credential"; status: "pending" | "expired" | "not_required"; credential?: string }
   | { type: "failure"; message: string }
   | { type: "finish"; ok: boolean; message?: string }
 
@@ -18,6 +19,22 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
   line = line.trim()
   if (!line) return undefined
   if (!line.startsWith("LINKSENSE_EVENT ")) {
+    try {
+      const value: unknown = JSON.parse(line)
+      if (value && typeof value === "object") {
+        const event = value as Record<string, unknown>
+        const keys = Object.keys(event)
+        if (keys.length > 0 && keys.every((key) => key === "status" || key === "credential") && ["pending", "expired", "not_required"].includes(String(event.status))) {
+          const status = event.status as "pending" | "expired" | "not_required"
+          if (status !== "pending") return { type: "credential", status }
+          if (typeof event.credential === "string" && /^[0-9a-f]{64}$/.test(event.credential)) {
+            return { type: "credential", status, credential: event.credential }
+          }
+        }
+      }
+    } catch {
+      // Legacy text events are parsed below.
+    }
     const fields = line.split(" ")
     const kind = fields[0]
     const number = (value: string | undefined) => value && /^\d+$/.test(value) ? Number(value) : undefined
@@ -54,6 +71,14 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
         return { type: "release", version: typeof event.version === "string" ? event.version : undefined }
       case "network":
         return { type: "network", status: typeof event.status === "string" ? event.status : undefined }
+      case "credential": {
+        const status = event.status
+        if (!["pending", "expired", "not_required"].includes(String(status))) return undefined
+        if (status !== "pending") return { type: "credential", status: status as "expired" | "not_required" }
+        return typeof event.credential === "string" && /^[0-9a-f]{64}$/.test(event.credential)
+          ? { type: "credential", status: "pending", credential: event.credential }
+          : undefined
+      }
       case "failure":
         return typeof event.message === "string" ? { type: "failure", message: event.message } : undefined
       case "finish":
@@ -66,7 +91,7 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
   }
 }
 
-export function simulationEvents(edition: Edition, locale: Locale = "zh-CN"): ManagerEvent[] {
+export function simulationEvents(edition: Edition, locale: Locale = "zh-CN", includeCredential = true): ManagerEvent[] {
   const copy = copyFor(locale)
   const images = edition === "full" ? 6 : 3
   return [
@@ -79,6 +104,7 @@ export function simulationEvents(edition: Edition, locale: Locale = "zh-CN"): Ma
     { type: "network", status: copy.networkPassed },
     { type: "stage", name: "start", status: copy.stages.start, progress: 0.88 },
     { type: "release", version: "simulation" },
+    ...(includeCredential ? [{ type: "credential" as const, status: "pending" as const, credential: "0000000000000000000000000000000000000000000000000000000000000000" }] : []),
     { type: "finish", ok: true, message: copy.simulationComplete },
   ]
 }
