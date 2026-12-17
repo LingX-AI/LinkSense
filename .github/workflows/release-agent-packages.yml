@@ -163,23 +163,24 @@ jobs:
         with:
           pattern: agent-packages-*
           merge-multiple: true
-          path: packages
+          # The checkout already contains packages/ai-adapter and packages/shared.
+          path: ${{ runner.temp }}/packages
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: verified-digests
-      - run: sha256sum packages/*.tar.gz | diff -u verified.sha256 -
+      - run: (cd "$RUNNER_TEMP" && sha256sum packages/*.tar.gz) | diff -u verified.sha256 -
       - name: Sign the package manifest
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: ${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}
-        run: node scripts/agent-package-release.mjs packages "$TAG"
+        run: node scripts/agent-package-release.mjs "$RUNNER_TEMP/packages" "$TAG"
       - name: Publish versioned Agent packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           NOTES: ${{ inputs.notes }}
-        run: gh release create "$TAG" packages/* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
+        run: gh release create "$TAG" "$RUNNER_TEMP/packages/"* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
 
   mirror:
     needs: [prepare, publish]

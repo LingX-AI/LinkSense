@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 
 import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
@@ -100,6 +100,45 @@ test("a missing, empty, linked or unexpected package is never signed", async t =
   writeFileSync(target, "archive");
   writeFileSync(join(root, "unknown"), "bad");
   await assert.rejects(packageManifest(root), /Unexpected Agent release files/u);
+});
+
+test("the publish job signs only scanned archives alongside a checkout with workspace packages", t => {
+  const { scan, publish } = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8")).jobs;
+  const archives = fixture(t);
+  const checkout = mkdtempSync(join(tmpdir(), "agent-publish-"));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  mkdirSync(join(checkout, "packages/shared"), { recursive: true });
+  for (const file of ["scripts/agent-package-release.mjs", "scripts/agent-runtime-release.mjs",
+    "packages/ai-adapter/package.json", "packages/ai-adapter/src/versions.ts"]) cpSync(file, join(checkout, file));
+  const temp = join(checkout, "runner temp");
+  const downloadPath = job => job.steps.find(step => step.with?.pattern === "agent-packages-*").with.path;
+  const staged = resolve(checkout, downloadPath(publish).replace("${{ runner.temp }}", temp));
+  cpSync(archives, staged, { recursive: true });
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const env = {
+    PATH: process.env.PATH, RUNNER_TEMP: temp, TAG: "agent-packages-v" + AGENT_RUNTIME_VERSION.version,
+    GITHUB_SHA: "example", NOTES: "example",
+    LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+  };
+  const run = (script, cwd = checkout) => spawnSync("bash", ["-euc", script], { cwd, env, encoding: "utf8" });
+  const digest = scan.steps.find(step => step.run?.includes("> verified.sha256")).run.trim().split("\n").at(-1);
+  const check = publish.steps.find(step => step.run?.includes("diff -u verified.sha256")).run;
+  const sign = publish.steps.find(step => step.env?.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY).run;
+  const scanRoot = join(temp, "scan");
+  cpSync(archives, join(scanRoot, downloadPath(scan)), { recursive: true });
+  assert.equal(run(digest, scanRoot).status, 0);
+  cpSync(join(scanRoot, "verified.sha256"), join(checkout, "verified.sha256"));
+  const result = run(`${check}\n${sign}`);
+  assert.equal(result.status, 0, result.stderr);
+  const command = publish.steps.at(-1).run;
+  const release = run(`gh() { printf '%s\\n' "$@"; }\n${command}`);
+  assert.equal(release.status, 0, release.stderr);
+  const args = release.stdout.trim().split("\n");
+  const files = args.slice(args.indexOf(env.TAG) + 1, args.indexOf("--latest=false"));
+  assert.deepEqual(files.sort(), [...readdirSync(archives), "agent-packages.json"].map(name => join(staged, name)).sort());
+  writeFileSync(join(staged, readdirSync(archives)[0]), "tampered");
+  assert.notEqual(run(check).status, 0);
 });
 
 test("only a gated manual release signs both verified native builds, without taking over latest", () => {
