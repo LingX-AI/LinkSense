@@ -1547,7 +1547,8 @@ host_check_project_directory() {
     --format '{{.ID}}:{{.Label "com.docker.compose.project.working_dir"}}') || return 1
   [ -n "$host_project_users" ] || return 0
   while IFS=: read -r host_project_id host_project_dir; do
-    [ -n "$host_project_id" ] && [ "$host_project_dir" = "$install_root" ] || return 1
+    [ -n "$host_project_id" ] || return 1
+    [ "$host_project_dir" = "$install_root" ] || return 2
   done <<EOF
 $host_project_users
 EOF

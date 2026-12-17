@@ -14,6 +14,10 @@ export function actionsFor(host: Host, upgrade = false): ActionId[] {
     case "pending": return ["resume", "status", "network", "diagnose"]
     case "retained": return ["repair", "network", "diagnose"]
     case "starting": return ["status", "stop", "network", "diagnose"]
+    case "project-conflict":
+    case "project-conflict-stopped":
+    case "project-conflict-running":
+      return ["status", ...checks]
     case "stopped":
     case "running":
     case "ready": {
@@ -44,12 +48,12 @@ export function simulationRelease(host: Host): string | undefined {
   return undefined
 }
 
-export function simulatedHost(host: Host, action: ActionId, edition: Edition, port?: number): Host {
+export function simulatedHost(host: Host, action: ActionId, edition: Edition, port?: number, purge = false): Host {
   switch (action) {
     case "install": return { type: "status", code: "ready", edition, version: simulationRelease(host), port: port ?? 18081 }
     case "upgrade": return { ...host, code: "ready", version: simulationRelease(host) }
     case "convert": return { ...host, code: "ready", edition }
-    case "uninstall": return { ...host, code: "retained" }
+    case "uninstall": return purge ? { type: "status", code: "fresh" } : { ...host, code: "retained" }
     case "stop": return { ...host, code: "stopped" }
     case "start": case "restart": case "repair": case "resume": return { ...host, code: "ready" }
     default: return host

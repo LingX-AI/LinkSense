@@ -62,7 +62,7 @@ export function parseManagerEvent(line: string, overview = false, diagnosticRoot
         }
         if ((edition === "core" || edition === "full") && typeof version === "string" && /^v\d+\.\d+\.\d+$/.test(version)
           && typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535) {
-          if (typeof state === "string" && /^(ready|starting|running|stopped|pending|retained|legacy|legacy-pending|unknown)$/.test(state)) {
+          if (typeof state === "string" && /^(ready|starting|running|stopped|pending|retained|legacy|legacy-pending|project-conflict(-stopped|-running)?|docker-unavailable|docker-context|compose-unavailable|invalid-runtime|inventory-unavailable|unknown)$/.test(state)) {
             const address = event.public_base_url
             if (overview && typeof address === "string" && address.length <= 300 &&
               /^https?:\/\/(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$/.test(address)) {
