@@ -88,7 +88,7 @@
 .quote-draft-note,
 .sent-quote-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quote-draft-note { margin-inline-start: auto; max-width: 38%; font-size: 11px; }
-.sent-quote { margin-block: 3px; font-size: 12px; }
+.sent-quote { max-width: 100%; margin-block: 3px; font-size: 12px; }
 .sent-quote summary {
   display: flex;
   align-items: center;

@@ -39,6 +39,13 @@ try {
     JSON.stringify([{ type: 'text', text: 'User bubble text that should be quotable.' }]), 'done', now)
   insert.run('selection-assistant', task.id, 'assistant', 'codex',
     JSON.stringify([{ type: 'text', text: 'Assistant paragraph with selectable words for quoting.' }]), 'done', now)
+  const longProse = '请逐条解释这段引用里的限制条件、依赖关系、验证方式和可能出现的边界情况，并保留所有原始术语，不要省略任何细节。'.repeat(6)
+  const longToken = 'QUOTE_TOKEN_' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.repeat(14)
+  const later = new Date(Date.parse(now) + 1000).toISOString()
+  const longPrompt = [longProse, longToken, 'Short quote text'].map(text => '> ' + text).join('\n\n')
+  insert.run('long-quote-user', task.id, 'user', 'codex', JSON.stringify([{ type: 'text', text: longPrompt }]), 'done', later)
+  insert.run('long-quote-assistant', task.id, 'assistant', 'codex',
+    JSON.stringify([{ type: 'text', text: 'Long side-chat source reply with 中文 and an unbroken token ' + 'Z'.repeat(900) }]), 'done', later)
   database.close()
 
   await page.reload()
@@ -47,6 +54,7 @@ try {
   await page.locator('.msg-user .bubble').waitFor()
 
   const dragSelect = async (selector, word) => {
+    await page.locator(selector).first().evaluate(node => node.scrollIntoView({ block: 'center' }))
     const bounds = await page.locator(selector).first().evaluate((node, target) => {
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
       let text = null
@@ -222,6 +230,71 @@ try {
   await waitForHighlight('linksense-draft-quotes', [])
   assert.equal(errors.length, 0, errors.join('\n'))
   console.log('Mouse drag, double-click and paragraph selection keep quoted text highlighted and editable')
+
+  const longStack = page.locator('.msg-user-stack').filter({ has: page.locator('.sent-quote') }).last()
+  const quoteBounds = async (locator, label) => {
+    const { stack, rows } = await locator.evaluate(stack => {
+      const box = element => element.getBoundingClientRect().toJSON()
+      return {
+        stack: { ...box(stack), scrollWidth: stack.scrollWidth, clientWidth: stack.clientWidth },
+        rows: [...stack.querySelectorAll('.sent-quote')].map(row => {
+          const summary = row.querySelector('summary')
+          const preview = row.querySelector('.sent-quote-preview')
+          return { ...box(row), icon: box(summary.querySelector('svg')), chevron: box(summary.querySelector('.sent-quote-chevron')),
+            preview: { ...box(preview), scrollWidth: preview.scrollWidth, clientWidth: preview.clientWidth } }
+        }),
+      }
+    })
+    const longRows = rows.length === 3 ? rows.slice(0, 2) : rows
+    assert.ok(rows.length === 1 || rows.length === 3, `${label}: expected quote rows`)
+    assert.ok(stack.scrollWidth <= stack.clientWidth + 1, `${label}: collapsed quotes stay within container`)
+    assert.ok(rows.every(row => row.left >= stack.left - 0.5 && row.right <= stack.right + 0.5 && row.height <= 28 &&
+      row.icon.left >= row.left && row.chevron.width >= 12 && row.chevron.right <= row.right),
+    `${label}: collapsed rows stay inside with both icons visible`)
+    assert.ok(longRows.every(row => row.preview.scrollWidth > row.preview.clientWidth), `${label}: long quote previews truncate`)
+    if (rows.length === 3) assert.ok(rows[2].width < stack.width - 20 && rows[2].width < rows[0].width &&
+      rows[2].preview.scrollWidth <= rows[2].preview.clientWidth + 1, `${label}: short quote keeps its natural width`)
+  }
+  for (const [width, height] of [[1200, 800], [760, 700]]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height])
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height])
+    await longStack.scrollIntoViewIfNeeded()
+    await quoteBounds(longStack, `main chat ${width}px`)
+  }
+  const firstQuote = longStack.locator('.sent-quote').first()
+  await firstQuote.locator('summary').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(element => element.open, await firstQuote.elementHandle())
+  const expanded = await firstQuote.evaluate(details => {
+    const quote = details.querySelector('blockquote')
+    quote.scrollTop = quote.scrollHeight
+    return {
+      preview: getComputedStyle(details.querySelector('.sent-quote-preview')).display,
+      text: quote.textContent,
+      row: details.getBoundingClientRect().toJSON(), box: quote.getBoundingClientRect().toJSON(),
+      height: quote.clientHeight, scrollHeight: quote.scrollHeight, scrollTop: quote.scrollTop,
+      maxHeight: parseFloat(getComputedStyle(quote).maxHeight),
+      horizontalOverflow: quote.scrollWidth - quote.clientWidth,
+    }
+  })
+  assert.equal(expanded.preview, 'none', 'expanded quote hides its preview')
+  assert.equal(expanded.text, longProse, 'expanded quote keeps the full content')
+  assert.ok(expanded.maxHeight <= 100 && expanded.height <= 100 && expanded.scrollHeight > expanded.height && expanded.scrollTop > 0,
+    `expanded long quote scrolls vertically within 100px ${JSON.stringify(expanded)}`)
+  assert.equal(expanded.horizontalOverflow, 0, 'expanded quote has no horizontal overflow')
+  assert.ok(expanded.box.left >= expanded.row.left - 0.5 && expanded.box.right <= expanded.row.right + 0.5, 'expanded quote stays within its row')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(element => !element.open, await firstQuote.elementHandle())
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 800))
+  await page.waitForFunction(() => innerWidth === 1200)
+  const longAssistant = page.locator('.msg-assistant').filter({ hasText: 'Long side-chat source reply' })
+  await longAssistant.scrollIntoViewIfNeeded()
+  await longAssistant.hover()
+  await longAssistant.getByRole('button', { name: 'Ask in side chat', exact: true }).click()
+  const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
+  await side.locator('.side-chat-composer .sent-quote').waitFor()
+  await quoteBounds(side.locator('.side-chat-composer'), 'side-chat composer')
+  assert.equal(errors.length, 0, errors.join('\n'))
 } finally {
   if (app) await app.close()
   await rm(directory, { recursive: true, force: true })
