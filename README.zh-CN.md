@@ -14,7 +14,7 @@
 
 LinkSense 是面向组织的开源 AI 工作空间，让团队充分利用先进的 AI Agent 能力，同时掌握技术、数据、安全与治理的控制权。
 
-https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
+https://github.com/user-attachments/assets/c4d21f22-05d8-4fb8-9df3-71e56d05437b
 
 > [!TIP]
 > **无需安装，先试用 LinkSense。** [注册在线体验账号](https://explore.linksense.org/register)，以普通成员身份体验。体验账号不具备管理员权限；如需体验管理员功能，请[自行部署](#快速开始)。

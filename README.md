@@ -14,7 +14,7 @@
 
 LinkSense is an open-source AI workspace for organizations, empowering teams with advanced AI agent capabilities while maintaining control over their technology, data, security, and governance.
 
-https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
+https://github.com/user-attachments/assets/a9f5f817-146f-4272-9b5f-4d7bc3b5ad6f
 
 > [!TIP]
 > **Try LinkSense without installing it.** [Register for the hosted demo](https://explore.linksense.org/register) and use it as a regular member. Demo accounts have no administrator permissions; to explore the administrator experience, [deploy your own instance](#quick-start).
