@@ -727,16 +727,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        edition: [core, full]
-        cpu-mode: [strict, compatible]
-        platform:
-          - architecture: amd64
-            label: ubuntu-24
-            runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
-          - architecture: arm64
-            label: ubuntu-24
-            runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
         include:
+          # Keep one fast representative for each release dimension. Additional
+          # Ubuntu and CentOS lifecycle coverage remains in installer-smoke.yml.
+          - edition: core
+            cpu-mode: strict
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: compatible
+            platform:
+              architecture: amd64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}
+          - edition: full
+            cpu-mode: strict
+            platform:
+              architecture: arm64
+              label: ubuntu-24
+              runner: ${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}
           - edition: core
             cpu-mode: strict
             platform:

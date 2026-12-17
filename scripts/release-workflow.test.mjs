@@ -475,14 +475,20 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run, /docling\) docker run --rm --network none --env DOCLING_SERVE_ENG_KIND=rq --env DOCLING_SERVE_ENG_RQ_REDIS_URL=redis:\/\/127\.0\.0\.1:6379\/0/u)
 })
 
-test("publication requires real Core and Full installations on both native architectures", () => {
+test("publication requires representative Core and Full installations across release dimensions", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
-  assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
-  assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
-  const legacyUbuntu = gate.strategy.matrix.include.find(
+  const matrix = gate.strategy.matrix.include
+  assert.deepEqual(matrix.map(entry => [entry.edition, entry["cpu-mode"], entry.platform.architecture, entry.platform.runner]), [
+    ["core", "strict", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "compatible", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
+    ["full", "strict", "arm64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}"],
+    ["core", "strict", "amd64", "ubuntu-22.04"],
+  ])
+  const legacyUbuntu = matrix.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
   )
   assert.equal(legacyUbuntu.edition, "core")

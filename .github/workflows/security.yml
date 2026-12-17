@@ -28,9 +28,10 @@ jobs:
         run: scripts/run-gitleaks.sh
 
   production-audit:
-    # CI audits every pull request and main push. Keep this scheduled run so new
-    # advisories are still detected when the repository has not changed.
-    if: github.event_name == 'schedule'
+    # Pull requests use dependency-review. Run the registry audit on main and
+    # on the weekly schedule so it remains a release prerequisite without
+    # duplicating the fast PR gate.
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -54,7 +55,10 @@ jobs:
           fail-on-severity: high
 
   codeql:
-    if: github.event.repository.visibility == 'public'
+    # CodeQL remains a main, public-repository, and scheduled gate. Running it
+    # for every pull request adds minutes to feedback while the same source is
+    # analyzed again after merge.
+    if: github.event.repository.visibility == 'public' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

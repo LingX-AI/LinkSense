@@ -48,6 +48,9 @@ jobs:
 
   native-scripts:
     name: Scripts (${{ matrix.runner }})
+    # Cross-platform hosts run on main and manual dispatch. PRs keep the fast
+    # gateway smoke below and avoid waiting for five hosted OS runners.
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
@@ -72,6 +75,9 @@ jobs:
 
   distribution-scripts:
     name: Container scripts (${{ matrix.distribution }})
+    # Distribution image pulls are release coverage and do not belong in the
+    # pull-request critical path.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
