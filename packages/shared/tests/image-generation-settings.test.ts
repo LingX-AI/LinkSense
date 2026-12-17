@@ -6,6 +6,7 @@ import {
   imageGenerationInputImageSchema,
   imageEditingLimits,
   imageGenerationRequestSchema,
+  imageGenerationTimeouts,
   imageGenerationToolRequestSchema,
   updateImageGenerationSettingsSchema,
   discoverImageGenerationModelsInputSchema,
@@ -22,6 +23,14 @@ const settings = {
 
 describe("image editing requests", () => {
   const request = { prompt: "Change the background to a beach", image_name: "Beach portrait" }
+
+  it("allows the full inference duration and leaves each outer relay time to forward errors", () => {
+    const { inferenceMs, apiProxyMs, workerRelayMs, mcpHelperMs } = imageGenerationTimeouts
+    expect(inferenceMs).toBe(600_000)
+    expect(apiProxyMs).toBeGreaterThan(inferenceMs)
+    expect(workerRelayMs).toBeGreaterThan(apiProxyMs)
+    expect(mcpHelperMs).toBeGreaterThan(workerRelayMs)
+  })
 
   it("accepts task image paths without allowing inline bytes in tool arguments", () => {
     expect(imageGenerationToolRequestSchema.parse({ ...request, input_images: ["attachments/photo.png"] }).input_images).toEqual(["attachments/photo.png"])
