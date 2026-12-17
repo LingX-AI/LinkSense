@@ -6,7 +6,7 @@ import { previewUninstall, runEngine, runInteractiveAction, type PurgeScope } fr
 import { drawInstallProgress } from "./install-progress.js"
 import { drawNetworkCheck } from "./network.js"
 import { drawPreflightChecks, nextPreflightPhase } from "./preflight.js"
-import { spinnerMark } from "./spinner.js"
+import { busyLabel, spinnerMark } from "./spinner.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
 import { failureAdvice } from "./failures.js"
@@ -150,11 +150,12 @@ function hostHelp(state: State, locale: Locale, screen: ReturnType<typeof screen
 
 function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, locale: Locale) {
   const width = Math.min(90, frame.rect.columns)
+  const reduced = process.env.REDUCE_MOTION === "1"
   const compact = width < 51 || frame.rect.rows < 13 || widthOf(screen.welcome + "  ·  " + copy.simulation) > width - 21
   const x = compact ? 2 : 20
   const y = compact ? 0 : 1
   if (!compact) {
-    drawBrandMark(frame, 2, 0, false, process.env.REDUCE_MOTION === "1" || Boolean(process.env.NO_COLOR))
+    drawBrandMark(frame, 2, 0, false, reduced || Boolean(process.env.NO_COLOR))
   }
   const room = width - x - 1
   const title = state.simulate ? screen.welcome + "  ·  " + copy.simulation : screen.welcome
@@ -167,7 +168,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
   const separate = !!identity && widthOf("● " + label + identity) > room
   text(frame, x, y + 1, fit("● " + label + (separate ? "" : identity), room),
     host.code === "ready" ? green : help ? danger : accent)
-  const release = state.latest ? screen.latest + "  " + state.latest : state.lookup === "checking" ? screen.checking
+  const release = state.latest ? screen.latest + "  " + state.latest : state.lookup === "checking" ? busyLabel(frame, screen.checking, reduced)
     : state.lookup === "failed" ? screen.updateFailed : state.lookup === "current" ? screen.current : ""
   text(frame, x, y + 2, fit(separate ? identity.slice(5) : release, room), state.upgrade ? green : muted)
 
@@ -247,8 +248,8 @@ function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyF
   if (action === "network") return drawNetworkCheck(frame, body, screen, state.networkResults, reduced)
   const room = body.columns - 4
   if (action !== "install") {
-    const mark = state.running ? spinnerMark(frame, reduced) : "●"
-    text(frame, 2, body.y + 1, fit(`${mark} ${state.status}`, room), accent)
+    const label = state.running ? busyLabel(frame, state.status, reduced) : `● ${state.status}`
+    text(frame, 2, body.y + 1, fit(label, room), accent)
     return
   }
   spring.to(state.progress)
@@ -342,7 +343,7 @@ function renderError(frame: Frame, state: State, copy: ReturnType<typeof copyFor
   const status = state.setupStatus
   if (status === "waiting") {
     if (setup?.kind === "download") write(screen.manualDocker)
-    write(process.platform === "linux" ? screen.startingEngine : screen.dockerWait, green)
+    write(busyLabel(frame, process.platform === "linux" ? screen.startingEngine : screen.dockerWait, process.env.REDUCE_MOTION === "1"), green)
   } else {
     const problem = setup?.kind === "install" ? screen.engineMissing : setup?.kind === "start" ? screen.engineStopped : cause
     write("× " + (status ? screen[status] : problem), danger)
