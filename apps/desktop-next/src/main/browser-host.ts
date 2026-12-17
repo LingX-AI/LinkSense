@@ -29,18 +29,21 @@ class TaskBrowser {
   private activeCall?: AbortSignal
   private clientPromise?: Promise<Client>
   private official?: Awaited<ReturnType<typeof createConnection>>
+  private readonly taskId: string
   private readonly cwd: string
   private readonly getWorkArea?: () => Rectangle
-  private readonly getInApp?: () => InAppBrowserAutomationHost | null
+  private readonly getInApp?: (taskId: string) => InAppBrowserAutomationHost | null
   readonly computer: ComputerSession | null
 
   constructor(
+    taskId: string,
     cwd: string,
     device: DeviceAvailability,
     computer: ComputerSession | null,
     getWorkArea?: () => Rectangle,
-    getInApp?: () => InAppBrowserAutomationHost | null,
+    getInApp?: (taskId: string) => InAppBrowserAutomationHost | null,
   ) {
+    this.taskId = taskId
     this.cwd = cwd
     this.control = new BrowserControl(device)
     this.computer = computer
@@ -156,7 +159,7 @@ class TaskBrowser {
         }
       })
       proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-        const host = this.getInApp?.()
+        const host = this.getInApp?.(this.taskId)
         if (!host) return { isError: true, content: [{ type: 'text', text: 'Built-in browser is unavailable.' }] }
         return callInAppBrowserTool(host, request.params.name, request.params.arguments, extra.signal)
       })
@@ -213,11 +216,11 @@ export class BrowserHost {
   private origin = ''
   private readonly computerLaunch?: (taskId: string) => StdioServerParameters | null
   private readonly getWorkArea?: () => Rectangle
-  private readonly getInApp?: () => InAppBrowserAutomationHost | null
+  private readonly getInApp?: (taskId: string) => InAppBrowserAutomationHost | null
   constructor(
     computerLaunch?: (taskId: string) => StdioServerParameters | null,
     getWorkArea?: () => Rectangle,
-    getInApp?: () => InAppBrowserAutomationHost | null,
+    getInApp?: (taskId: string) => InAppBrowserAutomationHost | null,
   ) {
     this.computerLaunch = computerLaunch
     this.getWorkArea = getWorkArea
@@ -235,7 +238,8 @@ export class BrowserHost {
     if (!task) {
       const launch = this.computerLaunch?.(taskId)
       task = new TaskBrowser(
-        cwd, this.device, launch ? new ComputerSession(this.device, launch) : null, this.getWorkArea, this.getInApp,
+        taskId, cwd, this.device, launch ? new ComputerSession(this.device, launch) : null,
+        this.getWorkArea, this.getInApp,
       )
       this.tasks.set(taskId, task)
     }

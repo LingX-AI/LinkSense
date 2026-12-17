@@ -226,6 +226,9 @@ try {
     })
   }, { id: task.id, url: browserUrl })
   await send(page, task.id, 1)
+  await app.evaluate(({ BrowserWindow }, taskId) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('notifications:open-task', taskId)
+  }, task.id)
   await page.locator('.browser-panel').waitFor()
   for (let attempt = 0; attempt < 100 && !browserAgent; attempt++) await delay(50)
   assert.match(browserAgent, /Electron\//, 'Codex must open the fixture in the built-in browser')

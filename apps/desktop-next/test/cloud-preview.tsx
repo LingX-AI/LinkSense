@@ -273,6 +273,7 @@ const api = {
     return () => streamListeners.delete(listener)
   },
   inAppBrowserState: async () => null,
+  inAppBrowserSelect: async () => null,
   onInAppBrowserState: () => () => undefined,
   inAppBrowser: async () => undefined,
   inAppBrowserAnnotation: async () => undefined,

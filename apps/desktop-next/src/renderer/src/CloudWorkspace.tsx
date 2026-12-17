@@ -52,6 +52,7 @@ import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from 
 import { SideChatPanel } from './SideChatPanel'
 import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatTarget } from '../../shared/side-chat'
+import { cloudDesktopBrowserScope } from '../../shared/in-app-browser'
 import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
 import { DesktopTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
@@ -204,7 +205,10 @@ export function CloudWorkspace({
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
-  const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, selectedId ?? 'cloud-draft')
+  const browserAnnotationDrafts = useBrowserAnnotationDrafts(
+    visible,
+    cloudDesktopBrowserScope(cloudAccount(connection), selectedId),
+  )
   const browser = useInAppBrowser()
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLElement>(null)
@@ -234,6 +238,11 @@ export function CloudWorkspace({
   const signedIn =
     connection?.signedIn === true && connection.user !== null && connection.origin !== null
   const connectionScope = cloudAccount(connection)
+  const browserScope = cloudDesktopBrowserScope(connectionScope, selectedId)
+  useLayoutEffect(() => {
+    if (!visible) return
+    browser.selectScope(browserScope)
+  }, [browser.selectScope, browserScope, visible])
   const newTaskDraft = useRef<CloudTaskView | null>(null)
   const restoredScope = useRef<string | null>(null)
   const storageKey = connectionScope && connectionScope === restoredScope.current && !detailLoading
@@ -246,7 +255,7 @@ export function CloudWorkspace({
   const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
   const cloudMentionFiles = useMemo(() => selectedId ? cloudWorkspaceFiles(selectedId, transcript.messages) : undefined,
     [selectedId, transcript.messages])
-  const browserActive = browser.visible && browser.tabActive
+  const browserActive = browser.scopeId === browserScope && browser.visible && browser.tabActive
   const activeSideChat = sideChat?.taskId === selectedId ? sideChat : null
   const workbenchOpen = previewOpen || Boolean(activeSideChat) || browserActive
   const workbenchPanelKey = browserActive

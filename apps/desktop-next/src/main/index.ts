@@ -72,9 +72,9 @@ import { saveImageAttachment } from './save-image'
 import { agentHostProfiles } from './agent-host-profiles'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
-import { InAppBrowser } from './in-app-browser'
+import { InAppBrowsers } from './in-app-browser'
 import { ensurePiBrowserLauncher, piBrowserExtensionPath } from './pi-browser-launcher'
-import { desktopBrowserName } from '../shared/in-app-browser'
+import { desktopBrowserName, localDesktopBrowserScope } from '../shared/in-app-browser'
 import { resolveLocale } from './locale'
 import { ComputerHost } from './computer-host'
 import { ComputerPermissionGuide } from './computer-guide'
@@ -139,7 +139,7 @@ import {
 import type { Task } from '../shared/protocol'
 
 let win: BrowserWindow | null = null
-let inAppBrowser: InAppBrowser | null = null
+let inAppBrowser: InAppBrowsers | null = null
 let core: CoreClient | null = null
 const sideChatRuns = new Map<string, AbortController>()
 const pendingSideChatActions = new Map<string, {
@@ -187,7 +187,7 @@ const computerHost = new ComputerHost()
 const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId), () => {
   const display = win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()
   return display.workArea
-}, () => inAppBrowser?.automation() ?? null)
+}, taskId => inAppBrowser?.automation(taskId) ?? null)
 const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
   const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
@@ -803,7 +803,7 @@ function createWindow(): void {
     },
   })
 
-  const browser = new InAppBrowser(win, covered => linkSenseEditor?.setCovered(covered))
+  const browser = new InAppBrowsers(win, covered => linkSenseEditor?.setCovered(covered))
   inAppBrowser = browser
   if (process.platform === 'win32') win.on('close', windowsClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -867,7 +867,6 @@ ipcMain.on('core:approval-listen', (event, kind: unknown) => {
 
 function openRequestedTask(): void {
   if (win && openTaskSubscribed && pendingOpenTask) {
-    inAppBrowser?.hide()
     win.webContents.send('notifications:open-task', pendingOpenTask)
     pendingOpenTask = null
   }
@@ -931,7 +930,10 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
         console.warn('[main] Unable to remove device handoff task')
       })
     }
-    if (deleted.length) await Promise.all(deleted.map(id => browserHost.forget(id)))
+    if (deleted.length) await Promise.all(deleted.map(async id => {
+      await browserHost.forget(id)
+      await inAppBrowser?.forget(localDesktopBrowserScope(id))
+    }))
     if (method === 'chat.history') grantFromHistory(result)
     return result
   } catch (err) {
@@ -1052,9 +1054,13 @@ ipcMain.handle('shell:open-external', async (_event, value: unknown) => {
   await shell.openExternal(url.toString())
 })
 
-ipcMain.handle('in-app-browser:state', event => {
+ipcMain.handle('in-app-browser:select', (event, scopeId: unknown) => {
   assertBrowserSender(event)
-  return inAppBrowser?.state() ?? null
+  return inAppBrowser?.select(scopeId) ?? null
+})
+ipcMain.handle('in-app-browser:state', (event, scopeId: unknown) => {
+  assertBrowserSender(event)
+  return inAppBrowser?.state(scopeId) ?? null
 })
 ipcMain.handle('in-app-browser:command', (event, input: unknown) => {
   assertBrowserSender(event)

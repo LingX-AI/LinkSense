@@ -202,7 +202,11 @@ test('browser tools use the built-in browser instead of starting a native Browse
     goBack: async () => { navigatedBack += 1 },
     waitForIdle: async () => {},
   }
-  const host = new BrowserHost(undefined, undefined, () => bridge)
+  const browserScopes: string[] = []
+  const host = new BrowserHost(undefined, undefined, taskId => {
+    browserScopes.push(taskId)
+    return bridge
+  })
   await host.start()
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
@@ -227,6 +231,7 @@ test('browser tools use the built-in browser instead of starting a native Browse
   const open = await client.callTool({ name: 'open_in_app_browser', arguments: { url: 'https://example.com/' } })
   assert.notEqual(open.isError, true)
   assert.deepEqual(opened, ['https://example.com/'])
+  assert.equal(browserScopes.at(-1), 'open')
 
   const navigate = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://example.com/next' } })
   assert.notEqual(navigate.isError, true)

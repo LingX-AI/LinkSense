@@ -172,11 +172,18 @@ const api: LinkSenseApi = {
   },
 
   openWebPage(url) {
-    return ipcRenderer.invoke('in-app-browser:command', { type: 'open', url })
+    return ipcRenderer.invoke('in-app-browser:command', {
+      scopeId: 'global',
+      command: { type: 'open', url },
+    })
   },
 
-  inAppBrowserState() {
-    return ipcRenderer.invoke('in-app-browser:state')
+  inAppBrowserState(scopeId) {
+    return ipcRenderer.invoke('in-app-browser:state', scopeId)
+  },
+
+  inAppBrowserSelect(scopeId) {
+    return ipcRenderer.invoke('in-app-browser:select', scopeId)
   },
 
   onInAppBrowserState(callback) {

@@ -484,12 +484,15 @@ export interface LinkSenseApi {
   /** Open a trusted HTTPS setup page in the user's default browser. */
   openExternal(url: string): Promise<void>
   openWebPage(url: string): Promise<void>
-  inAppBrowserState(): Promise<import('./in-app-browser').DesktopBrowserState | null>
-  onInAppBrowserState(callback: (state: import('./in-app-browser').DesktopBrowserState) => void): () => void
-  inAppBrowser(command: import('./in-app-browser').DesktopBrowserCommand): Promise<void>
-  inAppBrowserAnnotation(command: import('./in-app-browser').DesktopBrowserAnnotationCommand): Promise<void>
+  inAppBrowserState(scopeId: string): Promise<import('./in-app-browser').DesktopBrowserState | null>
+  inAppBrowserSelect(scopeId: string | null): Promise<import('./in-app-browser').DesktopBrowserState | null>
+  onInAppBrowserState(
+    callback: (event: import('./in-app-browser').DesktopBrowserStateEvent) => void,
+  ): () => void
+  inAppBrowser(command: import('./in-app-browser').DesktopBrowserRequest): Promise<void>
+  inAppBrowserAnnotation(command: import('./in-app-browser').DesktopBrowserAnnotationRequest): Promise<void>
   onInAppBrowserAnnotation(
-    callback: (event: import('./in-app-browser').DesktopBrowserAnnotationPageEvent) => void,
+    callback: (event: import('./in-app-browser').DesktopBrowserAnnotationEvent) => void,
   ): () => void
   canLeaveSettings(): Promise<boolean>
   onSettingsSearch(callback: () => void): () => void

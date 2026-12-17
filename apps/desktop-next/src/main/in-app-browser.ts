@@ -4,11 +4,15 @@ import { session, shell, WebContentsView, type BrowserWindow, type Input } from 
 import {
   browserAddress, browserAnnotationBounds, browserShortcut, browserUrl, defaultDesktopBrowserAnnotationState,
   desktopBrowserAnnotationCommandSchema, desktopBrowserAnnotationPageEventSchema,
-  desktopBrowserCommandSchema, desktopBrowserTabLimit,
-  type BrowserAnnotation, type DesktopBrowserAnnotationState,
+  desktopBrowserAnnotationRequestSchema, desktopBrowserCommandSchema,
+  desktopBrowserRequestSchema, desktopBrowserScopeIdSchema, desktopBrowserTabLimit,
+  globalDesktopBrowserScope, localDesktopBrowserScope,
+  type BrowserAnnotation, type DesktopBrowserAnnotationPageEvent,
+  type DesktopBrowserAnnotationState,
   type DesktopBrowserState, type DesktopBrowserTab,
 } from '../shared/in-app-browser'
 import { fitViewBounds, type ViewBounds } from '../shared/view-bounds'
+import { inAppBrowserPartition } from './browser-partition'
 import type { InAppBrowserAutomationHost } from './in-app-browser-automation.ts'
 
 type BrowserTab = Omit<DesktopBrowserTab, 'canGoBack' | 'canGoForward'> & {
@@ -19,7 +23,7 @@ type BrowserTab = Omit<DesktopBrowserTab, 'canGoBack' | 'canGoForward'> & {
   annotationIds: Set<string>
 }
 
-export class InAppBrowser {
+class InAppBrowserScope {
   private tabs: BrowserTab[] = []
   private active: BrowserTab | null = null
   private visible = false
@@ -36,7 +40,24 @@ export class InAppBrowser {
   }
   private pendingCaptures = new Map<string, { resolve: () => void; timer: NodeJS.Timeout }>()
 
-  constructor(private readonly parent: BrowserWindow, private readonly coverEditor: (covered: boolean) => void) {}
+  private selectedForWindow = false
+
+  constructor(
+    private readonly parent: BrowserWindow,
+    private readonly scopeId: string,
+    private readonly onChange: () => void,
+  ) {}
+
+  get isVisible(): boolean {
+    return this.visible
+  }
+
+  setSelected(selected: boolean): void {
+    if (this.selectedForWindow === selected) return
+    this.selectedForWindow = selected
+    this.place()
+    this.onChange()
+  }
 
   state(): DesktopBrowserState {
     return {
@@ -165,6 +186,14 @@ export class InAppBrowser {
     this.publish()
   }
 
+  async dispose(): Promise<void> {
+    this.reset()
+    const browsing = this.browserSession
+    this.browserSession = null
+    if (!browsing) return
+    await Promise.allSettled([browsing.clearStorageData(), browsing.clearCache()])
+  }
+
   accepts(contents: Electron.WebContents): boolean {
     return this.tabs.some(tab => tab.view?.webContents === contents)
   }
@@ -225,7 +254,7 @@ export class InAppBrowser {
       tab.annotation.selectedId = event.annotation.id
       const screenshot = await this.captureAnnotation(tab, event.annotation).catch(() => undefined)
       if (tab.view?.webContents !== contents || !tab.annotationIds.has(event.annotation.id)) return
-      this.parent.webContents.send('in-app-browser:annotation-event', {
+      this.sendAnnotationEvent({
         ...event, annotation: { ...event.annotation, ...(screenshot && { screenshot }) },
       })
       this.publish()
@@ -233,14 +262,14 @@ export class InAppBrowser {
     }
     if (event.type === 'updated') {
       if (tab.annotationIds.has(event.annotation.id)) {
-        this.parent.webContents.send('in-app-browser:annotation-event', event)
+        this.sendAnnotationEvent(event)
       }
       return
     }
     if (event.type === 'removed') {
       tab.annotationIds.delete(event.id)
       if (tab.annotation.selectedId === event.id) tab.annotation.selectedId = null
-      this.parent.webContents.send('in-app-browser:annotation-event', event)
+      this.sendAnnotationEvent(event)
       this.publish()
       return
     }
@@ -248,12 +277,12 @@ export class InAppBrowser {
       const hadAnnotations = tab.annotationIds.size > 0
       tab.annotationIds.clear()
       tab.annotation.selectedId = null
-      if (hadAnnotations) this.parent.webContents.send('in-app-browser:annotation-event', event)
+      if (hadAnnotations) this.sendAnnotationEvent(event)
       this.publish()
       return
     }
     if (event.type === 'commit' || event.type === 'notice') {
-      this.parent.webContents.send('in-app-browser:annotation-event', event)
+      this.sendAnnotationEvent(event)
     }
   }
 
@@ -341,12 +370,11 @@ export class InAppBrowser {
     if (visible === this.visible) return
     this.visible = visible
     this.place()
-    this.coverEditor(visible)
     this.publish()
   }
 
   private focusAddress(): void {
-    if (!this.parent.isDestroyed()) this.parent.webContents.focus()
+    if (this.selectedForWindow && !this.parent.isDestroyed()) this.parent.webContents.focus()
     this.addressFocus++
     this.publish()
   }
@@ -497,7 +525,7 @@ export class InAppBrowser {
 
   private getSession(): Electron.Session {
     if (this.browserSession) return this.browserSession
-    const browsing = session.fromPartition('linksense-in-app-browser')
+    const browsing = session.fromPartition(inAppBrowserPartition(this.scopeId))
     browsing.setPermissionCheckHandler(() => false)
     browsing.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
     browsing.setDevicePermissionHandler(() => false)
@@ -508,15 +536,16 @@ export class InAppBrowser {
 
   private place(): void {
     if (this.parent.isDestroyed()) return
+    if (!this.selectedForWindow) {
+      this.detachView()
+      return
+    }
     const panel = this.visible && !this.occluded && this.active && !this.active.error ? this.bounds : null
     const [width, height] = this.parent.getContentSize()
     const bounds = panel && fitViewBounds(panel, width, height, this.parent.webContents.getZoomFactor())
     const next = bounds && bounds.width > 0 && bounds.height > 0 ? this.active?.view ?? null : null
     if (this.attached !== next) {
-      if (this.attached) {
-        this.attached.setVisible(false)
-        this.parent.contentView.removeChildView(this.attached)
-      }
+      this.detachView()
       this.attached = next
       if (next) {
         this.parent.contentView.addChildView(next)
@@ -526,13 +555,30 @@ export class InAppBrowser {
     if (next && bounds) next.setBounds(bounds)
   }
 
+  private detachView(): void {
+    if (!this.attached) return
+    this.attached.setVisible(false)
+    this.parent.contentView.removeChildView(this.attached)
+    this.attached = null
+  }
+
   private publish(): void {
+    this.onChange()
     if (this.queued) return
     this.queued = true
     setImmediate(() => {
       this.queued = false
-      if (!this.parent.isDestroyed()) this.parent.webContents.send('in-app-browser:state', this.state())
+      if (!this.parent.isDestroyed()) this.parent.webContents.send('in-app-browser:state', {
+        scopeId: this.scopeId,
+        state: this.state(),
+      })
     })
+  }
+
+  private sendAnnotationEvent(event: DesktopBrowserAnnotationPageEvent): void {
+    if (!this.parent.isDestroyed()) {
+      this.parent.webContents.send('in-app-browser:annotation-event', { scopeId: this.scopeId, event })
+    }
   }
 
   private sendConfigure(tab: BrowserTab): void {
@@ -617,5 +663,114 @@ export class InAppBrowser {
     } finally {
       if (!view.webContents.isDestroyed()) view.webContents.send('in-app-browser:annotation-capture', requestId, false)
     }
+  }
+}
+
+export class InAppBrowsers {
+  private scopes = new Map<string, InAppBrowserScope>()
+  private selectedScopeId: string | null = null
+  private covered = false
+
+  constructor(
+    private readonly parent: BrowserWindow,
+    private readonly coverEditor: (covered: boolean) => void,
+  ) {}
+
+  state(input: unknown): DesktopBrowserState | null {
+    const scopeId = desktopBrowserScopeIdSchema.parse(input)
+    return this.scopes.get(scopeId)?.state() ?? null
+  }
+
+  select(input: unknown): DesktopBrowserState | null {
+    const scopeId = desktopBrowserScopeIdSchema.nullable().parse(input)
+    if (scopeId === this.selectedScopeId) return scopeId ? this.scopes.get(scopeId)?.state() ?? null : null
+    const previous = this.selectedScopeId ? this.scopes.get(this.selectedScopeId) : null
+    const next = scopeId ? this.scopes.get(scopeId) : null
+    this.selectedScopeId = scopeId
+    previous?.setSelected(false)
+    next?.setSelected(true)
+    this.syncCover()
+    return next?.state() ?? null
+  }
+
+  handle(input: unknown): void | Promise<void> {
+    const request = desktopBrowserRequestSchema.parse(input)
+    return this.ensure(request.scopeId).handle(request.command)
+  }
+
+  handleAnnotationCommand(input: unknown): void {
+    const request = desktopBrowserAnnotationRequestSchema.parse(input)
+    this.scopes.get(request.scopeId)?.handleAnnotationCommand(request.command)
+  }
+
+  automation(taskId: string): InAppBrowserAutomationHost {
+    return this.ensure(localDesktopBrowserScope(taskId)).automation()
+  }
+
+  open(value: string): boolean {
+    return this.ensure(this.selectedScopeId ?? globalDesktopBrowserScope).open(value)
+  }
+
+  show(): void {
+    this.ensure(this.selectedScopeId ?? globalDesktopBrowserScope).show()
+  }
+
+  hide(): void {
+    if (this.selectedScopeId) this.scopes.get(this.selectedScopeId)?.hide()
+  }
+
+  shortcut(input: Input): boolean {
+    return this.selectedScopeId
+      ? this.scopes.get(this.selectedScopeId)?.shortcut(input) ?? false
+      : false
+  }
+
+  accepts(contents: Electron.WebContents): boolean {
+    for (const scope of this.scopes.values()) {
+      if (scope.accepts(contents)) return true
+    }
+    return false
+  }
+
+  async receiveAnnotationEvent(contents: Electron.WebContents, input: unknown): Promise<void> {
+    for (const scope of this.scopes.values()) {
+      if (!scope.accepts(contents)) continue
+      await scope.receiveAnnotationEvent(contents, input)
+      return
+    }
+  }
+
+  reset(): void {
+    for (const scope of this.scopes.values()) scope.reset()
+    this.syncCover()
+  }
+
+  async forget(scopeId: string): Promise<void> {
+    const scope = this.scopes.get(scopeId)
+    if (!scope) return
+    this.scopes.delete(scopeId)
+    if (this.selectedScopeId === scopeId) this.selectedScopeId = null
+    scope.setSelected(false)
+    await scope.dispose()
+    this.syncCover()
+  }
+
+  private ensure(scopeId: string): InAppBrowserScope {
+    let scope = this.scopes.get(scopeId)
+    if (!scope) {
+      scope = new InAppBrowserScope(this.parent, scopeId, () => this.syncCover())
+      this.scopes.set(scopeId, scope)
+      scope.setSelected(scopeId === this.selectedScopeId)
+    }
+    return scope
+  }
+
+  private syncCover(): void {
+    const covered = Boolean(
+      this.selectedScopeId && this.scopes.get(this.selectedScopeId)?.isVisible,
+    )
+    if (covered === this.covered) return
+    this.covered = covered
+    this.coverEditor(covered)
   }
 }

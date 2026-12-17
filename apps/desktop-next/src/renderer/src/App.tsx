@@ -52,6 +52,7 @@ import { useBrowserAnnotationDrafts } from './browserAnnotationBridge'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
 import { canSteerLocal, localTaskAgent } from './taskStart'
 import { localAgentIdSchema } from '../../shared/local-agents'
+import { globalDesktopBrowserScope, localDesktopBrowserScope } from '../../shared/in-app-browser'
 import type {
   LinkSenseConnectionState,
   RunningMessageAction,
@@ -314,13 +315,14 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
   const [workbench, setWorkbench] = useState(() => emptyWorkbenchState<LocalWorkbenchTab>())
   const browser = useInAppBrowser()
-  const previousView = useRef(activeView)
-  useEffect(() => {
-    if (previousView.current === 'chat' && activeView !== 'chat' && browser.visible) {
-      void browser.hide().catch(() => undefined)
-    }
-    previousView.current = activeView
-  }, [activeView, browser.hide, browser.visible])
+  const browserScope = cloudVisible
+    ? null
+    : activeView === 'chat' && taskId
+      ? localDesktopBrowserScope(taskId)
+      : globalDesktopBrowserScope
+  useLayoutEffect(() => {
+    if (browserScope) browser.selectScope(browserScope)
+  }, [browser.selectScope, browserScope])
   const composerDrafts = useRef(new Map<string, LocalComposerDraft>())
   const [localQuote, setLocalQuote] = useState<{ taskId: string; quote: DraftQuote } | null>(null)
   const receiveLocalQuote = useCallback(() => setLocalQuote(null), [])
@@ -516,8 +518,8 @@ export function App() {
   }, [enabledProviders, fail, loadProviders, statuses, taskId])
 
   const openProviderSetup = useCallback(
-    (id: AgentId) => window.linksense.openWebPage(PROVIDER_SETUP_URLS[id]),
-    [],
+    (id: AgentId) => browser.open(PROVIDER_SETUP_URLS[id]),
+    [browser.open],
   )
 
   const markTaskWorking = useCallback((id: string, working: boolean) => {
@@ -1622,7 +1624,7 @@ export function App() {
   const previewArtifact = useCallback(async (reference: ArtifactReference) => {
     if (!taskId) return
     if (!reference.path) {
-      if (reference.url) await window.linksense.openWebPage(reference.url).catch(fail)
+      if (reference.url) await browser.open(reference.url).catch(fail)
       return
     }
     const openingTaskId = taskId
@@ -1638,7 +1640,7 @@ export function App() {
     } catch (err) {
       fail(err)
     }
-  }, [browser.deactivate, fail, taskId])
+  }, [browser.deactivate, browser.open, fail, taskId])
 
   const previewProjectFile = useCallback(async (reference: ProjectFileReference) => {
     if (!taskId) return
@@ -1676,7 +1678,7 @@ export function App() {
   const taskWorkbenchTabs = tabsForTask(workbench, taskId)
   const activeTaskWorkbenchTab = activeTabForTask(workbench, taskId)
   const browserTab = useMemo(() => browserWorkbenchTab(t('inAppBrowser.title')), [t])
-  const browserVisible = browser.visible
+  const browserVisible = browser.scopeId === browserScope && browser.visible
   const displayWorkbenchTabs = browserVisible ? [...taskWorkbenchTabs, browserTab] : taskWorkbenchTabs
   const activeWorkbenchTab = browserVisible && browser.tabActive
     ? browserTab
@@ -2285,7 +2287,7 @@ export function App() {
                     }}
                     onOpenPublished={(tab) => {
                       if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
-                        void window.linksense.openWebPage(tab.preview.sourceUrl).catch(fail)
+                        void browser.open(tab.preview.sourceUrl).catch(fail)
                       }
                     }}
                   />
@@ -2343,7 +2345,7 @@ export function App() {
           }}
         />
       )}
-      {browserVisible && browser.tabActive && activeView !== 'chat' && !cloudVisible && previousView.current !== 'chat' && (
+      {browserVisible && browser.tabActive && activeView !== 'chat' && !cloudVisible && (
         <div className="browser-fallback" role="dialog" aria-label={t('inAppBrowser.title')}>
           <BrowserPanel onHide={() => void browser.hide().catch(fail)} />
         </div>

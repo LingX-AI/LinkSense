@@ -11,6 +11,16 @@ export const desktopBrowserName: Readonly<Record<(typeof supportedLocales)[numbe
   'ja-JP': '内蔵ブラウザー',
 }
 
+export const globalDesktopBrowserScope = 'global'
+
+export function localDesktopBrowserScope(taskId: string): string {
+  return `local:${taskId}`
+}
+
+export function cloudDesktopBrowserScope(accountScope: string | null, conversationId: string | null): string {
+  return `cloud:${accountScope ?? 'signed-out'}:${conversationId ?? 'new'}`
+}
+
 export const desktopBrowserTabLimit = 8
 export const desktopBrowserUrlLimit = 8_192
 export const desktopBrowserAnnotationLimit = 12
@@ -18,6 +28,8 @@ export const browserAnnotationNoteLimit = 1_200
 
 const address = z.string().max(desktopBrowserUrlLimit)
 const id = z.uuid()
+export const desktopBrowserScopeIdSchema = z.string().min(1).max(4_096)
+  .refine(value => !/[\u0000-\u001f\u007f]/u.test(value))
 export const desktopBrowserCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('show') }),
   z.strictObject({ type: z.literal('open'), url: address }),
@@ -28,6 +40,11 @@ export const desktopBrowserCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('occlude'), occluded: z.boolean() }),
 ])
 export type DesktopBrowserCommand = z.infer<typeof desktopBrowserCommandSchema>
+export const desktopBrowserRequestSchema = z.strictObject({
+  scopeId: desktopBrowserScopeIdSchema,
+  command: desktopBrowserCommandSchema,
+})
+export type DesktopBrowserRequest = z.infer<typeof desktopBrowserRequestSchema>
 
 export interface DesktopBrowserTab {
   id: string
@@ -47,6 +64,10 @@ export interface DesktopBrowserState {
   addressFocus: number
   atTabLimit: boolean
   annotation: DesktopBrowserAnnotationState
+}
+export interface DesktopBrowserStateEvent {
+  scopeId: string
+  state: DesktopBrowserState
 }
 
 export const browserAnnotationTool = z.enum(['select', 'pen', 'line', 'arrow', 'rectangle', 'ellipse', 'text'])
@@ -150,6 +171,11 @@ export const desktopBrowserAnnotationCommandSchema = z.discriminatedUnion('type'
   }),
 ])
 export type DesktopBrowserAnnotationCommand = z.infer<typeof desktopBrowserAnnotationCommandSchema>
+export const desktopBrowserAnnotationRequestSchema = z.strictObject({
+  scopeId: desktopBrowserScopeIdSchema,
+  command: desktopBrowserAnnotationCommandSchema,
+})
+export type DesktopBrowserAnnotationRequest = z.infer<typeof desktopBrowserAnnotationRequestSchema>
 
 export const desktopBrowserAnnotationPageEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('state'), state: desktopBrowserAnnotationStateSchema }),
@@ -163,6 +189,10 @@ export const desktopBrowserAnnotationPageEventSchema = z.discriminatedUnion('typ
   z.strictObject({ type: z.literal('capture-ready'), requestId: z.uuid() }),
 ])
 export type DesktopBrowserAnnotationPageEvent = z.infer<typeof desktopBrowserAnnotationPageEventSchema>
+export interface DesktopBrowserAnnotationEvent {
+  scopeId: string
+  event: DesktopBrowserAnnotationPageEvent
+}
 
 /** Only normal web destinations are sent to Chromium or the system browser. */
 export function browserUrl(value: string): string | null {

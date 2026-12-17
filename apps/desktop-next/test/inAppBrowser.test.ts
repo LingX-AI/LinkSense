@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { browserAddress, browserShortcut, browserUrl, desktopBrowserCommandSchema } from '../src/shared/in-app-browser.ts'
+import {
+  browserAddress, browserShortcut, browserUrl, cloudDesktopBrowserScope, desktopBrowserCommandSchema,
+  desktopBrowserRequestSchema, globalDesktopBrowserScope, localDesktopBrowserScope,
+} from '../src/shared/in-app-browser.ts'
+import { inAppBrowserPartition } from '../src/main/browser-partition.ts'
 
 test('web links admit HTTP(S) with a real host and exclude credentials and local or external schemes', () => {
   assert.equal(browserUrl('https://example.com/path?q=2#top'), 'https://example.com/path?q=2#top')
@@ -34,6 +38,25 @@ test('browser commands reject unrecognized fields and bounds and require a stabl
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'hide', url: 'https://example.com' }).success, false)
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'bounds', bounds: { x: -1, y: 8, width: 760, height: 435 } }).success, false)
   assert.equal(desktopBrowserCommandSchema.safeParse({ type: 'occlude' }).success, false)
+})
+
+test('browser requests carry a stable session scope and isolate their persistent partitions', () => {
+  const first = localDesktopBrowserScope('task-a')
+  const second = localDesktopBrowserScope('task-b')
+  assert.notEqual(first, second)
+  assert.equal(cloudDesktopBrowserScope('account-a', 'conversation-a'), 'cloud:account-a:conversation-a')
+  assert.notEqual(globalDesktopBrowserScope, first)
+  assert.ok(desktopBrowserRequestSchema.safeParse({
+    scopeId: first,
+    command: { type: 'show' },
+  }).success)
+  assert.equal(desktopBrowserRequestSchema.safeParse({
+    command: { type: 'show' },
+  }).success, false)
+  assert.notEqual(inAppBrowserPartition(first), inAppBrowserPartition(second))
+  assert.equal(inAppBrowserPartition(first), inAppBrowserPartition(first))
+  assert.match(inAppBrowserPartition(first), /^persist:linksense-in-app-browser-[0-9a-f]{32}$/u)
+  assert.doesNotMatch(inAppBrowserPartition(first), /task-a/u)
 })
 
 test('native browsing shortcuts ignore modified key combinations, IME and held keys', () => {

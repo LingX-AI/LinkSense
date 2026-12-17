@@ -26,10 +26,13 @@ import './browserWorkspace.css'
 
 interface InAppBrowserController {
   state: DesktopBrowserState | null
+  scopeId: string | null
   visible: boolean
   tabActive: boolean
+  selectScope: (scopeId: string | null) => void
   send: (command: DesktopBrowserCommand) => Promise<void>
   sendAnnotation: (command: DesktopBrowserAnnotationCommand) => Promise<void>
+  open: (url: string) => Promise<void>
   activate: () => void
   deactivate: () => void
   hide: () => Promise<void>
@@ -46,25 +49,43 @@ export function useInAppBrowser(): InAppBrowserController {
 
 export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DesktopBrowserState | null>(null)
+  const [scopeId, setScopeId] = useState<string | null>(null)
   const [tabActive, setTabActive] = useState(false)
+  const scope = useRef<string | null>(null)
+  const scopeSequence = useRef(0)
   const previousVisible = useRef(false)
   const previousStateVisible = useRef(false)
   const previousActivation = useRef<number | null>(null)
   const viewport = useRef<BrowserOcclusionRect | null>(null)
-  const occluded = useRef(false)
+  const occluded = useRef<boolean | null>(null)
   const occlusionFrame = useRef<number | null>(null)
 
   useEffect(() => {
-    let subscribed = true
-    let receivedState = false
-    const unsubscribe = window.linksense.onInAppBrowserState(next => {
-      receivedState = true
-      setState(next)
+    return window.linksense.onInAppBrowserState(event => {
+      if (event.scopeId === scope.current) setState(event.state)
     })
-    void window.linksense.inAppBrowserState().then(next => {
-      if (subscribed && !receivedState) setState(next)
+  }, [])
+
+  const selectScope = useCallback((nextScope: string | null) => {
+    const normalized = nextScope || null
+    if (scope.current === normalized) return
+    scope.current = normalized
+    setScopeId(normalized)
+    const sequence = ++scopeSequence.current
+    setState(null)
+    setTabActive(false)
+    previousVisible.current = false
+    previousStateVisible.current = false
+    previousActivation.current = null
+    viewport.current = null
+    occluded.current = null
+    void window.linksense.inAppBrowserSelect(normalized).then(next => {
+      if (sequence !== scopeSequence.current || scope.current !== normalized) return
+      setState(next)
+      setTabActive(Boolean(next?.visible))
+      previousStateVisible.current = Boolean(next?.visible)
+      previousActivation.current = next?.activation ?? null
     }, () => undefined)
-    return () => { subscribed = false; unsubscribe() }
   }, [])
 
   useEffect(() => {
@@ -98,9 +119,14 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
       })
     }
     const next = shouldOccludeBrowser(viewport.current, overlays)
+    const scopeId = scope.current
+    if (!scopeId) return
     if (occluded.current === next) return
     occluded.current = next
-    void window.linksense.inAppBrowser({ type: 'occlude', occluded: next }).catch(() => undefined)
+    void window.linksense.inAppBrowser({
+      scopeId,
+      command: { type: 'occlude', occluded: next },
+    }).catch(() => undefined)
   }, [])
   const scheduleOcclusion = useCallback(() => {
     if (occlusionFrame.current !== null) return
@@ -110,11 +136,13 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     })
   }, [flushOcclusion])
   const send = useCallback((command: DesktopBrowserCommand) => {
+    const scopeId = scope.current
+    if (!scopeId) return Promise.reject(new Error('No active browser scope'))
     if (command.type === 'bounds') {
       viewport.current = command.bounds
       flushOcclusion()
     }
-    return window.linksense.inAppBrowser(command)
+    return window.linksense.inAppBrowser({ scopeId, command })
   }, [flushOcclusion])
 
   useEffect(() => {
@@ -142,32 +170,41 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     }
   }, [flushOcclusion, scheduleOcclusion])
 
-  const sendAnnotation = useCallback(
-    (command: DesktopBrowserAnnotationCommand) => window.linksense.inAppBrowserAnnotation(command),
-    [],
-  )
+  const sendAnnotation = useCallback((command: DesktopBrowserAnnotationCommand) => {
+    const scopeId = scope.current
+    if (!scopeId) return Promise.reject(new Error('No active browser scope'))
+    return window.linksense.inAppBrowserAnnotation({ scopeId, command })
+  }, [])
+  const open = useCallback((url: string) => send({ type: 'open', url }), [send])
   const activate = useCallback(() => setTabActive(true), [])
   const deactivate = useCallback(() => setTabActive(false), [])
-  const hide = useCallback(() => window.linksense.inAppBrowser({ type: 'hide' }), [])
+  const hide = useCallback(() => send({ type: 'hide' }), [send])
   const visible = Boolean(state?.visible)
   const toggle = useCallback(async () => {
+    if (!scope.current) return
     if (!visible) {
       setTabActive(true)
-      await window.linksense.inAppBrowser({ type: 'show' })
+      await send({ type: 'show' })
     } else if (!tabActive) {
       setTabActive(true)
     } else {
-      await window.linksense.inAppBrowser({ type: 'hide' })
+      await send({ type: 'hide' })
     }
-  }, [tabActive, visible])
+  }, [send, tabActive, visible])
 
   useEffect(() => subscribeBrowserAnnotationCommands(command => {
-    void window.linksense.inAppBrowserAnnotation(command).catch(() => undefined)
+    const scopeId = scope.current
+    if (!scopeId) return
+    void window.linksense.inAppBrowserAnnotation({ scopeId, command }).catch(() => undefined)
   }), [])
 
-  const onAnnotationEvent = useEffectEvent((event: Parameters<Parameters<typeof window.linksense.onInAppBrowserAnnotation>[0]>[0]) => {
+  const onAnnotationEvent = useEffectEvent((
+    input: Parameters<Parameters<typeof window.linksense.onInAppBrowserAnnotation>[0]>[0],
+  ) => {
+    if (input.scopeId !== scope.current) return
+    const event = input.event
     if (event.type === 'commit') {
-      void window.linksense.inAppBrowser({ type: 'hide' }).catch(() => undefined)
+      void hide().catch(() => undefined)
       return
     }
     emitBrowserAnnotationEvent(event)
@@ -176,8 +213,11 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   useEffect(() => window.linksense.onInAppBrowserAnnotation(onAnnotationEvent), [])
 
   const value = useMemo<InAppBrowserController>(() => ({
-    state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle,
-  }), [state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle])
+    state, scopeId, visible, tabActive, selectScope, send, sendAnnotation, open, activate, deactivate, hide, toggle,
+  }), [
+    state, scopeId, visible, tabActive, selectScope, send, sendAnnotation, open,
+    activate, deactivate, hide, toggle,
+  ])
 
   return <InAppBrowserContext.Provider value={value}>{children}</InAppBrowserContext.Provider>
 }

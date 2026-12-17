@@ -116,6 +116,10 @@ try {
   }, port)
   const task = await page.evaluate(async () =>
     window.linksense.request('task.create', { title: 'Built-in browser automation', project_id: null }))
+  await app.evaluate(({ BrowserWindow }, taskId) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('notifications:open-task', taskId)
+  }, task.id)
+  await delay(300)
   await page.evaluate(taskId => {
     window.linksense.onPermissionRequest(async ({ task_id, details }) =>
       task_id === taskId && details?.tool?.server === 'linksense_browser'
@@ -140,6 +144,7 @@ try {
     'open_in_app_browser', 'browser_find', 'browser_type', 'browser_snapshot', 'browser_click',
   ])
   for (const call of calls) assert.notEqual(call.raw_input?.result?.isError, true, `${call.title} failed`)
+  await page.locator('.workbench-panel .browser-panel').waitFor()
   const finalPage = await app.evaluate(async ({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0]
     const view = parent.contentView.children.find(child => child.webContents && child.webContents !== parent.webContents)
@@ -151,7 +156,6 @@ try {
   assert.match(finalPage.url, /\/result$/)
   assert.match(finalPage.body, /花生十三415 result page/)
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
-  await page.locator('.workbench-panel .browser-panel').waitFor()
   assert.deepEqual(errors, [])
   console.log('Passed built-in Browser Use open, find, type/submit, snapshot and click without launching host Chrome')
 } finally {
