@@ -69,6 +69,7 @@ import {
   type CloudResource,
 } from './cloudResources'
 import { CloudFilePanel } from './CloudFilePanel'
+import { cloudWorkspaceFiles } from './cloudFilePresentation'
 import { cloudFileReference, openCloudFileTab, restoreCloudFileTabs, type CloudFileTab } from './cloudFileTabs'
 import {
   activateWorkbenchTab,
@@ -241,12 +242,14 @@ export function CloudWorkspace({
     ? selectedTabForTask(previewTabs, selectedId) : null
   const previewFile = activeFileTab?.file ?? null
   const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
+  const cloudMentionFiles = useMemo(() => selectedId ? cloudWorkspaceFiles(selectedId, transcript.messages) : undefined,
+    [selectedId, transcript.messages])
   const browserActive = browser.visible && browser.tabActive
   const activeSideChat = sideChat?.taskId === selectedId ? sideChat : null
   const workbenchOpen = previewOpen || Boolean(activeSideChat) || browserActive
   const workbenchPanelKey = browserActive
     ? 'browser'
-    : activeSideChat ? 'side-chat' : previewOpen ? 'file' : null
+    : previewOpen ? 'file' : activeSideChat ? 'side-chat' : null
   const workspaceShellRef = useRef<HTMLDivElement | null>(null)
   const attachWorkspaceShell = useCallback((node: HTMLDivElement | null) => {
     workspaceShellRef.current = node
@@ -1443,6 +1446,7 @@ export function CloudWorkspace({
                       onSideChat={selectedId && connectionScope && harness === 'codex' && !managedApplication && !missingSnapshot
                         ? source => {
                             browser.deactivate()
+                            setPreviewTabs(current => setWorkbenchVisibility(current, selectedId, false))
                             setSideChat({ location: 'cloud', taskId: selectedId, accountScope: connectionScope, source })
                           }
                         : undefined}
@@ -1463,6 +1467,7 @@ export function CloudWorkspace({
                       onSubmitEdit={async () => false}
                       onRetry={() => undefined}
                       onContinue={() => void send()}
+                      cloudMentionFiles={cloudMentionFiles}
                       onOpenCloudFile={openCloudFile}
                       onAddReview={composerBlocker || !selectedId ? undefined : addReviewDraft}
                       hideMessageActions
@@ -1533,9 +1538,10 @@ export function CloudWorkspace({
           {visible && browserActive && <BrowserPanel className="preview-pane" onHide={() => void browser.hide().catch(() => undefined)} />}
           {visible && !browserActive && activeSideChat && <SideChatPanel
             key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}
-            cloudMessages={transcript.messages}
+            cloudMessages={transcript.messages} hidden={previewOpen}
+            cloudMentionFiles={cloudMentionFiles} onOpenCloudFile={openCloudFile}
             onBringToMain={bringSideChatToMain} onClose={() => setSideChat(null)} />}
-          {visible && !browserActive && !activeSideChat && previewOpen && previewFile && (
+          {visible && !browserActive && previewOpen && previewFile && (
             <CloudFilePanel
               file={previewFile}
               tabs={previewTabs.tabs}

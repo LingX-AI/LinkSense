@@ -277,7 +277,10 @@ try {
     const base = { conversation_id: conversation.id, turn_id: crypto.randomUUID(), created_at: now, updated_at: now }
     const detail = {
       conversation, turns: [], startingTurn: null, userInputRequests: [], planReviews: [], events: [], lastEventId: null,
-      messages: [{ ...base, id: crypto.randomUUID(), sequence_no: 1, role: 'assistant', content_text: 'Cloud fixture reply' }],
+      messages: [
+        { ...base, id: crypto.randomUUID(), sequence_no: 1, role: 'user', content_text: 'Read @reports/result.md and @missing.md' },
+        { ...base, id: crypto.randomUUID(), sequence_no: 2, role: 'assistant', content_text: 'Cloud fixture reply' },
+      ],
       files: [{ ...base, id: crypto.randomUUID(), kind: 'artifact', source: 'agent_generated', status: 'registered',
         filename: 'result.md', workspacePath: 'reports/result.md', size_bytes: 10, mime_type: 'text/plain', downloadable: false }],
     }
@@ -286,14 +289,28 @@ try {
       'linksense:cloud:list': { items: [conversation], nextCursor: null }, 'linksense:cloud:get': detail,
       'linksense:cloud:start-events': undefined, 'linksense:cloud:stop-events': undefined,
       'linksense:cloud:mark-read': undefined, 'linksense:cloud:session-stats': null,
+      'side-chat:ask': 'Cloud side reply',
     }
     for (const [key, value] of Object.entries(responses)) {
       ipcMain.removeHandler(key)
       ipcMain.handle(key, () => value)
     }
+    ipcMain.removeHandler('linksense:cloud:inspect-file')
+    ipcMain.handle('linksense:cloud:inspect-file', (_event, input) => {
+      if (input.conversationId !== conversation.id || input.fileId !== detail.files[0].id) {
+        throw new Error('The preview must use the current conversation file')
+      }
+      return { name: 'result.md', extension: 'md', content: '# Cloud file content', truncated: false }
+    })
     ipcMain.removeHandler('file:search')
     ipcMain.handle('file:search', () => {
       throw new Error('Cloud composer accessed local files')
+    })
+    ipcMain.removeHandler('file:resolve')
+    globalThis.fixtureLocalFileLookups = 0
+    ipcMain.handle('file:resolve', () => {
+      globalThis.fixtureLocalFileLookups++
+      throw new Error('Cloud message accessed local files')
     })
   })
   await resize(1200)
@@ -302,6 +319,17 @@ try {
   await cloudRow.locator('.nav-item').click()
   const cloudInput = page.getByRole('textbox', { name: 'Message the cloud agent' })
   await page.getByText('Cloud fixture reply', { exact: true }).first().waitFor()
+  const cloudBubble = page.locator('.msg-user .bubble')
+  const cloudReference = cloudBubble.getByRole('button', { name: 'result.md', exact: true })
+  await cloudReference.waitFor()
+  assert.equal(await cloudReference.getAttribute('title'), 'reports/result.md')
+  assert.equal(await cloudReference.locator('svg.lucide-file').count(), 1)
+  assert.equal(await cloudBubble.textContent(), 'Read result.md and @missing.md')
+  await cloudReference.click()
+  await page.getByRole('tab', { name: 'result.md', exact: true, selected: true }).waitFor()
+  await page.locator('.cloud-file-panel').getByText('Cloud file content', { exact: true }).waitFor()
+  assert.equal(await cloudBubble.getByRole('button', { name: '@missing.md', exact: true }).count(), 0)
+  await page.getByRole('button', { name: 'Cloud file preview', exact: true }).click()
   await cloudInput.fill('@rep')
   await list.getByRole('option').filter({ hasText: 'reports' }).first().waitFor()
   await key('Tab')
@@ -323,12 +351,24 @@ try {
   const sideToken = sideInput.locator('.composer-mention-token')
   await sideToken.waitFor()
   assert.equal(await sideToken.getAttribute('title'), 'reports/result.md')
+  await key('Enter')
+  const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
+  await side.getByText('Cloud side reply', { exact: true }).waitFor()
+  const sideReference = side.getByRole('button', { name: 'result.md', exact: true })
+  await sideReference.click()
+  await page.locator('.cloud-file-panel').getByText('Cloud file content', { exact: true }).waitFor()
+  await side.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Cloud file preview', exact: true }).click()
+  await sideReference.waitFor()
+  await side.getByText('Cloud side reply', { exact: true }).waitFor()
   assert.deepEqual(await cloudTokens.allTextContents(), ['reports/', 'result.md'])
   await page.waitForTimeout(300)
   await page.reload()
   await cloudRow.locator('.nav-item').click()
   await cloudTokens.nth(1).waitFor()
   assert.deepEqual(await cloudTokens.allTextContents(), ['reports/', 'result.md'])
+  await cloudReference.waitFor()
+  assert.equal(await app.evaluate(() => globalThis.fixtureLocalFileLookups), 0)
   assert.deepEqual(errors, [])
   console.log('Desktop mentions passed: all local agents, cloud and side chat, empty query results, keyboard, click, paths, deletion, undo, reload')
 } finally {

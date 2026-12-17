@@ -62,6 +62,7 @@ interface Props {
   onRememberScroll?: (position: ThreadPosition | null) => void
   onOpenArtifact?: (artifact: ArtifactReference) => void
   onOpenFile?: (reference: ProjectFileReference) => void
+  cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
@@ -97,6 +98,7 @@ export function Thread({
   onRememberScroll,
   onOpenArtifact,
   onOpenFile,
+  cloudMentionFiles,
   onOpenCloudFile,
   onAddReview,
   onOpenChanges,
@@ -324,6 +326,7 @@ export function Thread({
                       editing={editingMessage?.id === m.id}
                       waiting={waiting && m.status === 'streaming'}
                       hideMessageActions={hideMessageActions}
+                      cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
                       onAddReview={onAddReview}
                       {...actions}
                     />

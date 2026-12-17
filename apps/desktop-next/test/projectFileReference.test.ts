@@ -7,6 +7,7 @@ import { markdownUrlTransform } from '../src/renderer/src/markdownUrlTransform.t
 import {
   inlineFileReference,
   markdownFileReference,
+  messageFileMentions,
 } from '../src/renderer/src/fileReferencePresentation.ts'
 import {
   inspectProjectFile,
@@ -60,6 +61,27 @@ test('inline code only offers path-shaped tokens to the authoritative project re
   // File names are not guessed from an extension allow-list. Existence is checked by the host.
   assert.deepEqual(inlineFileReference('Array.map'), { path: 'Array.map' })
   assert.equal(inlineFileReference('https://example.com'), null)
+})
+
+test('sent file mentions preserve exact paths, surrounding text, and ordinary at signs', () => {
+  const text = '📝 Read @docs/版本 notes.md next, then (@src/config#live.ts). email@example.com https://example.test/@skip.ts'
+  const mentions = messageFileMentions(text)
+  const at = text.indexOf('@docs/')
+  const path = 'src/config#live.ts'
+  assert.deepEqual(mentions, [
+    { from: at, candidates: [
+      { path: 'docs/版本 notes.md', to: at + '@docs/版本 notes.md'.length },
+      { path: 'docs/版本', to: at + '@docs/版本'.length },
+    ] },
+    { from: text.indexOf('@' + path), candidates: [{ path, to: text.indexOf('@' + path) + path.length + 1 }] },
+  ])
+})
+
+test('sent file mentions do not offer traversal, URLs, absolute paths or folder references', () => {
+  const text = 'email@example.com @../x.md @/etc/passwd @https://example.test @src/ @missing.md'
+  assert.deepEqual(messageFileMentions(text), [
+    { from: text.indexOf('@missing.md'), candidates: [{ path: 'missing.md', to: text.length }] },
+  ])
 })
 
 test('resolves only real files inside the active project, including symlink boundaries', async (t) => {

@@ -1,4 +1,5 @@
 import type { ProjectFileReference } from '../../shared/protocol'
+import { workspacePath } from '../../shared/project-mentions.ts'
 
 const lineFragment = /#L(\d+)(?:C(\d+))?$/i
 const lineSuffix = /:(\d+)(?::(\d+))?$/
@@ -74,4 +75,34 @@ export function inlineFileReference(value: string): ProjectFileReference | null 
     return null
   }
   return reference
+}
+
+export interface MessageFileMention {
+  from: number
+  candidates: { path: string; to: number }[]
+}
+
+export function messageFileMentions(text: string): MessageFileMention[] {
+  const mentions: MessageFileMention[] = []
+  for (const marker of text.matchAll(/(^|[\s(["'“‘（「《])@/gu)) {
+    // Resolve a bounded set of paths from plain-text history. Try longer paths
+    // first because a file selected in the picker can contain spaces.
+    if (mentions.length === 20) break
+    const from = marker.index + marker[1].length
+    const leadingPath = text.slice(from + 1, from + 513)
+      .split(/[\p{Cc},;!?()[\]{}"<>\x60，。；！？（）「」《》“”‘’：]| +@/u, 1)[0]
+    if (!leadingPath || /^[\s/]/u.test(leadingPath)) continue
+    const words = [...leadingPath.matchAll(/[^ ]+/gu)].slice(0, 12)
+    const candidates: MessageFileMention['candidates'] = []
+    for (let index = words.length - 1; index >= 0; index--) {
+      const word = words[index]
+      const path = leadingPath.slice(0, word.index + word[0].length).replace(/[.:]+$/u, '')
+      if (workspacePath(path) !== path) continue
+      if (index > 0 && !/\.[^ ./]+$/u.test(path)) continue
+      candidates.push({ path, to: from + 1 + path.length })
+      if (candidates.length === 4) break
+    }
+    if (candidates.length) mentions.push({ from, candidates })
+  }
+  return mentions
 }

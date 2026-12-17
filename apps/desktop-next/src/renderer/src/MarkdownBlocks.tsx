@@ -33,6 +33,19 @@ interface ProjectFileReferenceContextValue {
 
 const ProjectFileReferenceContext = createContext<ProjectFileReferenceContextValue | null>(null)
 
+export function useProjectFileReference(taskId: string) {
+  const context = useContext(ProjectFileReferenceContext)
+  return context?.taskId === taskId ? context : null
+}
+
+export function InlineFileButton({ path, onOpen, children }: {
+  path: string
+  onOpen: () => void
+  children: ReactNode
+}) {
+  return <button type="button" className="md-inline-file" title={path} onClick={onOpen}>{children}</button>
+}
+
 export function ProjectFileReferenceProvider({
   taskId,
   onOpen,
@@ -124,14 +137,9 @@ function MarkdownInlineCode({ children, className, ...props }: React.ComponentPr
   if (resolved && context && candidate) {
     const location = `${resolved.relativePath}${resolved.line ? `:${resolved.line}` : ''}${resolved.column ? `:${resolved.column}` : ''}`
     return (
-      <button
-        type="button"
-        className="md-inline-file"
-        title={`Open ${location}`}
-        onClick={() => context.onOpen(candidate)}
-      >
+      <InlineFileButton path={location} onOpen={() => context.onOpen(candidate)}>
         {children}
-      </button>
+      </InlineFileButton>
     )
   }
   return <code {...props} ref={element} className={className}>{children}</code>

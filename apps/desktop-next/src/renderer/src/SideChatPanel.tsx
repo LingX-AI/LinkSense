@@ -9,6 +9,7 @@ import {
   type SideChatTarget,
 } from '../../shared/side-chat'
 import type { AvailableCommand, Message } from '../../shared/protocol'
+import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { MentionSpan } from './taskDrafts'
 import type { AttachmentDraft } from './attachmentDrafts'
 import { buildDesktopCommands, type DesktopCommand } from './commandPresentation'
@@ -71,21 +72,27 @@ function historyQuestion(turn: SideTurn) {
 export function SideChatPanel({
   target,
   cloudMessages,
+  cloudMentionFiles,
   onClose,
   onBringToMain,
   onSendToMain,
+  onOpenCloudFile,
   commands = [],
   onCommand,
   tab = false,
+  hidden = false,
 }: {
   target: SideChatTarget
   cloudMessages?: readonly Message[]
+  cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onClose: () => void
   onBringToMain?: (text: string) => void
   onSendToMain?: (text: string) => Promise<boolean>
+  onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   commands?: AvailableCommand[]
   onCommand?: (command: DesktopCommand, argument: string) => boolean
   tab?: boolean
+  hidden?: boolean
 }) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState<{ question: string; mentions?: MentionSpan[] }>({ question: '' })
@@ -114,7 +121,9 @@ export function SideChatPanel({
     dismissNotice,
   } = useComposerAttachments({ inputRef: input })
 
-  useLayoutEffect(() => { input.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => {
+    if (!hidden) input.current?.focus({ preventScroll: true })
+  }, [hidden])
   useLayoutEffect(() => { deliverToMain.current = onSendToMain }, [onSendToMain])
   useLayoutEffect(() => {
     if (follow.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
@@ -230,6 +239,7 @@ export function SideChatPanel({
 
   return (
     <aside className={`side-chat-panel${tab ? '' : ' preview-pane'}`} aria-label={t('conversationActions.sideChat')}
+      hidden={hidden}
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
         event.preventDefault()
@@ -268,6 +278,7 @@ export function SideChatPanel({
             <section className="side-chat-turn" key={turn.id} aria-busy={turn.state === 'running'}>
               <MessageItem message={userMessage} busy={false} waiting={false} latest={false} editing={false}
                 hideMessageActions
+                cloudMentionFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
                 onEdit={ignoreMessage} onCancelEdit={ignoreMessage} onSubmitEdit={ignoreEdit}
                 onRetry={ignoreMessage} onContinue={ignoreMessage} />
               <MessageItem message={assistantMessage} busy={turn.state === 'running'} waiting={false}

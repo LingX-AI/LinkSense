@@ -28,6 +28,7 @@ import {
   type AttachmentDraft,
 } from './attachmentDrafts'
 import { markdownComponents } from './MarkdownBlocks'
+import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
 import {
@@ -105,6 +106,7 @@ interface Props {
   hideMessageActions?: boolean
   onOpenArtifact?: (artifact: ArtifactReference) => void
   onOpenFile?: (reference: ProjectFileReference) => void
+  cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
   onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
@@ -161,6 +163,7 @@ export function MessageItem({
   hideMessageActions = false,
   onOpenArtifact,
   onOpenFile,
+  cloudMentionFiles,
   onOpenCloudFile,
   onAddReview,
   onOpenChanges,
@@ -235,7 +238,10 @@ export function MessageItem({
                 {prompt.quotes.map((quote, index) => (
                   <SentQuote key={quote + index} text={quote} />
                 ))}
-                {prompt.body && <div className="bubble" data-quote-content="body">{prompt.body}</div>}
+                {prompt.body && <div className="bubble" data-quote-content="body">
+                  <MessageMentions text={prompt.body} taskId={message.task_id}
+                    cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile} />
+                </div>}
               </div>
               <div className="msg-actions msg-user-actions">
                 {text && (

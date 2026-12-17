@@ -38,15 +38,14 @@ function isCloudFile(value: unknown): value is LinkSenseCloudFile {
   )
 }
 
-// Cloud transcripts expose known files, not a local working directory.
-export function cloudMentionResults(taskId: string, messages: readonly Message[], query: string): ProjectFileSearchResult[] {
-  const files = new Set<string>()
+export function cloudWorkspaceFiles(taskId: string, messages: readonly Message[]): Map<string, LinkSenseCloudFile | null> {
+  const files = new Map<string, LinkSenseCloudFile | null>()
   for (const message of messages) {
     if (message.task_id !== taskId) continue
     for (const kind of ['cloud.attachment', 'cloud.artifact'] as const) {
       for (const file of cloudFilesFromParts(message.parts, kind)) {
         const path = workspacePath(file.workspacePath)
-        if (path && file.conversation_id === taskId) files.add(path)
+        if (path && file.conversation_id === taskId) files.set(path, file)
       }
     }
     for (const edit of messageFileEdits(message)) {
@@ -55,11 +54,16 @@ export function cloudMentionResults(taskId: string, messages: readonly Message[]
       const path = workspacePath(edit.path)
       if (!path) continue
       if (edit.operation === 'delete') files.delete(path)
-      else files.add(path)
+      else if (!files.has(path)) files.set(path, null)
     }
   }
+  return files
+}
+
+// Cloud transcripts expose known files, not a local working directory.
+export function cloudMentionResults(taskId: string, messages: readonly Message[], query: string): ProjectFileSearchResult[] {
   const entries = new Map<string, ProjectFileSearchResult>()
-  for (const file of files) {
+  for (const file of cloudWorkspaceFiles(taskId, messages).keys()) {
     let path = ''
     for (const name of file.split('/')) {
       path = path ? `${path}/${name}` : name

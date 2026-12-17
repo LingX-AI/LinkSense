@@ -4840,7 +4840,7 @@ body.workbench-resize-active * {
 .composer-mention span,
 .composer-mention-up span,
 .composer-mention small,
-.composer-mention-token > span {
+:is(.composer-mention-token, .message-mention-token) > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4881,18 +4881,20 @@ body.workbench-resize-active * {
   color: var(--text-tertiary);
 }
 .composer-highlighted-command,
-.composer-mention-token { color: var(--brand); }
-.composer-mention-token {
+.composer-mention-token,
+.message-mention-token { color: var(--brand); }
+:is(.composer-mention-token, .message-mention-token) {
   display: inline-flex;
   align-items: center;
   vertical-align: bottom;
   max-width: calc(100% - 1em);
+  padding-inline: 3px;
   gap: 3px;
   border-radius: 5px;
-  cursor: default;
 }
-.composer-mention-token > svg { flex: none; }
-.composer-mention-token:hover {
+.composer-mention-token { cursor: default; }
+:is(.composer-mention-token, .message-mention-token) > svg { flex: none; }
+:is(.composer-mention-token, .message-mention-token):hover {
   background: var(--bg-hover);
   box-shadow: 0 0 0 2px var(--bg-hover);
 }
