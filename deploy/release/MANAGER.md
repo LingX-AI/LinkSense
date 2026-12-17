@@ -13,18 +13,27 @@ validated shell engine as scripted operations.
 ## Interactive menu
 
 Run `./linksense-manager` without an action to open the LinkSense home menu.
-Use the arrow keys to select an operation and Enter to open it. Installation
-runs a read-only preflight. Press Enter again to install the reviewed release
-using its exact manifest and port. The progress view counts
-verified images and follows the installer’s seven stages. `c` switches Core or Full,
-`l` opens the language picker, and `q` quits when the installer is idle. After an operation, Enter returns
-to Home. The menu includes installation, status, diagnostics, network, service
-lifecycle, resume, upgrade, repair, edition conversion, address, credential
-and uninstall operations. When a maintenance action asks for confirmation,
-press `y` to proceed or Esc to go back. Uninstall keeps your data.
+The menu follows the installation and service state. Use the arrow keys to
+select an action and Enter to open it. Press `R` to refresh the host and check
+for updates. The idle menu also checks the host every 15 seconds. Press `Q`
+to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
+
+- On a new host, choose Install, health diagnostics or the network check.
+  Press `C` to switch between Core and Full. Installation starts with a
+  read-only preflight. Press Enter to install the exact release and port
+  reviewed there. Progress tracks verified images and seven stages.
+- A running installation offers Restart and Stop. A stopped installation
+  offers Start. Upgrade appears only when the manager verifies a newer
+  release for this installation. Confirmation pins the version and manifest.
+- An interrupted operation offers Resume. Uninstall preserves data and
+  leaves Repair available. When the installation cannot be verified, use the
+  available checks to investigate before making changes.
+
+Confirm maintenance with `Y` or return with Esc. A changed host state cancels
+the pending action. After completion press Enter to return home.
 
 The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
-French and Japanese. Use `l` inside the menu or select a language with `--lang`
+French and Japanese. Use `L` inside the menu or select a language with `--lang`
 before opening it. The default is Simplified Chinese, matching the shell installer fallback.
 
 ```sh
@@ -44,7 +53,10 @@ network access or changes to the installation.
 
 Use `--simulate` to walk through a complete Core or Full installation on a
 host that is missing Docker or any other prerequisite. To open the menu
-without installing LinkSense, use the public launcher in a terminal.
+without installing LinkSense, use the public launcher in a terminal. After
+the simulated installation, return home to try one sample upgrade, restart,
+stop, start, change editions, uninstall and repair. Versions and credentials
+in this mode are examples. State lasts only until you quit.
 
 ```sh
 curl -fsSL https://linksense.org/manager/install.sh | sh -s -- --simulate --lang zh-CN
@@ -66,19 +78,19 @@ interactive menu use the selected locale. Credential events are redacted to a
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922` |
-| [Pinned launcher](https://linksense.org/manager/49294c17536ec5ff4e9a0e6d586095870b2bd73f8382c0143d3fadbebd0a4922/install-manager.sh) | `9354771028ed05717e839723eecb76b83da08590ae973ab768da2176fa07efb4` |
+| SHA256SUMS | `43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6` |
+| [Pinned launcher](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/install-manager.sh) | `4b3ec297993d11af95c36e854fd7a129ab141f23d66736c05cb7b6861dc552a1` |
 
 ## Noninteractive use
 
@@ -95,7 +107,10 @@ sudo ./linksense-manager --json status
 
 The existing shell commands remain available for automation. The manager does
 not expose raw subprocess output in JSON mode and does not include credentials
-in event payloads.
+in event payloads. Failure events keep their stable `message` code and
+include a localized `cause` and `remedy`, plus a `reason` when available.
+For example, an invalid HTTP port identifies `LINKSENSE_HTTP_PORT` and
+explains the accepted range without echoing the supplied value.
 
 ## Package and verify downloads
 
