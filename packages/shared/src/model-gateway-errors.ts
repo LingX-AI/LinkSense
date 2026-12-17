@@ -6,6 +6,9 @@ export const modelGatewayErrorMessages = {
   model_provider_unavailable: "The model provider is temporarily unavailable.",
   model_provider_timeout: "The model provider request timed out.",
   model_gateway_error: "The model gateway request failed.",
+  model_request_image_invalid: "An image could not be read. The request was not sent to the model.",
+  model_request_image_timeout: "Image processing timed out. The request was not sent to the model.",
+  request_body_too_large: "The request body is too large.",
   privacy_masking_unavailable:
     "Privacy masking is unavailable, so the request was not sent.",
   privacy_masking_blocked:
