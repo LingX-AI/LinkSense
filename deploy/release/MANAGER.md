@@ -28,10 +28,11 @@ Docker, or waiting for its engine to become ready.
   Install opens the Core / Full selector. Use ↑/↓ and press Enter to check
   the selected edition against the latest stable release. Select the edition row to change it
   or press Enter to install the exact release and port shown in preflight.
-  While preflight runs, the active check spins with a determinate progress bar.
-  During installation, the current step spins and highlights while the bar eases
-  toward each verified stage. The image count appears only while images are being
-  pulled. Internal layer and event counters are not shown.
+  Preflight uses the same status, progress bar and step list as installation.
+  During either operation, Esc requests cancellation. The manager waits for
+  the installer to release its lock, then returns home with a cancellation
+  notice and any resumable state. The image count appears only while images
+  are being pulled. Internal layer and event counters are not shown.
 - A running installation offers Restart and Stop. A stopped installation
   offers Start. Upgrade appears only when the manager verifies a newer
   release for this installation. Confirmation pins the version and manifest.
@@ -101,19 +102,19 @@ interactive menu use the selected locale. Credential events are redacted to a
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8` |
-| [Pinned launcher](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/install-manager.sh) | `d3af9dc2c58743ab36c0137d12bd2d782fb7baa83f09c1361dde42af0bac8e49` |
+| SHA256SUMS | `97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de` |
+| [Pinned launcher](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/install-manager.sh) | `94571e504f4bfea96be7efd7d7b7dc87780b4df4c8176e7e5d421dfb23c260a2` |
 
 ## Noninteractive use
 
