@@ -911,21 +911,13 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
         run: |
           set -euo pipefail
-          for name in $(node scripts/release-image-inventory.mjs names); do
+          git show "$GITHUB_SHA:scripts/promote-release-image.sh" > "$RUNNER_TEMP/promote-release-image.sh"
+          names=$(node scripts/release-image-inventory.mjs names)
+          test -n "$names"
+          for name in $names; do
             tested_reference=$(cat "image-references/$name")
-            tested_digest=${tested_reference##*@}
             release_reference="ghcr.io/lingx-ai/linksense-${name}:${RELEASE_VERSION}"
-            if current=$(scripts/resolve-release-image.sh "$release_reference" linux/amd64 linux/arm64 2>/dev/null); then
-              test "${current##*@}" = "$tested_digest" || {
-                echo "$release_reference already points to another digest." >&2
-                exit 1
-              }
-            else
-              docker buildx imagetools create \
-                --tag "$release_reference" "$tested_reference"
-              current=$(scripts/resolve-release-image.sh "$release_reference" linux/amd64 linux/arm64)
-              test "${current##*@}" = "$tested_digest"
-            fi
+            bash "$RUNNER_TEMP/promote-release-image.sh" "$release_reference" "$tested_reference"
           done
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:

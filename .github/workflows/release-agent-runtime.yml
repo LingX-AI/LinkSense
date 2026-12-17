@@ -322,12 +322,7 @@ jobs:
         run: |
           set -euo pipefail
           ref="ghcr.io/lingx-ai/linksense-worker:$TAG"
-          if docker buildx imagetools inspect "$ref" >/dev/null 2>lookup.log; then
-            test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
-          else
-            grep -Eqi '(manifest unknown|: not found$|404 Not Found)' lookup.log || { cat lookup.log >&2; exit 1; }
-            docker buildx imagetools create --tag "$ref" "$RUNTIME_IMAGE"
-          fi
+          bash scripts/promote-release-image.sh "$ref" "$RUNTIME_IMAGE"
           docker logout ghcr.io
           test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
           gh release create "$TAG" agent-runtime.json agent-runtime-mirror.env --target "$GITHUB_SHA" \
