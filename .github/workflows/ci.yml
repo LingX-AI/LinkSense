@@ -96,6 +96,7 @@ jobs:
 
   web_unit:
     name: Web tests (${{ matrix.suite }} ${{ matrix.shard }})
+    # shortcut: PRs run affected tests only, run the full main suite before release.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
