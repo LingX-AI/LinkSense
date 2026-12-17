@@ -1473,7 +1473,7 @@ test("private CI scans secrets and enables GitHub security gates only when publi
   )
   assert.match(
     combined,
-    /codeql:\n\s+if: github\.event\.repository\.visibility == 'public'/u,
+    /codeql:\n(?:\s+#.*\n)*\s+if: github\.event\.repository\.visibility == 'public' && github\.event_name != 'pull_request'/u,
   )
   assert.doesNotMatch(combined, /uses: [^\n]+@(v|main|master)\b/u)
 })
@@ -1822,9 +1822,31 @@ test("hosted workflows install the Redis runtime required by API tests", async (
   const installPosition = source.indexOf(
     "sudo apt-get install --yes --no-install-recommends redis-server",
   )
-  const testPosition = source.indexOf("pnpm --filter @linksense/api test")
+  const testPosition = source.indexOf("pnpm --parallel --filter @linksense/shared")
   assert.ok(installPosition >= 0)
   assert.ok(testPosition > installPosition)
+})
+
+test("pull requests run affected package tests while main keeps the full suite", async () => {
+  const source = await readFile(
+    path.join(root, ".github/workflows/ci.yml"),
+    "utf8",
+  )
+  const backendJob = source.split("\n  backend_unit:")[1].split("\n  web_unit:")[0]
+  const webJob = source.split("\n  web_unit:")[1].split("\n  deployment:")[0]
+  assert.match(source, /pnpm typecheck & pids\+=\("\$!"\)/u)
+  assert.match(source, /pnpm lint & pids\+=\("\$!"\)/u)
+  assert.match(backendJob, /if: github\.event_name == 'pull_request'/u)
+  assert.match(backendJob, /--filter @linksense\/api exec vitest run[\s\S]+--changed "\$VITEST_BASE_SHA"/u)
+  assert.match(backendJob, /if: github\.event_name != 'pull_request'/u)
+  assert.match(webJob, /fetch-depth: 0/u)
+  assert.match(webJob, /VITEST_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| '' \}\}/u)
+  assert.match(webJob, /args\+=\(--changed "?\$VITEST_BASE_SHA"?\)/u)
+  assert.match(webJob, /--shard=\$\{\{ matrix\.shard \}\}/u)
+  assert.match(
+    source,
+    /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/u,
+  )
 })
 
 test("hosted workflows execute the privileged runner filesystem test as root", async () => {
@@ -1862,11 +1884,11 @@ test("dependency auditing is not duplicated across CI and branch security runs",
   const auditCommand =
     "pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high"
 
-  assert.match(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
-  assert.match(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
+  assert.doesNotMatch(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
+  assert.doesNotMatch(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
   assert.match(
     securityWorkflow,
-    /production-audit:\n(?:\s+#.*\n)*\s+if: github\.event_name == 'schedule'/u,
+    /production-audit:\n(?:\s+#.*\n)*\s+if: github\.event_name == 'push' \|\| github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'/u,
   )
   assert.match(
     securityWorkflow,
