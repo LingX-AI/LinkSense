@@ -170,6 +170,7 @@ import {
   KnowledgeOriginalPreview,
 } from "@/features/knowledge-bases/knowledge-original-preview"
 import { KnowledgeShareDialog } from "@/features/knowledge-bases/knowledge-share-dialog"
+import { KnowledgeBaseListSkeleton } from "@/features/knowledge-bases/knowledge-base-list-skeleton"
 import { isKnowledgeUiDemoEnabled } from "@/features/knowledge-bases/knowledge-ui-demo-mode"
 import { KnowledgeUiDemoNotice } from "@/features/knowledge-bases/knowledge-ui-demo-notice"
 import { KnowledgeSearchStatusBanner } from "@/features/knowledge-bases/knowledge-search-status-banner"
@@ -505,7 +506,7 @@ function KnowledgeBaseListContent({
   onLoadMore: () => void
 }) {
   const { t } = useTranslation()
-  if (loading) return <LoadingState variant="workspace" />
+  if (loading) return <KnowledgeBaseListSkeleton />
   if (error) {
     return (
       <ErrorState

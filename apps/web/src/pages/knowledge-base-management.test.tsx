@@ -656,6 +656,53 @@ describe("knowledge-base document and access management", () => {
     expect(await screen.findByRole("link", { name: "产品制度" })).toBeVisible()
   })
 
+  it("renders a content-shaped skeleton list while the knowledge list loads", async () => {
+    let resolveCapability: ((response: Response) => void) | undefined
+    const capabilityResponse = new Promise<Response>((resolve) => {
+      resolveCapability = resolve
+    })
+    const knowledgeFetch = createFetchMock({})
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), window.location.origin).pathname
+      return path === "/api/v1/knowledge-bases/search-capability"
+        ? capabilityResponse
+        : knowledgeFetch(input, init)
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    renderListPage(adminUser)
+
+    const status = await screen.findByRole("status")
+    expect(status).toHaveClass("knowledge-card-list")
+    expect(status).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByText(i18n.t("common.pageLoading"))).toHaveClass(
+      "sr-only"
+    )
+    const header = status.querySelector(".knowledge-card-list-header")
+    expect(header).toHaveTextContent(i18n.t("knowledge.title"))
+    expect(header).toHaveTextContent(i18n.t("common.status"))
+    const skeletonRows = status.querySelectorAll(".knowledge-card-skeleton-row")
+    expect(skeletonRows).toHaveLength(5)
+    for (const row of skeletonRows) {
+      expect(row).toHaveAttribute("aria-hidden", "true")
+      expect(row.querySelector(".knowledge-card-skeleton-icon")).not.toBeNull()
+    }
+    expect(status.querySelector('[data-slot="progress"]')).toBeNull()
+
+    await act(async () => {
+      resolveCapability?.(
+        envelope({
+          status: "available",
+          reason_code: null,
+          checked_at: "2026-07-22T01:00:00.000Z",
+        })
+      )
+    })
+    expect(await screen.findByRole("link", { name: "产品制度" })).toBeVisible()
+    expect(
+      document.querySelector(".knowledge-card-skeleton-row")
+    ).not.toBeInTheDocument()
+  })
+
   it("retries a failed capability check before requesting knowledge data", async () => {
     const options = { searchCapabilityError: true }
     const fetchMock = createFetchMock(options)
