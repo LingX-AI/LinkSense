@@ -23,13 +23,13 @@ release="$root/deploy/release"
 pnpm --dir "$release" install --frozen-lockfile --ignore-workspace --ignore-scripts >/dev/null
 for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
   case "$platform" in
-    darwin-amd64) target_triple=x86_64-macos ;;
-    darwin-arm64) target_triple=aarch64-macos ;;
-    linux-amd64) target_triple=x86_64-linux-gnu.2.28 ;;
-    linux-arm64) target_triple=aarch64-linux-gnu.2.28 ;;
+    darwin-amd64) target_triple=x86_64-macos; runtime=darwin-x64 ;;
+    darwin-arm64) target_triple=aarch64-macos; runtime=darwin-arm64 ;;
+    linux-amd64) target_triple=x86_64-linux-musl; runtime=linux-x64-musl ;;
+    linux-arm64) target_triple=aarch64-linux-musl; runtime=linux-arm64-musl ;;
   esac
   rm -f "$release/linksense-manager"
-  (cd "$release" && SCRIPTC_TARGET="$target_triple" pnpm exec tsx scripts/build-manager.ts)
+  (cd "$release" && SCRIPTC_RUNTIME_PACK="$release/node_modules/@scriptc/runtime-$runtime" SCRIPTC_TARGET="$target_triple" pnpm exec tsx scripts/build-manager.ts)
   require_file "$release/linksense-manager"
   install -m 0755 "$release/linksense-manager" "$payload/linksense-manager"
   {
@@ -43,7 +43,7 @@ for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
     cd "$payload"
     touch -t 200001010000.00 LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md NOTICE TRADEMARK.md THIRD-PARTY-NOTICES.md NATIVE-TOOL-NOTICES.txt linksense-manager
     case "$tar_version" in
-      *bsdtar*) tar --uid 0 --gid 0 --uname root --gname root -cf "$work/bundle.tar" linksense-manager LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md NOTICE TRADEMARK.md THIRD-PARTY-NOTICES.md NATIVE-TOOL-NOTICES.txt ;;
+      *bsdtar*) tar --no-xattrs --uid 0 --gid 0 --uname root --gname root -cf "$work/bundle.tar" linksense-manager LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md NOTICE TRADEMARK.md THIRD-PARTY-NOTICES.md NATIVE-TOOL-NOTICES.txt ;;
       *) tar --owner=0 --group=0 --numeric-owner -cf "$work/bundle.tar" linksense-manager LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md NOTICE TRADEMARK.md THIRD-PARTY-NOTICES.md NATIVE-TOOL-NOTICES.txt ;;
     esac
   )

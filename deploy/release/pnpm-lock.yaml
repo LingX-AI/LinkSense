@@ -12,6 +12,18 @@ importers:
         specifier: 0.5.2
         version: 0.5.2(scriptc@0.6.0)
     devDependencies:
+      '@scriptc/runtime-darwin-arm64':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@scriptc/runtime-darwin-x64':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@scriptc/runtime-linux-arm64-musl':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@scriptc/runtime-linux-x64-musl':
+        specifier: 0.6.0
+        version: 0.6.0
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
@@ -475,23 +487,19 @@ snapshots:
   '@scriptc/llvm-win32-x64-msvc@0.6.0':
     optional: true
 
-  '@scriptc/runtime-darwin-arm64@0.6.0':
-    optional: true
+  '@scriptc/runtime-darwin-arm64@0.6.0': {}
 
-  '@scriptc/runtime-darwin-x64@0.6.0':
-    optional: true
+  '@scriptc/runtime-darwin-x64@0.6.0': {}
 
   '@scriptc/runtime-linux-arm64-gnu@0.6.0':
     optional: true
 
-  '@scriptc/runtime-linux-arm64-musl@0.6.0':
-    optional: true
+  '@scriptc/runtime-linux-arm64-musl@0.6.0': {}
 
   '@scriptc/runtime-linux-x64-gnu@0.6.0':
     optional: true
 
-  '@scriptc/runtime-linux-x64-musl@0.6.0':
-    optional: true
+  '@scriptc/runtime-linux-x64-musl@0.6.0': {}
 
   '@scriptc/runtime-win32-x64-msvc@0.6.0':
     optional: true
