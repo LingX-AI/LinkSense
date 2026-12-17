@@ -63,6 +63,7 @@ jobs:
         run: node --test scripts/readme.test.mjs
 
       - name: Propose only the contributor documentation changes
+        id: proposal
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -81,3 +82,11 @@ jobs:
 
             根据 GitHub 贡献记录同步中英文 README 的贡献者头像和用户名，仅展示开发者账号。
             本次仅更新文档，不修改源码、不构建镜像、不发布版本，请维护者审阅后合并并保留跳过 CI 标记。
+
+      - name: Link the contributor branch for maintainer review if the PR failed
+        if: failure() && steps.proposal.outcome == 'failure'
+        env:
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          printf 'If GitHub blocked PR creation, [review the README changes and open a PR](%s/%s/compare/%s...automation/readme-contributors?expand=1). Keep [skip ci] in the title.\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE" >> "$GITHUB_STEP_SUMMARY"
