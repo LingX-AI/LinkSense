@@ -11,6 +11,12 @@ const update = { type: "update" as const, edition: "full" as const, version: "v0
 test("the menu follows the verified service inventory and hides unavailable operations", () => {
   assert.deepEqual(actionsFor(fresh), ["install", "doctor", "network"])
   assert.deepEqual(actionsFor({ type: "status", code: "unknown" }), ["doctor", "network"])
+  for (const code of ["project-conflict", "project-conflict-stopped", "project-conflict-running"]) {
+    assert.deepEqual(actionsFor({ ...installed, code }, true), ["status", "doctor", "network"])
+  }
+  for (const code of ["docker-unavailable", "docker-context", "compose-unavailable", "invalid-runtime", "inventory-unavailable"]) {
+    assert.deepEqual(actionsFor({ ...installed, code }, true), ["status", "doctor", "network", "diagnose"])
+  }
   for (const code of ["ready", "running", "starting", "stopped", "unknown", "pending", "retained", "legacy", "legacy-pending"]) {
     const host = { ...installed, code }
     const actions = actionsFor(host)

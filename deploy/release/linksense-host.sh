@@ -490,7 +490,7 @@ host_event() {
       esac ;;
     failure:2)
       case "$2" in
-        docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old|setup_credential) ;;
+        docker_mount|docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old|setup_credential) ;;
         capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|port|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
         *) return 0 ;;
       esac ;;
@@ -565,6 +565,7 @@ host_fail() {
         if [ -z "$DOCKER_CLI" ]; then host_event failure docker_missing
         else host_event failure docker_client; fi ;;
       engine:*) host_event failure docker_api ;;
+      pull:*) host_event failure "${host_pull_failure:-pull}" ;;
       *) host_event failure "$host_error" ;;
     esac
   fi
@@ -1146,6 +1147,7 @@ host_pull_attempt() (
 
 host_pull_image() {
   host_pull_reference=$1
+  host_pull_failure=pull
   host_pull_deadline=${2:-$(($(date +%s) + 2700))}
   host_pull_mode=${3:-cached}
   host_transfer_cancelled && return 130
@@ -1179,6 +1181,9 @@ host_pull_image() {
       export HOST_PULL_SOURCE=$host_attempt_source
       rm -f "$host_pull_log"
       return 0
+    fi
+    if LC_ALL=C grep -Eq 'failed to mount .*containerd-mount|failed to mount overlay|error creating overlay mount' "$host_pull_log"; then
+      host_pull_failure=docker_mount
     fi
     if LC_ALL=C grep -Eq 'dial (tcp|udp).*lookup |no such host|Temporary failure in name resolution' "$host_pull_log"; then
       host_pull_dns=true
@@ -1542,7 +1547,8 @@ host_check_project_directory() {
     --format '{{.ID}}:{{.Label "com.docker.compose.project.working_dir"}}') || return 1
   [ -n "$host_project_users" ] || return 0
   while IFS=: read -r host_project_id host_project_dir; do
-    [ -n "$host_project_id" ] && [ "$host_project_dir" = "$install_root" ] || return 1
+    [ -n "$host_project_id" ] || return 1
+    [ "$host_project_dir" = "$install_root" ] || return 2
   done <<EOF
 $host_project_users
 EOF

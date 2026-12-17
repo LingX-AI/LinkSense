@@ -538,3 +538,41 @@ test("resume routes only a unique pending operation and never falls through to a
   assert.equal(resolve("repair").stdout.trim(), "repair/core/")
   assert.equal(readFileSync(state, "utf8"), "STATE_EDITION=core\n")
 })
+
+test("Docker setup only starts inactive local units and rechecks before making changes", t => {
+  const dir = directory(t)
+  const setup = path.join(release, "linksense-setup.sh")
+  const stub = (name, body) => writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body, { mode: 0o700 })
+  stub("systemctl", `case "$1" in
+    show) if [ "$3" = LoadState ]; then echo loaded; else echo "$UNIT"; fi ;;
+    start) echo "$*" >> "$HOME/actions" ;;
+    *) exit 2 ;;
+  esac`)
+  stub("timeout", 'shift; exec "$@"')
+  stub("docker", 'echo "unix:///var/run/docker.sock"')
+  stub("id", "echo 0")
+  stub("uname", "echo Linux")
+  const check = (action, extra = {}) => run([setup, action], { HOME: dir, PATH: dir + ":/usr/bin:/bin", UNIT: "inactive", ...extra })
+  assert.equal(check("probe").stdout.trim(), "start")
+  for (const extra of [{ UNIT: "active" }, { DOCKER_HOST: "tcp://remote.example" }, { DOCKER_CONTEXT: "remote" }, { UNIT: "activating" }]) {
+    assert.equal(check("probe", extra).stdout.trim(), "")
+    assert.notEqual(check("start", extra).status, 0)
+  }
+  assert.notEqual(check("install").status, 0)
+  assert.equal(existsSync(path.join(dir, "actions")), false)
+  assert.equal(check("start").status, 0)
+  assert.equal(readFileSync(path.join(dir, "actions"), "utf8"), "start docker.service\n")
+})
+
+test("local layer mount errors survive registry fallback without disclosing the daemon output", () => {
+  const result = shell(`host_pull_attempt() {
+  printf '%s\\n' 'failed to mount /tmp/containerd-mount123: mount source: "overlay": invalid argument private-marker' > "$3"
+  return 1
+}
+host_cached_image() { return 1; }
+IMAGE_POSTGRES="docker.io/library/postgres@sha256:$DIGEST"
+pull_image IMAGE_POSTGRES`, { DIGEST: digest }, ["pull_image", "reuse_installed_image"])
+  assert.notEqual(result.status, 0)
+  assert.deepEqual(result.events.filter(line => line.startsWith("failure")), ["failure docker_mount"])
+  assert.doesNotMatch(result.events.join("\n"), /private-marker/u)
+})

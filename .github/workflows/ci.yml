@@ -86,18 +86,33 @@ jobs:
       - name: Run full package tests in parallel
         if: github.event_name != 'pull_request'
         run: pnpm --parallel --filter @linksense/shared --filter @linksense/ai-adapter --filter @linksense/api --filter @linksense/runner --filter @linksense/docs test
-      - name: Run affected package tests in parallel
+      - &pr_test_scope
+        name: Select PR test scope
         if: github.event_name == 'pull_request'
         env:
           VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          changed_since=
+          if git diff --quiet --no-renames "$VITEST_BASE_SHA...HEAD" -- \
+            pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs .pnpmfile.mjs ':(glob)patches/**/*.patch' \
+            packages/ai-adapter/src/dsh-bridge/{package.json,pnpm-lockfile.yaml,pnpm-workspace.yaml} \
+            ':(glob)packages/ai-adapter/src/dsh-bridge/*.patch'; then
+            changed_since="$VITEST_BASE_SHA"
+          elif [ "$?" -ne 1 ]; then
+            exit 1
+          fi
+          printf 'VITEST_CHANGED_SINCE=%s\n' "$changed_since" >> "$GITHUB_ENV"
+      - name: Run affected package tests in parallel
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
           pids=()
           exit_status=0
-          pnpm --filter @linksense/shared exec vitest run src tests --pool=threads --maxWorkers=2 --no-isolate --changed "$VITEST_BASE_SHA" & pids+=("$!")
-          pnpm --filter @linksense/ai-adapter exec vitest run --pool=threads --maxWorkers=2 --changed "$VITEST_BASE_SHA" & pids+=("$!")
-          pnpm --filter @linksense/api exec vitest run --pool=threads --maxWorkers=4 --maxConcurrency=2 --changed "$VITEST_BASE_SHA" & pids+=("$!")
-          pnpm --filter @linksense/runner exec vitest run --pool=forks --maxWorkers=4 --changed "$VITEST_BASE_SHA" & pids+=("$!")
+          pnpm --filter @linksense/shared exec vitest run src tests --pool=threads --maxWorkers=2 --no-isolate ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/ai-adapter exec vitest run --pool=threads --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/api exec vitest run --pool=threads --maxWorkers=4 --maxConcurrency=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/runner exec vitest run --pool=forks --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
           pnpm --filter @linksense/docs test & pids+=("$!")
           for pid in "${pids[@]}"; do
             wait "$pid" || exit_status=1
@@ -148,8 +163,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
@@ -169,19 +182,19 @@ jobs:
           cache: pnpm
       - &pr_web_install
         run: pnpm --filter '@linksense/web...' install --frozen-lockfile
+      - *pr_test_scope
       - name: Plan shards from affected Vitest files
         id: plan
         run: |
           set -euo pipefail
-          git merge-base "$VITEST_BASE_SHA" HEAD > /dev/null
-          pnpm --filter @linksense/web exec vitest list --filesOnly --changed "$VITEST_BASE_SHA" --json="$RUNNER_TEMP/web-tests.json"
+          pnpm --filter @linksense/web exec vitest list --filesOnly ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --json="$RUNNER_TEMP/web-tests.json"
           node apps/web/ci-shards.mjs "$RUNNER_TEMP/web-tests.json"
       - name: Run affected application tests
         if: steps.plan.outputs.shards == '[]'
-        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --changed "$VITEST_BASE_SHA"
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}
       - name: Run affected component and Node tests
         if: steps.plan.outputs.shards == '[]'
-        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --changed "$VITEST_BASE_SHA"
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}
 
   web_pr_shards:
     name: Web tests (affected ${{ matrix.suite }} ${{ matrix.shard }})
@@ -194,19 +207,20 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.web_pr_unit.outputs.shards) }}
     env:
-      VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       SHARD: ${{ matrix.shard }}
+      LINKSENSE_BALANCED_WEB_SHARDS: "1"
     steps:
       - *pr_checkout
       - *pr_pnpm
       - *pr_node
       - *pr_web_install
+      - *pr_test_scope
       - name: Run affected application tests
         if: matrix.suite == 'application'
-        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --changed "$VITEST_BASE_SHA" --shard="$SHARD"
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --shard="$SHARD"
       - name: Run affected component and Node tests
         if: matrix.suite == 'components'
-        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --changed "$VITEST_BASE_SHA" --shard="$SHARD"
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --shard="$SHARD"
 
   deployment:
     name: Deployment tests

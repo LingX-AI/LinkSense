@@ -16,9 +16,8 @@ import { isKnowledgeProcessingError } from "../knowledge-processing/errors.js";
 import type { TurnKnowledgeDocumentReferenceStore } from "./knowledge-document-ref-store.js";
 import { collectKnowledgeAssetReferenceIds } from "./knowledge-asset-reference.js";
 import type { KnowledgeMaintenanceGate } from "./maintenance.js";
-import type { KnowledgeActor } from "./types.js";
 import type { CheckKnowledgeAssetPublication, ConversationAssetSnapshotWriter } from "./conversation-asset-snapshots.js";
-import { resolveKnowledgeTurnActor } from "./turn-scope.js";
+import { resolveKnowledgeRetrievalActor, type TurnKnowledgeActor } from "./turn-scope.js";
 
 const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_DOCUMENTS_PER_TOOL_PAGE = 100;
@@ -56,7 +55,7 @@ export type InternalKnowledgeDocumentMarkdownInput = KnowledgeTurnInput & {
 
 export interface TurnKnowledgeScopeResolver {
   getTurnRetrievalScope(
-    actor: KnowledgeActor,
+    actor: TurnKnowledgeActor,
     locator: { turnId?: string; codexTurnId?: string },
   ): Promise<{
     requested_ids: string[];
@@ -64,7 +63,7 @@ export interface TurnKnowledgeScopeResolver {
     unavailable_ids: string[];
   }>;
   listDocuments(
-    actor: KnowledgeActor,
+    actor: TurnKnowledgeActor,
     knowledgeBaseId: string,
     input: {
       status: "ready";
@@ -83,7 +82,7 @@ export interface TurnKnowledgeScopeResolver {
     next_cursor: string | null;
   }>;
   getParsedContentChunk(
-    actor: KnowledgeActor,
+    actor: TurnKnowledgeActor,
     knowledgeBaseId: string,
     documentId: string,
     documentVersionId: string,
@@ -519,7 +518,7 @@ export class InternalKnowledgeSearchService {
   }
 
   async #resolveTurnContext(input: KnowledgeTurnInput): Promise<{
-    actor: KnowledgeActor;
+    actor: TurnKnowledgeActor;
     projectionTurnId: string;
     scope: {
       requested_ids: string[];
@@ -528,7 +527,7 @@ export class InternalKnowledgeSearchService {
     };
   }> {
     input.signal?.throwIfAborted();
-    const actor = await resolveKnowledgeTurnActor(this.prisma, input);
+    const actor = await resolveKnowledgeRetrievalActor(this.prisma, input);
     const projectionTurnId = input.turnId;
     const scope = await this.scopes.getTurnRetrievalScope(actor, {
       turnId: projectionTurnId,

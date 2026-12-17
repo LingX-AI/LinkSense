@@ -5,6 +5,12 @@ umask 077
 LINKSENSE_MANAGER_LOCALE=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
 fail() {
   case "$1:${LINKSENSE_CLI_LANGUAGE:-$LINKSENSE_MANAGER_LOCALE}" in
+    temp:en*) message='Set TMPDIR to a writable directory that permits execution.' ;;
+    temp:es*) message='Define TMPDIR con un directorio que permita escribir y ejecutar.' ;;
+    temp:pt*) message='Defina TMPDIR como um diretório com permissão de escrita e execução.' ;;
+    temp:fr*) message="Définissez TMPDIR sur un répertoire autorisant l’écriture et l’exécution." ;;
+    temp:ja*) message='書き込みと実行が可能なディレクトリを TMPDIR に指定してください。' ;;
+    temp:*) message='请将 TMPDIR 设为允许写入和执行的目录。' ;;
     sudo:en*) message='Install sudo or run the manager as root.' ;;
     sudo:es*) message='Instale sudo o ejecute el gestor como root.' ;;
     sudo:pt*) message='Instale o sudo ou execute o gerenciador como root.' ;;
@@ -59,7 +65,16 @@ launch() {
     *) fail origin ;;
   esac
   root=@INDEX@
-  work=$(mktemp -d "${TMPDIR:-/tmp}/linksense-bootstrap.XXXXXXXX")
+  for base in "${TMPDIR:-/tmp}" /var/tmp; do
+    work=$(mktemp -d "$base/linksense-bootstrap.XXXXXXXX" 2>/dev/null) || continue
+    if ( : > "$work/check" && chmod 0700 "$work/check" && [ -x "$work/check" ] ); then
+      export TMPDIR="$base"
+      break
+    fi
+    rm -r "$work"
+    work=
+  done
+  [ -n "${work:-}" ] || fail temp
   trap 'rm -r "$work"' EXIT
   trap 'exit 130' HUP INT TERM
   cat > "$work/sums" <<'SUMS'

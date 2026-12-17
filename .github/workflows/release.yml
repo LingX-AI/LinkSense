@@ -829,7 +829,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Check memory and free space on the disposable hosted runner
+      - name: Check memory on the disposable runner
         env:
           EDITION: ${{ matrix.edition }}
         run: |
@@ -840,13 +840,6 @@ jobs:
             echo "Installation verification requires at least $required_gib GiB available to Docker. Use a sufficiently sized runner; this gate cannot be skipped." >&2
             exit 1
           }
-          # These preinstalled SDKs are unused in this fresh hosted VM. Retain
-          # Docker, Node, Git, curl and OpenSSL; never prune shared Docker data.
-          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          fi
-          df -h / > installation-reports/disk.txt
-          sudo sysctl -w vm.max_map_count=262144
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-assets
@@ -856,6 +849,25 @@ jobs:
         with:
           name: previous-release-assets
           path: previous-release-assets
+      - name: Prepare the disposable host
+        env:
+          EDITION: ${{ matrix.edition }}
+          PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifests=(release-assets/release-manifest.env)
+          if [ -n "$PREVIOUS_VERSION" ]; then manifests+=(previous-release-assets/release-manifest.env); fi
+          if [ -f scripts/prepare-installation-host.sh ]; then
+            bash scripts/prepare-installation-host.sh "$EDITION" installation-reports "${manifests[@]}"
+          else
+            # Earlier release source revisions used this hosted runner setup.
+            if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+              sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+            fi
+            df -h / > installation-reports/disk.txt
+            sudo sysctl -w vm.max_map_count=262144
+          fi
       - name: Verify installation, repair, and upgrade with the exact candidate assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}

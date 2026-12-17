@@ -20,10 +20,7 @@ WORKDIR /workspace
 FROM toolchain AS dependencies
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches patches
-COPY apps/api/package.json apps/api/package.json
-COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
-COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 ARG TARGETARCH
@@ -31,11 +28,13 @@ ARG TARGETVARIANT
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
 
-FROM dependencies AS package-build
+FROM dependencies AS adapter-build
 COPY packages/shared packages/shared
 COPY packages/ai-adapter packages/ai-adapter
-COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN pnpm --filter '@linksense/ai-adapter...' build
+
+FROM adapter-build AS package-build
+COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/ai-adapter deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-adapter \
@@ -45,7 +44,7 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
   && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-adapter/node_modules/@ai-sdk/harness-pi \
   && chmod -R u=rwX,go=rX /opt/linksense-adapter /opt/linksense/agents
 
-FROM package-build AS dsh-bootstrap
+FROM adapter-build AS dsh-bootstrap
 RUN node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap("/opt/linksense/agents/dsh");'
 
 FROM ${BASELINE_WORKER_IMAGE} AS dsh-runtime
@@ -95,7 +94,7 @@ COPY --from=packaged-agents /artifacts/ /
 
 # The release smoke consumes the current Runner package installer. The
 # downloadable artifact targets above do not build or copy the product Runner.
-FROM package-build AS runner-build
+FROM adapter-build AS runner-build
 COPY apps/runner apps/runner
 COPY --chmod=0755 deploy/docker/prune-production-deploy.sh /usr/local/bin/prune-production-deploy
 RUN pnpm --filter @linksense/runner build

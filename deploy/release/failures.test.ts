@@ -17,14 +17,44 @@ test("every allowed shell failure and reason has a cause and a remedy in all six
       assert.ok(failure ? isFailureCode(name) : isFailureReason(name), name)
       const command = ["curl", "cmp", "script"].includes(name)
       const code = failure ? name : command ? "required_command" : "invalid_config"
-      const written = supportedLocales.map(locale => {
-        const advice = failureAdvice(locale, code, failure ? undefined : name)
-        assert.equal(advice.length, 2)
-        for (const line of advice) assert.ok(line.trim(), name)
-        if (!failure) assert.notDeepEqual(advice, failureAdvice(locale, code), name)
-        return advice.join("\n")
-      })
-      assert.equal(new Set(written).size, supportedLocales.length, name)
+      for (const platform of ["darwin", "linux"] as const) {
+        const written = supportedLocales.map(locale => {
+          const advice = failureAdvice(locale, code, failure ? undefined : name, platform)
+          assert.equal(advice.length, 2)
+          for (const line of advice) assert.ok(line.trim(), name)
+          if (!failure) assert.notDeepEqual(advice, failureAdvice(locale, code, undefined, platform), name)
+          const output = advice.join("\n")
+          assert.doesNotMatch(output, platform === "darwin"
+            ? /Linux|systemctl|root|diffutils|libseccomp|docker-compose-plugin|\/proc\//iu
+            : /macOS|Docker Desktop/iu, name)
+          return output
+        })
+        assert.equal(new Set(written).size, supportedLocales.length, name)
+      }
+    }
+  }
+})
+
+test("Docker remedies follow the native platform, including nested reasons and aliases", () => {
+  for (const locale of supportedLocales) {
+    for (const platform of ["darwin", "linux"] as const) {
+      const remedy = (code: string) => failureAdvice(locale, code, undefined, platform)[1]
+      const client = platform === "darwin" ? /Docker Desktop/u : /Docker CLI/u
+      assert.match(remedy("docker_missing"), client)
+      assert.match(remedy("docker_missing"), /command -v docker/u)
+      assert.match(remedy("docker_unreachable"), /docker info/u)
+      assert.match(remedy("docker_context"), /docker context ls/u)
+      assert.match(remedy("docker_client"), /docker version/u)
+      assert.match(remedy("docker_api"), /1\.45/u)
+      assert.match(remedy("compose_missing"), /docker compose version/u)
+      assert.match(remedy("compose_old"), /2\.24\.4/u)
+      assert.match(remedy("permissions"), platform === "darwin" ? /macOS/u : /sudo/u)
+      assert.equal(remedy("engine"), remedy("docker_api"))
+      for (const reason of ["docker", "credential", "docker_context", "docker_unreachable", "docker_api"]) {
+        assert.equal(failureAdvice(locale, "invalid_config", reason, platform)[1], remedy(reason))
+        assert.equal(failureAdvice(locale, "host_changed", reason, platform)[1], remedy("host_changed"))
+      }
+      if (platform === process.platform) assert.equal(failureAdvice(locale, "docker_unreachable")[1], remedy("docker_unreachable"))
     }
   }
 })

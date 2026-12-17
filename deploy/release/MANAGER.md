@@ -1,6 +1,6 @@
 # LinkSense terminal installer
 
-On a supported host with Docker, run the launcher in an interactive terminal.
+On a supported host, run the launcher in an interactive terminal.
 
 ```sh
 curl -fsSL https://linksense.org/manager/install.sh | sh
@@ -13,24 +13,43 @@ validated shell engine as scripted operations.
 ## Interactive menu
 
 Run `./linksense-manager` without an action to open the LinkSense home menu.
-The menu follows the installation and service state. Use the arrow keys to
-select an action and Enter to open it. Press `R` to refresh the host and check
-for updates. The idle menu also checks the host every 15 seconds. Press `Q`
+The menu follows the installation and service state. Use ↑/↓ to
+select an action, Enter to open or confirm, and Esc to go back or quit
+from home. Tools offers language selection, refresh and exit. `R` refreshes
+the host and checks for updates. The idle menu also checks the host every 15 seconds. Press `Q`
 to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
 
+Network check shows each probe result as it arrives.
+The spinner stays active between results unless `REDUCE_MOTION=1` is set.
+
 - On a new host, choose Install, health diagnostics or the network check.
-  Press `C` to switch between Core and Full. Installation starts with a
-  read-only preflight. Press Enter to install the exact release and port
-  reviewed there. Progress tracks verified images and seven stages.
+  Install opens the Core / Full selector. Use ↑/↓ and press Enter to check
+  the selected edition against the latest stable release. Select the edition row to change it
+  or press Enter to install the exact release and port shown in preflight.
+  While preflight runs, the active check spins with a determinate progress bar.
+  During installation, progress tracks verified images and seven stages.
 - A running installation offers Restart and Stop. A stopped installation
   offers Start. Upgrade appears only when the manager verifies a newer
   release for this installation. Confirmation pins the version and manifest.
-- An interrupted operation offers Resume. Uninstall preserves data and
-  leaves Repair available. When the installation cannot be verified, use the
-  available checks to investigate before making changes.
+- An interrupted operation offers Resume. Uninstall defaults to keeping
+  data, leaving Repair available. To delete data, review the installation
+  directory, volumes (including backups) and networks. The final selection
+  defaults to Cancel. A changed scope cancels deletion.
+- If multiple directories share the Compose project name, inspect
+  `docker compose ls --all`. Isolate project names, volumes and networks
+  before refreshing. The manager blocks changes during a conflict.
 
-Confirm maintenance with `Y` or return with Esc. A changed host state cancels
-the pending action. After completion press Enter to return home.
+A changed host state cancels pending maintenance. After completion press
+Enter to return home. Preflight and installation show progress while their work is active.
+
+If Docker is unavailable, follow the action shown during preflight.
+On macOS, choose to open Docker Desktop or download its official disk image
+for Apple silicon or Intel. Complete the macOS installation and first launch.
+On Linux, select the option to start a stopped local systemd service. On a clean Debian
+or Ubuntu host with systemd, you can choose to add Docker's signed APT repository,
+install Engine and Compose, and start Docker. Other hosts receive manual
+instructions. The manager checks for readiness for up to three minutes
+after the action. Select Recheck after a manual fix.
 
 The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
 French and Japanese. Use `L` inside the menu or select a language with `--lang`
@@ -43,7 +62,7 @@ before opening it. The default is Simplified Chinese, matching the shell install
 
 The progress screen shows the current stage, animated progress, image and
 layer counts, download rate and the final result. The initial-install completion
-page displays the initialization credential once and offers `p` to copy it.
+page displays the initialization credential once and offers a Copy action.
 Repeating an installation before or after administrator setup does not display
 that credential. Returning home clears it from the interactive state. After
 the launcher downloads the executable, simulation runs without Docker,
@@ -78,19 +97,19 @@ interactive menu use the selected locale. Credential events are redacted to a
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6` |
-| [Pinned launcher](https://linksense.org/manager/43c7139a82bcf3f15e4acec14e2c9a87463c96ea9bf55f221dc32ffbf7f4b5a6/install-manager.sh) | `4b3ec297993d11af95c36e854fd7a129ab141f23d66736c05cb7b6861dc552a1` |
+| SHA256SUMS | `fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462` |
+| [Pinned launcher](https://linksense.org/manager/fae872d7f10b58e2f4f00726aeecbda76c35972df7de41c847b05a50adc73462/install-manager.sh) | `3b02dc7a21bea70e6644fef4836945c9311266b0251c8f9f972a515e6b54b75f` |
 
 ## Noninteractive use
 
