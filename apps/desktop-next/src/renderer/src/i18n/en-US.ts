@@ -19,6 +19,8 @@ export const enUS = {
     commands: "Slash commands",
   },
   commands: {
+    compactPending: "Compacting context…",
+    compactDone: "Context compacted",
     compact: "Compact this conversation to free context",
     model: "Choose the model for this chat",
     effort: "Choose the reasoning effort",

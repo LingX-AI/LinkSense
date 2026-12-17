@@ -20,6 +20,8 @@ export const zhCN: Messages = {
     commands: "斜杠命令",
   },
   commands: {
+    compactPending: "正在压缩上下文…",
+    compactDone: "上下文已压缩",
     compact: "压缩当前对话，释放上下文空间",
     model: "选择当前对话使用的模型",
     effort: "选择推理强度",

@@ -3255,7 +3255,7 @@ body.workbench-resize-active * {
   gap: 2px 8px;
   min-height: 28px;
 }
-.thread-message:last-child .msg-assistant .msg-actions,
+.thread-message[data-thread-latest] .msg-assistant .msg-actions,
 .msg:is(:hover, :focus-within) .msg-actions,
 .msg-actions:has([data-copy='copied'], [data-copy='failed'], .msg-action-wide:not(:disabled)) {
   opacity: 1;

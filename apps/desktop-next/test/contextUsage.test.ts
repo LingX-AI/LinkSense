@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AgentEvent, AgentId, Message, Part } from '../src/shared/protocol'
 import {
-  contextPanelRows, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage,
+  contextPanelRows, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions,
 } from '../src/renderer/src/contextUsage.ts'
 import { normalizeClaudeContext } from '../src/main/runtime/claude-context.ts'
 
@@ -135,6 +135,26 @@ test('the last compaction comes from completed events for the selected local run
   const unrelated = { ...event('claude', 'context.compacted', { at: '2026-12-16T01:05:00.000Z' }), task_id: 'other' }
   assert.equal(selectLocalCompaction([newest], [old, unrelated], taskId, 'claude'), '2026-12-16T01:03:00.000Z')
   assert.equal(selectLocalCompaction([newest], [old, unrelated], taskId, 'codex'), null)
+})
+
+test('standalone compactions keep their chronological place without repeating a message-part event', () => {
+  const first = reply('claude', [], '2026-12-16T01:01:00.000Z')
+  const followUp = { ...reply('claude', [], '2026-12-16T01:04:00.000Z'), role: 'user' as const, id: 'follow-up' }
+  const completed = (id: string, at: string): AgentEvent => ({
+    ...event('claude', 'context.compacted', { at }), id,
+  })
+  const early = completed('early', '2026-12-16T01:02:00.000Z')
+  const late = completed('late', '2026-12-16T01:05:00.000Z')
+  const inReply = completed('in-reply', '2026-12-16T01:03:00.000Z')
+  first.parts = [{ type: 'event', kind: inReply.kind, data: inReply.data }]
+  const otherTask = { ...late, id: 'elsewhere', task_id: 'other' }
+  assert.deepEqual(
+    selectStandaloneCompactions([first, followUp], [late, inReply, early, early, otherTask, completed('bad', 'invalid')], taskId),
+    [
+      { id: 'early', at: Date.parse('2026-12-16T01:02:00.000Z') },
+      { id: 'late', at: Date.parse('2026-12-16T01:05:00.000Z') },
+    ],
+  )
 })
 
 test('context panel rows preserve category totals and account for unattributed usage', () => {

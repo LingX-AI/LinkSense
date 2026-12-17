@@ -20,6 +20,8 @@ export const jaJP: Messages = {
     commands: "スラッシュコマンド",
   },
   commands: {
+    compactPending: "コンテキストを圧縮しています…",
+    compactDone: "コンテキストを圧縮しました",
     compact: "この会話を圧縮してコンテキストを解放",
     model: "このチャットのモデルを選択",
     effort: "推論の強さを選択",

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ListCollapseIcon } from 'lucide-react'
 import type {
   Agent,
   ArtifactReference,
@@ -23,6 +24,7 @@ import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PendingElicitation, PendingPermission } from './App'
 import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
+import type { ContextCompaction } from './contextUsage'
 import { MessageItem } from './Message'
 import { RuntimeActivity } from './RuntimeActivity'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
@@ -37,6 +39,8 @@ const ThreadMessage = memo(MessageItem)
 interface Props {
   backgroundParts: Part[]
   messages: Message[]
+  contextCompactions?: readonly ContextCompaction[]
+  compacting?: boolean
   outputTokensByMessage?: ReadonlyMap<string, bigint>
   projectPath?: string | null
   agents: Agent[]
@@ -70,6 +74,8 @@ interface Props {
 export function Thread({
   backgroundParts,
   messages,
+  contextCompactions,
+  compacting,
   outputTokensByMessage,
   projectPath,
   agents,
@@ -141,6 +147,22 @@ export function Thread({
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
     return buildThreadWindow(messages, requested)
   }, [messages, pages, editingMessage])
+
+  const compactionsBeforeMessage = useMemo(() => {
+    const byMessage = new Map<string | undefined, ContextCompaction[]>()
+    if (!contextCompactions?.length) return byMessage
+    let nextMessage = 0
+    for (const compaction of contextCompactions) {
+      while (nextMessage < messages.length && Date.parse(messages[nextMessage].created_at) <= compaction.at) {
+        nextMessage++
+      }
+      const before = messages[nextMessage]?.id
+      const entries = byMessage.get(before)
+      if (entries) entries.push(compaction)
+      else byMessage.set(before, [compaction])
+    }
+    return byMessage
+  }, [contextCompactions, messages])
 
   const releaseAnchor = useCallback(() => {
     if (pending.current) nodes.current.get(pending.current.id)?.removeAttribute('data-thread-anchor')
@@ -286,9 +308,11 @@ export function Thread({
                       {t(rows[0].index === index ? 'threadWindow.earlier' : 'threadWindow.more', { remaining: gap.remaining })}
                     </button>
                   )}
+                  {compactionsBeforeMessage.get(m.id)?.map(entry => <CompactionActivity key={entry.id} />)}
                   <div
                     className="thread-message"
                     data-message-id={m.id}
+                    data-thread-latest={index === messages.length - 1 ? '' : undefined}
                     ref={rememberNode}
                   >
                     <ThreadMessage
@@ -308,6 +332,8 @@ export function Thread({
               )
             })}
             <RuntimeActivity parts={backgroundParts} />
+            {compactionsBeforeMessage.get(undefined)?.map(entry => <CompactionActivity key={entry.id} />)}
+            {compacting && <CompactionActivity pending />}
             {permission && (
               <PermissionCard
                 key={permission.request.request_id}
@@ -348,6 +374,16 @@ export function Thread({
           {(waiting || busy) && <span>{t(waiting ? 'transcript.waiting' : 'transcript.progress')}</span>}
         </button>
       )}
+    </div>
+  )
+}
+
+function CompactionActivity({ pending = false }: { pending?: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <div className={`tool-activity-row tool-compaction${pending ? ' is-active' : ''}`} role="status">
+      <ListCollapseIcon size={15} className="tool-icon" aria-hidden="true" />
+      <span>{t(pending ? 'commands.compactPending' : 'commands.compactDone')}</span>
     </div>
   )
 }

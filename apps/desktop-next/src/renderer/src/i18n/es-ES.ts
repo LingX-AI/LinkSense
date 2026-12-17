@@ -20,6 +20,8 @@ export const esES: Messages = {
     commands: "Comandos de barra",
   },
   commands: {
+    compactPending: "Compactando el contexto…",
+    compactDone: "Contexto compactado",
     compact: "Compacta esta conversación para liberar contexto",
     model: "Elige el modelo para este chat",
     effort: "Elige el esfuerzo de razonamiento",

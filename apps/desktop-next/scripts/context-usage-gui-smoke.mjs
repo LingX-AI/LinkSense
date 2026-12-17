@@ -113,7 +113,9 @@ try {
   await input.locator('.composer-mention-token').waitFor()
   await page.keyboard.press('Enter')
   await page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).waitFor()
-  assert.match(await page.locator('.msg-user .bubble').first().innerText(), /@notes\/fixture\.txt/)
+  const sentFile = page.locator('.msg-user .bubble').first().getByRole('button', { name: 'fixture.txt', exact: true })
+  await sentFile.waitFor()
+  assert.equal(await sentFile.getAttribute('title'), 'notes/fixture.txt')
   assert.ok(receivedReference, 'the picked path reached the isolated Claude service')
   assert.equal(await input.locator('.composer-mention-token').count(), 0)
   await input.fill('/')
@@ -320,8 +322,22 @@ try {
   await refs.nth(1).waitFor()
   assert.equal(await page.locator('.composer-area .composer-mention-token').count(), 0)
 
+  const mainInput = page.locator('.composer-area .composer-command-input').getByRole('textbox')
+  const messageCount = await page.locator('.chat-workspace .msg').count()
+  await page.evaluate(() => localStorage.removeItem('linksense.recent-commands.claude'))
+  await mainInput.fill('/')
+  await page.getByRole('option', { name: /^\/compact(?:\s|$)/, selected: true }).waitFor()
+  await mainInput.press('Enter')
+  const compacted = page.locator('.thread').getByText('Context compacted', { exact: true })
+  await compacted.waitFor({ timeout: 5000 })
+  assert.equal(await page.locator('.chat-workspace .msg').count(), messageCount)
+  await page.reload()
+  await page.locator('.nav-task-row').first().locator('.nav-item').click()
+  await compacted.waitFor()
+
   console.log(JSON.stringify({ passed: true, directory, checks: [
     'Claude main and side chat file and folder mentions, removal, undo and draft isolation',
+    'manual Claude compaction appears in the thread and is restored after reload',
     'Claude context categories and deferred rows',
     'expandable skills with translated sources',
     'nested auto-compact menu stays inside the context popover',

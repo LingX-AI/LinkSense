@@ -152,3 +152,39 @@ export function selectLocalCompaction(
   }
   return latest
 }
+
+export interface ContextCompaction {
+  id: string
+  at: number
+}
+
+/** Standalone completions are stored outside replies. Inline compactions keep their existing presentation. */
+export function selectStandaloneCompactions(
+  messages: readonly Message[],
+  events: readonly AgentEvent[],
+  taskId: string | null,
+): ContextCompaction[] {
+  if (!taskId) return []
+  const completed = new Map<string, ContextCompaction & { agent: AgentId }>()
+  for (const event of events) {
+    if (event.task_id !== taskId || event.kind !== contextCompactedEvent) continue
+    const { data } = contextCompactedSchema.safeParse(event.data)
+    if (data) completed.set(event.id, { id: event.id, at: Date.parse(data.at), agent: event.agent })
+  }
+  if (completed.size === 0) return []
+  const inlineCompletions = new Set<string>()
+  for (const message of messages) {
+    if (message.task_id !== taskId || message.role !== 'assistant') continue
+    for (const part of message.parts) {
+      if (part.type !== 'event' || part.kind !== contextCompactedEvent) continue
+      const { data } = contextCompactedSchema.safeParse(part.data)
+      if (data) inlineCompletions.add(message.agent + '/' + Date.parse(data.at))
+    }
+  }
+  // Discard older completions when the transcript has no history before them.
+  const firstMessageAt = Date.parse(messages[0]?.created_at ?? '')
+  return [...completed.values()]
+    .filter(event => event.at >= firstMessageAt && !inlineCompletions.has(event.agent + '/' + event.at))
+    .sort((left, right) => left.at - right.at)
+    .map(({ id, at }) => ({ id, at }))
+}

@@ -161,6 +161,7 @@ interface Props {
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
   commands: AvailableCommand[]
   onCommand?: (command: DesktopCommand, argument: string) => boolean
+  compacting: boolean
   streaming: boolean
   cancelling: boolean
   onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
@@ -208,6 +209,7 @@ export function Composer({
   onSetConfig,
   commands,
   onCommand,
+  compacting,
   streaming,
   cancelling,
   onSend,
@@ -308,7 +310,7 @@ export function Composer({
   const delivery = runningMessageDelivery(streaming, runningMessageAction, steerAvailable)
   const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
     : delivery === 'queue' ? 'runningMessages.queue' : 'chat.composer.sendMessage')
-  const submissionEnabled = !unavailable && hasContent && !preparing
+  const submissionEnabled = !unavailable && hasContent && !preparing && !compacting
 
   const pickFiles = (suggestion?: string) => {
     void pickAttachmentFiles().then(paths => {
@@ -377,7 +379,7 @@ export function Composer({
   })
   const canSend = composerCanSend({
     unavailable,
-    busy: false,
+    busy: compacting,
     submitting,
     uploading: preparing,
     hasContent,

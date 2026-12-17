@@ -20,6 +20,8 @@ export const frFR: Messages = {
     commands: "Commandes obliques",
   },
   commands: {
+    compactPending: "Compactage du contexte…",
+    compactDone: "Contexte compacté",
     compact: "Compactez cette conversation pour libérer du contexte",
     model: "Choisissez le modèle de ce chat",
     effort: "Choisissez l’intensité de raisonnement",

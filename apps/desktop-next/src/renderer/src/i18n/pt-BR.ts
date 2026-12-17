@@ -20,6 +20,8 @@ export const ptBR: Messages = {
     commands: "Comandos de barra",
   },
   commands: {
+    compactPending: "Compactando o contexto…",
+    compactDone: "Contexto compactado",
     compact: "Compacte esta conversa para liberar contexto",
     model: "Escolha o modelo para esta conversa",
     effort: "Escolha o esforço de raciocínio",

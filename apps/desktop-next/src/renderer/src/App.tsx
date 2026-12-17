@@ -1,6 +1,6 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
-import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage } from './contextUsage'
+import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
 import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -268,7 +268,7 @@ export function App() {
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
-  const compactingTasks = useRef(new Set<string>())
+  const [compactingSessions, setCompactingSessions] = useState<ReadonlyMap<string, number>>(new Map())
   const [configuringSessions, setConfiguringSessions] = useState<ReadonlySet<string>>(new Set())
   const [permissions, setPermissions] = useState<PendingPermission[]>([])
   const [elicitations, setElicitations] = useState<PendingElicitation[]>([])
@@ -855,6 +855,11 @@ export function App() {
     [messages, backgroundEvents, taskId, preferred])
   const lastCompactionAt = useMemo(() => selectLocalCompaction(messages, backgroundEvents, taskId, preferred),
     [messages, backgroundEvents, taskId, preferred])
+  const contextCompactions = useMemo(() => selectStandaloneCompactions(messages, backgroundEvents, taskId),
+    [messages, backgroundEvents, taskId])
+  const compactionStartedAt = taskId && agent ? compactingSessions.get(pairKey(taskId, agent)) : undefined
+  const compacting = compactionStartedAt !== undefined
+  const showCompacting = compacting && (!lastCompactionAt || Date.parse(lastCompactionAt) < compactionStartedAt)
   const preferredName = agents.find(item => item.id === preferred)?.name
   function showSetup(id: AgentId, draftId?: string) {
     const target = agents.find(item => item.id === id)
@@ -1712,6 +1717,7 @@ export function App() {
     switch (command.action) {
       case 'compact': {
         if (!taskId || !agent || (agent !== 'claude' && agent !== 'codex')) return false
+        if (compacting) return true
         if (streaming) {
           fail(new Error(t('commands.compactBusy')))
           return true
@@ -1721,11 +1727,20 @@ export function App() {
           return true
         }
         const key = pairKey(taskId, agent)
-        if (compactingTasks.current.has(key)) return true
-        compactingTasks.current.add(key)
+        setError(null)
+        const startedAt = Date.now()
+        setCompactingSessions(previous => new Map(previous).set(key, startedAt))
         void request('chat.command', {
           task_id: taskId, agent, command: 'compact', arguments: argument,
-        }).catch(fail).finally(() => compactingTasks.current.delete(key))
+        }).catch(error => {
+          if (taskRef.current === taskId) fail(error)
+        }).finally(() => {
+          setCompactingSessions(previous => {
+            const next = new Map(previous)
+            next.delete(key)
+            return next
+          })
+        })
         return true
       }
       case 'rename':
@@ -1984,6 +1999,8 @@ export function App() {
                     onRememberScroll={rememberThreadScroll}
                     backgroundParts={backgroundParts}
                     messages={messages}
+                    contextCompactions={contextCompactions}
+                    compacting={showCompacting}
                     projectPath={projectPath}
                     agents={agents}
                     busy={streaming}
@@ -2064,6 +2081,7 @@ export function App() {
                       onSetConfig={setConfig}
                       commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
                       onCommand={handleDesktopCommand}
+                      compacting={compacting}
                       streaming={streaming}
                       cancelling={cancelling}
                       onSend={send}
