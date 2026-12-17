@@ -133,6 +133,18 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.equal(manager["continue-on-error"], undefined)
   assert.equal(manager.if, "${{ !cancelled() }}")
   checkManagerToolchain(native.slice(upload + 1), manager)
+  const packaging = native.filter(step => step.run?.includes("scripts/package-install-manager.sh"))
+  assert.equal(packaging.length, 1)
+  const [buildManager] = packaging
+  assert.equal(buildManager.if, "matrix.runner == 'macos-15'")
+  assert.equal(buildManager["continue-on-error"], undefined)
+  assert.match(buildManager.run, /[a-f0-9]{64}.+shasum -a 256 -c -/u)
+  assert.ok(buildManager.run.indexOf("shasum") < buildManager.run.indexOf("tar -xf"))
+  assert.match(buildManager.run, /node scripts\/prepare-manager-bootstrap\.mjs/u)
+  assert.match(buildManager.run, /linksense-manager-darwin-arm64" --simulate --json/u)
+  for (const file of ["deploy/install/manager.sh.in", "scripts/prepare-manager-bootstrap.mjs"]) {
+    assert.ok(platforms.on.push.paths.includes(file))
+  }
   const distribution = platforms.jobs["distribution-scripts"].steps.find(step => step.run?.includes("docker run"))
   assert.match(distribution.run, /LINKSENSE_TEST_SCOPE=container-script-compatibility/u)
   assert.match(distribution.run, /RepoDigests/u)

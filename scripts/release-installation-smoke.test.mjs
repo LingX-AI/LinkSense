@@ -338,6 +338,19 @@ test("manager network diagnostics require all four checks even when the process 
     error => error.message.includes("network checks") && !error.message.includes("untrusted-output"))
 })
 
+test("manager diagnostics require one archive and keep the installation path out of successful reports", async () => {
+  const archive = { type: "archive", archive: "/private/diagnostics/linksense-diagnostics-20261217T081522Z-347.tar.gz" }
+  const check = events => runManager(async (_, args, options) => {
+    assert.deepEqual(args, ["--json", "--yes", "diagnose"])
+    assert.equal(options.quiet, true)
+    return [{ type: "start" }, ...events, { type: "finish", exit_code: 0 }]
+      .map(event => JSON.stringify({ action: "diagnose", elapsed_ms: 0, ...event })).join("\n")
+  }, "manager", "diagnose", "core", {})
+  await check([archive])
+  await assert.rejects(check([]), /diagnostics archive/u)
+  await assert.rejects(check([archive, archive]), /diagnostics archive/u)
+})
+
 test("manager interruption waits for a verified image and the process cleanup", async () => {
   const result = await runSmokeCommand(process.execPath, ["-e", `
     process.on("SIGINT", () => { console.log("clean"); process.exitCode = 130; clearInterval(timer) })

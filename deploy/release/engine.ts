@@ -91,8 +91,11 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     stdio: ["ignore", "pipe", "ignore"],
   })
   let pending = ""
+  const diagnosticRoot = request.action === "diagnose"
+    ? environment.LINKSENSE_INSTALL_DIR || (process.platform === "darwin" ? `${environment.HOME}/.linksense` : "/opt/linksense")
+    : undefined
   const consume = (line: string) => {
-    const event = parseManagerEvent(line, request.args?.[1] === "--overview")
+    const event = parseManagerEvent(line, request.args?.[1] === "--overview", diagnosticRoot)
     if (!event || (event.type === "credential" && request.action !== "credential")) return
     if (event.type === "finish" && (!installerAction || line.trim() !== "installed")) return
     events.push(event)
@@ -103,10 +106,14 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     pending = lines.pop() ?? ""
     for (const line of lines) if (line) consume(line)
   })
+  // The installer owns the lock and decides when it is safe to stop.
+  const interrupt = () => { child.kill("SIGINT") }
+  if (installerAction) process.on("SIGINT", interrupt)
   const code = await new Promise<number>((resolve) => {
     child.on("error", () => resolve(1))
     child.on("close", (value) => resolve(value ?? 1))
   })
+  if (installerAction) process.off("SIGINT", interrupt)
   if (pending) consume(pending)
   if (request.lookup) request.lookup.cancel = undefined
   await scripts.cleanup()

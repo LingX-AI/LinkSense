@@ -103,6 +103,63 @@ test("trusted status reports installed version, edition and valid port without e
   assert.deepEqual(parseManagerEvent(JSON.stringify({ ...cli, pending: false })), parseManagerEvent(JSON.stringify(status)))
 })
 
+test("only diagnose forwards the CLI archive under the requested installation", async () => {
+  const original = { ...embeddedScripts }
+  const install = "/tmp/linksense-test"
+  const archive = `${install}/diagnostics/linksense-diagnostics-20261217T081522Z-347.tar.gz`
+  const previous = process.env.LINKSENSE_INSTALL_DIR
+  try {
+    process.env.LINKSENSE_INSTALL_DIR = install
+    embeddedScripts["linksense-host.sh"] = "#!/bin/sh\n"
+    for (const edition of ["core", "full"]) {
+      const diagnostic = {
+        archive, version: "v0.3.16", edition, pending: false, doctor_exit_status: 0, compose_ps_exit_status: 0,
+        logs_included: false, extra: "private",
+      }
+      embeddedScripts["linksense-cli.sh"] = `#!/bin/sh
+test "$2" = --json || exit 1
+printf '%s\\n' '${JSON.stringify(diagnostic)}'
+`
+      const result = await runEngine({ action: "diagnose" }, () => {})
+      assert.equal(result.code, 0)
+      assert.deepEqual(result.events, [{ type: "archive", archive }])
+      assert.deepEqual((await runEngine({ action: "status" }, () => {})).events, [])
+      for (const invalid of [archive + ".invalid", archive.replace(install, "/other"),
+        archive.replace("diagnostics/", "diagnostics/../"), archive.replace("diagnostics/", "other/"),
+        archive.replace("diagnostics/", "diagnostics/nested/"), "private", null]) {
+        assert.equal(parseManagerEvent(JSON.stringify({ ...diagnostic, archive: invalid }), false, install), undefined)
+      }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.LINKSENSE_INSTALL_DIR
+    else process.env.LINKSENSE_INSTALL_DIR = previous
+    for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
+    Object.assign(embeddedScripts, original)
+  }
+})
+
+test("interrupting an installation waits for the installer to clean up the checkpoint lock", async () => {
+  const original = { ...embeddedScripts }
+  const listeners = process.listenerCount("SIGINT")
+  try {
+    embeddedScripts["linksense-installer.sh"] = `#!/bin/sh
+trap 'exit 130' INT
+trap 'echo port 18166 >&3' EXIT
+echo 'image POSTGRES origin' >&3
+sleep 0.2
+`
+    const result = await runEngine({ action: "install" }, event => {
+      if (event.type === "image") process.emit("SIGINT", "SIGINT")
+    })
+    assert.equal(result.code, 130)
+    assert.deepEqual(result.events.at(-1), { type: "port", port: 18166 })
+    assert.equal(process.listenerCount("SIGINT"), listeners)
+  } finally {
+    for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
+    Object.assign(embeddedScripts, original)
+  }
+})
+
 test("real image completion and stage events come through intact even across partial reads", async () => {
   const original = { ...embeddedScripts }
   try {

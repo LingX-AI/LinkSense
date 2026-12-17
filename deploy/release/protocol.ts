@@ -16,6 +16,7 @@ export type ManagerEvent =
   | { type: "layer"; image?: string; current: number; total: number; bytes?: number; rate?: number }
   | { type: "release"; version?: string; manifest_sha256?: string }
   | { type: "network"; status?: string; code?: string; source?: string }
+  | { type: "archive"; archive: string }
   | { type: "credential"; status: "pending" | "expired" | "not_required"; credential?: string }
   | { type: "failure"; message: string }
   | { type: "finish"; ok: boolean; message?: string }
@@ -34,7 +35,7 @@ function newerRelease(target: string, version: string): boolean {
 const releaseTag = (tag: unknown): tag is string => typeof tag === "string" && tag.length <= 64 &&
   /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)
 
-export function parseManagerEvent(line: string, overview = false): ManagerEvent | undefined {
+export function parseManagerEvent(line: string, overview = false, diagnosticRoot?: string): ManagerEvent | undefined {
   line = line.trim()
   if (!line) return undefined
   if (!line.startsWith("LINKSENSE_EVENT ")) {
@@ -42,6 +43,15 @@ export function parseManagerEvent(line: string, overview = false): ManagerEvent 
       const value: unknown = JSON.parse(line)
       if (value && typeof value === "object") {
         const event = value as Record<string, unknown>
+        if (diagnosticRoot && typeof event.archive === "string") {
+          const root = diagnosticRoot.replace(/\/+$/, "")
+          const archive = event.archive
+          if (/^\/[a-zA-Z0-9._/-]+$/.test(root) && !root.split("/").some(part => part === "." || part === "..") &&
+            archive.startsWith(root) && /^\/+diagnostics\/linksense-diagnostics-\d{8}T\d{6}Z-[1-9]\d{0,9}\.tar\.gz$/.test(archive.slice(root.length))) {
+            return { type: "archive", archive }
+          }
+          return undefined
+        }
         if (event.state === "fresh" && Object.keys(event).length === 1) return { type: "status", code: "fresh" }
         const { state, ready, pending, edition, version, http_port: port } = event
         const { target, manifest_sha256 } = event

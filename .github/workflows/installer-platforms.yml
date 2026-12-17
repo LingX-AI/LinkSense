@@ -8,6 +8,8 @@ on:
       - 'deploy/compose/docker-compose.production.yml'
       - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
+      - 'deploy/install/manager.sh.in'
+      - 'scripts/prepare-manager-bootstrap.mjs'
       - 'scripts/*install*'
       - 'scripts/fixtures/published-*'
       - '.github/workflows/installer-platforms.yml'
@@ -19,6 +21,8 @@ on:
       - 'deploy/compose/docker-compose.production.yml'
       - 'deploy/nginx/production-gateway.conf.template'
       - 'deploy/release/**'
+      - 'deploy/install/manager.sh.in'
+      - 'scripts/prepare-manager-bootstrap.mjs'
       - 'scripts/*install*'
       - 'scripts/fixtures/published-*'
       - '.github/workflows/installer-platforms.yml'
@@ -50,7 +54,7 @@ jobs:
     name: Scripts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     # Leave time after script compatibility checks to upload reports and build and test the native manager.
-    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 20 || 10 }}
+    timeout-minutes: ${{ startsWith(matrix.runner, 'macos-') && 20 || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +83,35 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: deploy/release
         run: pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts && pnpm test && pnpm typecheck
+      - name: Build and verify all four native manager archives
+        if: matrix.runner == 'macos-15'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          zig_dir="$RUNNER_TEMP/zig-aarch64-macos-0.14.1"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 --retry-all-errors --connect-timeout 15 --max-time 120 \
+            https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz -o "$zig_dir.tar.xz"
+          printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_dir.tar.xz" | shasum -a 256 -c -
+          tar -xf "$zig_dir.tar.xz" -C "$RUNNER_TEMP"
+          export PATH="$zig_dir:$PATH"
+
+          packages="$RUNNER_TEMP/manager-packages"
+          scripts/package-install-manager.sh "$packages"
+          node scripts/prepare-manager-bootstrap.mjs "$packages"
+          sh -n "$packages/install-manager.sh"
+          for target in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+            binary="$packages/linksense-manager-$target"
+            tar -xOzf "$binary.tar.gz" linksense-manager > "$binary"
+            case "$target:$(file -b "$binary")" in
+              darwin-amd64:Mach-O*x86_64*|darwin-arm64:Mach-O*arm64*) ;;
+              linux-amd64:ELF*x86-64*statically*|linux-arm64:ELF*aarch64*statically*) ;;
+              *) echo "Unexpected binary for $target" >&2; exit 1 ;;
+            esac
+          done
+          chmod 0700 "$packages/linksense-manager-darwin-arm64"
+          "$packages/linksense-manager-darwin-arm64" --simulate --json full |
+            jq -e '.ok and .events[-1].ok and all(.events[]; has("credential") | not)'
 
   distribution-scripts:
     name: Container scripts (${{ matrix.distribution }})

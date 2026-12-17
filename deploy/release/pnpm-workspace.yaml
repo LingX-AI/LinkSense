@@ -1,3 +1,7 @@
+# tsx uses the prebuilt esbuild package. Never run its install script on a second frozen install.
+allowBuilds:
+  esbuild: false
+
 minimumReleaseAgeExclude:
   - '@scriptc/cli-darwin-arm64@0.6.0'
   - '@scriptc/cli-darwin-x64@0.6.0'

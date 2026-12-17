@@ -96,7 +96,7 @@ export async function runManager(run, binary, action, edition, env) {
   if (!["plan", "status", "check-convert"].includes(action)) args.push("--yes")
   args.push(action)
   if (["install", "plan", "convert", "check-convert"].includes(action)) args.push(edition)
-  const output = await run(binary, args, { cwd: root, env, timeout: 1800000 })
+  const output = await run(binary, args, { cwd: root, env, timeout: 1800000, quiet: action === "diagnose" })
   const events = output.split(/\r?\n/u).map(line => {
     // Do not include untrusted output in assertion messages or JSON reports.
     let event
@@ -106,6 +106,9 @@ export async function runManager(run, binary, action, edition, env) {
   })
   assert.ok(events[0].type === "start" && events.at(-1).type === "finish" && events.at(-1).exit_code === 0, "Manager did not finish successfully")
   assert.ok(!events.slice(1, -1).some(event => ["failure", "start", "finish"].includes(event.type)), "Interrupted manager operation")
+  if (action === "diagnose") {
+    assert.ok(events.filter(event => event.type === "archive").length === 1, "Expected exactly one diagnostics archive")
+  }
   if (action === "network") {
     const checks = events.filter(event => event.type === "network")
     const required = ["terminal", "docker", "credentials", "pull"]
@@ -399,7 +402,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   const certificate = path.join(directory, "certificate.pem")
   const privateKey = path.join(directory, "private-key.pem")
   const caBundle = path.join(directory, "ca-bundle.pem")
-  const secrets = new Set()
+  const secrets = new Set([installDirectory])
   const assetServers = []
   let ownsInstallation = false
   let phase = "preflight"
