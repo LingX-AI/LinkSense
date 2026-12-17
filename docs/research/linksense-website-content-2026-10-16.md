@@ -64,8 +64,8 @@
 | 素材 | 位置 | 使用建议 |
 | --- | --- | --- |
 | 产品演示 GIF | [Hero.gif](../demo/Hero.gif) | 1920×1080，约 22 MiB；首帧带上下黑边。可作为剪辑来源，官网发布前转成合适的视频与海报，裁切和移动端可读性需重检。 |
-| 正式品牌字标 | [浅底版](../../apps/web/src/assets/brand/linksense-lockup-primary.svg)、[深底版](../../apps/web/src/assets/brand/linksense-lockup-on-dark.svg) | 复用现有品牌，不重新绘制标志或任意改色。 |
-| 产品图标 | [品牌图标](../brand/linksense-icon.svg) | 用于 favicon、分享图和安装入口；不与署名字标混用。 |
+| 正式品牌字标 | [浅底版](../../apps/web/src/assets/brand/linksense-lockup-light.png)、[深底版](../../apps/web/src/assets/brand/linksense-lockup-dark.png) | 复用现有品牌，不重新绘制标志或任意改色。 |
+| 产品图标 | [品牌图标](../brand/linksense-icon.png) | 用于 favicon、分享图和安装入口；不与署名字标混用。 |
 | 组织能力流程图 | [生命周期](../diagrams/organizational-capability-lifecycle.svg)、[能力到应用](../diagrams/capabilities-to-team-application.svg) | 为“创建、共享、复用”板块提供结构与素材依据；页面可按同一语义重排。 |
 | 应用构成与业务示例 | [应用构成](../diagrams/application-composition.svg)、[财务应用](../diagrams/finance-application.svg) | 说明知识、技能、工具如何组合。财务图是产品示意，不是客户案例。 |
 | 架构与执行说明 | [开放能力层](../diagrams/open-capability-layer.svg)、[系统架构](../diagrams/system-architecture.svg) | 放部署或技术详情，首页只讲用户能理解的关系。 |

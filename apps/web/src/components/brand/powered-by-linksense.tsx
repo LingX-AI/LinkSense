@@ -55,8 +55,8 @@ export function PoweredByLinkSense({
           }
           alt="LinkSense"
           className="h-[18px] w-auto max-w-none"
-          width="348"
-          height="94"
+          width="960"
+          height="180"
           decoding="async"
         />
       </a>

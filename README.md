@@ -1,4 +1,4 @@
-<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./apps/web/src/assets/brand/linksense-lockup-on-dark.svg"> <img src="./apps/web/public/attribution/linksense-mark.svg" alt="LinkSense" width="180"> </picture> </p>
+<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
 <h2 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h2>
 

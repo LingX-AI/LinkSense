@@ -1,4 +1,4 @@
-<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./apps/web/src/assets/brand/linksense-lockup-on-dark.svg"> <img src="./docs/brand/linksense-lockup-primary.svg" alt="LinkSense" width="280"> </picture> </p>
+<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
 <h2 align="center">WorkBuddy / ChatGPT Enterprise 的开源替代方案</h2>
 

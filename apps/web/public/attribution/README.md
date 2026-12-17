@@ -40,14 +40,14 @@ redesigning the favicon silently changes what the license requires. Keep them se
 
 ## Technical checks already performed
 
-- ✅ No `<text>` elements — all glyphs are outlined, so no font dependency
-- ✅ No external references (no remote fonts, images, or CSS) — nothing to fail to load
-  inside a customer's air-gapped network
-- ✅ No embedded rasters; pure vector paths
-- ✅ `<mask>` ids are unique per file — inlining several of these into one HTML page
-  will not cause them to collide (they were all `id="cut"` originally, which would
-  have silently broken the masking)
-- ✅ Legibility verified at 24 / 20 / 18 / 16px. The lockup is clean from 18px up and
+- ✅ No `<text>` elements — the approved wordmark artwork is embedded directly, so no
+  font dependency
+- ✅ No external references (no remote fonts, images, or CSS) — each SVG embeds the
+  approved PNG artwork, so nothing needs to be fetched inside a customer's air-gapped
+  network
+- ✅ No shared `id` attributes — inlining several files into one HTML page will not
+  cause collisions
+- ✅ Legibility verified at 24 / 20 / 18px. The lockup is clean from 18px up and
   strains below it, so the component floors the mark at 18px and defaults to 20px
 
 ---
@@ -57,8 +57,8 @@ redesigning the favicon silently changes what the license requires. Keep them se
 Keep the filenames, overwrite the files, then:
 
 1. Re-run the legibility check (render at 16px and 24px and look at them)
-2. Confirm the new files contain no `<text>`, no external references, and unique mask
-   ids
+2. Confirm the new files contain no `<text>`, no external references, and no shared
+   `id` attributes
 3. Run `node --test scripts/license.test.mjs` from the repository root
 4. **Send the same artwork to trademark counsel to update the registration** — the mark
    used for attribution and the mark on file should be the same one, or enforcement

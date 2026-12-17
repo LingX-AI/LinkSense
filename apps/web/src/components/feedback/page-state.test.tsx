@@ -41,7 +41,7 @@ describe("LoadingState", () => {
     expect(logo).toBeVisible()
     expect(logo).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-primary.svg")
+      expect.stringContaining("linksense-lockup-light.png")
     )
     expect(logo).toHaveClass("h-6", "sm:h-7", "motion-safe:animate-pulse")
     expect(screen.getByText("正在加载")).toHaveClass("sr-only")
@@ -61,7 +61,7 @@ describe("LoadingState", () => {
 
     expect(screen.getByRole("img", { name: "LinkSense" })).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-on-dark.svg")
+      expect.stringContaining("linksense-lockup-dark.png")
     )
   })
 

@@ -221,7 +221,7 @@ export async function showBrowserNotification(input: {
   try {
     const notification = new notificationApi(input.title, {
       body: input.body,
-      icon: "/linksense-appicon.svg",
+      icon: "/brand/linksense-icon.png",
       tag: input.tag,
     })
     notification.onclick = () => {

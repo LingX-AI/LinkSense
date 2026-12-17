@@ -21,7 +21,7 @@ describe("ProductLogo", () => {
     expect(logo).toHaveClass("custom-logo")
     expect(logo).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-primary.svg")
+      expect.stringContaining("linksense-lockup-light.png")
     )
   })
 
@@ -33,7 +33,7 @@ describe("ProductLogo", () => {
 
     expect(screen.getByRole("img", { name: "LinkSense" })).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-on-dark.svg")
+      expect.stringContaining("linksense-lockup-dark.png")
     )
   })
 

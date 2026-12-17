@@ -2,21 +2,19 @@ import { useContext, useState } from "react"
 
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { useResolvedTheme } from "@/app/use-resolved-theme"
-import linksenseLockupOnDark from "@/assets/brand/linksense-lockup-on-dark.svg"
-import linksenseLockupPrimary from "@/assets/brand/linksense-lockup-primary.svg"
+import linksenseLockupDark from "@/assets/brand/linksense-lockup-dark.png"
+import linksenseLockupLight from "@/assets/brand/linksense-lockup-light.png"
 import { cn } from "@/lib/utils"
 
 type ProductLogoProps = {
   productName: string
   logoUrl?: string | null
-  defaultLightLogoUrl?: string
   className?: string
 }
 
 export function ProductLogo({
   productName,
   logoUrl,
-  defaultLightLogoUrl,
   className,
 }: ProductLogoProps) {
   const bootstrap = useContext(BootstrapContext)
@@ -24,9 +22,7 @@ export function ProductLogo({
   const configuredLogoUrl = logoUrl ?? bootstrap?.bootstrap?.logo_url ?? null
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null)
   const defaultLogoUrl =
-    resolvedTheme === "dark"
-      ? linksenseLockupOnDark
-      : (defaultLightLogoUrl ?? linksenseLockupPrimary)
+    resolvedTheme === "dark" ? linksenseLockupDark : linksenseLockupLight
   const src =
     configuredLogoUrl && configuredLogoUrl !== failedLogoUrl
       ? configuredLogoUrl
@@ -36,8 +32,8 @@ export function ProductLogo({
     <img
       src={src}
       alt={productName}
-      width="348"
-      height="94"
+      width="960"
+      height="180"
       className={cn("product-logo", className)}
       decoding="async"
       fetchPriority="high"

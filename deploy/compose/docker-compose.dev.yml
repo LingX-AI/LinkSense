@@ -85,8 +85,8 @@ services:
           path: ./apps/api/browser-extension
           target: /workspace/apps/api/browser-extension
         - action: sync+restart
-          path: ./apps/web/public/linksense-appicon.svg
-          target: /workspace/apps/web/public/linksense-appicon.svg
+          path: ./apps/web/public/brand/linksense-icon.png
+          target: /workspace/apps/web/public/brand/linksense-icon.png
         - action: sync+restart
           path: ./apps/web/src/index.css
           target: /workspace/apps/web/src/index.css

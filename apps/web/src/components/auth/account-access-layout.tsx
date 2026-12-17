@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next"
 
 import { useProductName } from "@/app/product-branding"
 import accountAccessArt from "@/assets/brand/account-access-art.webp"
-import accountAccessLogo from "@/assets/brand/account-access-logo.svg"
 import { PoweredByLinkSense } from "@/components/brand/powered-by-linksense"
 import { ProductLogo } from "@/components/brand/product-logo"
 import { LanguageSwitcher } from "@/features/onboarding/language-switcher"
@@ -28,10 +27,9 @@ export function AccountAccessLayout({
         className="relative hidden min-h-144 overflow-hidden rounded-2xl bg-card bg-(image:--account-brand-background) p-account-brand pt-11 pb-[38px] lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-3rem)] lg:flex-col"
       >
         <div className="relative flex min-w-0 shrink-0 flex-col items-start gap-[49px]">
-          <div className="h-[35px] w-[146px]">
+          <div className="h-[35px] w-[187px]">
             <ProductLogo
               productName={productName}
-              defaultLightLogoUrl={accountAccessLogo}
               className="h-full"
             />
           </div>
