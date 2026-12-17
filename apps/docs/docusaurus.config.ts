@@ -4,7 +4,7 @@ import type * as Preset from "@docusaurus/preset-classic";
 const config: Config = {
   title: "LinkSense 帮助中心",
   tagline: "LinkSense 用户与管理员使用指南",
-  favicon: "img/linksense-appicon.svg",
+  favicon: "img/linksense-icon.png",
   url: process.env.LINKSENSE_DOCS_SITE_URL ?? "http://localhost",
   baseUrl: "/help/",
   baseUrlIssueBanner: false,
@@ -75,8 +75,8 @@ const config: Config = {
       title: "帮助中心",
       logo: {
         alt: "LinkSense",
-        src: "img/linksense-lockup-primary.svg",
-        srcDark: "img/linksense-lockup-on-dark.svg",
+        src: "img/linksense-lockup-light.png",
+        srcDark: "img/linksense-lockup-dark.png",
       },
       hideOnScroll: false,
       items: [

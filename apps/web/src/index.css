@@ -1602,6 +1602,8 @@ html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
 .conversation-office-layout > .conversation-workspace,
 .conversation-presentation-layout > .conversation-workspace {
   min-width: 0;
+  /* Stretch to the layout height without resolving a percentage on this container. */
+  height: auto;
   flex: 0 0 100%;
   transition: flex-basis var(--conversation-file-preview-motion-duration)
     var(--conversation-file-preview-motion-easing);

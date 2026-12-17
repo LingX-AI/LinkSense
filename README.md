@@ -1,4 +1,4 @@
-<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./apps/web/src/assets/brand/linksense-lockup-on-dark.svg"> <img src="./apps/web/public/attribution/linksense-mark.svg" alt="LinkSense" width="180"> </picture> </p>
+<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
 <h2 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h2>
 
@@ -43,6 +43,7 @@ Help me install and start LinkSense Core by following https://linksense.org/raw/
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
+After installation, the first administrator [chooses Codex, Pi, or DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation) and tests a default chat model. The server downloads and verifies the selected Agent on demand. Upgrades keep the existing default.
 
 ## Key features
 
@@ -126,6 +127,7 @@ Thanks to all the developers who contribute to LinkSense.
     <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
     <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
+    <td align="center"><a href="https://github.com/liuj23CD"><img src="https://avatars.githubusercontent.com/u/132553256?s=128" width="64" height="64" alt="" /><br />@liuj23CD</a></td>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

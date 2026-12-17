@@ -1,0 +1,230 @@
+name: Publish Agent Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Changes for administrators (plain text, at most 4000 characters)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-packages-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.freeze.outputs.tag }}
+      node: ${{ steps.freeze.outputs.BASELINE_NODE_IMAGE }}
+      worker: ${{ steps.freeze.outputs.BASELINE_WORKER_IMAGE }}
+    steps:
+      - name: Require the release actor and successful source gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
+          for workflow in ci.yml security.yml; do
+            passed=$(WORKFLOW="$workflow" gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$GITHUB_SHA" -f branch=main -f status=completed -f per_page=100 \
+              --jq 'first(.workflow_runs[] | select(.head_sha == env.GITHUB_SHA and .head_branch == "main" and .conclusion == "success" and (.event == "push" or (env.WORKFLOW == "security.yml" and (.event == "public" or .event == "workflow_dispatch" or .event == "schedule"))))) | select(. != null) | .id')
+            test -n "$passed" || { echo "$workflow must pass at $GITHUB_SHA." >&2; exit 1; }
+          done
+          visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
+          if [ "$visibility" = public ]; then
+            codeql=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$passed/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "codeql" and .conclusion == "success") | .id')
+            test -n "$codeql"
+          else
+            test "$visibility" = private
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Freeze the package builder and package version
+        id: freeze
+        env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          RUNTIME_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          test -n "$LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY"
+          node -e 'const notes = process.env.RUNTIME_NOTES; if (!notes.trim() || notes.length > 4000) process.exit(1)'
+          version=$(node -p 'require("./packages/ai-adapter/package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="agent-packages-v$version"
+          if git rev-parse --verify --quiet "refs/tags/$tag"; then
+            echo "$tag already exists." >&2
+            exit 1
+          fi
+          node scripts/agent-runtime-release.mjs verify-key
+          node scripts/agent-package-builder.mjs >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Exercise native archives with the package builder
+        env:
+          ARCH: ${{ matrix.architecture }}
+          NODE_BASE: ${{ needs.prepare.outputs.node }}
+          WORKER_BASE: ${{ needs.prepare.outputs.worker }}
+        run: |
+          set -euo pipefail
+          image=linksense-agent-packages-smoke:package-check
+          build=(docker buildx build --platform "linux/$ARCH" -f deploy/docker/Dockerfile.agent-packages
+            --build-arg "BASELINE_NODE_IMAGE=$NODE_BASE" --build-arg "BASELINE_WORKER_IMAGE=$WORKER_BASE")
+          "${build[@]}" --target agent-packages --output "type=local,dest=$RUNNER_TEMP/packages" .
+          "${build[@]}" --target smoke --load -t "$image" .
+          docker run --rm --pull never --network none "$image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-packages-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/packages/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  scan:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: agent-packages-*
+          merge-multiple: true
+          path: packages
+      - name: Scan all native packages before signing
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy" unpacked
+          curl -fsSL --retry 3 --max-time 180 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy/archive.tar.gz"
+          printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' "$RUNNER_TEMP/trivy/archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy/archive.tar.gz" -C "$RUNNER_TEMP/trivy" trivy
+          for asset in packages/*.tar.gz; do
+            target="unpacked/${asset##*/}"
+            mkdir "$target"
+            tar -xzf "$asset" --no-same-owner -C "$target"
+          done
+          "$RUNNER_TEMP/trivy/trivy" rootfs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 unpacked
+          sha256sum packages/*.tar.gz > verified.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-digests
+          path: verified.sha256
+
+  publish:
+    needs: [prepare, scan]
+    if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    environment: agent-runtime-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: agent-packages-*
+          merge-multiple: true
+          # The checkout already contains packages/ai-adapter and packages/shared.
+          path: ${{ runner.temp }}/packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-digests
+      - run: (cd "$RUNNER_TEMP" && sha256sum packages/*.tar.gz) | diff -u verified.sha256 -
+      - name: Sign the package manifest
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: ${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}
+        run: node scripts/agent-package-release.mjs "$RUNNER_TEMP/packages" "$TAG"
+      - name: Publish versioned Agent packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES: ${{ inputs.notes }}
+        run: gh release create "$TAG" "$RUNNER_TEMP/packages/"* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
+
+  mirror:
+    needs: [prepare, publish]
+    if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    environment: agent-runtime-production
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Fetch the immutable release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/packages"
+      - name: Verify the pinned Alibaba Cloud CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --proto '=https' -fsS --max-time 120 --retry 3 \
+            https://gosspublic.alicdn.com/ossutil/v2/2.4.1/ossutil-2.4.1-linux-amd64.zip -o ossutil.zip
+          echo '57ee4c56796a40144acd6b0b96b53b4ba75e5cec09c01d8d0313c09a5524022f  ossutil.zip' | sha256sum -c -
+          unzip -p ossutil.zip ossutil-2.4.1-linux-amd64/ossutil > ossutil
+          chmod 700 ossutil
+      - name: Verify the signature and mirror immutable packages to OSS
+        env:
+          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+        run: bash scripts/mirror-agent-packages.sh "$RUNNER_TEMP/packages"
+      - name: Check the public CDN manifest against the signed release
+        env:
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
+        run: |
+          set -euo pipefail
+          [[ "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$ ]]
+          url="https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/${TAG#agent-packages-}/agent-packages.json"
+          curl --proto '=https' -fsS --max-time 30 --retry 3 --retry-all-errors --max-filesize 64000 "$url" \
+            | cmp - "$RUNNER_TEMP/packages/agent-packages.json"

@@ -293,16 +293,13 @@ test("site chrome uses the full LinkSense lockup and preserves the app icon favi
       "utf8",
     ),
     readFile(
-      path.join(packageRoot, "static", "img", "linksense-appicon.svg"),
-      "utf8",
+      path.join(packageRoot, "static", "img", "linksense-icon.png"),
     ),
     readFile(
-      path.join(packageRoot, "static", "img", "linksense-lockup-primary.svg"),
-      "utf8",
+      path.join(packageRoot, "static", "img", "linksense-lockup-light.png"),
     ),
     readFile(
-      path.join(packageRoot, "static", "img", "linksense-lockup-on-dark.svg"),
-      "utf8",
+      path.join(packageRoot, "static", "img", "linksense-lockup-dark.png"),
     ),
     readFile(
       path.join(
@@ -317,17 +314,18 @@ test("site chrome uses the full LinkSense lockup and preserves the app icon favi
   ]);
 
   assert.match(config, /baseUrlIssueBanner:\s*false/u);
-  assert.match(config, /favicon:\s*"img\/linksense-appicon\.svg"/u);
+  assert.match(config, /favicon:\s*"img\/linksense-icon\.png"/u);
   assert.match(
     config,
-    /navbar:\s*\{\s*title:\s*"帮助中心",\s*logo:\s*\{\s*alt:\s*"LinkSense",\s*src:\s*"img\/linksense-lockup-primary\.svg",\s*srcDark:\s*"img\/linksense-lockup-on-dark\.svg",\s*\}/u,
+    /navbar:\s*\{\s*title:\s*"帮助中心",\s*logo:\s*\{\s*alt:\s*"LinkSense",\s*src:\s*"img\/linksense-lockup-light\.png",\s*srcDark:\s*"img\/linksense-lockup-dark\.png",\s*\}/u,
   );
-  assert.match(appIcon, /<title>LinkSense app icon/u);
-  assert.match(appIcon, /fill="#1866E1"/u);
-  assert.match(primaryLockup, /<title>LinkSense horizontal lockup — primary<\/title>/u);
-  assert.match(primaryLockup, /fill="#1B1D20"/u);
-  assert.match(darkLockup, /<title>LinkSense horizontal lockup — on dark<\/title>/u);
-  assert.match(darkLockup, /fill="#FFFFFF"/u);
+  const pngDimensions = (buffer) => {
+    assert.equal(buffer.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    return [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
+  };
+  assert.deepEqual(pngDimensions(appIcon), [256, 256]);
+  assert.deepEqual(pngDimensions(primaryLockup), [960, 180]);
+  assert.deepEqual(pngDimensions(darkLockup), [960, 180]);
   assert.match(navbarTranslations, /"message": "Help Center"/u);
   assert.match(titleFormatter, /"zh-CN": "LinkSense 帮助中心"/u);
   assert.match(titleFormatter, /"en-US": "LinkSense Help Center"/u);

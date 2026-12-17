@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:f21fbcb46729364e30517cdbfb7dbb97c6504b43fd8fd8a3432d0911ff08e826
-ARG BASELINE_WORKER_IMAGE=ghcr.io/lingx-ai/linksense-runtime-worker@sha256:9dd9307259e94637739a9df2c89deafaeb12312cd414f3d234287b220e8739d8
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:89118ed44b1628fa87c1dd324abbd0c457585bb963cee95968720483499211f9
+ARG BASELINE_WORKER_IMAGE=ghcr.io/lingx-ai/linksense-runtime-worker@sha256:0646d2e5c18bc6239793a77fc3f9b0481c0b0d954340da6d8403f63c802fe45f
 ARG PNPM_VERSION=12.25.1
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
 
@@ -22,6 +22,7 @@ COPY apps/docs/package.json apps/docs/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Share downloaded packages across root-owned builds even after a lockfile edit.
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -31,31 +32,91 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 FROM dependencies AS build
 COPY apps/runner apps/runner
 COPY packages/shared packages/shared
+COPY packages/ai-adapter packages/ai-adapter
 COPY --chmod=0644 deploy/docker/runner-runtime-smoke.mjs /tmp/runner-runtime-smoke.mjs
+COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 COPY --chmod=0755 deploy/docker/prune-production-deploy.sh /usr/local/bin/prune-production-deploy
-RUN pnpm --filter @linksense/shared build \
+RUN pnpm --filter '@linksense/ai-adapter...' build \
   && pnpm --filter @linksense/runner build
 # Legacy deploy also installs packages; keep access to the same download store.
 # The workspace-root Prisma CLI and its peers are build-time only and are not
 # imported by the runner or worker.
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
-  pnpm --filter @linksense/runner deploy --prod --legacy --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
+  pnpm --filter @linksense/runner deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
+  && node /tmp/agent-packages.mjs split-pi /opt/linksense-runner /opt/linksense/agents/pi \
   && /usr/local/bin/prune-production-deploy /opt/linksense-runner \
+  && test -z "$(find /opt/linksense-runner/node_modules/.pnpm -maxdepth 1 \( -name '@ai-sdk+harness-pi@*' -o -name '@earendil-works+pi-*@*' \) -print -quit)" \
+  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk \
+  && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
   && chmod -R u=rwX,go=rX /opt/linksense-runner \
   && cd /opt/linksense-runner \
   && setpriv --reuid=1001 --regid=1000 --clear-groups \
     env NODE_OPTIONS= node /tmp/runner-runtime-smoke.mjs /opt/linksense-runner
 
+FROM build AS dsh-bootstrap
+RUN node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap("/opt/linksense/agents/dsh");'
+
+# Install native dependencies on the same OS and architecture as the Worker.
+# Nothing in this prefix is writable by the task identity or installed at runtime.
+FROM ${BASELINE_WORKER_IMAGE} AS dsh-runtime
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /opt/linksense/agents/dsh
+COPY --from=dsh-bootstrap /opt/linksense/agents/dsh ./
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+  pnpm install --prod --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy \
+  && install -d -m 0755 workspace \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents/dsh
+
+# Build the Codex package from the same pinned installation used locally.
+FROM ${BASELINE_WORKER_IMAGE} AS codex-runtime
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+COPY --from=build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --chmod=0444 apps/runner/src/codex/runtime-version.json /opt/linksense/codex-runtime-version.json
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  codex_version="$(node -e 'const { version } = require("/opt/linksense/codex-runtime-version.json"); if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid pinned Codex version"); process.stdout.write(version)')" \
+  && if ! command -v codex >/dev/null; then \
+    NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+      corepack pnpm add --global "@openai/codex@${codex_version}" --config.enable-global-virtual-store=false --store-dir=/pnpm/store --package-import-method=copy; \
+  fi \
+  && test "$(codex --version)" = "codex-cli ${codex_version}"
+RUN --network=none codex_listing="$(corepack pnpm list --global --json @openai/codex)" \
+  && codex_root="$(printf '%s' "$codex_listing" | jq -er '.[0].dependencies["@openai/codex"].path | strings | select(startswith("/"))')" \
+  && node /tmp/agent-packages.mjs copy-codex "$codex_root" /opt/linksense/agents/codex \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents/codex \
+  && test "$(setpriv --reuid=1001 --regid=1000 --clear-groups /opt/linksense/agents/codex/bin/codex --version)" = "codex-cli $(node -p 'require("/opt/linksense/codex-runtime-version.json").version')"
+
+FROM ${BASELINE_WORKER_IMAGE} AS packaged-agents
+ARG TARGETARCH
+COPY --from=build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --from=build /opt/linksense/agents/pi /opt/linksense/agents/pi
+COPY --from=codex-runtime /opt/linksense/agents/codex /opt/linksense/agents/codex
+COPY --from=dsh-runtime /opt/linksense/agents/dsh /opt/linksense/agents/dsh
+RUN --network=none chmod -R u=rwX,go=rX /opt/linksense/agents \
+  && node /tmp/agent-packages.mjs archive /opt/linksense/agents /artifacts "$TARGETARCH"
+
+FROM scratch AS agent-packages
+COPY --from=packaged-agents /artifacts/ /
+
 # The controller is trusted infrastructure. It owns the Docker Engine socket
 # and never executes Codex, skill scripts, or user package managers.
 FROM ${BASELINE_NODE_IMAGE} AS controller
 ARG PNPM_VERSION
+ARG LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=""
+ENV LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY=${LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY}
+ARG LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=""
+ENV LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN=${LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN}
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
 WORKDIR /app
 COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
+RUN --network=none tar --version | grep -F 'GNU tar' && gzip --version >/dev/null
 ENV NODE_ENV=production
 ENV HOME=/home/node
 USER root
@@ -69,6 +130,9 @@ CMD ["node", "dist/index.js"]
 # Codex and every task-side child then run as linksense-task (1001:1000) after
 # clearing inherited capabilities.
 FROM ${BASELINE_WORKER_IMAGE} AS worker
+RUN --network=none tar --version | grep -F 'GNU tar' && gzip --version >/dev/null \
+  && install -d -o root -g root -m 0755 /opt/linksense/agents
+ENV PATH=/opt/linksense/agents/codex/bin:${PATH}
 ENV BASH_ENV=/opt/linksense/runtime/shell/linksense-bash-env.sh
 RUN install -d -o root -g root -m 0755 /etc/codex
 COPY --chown=root:root --chmod=0444 deploy/codex-system/requirements.toml /etc/codex/requirements.toml
@@ -97,10 +161,14 @@ RUN setpriv --reuid=1000 --regid=1000 --clear-groups \
   test -r /opt/linksense/codex-home-template/config.toml
 COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
 COPY --chown=root:root --chmod=0444 deploy/docker/worker-isolation-smoke.mjs /opt/linksense/worker-isolation-smoke.mjs
+COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/dsh-runtime-smoke.mjs /app/dsh-runtime-smoke.mjs
+COPY --chown=root:root --chmod=0444 packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs /app/fixtures/core-mcp-fixture-server.mjs
+RUN chmod 0555 /app/fixtures
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOME=/home/linksense
 ENV CODEX_HOME=/home/linksense/.codex
+ENV LINKSENSE_DSH_BOOTSTRAP_DIR=/opt/linksense/agents/dsh
 ENV PYTHON_BASE_VENV=/opt/linksense/runtime/python
 ENV LINKSENSE_PYTHON_BASE_SITE_PACKAGES=/opt/linksense/runtime/python/lib/python3.12/site-packages
 ENV LINKSENSE_USER_PYTHON_VENV=/home/linksense/.local/share/linksense/python/.venv
@@ -111,8 +179,6 @@ ENV NODE_OPTIONS=--import=/opt/linksense/runtime/node/register-hooks.mjs
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV MPLCONFIGDIR=/tmp/matplotlib
 ENV XDG_CACHE_HOME=/tmp/cache
-RUN setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
-  node --input-type=module -e 'import { assertCodexRuntimeVersion } from "./dist/codex/runtime-version.js"; await assertCodexRuntimeVersion({ command: "codex" });'
 RUN uv venv --python /opt/linksense/runtime/python/bin/python /tmp/linksense-user-python-smoke \
   && printf '%s\n' "$LINKSENSE_PYTHON_BASE_SITE_PACKAGES" > /tmp/linksense-user-python-smoke/lib/python3.12/site-packages/linksense-public-runtime.pth \
   && /tmp/linksense-user-python-smoke/bin/python -c "import bs4, docx, httpx, jinja2, lxml, matplotlib, numpy, openpyxl, pandas, pdfplumber, PIL, pptx, pypdf, reportlab, requests, xlsxwriter, yaml" \
@@ -139,3 +205,19 @@ LABEL com.linksense.worker.fingerprint=${WORKER_IMAGE_FINGERPRINT}
 USER 0:1000
 EXPOSE 4010
 CMD ["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--keep-groups", "--inh-caps=+setuid,+kill,+dac_override,+fowner,+chown,+setpcap", "--ambient-caps=+setuid,+kill,+dac_override,+fowner,+chown,+setpcap", "node", "dist/index.js"]
+
+# Source-based installations and local development have no signed release.
+# Exercise the exact same archives without committing them to the image.
+FROM worker AS worker-dev
+ARG TARGETARCH
+RUN --network=none --mount=type=bind,from=packaged-agents,source=/artifacts,target=/artifacts \
+  set -eu; for agent in codex pi dsh; do \
+    directory="/opt/linksense/agents/$agent"; \
+    mkdir "$directory"; \
+    tar -xzf "/artifacts/linksense-agent-$agent-linux-$TARGETARCH.tar.gz" -C "$directory"; \
+  done
+RUN --network=none setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
+  node --input-type=module -e 'import { assertCodexRuntimeVersion } from "./dist/codex/runtime-version.js"; await assertCodexRuntimeVersion({ command: "codex" });'
+RUN --network=none setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
+  node --input-type=module -e 'import { assertDshRuntime, createPi } from "@linksense/ai-adapter"; createPi(); await assertDshRuntime("/opt/linksense/agents/dsh");' \
+  && setpriv --reuid=1001 --regid=1000 --clear-groups sh -eu -c 'test -x "$LINKSENSE_DSH_BOOTSTRAP_DIR/node_modules/.bin/dsh" && test ! -w "$LINKSENSE_DSH_BOOTSTRAP_DIR" && test ! -w "$LINKSENSE_DSH_BOOTSTRAP_DIR/workspace"'

@@ -6,6 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Duplex } from "node:stream";
+import { harnessPlanToolNames } from "../harness/plan-tools.js";
 import { UpstreamLatency } from "./latency.js";
 
 import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
@@ -18,6 +19,7 @@ import WebSocket, {
   type ClientOptions as WebSocketClientOptions,
   type RawData,
 } from "ws";
+import { z } from "zod";
 
 import type {
   MemoryGenerationOperation,
@@ -28,6 +30,7 @@ import type {
   LocalModelUsage,
   PrivacyMaskingHint,
   PrivacyMaskingRuntime,
+  RunnerHarnessUsage,
   RunnerMemoryUsageCapture,
   RunnerPrivacyMaskingCapture,
 } from "@linksense/shared";
@@ -92,6 +95,11 @@ const DEFAULT_CLOSE_GRACE_MS = 5_000;
 const DEFAULT_WEBSOCKET_QUEUE_MESSAGE_LIMIT = 1_024;
 const UPSTREAM_ERROR_BODY_LIMIT = 64 * 1024;
 const RESPONSES_WEBSOCKET_BETA = "responses_websockets=2026-02-06";
+const responseInterruptSchema = z.strictObject({
+  type: z.literal("response.interrupt"),
+  response_id: z.string().min(1),
+  mode: z.literal("discard_partial_items"),
+});
 const MODEL_GATEWAY_ENV_KEY = "LINKSENSE_MODEL_GATEWAY_TOKEN";
 const RESPONSE_PATHS = new Set(["/responses", "/v1/responses"]);
 const CHAT_STREAM_USAGE_ENDPOINTS = new Set([
@@ -110,9 +118,24 @@ const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
 
 type JsonObject = Record<string, unknown>;
 
+function restrictHarnessPlanTools(body: JsonObject): void {
+  const tools = Array.isArray(body.tools) ? body.tools.filter((tool: unknown) =>
+    isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
+    harnessPlanToolNames.has(tool.name)) : [];
+  body.tools = tools;
+  if (body.tool_choice !== "none") body.tool_choice = tools.length ? "auto" : "none";
+  if (!tools.length) delete body.parallel_tool_calls;
+}
+
 export type ModelGatewayLeaseInput = {
-  /** Public knowledge applications never expose executable tools to inference. */
-  toolPolicy?: "none";
+  /**
+   * `none` is for runtimes that never expose executable tools to inference.
+   * Builtin tools of Pi and DSH are passed through like Codex's; their
+   * execution is governed by the harness permission mode and the Worker.
+   */
+  toolPolicy?: "none" | "harness-builtin" | "harness-plan";
+  /** Per-request metering for runtimes that do not emit Codex token snapshots. */
+  onHarnessUsage?: (capture: RunnerHarnessUsage, status: "completed" | "incomplete") => Promise<void>;
   conversationId: string;
   ownerId: string;
   revision: number;
@@ -130,7 +153,7 @@ export type ModelGatewayLeaseInput = {
 
 export type ModelGatewayTransitionSource = Omit<
   ModelGatewayLeaseInput,
-  "conversationId" | "ownerId" | "memoryExtraction"
+  "conversationId" | "ownerId" | "memoryExtraction" | "onHarnessUsage"
 >;
 
 export type ModelGatewayTurnCorrelation = {
@@ -195,6 +218,7 @@ type ModelGatewayWebSocketSession = {
   upstream: WebSocket | null;
   closed: boolean;
   pendingRequest: PendingWebSocketRequest | null;
+  interruptibleResponseId: string | null;
   toolContextsByResponseId: Map<string, ToolCompatibilityContext>;
   downstreamQueuedBytes: number;
   upstreamQueuedBytes: number;
@@ -233,6 +257,7 @@ type ModelGatewayRequestContext = {
   codexTurnId: string | null;
   leaseTurnCorrelation: StoredLease["turnCorrelation"] | null;
   memoryOperation: MemoryGenerationOperation | null;
+  harnessUsageCaptured?: true;
   abortSource: ModelGatewayAbortSource | null;
   /** Counts only: never a value, a word or an allowlisted entry. */
   masking?: {
@@ -547,7 +572,8 @@ export class ModelGateway implements ModelGatewayRuntime {
 
     if (
       !modelGatewaySupportsWebSockets(lease.protocolMode) ||
-      lease.privacyMasking
+      lease.privacyMasking ||
+      lease.onHarnessUsage
     ) {
       rejectWebSocketUpgrade(socket, 426, "websocket_transport_unavailable");
       return;
@@ -560,6 +586,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       upstream: null,
       closed: false,
       pendingRequest: null,
+      interruptibleResponseId: null,
       toolContextsByResponseId: new Map(),
       downstreamQueuedBytes: 0,
       upstreamQueuedBytes: 0,
@@ -1063,16 +1090,6 @@ export class ModelGateway implements ModelGatewayRuntime {
   ): Promise<void> {
     if (isBinary) throw new Error("binary websocket frames are unsupported");
     const downstream = requiredOpenWebSocket(session.downstream);
-    if (session.pendingRequest) {
-      await sendWebSocketError(
-        downstream,
-        409,
-        "websocket_request_in_progress",
-        "A response is already in progress on this connection.",
-        this.webSocketQueueLimit,
-      );
-      return;
-    }
     let source: JsonObject;
     try {
       source = normalizeResponsesRequest(parseJsonObject(data.toString()));
@@ -1086,12 +1103,37 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
       return;
     }
+    if (source.type === "response.interrupt") {
+      const interrupt = responseInterruptSchema.safeParse(source);
+      if (!interrupt.success || interrupt.data.response_id !== session.interruptibleResponseId) {
+        await sendWebSocketError(
+          downstream, 400, "invalid_websocket_event", "Invalid response interruption.",
+          this.webSocketQueueLimit,
+        );
+        return;
+      }
+      // Native cancellation may wait for the provider's acknowledgment even
+      // when response.completed crossed the interrupt in flight.
+      session.interruptibleResponseId = null;
+      await sendWebSocketJson(requiredOpenWebSocket(session.upstream), interrupt.data, this.webSocketQueueLimit);
+      return;
+    }
+    if (session.pendingRequest) {
+      await sendWebSocketError(
+        downstream,
+        409,
+        "websocket_request_in_progress",
+        "A response is already in progress on this connection.",
+        this.webSocketQueueLimit,
+      );
+      return;
+    }
     if (source.type !== "response.create") {
       await sendWebSocketError(
         downstream,
         400,
         "invalid_websocket_event",
-        "Only response.create events are supported.",
+        "Unsupported Responses WebSocket event.",
         this.webSocketQueueLimit,
       );
       return;
@@ -1138,6 +1180,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       source.client_metadata,
     );
     source = extractionRequestBody(source, authorizedLease, operation);
+    if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(source);
     if (authorizedLease.toolPolicy === "none") {
       source.tools = [];
       source.tool_choice = "none";
@@ -1190,6 +1233,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       );
       return;
     }
+    session.interruptibleResponseId = null;
     session.pendingRequest = {
       body: source,
       compatibilityContext,
@@ -1219,6 +1263,9 @@ export class ModelGateway implements ModelGatewayRuntime {
     if (isBinary) throw new Error("model provider returned a binary frame");
     const source = parseJsonObject(data.toString());
     const pending = session.pendingRequest;
+    if (pending && source.type === "response.created" && isRecord(source.response)) {
+      session.interruptibleResponseId = stringValue(source.response.id);
+    }
     pending?.context.latency?.event(source);
     const rewritten = pending?.compatibilityContext
       ? rewriteResponsesPayload(source, pending.compatibilityContext)
@@ -1359,7 +1406,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     context.conversationId = lease.conversationId;
     context.leaseTurnCorrelation = lease.turnCorrelation;
     applyTurnCorrelation(context, lease.turnCorrelation.current);
-    context.memoryOperation = memoryOperationFromHeaders(request.headers);
+    context.memoryOperation = lease.onHarnessUsage ? null : memoryOperationFromHeaders(request.headers);
 
     const upstreamAbort = createRequestAbort(context);
     const abortOnRequest = () => {
@@ -1392,7 +1439,14 @@ export class ModelGateway implements ModelGatewayRuntime {
         throw new GatewayHttpError(403, "model_not_authorized");
       }
       body = extractionRequestBody(body, authorizedLease, context.memoryOperation);
+      if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body);
       if (authorizedLease.toolPolicy === "none") {
+        if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
+          body.input.some(item => !isRecord(item) ||
+            (item.type !== undefined && item.type !== "message" && item.type !== "reasoning") ||
+            item.role === "tool")) {
+          throw new GatewayHttpError(400, "text_harness_tool_input_not_allowed");
+        }
         body.tools = [];
         body.tool_choice = "none";
         delete body.parallel_tool_calls;
@@ -1586,6 +1640,24 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
+    if (lease.onHarnessUsage) {
+      if (isEventStream(upstream.headers.get("content-type"))) {
+        for await (const event of parseSseStream(stream)) {
+          if (event.data.trim() === "[DONE]") continue;
+          const payload = parseJsonObject(event.data);
+          await this.captureHarnessEventUsage(lease, body, payload, context, event.event);
+          await writeSseEvent(response, event.event ?? stringValue(payload.type) ?? "message", payload);
+        }
+        response.end();
+      } else {
+        const payload = await readJsonStream(
+          stream, this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT, abort,
+        );
+        await this.captureHarnessUsage(lease, body, payload, context);
+        response.end(JSON.stringify(payload));
+      }
+      return;
+    }
     if (
       context.memoryOperation &&
       isEventStream(upstream.headers.get("content-type"))
@@ -1666,6 +1738,10 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
         const name =
           event.event ?? stringValue(payload.type) ?? "message";
+        // Meter before the restorer can release a terminal event downstream.
+        if (lease.onHarnessUsage) {
+          await this.captureHarnessEventUsage(lease, body, payload, context, name);
+        }
         const outputs = restorer.restoreEvent(name, payload);
         await writeEvents(outputs);
         if (context.memoryOperation) {
@@ -1694,6 +1770,10 @@ export class ModelGateway implements ModelGatewayRuntime {
       this.options.upstreamIdleTimeoutMs ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
       abort,
     );
+    if (lease.onHarnessUsage) {
+      // Meter before the restored reply is written downstream.
+      await this.captureHarnessUsage(lease, body, payload, context);
+    }
     const restored = restoreJsonValue(payload, masker);
     if (!isRecord(restored)) {
       throw new Error("model provider returned an invalid response");
@@ -1780,6 +1860,14 @@ export class ModelGateway implements ModelGatewayRuntime {
         const payload = parseJsonObject(event.data);
         const rewritten = rewriteResponsesPayload(payload, context);
         if (!isRecord(rewritten)) continue;
+        if (lease.onHarnessUsage) {
+          await this.captureHarnessEventUsage(
+            lease,
+            meteredRequestBody,
+            rewritten,
+            requestContext,
+          );
+        }
         const name =
           event.event ?? stringValue(rewritten.type) ?? "message";
         await writeEvents(
@@ -1801,6 +1889,14 @@ export class ModelGateway implements ModelGatewayRuntime {
     const rewritten = rewriteResponsesPayload(payload, context);
     if (!isRecord(rewritten)) {
       throw new Error("model provider returned an invalid response");
+    }
+    if (lease.onHarnessUsage) {
+      await this.captureHarnessUsage(
+        lease,
+        meteredRequestBody,
+        rewritten,
+        requestContext,
+      );
     }
     const restored = masker ? restoreJsonValue(rewritten, masker) : rewritten;
     if (!isRecord(restored)) {
@@ -1898,6 +1994,14 @@ export class ModelGateway implements ModelGatewayRuntime {
       )) {
         const rewritten = rewriteResponsesPayload(event.data, context);
         if (!isRecord(rewritten)) continue;
+        if (lease.onHarnessUsage) {
+          await this.captureHarnessEventUsage(
+            lease,
+            meteredRequestBody,
+            rewritten,
+            requestContext,
+          );
+        }
         await writeEvents(
           restorer
             ? restorer.restoreEvent(event.event, rewritten)
@@ -1918,6 +2022,14 @@ export class ModelGateway implements ModelGatewayRuntime {
     const rewritten = rewriteResponsesPayload(bridged, context);
     if (!isRecord(rewritten)) {
       throw new Error("model provider returned an invalid response");
+    }
+    if (lease.onHarnessUsage) {
+      await this.captureHarnessUsage(
+        lease,
+        meteredRequestBody,
+        rewritten,
+        requestContext,
+      );
     }
     const restored = masker ? restoreJsonValue(rewritten, masker) : rewritten;
     if (!isRecord(restored)) {
@@ -2072,9 +2184,15 @@ export class ModelGateway implements ModelGatewayRuntime {
       payload,
       upstream.status,
     );
-    // Codex expects scoped spend-limit codes on HTTP 429 responses.
-    const spendLimitCode =
-      statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined;
+    // Codex distinguishes gateway spend limits by this exact HTTP 429 pair.
+    // Omit the provider's message so the native client supplies its own guidance.
+    const providerError = payload?.error;
+    const gatewaySpendLimit = !lease.onHarnessUsage && statusCode === 429 && isRecord(providerError) &&
+      providerError.type === "usage_limit_reached" && providerError.code === "spend_limit_reached"
+      ? { type: providerError.type, code: providerError.code }
+      : undefined;
+    const spendLimitCode = gatewaySpendLimit?.code ??
+      (statusCode === 429 ? nativeProviderSpendLimitCode(payload) : undefined);
     const failureCode = contextLengthExceeded
       ? CONTEXT_LENGTH_EXCEEDED
       : spendLimitCode ?? modelGatewayFailureCode(statusCode);
@@ -2122,7 +2240,48 @@ export class ModelGateway implements ModelGatewayRuntime {
       }
       return true;
     }
+    if (gatewaySpendLimit) {
+      writeJson(response, statusCode, { error: gatewaySpendLimit });
+      return true;
+    }
     throw new GatewayHttpError(statusCode, failureCode);
+  }
+
+  private async captureHarnessEventUsage(
+    lease: StoredLease,
+    requestBody: JsonObject,
+    payload: JsonObject,
+    context: ModelGatewayRequestContext,
+    eventType = stringValue(payload.type),
+  ): Promise<void> {
+    if (!lease.onHarnessUsage || !isRecord(payload.response)) return;
+    if (eventType === "response.completed" || eventType === "response.incomplete" ||
+        (eventType === "response.failed" && readProviderTokenUsage(payload.response))) {
+      await this.captureHarnessUsage(lease, requestBody, payload.response, context, eventType);
+    }
+  }
+
+  private async captureHarnessUsage(
+    lease: StoredLease,
+    requestBody: JsonObject,
+    completedResponse: JsonObject,
+    context: ModelGatewayRequestContext,
+    eventType?: string,
+  ): Promise<void> {
+    if (!lease.onHarnessUsage || context.harnessUsageCaptured) return;
+    const incomplete = eventType === "response.incomplete" || eventType === "response.failed" ||
+      completedResponse.status === "incomplete" || completedResponse.status === "failed" ||
+      completedResponse.incomplete_details != null;
+    const providerUsage = readProviderTokenUsage(completedResponse);
+    await lease.onHarnessUsage({
+      request_id: context.requestId,
+      model: lease.model,
+      measurement_method: providerUsage ? "provider" : "estimated",
+      token_usage: providerUsage ?? estimateTokenUsage(requestBody, completedResponse),
+      pricing: lease.pricing,
+      observed_at: new Date().toISOString(),
+    }, incomplete ? "incomplete" : "completed");
+    context.harnessUsageCaptured = true;
   }
 
   private async inspectMemoryStream(
@@ -2743,6 +2902,7 @@ function publicErrorMessage(code: string): string {
   }
   if (code === "invalid_gateway_token") return "Invalid gateway credentials.";
   if (code === "model_not_authorized") return "The model is not authorized.";
+  if (code === "text_harness_tool_input_not_allowed") return "The text runtime does not accept tool input.";
   if (code === "request_body_too_large")
     return "The request body is too large.";
   if (code === "invalid_json") return "The request body is invalid.";

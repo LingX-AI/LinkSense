@@ -24,6 +24,7 @@ import {
   type RunnerCodexSubAgentDetail,
   type RunnerCodexTurn,
   type RunnerConversationEvent,
+  type RunnerHarnessTurnEvent,
   type RunnerLinkSenseEvent,
   type ImageGenerationMcpFailure,
   type LocalModelUsage,
@@ -49,7 +50,10 @@ export const linkSenseRunnerEventSchema = runnerConversationEventSchema;
 export const linkSenseCodexEventSchema = runnerCodexEventSchema;
 export type LinkSenseRunnerEvent = RunnerConversationEvent;
 export type LinkSenseCodexEvent = RunnerCodexEvent;
-export type LinkSensePublishedEvent = RunnerCodexEvent | RunnerLinkSenseEvent;
+export type LinkSensePublishedEvent =
+  | RunnerCodexEvent
+  | RunnerLinkSenseEvent
+  | RunnerHarnessTurnEvent;
 export type CodexEventPreviewContext = {
   workspace?: string;
   codexHome?: string;
@@ -2233,6 +2237,9 @@ function parseKnowledgeSearchFailureCode(
 }
 
 function sanitizeCodexErrorInfo(value: unknown) {
+  // The v31 API and rollback outbox accept the parent usage-limit category.
+  // Leave the native message, willRetry and terminal status unchanged.
+  if (value === "gatewaySpendLimitExceeded") return "usageLimitExceeded";
   const parsed = runnerCodexErrorInfoSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }

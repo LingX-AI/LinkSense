@@ -28,9 +28,7 @@ jobs:
         run: scripts/run-gitleaks.sh
 
   production-audit:
-    # CI audits every pull request and main push. Keep this scheduled run so new
-    # advisories are still detected when the repository has not changed.
-    if: github.event_name == 'schedule'
+    # Releases also accept Security runs triggered by a change to public visibility.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -43,6 +41,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high
+      - run: sh scripts/audit-dsh-dependencies.sh
 
   dependency-review:
     if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'

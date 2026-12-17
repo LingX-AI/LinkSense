@@ -15,11 +15,12 @@ export async function upsertAsyncUserInputRequest(
   turn: {
     id: string;
     submittedBy: string;
-    codexThreadId: string;
-    codexTurnId: string;
+    codexThreadId: string | null;
+    codexTurnId: string | null;
   },
   item: { id: string; questions: unknown },
 ): Promise<ConversationUserInputRequest> {
+  if (!turn.codexThreadId || !turn.codexTurnId) throw new AppError("INTERNAL_ERROR");
   const questions = projectAsyncUserInputQuestions(
     codexAsyncUserInputQuestionsSchema.parse(item.questions),
   );

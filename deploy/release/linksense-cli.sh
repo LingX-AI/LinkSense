@@ -199,6 +199,15 @@ if [ -n "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
   host_validate_release_base "$LINKSENSE_RELEASE_BASE_URL"
 fi
 
+if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ "${1:-}" = uninstall ] && [ "${2:-}" = --purge ]; then
+  [ "$#" = 2 ] || die invalid_command uninstall
+  # The manager elevates first. The CLI's sudo path would drop the preview guard.
+  if [ "$HOST_OS" = Linux ] && [ "$CURRENT_UID" -ne 0 ]; then
+    host_event failure permissions
+    exit 77
+  fi
+fi
+
 case "$HOST_OS" in
   Linux)
     case "$HOST_ARCHITECTURE" in
@@ -241,6 +250,8 @@ esac
 INSTALL_DIR=${LINKSENSE_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}
 STATE_FILE=$INSTALL_DIR/install-state.env
 ENV_FILE=$INSTALL_DIR/.env
+# Compose gives the invoking environment precedence over the saved .env.
+unset LINKSENSE_INSTALLED_AI_HARNESS
 
 file_owner_uid() {
   stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null
@@ -577,11 +588,15 @@ load_worker_instance() {
   instance=$(host_worker_instance_key "$control_network" "$user_volume") || die invalid_install "$ENV_FILE"
 }
 
+task_workers() {
+  docker ps -aq \
+    --filter 'label=com.linksense.runner.managed=true' \
+    --filter "label=com.linksense.runner.instance=$instance"
+}
+
 remove_task_workers() {
   if [ "$#" -eq 0 ]; then load_worker_instance || return 0; else instance=$1; fi
-  worker_ids=$(docker ps -aq \
-    --filter 'label=com.linksense.runner.managed=true' \
-    --filter "label=com.linksense.runner.instance=$instance")
+  worker_ids=$(task_workers)
   [ -n "$worker_ids" ] || return 0
   for worker_id in $worker_ids; do
     managed=$(docker inspect --format '{{ index .Config.Labels "com.linksense.runner.managed" }}' "$worker_id")
@@ -780,18 +795,59 @@ command_credential() {
     IFS= read -r confirmation || confirmation=
     case "$confirmation" in y|Y|yes|YES|Yes|是) ;; *) say cancelled; return ;; esac
   fi
-  response=$(curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "$(local_url "$HTTP_PORT")/api/v1/system/bootstrap" 2>/dev/null || true)
-  [ -n "$response" ] || die credential_unavailable
-  if printf '%s' "$response" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true'; then
-    say credential_expired
+  manager_events=${LINKSENSE_MANAGER_EVENTS:-0}
+  response=$(curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "$(local_url "$HTTP_PORT")/api/v1/system/bootstrap" 2>/dev/null) ||
+    die credential_unavailable
+  # Require both flags in the successful bootstrap envelope. A missing or
+  # ambiguous value must never be read as false, even on older releases.
+  credential_status=$(printf '%s\n' "$response" | LC_ALL=C awk '
+    { body = body $0 }
+    END {
+      gsub(/[[:space:]]*:[[:space:]]*/, ":", body)
+      gsub(/[[:space:]]*,[[:space:]]*/, ",", body)
+      gsub(/\{[[:space:]]*/, "{", body)
+      gsub(/[[:space:]]*\}/, "}", body)
+      if (!sub(/^\{"success":true,"data":\{/, "", body) || !sub(/\}(,"request_id":"[^"]+")?\}$/, "", body)) exit 1
+      # Only direct members of data describe setup. Ignore quoted values
+      # (including escaped quotes and braces) and nested settings.
+      gsub(/\\./, "_", body)
+      gsub(/:"[^"]*"/, ":null", body)
+      while (gsub(/\{[^{}]*\}/, "null", body)) {}
+      if (body ~ /[{}]/) exit 1
+      body = "," body ","
+      if (gsub(/"initialized":/, "&", body) != 1 || gsub(/"initialization_credential_required":/, "&", body) != 1) exit 1
+      if (body !~ /,"initialized":(true|false),/ || body !~ /,"initialization_credential_required":(true|false),/) exit 1
+      initialized = body ~ /"initialized":true/
+      required = body ~ /"initialization_credential_required":true/
+      if (initialized && required) exit 1
+      print initialized ? "expired" : (required ? "pending" : "not_required")
+    }
+  ') || die credential_unavailable
+  if [ "$credential_status" = expired ]; then
+    if [ "$manager_events" = 1 ]; then
+      printf '{"status":"expired"}\n'
+    else
+      say credential_expired
+    fi
     return
   fi
-  if ! printf '%s' "$response" | grep -Eq '"initialization_credential_required"[[:space:]]*:[[:space:]]*true'; then
-    say credential_not_required
+  if [ "$credential_status" = not_required ]; then
+    if [ "$manager_events" = 1 ]; then
+      printf '{"status":"not_required"}\n'
+    else
+      say credential_not_required
+    fi
     return
   fi
+  [ "$credential_status" = pending ] || die credential_unavailable
   credential=$(read_key "$ENV_FILE" LINKSENSE_INITIALIZATION_TOKEN 2>/dev/null || true)
   [ -n "$credential" ] || die invalid_install "$ENV_FILE"
+  if [ "$manager_events" = 1 ]; then
+    case "$credential" in *[!0-9a-f]*) die invalid_install "$ENV_FILE" ;; esac
+    [ "${#credential}" -eq 64 ] || die invalid_install "$ENV_FILE"
+    printf '{"status":"pending","credential":"%s"}\n' "$credential"
+    return
+  fi
   say credential_warning
   printf '\n%s:\n%s\n' "$(text credential_label)" "$credential"
 }
@@ -1329,6 +1385,84 @@ check_purge_targets() {
   done
 }
 
+release_image_ref() (
+  runtime=$(read_key "$ENV_FILE" "${1}_IMAGE") || return 1
+  recorded=$(read_key "$STATE_FILE" "STATE_${1}_IMAGE") || return 1
+  [ "$recorded" = "$runtime" ] && host_pinned_image "$runtime" || return 1
+  origin=$(read_key "$2" "IMAGE_$1") || return 1
+  digest=$(read_key "$2" "IMAGE_${1}_DIGEST") || return 1
+  host_pinned_image "$origin" && [ "${origin#*@}" = "$digest" ] &&
+    [ "${runtime#*@}" = "$digest" ] || return 1
+  # A previous install may have used the built-in mirror even if disabled now.
+  [ "$runtime" = "$origin" ] ||
+    [ "$runtime" = "$(LINKSENSE_IMAGE_MIRROR=auto host_image_mirrors "$origin")" ] ||
+    [ "$runtime" = "$(host_image_mirrors "$origin")" ] || return 1
+  printf '%s\n' "$runtime"
+)
+
+release_image_present() {
+  image_repo=${1%@*}
+  image_familiar=$image_repo
+  case "$image_repo" in
+    docker.io/*|index.docker.io/*)
+      image_familiar=${image_repo#*/}
+      image_familiar=${image_familiar#library/} ;;
+  esac
+  # Only a successful lookup can establish absence. Docker shortens Hub names.
+  image_listing=$(docker image ls --digests --no-trunc --format '{{.Repository}}@{{.Digest}}' "$image_repo" 2>/dev/null) ||
+    die uninstall_failed "docker image ls"
+  while IFS= read -r listed_image; do
+    case "$listed_image" in "$1"|"$image_familiar@${1##*@}") return 0 ;; esac
+  done <<EOF
+$image_listing
+EOF
+  return 1
+}
+
+remove_release_images() {
+  images_removed=0
+  images_shared=0
+  images_unverified=0
+  images_absent=0
+  set -- LINKSENSE_API LINKSENSE_WEB LINKSENSE_MIGRATE LINKSENSE_RUNNER LINKSENSE_WORKER \
+    POSTGRES REDIS MINIO MINIO_CLIENT BUSYBOX GATEWAY
+  [ "$EDITION" != full ] || set -- "$@" ELASTICSEARCH DOCLING
+  image_manifest=$INSTALL_DIR/release-manifest.env
+  [ -f "$image_manifest" ] && [ ! -L "$image_manifest" ] &&
+    [ "$(file_owner_uid "$image_manifest" 2>/dev/null)" = "$CURRENT_UID" ] &&
+    image_hash=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256) &&
+    [ -n "$image_hash" ] && [ "$(host_sha256 "$image_manifest" 2>/dev/null)" = "$image_hash" ] &&
+    [ "$(read_key "$image_manifest" MANIFEST_FORMAT)" = 2 ] &&
+    [ "$(read_key "$image_manifest" RELEASE_VERSION)" = "$VERSION" ] || {
+      images_unverified=$#
+      return 0
+    }
+  image_seen=' '
+  for image_key do
+    if ! image_ref=$(release_image_ref "$image_key" "$image_manifest" 2>/dev/null); then
+      images_unverified=$((images_unverified + 1))
+      continue
+    fi
+    case "$image_seen" in *" $image_ref "*) continue ;; esac
+    image_seen="$image_seen$image_ref "
+    if ! release_image_present "$image_ref"; then
+      images_absent=$((images_absent + 1))
+      continue
+    fi
+    image_users=$(docker ps -aq --filter "ancestor=$image_ref" 2>/dev/null) ||
+      die uninstall_failed "docker ps"
+    if [ -n "$image_users" ]; then
+      images_shared=$((images_shared + 1))
+      continue
+    fi
+    docker image rm --no-prune "$image_ref" >/dev/null 2>&1 ||
+      die uninstall_failed "docker image rm"
+    if release_image_present "$image_ref"; then die uninstall_failed "docker image rm"; fi
+    images_removed=$((images_removed + 1))
+  done
+}
+
+
 purge_snapshot() {
   validate_install_dir
   validate_installation_file "$STATE_FILE"
@@ -1351,30 +1485,60 @@ check_confirmed_purge() {
 uninstall_locked() {
   prepare_uninstall
   check_purge_targets before
+  confirmed_networks=$purge_network_ids
   if [ "$mode" = --purge ]; then
-    confirmed_networks=$purge_network_ids
     confirmed_install=$(purge_snapshot) || purge_blocked "$INSTALL_DIR"
     confirmed_volumes=$(docker volume inspect --format '{{.Name}}:{{.CreatedAt}}' $purge_volumes) &&
       [ -n "$confirmed_volumes" ] || purge_blocked "$purge_volumes"
-    host_text purge_scope "$INSTALL_DIR" "$purge_volumes" "$purge_networks"
-    text uninstall_prompt
-    IFS= read -r confirmation || confirmation=
-    [ "$confirmation" = purge ] || { say cancelled; return 0; }
+    if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+      # Bind both invocations to the same locked snapshots, including resource identities.
+      scope_sha256=$(printf '%s\000' "$INSTALL_DIR" "$VERSION" "$EDITION" "$docker_endpoint" "$confirmed_install" \
+        "$purge_volumes" "$confirmed_volumes" "$purge_networks" "$confirmed_networks" | host_sha256 -) ||
+        host_fail invalid_config purge_scope
+      if [ "${LINKSENSE_MANAGER_PURGE:-}" = preview ]; then
+        printf '{"version":"%s","edition":"%s","install_dir":"%s","volumes":"%s","networks":"%s","scope_sha256":"%s"}\n' \
+          "$VERSION" "$EDITION" "$INSTALL_DIR" "$purge_volumes" "$purge_networks" "$scope_sha256"
+        return 0
+      fi
+      [ "${LINKSENSE_MANAGER_PURGE:-}" = "$scope_sha256" ] || host_fail invalid_config purge_scope
+      # Compare the complete input. Shell read can silently discard embedded NULs.
+      cmp -s - /dev/fd/4 4<<'EOF' || host_fail invalid_config purge_confirmation
+purge
+EOF
+    else
+      host_text purge_scope "$INSTALL_DIR" "$purge_volumes" "$purge_networks"
+      text uninstall_prompt
+      IFS= read -r confirmation || confirmation=
+      [ "$confirmation" = purge ] || { say cancelled; return 0; }
+    fi
     check_confirmed_purge confirmed
   fi
   compose stop -t 60 api runner >/dev/null 2>&1 || die uninstall_failed "compose stop"
   remove_task_workers "$instance"
   compose down --remove-orphans || die uninstall_failed "compose down"
-  if [ "$mode" = --keep-data ]; then
-    say uninstall_kept
-    return 0
+  remaining=$(task_workers) && [ -z "$remaining" ] || die uninstall_failed workers
+  if [ "$mode" = --purge ]; then
+    check_confirmed_purge after
+  else
+    check_purge_targets after
   fi
-  check_confirmed_purge after
   for network_id in $purge_network_ids; do
     docker network rm "$network_id" >/dev/null || die uninstall_failed "$network_id"
+    remaining=$(docker network ls -q --filter "id=$network_id") && [ -z "$remaining" ] || die uninstall_failed "$network_id"
   done
+  remove_release_images
+  host_text uninstall_images "$images_removed" "$images_shared" "$images_unverified"
+  if [ "$mode" = --keep-data ]; then
+    say uninstall_kept
+    host_event cleanup "$images_removed" "$images_shared" "$images_unverified"
+    return 0
+  fi
+  # Image cleanup can take time. Revalidate ownership immediately before the
+  # first destructive storage operation, with backups still last.
+  check_confirmed_purge after
   for volume in $purge_volumes; do
     docker volume rm "$volume" >/dev/null || die uninstall_failed "$volume"
+    remaining=$(docker volume ls -q --filter "name=^$volume\$") && [ -z "$remaining" ] || die uninstall_failed "$volume"
   done
   current=$(purge_snapshot) && [ "$current" = "$confirmed_install" ] || purge_blocked "$INSTALL_DIR"
   launcher=/usr/local/bin/linksense
@@ -1384,7 +1548,9 @@ uninstall_locked() {
     rm -f "$launcher"
   fi
   rm -rf "$INSTALL_DIR"
+  [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] || die uninstall_failed "$INSTALL_DIR"
   say uninstall_purged
+  host_event cleanup "$images_removed" "$images_shared" "$images_unverified"
 }
 
 command_uninstall() {

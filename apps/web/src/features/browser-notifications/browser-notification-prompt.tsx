@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useContext, useState } from "react"
 import { BellRingIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/app/auth-state"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import { StatusBanner } from "@/components/feedback/status-banner"
 import { Button } from "@/components/ui/button"
 import {
@@ -21,6 +22,9 @@ import { useBrowserNotificationActivation } from "@/features/browser-notificatio
 
 export function BrowserNotificationPrompt() {
   const { status, user } = useAuth()
+  const setupRequired =
+    useContext(BootstrapContext)?.bootstrap?.initial_setup_required
+  if (setupRequired) return null
   if (status !== "authenticated" || !user) return null
   return <ActiveBrowserNotificationPrompt key={user.id} userId={user.id} />
 }

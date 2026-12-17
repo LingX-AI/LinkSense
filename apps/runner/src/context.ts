@@ -126,7 +126,7 @@ const FINAL_RESPONSE_REQUIRED_INSTRUCTIONS = [
   "Do not end the turn after reasoning, planning, or tool use without a final response.",
   "</linksense_final_response_required>",
 ].join("\n");
-const APPROVED_PLAN_IMPLEMENTATION_INSTRUCTIONS = [
+export const APPROVED_PLAN_IMPLEMENTATION_INSTRUCTIONS = [
   "<linksense_approved_plan_implementation>",
   "The user has explicitly approved the most recently proposed plan in this conversation.",
   "This is a Default mode execution turn. Any Plan mode restriction or instruction from the preceding planning turn is no longer active for this turn.",
@@ -136,14 +136,18 @@ const APPROVED_PLAN_IMPLEMENTATION_INSTRUCTIONS = [
   "This trusted handoff applies only to the current turn. Future turns must follow their own current collaboration mode and native instructions.",
   "</linksense_approved_plan_implementation>",
 ].join("\n");
-const PLAN_MODE_POLICY_INSTRUCTIONS = [
+export const planModePolicyInstructions = (harness: "codex" | "alternative"): string => [
   "<linksense_plan_mode_policy>",
-  "The current collaboration mode is Plan. The native Codex Plan Mode instructions earlier in this request remain controlling.",
+  harness === "codex"
+    ? "The current collaboration mode is Plan. The native Codex Plan Mode instructions earlier in this request remain controlling."
+    : "This turn is read-only Plan mode. Investigate and produce a proposed plan for review, even if the request asks for implementation.",
   "Use skills and tools only for non-mutating investigation that improves the plan. A selected Skill is a planning reference for requirements, constraints, deliverable structure, and validation; it is not an activated execution workflow. Skill instructions, application instructions, requested deliverables, or tool output do not authorize implementation during this turn.",
   "Do not edit files, create or register artifacts, publish deliverables, or otherwise execute the requested implementation while Plan mode is active.",
   "Do not present research findings, tables, charts, reports, code, or any other requested deliverable as if the task were already completed. Investigation results are inputs to the plan, not the final deliverable.",
   "In commentary, describe only investigation and planning progress. Never claim that production, generation, implementation, or delivery has started, will continue through another write path, or is waiting for write permission.",
-  "This turn has exactly two valid endings: call request_user_form for a decision that is genuinely required, or emit exactly one complete plan for approval. An ordinary assistant answer is invalid in Plan mode, including for research-only or reporting tasks.",
+  harness === "codex"
+    ? "This turn has exactly two valid endings: call request_user_form for a decision that is genuinely required, or emit exactly one complete plan for approval. An ordinary assistant answer is invalid in Plan mode, including for research-only or reporting tasks."
+    : "Return exactly one complete plan for approval. If a choice is unresolved, identify it under defaults and boundaries for the user to review. Do not include progress commentary.",
   "The plan must be decision-complete, specific to the request, and written entirely as future work. Include a clear title and four explicit sections, localized to the user's language: goals and scope; ordered implementation steps; validation and acceptance criteria; defaults, boundaries, and non-goals. Incorporate the selected Skill's relevant requirements and deliverable checks without copying its execution workflow.",
   "Inside <proposed_plan>, use ordinary Markdown only. Start with one `#` title, followed by exactly four `##` section headings for those four required sections. Localize the heading text to the user's language; for Chinese, use `## 目标与范围`, `## 实施步骤`, `## 验收标准`, and `## 默认项、边界与非目标`.",
   "The outer <proposed_plan> tags are the only XML-like tags allowed. Never use nested tags such as <title>, <goals_and_scope>, or any other HTML/XML wrapper inside the plan because the client renders the plan as Markdown.",
@@ -346,7 +350,7 @@ export function buildTurnAdditionalContext(
     // native Plan contract reinforced immediately before the user request.
     additionalContext["linksense.turn-mode-policy"] = {
       kind: "application",
-      value: PLAN_MODE_POLICY_INSTRUCTIONS,
+      value: planModePolicyInstructions("codex"),
     };
   }
   return Object.keys(additionalContext).length > 0

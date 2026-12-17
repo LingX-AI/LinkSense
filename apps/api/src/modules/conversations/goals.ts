@@ -6,23 +6,9 @@ import {
   type ThreadGoal,
 } from "@linksense/shared";
 
-import type { Prisma } from "../../generated/prisma/client.js";
+import type { ConversationGoal, Prisma } from "../../generated/prisma/client.js";
 
-export type ConversationGoalRow = {
-  conversationId: string;
-  ownerId: string;
-  codexThreadId: string;
-  activeTurnId: string | null;
-  objective: string;
-  status: string;
-  tokenBudget: bigint | null;
-  tokensUsed: bigint;
-  timeUsedSeconds: bigint;
-  nativeCreatedAt: Date;
-  nativeUpdatedAt: Date;
-  createdAt: Date;
-  updatedAt: Date;
-};
+export type ConversationGoalRow = ConversationGoal;
 
 export function goalResumeIdempotencyKey(
   input: Pick<
@@ -54,9 +40,11 @@ export function goalResumeIdempotencyKey(
   return `goal-resume:${digest}`;
 }
 
-export function projectConversationGoal(row: ConversationGoalRow): ThreadGoal {
+export function projectConversationGoal(
+  row: Omit<ConversationGoalRow, "managedRounds" | "continuationAfterTurnId">,
+): ThreadGoal {
   return threadGoalSchema.parse({
-    thread_id: row.codexThreadId,
+    thread_id: row.codexThreadId ?? row.conversationId,
     objective: row.objective,
     status: row.status,
     token_budget: row.tokenBudget === null ? null : Number(row.tokenBudget),

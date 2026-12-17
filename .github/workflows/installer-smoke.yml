@@ -12,7 +12,7 @@ on:
         default: false
         type: boolean
       manager:
-        description: Test the Go manager on disposable native Ubuntu runners
+        description: Test the native tui manager on disposable native Ubuntu runners
         default: false
         type: boolean
       centos_vm:
@@ -76,7 +76,9 @@ jobs:
           if [ -z "$VERSION" ]; then VERSION=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name); fi
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           download_release "$VERSION" published-assets
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | .[]' | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found { print; exit }')
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' \
+            | sort -Vr | awk -v current="$VERSION" '$0 == current { found=1; next } found == 1 { print; found=2 }')
           [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           download_release "$previous" previous-release-assets
           node scripts/prepare-installer-test-assets.mjs published-assets release-assets
@@ -147,22 +149,21 @@ jobs:
               --label "com.linksense.baseline.recipe=$recipe" \
               --label "org.linksense.upstream.reference=$upstream"
           fi
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: inputs.manager
         with:
-          go-version: "1.26.12"
-          cache: false
+          version: 12.25.1
+          run_install: false
       - name: Verify and build the native manager
         if: inputs.manager
         working-directory: deploy/release
-        env:
-          GOTOOLCHAIN: local
-          CGO_ENABLED: "0"
         shell: bash
         run: |
           set -euo pipefail
-          go test -mod=readonly ./...
-          go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ./linksense-manager .
+          pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts
+          pnpm test
+          pnpm typecheck
+          pnpm build:native
       - name: Verify install, repair and persisted-data upgrade on a disposable host
         env:
           EDITION: ${{ matrix.edition }}

@@ -10,10 +10,12 @@ import {
 import i18n from "@/i18n"
 
 const pdf = vi.hoisted(() => ({
-  options: null as { isEvalSupported?: boolean } | null,
-  optionHistory: [] as Array<{ isEvalSupported?: boolean } | undefined>,
   fileHistory: [] as Blob[],
-  pageNumberHistory: [] as number[],
+  pageHistory: [] as Array<{
+    pageNumber: number
+    renderAnnotationLayer?: boolean
+    renderTextLayer?: boolean
+  }>,
   throwPageRender: false,
 }))
 
@@ -39,7 +41,7 @@ vi.mock("react-pdf", () => ({
     children,
     file,
     loading,
-    options,
+    suspense,
     onLoadError,
     onLoadSuccess,
     onSourceError,
@@ -47,17 +49,15 @@ vi.mock("react-pdf", () => ({
     children: ReactNode
     file?: Blob
     loading?: ReactNode
-    options?: { isEvalSupported?: boolean }
+    suspense?: boolean
     onLoadError?: () => void
     onLoadSuccess?: (document: { numPages: number }) => void
     onSourceError?: () => void
   }) => {
-    pdf.options = options ?? null
-    pdf.optionHistory.push(options)
     if (file) pdf.fileHistory.push(file)
     return (
       <>
-        {loading}
+        {suspense === false && loading}
         <button type="button" onClick={() => onLoadSuccess?.({ numPages: 2 })}>
           finish PDF load
         </button>
@@ -73,14 +73,18 @@ vi.mock("react-pdf", () => ({
   },
   Page: ({
     pageNumber,
+    renderAnnotationLayer,
+    renderTextLayer,
     onLoadError,
     onRenderError,
   }: {
     pageNumber: number
+    renderAnnotationLayer?: boolean
+    renderTextLayer?: boolean
     onLoadError?: () => void
     onRenderError?: () => void
   }) => {
-    pdf.pageNumberHistory.push(pageNumber)
+    pdf.pageHistory.push({ pageNumber, renderAnnotationLayer, renderTextLayer })
     if (pdf.throwPageRender) throw new Error("PDF page render failed")
     return (
       <>
@@ -99,10 +103,8 @@ vi.mock("react-pdf", () => ({
 
 describe("read-only file preview", () => {
   beforeEach(async () => {
-    pdf.options = null
-    pdf.optionHistory = []
     pdf.fileHistory = []
-    pdf.pageNumberHistory = []
+    pdf.pageHistory = []
     pdf.throwPageRender = false
     await i18n.changeLanguage("zh-CN")
   })
@@ -299,7 +301,7 @@ describe("read-only file preview", () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it("disables PDF eval before rendering an untrusted document", () => {
+  it("leaves interactive annotations and selectable text disabled in untrusted PDFs", () => {
     render(
       <ReadOnlyFilePreview
         kind="pdf"
@@ -313,10 +315,14 @@ describe("read-only file preview", () => {
       />
     )
 
-    expect(pdf.options).toEqual({ isEvalSupported: false })
+    expect(pdf.pageHistory.at(-1)).toEqual({
+      pageNumber: 1,
+      renderAnnotationLayer: false,
+      renderTextLayer: false,
+    })
   })
 
-  it("keeps PDF.js configuration stable and preserves cached bytes after load", async () => {
+  it("keeps the PDF input stable and preserves cached bytes after load", async () => {
     const content = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55])
     render(
       <ReadOnlyFilePreview
@@ -329,28 +335,21 @@ describe("read-only file preview", () => {
     )
 
     expect(pdf.fileHistory.at(0)).toBeInstanceOf(Blob)
-    await userEvent.click(screen.getByRole("button", { name: "finish PDF load" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "finish PDF load" })
+    )
 
-    expect(pdf.optionHistory.length).toBeGreaterThanOrEqual(2)
-    expect(
-      pdf.optionHistory.every(
-        (options) => options === pdf.optionHistory.at(0)
-      )
-    ).toBe(true)
+    expect(pdf.fileHistory.length).toBeGreaterThanOrEqual(2)
     expect(
       pdf.fileHistory.every((file) => file === pdf.fileHistory.at(0))
     ).toBe(true)
-    expect([...new Set(pdf.pageNumberHistory)]).toEqual([1, 2])
+    expect([
+      ...new Set(pdf.pageHistory.map(({ pageNumber }) => pageNumber)),
+    ]).toEqual([1, 2])
     expect(screen.getAllByText("PDF page")).toHaveLength(2)
-    expect(
-      screen.queryByRole("button", { name: "上一页 PDF" })
-    ).toBeNull()
-    expect(
-      screen.queryByRole("button", { name: "下一页 PDF" })
-    ).toBeNull()
-    expect(content).toEqual(
-      new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55])
-    )
+    expect(screen.queryByRole("button", { name: "上一页 PDF" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "下一页 PDF" })).toBeNull()
+    expect(content).toEqual(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]))
   })
 
   it("uses the shared centered shimmer state while PDF pages are rendering", () => {

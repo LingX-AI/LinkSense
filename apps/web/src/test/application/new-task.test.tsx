@@ -26,6 +26,36 @@ function unconfiguredModels() {
 
 describe("LinkSense application", () => {
   setupApplicationTests()
+  it("keeps keyboard focus in the upgrade guide while the new task composer mounts", async () => {
+    const { requests } = installApiMock({
+      aiHarness: "codex",
+      inheritedAgent: true,
+    })
+    const user = userEvent.setup()
+    renderApp("/conversations/new")
+    const action = await screen.findByRole("link", { name: "查看 Agent 设置" })
+    await screen.findByLabelText("任务输入框", { selector: "textarea" })
+    await waitFor(() => expect(action).toHaveFocus())
+    await user.keyboard("{Enter}")
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "默认 Agent" })
+    ).toBeVisible()
+    expect(
+      await screen.findByRole("radio", { name: "DeepSeek Harness" })
+    ).toBeEnabled()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(
+      requests.filter(({ path }) =>
+        path.startsWith("/api/v1/admin/ai-harness-settings")
+      )
+    ).toEqual([
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/admin/ai-harness-settings",
+      }),
+    ])
+  })
+
   it.each(["/conversations/c1", "/conversations/new"])(
     "focuses the composer when New task is clicked from %s, including repeated clicks",
     async (route) => {

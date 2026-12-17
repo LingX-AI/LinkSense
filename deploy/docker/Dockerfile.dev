@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 ARG UV_VERSION=0.9.13
 ARG PNPM_VERSION=12.25.1
 ARG DEBIAN_MIRROR_URL=http://deb.debian.org/debian
@@ -71,6 +71,7 @@ COPY --chown=node:node apps/docs/package.json apps/docs/package.json
 COPY --chown=node:node apps/runner/package.json apps/runner/package.json
 COPY --chown=node:node apps/web/package.json apps/web/package.json
 COPY --chown=node:node packages/shared/package.json packages/shared/package.json
+COPY --chown=node:node packages/ai-adapter/package.json packages/ai-adapter/package.json
 # Keep downloads when a manifest invalidates this layer. The dev image installs
 # as node, so its writable store is separate from root-owned production builds.
 ARG TARGETARCH
@@ -85,6 +86,7 @@ COPY --chown=node:node apps/docs apps/docs
 COPY --chown=node:node apps/runner apps/runner
 COPY --chown=node:node apps/web apps/web
 COPY --chown=node:node packages/shared packages/shared
+COPY --chown=node:node packages/ai-adapter packages/ai-adapter
 COPY --chown=node:node scripts/application-build.mjs scripts/source-fingerprint.mjs scripts/application-build.d.mts scripts/
 
 # Prisma 7 loads prisma.config.ts during generation but does not connect to the

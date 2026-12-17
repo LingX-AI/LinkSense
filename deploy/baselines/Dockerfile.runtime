@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_IMAGE=node:24-trixie-slim@sha256:9aa7037f0da5b7578ba0d9974d6970da91017e019929ec85eb4e7da22af83b1b
+ARG NODE_IMAGE=node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3
 ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 ARG UV_VERSION=0.9.13
@@ -164,7 +164,6 @@ ARG PLAYWRIGHT_DOWNLOAD_HOST
 COPY --chmod=0444 LICENSE /usr/share/licenses/linksense/LICENSE
 COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/share/licenses/linksense/
 RUN install -d -o root -g root -m 0755 /opt/linksense
-COPY --chmod=0444 apps/runner/src/codex/runtime-version.json /opt/linksense/codex-runtime-version.json
 COPY deploy/docker/verify-kernel-headers.mjs /opt/linksense/tooling/
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
@@ -215,14 +214,10 @@ RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
   && node /opt/linksense/tooling/patch-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$npm_root" npm \
   && rm -rf /usr/local/lib/node_modules/npm \
   && rm -f /usr/local/bin/npm /usr/local/bin/npx \
-  && codex_version="$(node -e 'const { version } = require("/opt/linksense/codex-runtime-version.json"); if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid pinned Codex version"); process.stdout.write(version)')" \
-  && pnpm add --global "@openai/codex@${codex_version}" \
   && pnpm store prune \
   && node /opt/linksense/tooling/verify-tooling-libraries.mjs /opt/linksense/tooling/security-dependencies "$npm_root" npm \
   && test "$(npm --version)" = "12.2.0" \
   && test "$(npx --version)" = "12.2.0" \
-  && installed_codex_version="$(codex --version)" \
-  && test "${installed_codex_version}" = "codex-cli ${codex_version}" \
   && node /opt/linksense/tooling/verify-kernel-headers.mjs > /opt/linksense/tooling/kernel-headers.evidence.json
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
 # The task launchers use the same image-owned pnpm installed for Corepack.

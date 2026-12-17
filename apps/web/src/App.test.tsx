@@ -69,7 +69,7 @@ describe("LinkSense application", () => {
     ).toBeInTheDocument()
     expect(screen.queryByLabelText("系统名称")).not.toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "创建管理员并完成初始化" })
+      screen.getByRole("button", { name: "创建管理员并继续" })
     ).toHaveClass("h-11", "w-full")
   })
 

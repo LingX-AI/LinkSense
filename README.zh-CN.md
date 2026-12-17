@@ -1,4 +1,4 @@
-<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./apps/web/src/assets/brand/linksense-lockup-on-dark.svg"> <img src="./docs/brand/linksense-lockup-primary.svg" alt="LinkSense" width="280"> </picture> </p>
+<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
 <h2 align="center">WorkBuddy / ChatGPT Enterprise 的开源替代方案</h2>
 
@@ -42,7 +42,7 @@ curl -fsSL https://linksense.org/manager/install.sh | sh
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
-手动安装时，可选择 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/)。主机检查、Docker 要求、安装命令和[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)都在站点中维护。
+手动安装可参考 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/) 的主机检查、Docker 要求和安装命令。[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)时，管理员[选择 Codex、Pi 或 DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation)，再配置并测试默认对话模型。服务器按需下载并校验所选 Agent。旧版本升级保留原选择。
 
 ## 核心能力
 
@@ -129,6 +129,7 @@ LinkSense 自有代码采用 [CPAL-1.0](./LICENSE) 许可。内部部署、署�
     <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
     <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
+    <td align="center"><a href="https://github.com/liuj23CD"><img src="https://avatars.githubusercontent.com/u/132553256?s=128" width="64" height="64" alt="" /><br />@liuj23CD</a></td>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

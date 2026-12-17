@@ -235,7 +235,7 @@ describe("browser notification preferences", () => {
       title: "LinkSense",
       options: {
         body: "Task completed",
-        icon: "/linksense-appicon.svg",
+        icon: "/brand/linksense-icon.png",
         tag: "task:turn-a",
       },
     })

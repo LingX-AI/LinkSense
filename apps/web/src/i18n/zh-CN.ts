@@ -457,7 +457,7 @@ export const zhCN = {
     interfaceLanguageDescription: "应用UI语言",
     runningMessageAction: "执行中发送新消息",
     runningMessageActionDescription:
-      "当前任务仍在执行时，新消息会按此偏好自动处理，不再弹出选择窗口。",
+      "新消息会按此偏好处理。当前 Agent 或任务不支持引导时，消息会排队。",
     runningMessageActionSteer: "引导当前执行",
     runningMessageActionQueue: "排队为下一条请求",
     profilePageDescription: "更新你的显示姓名和头像。",
@@ -928,7 +928,7 @@ export const zhCN = {
     resetPassword: "保存新密码",
     resetCompleted: "密码已设置，请重新登录。",
     changePassword: "修改密码",
-    passwordPolicy: "8~16 个字符，且包含大写、小写、数字和标点或符号。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN"),
     oidc: "使用单点登录",
     teamsSigningIn: "正在通过 Microsoft Teams 静默登录…",
     teamsNotConfigured: "Teams 单点登录未配置，请使用 {{productName}} 登录。",
@@ -965,14 +965,29 @@ export const zhCN = {
   },
   initialize: {
     title: "初始化 {{productName}}",
-    description: "创建首个管理员账号。基础设施和敏感配置继续由部署环境管理。",
+    description: "创建首个管理员账号，然后选择 Agent 并连接聊天模型。",
     adminName: "管理员姓名",
     credential: "一次性初始化凭据",
     credentialHint:
       "请输入安装成功时终端显示的一次性凭据。创建管理员后该凭据立即失效。",
     systemName: "系统名称",
-    submit: "创建管理员并完成初始化",
-    completed: "初始化已完成，请使用管理员账号登录。",
+    submit: "创建管理员并继续",
+    completed: "管理员账号已创建。请登录以继续设置。",
+    step: "第 {{step}} 步，共 3 步",
+    agentTitle: "选择默认 Agent",
+    agentDescription: "为新任务选择一个 Agent。以后可以在设置里更换。",
+    configureModel: "继续配置模型",
+    preparing: "正在准备 Agent…",
+    modelTitle: "连接聊天模型",
+    modelDescription:
+      "添加模型渠道和聊天模型，或使用已配置的默认模型。系统会发送一条简短的测试请求。",
+    changeAgent: "返回选择 Agent",
+    finish: "测试连接并完成设置",
+    testing: "正在测试连接…",
+    ready: "连接成功，初始化已完成。",
+    waiting: "请等待管理员完成初始设置。",
+    locked:
+      "当前部署已锁定模型管理。请让部署管理员先启用模型管理或配置默认聊天模型。",
   },
   knowledgeSources: {
     title: "知识库数据源",
@@ -1980,6 +1995,7 @@ export const zhCN = {
     chooseReasoningModel: "选择推理模型",
     resetReasoningEffort: "恢复默认推理强度",
     modelNotConfigured: "模型服务未配置",
+    modelUnavailableForAgent: "当前 Agent 没有可用模型",
     reasoningEffort: "推理强度",
     modelContextUsagePercent: "{{percent}}% 已用",
     modelContextUsageLabel: "上下文 {{used}} / {{total}}（{{percent}}%）",
@@ -2162,9 +2178,17 @@ export const zhCN = {
       detailsTitle: "目标详情",
       objective: "目标",
       tokenBudget: "Token 预算",
+      editAndPauseDescription: "保存后会暂停目标，保留已用时间和 Token。",
+      budgetExhausted: "预算已用尽，请编辑目标以提高或移除预算。",
+      resumeAfterTurn: "当前执行结束后可继续目标。",
+      budgetHint: "已使用 {{used}} 个 Token。请输入更大的整数，或留空取消限制。",
+      invalidBudget: "请输入大于 {{used}} 且不超过 {{max}} 的整数，或留空取消限制。",
       noTokenBudget: "不限制",
       tokensUsed: "已用 Token",
       completedInline: "已在 {{duration}} 内达成目标",
+      resuming: "正在恢复目标",
+      clearManagedDescription:
+        "清除目标会停止当前执行，并移除目标状态和用量记录。",
       clearTitle: "清除这个目标？",
       clearDescription:
         "目标状态和用量记录将从此任务中移除；正在运行的当前执行不会被强制中断。",
@@ -2176,7 +2200,7 @@ export const zhCN = {
       modeLabel: "计划",
       disableMode: "退出计划模式",
       placeholder:
-        "描述需要分析和规划的任务，LinkSense 会先提出问题并形成计划。",
+        "描述需要分析和规划的任务。确认方案后再执行。",
     },
     proposedPlan: {
       title: "方案",
@@ -2286,6 +2310,10 @@ export const zhCN = {
     steer: "引导当前执行",
     steerContextUnavailable:
       "引导当前执行只追加文字，不会重新装配附件或本轮优先插件/Skill。移除这些内容后才能选择此操作。",
+    steerTextOnlyQueued:
+      "引导当前执行只支持纯文本。带附件或知识库的消息已排队。",
+    compactRequiresSession:
+      "压缩上下文需要处于普通模式，最近一轮执行已成功完成，且没有未完成的目标。",
     steerFallbackQueued:
       "当前补充包含附件或指定插件/Skill，已自动排队为下一条请求。",
     addPending: "作为下一条请求",
@@ -2344,6 +2372,7 @@ export const zhCN = {
     assistantMessage: "助手回复",
     messageActions: "消息操作",
     messageSentAt: "发送时间 {{time}}",
+    agentLabel: "会话 Agent · {{agent}}",
     messageModel: "使用模型 {{model}}",
     timeSeparator: {
       today: "今天 {{time}}",
@@ -2460,6 +2489,8 @@ export const zhCN = {
       untilAutoCompact: "距自动压缩 {{tokens}}",
       readyToCompact: "已达到自动压缩阈值",
       compactSession: "压缩会话",
+      piCompactionHint:
+        "Pi 会保留最近的消息。历史消息较少时，可能没有可压缩的内容。",
       compacting: "压缩中…",
       changes: "变更",
       changedFiles_one: "已变更 {{count}} 个文件",
@@ -2534,6 +2565,7 @@ export const zhCN = {
       exitedReviewMode: "已退出审查模式",
       contextCompactionRunning: "正在压缩上下文",
       contextCompactionCompleted: "上下文已压缩",
+      contextCompactionNotNeeded: "当前无需压缩上下文",
       contextCompactionCompletedSavedTokens:
         "上下文已压缩 · 节省 {{tokens}} Token",
       contextCompactionIncomplete: "上下文压缩未完成",
@@ -4382,6 +4414,72 @@ export const zhCN = {
       login: "登录方式",
       maintenance: "系统维护",
     },
+    agentRuntime: {
+      title: "Agent 运行时",
+      description: "单独更新所有 Agent 的运行环境。正在执行的任务会先完成，再切换到新版本。",
+      notice: "Agent 运行时 {{version}} 已发布，查看更新",
+      readOnly: "当前部署仅支持查看运行时版本。",
+      available: "可用版本",
+      neverChecked: "尚未检查",
+      install: "下载并在空闲时更新",
+      component: "组件",
+      published: "发布于 {{date}}",
+      autoCheck: "自动检查运行时更新",
+      autoInstall: "空闲时自动安装更新",
+      history: "更新记录",
+      rollback: "回退到 {{version}}",
+      confirmRollback: "所有工作区将在当前任务结束后使用上一版本。回退会关闭自动安装更新。",
+      confirm: "确认回退",
+      background: "可以离开此页，更新会在后台继续。",
+      historyAction: {
+        install: "已更新到 {{version}}",
+        rollback: "已回退到 {{version}}",
+      },
+      phase: {
+        checking: "正在检查运行时更新…",
+        downloading: "正在下载运行时 {{version}}…",
+        verifying: "正在验证运行时 {{version}}…",
+        draining: "正在切换到 {{version}}，还有 {{remaining}} 个运行环境等待空闲。",
+      },
+      errors: {
+        check_failed: "无法检查运行时更新，请检查服务器网络后重试。",
+        invalid_signature: "运行时签名验证失败，已阻止此次更新。",
+        incompatible: "此运行时与当前系统不兼容，请检查 LinkSense 系统更新。",
+        download_failed: "下载失败，请检查服务器网络和可用磁盘空间后重试。",
+        verification_failed: "运行时未通过验证，继续使用当前版本。",
+        storage_failed: "无法保存运行时状态，请检查服务器存储。",
+        drain_failed: "部分运行环境尚未完成切换，请检查执行服务。",
+      },
+    },
+    aiHarness: {
+      downloadNotice:
+        "此 Agent 尚未安装。先点击“下载 Agent”完成下载，再保存为默认。",
+      notInstalled: "未安装",
+      download: "下载 Agent",
+      downloading: "正在下载 {{harness}}…",
+      verifying: "正在校验 {{harness}}…",
+      title: "默认 Agent",
+      description:
+        "新建的普通任务会使用此处选择的 Agent。已有任务继续使用原来的 Agent。",
+      current: "当前默认 Agent",
+      currentChoice: "当前使用的默认 Agent。",
+      choose: "选择 Agent",
+      fullFeatures: "支持文本任务以及文件、工具、计划和目标等功能。",
+      textTasks:
+        "支持计划、目标、文件、知识库、LinkSense 工具和工作区命令。",
+      unavailable: "当前运行环境不可用。",
+      noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
+      environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",
+      selectionRequired: "请先选择默认 Agent，再开始使用 LinkSense。",
+      waitingForAdministrator: "请等待管理员选择默认 Agent 后再创建任务。",
+      guideTitle: "现在可以切换默认 Agent 了",
+      guideDescription: "当前默认使用 {{current}}。你可以随时在设置中切换，已有任务会继续使用原来的 Agent。",
+      guideAction: "查看 Agent 设置",
+      upgradeNotice: "系统已升级，可以在此更换默认 Agent。不更换时继续使用 {{current}}。",
+      goToSettings: "去选择",
+      save: "保存默认 Agent",
+      saved: "已保存默认 Agent。",
+    },
     concurrency: {
       title: "任务并发",
       description:
@@ -5247,8 +5345,7 @@ export const zhCN = {
     authRateLimited: "登录尝试过于频繁，请稍后再试。",
     authProtectionUnavailable: "登录保护服务暂不可用，请稍后再试。",
     sessionExpired: "登录会话已过期，请重新登录。",
-    passwordPolicy:
-      "密码需为 8~16 个字符，且包含大写、小写、数字和标点或符号。",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "zh-CN"),
     passwordEmailUnavailable:
       "密码设置或重置邮件服务暂不可用，请稍后重试；如已配置，也可使用 SSO 或 Teams 登录。",
     passwordResetDeliveryFailed: "安全链接暂未发出，请稍后重试。",

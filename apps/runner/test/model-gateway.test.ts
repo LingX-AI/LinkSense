@@ -15,6 +15,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 import {
   modelImageOmittedPlaceholder,
+  type RunnerHarnessUsage,
   type RunnerMemoryUsageCapture,
 } from "@linksense/shared";
 
@@ -309,6 +310,307 @@ describe("ModelGateway", () => {
     expect(received[0]).not.toHaveProperty("parallel_tool_calls");
     expect(received[1]).toMatchObject({ tools, tool_choice: "auto", parallel_tool_calls: true });
   });
+
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)("filters both native and MCP tools on a %s planning lease, even if a client sends writes", async (protocolMode) => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json(protocolMode === "chat_completions_bridge"
+        ? { id: "read-only", choices: [{ message: { content: "OK" }, finish_reason: "stop" }] }
+        : { id: "read-only", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-plan", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode, model: "model-a", toolPolicy: "harness-plan",
+    });
+    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "write", "bash", "edit", "apply_patch",
+      "mcp__linksense_core__register_artifact", "mcp__other__search_knowledge_base"]
+      .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "plan it" }], tools,
+      tool_choice: { type: "function", name: "write" },
+    });
+    expect(response.status).toBe(200);
+    const expected = tools.slice(0, 2).map(tool =>
+      protocolMode === "chat_completions_bridge" ? { type: "function", function: { name: tool.name } } : tool);
+    expect(received).toMatchObject([{ tools: expected, tool_choice: "auto" }]);
+  });
+
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)(
+    "reports provider truncation on a %s harness response without discarding metering or retrying",
+    async protocolMode => {
+      const fetch = vi.fn(async () => Response.json(protocolMode === "chat_completions_bridge"
+        ? { id: "cut", choices: [{ message: { content: "early" }, finish_reason: "length" }] }
+        : { id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }));
+      const gateway = await startGateway({ fetch });
+      const onHarnessUsage = vi.fn(async () => {});
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "truncated-goal", revision: 1,
+        upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+        protocolMode, model: "model-a", toolPolicy: "harness-builtin", onHarnessUsage,
+      });
+      const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "question" });
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(onHarnessUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "model-a" }), "incomplete");
+    },
+  );
+
+  it("passes builtin tools and tool results through for Pi and DSH leases", async () => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json({ id: "harness-tools-response", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-tools", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+    });
+    const tools = [
+      { type: "function", name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } },
+      { type: "function", name: "write", parameters: { type: "object", properties: { file_path: { type: "string" } } } },
+    ];
+    const toolResult = {
+      type: "function_call_output", call_id: "call-1", output: "written to the workspace",
+    };
+    const response = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "run it" }], tools, tool_choice: "auto",
+    });
+    expect(response.status).toBe(200);
+    const followUp = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [{ role: "user", content: "run it" }, toolResult],
+      tools, tool_choice: "auto",
+    });
+    expect(followUp.status).toBe(200);
+    expect(received[0]).toMatchObject({ tools, tool_choice: "auto" });
+    expect(received[1]).toMatchObject({ tools, input: expect.arrayContaining([toolResult]) });
+  });
+
+  it("meters one terminal response for a text harness against the actually selected model", async () => {
+    const usage = {
+      input_tokens: 31, output_tokens: 9, total_tokens: 40,
+      input_tokens_details: { cached_tokens: 5 },
+      output_tokens_details: { reasoning_tokens: 2 },
+    };
+    const captures: RunnerHarnessUsage[] = [];
+    const pricing = { ...leaseMetering.pricing, input_price_per_million: "2" };
+    const completed = { id: "fixture", status: "completed", output: [], usage };
+    const fetchUpstream = vi.fn<typeof fetch>().mockImplementation(async () => new Response(
+      "event: response.in_progress\ndata: " + JSON.stringify({ response: { usage } }) + "\n\n" +
+      "event: response.completed\ndata: " + JSON.stringify({ response: completed }) + "\n\n" +
+      "event: response.completed\ndata: " + JSON.stringify({ response: completed }) + "\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    const onMemoryUsage = vi.fn(async () => {});
+    const gateway = await startGateway({
+      fetch: fetchUpstream,
+      onMemoryUsage,
+      sensitiveDataRelay: async () => ({
+        action: "local",
+        runtime: {
+          model: "local-fixture", baseUrl: "http://local.example.test/v1", apiKey: "local-fixture-key",
+          reasoningEffort: "medium", protocolMode: "native_responses", revision: 2, pricing,
+        },
+      }),
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "text-harness", revision: 1,
+      upstreamBaseUrl: "https://cloud.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
+      onHarnessUsage: async (capture) => { captures.push(capture); },
+    });
+    const result = await requestGateway(gateway, lease.token, { model: "model-a", input: "question", stream: true }, {
+      "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }),
+    });
+
+    expect(result.status).toBe(200);
+    expect(await result.text()).toContain("event: response.completed");
+    expect(fetchUpstream).toHaveBeenCalledTimes(1);
+    expect(String(fetchUpstream.mock.calls[0]?.[0])).toBe("http://local.example.test/v1/responses");
+    expect(onMemoryUsage).not.toHaveBeenCalled();
+    expect(captures).toEqual([expect.objectContaining({
+      model: "local-fixture", pricing, measurement_method: "provider",
+      token_usage: {
+        input_tokens: 31, cached_input_tokens: 5, output_tokens: 9,
+        reasoning_output_tokens: 2, total_tokens: 40,
+      },
+    })]);
+    expect(await rejectedWebSocketStatus(gateway, lease.token)).toBe(426);
+    lease.release();
+    expect((await requestGateway(gateway, lease.token, { model: "model-a", input: "another request" })).status).toBe(401);
+    expect(fetchUpstream).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks token counts estimated when a completed text harness response has no upstream usage", async () => {
+    const captures: RunnerHarnessUsage[] = [];
+    const gateway = await startGateway({
+      fetch: async () => Response.json({ status: "completed", output_text: "fixture response" }),
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "text-harness-estimation", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
+      onHarnessUsage: async (capture) => { captures.push(capture); },
+    });
+    const result = await requestGateway(gateway, lease.token, { model: "model-a", input: "fixture text" });
+    expect(await result.json()).toMatchObject({ output_text: "fixture response" });
+    expect(captures).toEqual([expect.objectContaining({
+      model: "model-a", measurement_method: "estimated",
+      token_usage: expect.objectContaining({ input_tokens: expect.any(Number), output_tokens: expect.any(Number) }),
+    })]);
+    expect(captures[0]?.token_usage.input_tokens).toBeGreaterThan(0);
+    expect(captures[0]?.token_usage.output_tokens).toBeGreaterThan(0);
+  });
+
+  it("does not forward a tool follow-up from a text harness to the model provider", async () => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({ status: "completed", output_text: "fixture" }));
+    const gateway = await startGateway({ fetch: upstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "text-harness-tools", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
+      onHarnessUsage: async () => {},
+    });
+    const message = { role: "user", content: "fixture input" };
+    const first = await requestGateway(gateway, lease.token, { model: "model-a", input: [message] });
+    expect(first.status).toBe(200);
+    await first.text();
+
+    const next = await requestGateway(gateway, lease.token, {
+      model: "model-a", input: [
+        message, { type: "function_call_output", call_id: "call_fixture", output: "unknown tool" },
+      ],
+    });
+    expect(next.status).toBe(400);
+    expect(await next.json()).toMatchObject({ error: { code: "text_harness_tool_input_not_allowed" } });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["responses_tool_compat", "chat_completions_bridge"] as const)(
+    "meters one terminal response for a text harness through %s",
+    async (protocolMode) => {
+      const captures: RunnerHarnessUsage[] = [];
+      const upstream = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(
+        protocolMode === "chat_completions_bridge"
+          ? {
+            id: "completion-fixture",
+            choices: [{ message: { content: "fixture" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 17, completion_tokens: 5, total_tokens: 22 },
+          }
+          : {
+            id: "resp-fixture", status: "completed", output: [],
+            usage: { input_tokens: 17, output_tokens: 5, total_tokens: 22 },
+          },
+      ));
+      const gateway = await startGateway({ fetch: upstream });
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: `text-harness-${protocolMode}`, revision: 1,
+        upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+        protocolMode, model: "model-a", toolPolicy: "none",
+        onHarnessUsage: async (capture) => { captures.push(capture); },
+      });
+
+      const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "question" });
+
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(captures).toEqual([expect.objectContaining({
+        model: "model-a", measurement_method: "provider",
+        token_usage: {
+          input_tokens: 17, cached_input_tokens: 0, output_tokens: 5,
+          reasoning_output_tokens: 0, total_tokens: 22,
+        },
+      })]);
+    },
+  );
+
+  it.each([true, false])(
+    "meters a masked text harness turn once and restores its private word (stream=%s)",
+    async (stream) => {
+      const privateWord = "Nightjar";
+      const usage = { input_tokens: 13, output_tokens: 5, total_tokens: 18 };
+      const received: { body: JsonObject | null } = { body: null };
+      const upstream = await startUpstream(async (request, response) => {
+        received.body = await readJson(request);
+        const placeholder =
+          JSON.stringify(received.body).match(/\{\{[A-Z][A-Z0-9_]*_[0-9a-f]{16,32}\}\}/u)?.[0] ?? "";
+        if (stream) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          writeSse(response, "response.output_text.delta", {
+            type: "response.output_text.delta",
+            output_index: 0,
+            content_index: 0,
+            item_id: "item-1",
+            delta: `echo ${placeholder}`,
+          });
+          writeSse(response, "response.completed", {
+            type: "response.completed",
+            response: { id: "resp-masked-harness", status: "completed", output: [], usage },
+          });
+          response.end();
+          return;
+        }
+        writeJson(response, 200, {
+          id: "resp-masked-harness",
+          status: "completed",
+          usage,
+          output: [{
+            type: "message", role: "assistant",
+            content: [{ type: "output_text", text: `echo ${placeholder}` }],
+          }],
+        });
+      });
+      const captures: RunnerHarnessUsage[] = [];
+      const onMemoryUsage = vi.fn(async () => {});
+      const gateway = await startGateway({ onMemoryUsage });
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: `text-harness-masking-${stream}`, revision: 1,
+        upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key",
+        protocolMode: "native_responses", model: "model-a", toolPolicy: "none",
+        onHarnessUsage: async (capture) => { captures.push(capture); },
+        privacyMasking: {
+          revision: 1, secrets: true, personal: false, kinds: {}, words: [privateWord],
+          words_any_case: true, words_whole: true, actions: {}, allow: [],
+          placeholder_key: "d".repeat(64),
+        },
+      });
+
+      expect(await rejectedWebSocketStatus(gateway, lease.token)).toBe(426);
+      const response = await requestGateway(
+        gateway,
+        lease.token,
+        { model: "model-a", input: `remember ${privateWord}`, stream },
+        { "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }) },
+      );
+
+      expect(response.status).toBe(200);
+      const downstream = stream
+        ? JSON.stringify(await readSse(response))
+        : JSON.stringify(await response.json());
+      const upstreamBody = received.body;
+      if (!upstreamBody) throw new Error("upstream body missing");
+      const outbound = JSON.stringify(upstreamBody);
+      expect(outbound).not.toContain(privateWord);
+      expect(outbound).toContain("{{TERM_");
+      expect(downstream).toContain(`echo ${privateWord}`);
+      expect(captures).toEqual([expect.objectContaining({
+        model: "model-a",
+        measurement_method: "provider",
+        token_usage: {
+          input_tokens: 13, cached_input_tokens: 0, output_tokens: 5,
+          reasoning_output_tokens: 0, total_tokens: 18,
+        },
+      })]);
+      expect(JSON.stringify(captures)).not.toContain(privateWord);
+      expect(onMemoryUsage).not.toHaveBeenCalled();
+    },
+  );
+
   it("accepts HTTP requests above 32 MiB under the new 128 MiB limit", async () => {
     let receivedBytes = 0;
     const gateway = await startGateway({ fetch: async (_url, init) => {
@@ -1026,6 +1328,72 @@ describe("ModelGateway", () => {
     ).toBe(403);
     expect(sourceReceived).toHaveLength(2);
   });
+
+  it.each(["native_responses", "responses_tool_compat"] as const)(
+    "relays a single native interrupt for this socket's response, including a racing completion in %s", async (protocolMode) => {
+      const received: JsonObject[] = [];
+      let completeResponse: () => void = () => { throw new Error("missing response"); };
+      let sequence = 0;
+      const upstream = await startWebSocketUpstream({ onConnection(socket) {
+        socket.on("message", data => {
+          const message = parseWebSocketJson(data.toString());
+          received.push(message);
+          if (message.type === "response.interrupt") {
+            socket.send(JSON.stringify({ type: "response.interrupt.accepted", response_id: message.response_id }));
+            return;
+          }
+          const id = `resp-${++sequence}`;
+          completeResponse = () => socket.send(JSON.stringify({
+            type: "response.completed", response: { id, status: "completed", output: [] },
+          }));
+          socket.send(JSON.stringify({ type: "response.created", response: { id, status: "in_progress" } }));
+        });
+      } });
+      const gateway = await startGateway();
+      const lease = gateway.issueLease({
+        ...leaseMetering, conversationId: "interrupt-ws", revision: 1,
+        upstreamBaseUrl: `${upstream.baseUrl}/v1`, apiKey: "provider-key", protocolMode, model: "model-a",
+      });
+      const { socket } = await connectGatewayWebSocket(gateway, lease.token);
+      const send = (body: JsonObject) => {
+        const result = nextWebSocketJson(socket);
+        socket.send(JSON.stringify(body));
+        return result;
+      };
+      const finish = async () => {
+        const result = nextWebSocketJson(socket);
+        completeResponse();
+        expect(await result).toMatchObject({ type: "response.completed" });
+      };
+      const create = { type: "response.create", model: "model-a", input: "continue" };
+      const interrupt = { type: "response.interrupt", response_id: "resp-1", mode: "discard_partial_items" };
+      expect(await send(interrupt)).toMatchObject({ type: "error" });
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      expect(await send({ ...interrupt, response_id: "another-session" })).toMatchObject({ type: "error" });
+      expect(await send({ ...interrupt, mode: "unknown" })).toMatchObject({ type: "error" });
+      expect(await send({ ...interrupt, input: "unapproved" })).toMatchObject({ type: "error" });
+      expect(received).toHaveLength(1);
+      expect(await send(interrupt)).toEqual({ type: "response.interrupt.accepted", response_id: "resp-1" });
+      expect(await send(interrupt)).toMatchObject({ type: "error" });
+      expect(await send(create)).toMatchObject({ type: "error", status: 409 });
+      await finish();
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      await finish();
+      const late = { ...interrupt, response_id: "resp-2" };
+      expect(await send(late)).toEqual({ type: "response.interrupt.accepted", response_id: "resp-2" });
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      await finish();
+      expect(await send(create)).toMatchObject({ type: "response.created" });
+      expect(await send({ ...interrupt, response_id: "resp-3" })).toMatchObject({ type: "error" });
+      expect(received.map(frame => frame.type)).toEqual([
+        "response.create", "response.interrupt", "response.create", "response.interrupt",
+        "response.create", "response.create",
+      ]);
+      expect(received[1]).toEqual(interrupt);
+      await finish();
+      await closeWebSocket(socket);
+    },
+  );
 
   it("bridges sequential native Responses over one WebSocket with provider credentials and safe response headers", async () => {
     const upstreamRequests: IncomingMessage[] = [];
@@ -3293,6 +3661,67 @@ describe("ModelGateway", () => {
     expect(body).toMatchObject({ error: { code } });
     expect(JSON.stringify(body)).not.toContain("private provider billing details");
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["native_responses", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["responses_tool_compat", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["chat_completions_bridge", 429, "usage_limit_reached", "spend_limit_reached", true],
+    ["native_responses", 403, "usage_limit_reached", "spend_limit_reached", false],
+    ["native_responses", 429, "rate_limit_error", "spend_limit_reached", false],
+    ["native_responses", 429, "usage_limit_reached", "unknown", false],
+  ] as const)("scopes Codex gateway spend limits to the native HTTP error in %s (%i, %s, %s)", async (
+    protocolMode, status, type, code, recognized,
+  ) => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => (
+      Response.json({
+        error: { type, code, message: "private provider billing details", account: "private account" },
+      }, { status, headers: { "retry-after": "30" } })
+    ));
+    const gateway = await startGateway({ fetch: fetcher });
+    const lease = gateway.issueLease({
+      ...leaseMetering,
+      conversationId: "conversation-gateway-spend",
+      revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1",
+      apiKey: "spend-fixture-key",
+      protocolMode,
+      model: "model-a",
+    });
+
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue", stream: true });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(status);
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.stringify(body)).not.toContain("private");
+    if (recognized) {
+      expect(body).toEqual({ error: { type, code } });
+    } else {
+      expect(body).toMatchObject({ error: {
+        type: "model_gateway_error",
+        code: status === 429 ? "model_provider_rate_limited" : "model_provider_authentication_failed",
+      } });
+    }
+  });
+
+  it("keeps a sanitized error message for harness clients on a gateway spend limit", async () => {
+    const gateway = await startGateway({
+      fetch: async () => Response.json({
+        error: { type: "usage_limit_reached", code: "spend_limit_reached", message: "private account" },
+      }, { status: 429 }),
+    });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "harness-spend", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", toolPolicy: "harness-builtin",
+      onHarnessUsage: async () => {},
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: "continue" });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(429);
+    expect(body).toMatchObject({ error: { code: "model_provider_rate_limited", message: expect.any(String) } });
+    expect(JSON.stringify(body)).not.toContain("private account");
   });
 
   it("normalizes vLLM maximum context length errors as sanitized Responses failures", async () => {

@@ -1,0 +1,81 @@
+import { z } from "zod";
+
+export const AI_HARNESS_KINDS = ["codex", "pi", "dsh"] as const;
+export const DEFAULT_AI_HARNESS = "codex";
+export const aiHarnessKindSchema = z.enum(AI_HARNESS_KINDS);
+export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"]);
+
+export type AiHarnessKind = z.infer<typeof aiHarnessKindSchema>;
+export type AlternativeAiHarness = z.infer<typeof alternativeAiHarnessSchema>;
+
+type SessionControl = "native" | "unsupported";
+type ModeSupport = SessionControl | "managed";
+export type AiHarnessCapabilities = Readonly<{
+  plan: ModeSupport;
+  goal: ModeSupport;
+  steer: SessionControl;
+  compact: SessionControl;
+}>;
+
+// The harness owns native mode state. LinkSense still owns review, resource
+// authorization and admission of each round on behalf of the user.
+const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
+  codex: { plan: "native", goal: "native", steer: "native", compact: "native" },
+  pi: { plan: "managed", goal: "managed", steer: "native", compact: "native" },
+  dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
+};
+
+export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {
+  return capabilities[harness];
+}
+
+export const harnessGoalOutcomeSchema = z.enum(["continue", "complete", "blocked"]);
+export type HarnessGoalOutcome = z.infer<typeof harnessGoalOutcomeSchema>;
+
+/** Only an unambiguous, terminal marker may advance a durable Goal. */
+export function completedHarnessGoal(output: string): { text: string; outcome: HarnessGoalOutcome } {
+  const raw = output.trim();
+  const marker = raw.search(/<\/?(?:goal[_-]?outcome|goal\b|proposed_plan|linksense_goal_round)/iu);
+  const text = (marker === -1 ? raw : raw.slice(0, marker)).trim();
+  if (!text) throw new Error("Missing goal response");
+  const lastLine = raw.lastIndexOf("\n") + 1;
+  const match = marker >= lastLine
+    ? /^<goal_outcome>(\w+)<\/goal_outcome>$/u.exec(raw.slice(lastLine).trim())
+    : null;
+  const result = harnessGoalOutcomeSchema.safeParse(match?.[1]);
+  return { text, outcome: result.success ? result.data : "blocked" };
+}
+
+/** Set by the authenticated API using the conversation's persisted harness. */
+export const runtimeAiHarnessHeader = "x-linksense-ai-harness";
+
+export const aiHarnessSettingsSchema = z.strictObject({
+  effective: aiHarnessKindSchema,
+  selected: aiHarnessKindSchema.nullable(),
+  available: z.array(aiHarnessKindSchema),
+  downloadable: z.array(aiHarnessKindSchema).optional(),
+  /** A fresh installation must choose before use; an upgrade keeps Codex until it does. */
+  selection_required: z.boolean(),
+  environment_override: z.boolean(),
+});
+export type AiHarnessSettings = z.infer<typeof aiHarnessSettingsSchema>;
+
+export const selectAiHarnessSchema = z.strictObject({ harness: aiHarnessKindSchema });
+export const prepareAgentPackageSchema = selectAiHarnessSchema.extend({ start: z.boolean() });
+const agentPackageFailureSchema = z.enum(["invalid_signature", "incompatible", "download_failed", "verification_failed"]);
+export type AgentPackageFailure = z.infer<typeof agentPackageFailureSchema>;
+export const agentPackageDownloadPhaseSchema = z.enum(["resolving", "downloading", "verifying"]);
+export const agentPackagePreparingProgressSchema = z.strictObject({
+  status: z.literal("preparing"),
+  phase: agentPackageDownloadPhaseSchema.optional(),
+  downloaded_bytes: z.number().int().nonnegative().optional(),
+  total_bytes: z.number().int().positive().nullable().optional(),
+  bytes_per_second: z.number().int().nonnegative().optional(),
+});
+export const agentPackageProgressSchema = z.discriminatedUnion("status", [
+  agentPackagePreparingProgressSchema,
+  z.strictObject({ status: z.literal("ready") }),
+  z.strictObject({ status: z.literal("failed"), error: agentPackageFailureSchema }),
+]);
+export type AgentPackageProgress = z.infer<typeof agentPackageProgressSchema>;
+export type AgentPackagePreparingProgress = z.infer<typeof agentPackagePreparingProgressSchema>;

@@ -1,5 +1,6 @@
 import path from "path"
-import { globSync, readFileSync } from "node:fs"
+import { globSync, readFileSync, readdirSync } from "node:fs"
+import { createRequire } from "node:module"
 import { fileViewerRenderers } from "@file-viewer/vite-plugin"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
@@ -78,6 +79,54 @@ function emitBuildInfo(): Plugin {
   }
 }
 
+function pdfDecoderAssets(): Plugin {
+  const require = createRequire(import.meta.url)
+  const manifest = require.resolve("pdfjs-dist/package.json")
+  const version: string = require(manifest).version
+  const sourceDirectory = path.join(path.dirname(manifest), "wasm")
+  // The file-viewer plugin's vendor files use a different PDF.js runtime.
+  // Keep these assets paired with the version used by the conversation worker.
+  const assetDirectory = `assets/pdfjs-${version}/wasm/`
+  const fileNames = readdirSync(sourceDirectory)
+
+  return {
+    name: "linksense-pdf-decoder-assets",
+    configureServer(server) {
+      const files = new Map(
+        fileNames.map((name) => [
+          `${server.config.base}${assetDirectory}${name}`,
+          name,
+        ])
+      )
+      server.middlewares.use((request, response, next) => {
+        if (request.method !== "GET" && request.method !== "HEAD") return next()
+        const name = files.get(request.url?.split("?")[0] ?? "")
+        if (!name) return next()
+        const contentType = name.endsWith(".wasm")
+          ? "application/wasm"
+          : name.endsWith(".js")
+            ? "application/javascript"
+            : "text/plain"
+        response.setHeader("Content-Type", contentType)
+        response.end(
+          request.method === "HEAD"
+            ? undefined
+            : readFileSync(path.join(sourceDirectory, name))
+        )
+      })
+    },
+    generateBundle() {
+      for (const fileName of fileNames) {
+        this.emitFile({
+          type: "asset",
+          fileName: `${assetDirectory}${fileName}`,
+          source: readFileSync(path.join(sourceDirectory, fileName)),
+        })
+      }
+    },
+  }
+}
+
 function desktopDocumentPolicy(): Plugin {
   return {
     name: "linksense-desktop-document-policy",
@@ -151,6 +200,7 @@ export default defineConfig({
       },
     },
     emitBuildInfo(),
+    pdfDecoderAssets(),
     fileViewerRenderers({
       autoPresets: ["lite", "office"],
       // Keep Flyfish code behind the lazy knowledge routes instead of
@@ -193,6 +243,13 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: "@", replacement: path.resolve(import.meta.dirname, "./src") },
+      // PDF.js 6's modern build needs newer browser APIs than the web app.
+      // Use the upstream compatibility build together with its matching worker.
+      { find: /^pdfjs-dist$/u, replacement: "pdfjs-dist/legacy/build/pdf.mjs" },
+      {
+        find: /^pdfjs-dist\/web\/pdf_viewer\.mjs$/u,
+        replacement: "pdfjs-dist/legacy/web/pdf_viewer.mjs",
+      },
     ],
   },
   optimizeDeps: {

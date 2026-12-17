@@ -497,8 +497,19 @@ registry performance separately on a clean host.
 
 `linksense upgrade --check` fetches the latest release manifest and reports
 whether the installed version is current without changing state.
-`linksense uninstall` stops and removes the running services while keeping data
-volumes and the installation. Use `linksense start` to start it again.
+
+### Uninstall and recover
+
+`linksense uninstall` stops services and workers, removes their containers
+and networks, and keeps the installation directory and persistent volumes.
+Both modes delete unshared images only when the protected state,
+runtime configuration and checksum-verified manifest agree on the digest.
+Images referenced by other containers (including stopped ones), unrelated
+tags, and images without verified records are left alone. Old versions
+without this cleanup can use the current [manager](MANAGER.md#uninstall-and-recover).
+Recovery may need a network connection to download removed images.
+Use `linksense start` to recreate services or the manager to restore them.
+
 `linksense uninstall --purge` validates the recorded scope, Docker context,
 volume labels, networks and attached containers before asking for the word
 `purge`. It rechecks the installation directory, configuration, volumes,
@@ -509,6 +520,9 @@ individually. After a partial failure compare `STATE_DATA_VOLUMES` and
 `STATE_NETWORKS` in the protected state with `docker volume ls` and
 `docker network ls` before taking further action. Do not recreate missing
 volumes as empty replacements.
+
+### Network and status checks
+
 When `--check-network` fails, the installer probes common local proxy ports
 (7890, 10808 and 10809) and prints a retry hint when one works.
 `linksense status --json` prints the installed version, edition, platform,

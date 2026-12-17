@@ -32,7 +32,9 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 - GitHub 原生私有仓库 artifact attestations
 - 私有仓库 CodeQL 和 Dependency Review
 
-发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 执行生产依赖审计和部署测试，Security 执行 Gitleaks 历史扫描。发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
+发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 在 PR 和 `main` 上验证 DSH 原生续聊。PR 在一个 Runner 上按基线提交运行受影响的 Web 测试，`main` 保留六个 Web 分片、全量单元测试、部署测试、集成检查和生产构建。Security 每次运行都会扫描 Git 历史中的密钥，并审计工作区和 DSH 的生产依赖。
+
+发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
 
 公开仓库发版时，会进一步确认选中的 Security 运行中 `codeql` job 已成功。私有阶段跳过 CodeQL 的成功记录不能用于公开发版；须等待公开后的 Security 通过，或在 `main` 上手动运行 Security。CI 必须来自同一提交的成功 `push` 运行；Security 可以来自同一提交、`main` 分支的 `push`、`public`、`workflow_dispatch` 或 `schedule` 运行，不接受 PR 检查替代。
 
@@ -70,7 +72,7 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 维护位置仍是本仓库的 GitHub Actions 和 GHCR，无需额外服务器。维护任务只有手动入口，不会因为日常代码推送或产品发版自动重建环境，也不会创建产品 Release。
 
-1. 修改 `deploy/baselines/Dockerfile.runtime`、运行时锁文件、Codex pin 或 `deploy/hardened/` 配方，合入 main 后等待 CI 和 Security（公开仓库包括 CodeQL）成功。
+1. 修改 `deploy/baselines/Dockerfile.runtime`、基础环境锁文件或 `deploy/hardened/` 配方，合入 main 后等待 CI 和 Security（公开仓库包括 CodeQL）成功。
 2. 由 `LINKSENSE_RELEASE_ACTOR` 运行 `Maintain image baselines`。它冻结厂商源摘要，原生构建四个运行环境和六个安全更新衍生镜像的两种架构，生成 SBOM/provenance，执行双架构扫描、存储升级测试和匿名可用性校验。
 3. 仅下载成功任务的 `verified-baseline` artifact，将 `images.lock.json` 放入 `deploy/baselines/`。用 `node deploy/baselines/tools/baseline-images.mjs verify-proof deploy/baselines/images.lock.json` 确认来源成功，再用 `node scripts/baseline-adoption.mjs --write` 同步三个应用 Dockerfile 的默认摘要。
 4. 提交清单和机械生成的 Docker 默认参数，运行相关测试后合入 main。清单是权威来源，部署测试会拒绝未同步的 Docker 默认值。直接 Docker/Compose 构建、开发启动和发布使用同一基线；无需在本地环境文件重复维护摘要。
@@ -79,6 +81,45 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 首次接入或调整基线后，可手动运行 `Verify application images`，在两种原生架构上构建全部五个应用镜像并检查关键命令、Codex pin 与 Web/API 共同构建标识。这个验证工作流不会推送镜像、创建标签或发布 Release；它不替代正式发版时的 SBOM/provenance 和最终镜像安全扫描。
 
 基线采用 `baseline-RUN_ID-ATTEMPT` 标签，与 `vMAJOR.MINOR.PATCH` 产品标签分离。基线扫描不代替产品发布时对最终 13 个镜像角色的重新扫描。详细边界见 [基线说明](../deploy/baselines/README.md)。
+
+## 通过 GitHub Actions 发布 Agent 分包
+
+每个新的 `@linksense/ai-adapter` 版本先发布分包，再发布产品或独立运行时。分包只通过 [Publish Agent Packages](workflows/release-agent-packages.yml) 发布。配置只存放在 GitHub Actions，无需本地 env 文件或上传凭据。签名密钥的配置见[独立发布 Agent Runtime](#独立发布-agent-runtime)。
+
+| 配置名 | GitHub Actions 位置 | 用途 |
+| --- | --- | --- |
+| `OSS_BUCKET` | `agent-runtime-production` 环境 Secret | 广州地域的 OSS 桶名 |
+| `OSS_ACCESS_KEY_ID` | 同一环境 Secret | 分包上传身份 |
+| `OSS_ACCESS_KEY_SECRET` | 同一环境 Secret | 与上传身份配对的密钥 |
+| `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` | 仓库 Variable | 公开下载域名，只填主机名，不含协议、端口或路径 |
+
+在仓库 **Settings → Environments** 中将该环境限制为 `main` 分支。上传身份仅需目标桶 `linksense/agent-packages/*` 下的 [`oss:GetObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/headobject) 和 [`oss:PutObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/put-object) 权限。升级 [ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/ossutil-overview) 时同步核对官方 Linux x86_64 压缩包的 SHA-256。
+
+CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
+
+分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像；发布工作流本身不读取产品的 `deploy/baselines/images.lock.json`，也不复用产品的 `Dockerfile.runner` 或发布并发组。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。发布分包不需要先发布 LinkSense 产品版本。
+
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和包级启动检查，再扫描六个归档。
+2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
+3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先将六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 上传到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+
+如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。只有同步验证通过后再继续发布产品或运行时。
+
+Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
+
+## 独立发布 Agent Runtime
+
+首次上线时先按上节维护并采用已移出 Codex 的 Worker 基线，再依次发布 Agent 分包和产品版本。将 Ed25519 公钥（SPKI DER，Base64）配置为仓库变量 `LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY`。在 GitHub 的 `agent-runtime-production` 环境中，仅允许名为 `main` 的分支，私钥（PKCS#8 DER，Base64）仅保存为该环境的 Secret `LINKSENSE_AGENT_RUNTIME_SIGNING_KEY`。只有公钥进入 Controller 镜像。正式镜像必须配置公钥。轮换签名密钥需要先部署包含新信任公钥的 Controller。
+
+按[分包发布流程](#通过-github-actions-发布-agent-分包)发布并验证对应版本的 Agent 下载。同步 Worker 镜像到 ACR 时不会同步这些附件。
+
+分支验证可手动运行 `Verify application images`。它在临时目录使用一次性密钥，无需发布。源码开发与 UAT 使用 `worker-dev`，直接解压同一套构建产物。
+
+合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。填写 `previous_runtime_source`（祖先提交的完整 SHA）还会用旧依赖和当前 Runner 验证三个 Agent 升级和回退后的历史续聊。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
+
+1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
+2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。
+3. 发布的 `agent-runtime-vX.Y.Z` 含签名清单 `agent-runtime.json`。清单固定多架构 `linksense-worker` 的 SHA256，GitHub 最新产品入口继续指向 `vX.Y.Z`。国内 ACR 复用[现有镜像同步脚本](../docs/development/acr-image-mirror.md)，传入同一版本资产 `agent-runtime-mirror.env` 作为 `--manifest`，按原始摘要复制 Worker。
 
 ## 首次导入时准备干净快照
 
@@ -117,18 +158,20 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 ## 安装、修复和升级门禁
 
-`installation-smoke` 的八个任务覆盖 Core / Full × 原生 amd64 / arm64 × strict / compatible CPU 模式。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
+`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 安装。Codex 从两种 CPU 模式分别安装；Pi 和 DSH 从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留；旧版没有运行时选择时，升级仍使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
 
 验收包括：全新安装、管理员初始化和登录、未授权访问拒绝、重复安装、停止服务后的修复、损坏 tokenizer 权限后的修复、同版本升级不重启，以及上一已发布版本的数据升级。Full 还执行真实中英文 OCR、Hybrid Chunker、Elasticsearch 关键词和向量检索。修复及升级前后核对管理员身份、MinIO 对象、Redis 数据、用户文件、数据卷身份和密钥；升级产生的 PostgreSQL 备份必须可被 `pg_restore --list` 读取。
+
+全新安装支持运行时选择的候选版本后，通过公开 API 完成首轮，再用已安装的 `linksense restart` 替换 Worker。重启后核对旧回复和数据卷，验证生成中收到正文、停止后上游模型连接关闭，以及在原会话继续追问。跨版本验收在上一正式版本完成首轮，执行真实升级后检查旧回复，再在同一会话追问。两项验收都要求追问在新的 Worker 上运行，核对其镜像摘要和运行时，并验证追问仍携带首轮的输入与回复；Codex 还必须沿用原生线程 ID。推理由隔离的测试模型提供，不使用外部模型凭据；这项检查不替代正式模型服务的业务验收。
 
 准备阶段固定上一正式版本。升级夹具使用该版本未经修改的镜像、配置、数据库迁移和状态写入函数，建立管理员与持久化测试数据，再通过本次真实 `upgrade.sh` 升级。夹具初始化不执行旧版有缺陷的 Full readiness / OCR 判断，因此它用于验证既有状态的升级，不代表旧版一键安装通过。目标版本的全新安装、升级和修复始终执行全部原生检查。首次发布没有上一正式版本时仅无升级夹具，其他检查照常执行。
 
 Full 的 Docling 基线使用 Serve 1.40.0、Core 2.108.0 和 Jobkit 3.10.0，文档契约固定为 DoclingDocument 1.12.0。Core 2.108.0 保留表格切分时计足标题 token 的修复，并包含后续的标题上下文保留修复；Full 安装验收会用一份带标题的长表格检查片段是否超限。基线镜像与后端契约必须一起更新。既有已索引文档保留原有索引与切块来源，解析器摘要变化后重试或重新处理会从原文件重新解析。索引重建沿用文档自身已保存的来源信息。
 
-失败报告保存在 `installation-<edition>-<architecture>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口：
+失败报告保存在 `installation-<edition>-<architecture>-<cpu-mode>-<harness>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口；不指定运行时则验证默认的 Codex：
 
 ```bash
-sudo env PATH="$PATH" node scripts/release-installation-smoke.mjs \
+sudo env PATH="$PATH" LINKSENSE_AI_HARNESS=pi node scripts/release-installation-smoke.mjs \
   /path/to/candidate-assets full /path/to/reports /path/to/previous-release-assets
 ```
 

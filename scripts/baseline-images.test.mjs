@@ -30,8 +30,17 @@ test("business-only edits reuse the exact verified runtime and vendor baseline",
   writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "99.0.0" }));
   assert.equal(readBaseline(file, directory).recipeFingerprint, baseline.recipeFingerprint);
 });
-test("Codex, dependency locks and runtime recipes must be maintained before an application build", t => {
-  for (const input of ["apps/runner/src/codex/runtime-version.json", "deploy/runtime/python/uv.lock", "deploy/runtime/node/pnpm-lock.yaml", "deploy/baselines/Dockerfile.runtime", "deploy/baselines/runtime-bake.hcl"]) {
+test("Codex upgrades reuse the verified environment and only invalidate the Worker layer", t => {
+  const { directory, file, baseline } = fixture(t);
+  const pin = join(directory, "apps/runner/src/codex/runtime-version.json");
+  mkdirSync(dirname(pin), { recursive: true });
+  writeFileSync(pin, JSON.stringify({ version: "1.0.1" }));
+  assert.equal(readBaseline(file, directory).recipeFingerprint, baseline.recipeFingerprint);
+  assert.doesNotMatch(readFileSync("deploy/baselines/Dockerfile.runtime", "utf8"), /@openai\/codex|codex-runtime-version/u);
+  assert.doesNotMatch(readFileSync(".github/workflows/maintain-baselines.yml", "utf8"), /--entrypoint codex/u);
+});
+test("dependency locks and heavy runtime recipes must be maintained before an application build", t => {
+  for (const input of ["deploy/runtime/python/uv.lock", "deploy/runtime/node/pnpm-lock.yaml", "deploy/baselines/Dockerfile.runtime", "deploy/baselines/runtime-bake.hcl"]) {
     const { directory, file } = fixture(t);
     writeFileSync(join(directory, input), readFileSync(join(directory, input), "utf8") + "\nchanged");
     assert.throws(() => readBaseline(file, directory), /Maintain and verify a new baseline/u);

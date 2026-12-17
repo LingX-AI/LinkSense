@@ -1,3 +1,4 @@
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
 import { OrganizationMemoryToolError, organizationMemoryToolRequestSchema } from "./organization-memory-tool.js";
 import { browserPanelRequestSchema } from "@linksense/shared";
 import { BrowserPanelError } from "./browser/session-control.js";
@@ -18,6 +19,11 @@ import { createLoggerOptions, RunnerLogController } from "./lib/logger.js";
 import { z } from "zod";
 
 import {
+  aiHarnessCapabilities,
+  aiHarnessKindSchema,
+  alternativeAiHarnessSchema,
+  DEFAULT_AI_HARNESS,
+  runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
   applicationBuilderRequestSchema,
   userWorkspacePathSchema,
@@ -46,9 +52,11 @@ import {
   privacyMaskingRuntimeSchema,
   reasoningEffortSchema,
   runnerKnowledgeBaseSelectionSchema,
+  runnerHarnessStatusInputSchema,
   runnerCodexAgentKeySchema,
   runnerCodexAgentKeysSchema,
   runtimeMcpServerSchema,
+  RUNNER_HARNESS_MISMATCH,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
   searchKnowledgeBaseInputSchema,
@@ -57,9 +65,12 @@ import {
   updatePersonalizationSettingsSchema,
   WEB_SITE_TOOL_BODY_LIMIT,
   webSiteToolRequestSchema,
+  type AiHarnessKind,
+  type AlternativeAiHarness,
 } from "@linksense/shared";
 
 import type { RunnerConfig } from "./config.js";
+import { createAgentPackageProbe } from "./agent-package-mount.js";
 import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
 import { WebSiteToolRequestError } from "./web-site-tool-error.js";
@@ -91,9 +102,12 @@ import {
   type SubAgentDetailReadInput,
   type SubAgentReadRuntimeInput,
 } from "./process-pool.js";
+import type { HarnessRuntime } from "./harness/runtime.js";
+import { HarnessAttachmentBoundaryError, HarnessPromptTooLargeError } from "./harness/runtime.js";
+import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
-import type { SteerOperationState } from "./steer-operation.js";
+import type { PiSteerOperationState, SteerOperationState } from "./steer-operation.js";
 import {
   sanitizeZodIssues,
   TURN_START_CONTRACT_VERSION,
@@ -108,6 +122,8 @@ import {
 } from "./mcp/http-egress-proxy.js";
 
 const uuid = z.uuid();
+const requestAiHarness = Symbol("requestAiHarness");
+const codexConversationRoute = /^\/conversations\/:conversationId\/(?:browser|user-input\/respond|turns\/interrupt(?:\/|$)|fork|reconcile(?:\/|$)|goal(?:\/|$)|subagents\/|runtime\/prewarm)/u;
 const environmentKey = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
@@ -286,6 +302,7 @@ function validateAuthorizedRuntime(
 
 export const startTurnBodySchema = z
   .strictObject({
+    harness: alternativeAiHarnessSchema.optional(),
     ownerId: uuid,
     projectionTurnId: uuid,
     appServerProcessLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -296,23 +313,13 @@ export const startTurnBodySchema = z
     mcpGeneration: capabilityGeneration.default(emptyMcpGeneration),
     codexThreadId: z.string().min(1).nullable().optional(),
     forkFromCodexTurnId: z.string().min(1).optional(),
-    goal: z
-      .strictObject({
-        objective: z.string().trim().min(1).max(4_000),
-        tokenBudget: z
-          .number()
-          .int()
-          .positive()
-          .max(Number.MAX_SAFE_INTEGER)
-          .nullable()
-          .optional(),
-      })
-      .optional(),
+    goal: turnGoalSchema.optional(),
     collaborationMode: z.enum(["default", "plan"]).default("default"),
     modelTransitionSource: modelTransitionSourceSchema.optional(),
     context: z.strictObject({
       userInput: z.string(),
       approvedPlanImplementation: z.literal(true).optional(),
+      approvedPlanText: z.string().trim().min(1).max(maxHarnessTextCharacters).optional(),
       requireFinalResponse: z.boolean().optional(),
       automationExecution: z.literal(true).optional(),
       applicationInstructions: z.string().min(1).max(20_000).optional(),
@@ -335,6 +342,28 @@ export const startTurnBodySchema = z
     modelProvider: modelProviderRuntimeSchema,
   })
   .superRefine((body, context) => {
+    if (body.context.approvedPlanText !== undefined && (!body.harness || !body.context.approvedPlanImplementation)) {
+      context.addIssue({ code: "custom", path: ["context", "approvedPlanText"], message: "approved_plan_text_requires_harness_implementation" });
+    }
+    if (body.harness && (
+      (body.operationKind === "compact" &&
+        (aiHarnessCapabilities(body.harness).compact !== "native" || body.collaborationMode !== "default")) ||
+      body.eventProjectionTurnId ||
+      body.codexThreadId || body.forkFromCodexTurnId || body.modelTransitionSource ||
+      (body.goal && (body.collaborationMode === "plan" || aiHarnessCapabilities(body.harness).goal === "unsupported")) ||
+      ((body.collaborationMode === "plan" || body.context.approvedPlanImplementation) && aiHarnessCapabilities(body.harness).plan === "unsupported") ||
+      body.reasoningEffort === "ultra" || body.modelProvider.memoryExtraction ||
+      (body.operationKind === "turn" && body.context.userInput.trim().length === 0 && body.context.attachments.length === 0) ||
+      body.context.userInput.length > maxHarnessTextCharacters ||
+      (body.context.approvedPlanImplementation && !body.context.approvedPlanText) || body.context.requireFinalResponse ||
+      body.context.automationExecution ||
+      body.context.officeSelectionContext ||
+      body.context.priorityPlugins.length || body.context.prioritySkills.length ||
+      body.capabilities.length ||
+      body.mcpServers.length || Object.keys(body.environment).length
+    )) {
+      context.addIssue({ code: "custom", path: ["harness"], message: "harness_turn_context_unsupported" });
+    }
     validateAuthorizedRuntime(body, context);
     validateModelTransitionSource(body, context);
     if (body.modelTransitionSource && !body.codexThreadId) {
@@ -352,7 +381,7 @@ export const startTurnBodySchema = z
           message: "compact_cannot_transition_model",
         });
       }
-      if (!body.codexThreadId) {
+      if (!body.harness && !body.codexThreadId) {
         context.addIssue({
           code: "custom",
           path: ["codexThreadId"],
@@ -414,7 +443,7 @@ export const startTurnBodySchema = z
           message: "approved_plan_implementation_cannot_start_goal",
         });
       }
-      if (!body.codexThreadId) {
+      if (!body.harness && !body.codexThreadId) {
         context.addIssue({
           code: "custom",
           path: ["codexThreadId"],
@@ -709,13 +738,16 @@ export const confirmRecoveryProjectionBodySchema = z.strictObject({
   capabilityGeneration,
 });
 
-export const steerTurnBodySchema = z.strictObject({
+const steerOperationBody = z.strictObject({
   operationId: uuid,
   projectionTurnId: uuid,
   ownerId: uuid,
-  expectedCodexTurnId: z.string().min(1),
   text: z.string().min(1).max(1_000_000),
 });
+export const steerTurnBodySchema = z.union([
+  steerOperationBody.extend({ expectedCodexTurnId: z.string().min(1) }),
+  steerOperationBody.extend({ harness: z.literal("pi"), text: z.string().min(1).max(maxHarnessTextCharacters).regex(/\S/u) }),
+]);
 
 export const sealStartOperationBodySchema = z.strictObject({
   ownerId: uuid,
@@ -840,14 +872,37 @@ export function buildRunnerServer(
   ensureUserRuntime?: (ownerId: string) => Promise<void>,
   userProcessCount: () => Promise<number> = async () => 0,
   publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
+  harnessRuntimes: Partial<Record<AlternativeAiHarness, HarnessRuntime>> = {},
 ) {
+  const fallbackHarness = config.LINKSENSE_AI_HARNESS;
+  const mixedRuntimes = config.LINKSENSE_RUNNER_MODE === "worker";
+  const alternatives = Object.values(harnessRuntimes);
+  const alternativeProcessCount = () => alternatives.reduce((total, runtime) => total + runtime.size, 0);
   const app = Fastify({
     logController: new RunnerLogController({
       disableRequestLogging: (request) => /[?&]download_token=/u.test(request.url),
     }),
     logger: createLoggerOptions(),
   });
+  app.decorateRequest(requestAiHarness, fallbackHarness);
+  const harnessForRequest = (request: FastifyRequest) => request.getDecorator<AiHarnessKind>(requestAiHarness);
+  const startOperationRuntime = (request: FastifyRequest) => {
+    const harness = harnessForRequest(request);
+    return harness === DEFAULT_AI_HARNESS ? pool : harnessRuntimes[harness];
+  };
+  const withClosedConversation = (conversationId: string, action: () => Promise<void>) => {
+    const run = alternatives.reduceRight<() => Promise<void>>(
+      (next, runtime) => () => runtime.withIdleConversation(conversationId, next),
+      async () => {
+        await pool.closeConversation(conversationId);
+        await action();
+      },
+    );
+    return run();
+  };
   const healthRoots = resolveHealthRoots(config);
+  const onDemand = mixedRuntimes && config.LINKSENSE_AGENT_PACKAGES;
+  const packagePresent = createAgentPackageProbe(config.CODEX_BIN);
 
   app.addHook("onRequest", async (request, reply) => {
     if (
@@ -887,6 +942,19 @@ export function buildRunnerServer(
     if (!conversationId.success || !ownerId.success) {
       return reply.code(403).send({ error_code: "RUNNER_OWNER_REQUIRED" });
     }
+    const requestedHarness = aiHarnessKindSchema.optional().safeParse(request.headers[runtimeAiHarnessHeader]);
+    if (!requestedHarness.success) return reply.code(400).send({ error_code: RUNNER_HARNESS_MISMATCH });
+    if (!mixedRuntimes && requestedHarness.data !== undefined && requestedHarness.data !== fallbackHarness) {
+      return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+    }
+    const route = request.routeOptions.url ?? "";
+    const codexOnly = codexConversationRoute.test(route);
+    const steer = route.startsWith("/conversations/:conversationId/turns/steer");
+    const harness = requestedHarness.data ?? (mixedRuntimes && (codexOnly || steer) ? DEFAULT_AI_HARNESS : fallbackHarness);
+    if ((codexOnly && harness !== DEFAULT_AI_HARNESS) || (steer && aiHarnessCapabilities(harness).steer !== "native")) {
+      return reply.code(409).send({ error_code: "AI_HARNESS_UNSUPPORTED" });
+    }
+    request.setDecorator(requestAiHarness, harness);
     const workspace = userWorkspacePathSchema.optional().safeParse(request.headers[runtimeWorkspaceHeader]);
     if (!workspace.success) return reply.code(400).send({ error_code: "RUNNER_WORKSPACE_INVALID" });
     const bodyOwner =
@@ -910,6 +978,15 @@ export function buildRunnerServer(
         return reply.code(403).send({ error_code: "RUNNER_OWNER_MISMATCH" });
       }
       throw error;
+    }
+  });
+
+  app.addHook("preHandler", async (request, reply) => {
+    if (
+      !mixedRuntimes && fallbackHarness !== DEFAULT_AI_HARNESS &&
+      request.routeOptions.url?.startsWith("/public-knowledge/")
+    ) {
+      return reply.code(409).send({ error_code: "AI_HARNESS_UNSUPPORTED" });
     }
   });
 
@@ -1100,12 +1177,13 @@ export function buildRunnerServer(
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,
+      ai_harness: config.LINKSENSE_AI_HARNESS,
       workspace: { ...workspace, checked_at: checkedAt },
       codex_home: { ...codexHome, checked_at: checkedAt },
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       user_processes: await userProcessCount(),
-      running_turns: pool.runningCount + publicKnowledgeRuntime.size,
-      app_server_processes: pool.size + publicKnowledgeRuntime.size,
+      running_turns: pool.runningCount + publicKnowledgeRuntime.size + alternativeProcessCount(),
+      app_server_processes: pool.size + publicKnowledgeRuntime.size + alternativeProcessCount(),
     };
     return available ? response : reply.code(503).send(response);
   });
@@ -1867,43 +1945,63 @@ export function buildRunnerServer(
     },
   );
 
-  app.get("/health/ready", { logLevel: "warn" }, async (_request, reply) => {
+  app.get("/health/ready", { logLevel: "warn" }, async (request, reply) => {
+    const query = z.object({ include_ai_harnesses: z.literal("true").optional() }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
+    // A new release Worker can be ready to accept packages before any Agent
+    // has been chosen. Advertise only the Agents that actually started.
+    const requiredHarness = mixedRuntimes ? DEFAULT_AI_HARNESS : fallbackHarness;
+    const probeOptionalHarnesses = mixedRuntimes && query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
-    const [workspace, codexHome] = await Promise.all([
+    const [workspace, codexHome, codexInstalled] = await Promise.all([
       probeDirectories(
         [healthRoots.workspace, healthRoots.control],
         "WORKSPACE_ROOT_UNAVAILABLE",
       ),
       probeDirectory(healthRoots.codexHome, "CODEX_HOME_ROOT_UNAVAILABLE"),
+      !onDemand || packagePresent(DEFAULT_AI_HARNESS),
     ]);
-    const codexAppServer =
-      codexHome.status === "available"
-        ? await pool.probeCodexAppServer(healthRoots.home)
+    const [codexAppServer, probedAlternatives] = await Promise.all([
+      codexInstalled && codexHome.status === "available" ? pool.probeCodexAppServer(healthRoots.home)
         : {
             status: "unavailable" as const,
             reason_code: "CODEX_APP_SERVER_HANDSHAKE_FAILED" as const,
             checked_at: checkedAt,
             cached: false,
-          };
+          },
+      Promise.all(alternativeAiHarnessSchema.options.map(async (harness) => {
+        if (!probeOptionalHarnesses && harness !== requiredHarness) return null;
+        if (onDemand && !(await packagePresent(harness))) return null;
+        return harnessRuntimes[harness]?.probeStartup().then(() => harness, () => null);
+      })),
+    ]);
     const modelCatalog =
       codexAppServer.status === "available"
         ? await pool.listCodexModels(healthRoots.home).catch(() => undefined)
         : undefined;
-    const available =
+    const dependenciesAvailable =
       workspace.status === "available" &&
       codexHome.status === "available" &&
-      codexAppServer.status === "available";
+      (onDemand || codexAppServer.status === "available");
+    const availableAiHarnesses: AiHarnessKind[] = dependenciesAvailable ? [
+      ...(codexAppServer.status === "available" && requiredHarness === DEFAULT_AI_HARNESS ? [DEFAULT_AI_HARNESS] as const : []),
+      ...probedAlternatives.filter((harness) => harness != null),
+    ] : [];
+    const available = onDemand ? dependenciesAvailable : availableAiHarnesses.includes(requiredHarness);
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,
+      ai_harness: config.LINKSENSE_AI_HARNESS,
+      available_ai_harnesses: availableAiHarnesses,
+      ...(probeOptionalHarnesses ? { runtime_version: AGENT_RUNTIME_VERSION } : {}),
       workspace: { ...workspace, checked_at: checkedAt },
       codex_home: { ...codexHome, checked_at: checkedAt },
       codex_app_server: codexAppServer,
       ...(modelCatalog ? { model_catalog: modelCatalog } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       user_processes: await userProcessCount(),
-      running_turns: pool.runningCount + publicKnowledgeRuntime.size,
-      app_server_processes: pool.size + publicKnowledgeRuntime.size,
+      running_turns: pool.runningCount + publicKnowledgeRuntime.size + alternativeProcessCount(),
+      app_server_processes: pool.size + publicKnowledgeRuntime.size + alternativeProcessCount(),
       concurrency_limit: config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
       app_server_process_limit:
         config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
@@ -1935,8 +2033,55 @@ export function buildRunnerServer(
           .send({ error_code: "RUNNER_TURN_START_INVALID" });
       }
       const body = parsedBody.data;
+      if ((body.harness ?? DEFAULT_AI_HARNESS) !== harnessForRequest(request)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+      }
+      const harnessRuntime = body.harness && harnessRuntimes[body.harness];
       try {
-        const operation = await pool.beginStartOperation({
+        if (body.harness && !harnessRuntime) {
+          return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+        }
+        const operation = body.harness && harnessRuntime
+          ? await harnessRuntime.beginStartOperation({
+              conversationId,
+              operationKind: body.operationKind,
+              projectionTurnId: body.projectionTurnId,
+              ownerId: body.ownerId,
+              expectedRuntimeGeneration: body.expectedRuntimeGeneration,
+              appServerProcessLimit: body.appServerProcessLimit,
+              text: body.context.userInput,
+              collaborationMode: body.collaborationMode,
+              ...(body.goal === undefined ? {} : {
+                goal: {
+                  objective: body.goal.objective,
+                  ...(body.goal.tokenBudget === undefined ? {} : { tokenBudget: body.goal.tokenBudget }),
+                },
+              }),
+              ...(body.context.approvedPlanText === undefined ? {} : { approvedPlanText: body.context.approvedPlanText }),
+              ...(body.context.applicationInstructions === undefined
+                ? {}
+                : { applicationInstructions: body.context.applicationInstructions }),
+              ...(body.context.attachments.length === 0
+                ? {}
+                : { attachments: body.context.attachments }),
+              ...(body.context.selectedKnowledgeBases === undefined
+                ? {}
+                : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
+              model: body.model,
+              reasoningEffort: body.reasoningEffort,
+              modelProvider: {
+                revision: body.modelProvider.revision,
+                baseUrl: body.modelProvider.baseUrl,
+                protocolMode: body.modelProvider.protocolMode,
+                apiKey: body.modelProvider.apiKey,
+                ...(body.modelProvider.pricing ? { pricing: body.modelProvider.pricing } : {}),
+                ...(body.modelProvider.modelContextWindow === undefined
+                  ? {} : { modelContextWindow: body.modelProvider.modelContextWindow }),
+                ...(body.modelProvider.privacyMasking
+                  ? { privacyMasking: body.modelProvider.privacyMasking } : {}),
+              },
+            })
+          : await pool.beginStartOperation({
           conversationId,
           projectionTurnId: body.projectionTurnId,
           appServerProcessLimit: body.appServerProcessLimit,
@@ -2091,10 +2236,16 @@ export function buildRunnerServer(
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectStartOperation(operation));
       } catch (error) {
+        if (error instanceof HarnessPromptTooLargeError || error instanceof HarnessAttachmentBoundaryError) {
+          return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+        }
         if (error instanceof StartOperationIdempotencyConflictError) {
           return reply
             .code(409)
             .send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+        }
+        if (error instanceof StartOperationRuntimeGenerationMismatchError) {
+          return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
         }
         request.log.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
@@ -2156,9 +2307,12 @@ export function buildRunnerServer(
       const conversationId = uuid.parse(request.params.conversationId);
       const projectionTurnId = uuid.parse(request.params.projectionTurnId);
       try {
-        const operation = await pool.getStartOperation(
-          conversationId,
-          projectionTurnId,
+        const runtime = startOperationRuntime(request);
+        if (!runtime) {
+          return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+        }
+        const operation = await runtime.getStartOperation(
+          conversationId, projectionTurnId,
         );
         if (!operation) {
           return reply
@@ -2167,6 +2321,12 @@ export function buildRunnerServer(
         }
         return projectStartOperation(operation);
       } catch (error) {
+        if (error instanceof StartOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+        }
+        if (error instanceof StartOperationRuntimeGenerationMismatchError) {
+          return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
+        }
         request.log.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
           "runner start operation query failed",
@@ -2187,7 +2347,11 @@ export function buildRunnerServer(
       const projectionTurnId = uuid.parse(request.params.projectionTurnId);
       const body = sealStartOperationBodySchema.parse(request.body);
       try {
-        const operation = await pool.sealStartOperation({
+        const runtime = startOperationRuntime(request);
+        if (!runtime) {
+          return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_SEAL_UNAVAILABLE" });
+        }
+        const operation = await runtime.sealStartOperation({
           conversationId,
           projectionTurnId,
           ownerId: body.ownerId,
@@ -2222,16 +2386,17 @@ export function buildRunnerServer(
     "/conversations/:conversationId/turns/steer",
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
-      const body = steerTurnBodySchema.parse(request.body);
+      const parsed = steerTurnBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error_code: "TURN_STEER_REQUEST_FAILED" });
+      const body = parsed.data;
+      if (("harness" in body ? body.harness : DEFAULT_AI_HARNESS) !== harnessForRequest(request)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+      }
       try {
-        const operation = await pool.beginSteerOperation({
-          conversationId,
-          operationId: body.operationId,
-          projectionTurnId: body.projectionTurnId,
-          ownerId: body.ownerId,
-          expectedCodexTurnId: body.expectedCodexTurnId,
-          text: body.text,
-        });
+        const operation = "harness" in body
+          ? await harnessRuntimes[body.harness]?.beginSteerOperation({ conversationId, ...body })
+          : await pool.beginSteerOperation({ conversationId, ...body });
+        if (!operation) return reply.code(503).send({ error_code: "RUNNER_STEER_OPERATION_UNAVAILABLE" });
         return reply
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectSteerOperation(operation));
@@ -2260,10 +2425,9 @@ export function buildRunnerServer(
       const conversationId = uuid.parse(request.params.conversationId);
       const operationId = uuid.parse(request.params.operationId);
       try {
-        const operation = await pool.getSteerOperation(
-          conversationId,
-          operationId,
-        );
+        const runtime = startOperationRuntime(request);
+        if (!runtime) return reply.code(503).send({ error_code: "RUNNER_STEER_OPERATION_UNAVAILABLE" });
+        const operation = await runtime.getSteerOperation(conversationId, operationId);
         if (!operation) {
           return reply
             .code(404)
@@ -2271,6 +2435,9 @@ export function buildRunnerServer(
         }
         return projectSteerOperation(operation);
       } catch (error) {
+        if (error instanceof SteerOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_STEER_OPERATION_CONFLICT" });
+        }
         request.log.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
           "runner steer operation query failed",
@@ -2334,7 +2501,11 @@ export function buildRunnerServer(
       const { conversationId, projectionTurnId } = params.data;
       const body = parsedBody.data;
       try {
-        const outcome = await pool.interruptStartOperation({
+        const runtime = startOperationRuntime(request);
+        if (!runtime) {
+          return reply.code(503).send({ error_code: "TURN_INTERRUPT_REQUEST_FAILED" });
+        }
+        const outcome = await runtime.interruptStartOperation({
           conversationId,
           projectionTurnId,
           ownerId: body.ownerId,
@@ -2347,6 +2518,9 @@ export function buildRunnerServer(
               : RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
         };
       } catch (error) {
+        if (error instanceof StartOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+        }
         request.log.warn(
           {
             conversationId,
@@ -2355,6 +2529,33 @@ export function buildRunnerServer(
           "runner startup interrupt request failed",
         );
         return reply.code(409).send({ error_code: "TURN_INTERRUPT_REQUEST_FAILED" });
+      }
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/conversations/:conversationId/harness/status",
+    async (request, reply) => {
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const body = runnerHarnessStatusInputSchema.safeParse(request.body);
+      if (!conversationId.success || !body.success) {
+        return reply.code(400).send({ error_code: "RUNNER_RECOVERY_INVALID" });
+      }
+      if (body.data.harness !== harnessForRequest(request)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+      }
+      const harnessRuntime = harnessRuntimes[body.data.harness];
+      if (!harnessRuntime) return reply.code(503).send({ error_code: "RUNNER_RECOVERY_UNAVAILABLE" });
+      try {
+        return await harnessRuntime.status(conversationId.data, body.data);
+      } catch (error) {
+        if (error instanceof StartOperationRuntimeGenerationMismatchError) {
+          return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
+        }
+        if (error instanceof StartOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+        }
+        return reply.code(503).send({ error_code: "RUNNER_RECOVERY_UNAVAILABLE" });
       }
     },
   );
@@ -2857,7 +3058,7 @@ export function buildRunnerServer(
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
       try {
-        await pool.closeConversation(conversationId);
+        await withClosedConversation(conversationId, async () => undefined);
       } catch (error) {
         return reply.code(error instanceof ConversationRuntimeActiveError ? 409 : 503).send({
           error_code: error instanceof ConversationRuntimeActiveError ? "CLEANUP_RUNTIME_ACTIVE" : "CLEANUP_RUNTIME_STATE_UNCERTAIN",
@@ -2872,33 +3073,29 @@ export function buildRunnerServer(
     "/conversations/:conversationId/runtime",
     async (request, reply) => {
       const conversationId = uuid.parse(request.params.conversationId);
+      const cleanup = { removing: false };
+      const remove = async () => {
+        cleanup.removing = true;
+        await workspaceManager.removeConversation(conversationId);
+      };
       try {
-        await pool.closeConversation(conversationId);
+        await withClosedConversation(conversationId, remove);
       } catch (error) {
-        if (error instanceof ConversationRuntimeActiveError) {
+        if (!cleanup.removing && error instanceof ConversationRuntimeActiveError) {
           return reply.code(409).send({
             error_code: "CLEANUP_RUNTIME_ACTIVE",
             cleanup_stage: "stop_runtime",
           });
         }
+        if (cleanup.removing && error instanceof RuntimeCleanupError) {
+          return reply.code(503).send({
+            error_code: error.reasonCode,
+            cleanup_stage: error.stage,
+          });
+        }
         return reply.code(503).send({
-          error_code: "CLEANUP_RUNTIME_STATE_UNCERTAIN",
-          cleanup_stage: "stop_runtime",
-        });
-      }
-      try {
-        await workspaceManager.removeConversation(conversationId);
-      } catch (error) {
-        const cleanupError =
-          error instanceof RuntimeCleanupError
-            ? error
-            : new RuntimeCleanupError(
-                "verify_absent",
-                "CLEANUP_VERIFICATION_FAILED",
-              );
-        return reply.code(503).send({
-          error_code: cleanupError.reasonCode,
-          cleanup_stage: cleanupError.stage,
+          error_code: cleanup.removing ? "CLEANUP_VERIFICATION_FAILED" : "CLEANUP_RUNTIME_STATE_UNCERTAIN",
+          cleanup_stage: cleanup.removing ? "verify_absent" : "stop_runtime",
         });
       }
       const ownerHeader = request.headers["x-linksense-owner-id"];
@@ -3139,12 +3336,12 @@ function projectStartOperation(state: StartOperationState) {
   };
 }
 
-function projectSteerOperation(state: SteerOperationState) {
+function projectSteerOperation(state: SteerOperationState | PiSteerOperationState) {
   return {
     operationId: state.operationId,
     conversationId: state.conversationId,
     projectionTurnId: state.projectionTurnId,
-    expectedCodexTurnId: state.expectedCodexTurnId,
+    ...("harness" in state ? { harness: state.harness } : { expectedCodexTurnId: state.expectedCodexTurnId }),
     status: state.status,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,

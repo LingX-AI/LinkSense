@@ -226,6 +226,12 @@ host_text() {
     invalid_config:pt-BR) host_message='A configuração de implantação é inválida ou conflita com a instalação existente: %s' ;;
     invalid_config:fr-FR) host_message='La configuration est invalide ou incompatible avec l’installation existante : %s' ;;
     invalid_config:ja-JP) host_message='デプロイ設定が無効か、既存のインストールと一致しません：%s' ;;
+    ai_harness_conflict:zh-CN) host_message='此安装已保存 Agent 运行时，重新运行安装器不会切换。请不指定运行时重试，或使用已保存的 %s。' ;;
+    ai_harness_conflict:en-US) host_message='This installation already has an agent runtime. Retry without an override or use the saved %s.' ;;
+    ai_harness_conflict:es-ES) host_message='Esta instalación ya tiene un entorno de ejecución para el agente. Vuelva a intentarlo sin especificarlo o use el valor guardado %s.' ;;
+    ai_harness_conflict:pt-BR) host_message='Esta instalação já tem um ambiente de execução para o agente. Tente novamente sem especificá-lo ou use o valor salvo %s.' ;;
+    ai_harness_conflict:fr-FR) host_message='Cette installation a déjà un moteur d’agent. Réessayez sans le spécifier ou utilisez la valeur enregistrée %s.' ;;
+    ai_harness_conflict:ja-JP) host_message='このインストールにはエージェントのランタイムが設定されています。指定せずに再実行するか、保存済みの %s を使用してください。' ;;
     download:zh-CN) host_message='下载失败，已达到重试或时间上限。检查网络与 HTTPS 代理后重新执行：%s' ;;
     download:en-US) host_message='Download failed within the retry/time limit. Check connectivity and the HTTPS proxy, then rerun: %s' ;;
     download:es-ES) host_message='La descarga falló dentro del límite de tiempo o reintentos. Compruebe la red y el proxy HTTPS y vuelva a ejecutar: %s' ;;
@@ -436,6 +442,12 @@ host_text() {
     purge_blocked:pt-BR) host_message='A exclusão foi interrompida. Não foi possível verificar a propriedade ou o uso de %s. Confira os recursos do Docker e os registros de instalação antes de tentar novamente.' ;;
     purge_blocked:fr-FR) host_message='Suppression interrompue. Impossible de confirmer à qui appartient %s ou son utilisation. Vérifiez les ressources Docker et la configuration enregistrée avant de réessayer.' ;;
     purge_blocked:ja-JP) host_message='削除を中止しました。%s の所有者または使用状況を確認できません。Docker リソースとインストール記録を確認してから再試行してください。' ;;
+    uninstall_images:zh-CN) host_message='镜像已移除 %s 个，共用 %s 个未删，无法核实 %s 项。' ;;
+    uninstall_images:en-US) host_message='Images removed %s, shared %s, unverified %s.' ;;
+    uninstall_images:es-ES) host_message='Imágenes eliminadas %s, compartidas %s, sin verificar %s.' ;;
+    uninstall_images:pt-BR) host_message='Imagens removidas %s, compartilhadas %s, não verificadas %s.' ;;
+    uninstall_images:fr-FR) host_message='Images supprimées %s, partagées %s, non vérifiées %s.' ;;
+    uninstall_images:ja-JP) host_message='削除したイメージ %s、共有中 %s、未確認 %s。' ;;
     purge_scope:zh-CN) host_message='将删除目录 %s、数据卷（含备份）%s 和网络 %s。' ;;
     purge_scope:en-US) host_message='This will remove directory %s, volumes (including backups) %s and networks %s.' ;;
     purge_scope:es-ES) host_message='Se eliminarán el directorio %s, los volúmenes (incluidas las copias de seguridad) %s y las redes %s.' ;;
@@ -459,6 +471,9 @@ host_text() {
 host_event() {
   [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] || return 0
   case "$1:$#" in
+    installed:1) ;;
+    cleanup:4)
+      case "$2$3$4" in ''|*[!0-9]*) return 0 ;; esac ;;
     stage:3|memory:3|startup:3|storage:3|images:3|port:2)
       case "$2${3:-}" in ''|*[!0-9]*) return 0 ;; esac ;;
     release:3)
@@ -468,7 +483,7 @@ host_event() {
     failure:2)
       case "$2" in
         docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old) ;;
-        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
+        capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|port|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
         *) return 0 ;;
       esac ;;
     probe:2) [ "$2" = full ] || return 0 ;;
@@ -1178,6 +1193,15 @@ host_bounded() (
     host_transfer_cancelled && return 130
     host_deadline=$(($(date +%s) + host_seconds))
   else
+    # A Bash watchdog can outlive a fast client and wait the full deadline.
+    # Keep the client in the manager's process group and its stdin untouched.
+    if host_timeout_version=$(LC_ALL=C command timeout --version </dev/null 2>/dev/null 3>&-); then
+      case "$host_timeout_version" in
+        'timeout (GNU coreutils) '[0-9]*)
+          trap - TERM HUP
+          exec timeout --foreground -k 2 "$host_seconds" "$@" 3>&- ;;
+      esac
+    fi
     host_watchdog_ready=$(mktemp)
     trap 'rm -f "$host_watchdog_ready"' EXIT
   fi
@@ -1496,7 +1520,7 @@ host_service_snapshot() {
   # A retained installation can have no containers after uninstall --keep-data.
   if [ "$host_snapshot_mode" = overview ] && [ -z "$host_ids" ]; then
     [ -z "${host_project_users:-}" ] || return 1
-    printf 'stopped\n'
+    printf 'retained\n'
     return
   fi
   set -- $host_ids

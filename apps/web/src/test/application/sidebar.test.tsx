@@ -1347,7 +1347,7 @@ describe("LinkSense application", () => {
     expect(brand).toHaveClass("sidebar-brand-logo")
     expect(brand).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-primary.svg")
+      expect.stringContaining("linksense-lockup-light.png")
     )
     const brandBar = brand.closest(".sidebar-brand-bar")
     expect(brand.closest("a")).toHaveAttribute("href", "/conversations/new")
@@ -2025,7 +2025,10 @@ describe("LinkSense application", () => {
     const settingsNavigationLinks = settingsSidebar.querySelectorAll(
       ".settings-navigation-link"
     )
-    expect(settingsNavigationLinks).toHaveLength(28)
+    expect(settingsNavigationLinks).toHaveLength(29)
+    expect(
+      within(settingsSidebar).getByRole("link", { name: "默认 Agent" })
+    ).toHaveAttribute("href", "/admin/default-agent")
     expect(
       within(settingsSidebar).getByRole("link", { name: "组织记忆" })
     ).toHaveAttribute("href", "/admin/organization-memory")

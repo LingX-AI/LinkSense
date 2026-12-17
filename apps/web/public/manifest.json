@@ -7,9 +7,9 @@
   "display": "standalone",
   "icons": [
     {
-      "src": "/linksense-appicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/brand/linksense-icon.png",
+      "sizes": "256x256",
+      "type": "image/png"
     }
   ]
 }

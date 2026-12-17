@@ -16,13 +16,15 @@ import {
   voiceTranscriptionProviderDefinitions,
 } from "@linksense/shared"
 
-import { setAccessToken } from "@/api/session"
+import { beginLoginSession, setAccessToken } from "@/api/session"
 import { bootstrapSchema } from "@/api/contracts"
-import { BootstrapContext } from "@/app/bootstrap-state"
+import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
 import { ThemeProvider } from "@/app/theme-context"
 import { notify } from "@/components/feedback/notification"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
 import i18n, { supportedLanguages } from "@/i18n"
+import { DefaultAgentSettingsPage } from "@/features/admin/default-agent-settings"
+import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import { samlSettingsFixture } from "@/features/saml/test-fixture"
 import { AdminPages } from "@/pages/admin-pages"
 import {
@@ -232,6 +234,7 @@ const selectedKnowledgeModelSettings = {
 }
 
 function settingsPayload(path: string) {
+  if (path.endsWith("/agent-runtime")) return agentRuntimeFixture
   if (path.endsWith("/saml-authentication-settings")) return samlSettingsFixture
   if (path.endsWith("/social-authentication-settings")) {
     return socialProviderSchema.options.map((provider) => ({
@@ -293,7 +296,7 @@ function settingsPayload(path: string) {
 }
 
 function renderSettings(
-  page: "settings" | "models" = "settings",
+  page: "settings" | "models" | "default-agent" = "settings",
   initialPath = "/",
   knowledgeEnabled?: boolean
 ) {
@@ -316,7 +319,11 @@ function renderSettings(
               refetch: () => undefined,
             }}
           >
-            <AdminPages page={page} />
+            {page === "default-agent" ? (
+              <DefaultAgentSettingsPage />
+            ) : (
+              <AdminPages page={page} />
+            )}
           </BootstrapContext.Provider>
         </QueryClientProvider>
       </MemoryRouter>
@@ -846,7 +853,9 @@ describe("administrator authentication settings", () => {
         "aria-selected",
         "true"
       )
-      const enterpriseGroup = screen.getByRole("region", { name: enterprise })
+      const enterpriseGroup = await screen.findByRole("region", {
+        name: enterprise,
+      })
       expect(
         within(enterpriseGroup).getByRole("heading", {
           name: i18n.t("admin.authSettings.oidcTitle"),
@@ -1259,6 +1268,9 @@ describe("administrator authentication settings", () => {
       screen.queryByRole("tab", { name: "模型设置" })
     ).not.toBeInTheDocument()
     expect(requests).not.toContain("/api/v1/admin/model-provider-settings")
+    const name = screen.getByRole("textbox", { name: /系统显示名称/ })
+    await interaction.clear(name)
+    await interaction.type(name, "Unsaved product name")
 
     await interaction.click(screen.getByRole("tab", { name: "认证邮件" }))
     expect(screen.getByRole("heading", { name: "认证邮件功能" })).toBeVisible()
@@ -1316,6 +1328,10 @@ describe("administrator authentication settings", () => {
       screen.queryByRole("heading", { name: "认证功能状态" })
     ).not.toBeInTheDocument()
     expect(screen.getAllByText("已配置").length).toBeGreaterThanOrEqual(2)
+    await interaction.click(productTab)
+    expect(screen.getByRole("textbox", { name: /系统显示名称/ })).toHaveValue(
+      "Unsaved product name"
+    )
   })
 
   async function openManagedSmtp(from: string) {
@@ -4569,6 +4585,349 @@ describe("administrator authentication settings", () => {
     expect(passwordInput).toHaveValue("")
     expect(passwordInput).toHaveAttribute("placeholder", "••••••••••••")
     expect(await screen.findByText("认证配置已更新并立即生效")).toBeVisible()
+  })
+})
+
+describe("default Agent settings", () => {
+  const initial = {
+    effective: "codex",
+    selected: null,
+    available: ["codex", "pi"],
+    selection_required: false,
+    environment_override: false,
+  }
+
+  function mockHarnessSettings(
+    handler: (init?: RequestInit) => Response | Promise<Response>
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        return pathname.endsWith("/ai-harness-settings")
+          ? handler(init)
+          : envelope(settingsPayload(pathname))
+      })
+    )
+  }
+
+  beforeEach(async () => {
+    setAccessToken("settings-access-token")
+    await i18n.changeLanguage("zh-CN")
+  })
+
+  afterEach(() => {
+    notify.dismiss()
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it("requires selecting a not-installed Agent and shows download progress before it can be saved", async () => {
+    let installed = false
+    let finish!: () => void
+    const pending = new Promise<Response>((resolve) => {
+      finish = () => {
+        installed = true
+        resolve(envelope({ status: "ready" }))
+      }
+    })
+    const prepare = vi.fn()
+    prepare.mockResolvedValueOnce(
+      envelope({
+        status: "preparing",
+        phase: "downloading",
+        downloaded_bytes: 50 * 1024 * 1024,
+        total_bytes: 100 * 1024 * 1024,
+        bytes_per_second: 10 * 1024 * 1024,
+      })
+    )
+    prepare.mockImplementationOnce(async () => pending)
+    const put = vi.fn(async () =>
+      envelope({ ...initial, effective: "pi", selected: "pi" })
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        if (pathname.endsWith("/ai-harness-settings/prepare"))
+          return prepare(JSON.parse(String(init?.body)))
+        if (pathname.endsWith("/ai-harness-settings"))
+          return init?.method === "PUT"
+            ? put()
+            : envelope({
+                ...initial,
+                available: installed ? ["codex", "pi"] : ["codex"],
+                ...(installed ? {} : { downloadable: ["pi"] }),
+              })
+        return envelope(settingsPayload(pathname))
+      })
+    )
+    renderSettings("default-agent")
+    const user = userEvent.setup()
+    expect(
+      await screen.findByText(i18n.t("admin.aiHarness.notInstalled"))
+    ).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: "下载 Agent" })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("radio", { name: "Pi" }))
+    expect(
+      screen.getByText(i18n.t("admin.aiHarness.downloadNotice"))
+    ).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "下载 Agent" }))
+    expect(
+      await screen.findByRole("progressbar", {
+        name: i18n.t("admin.aiHarness.downloading", { harness: "Pi" }),
+      })
+    ).toBeVisible()
+    expect(screen.getByText("50%")).toBeVisible()
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === "SPAN" &&
+          element.textContent?.includes(" / ") === true
+      )
+    ).toBeVisible()
+    expect(screen.getByText(/\/s$/)).toBeVisible()
+    await waitFor(() =>
+      expect(prepare).toHaveBeenCalledWith({ harness: "pi", start: true })
+    )
+    expect(
+      screen.getByRole("button", { name: "正在准备 Agent…" })
+    ).toBeDisabled()
+    finish()
+    await waitFor(() =>
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    )
+    expect(put).not.toHaveBeenCalled()
+    const save = screen.getByRole("button", { name: "保存默认 Agent" })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  })
+
+  it("saves a keyboard-selected Agent and lets the administrator change it again", async () => {
+    const put = vi.fn<(body: unknown) => Response>(() =>
+      envelope({
+        effective: "pi",
+        selected: "pi",
+        available: ["codex", "pi"],
+        selection_required: false,
+        environment_override: false,
+      })
+    )
+    mockHarnessSettings((init) =>
+      init?.method === "PUT"
+        ? put(JSON.parse(String(init.body)))
+        : envelope(initial)
+    )
+    const { queryClient } = renderSettings("default-agent")
+    queryClient.setQueryData(
+      bootstrapQueryKey,
+      bootstrapSchema.parse({
+        initialized: true,
+        ai_harness: "codex",
+        default_ai_harness_inherited: true,
+      })
+    )
+    const user = userEvent.setup()
+    const save = await screen.findByRole("button", { name: "保存默认 Agent" })
+    expect(save).toBeDisabled()
+    expect(
+      screen.getByRole("radio", { name: "DeepSeek Harness" })
+    ).toHaveAttribute("aria-disabled", "true")
+    await user.tab()
+    expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus()
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+    expect(put).not.toHaveBeenCalled()
+    await user.click(save)
+    await waitFor(() =>
+      expect(queryClient.getQueryData(bootstrapQueryKey)).toMatchObject({
+        ai_harness: "pi",
+        default_ai_harness_inherited: false,
+      })
+    )
+    expect(put).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
+    const current = screen.getByText("当前默认 Agent").closest("label")
+    expect(current).toContainElement(screen.getByRole("radio", { name: "Pi" }))
+    // The choice stays editable: the saved Agent is selected and can be replaced.
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+    expect(save).toBeDisabled()
+    expect(screen.queryByText("默认 Agent 已保存，不能再次更改。")).toBeNull()
+  })
+
+  it("keeps a saved choice editable when the environment also supplies a default", async () => {
+    mockHarnessSettings(() =>
+      envelope({
+        ...initial,
+        selected: "pi",
+        effective: "pi",
+        environment_override: true,
+      })
+    )
+    renderSettings("default-agent")
+    // The environment only supplies the installation default; it no longer locks the setting.
+    expect(
+      screen.queryByText("默认 Agent 由环境变量指定，不能在此修改。")
+    ).toBeNull()
+    const current = (await screen.findByText("当前默认 Agent")).closest("label")
+    expect(current).toContainElement(screen.getByRole("radio", { name: "Pi" }))
+    expect(screen.getByRole("radiogroup")).toBeVisible()
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+  })
+
+  it("requires a fresh installation to choose before it can start", async () => {
+    mockHarnessSettings(() =>
+      envelope({ ...initial, selection_required: true })
+    )
+    renderSettings("default-agent")
+    expect(
+      await screen.findByText("请先选择默认 Agent，再开始使用 LinkSense。")
+    ).toBeVisible()
+    expect(screen.getByRole("radio", { name: "Codex" })).not.toBeChecked()
+    expect(screen.getByRole("radio", { name: "Pi" })).not.toBeChecked()
+    expect(screen.queryByText("当前默认 Agent")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "保存默认 Agent" })
+    ).toBeDisabled()
+  })
+
+  it("saves the first Agent when authentication settings are unavailable", async () => {
+    const put = vi.fn(() =>
+      envelope({ ...initial, selected: "pi", effective: "pi" })
+    )
+    const readAuthenticationSettings = vi.fn(
+      () => new Response(null, { status: 503 })
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        if (pathname.endsWith("/admin/authentication-settings")) {
+          return readAuthenticationSettings()
+        }
+        if (pathname.endsWith("/ai-harness-settings")) {
+          return init?.method === "PUT"
+            ? put()
+            : envelope({ ...initial, selection_required: true })
+        }
+        return envelope(settingsPayload(pathname))
+      })
+    )
+    const { queryClient } = renderSettings("default-agent")
+    queryClient.setQueryData(
+      bootstrapQueryKey,
+      bootstrapSchema.parse({
+        initialized: true,
+        ai_harness: "codex",
+        default_ai_harness_selection_required: true,
+      })
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    await waitFor(() =>
+      expect(queryClient.getQueryData(bootstrapQueryKey)).toMatchObject({
+        ai_harness: "pi",
+        default_ai_harness_selection_required: false,
+      })
+    )
+    expect(put).toHaveBeenCalledOnce()
+    expect(readAuthenticationSettings).not.toHaveBeenCalled()
+  })
+
+  it("keeps the current bootstrap data when a previous login's save replies late", async () => {
+    let resolveSave!: (response: Response) => void
+    const pendingSave = new Promise<Response>((resolve) => {
+      resolveSave = resolve
+    })
+    const put = vi.fn(() => pendingSave)
+    mockHarnessSettings((init) =>
+      init?.method === "PUT"
+        ? put()
+        : envelope({ ...initial, selection_required: true })
+    )
+    const { queryClient } = renderSettings("default-agent")
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(
+      screen.getByRole("button", { name: i18n.t("common.saving") })
+    ).toBeDisabled()
+
+    beginLoginSession("sign-in")
+    const bootstrap = bootstrapSchema.parse({
+      initialized: true,
+      ai_harness: "dsh",
+      default_ai_harness_selection_required: false,
+    })
+    queryClient.setQueryData(bootstrapQueryKey, bootstrap)
+    resolveSave(envelope({ ...initial, selected: "pi", effective: "pi" }))
+
+    await screen.findByRole("button", { name: "保存默认 Agent" })
+    expect(queryClient.getQueryData(bootstrapQueryKey)).toEqual(bootstrap)
+  })
+
+  it("tells an upgraded installation that it can switch away from Codex", async () => {
+    mockHarnessSettings(() => envelope(initial))
+    renderSettings("default-agent")
+    expect(
+      await screen.findByText(
+        i18n.t("admin.aiHarness.upgradeNotice", { current: "Codex" })
+      )
+    ).toBeVisible()
+  })
+
+  it("recovers when the settings request fails and marks every Agent unavailable", async () => {
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(new Response(null, { status: 503 }))
+      .mockImplementationOnce(() => envelope({ ...initial, available: [] }))
+    mockHarnessSettings(read)
+    const user = userEvent.setup()
+    renderSettings("default-agent")
+    await user.click(await screen.findByRole("button", { name: "重试" }))
+    expect(await screen.findByText(/当前没有可选的 Agent/)).toBeVisible()
+    expect(
+      screen.getByRole("button", { name: "保存默认 Agent" })
+    ).toBeDisabled()
+    for (const option of screen.getAllByRole("radio")) {
+      expect(option).toHaveAttribute("aria-disabled", "true")
+    }
+  })
+
+  it("shows the saved choice and keeps the form usable after a conflicting save", async () => {
+    const selected = true
+    mockHarnessSettings((init) => {
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({ success: false, error_code: "CONFLICT" }),
+          {
+            status: 409,
+            headers: { "content-type": "application/json" },
+          }
+        )
+      }
+      return envelope(
+        selected
+          ? { ...initial, selected: "codex", effective: "codex" }
+          : initial
+      )
+    })
+    const user = userEvent.setup()
+    renderSettings("default-agent")
+    await user.click(await screen.findByRole("radio", { name: "Pi" }))
+    await user.click(screen.getByRole("button", { name: "保存默认 Agent" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      i18n.t("errors.conflict")
+    )
+    // The conflict refetches the server's choice and keeps the form available.
+    await waitFor(() => {
+      expect(screen.getByRole("radio", { name: "Codex" })).toBeChecked()
+      expect(screen.getByRole("radiogroup")).toBeVisible()
+    })
   })
 })
 

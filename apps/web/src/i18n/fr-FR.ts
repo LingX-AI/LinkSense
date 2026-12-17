@@ -3,6 +3,7 @@ import { connectionMessages } from "@/features/connections/messages"
 import { sideChatMessages } from "@/features/conversations/side-chat-messages"
 import { samlfrFR } from "@/features/saml/messages"
 import type { enUS } from "@/i18n/en-US"
+import { localizedErrorMessage } from "@linksense/shared"
 import type { TranslationResource } from "@/i18n/types"
 import { core } from "./fr-FR/core"
 import { settingsResources } from "./fr-FR/settings"
@@ -190,8 +191,7 @@ export const frFR = {
     resetPassword: "Enregistrer le nouveau mot de passe",
     resetCompleted: "Votre mot de passe a été défini. Reconnectez-vous.",
     changePassword: "Modifier le mot de passe",
-    passwordPolicy:
-      "8 à 16 caractères avec une majuscule, une minuscule, un chiffre et un signe de ponctuation ou un symbole.",
+    passwordPolicy: localizedErrorMessage("PASSWORD_POLICY_VIOLATION", "fr-FR"),
     oidc: "Utiliser l’authentification unique",
     teamsSigningIn: "Connexion silencieuse avec Microsoft Teams…",
     teamsNotConfigured:

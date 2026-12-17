@@ -874,7 +874,7 @@ function projectPersonalizationSnapshot(
   }
 }
 
-async function assertTaskDirectoryParents(root: string, target: string): Promise<void> {
+export async function assertTaskDirectoryParents(root: string, target: string): Promise<void> {
   const relative = path.relative(root, target)
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new WorkspaceBoundaryError("task runtime escapes its owner root")

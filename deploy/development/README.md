@@ -1,6 +1,6 @@
 # Development startup and environment consistency
 
-The default `pnpm dev` applications continue to run in Linux containers. Development, API, Runner and Web builds pin the same Node base-image digest, and Prisma Client is generated inside Linux. PostgreSQL and Redis use the base Compose configuration, while task workers use the production Dockerfile. Development retains source hot reload; production runs compiled artifacts. Before release, run `pnpm build` and validate production images with `pnpm dev:prod`.
+The default `pnpm dev` applications run in Linux containers. Development and the runtime baseline pin Node images by digest for their respective Linux distributions. Prisma Client is generated inside Linux. PostgreSQL and Redis use the base Compose configuration, while task workers use the production Dockerfile. Development retains source hot reload. Production runs compiled artifacts. Before release, run `pnpm build` and validate production images with `pnpm dev:prod`.
 
 ## Host development without local Docker
 
@@ -16,7 +16,10 @@ checkout and Node.js runtime; it does not install a global command.
 
 ### Requirements
 
-- Node.js 24+ and the pnpm version declared in the root `package.json`.
+- Node.js 24.22.3 or newer in the 24.x line and the pnpm version declared in
+  the root `package.json`. The [DeepSeek Harness engine range](../../packages/ai-adapter/src/dsh-bridge/package.json)
+  also permits Node.js 26.13.1 and later. The launcher checks the active Node
+  version before stopping an existing session or changing the runtime cache.
 - Python 3.12+ with the standard-library `venv` module available. Host task
   workers create a per-user virtual environment with `python3 -m venv`; the
   launcher does not install Python or system packages.
@@ -55,6 +58,14 @@ Do not add MinIO, Elasticsearch, or Docling variables for the minimal setup.
 Local objects are persisted under
 `LINKSENSE_USER_DATA_ROOT/.object-storage`; the default root is
 `.data/users` inside the repository.
+
+To test Agent selection, leave `LINKSENSE_AI_HARNESS` unset and open
+**System Settings → Default Agent** after initialization. To override the
+default for new regular tasks, set `LINKSENSE_AI_HARNESS` to `codex`, `pi`, or
+`dsh` in `.env.host`. The file takes precedence over the shell. With `pnpm dev`,
+set it in `.env` instead. On first use, `pnpm dev:host` installs the pinned DSH
+runtime under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it on subsequent
+starts. Existing tasks keep their original Agent.
 
 ### Start and stop
 
@@ -149,7 +160,7 @@ use `.env` or their explicit Compose environment file.
 
 ## Container development and production parity
 
-When only the repository's pinned Codex version differs from the recorded image baseline, `pnpm dev` builds and caches a local Codex runtime on that verified Worker base. It installs the exact version declared by the current branch and builds the normal Worker image, including its version and runtime checks. The launcher verifies the remaining recipe bytes against the baseline's recorded source commit. Other runtime or vendor recipe changes still require baseline maintenance. This local runtime is used only by development; production builds and release baseline admission retain their existing checks.
+`pnpm dev` validates the same environment baseline as a product release and caches the current branch's pinned Codex CLI in a separate local image layer. The final Worker verifies the CLI version before accepting tasks. A CLI update reuses the heavy baseline. Changes to the baseline's runtime or vendor recipes still require maintenance.
 
 Run `pnpm dev:prepare` once to build images, prepare infrastructure and the database, synchronize source, and start every application until ready, warming runtime caches. Services remain running when preparation finishes; `pnpm dev` then attaches logs and source watching. Running `pnpm dev` directly also performs any missing preparation.
 
