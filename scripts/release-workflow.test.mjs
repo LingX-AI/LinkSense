@@ -762,8 +762,10 @@ if (request.includes("/actions/workflows/")) {
     env: {
       PATH: `${directory}:${process.env.PATH}`,
       GITHUB_REPOSITORY: "example/linksense",
+      GITHUB_REF: "refs/heads/main",
       GITHUB_REF_NAME: "main",
       GITHUB_ACTOR: "release-owner",
+      GITHUB_TRIGGERING_ACTOR: "release-owner",
       RELEASE_ACTOR: "release-owner",
       GITHUB_SHA: "b".repeat(40),
       SOURCE_SHA: "a".repeat(40),
@@ -800,7 +802,9 @@ for (const conclusion of ["skipped", "failure", "missing"]) {
 
 for (const [name, overrides, message] of [
   ["unsupported visibility", { FAKE_VISIBILITY: "internal" }, /Unsupported repository visibility/u],
-  ["another branch", { GITHUB_REF_NAME: "develop" }, /must be dispatched from main/u],
+  ["another branch", { GITHUB_REF: "refs/heads/develop", GITHUB_REF_NAME: "develop" }, /must be dispatched from main/u],
+  ["a tag named main", { GITHUB_REF: "refs/tags/main" }, /must be dispatched from main/u],
+  ["another rerun actor", { GITHUB_TRIGGERING_ACTOR: "other-user" }, /Only LINKSENSE_RELEASE_ACTOR/u],
   ["another actor", { GITHUB_ACTOR: "other-user" }, /Only LINKSENSE_RELEASE_ACTOR/u],
   ["missing release actor", { RELEASE_ACTOR: "" }, /LINKSENSE_RELEASE_ACTOR is required/u],
   ["missing CI", { FAKE_MISSING_CI: "1" }, /CI must pass/u],
@@ -815,6 +819,58 @@ for (const [name, overrides, message] of [
 
 test("a GitHub API failure blocks preparation", (t) => {
   assert.notEqual(check(t, { FAKE_API_FAILURE: "1" }).status, 0)
+})
+
+const authorized = {
+  GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main", RELEASE_ACTOR: "owner",
+  GITHUB_ACTOR: "owner", GITHUB_TRIGGERING_ACTOR: "owner",
+}
+
+test("baseline maintenance fails before the first API call for an unset or mismatched release identity", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/maintain-baselines.yml", "utf8"))
+  const step = jobs.prepare.steps.find(step => step.id === "identity")
+  const run = overrides => spawnSync("bash", ["-c", 'gh() { echo contacted >&2; return 1; }\n' + step.run], {
+    encoding: "utf8", env: { ...authorized, GITHUB_SHA: "abc", GITHUB_REPOSITORY: "example/repo", ...overrides },
+  })
+  assert.match(run({}).stderr, /contacted/u)
+  for (const overrides of [{ RELEASE_ACTOR: "" }, { GITHUB_ACTOR: "other" },
+    { GITHUB_TRIGGERING_ACTOR: "other" }, { GITHUB_REF: "refs/tags/main" }]) {
+    const result = run(overrides)
+    assert.notEqual(result.status, 0)
+    assert.doesNotMatch(result.stderr, /contacted/u)
+  }
+})
+
+test("failed-job reruns must reauthorize before registry writes, signing, production mirroring or baseline acceptance", () => {
+  for (const file of ["maintain-baselines", "release", "release-agent-runtime", "release-agent-packages"]) {
+    const { jobs } = parse(readFileSync(`.github/workflows/${file}.yml`, "utf8"))
+    for (const [name, job] of Object.entries(jobs)) {
+      if (!Object.values(job.permissions ?? {}).includes("write") && !job.environment && name !== "verified") continue
+      const gate = job.steps[0]
+      assert.equal(gate.env?.RELEASE_ACTOR, "${{ vars.LINKSENSE_RELEASE_ACTOR }}", `${file} / ${name}`)
+      assert.equal(gate.if, undefined)
+      assert.equal(gate["continue-on-error"], undefined)
+      const run = overrides => spawnSync("bash", ["-ec", gate.run], { env: { ...authorized, ...overrides } }).status
+      assert.equal(run({}), 0)
+      for (const invalid of [{ RELEASE_ACTOR: "" }, { GITHUB_ACTOR: "other" }, { GITHUB_TRIGGERING_ACTOR: "other" }]) {
+        assert.notEqual(run(invalid), 0)
+      }
+    }
+  }
+})
+
+test("installation runners must match the native architecture before doing privileged host setup", () => {
+  const { jobs } = parse(workflow)
+  const gate = jobs["installation-smoke"].steps[0]
+  assert.equal(gate.env?.ARCHITECTURE, "${{ matrix.platform.architecture }}")
+  for (const [arch, machine] of [["amd64", "x86_64"], ["arm64", "aarch64"]]) {
+    for (const cpu of ["x86_64", "aarch64", "other"]) {
+      const result = spawnSync("bash", ["-ec", 'uname() { echo "$CPU"; }\n' + gate.run], {
+        env: { ARCHITECTURE: arch, CPU: cpu },
+      })
+      assert.equal(result.status === 0, cpu === machine)
+    }
+  }
 })
 
 test("release publication does not wait for the manual ACR mirror", () => {

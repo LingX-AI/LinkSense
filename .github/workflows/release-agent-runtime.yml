@@ -122,6 +122,16 @@ jobs:
           - { architecture: amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, runner: ubuntu-24.04-arm }
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -192,6 +202,7 @@ jobs:
     outputs:
       image: ${{ steps.merge.outputs.image }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -283,6 +294,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       RUNTIME_IMAGE: ${{ needs.index.outputs.image }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

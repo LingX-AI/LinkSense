@@ -153,6 +153,16 @@ jobs:
       contents: write
     environment: agent-runtime-production
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -193,6 +203,7 @@ jobs:
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

@@ -37,18 +37,23 @@ jobs:
           RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = main
-          test -n "$RELEASE_ACTOR" && test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
           for workflow in ci.yml security.yml; do
-            passed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+            passed=$(WORKFLOW="$workflow" gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
               -f head_sha="$GITHUB_SHA" -f branch=main -f status=completed -f per_page=100 \
-              --jq 'first(.workflow_runs[] | select(.head_sha == env.GITHUB_SHA and .head_branch == "main" and .conclusion == "success" and (.event == "push" or .event == "public" or .event == "workflow_dispatch" or .event == "schedule"))) | select(. != null) | .id')
+              --jq 'first(.workflow_runs[] | select(.head_sha == env.GITHUB_SHA and .head_branch == "main" and .conclusion == "success" and (.event == "push" or (env.WORKFLOW == "security.yml" and (.event == "public" or .event == "workflow_dispatch" or .event == "schedule"))))) | select(. != null) | .id')
             test -n "$passed" || { echo "$workflow must pass on the maintenance source commit." >&2; exit 1; }
           done
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = public ]; then
+          visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
+          if [ "$visibility" = public ]; then
             codeql=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$passed/jobs?per_page=100" \
               --jq '.jobs[] | select(.name == "codeql" and .conclusion == "success") | .id')
             test -n "$codeql" || { echo "CodeQL must pass before public baseline maintenance." >&2; exit 1; }
+          else
+            test "$visibility" = private
           fi
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
           node deploy/baselines/tools/baseline-images.mjs freeze baseline-inputs
@@ -78,6 +83,16 @@ jobs:
           - { architecture: amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, runner: ubuntu-24.04-arm }
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
@@ -154,6 +169,7 @@ jobs:
           - { architecture: amd64, os: linux/amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, os: linux/arm64, runner: ubuntu-24.04-arm }
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -241,6 +257,7 @@ jobs:
       contents: read
       packages: write
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -368,6 +385,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *authorize-release
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

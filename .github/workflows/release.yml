@@ -73,7 +73,7 @@ jobs:
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = main || {
+          test "$GITHUB_REF" = refs/heads/main || {
             echo "Releases must be dispatched from main." >&2
             exit 1
           }
@@ -81,8 +81,8 @@ jobs:
             echo "Repository variable LINKSENSE_RELEASE_ACTOR is required." >&2
             exit 1
           }
-          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR" || {
-            echo "Only LINKSENSE_RELEASE_ACTOR may dispatch a release." >&2
+          [[ "$GITHUB_ACTOR" == "$RELEASE_ACTOR" && "$GITHUB_TRIGGERING_ACTOR" == "$RELEASE_ACTOR" ]] || {
+            echo "Only LINKSENSE_RELEASE_ACTOR may dispatch or rerun a release." >&2
             exit 1
           }
           visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
@@ -256,6 +256,16 @@ jobs:
             platform: linux/arm64
             runner: ubuntu-24.04-arm
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -357,6 +367,7 @@ jobs:
             platform: linux/arm64
             runner: ubuntu-24.04-arm
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -517,6 +528,7 @@ jobs:
       contents: read
       packages: write
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -779,6 +791,14 @@ jobs:
               label: ubuntu-22
               runner: ubuntu-22.04
     steps:
+      - name: Require the native runner architecture
+        env:
+          ARCHITECTURE: ${{ matrix.platform.architecture }}
+        run: |
+          case "$ARCHITECTURE:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) echo "Expected a native $ARCHITECTURE installation runner." >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -853,6 +873,7 @@ jobs:
       contents: write
       packages: write
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
