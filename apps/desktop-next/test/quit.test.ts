@@ -1,26 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from '../src/main/quit.ts'
+import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from '../src/main/quit.ts'
 import { supportedLocales } from '../src/main/locale.ts'
 import { CoreClient } from '../src/main/core-client.ts'
 
-test('Windows close keeps the task window alive through confirmation and allows the final close', async () => {
+test('closing the desktop window hides it and a real quit allows the final close', () => {
   const events: string[] = []
-  let quitRequested = Promise.resolve()
   const event = { preventDefault: () => events.push('prevent') }
-  const guard = quitOnWindowClose(() => { quitRequested = quit({ preventDefault() {} }) })
-  const quit = createQuitHandler({
-    isActive: () => true,
-    confirm: async () => events.length > 1,
-    cleanup: () => [() => { guard.allowClose(); guard.onClose(event); events.push('closed') }],
-    exit: () => { events.push('exit') },
-  })
+  const guard = hideWindowOnClose(() => events.push('hide'))
   guard.onClose(event)
-  await quitRequested
-  assert.deepEqual(events, ['prevent'])
+  assert.deepEqual(events, ['prevent', 'hide'])
+  guard.allowClose()
   guard.onClose(event)
-  await quitRequested
-  assert.deepEqual(events, ['prevent', 'prevent', 'closed', 'exit'])
+  assert.deepEqual(events, ['prevent', 'hide'])
 })
 
 test('idle quit prevents the native default and completes cleanup before exiting once', async () => {

@@ -1,5 +1,6 @@
 import { app, Menu, nativeImage, Tray } from 'electron'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import appIconPath from './assets/macos-icon-1024.png?asset'
 import trayIconPath from './assets/tray-template.png?asset'
 import trayIconRetinaPath from './assets/tray-template@2x.png?asset'
@@ -10,14 +11,24 @@ export function createDesktopShell(showWindow: () => void) {
   if (icon.isEmpty()) throw new Error('LinkSense application icon is missing')
   if (process.platform === 'darwin') app.dock?.setIcon(icon)
 
-  const trayImage = process.platform === 'darwin'
-    ? nativeImage.createFromBuffer(readFileSync(trayIconPath))
-    : icon.resize({ width: 24, height: 24 })
+  let trayImage: Electron.NativeImage
   if (process.platform === 'darwin') {
-    // Asset hashing breaks automatic @2x pairing, so register both pixel grids explicitly.
+    const sourcePath = app.isPackaged ? join(process.resourcesPath, 'tray-template.png') : trayIconPath
+    trayImage = nativeImage.createFromPath(sourcePath)
     if (trayImage.isEmpty()) throw new Error('LinkSense menu bar icon is missing')
-    trayImage.addRepresentation({ scaleFactor: 2, buffer: readFileSync(trayIconRetinaPath) })
+    if (!app.isPackaged && !trayImage.getScaleFactors().includes(2)) {
+      trayImage.addRepresentation({ scaleFactor: 2, buffer: readFileSync(trayIconRetinaPath) })
+    }
     trayImage.setTemplateImage(true)
+  } else {
+    const sourcePath = app.isPackaged ? join(process.resourcesPath, 'tray.png') : appIconPath
+    const source = nativeImage.createFromPath(sourcePath)
+    if (source.isEmpty()) throw new Error('LinkSense tray icon is missing')
+    trayImage = source.resize({ width: 16, height: 16, quality: 'best' })
+    trayImage.addRepresentation({
+      scaleFactor: 2,
+      buffer: source.resize({ width: 32, height: 32, quality: 'best' }).toPNG(),
+    })
   }
 
   const tray = new Tray(trayImage)

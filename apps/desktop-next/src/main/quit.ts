@@ -53,14 +53,14 @@ type DraftWindow = {
   close(): void
 }
 
-/** On Windows the last native window would otherwise disappear before before-quit. */
-export function quitOnWindowClose(quit: () => void) {
+/** Keep a closed desktop window alive so reopening it preserves the active session. */
+export function hideWindowOnClose(hide: () => void) {
   let closing = false
   return {
     onClose(event: { preventDefault(): void }) {
       if (closing) return
       event.preventDefault()
-      quit()
+      hide()
     },
     allowClose() { closing = true },
   }

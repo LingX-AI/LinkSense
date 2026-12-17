@@ -29,7 +29,7 @@ import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared
 import { LocalRuntimes } from './local-runtimes'
 import { discoverRuntime } from './runtime-discovery'
 import { managedRuntimePath, runtimeDownloadSize, installRuntime } from './runtime-download'
-import { closeDraftWindow, createQuitHandler, quitOnWindowClose, quitPrompt } from './quit'
+import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from './quit'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
 import { LocalCapabilities } from './local-capabilities'
 import {
@@ -776,7 +776,7 @@ function installApplicationMenu(): void {
 // Window chrome matches the renderer's theme so there is no flash on launch and the
 // title-bar area (macOS traffic lights sit over the sidebar) blends in.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f7f7f8')
-const windowsClose = quitOnWindowClose(() => app.quit())
+const windowClose = hideWindowOnClose(() => win?.hide())
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -785,7 +785,7 @@ function createWindow(): void {
     minWidth: 760,
     minHeight: 520,
     title: 'LinkSense',
-    icon: desktopShell?.icon,
+    icon: process.platform === 'win32' && app.isPackaged ? undefined : desktopShell?.icon,
     backgroundColor: windowBackground(),
     ...(process.platform === 'darwin' && {
       titleBarStyle: 'hiddenInset',
@@ -805,7 +805,7 @@ function createWindow(): void {
 
   const browser = new InAppBrowsers(win, covered => linkSenseEditor?.setCovered(covered))
   inAppBrowser = browser
-  if (process.platform === 'win32') win.on('close', windowsClose.onClose)
+  win.on('close', windowClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {
     browser.open(url)
     return { action: 'deny' }
@@ -2029,8 +2029,8 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  // In development, quit with the window: a lingering windowless process keeps
-  // stale main code alive and later hot-loads renderer code it has no handlers for.
+  // User closes hide the window. If the window was destroyed instead, avoid
+  // leaving an invisible process behind outside packaged macOS.
   if (process.platform !== 'darwin' || !app.isPackaged) app.quit()
 })
 
@@ -2059,7 +2059,7 @@ app.on('before-quit', createQuitHandler({
     () => desktopHandoff?.disconnect(),
     () => linkSenseEditor?.close(),
     () => {
-      windowsClose.allowClose()
+      windowClose.allowClose()
       return closeDraftWindow(win)
     },
     () => localModelRelay?.close(),

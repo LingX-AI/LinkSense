@@ -61,6 +61,10 @@ mac:
         - bin/agent-desktop-macos-helper
         - LICENSE
         - NOTICE.txt
+    - from: src/main/assets/tray-template.png
+      to: tray-template.png
+    - from: src/main/assets/tray-template@2x.png
+      to: tray-template@2x.png
 
 win:
   icon: src/main/assets/linksense.png
@@ -76,6 +80,8 @@ win:
         - bin/agent-desktop.exe
         - LICENSE
         - NOTICE.txt
+    - from: src/main/assets/linksense.png
+      to: tray.png
 
 nsis:
   oneClick: true
