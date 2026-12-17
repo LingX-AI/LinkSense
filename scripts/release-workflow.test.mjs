@@ -116,10 +116,13 @@ function checkManagerToolchain(steps, command) {
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
   const platforms = parse(readFileSync(path.join(root, ".github/workflows/installer-platforms.yml"), "utf8"))
   assert.deepEqual(platforms.permissions, { contents: "read" })
+  assert.deepEqual(platforms.on.pull_request.paths, platforms.on.push.paths)
+  assert.ok(platforms.on.pull_request.paths.includes("deploy/release/**"))
   assert.deepEqual(platforms.jobs["native-scripts"].strategy.matrix.runner, ["ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"])
   assert.equal(platforms.jobs["distribution-scripts"].strategy.matrix.include.length, 6)
   for (const job of [platforms.jobs["native-scripts"], platforms.jobs["distribution-scripts"]]) {
     assert.equal(job.strategy["fail-fast"], false)
+    assert.equal(job.if, undefined)
     assert.equal(job["continue-on-error"], undefined)
     assert.equal(job.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).if, "always()")
   }
@@ -139,6 +142,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.equal(ownership.if, "always()")
   assert.match(ownership.run, /chown -R/u)
   const routing = platforms.jobs["gateway-routing"]
+  assert.equal(routing.if, undefined)
   assert.equal(routing["continue-on-error"], undefined)
   assert.match(routing.steps.at(-1).run, /node scripts\/installer-gateway-smoke\.mjs/u)
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
@@ -609,22 +613,23 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
-test("publication requires representative Core and Full installations across release dimensions and Agents", () => {
+test("publication requires all three agent runtimes in Core and Full on both native architectures", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
-  const matrix = gate.strategy.matrix.include
-  assert.deepEqual(matrix.map(entry => [entry.edition, entry["cpu-mode"], entry.harness, entry.platform.architecture, entry.platform.runner]), [
-    ["core", "strict", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
-    ["full", "strict", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
-    ["full", "compatible", "codex", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
-    ["full", "strict", "pi", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
-    ["full", "strict", "dsh", "amd64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}"],
-    ["full", "strict", "codex", "arm64", "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}"],
-    ["core", "strict", "codex", "amd64", "ubuntu-22.04"],
+  assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
+  assert.deepEqual(gate.strategy.matrix.platform, [
+    { architecture: "amd64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}" },
+    { architecture: "arm64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}" },
   ])
-  const legacyUbuntu = matrix.find(
+  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh"])
+  assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
+  assert.deepEqual(gate.strategy.matrix.exclude, [
+    { harness: "pi", "cpu-mode": "compatible" },
+    { harness: "dsh", "cpu-mode": "compatible" },
+  ])
+  const legacyUbuntu = gate.strategy.matrix.include.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
   )
   assert.equal(legacyUbuntu.edition, "core")
