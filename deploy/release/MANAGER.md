@@ -21,6 +21,8 @@ to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
 
 Network check shows each probe result as it arrives.
 The spinner stays active between results unless `REDUCE_MOTION=1` is set.
+The same animated status marker appears while checking updates, preparing
+Docker, or waiting for its engine to become ready.
 
 - On a new host, choose Install, health diagnostics or the network check.
   Install opens the Core / Full selector. Use ↑/↓ and press Enter to check
@@ -99,19 +101,19 @@ interactive menu use the selected locale. Credential events are redacted to a
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db` |
-| [Pinned launcher](https://linksense.org/manager/f7eab5aadf00f5993db88dea4bf0edcb1010b856b281e2b7ff23e1d94a7f95db/install-manager.sh) | `50dab89ba35a0de84cafb1cd857e4b8dea75020344d66eae92a80b1e347b6173` |
+| SHA256SUMS | `3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8` |
+| [Pinned launcher](https://linksense.org/manager/3b7305a00354d7a9966d4e8d85fd6a8eb5749ada177abe44ffb9c01c4f09dbe8/install-manager.sh) | `d3af9dc2c58743ab36c0137d12bd2d782fb7baa83f09c1361dde42af0bac8e49` |
 
 ## Noninteractive use
 
