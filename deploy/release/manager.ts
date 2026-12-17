@@ -237,28 +237,28 @@ function renderEdition(frame: Frame, state: State, copy: ReturnType<typeof copyF
 function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
   const body = header(frame, copy, screen.preflightTitle, state.simulate)
   const room = Math.max(1, body.columns - 4)
-  const action = state.actions[state.index]
-  const selected = copy.actions[action]
-  text(frame, 2, body.y + 1, fit(selected.label, room), { ...white, bold: true })
-  const edition = state.edition === "core" ? copy.core : copy.full
-  let y = body.y + 2
-  for (const line of wrap(screen.preflightDescription, room)) text(frame, 2, y++, line, muted)
-  y++
-  const checks = [
-    screen.installSteps[0],
-    screen.installSteps[1],
-    `${copy.edition}: ${edition}`,
-  ]
-  for (const check of checks) {
-    text(frame, 2, y, state.running ? "·" : "✓", state.running ? muted : green)
-    text(frame, 4, y++, fit(check, room - 2), white)
-  }
-  text(frame, 2, ++y, fit(state.running ? copy.stages.preflight : screen.readyToInstall, room), state.running ? muted : green)
+  const selected = copy.actions[state.actions[state.index]]
+  const nav = state.running ? copy.preparing : "↑↓   enter   esc " + screen.back
+  const bodyEnd = frame.rect.rows - wrap(nav, room).length - (state.running ? 0 : 2)
   const target = state.plan ? `LinkSense ${state.plan.version}   ${state.address}` : state.simulate ? copy.simulationMode : copy.production
-  for (const line of wrap(target, room)) text(frame, 2, ++y, line, white)
-  if (state.running) return footer(frame, y + 2, copy.preparing)
-  y = menu(frame, Math.min(y + 2, frame.rect.rows - 4), state.choice, [selected.label, copy.edition])
-  footer(frame, y + 1, "↑↓   enter   esc " + screen.back)
+  const targetLines = wrap(target, room)
+  const description = wrap(screen.preflightDescription, room)
+  let y = body.y + 1
+  const checks = [screen.installSteps[0], screen.installSteps[1], `${copy.edition}: ${copy[state.edition]}`]
+  const summaryY = bodyEnd - targetLines.length
+  if (y + description.length + checks.length + 4 <= summaryY) {
+    text(frame, 2, y++, fit(selected.label, room), { ...white, bold: true })
+    for (const line of description) text(frame, 2, y++, line, muted)
+    y++
+  }
+  for (const check of checks.slice(-Math.max(1, summaryY - y - 1))) {
+    if (y >= summaryY - 1) break
+    text(frame, 2, y++, fit((state.running ? "· " : "✓ ") + check, room), state.running ? muted : green)
+  }
+  if (y < summaryY) text(frame, 2, y++, fit(state.running ? copy.stages.preflight : screen.readyToInstall, room), state.running ? muted : green)
+  for (const line of targetLines.slice(0, Math.max(0, bodyEnd - y))) text(frame, 2, y++, line, white)
+  if (!state.running) y = menu(frame, Math.min(y + 1, bodyEnd), state.choice, [selected.label, copy.edition])
+  footer(frame, y + 1, nav)
 }
 
 function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, spring: ReturnType<typeof createSpring>) {
@@ -315,41 +315,63 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
   const title = action === "install" ? screen.completeTitle : copy.actions[action].label
   const body = header(frame, copy, title, state.simulate)
   const room = Math.max(1, body.columns - 4)
+  const credential = state.initialInstall ? state.credential : undefined
+  const nav = credential ? "↑↓   enter   esc" : `enter ${screen.backHome} · esc · L`
+  const bodyEnd = frame.rect.rows - wrap(nav, room).length - (credential ? 2 : 0)
   let y = body.y + 1
+  const write = (value: string, style: StyleInput) => {
+    if (y < bodyEnd) text(frame, 2, y++, value, style)
+  }
   const help = action === "status" ? hostHelp(state, locale, screen) : ""
   const result = help ? screen.host : state.simulate ? copy.simulationComplete : action === "install" ? copy.installationComplete : screen.operationComplete
-  text(frame, 2, y, "●", help ? danger : green)
-  for (const line of wrap(result, Math.max(1, room - 2))) text(frame, 4, y++, line, { ...white, bold: true })
-  if (state.host.edition || action === "install") {
-    const status = hostLabel(state.host, screen)
-    const edition = state.edition === "core" ? copy.core : copy.full
-    text(frame, 2, y++, fit(`${status}  ·  ${edition} ${state.host.version ?? ""}`, room), muted)
-    if (["ready", "running"].includes(state.host.code) || action === "install") {
-      for (const line of wrap(`${screen.openAddress}: ${state.address}`, room)) text(frame, 2, y++, line, white)
+  const resultLines = wrap(result, Math.max(1, room - 2))
+  const installed = Boolean(state.host.edition || action === "install")
+  const showAddress = installed && (["ready", "running"].includes(state.host.code) || action === "install")
+  const identity = `${copy[state.edition]} ${state.host.version ?? ""}`
+  const status = `${hostLabel(state.host, screen)}  ·  ${identity}`
+  const statusLines = installed ? wrap(status, room) : []
+  const address = `${screen.openAddress}: ${state.address}`
+  const addressLines = showAddress ? wrap(address, room) : []
+  const credentialLines = credential ? lines(credential, room) : []
+  const credentialRows = credential ? credentialLines.length + 1 : 0
+  const summaryRows = credentialRows + statusLines.length + addressLines.length
+  if (!credential || y + resultLines.length + Math.min(summaryRows, credentialRows + Number(installed) + addressLines.length) <= bodyEnd) {
+    if (y < bodyEnd) text(frame, 2, y, "●", help ? danger : green)
+    for (const line of resultLines) if (y < bodyEnd) text(frame, 4, y++, line, { ...white, bold: true })
+  }
+  if (installed) {
+    const identityLines = credential && y + summaryRows > bodyEnd ? wrap(identity, room) : statusLines
+    for (const line of identityLines) write(line, muted)
+    if (showAddress) {
+      const available = Math.max(0, bodyEnd - y - credentialRows)
+      const target = credential && addressLines.length > available ? wrap(state.address, room) : addressLines
+      for (const line of target.slice(0, available)) write(line, white)
     }
   }
-  y++
   if (state.initialInstall) {
-    text(frame, 2, y++, fit(copy.actions.credential.label, room), { ...white, bold: true })
-    if (state.credential) {
-      for (const line of lines(state.credential, Math.min(48, room))) text(frame, 2, y++, line, { fg: "#fbbf24", bold: true })
+    if (y + credentialLines.length + 1 < bodyEnd) y++
+    write(fit(copy.actions.credential.label, room), { ...white, bold: true })
+    if (credential) {
+      if (y + credentialLines.length <= bodyEnd) {
+        for (const line of credentialLines) write(line, { fg: "#fbbf24", bold: true })
+      }
       const hint = state.simulate ? screen.credentialSimulation : screen.credentialHint
-      for (const line of wrap(hint, room)) text(frame, 2, y++, line, muted)
+      for (const line of wrap(hint, room)) write(line, muted)
       if (state.copyRequested) {
-        frame.copy(state.credential)
+        frame.copy(credential)
         state.copyRequested = false
         state.credentialCopied = true
       }
-      y = menu(frame, Math.min(y + 1, frame.rect.rows - 3), state.choice, [screen.backHome, state.credentialCopied ? screen.copied : screen.copyCredential])
-      return footer(frame, y + 1, "↑↓   enter   esc")
+      y = menu(frame, Math.min(y + 1, bodyEnd), state.choice, [screen.backHome, state.credentialCopied ? screen.copied : screen.copyCredential])
     } else {
-      for (const line of wrap(copy.actions.credential.detail, room)) text(frame, 2, y++, line, danger)
+      for (const line of wrap(copy.actions.credential.detail, room)) write(line, danger)
     }
   } else {
     const message = action === "uninstall" ? state.purged ? screen.purged : screen.kept : help || copy.actions[action].detail
-    for (const line of wrap(message, room)) text(frame, 2, y++, line, help ? danger : muted)
+    if (y + 1 < bodyEnd) y++
+    for (const line of wrap(message, room)) write(line, help ? danger : muted)
   }
-  footer(frame, y + 1, `enter ${screen.backHome} · esc · L`)
+  footer(frame, y + 1, nav)
 }
 
 function renderError(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, locale: Locale) {
