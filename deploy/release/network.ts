@@ -6,7 +6,7 @@ const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 export function drawNetworkCheck(frame: Frame, card: Rect, copy: ScreenCopy, results: ManagerEvent[], reduced: boolean): void {
   // The optional tokenizer check and early exits make a fixed percentage misleading.
-  frame.animate()
+  if (!reduced) frame.animate()
   const mark = reduced ? "•" : spinner[Math.floor(frame.time / 80) % spinner.length]
   const room = Math.max(1, card.columns - 4)
   text(frame, card.x + 2, card.y + 1, truncate(mark + " " + copy.checkingNetwork, room), frame.theme.primary)

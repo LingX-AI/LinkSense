@@ -41,7 +41,9 @@ test("reduced motion keeps actual probe results visible in all six languages", (
     assert.ok(app.find("✓ " + copy.probes.terminal))
     assert.ok(app.find("× " + copy.probes.docker))
     assert.equal(app.find(copy.probes.pull), null)
+    const time = app.frame.time
     app.advance(100)
+    assert.equal(app.frame.time, time)
     assert.deepEqual(app.screen(), first)
   }
 })
