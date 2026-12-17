@@ -1,13 +1,20 @@
-import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import sharp, { type Sharp } from "sharp";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ModelRequestBodyTooLargeError,
   ModelRequestImageError,
+  ModelRequestImageTimeoutError,
   prepareModelRequestImages,
 } from "../src/model-gateway/image-input.js";
 
 const bodyLimit = 128 * 1024 * 1024;
+const codec: { webp: Sharp["webp"]; toBuffer: () => Promise<Buffer> } = sharp.prototype;
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("prepareModelRequestImages", () => {
   it("leaves small images, remote URLs, file references, and text containing data URLs unchanged", async () => {
@@ -71,13 +78,185 @@ describe("prepareModelRequestImages", () => {
     expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(16 * 1024);
   });
 
+  it("reuses historical encodings as the conversation grows, without sharing them across owners", async () => {
+    const image = await pngImage(129);
+    const encode = vi.spyOn(codec, "webp");
+    const request = async (owner: string, count: number) => {
+      const input = Array.from({ length: count }, () => ({ type: "input_image", image_url: image }));
+      await prepareModelRequestImages({ input }, 16 * 1024, undefined, owner);
+      return input.map(part => part.image_url);
+    };
+    const [first] = await request("owner-a", 1);
+    expect(await request("owner-a", 2)).toEqual([first, first]);
+    expect(encode).toHaveBeenCalledTimes(1);
+    await request("owner-b", 1);
+    expect(encode).toHaveBeenCalledTimes(2);
+  });
+
+  it("evicts old entries when the worker cache reaches its item limit", async () => {
+    const image = await pngImage(24);
+    const request = async (index: number) => {
+      const body = { input: [{ type: "input_image", image_url: image }] };
+      await prepareModelRequestImages(body, 512, undefined, `cache-owner-${index}`);
+    };
+    for (let index = 0; index <= 512; index++) await request(index);
+    const encode = vi.spyOn(codec, "webp");
+    await request(512);
+    expect(encode).not.toHaveBeenCalled();
+    await request(0);
+    expect(encode).toHaveBeenCalledOnce();
+  });
+
+  it("resumes a cached pass under a tighter budget and restores lossless output when it fits again", async () => {
+    const pixels = Buffer.alloc(128 * 128 * 3);
+    fillNoise(pixels.subarray(0, pixels.length / 2));
+    const png = await sharp(pixels, { raw: { width: 128, height: 128, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const encode = vi.spyOn(codec, "webp");
+    const request = async (limit: number) => {
+      const part = { type: "input_image", image_url: image };
+      await prepareModelRequestImages({ input: [part] }, limit);
+      return part.image_url;
+    };
+    const lossless = await request(48 * 1024);
+    const smaller = await request(10 * 1024);
+    expect(smaller.length).toBeLessThan(lossless.length);
+    expect(await request(10 * 1024)).toBe(smaller);
+    expect(await request(48 * 1024)).toBe(lossless);
+    expect(encode.mock.calls.map(([options]) => options?.quality ?? "lossless")).toEqual(["lossless", 85, "lossless"]);
+  });
+
+  it("limits concurrent encodes across requests and shares identical work already in progress", async () => {
+    const images = await Promise.all([130, 131, 132, 133, 134].map(size => pngImage(size)));
+    const toBuffer = codec.toBuffer;
+    let active = 0;
+    let peak = 0;
+    const encode = vi.spyOn(codec, "toBuffer").mockImplementation(async function (this: Sharp) {
+      peak = Math.max(peak, ++active);
+      try {
+        return await toBuffer.call(this);
+      } finally {
+        active -= 1;
+      }
+    });
+    const body = () => ({ input: images.map(image_url => ({ type: "input_image", image_url })) });
+    const a = body();
+    const b = body();
+    await Promise.all([prepareModelRequestImages(a, 16 * 1024), prepareModelRequestImages(b, 16 * 1024)]);
+    expect(peak).toBe(2);
+    expect(encode).toHaveBeenCalledTimes(images.length);
+    expect(a).toEqual(b);
+  });
+
+  it("keeps a validated original on a codec timeout when other compressed images make it fit, without caching the timeout", async () => {
+    const images = await Promise.all([135, 136].map(size => pngImage(size)));
+    const body = () => ({ input: images.map(image_url => ({ type: "input_image", image_url, detail: "original" })) });
+    const first = body();
+    const encode = vi.spyOn(codec, "webp").mockImplementationOnce(() => {
+      throw new Error("timeout: 51% complete\nVipsImage: killed for image");
+    });
+    await prepareModelRequestImages(first, 90 * 1024);
+    expect(first.input.filter(part => images.includes(part.image_url))).toHaveLength(1);
+    expect(first.input.every(part => part.detail === "original")).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(90 * 1024);
+    const second = body();
+    await prepareModelRequestImages(second, 90 * 1024);
+    expect(second.input.every(part => part.image_url.startsWith("data:image/webp;"))).toBe(true);
+    expect(encode).toHaveBeenCalledTimes(3);
+  });
+
+  it("retains completed work and checks the remaining originals when the batch deadline expires", async () => {
+    const images = await Promise.all([137, 138, 139, 140].map(size => pngImage(size)));
+    const body = { input: images.map(image_url => ({ type: "input_image", image_url })) };
+    const webp = codec.webp;
+    const now = vi.spyOn(performance, "now").mockReturnValue(1);
+    const encode = vi.spyOn(codec, "webp").mockImplementation(function (this: Sharp, options) {
+      now.mockReturnValue(30_501);
+      return webp.call(this, options);
+    });
+    await prepareModelRequestImages(body, 240 * 1024);
+    expect(encode).toHaveBeenCalledTimes(1);
+    expect(body.input.filter(part => images.includes(part.image_url))).toHaveLength(3);
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(240 * 1024);
+  });
+
+  it("never forwards a corrupt original on timeout, even with a valid header and enough room", async () => {
+    const png = imageBytes(await pngImage(141));
+    const truncated = `data:image/png;base64,${png.subarray(0, png.length - 1024).toString("base64")}`;
+    const input = [await pngImage(142), truncated].map(image_url => ({ type: "input_image", image_url }));
+    vi.spyOn(codec, "webp").mockImplementationOnce(() => {
+      throw new Error("timeout: 12% complete");
+    });
+    await expect(prepareModelRequestImages({ input }, 100 * 1024)).rejects.toEqual(new ModelRequestImageError());
+  });
+
+  it("checks even small inline originals before allowing a timed-out batch to continue", async () => {
+    const input = [
+      "data:image/png;base64,PHN2Zy8+",
+      await pngImage(146),
+      await pngImage(147),
+    ].map(image_url => ({ type: "input_image", image_url }));
+    const before = structuredClone(input);
+    vi.spyOn(codec, "webp").mockImplementationOnce(() => {
+      throw new Error("timeout: 4% complete");
+    });
+    await expect(prepareModelRequestImages({ input }, 110 * 1024)).rejects.toEqual(new ModelRequestImageError());
+    expect(input).toEqual(before);
+  });
+
+  it("rejects an invalid raster signature before invoking a decoder", async () => {
+    const bytes = Buffer.from("RIFF0000WEBP", "ascii");
+    bytes[0] = 0xd2;
+    const image = `data:image/webp;base64,${bytes.toString("base64")}`;
+    const body = { input: [{ type: "input_image", image_url: image }] };
+    const encode = vi.spyOn(codec, "webp");
+    await expect(prepareModelRequestImages(body, JSON.stringify(body).length - 1)).rejects.toEqual(new ModelRequestImageError());
+    expect(encode).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a validation timeout as a safe original or an ordinary size error", async () => {
+    const image = await pngImage(143);
+    const body = { input: [{ type: "input_image", image_url: image }] };
+    vi.spyOn(codec, "toBuffer").mockRejectedValue(new Error("timeout: 3% complete"));
+    await expect(prepareModelRequestImages(body, 8192)).rejects.toBeInstanceOf(ModelRequestImageTimeoutError);
+  });
+
+  it("stops a stalled batch at the hard deadline without writing late results", async () => {
+    const image = await pngImage(144);
+    const body = { input: [{ type: "input_image", image_url: image }] };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(codec, "toBuffer").mockImplementationOnce(() =>
+      new Promise(resolve => setTimeout(() => resolve(Buffer.from("late result")), 35_001)),
+    );
+    const result = expect(prepareModelRequestImages(body, 8192)).rejects.toBeInstanceOf(ModelRequestImageTimeoutError);
+    await vi.advanceTimersByTimeAsync(35_000);
+    await result;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(body.input[0]?.image_url === image).toBe(true);
+  });
+
+  it("cancels one request during a shared encoding without stopping the other request", async () => {
+    const image = await pngImage(145);
+    const first = { input: [{ type: "input_image", image_url: image }] };
+    const second = structuredClone(first);
+    const controller = new AbortController();
+    const webp = codec.webp;
+    const encode = vi.spyOn(codec, "webp").mockImplementationOnce(function (this: Sharp, options) {
+      queueMicrotask(() => controller.abort());
+      return webp.call(this, options);
+    });
+    await Promise.all([
+      expect(prepareModelRequestImages(first, 8192, controller.signal)).rejects.toMatchObject({ name: "AbortError" }),
+      prepareModelRequestImages(second, 8192),
+    ]);
+    expect(encode).toHaveBeenCalledOnce();
+    expect(first.input[0]?.image_url === image).toBe(true);
+    expect(second.input[0]?.image_url).toMatch(/^data:image\/webp;base64,/u);
+  });
+
   it("uses bounded lossy encoding for dense images while retaining original dimensions", async () => {
     const pixels = Buffer.alloc(256 * 256 * 3);
-    let seed = 17;
-    for (let index = 0; index < pixels.length; index += 1) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      pixels[index] = seed >>> 24;
-    }
+    fillNoise(pixels);
     const png = await sharp(pixels, { raw: { width: 256, height: 256, channels: 3 } }).png().toBuffer();
     const part = { type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}`, detail: "original" };
     const body = { input: [{ role: "user", content: [part] }] };
@@ -113,6 +292,7 @@ describe("prepareModelRequestImages", () => {
   });
 
   it.each([
+    `data:image/png;base64,${"图".repeat(64)}`,
     "data:image/png;base64,%%%invalid%%%",
     `data:image/png;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64")}`,
     `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`,
@@ -130,6 +310,14 @@ describe("prepareModelRequestImages", () => {
     await expect(prepareModelRequestImages(body, 16 * 1024, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+function fillNoise(pixels: Buffer): void {
+  let seed = 17;
+  for (let index = 0; index < pixels.length; index += 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    pixels[index] = seed >>> 24;
+  }
+}
 
 async function pngImage(size: number, channels: 3 | 4 = 3): Promise<string> {
   const png = await sharp({ create: { width: size, height: size, channels, background: { r: 120, g: 160, b: 200, alpha: 0.5 } } })
