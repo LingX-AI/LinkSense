@@ -1199,6 +1199,17 @@ manager_upgrade_check() (
   manager_release_check "$1" "$VERSION" "$installed_digest"
 )
 
+manager_fetch_release() {
+  target_file=$1
+  target_url=$2
+  shift 2
+  "$@" -o "$target_file" "$target_url" && return 0
+  case "$?" in
+    5|6|7|16|18|28|35|52|55|56|92) "$@" --http1.1 -o "$target_file" "$target_url" ;;
+    *) return 1 ;;
+  esac
+}
+
 # The welcome screen can verify the same release before an installation exists.
 manager_release_check() (
   base=$1
@@ -1213,7 +1224,7 @@ manager_release_check() (
     HOST_TRANSFER_ACTIVE_FILE=$LINKSENSE_MANAGER_LOOKUP_FILE
     set -- host_bounded 19 "$@"
   fi
-  "$@" -o "$manifest" "$base/release-manifest.env"
+  manager_fetch_release "$manifest" "$base/release-manifest.env" "$@"
   latest=$(read_key "$manifest" RELEASE_VERSION)
   validate_version "$latest" || exit 1
   for tag in "$current" "$latest"; do
@@ -1224,7 +1235,7 @@ manager_release_check() (
   [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
     [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
     [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || exit 1
-  "$@" -o "$work/checksum" "$base/release-manifest.env.sha256"
+  manager_fetch_release "$work/checksum" "$base/release-manifest.env.sha256" "$@"
   digest=$(host_sha256 "$manifest")
   [ "$digest" != "$installed_digest" ] || exit 1
   case "$(cat "$work/checksum")" in
@@ -1645,6 +1656,12 @@ esac
 if [ "$command" = status ] && [ "$#" = 2 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
   case "$2" in
     --overview) manager_overview; exit 0 ;;
+    --docker-ready)
+      [ -n "$DOCKER_CLI" ] || exit 1
+      HOST_TRANSFER_ACTIVE_FILE=${LINKSENSE_MANAGER_LOOKUP_FILE:-}
+      host_pin_docker_endpoint || exit 1
+      host_bounded 5 "$DOCKER_CLI" info >/dev/null
+      exit 0 ;;
     --latest)
       latest_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
       manager_release_check "${latest_base%/}" "" ""

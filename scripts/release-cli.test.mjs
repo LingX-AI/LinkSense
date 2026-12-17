@@ -268,6 +268,25 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("Docker readiness only checks a local engine and never installs or starts services", async () => {
+    const fixture = await createFixture({ hostOs: "Darwin", mockUid: "501" })
+    try {
+      const probe = environment => runCli(fixture, ["status", "--docker-ready"], {
+        environment: { LINKSENSE_INSTALL_DIR: path.join(fixture.directory, "fresh"), LINKSENSE_MANAGER_EVENTS: "1", ...environment },
+      })
+      assert.notEqual((await probe({ DOCKER_CONTEXT: "remote" })).status, 0)
+      assert.notEqual((await probe({ MOCK_OVERVIEW: "offline" })).status, 0)
+      const ready = await probe({})
+      assert.equal(ready.status, 0, ready.stderr)
+      assert.equal(ready.stdout, "")
+      assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+      const commands = (await readFile(fixture.dockerLog, "utf8")).trim().split("\n")
+      assert.deepEqual(commands.filter(command => !command.startsWith("context inspect")), ["info", "info"])
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("fresh menu reads a verified latest release without creating an installation", async () => {
     const fixture = await createFixture()
     try {
@@ -279,6 +298,12 @@ describe("release management CLI", { concurrency: 4 }, () => {
       })
       assert.equal((await latest(digest)).stdout, `release v0.10.0 ${digest}\n`)
       assert.notEqual((await latest("0".repeat(64))).status, 0)
+      const retry = await runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest,
+          MOCK_UPDATE_SHA: digest, MOCK_HTTP2_ERROR: "true" },
+      })
+      assert.equal(retry.stdout, `release v0.10.0 ${digest}\n`)
+      assert.equal((await readFile(path.join(fixture.directory, "requests"), "utf8")).trim().split("\n").length, 8)
       const cancel = await runCli(fixture, ["status", "--latest"], {
         environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_LOOKUP_FILE: path.join(fixture.directory, "cancelled"),
           MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest },
@@ -2760,8 +2785,10 @@ exec /bin/sh -c "$2"
     `#!/bin/sh
 url=
 target=/dev/stdout
+http1=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --http1.1) http1=true; shift ;;
     --max-time)
       if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ] && [ "$2" -lt 10 ]; then exit 28; fi
       shift 2 ;;
@@ -2771,6 +2798,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   printf '%s\\n' "$url" >> "$HOME/requests"
+  [ "\${MOCK_HTTP2_ERROR:-false}" != true ] || [ "$http1" = true ] || exit 92
   [ "\${MOCK_NETWORK_OK:-true}" = true ] || exit 28
   case "$url" in
     */release-manifest.env) printf '%s' "$MOCK_UPDATE_MANIFEST" > "$target" ;;

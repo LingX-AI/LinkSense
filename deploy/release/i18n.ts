@@ -68,7 +68,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "镜像", metricLayers: "层", metricRate: "速率", metricEdition: "版本", metricEvents: "事件", metricChanges: "变化", metricSent: "已发送", help: "l 打开语言面板 · c 切换版本 · q 退出",
     stages: { preflight: "检查主机环境", download: "拉取运行时镜像", configure: "写入隔离配置", start: "启动服务" },
     actions: actionCopy(
-      ["安装 LinkSense", "创建新的隔离部署"], ["服务状态", "查看当前安装状态"], ["健康诊断", "检查主机和服务是否就绪"], ["网络检查", "验证镜像仓库和版本访问"],
+      ["安装 LinkSense", "Core / Full"], ["服务状态", "查看当前安装状态"], ["健康诊断", "检查主机和服务是否就绪"], ["网络检查", "验证镜像仓库和版本访问"],
       ["生成诊断", "写入脱敏诊断包"], ["启动服务", "启动已有安装"], ["停止服务", "停止服务和活动任务"], ["重启服务", "重启 LinkSense，运行中的任务将中断"], ["继续未完成的操作", "继续已验证的待处理操作"],
       ["升级版本", "应用下一个可用版本"], ["修复版本", "修复部分完成或已停止的安装"], ["转换版本", "在 Core 和 Full 之间切换"], ["访问地址", "显示已配置的公开地址"],
       ["初始化凭证", "读取一次性设置凭证"], ["卸载", "移除服务并保留数据"],
@@ -83,7 +83,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "Images", metricLayers: "Layers", metricRate: "Rate", metricEdition: "Edition", metricEvents: "Events", metricChanges: "Changes", metricSent: "sent", help: "l open language panel · c toggle edition · q quit",
     stages: { preflight: "Checking host readiness", download: "Pulling runtime images", configure: "Writing isolated configuration", start: "Starting services" },
     actions: actionCopy(
-      ["Install LinkSense", "Provision a new isolated deployment"], ["Service status", "Inspect the current installation"], ["Health diagnostics", "Check host and service readiness"], ["Network check", "Verify registry and release access"],
+      ["Install LinkSense", "Core / Full"], ["Service status", "Inspect the current installation"], ["Health diagnostics", "Check host and service readiness"], ["Network check", "Verify registry and release access"],
       ["Create diagnostics", "Write a redacted diagnostic bundle"], ["Start services", "Start the stopped services"], ["Stop services", "Stop services and active tasks"], ["Restart services", "Restart LinkSense and interrupt active tasks"], ["Resume operation", "Continue a verified pending operation"],
       ["Upgrade release", "Apply the next available release"], ["Repair release", "Reconcile a partial or stopped install"], ["Convert edition", "Switch between Core and Full"], ["Access address", "Show the configured public URL"],
       ["Initialization credential", "Read the one-time setup credential"], ["Uninstall", "Remove services while retaining data"],
@@ -98,7 +98,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "Imágenes", metricLayers: "Capas", metricRate: "Velocidad", metricEdition: "Edición", metricEvents: "Eventos", metricChanges: "Cambios", metricSent: "enviados", help: "l abrir panel de idioma · c cambiar edición · q salir",
     stages: { preflight: "Comprobando el equipo", download: "Descargando imágenes de ejecución", configure: "Escribiendo la configuración aislada", start: "Iniciando servicios" },
     actions: actionCopy(
-      ["Instalar LinkSense", "Preparar un despliegue aislado"], ["Estado del servicio", "Consultar la instalación actual"], ["Diagnóstico de salud", "Comprobar el equipo y los servicios"], ["Comprobar red", "Verificar el registro y la versión"],
+      ["Instalar LinkSense", "Core / Full"], ["Estado del servicio", "Consultar la instalación actual"], ["Diagnóstico de salud", "Comprobar el equipo y los servicios"], ["Comprobar red", "Verificar el registro y la versión"],
       ["Crear diagnósticos", "Escribir un paquete de diagnóstico sin secretos"], ["Iniciar servicios", "Iniciar una instalación existente"], ["Detener servicios", "Detener servicios y tareas activas"], ["Reiniciar servicios", "Reiniciar LinkSense e interrumpir las tareas activas"], ["Reanudar operación", "Continuar una operación verificada"],
       ["Actualizar versión", "Aplicar la siguiente versión disponible"], ["Reparar versión", "Reconciliar una instalación parcial o detenida"], ["Convertir edición", "Cambiar entre Core y Full"], ["Dirección de acceso", "Mostrar la URL pública configurada"],
       ["Credencial de inicialización", "Leer la credencial de configuración única"], ["Desinstalar", "Eliminar servicios y conservar los datos"],
@@ -113,7 +113,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "Imagens", metricLayers: "Camadas", metricRate: "Velocidade", metricEdition: "Edição", metricEvents: "Eventos", metricChanges: "Alterações", metricSent: "enviados", help: "l abrir painel de idioma · c alternar edição · q sair",
     stages: { preflight: "Verificando o host", download: "Baixando imagens de runtime", configure: "Gravando a configuração isolada", start: "Iniciando serviços" },
     actions: actionCopy(
-      ["Instalar o LinkSense", "Preparar uma implantação isolada"], ["Status do serviço", "Inspecionar a instalação atual"], ["Diagnóstico de integridade", "Verificar o host e os serviços"], ["Verificação de rede", "Verificar o registro e a versão"],
+      ["Instalar o LinkSense", "Core / Full"], ["Status do serviço", "Inspecionar a instalação atual"], ["Diagnóstico de integridade", "Verificar o host e os serviços"], ["Verificação de rede", "Verificar o registro e a versão"],
       ["Criar diagnósticos", "Gravar um pacote de diagnóstico sem segredos"], ["Iniciar serviços", "Iniciar uma instalação existente"], ["Parar serviços", "Parar serviços e tarefas ativas"], ["Reiniciar serviços", "Reiniciar o LinkSense e interromper as tarefas ativas"], ["Retomar operação", "Continuar uma operação verificada"],
       ["Atualizar versão", "Aplicar a próxima versão disponível"], ["Reparar versão", "Reconciliar uma instalação parcial ou parada"], ["Converter edição", "Alternar entre Core e Full"], ["Endereço de acesso", "Mostrar a URL pública configurada"],
       ["Credencial de inicialização", "Ler a credencial única de configuração"], ["Desinstalar", "Remover serviços e manter os dados"],
@@ -128,7 +128,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "Images", metricLayers: "Couches", metricRate: "Débit", metricEdition: "Édition", metricEvents: "Événements", metricChanges: "Changements", metricSent: "envoyés", help: "l ouvrir le panneau de langue · c changer d’édition · q quitter",
     stages: { preflight: "Vérification de l’hôte", download: "Téléchargement des images d’exécution", configure: "Écriture de la configuration isolée", start: "Démarrage des services" },
     actions: actionCopy(
-      ["Installer LinkSense", "Préparer un déploiement isolé"], ["État du service", "Inspecter l’installation actuelle"], ["Diagnostic de santé", "Vérifier l’hôte et les services"], ["Vérification réseau", "Vérifier le registre et la version"],
+      ["Installer LinkSense", "Core / Full"], ["État du service", "Inspecter l’installation actuelle"], ["Diagnostic de santé", "Vérifier l’hôte et les services"], ["Vérification réseau", "Vérifier le registre et la version"],
       ["Créer un diagnostic", "Écrire un paquet de diagnostic expurgé"], ["Démarrer les services", "Démarrer une installation existante"], ["Arrêter les services", "Arrêter les services et tâches actives"], ["Redémarrer les services", "Redémarrer LinkSense et interrompre les tâches en cours"], ["Reprendre l’opération", "Poursuivre une opération vérifiée"],
       ["Mettre à niveau", "Appliquer la prochaine version disponible"], ["Réparer la version", "Réconcilier une installation partielle ou arrêtée"], ["Convertir l’édition", "Passer de Core à Full ou inversement"], ["Adresse d’accès", "Afficher l’URL publique configurée"],
       ["Identifiant d’initialisation", "Lire l’identifiant de configuration unique"], ["Désinstaller", "Supprimer les services en conservant les données"],
@@ -143,7 +143,7 @@ const copies: Record<Locale, UiCopy> = {
     metricImages: "イメージ", metricLayers: "レイヤー", metricRate: "速度", metricEdition: "エディション", metricEvents: "イベント", metricChanges: "変更", metricSent: "送信済み", help: "l 言語パネルを開く · c エディション切替 · q 終了",
     stages: { preflight: "ホストの準備状態を確認", download: "実行イメージを取得", configure: "分離構成を書き込み", start: "サービスを起動" },
     actions: actionCopy(
-      ["LinkSense をインストール", "新しい分離環境を構築"], ["サービス状態", "現在のインストールを確認"], ["ヘルス診断", "ホストとサービスの準備状態を確認"], ["ネットワーク確認", "レジストリとリリースへの接続を確認"],
+      ["LinkSense をインストール", "Core / Full"], ["サービス状態", "現在のインストールを確認"], ["ヘルス診断", "ホストとサービスの準備状態を確認"], ["ネットワーク確認", "レジストリとリリースへの接続を確認"],
       ["診断を作成", "秘匿情報を除いた診断パッケージを作成"], ["サービスを起動", "既存のインストールを起動"], ["サービスを停止", "サービスと実行中のタスクを停止"], ["サービスを再起動", "実行中のタスクを中断して LinkSense を再起動します"], ["操作を再開", "確認済みの保留中操作を続行"],
       ["リリースを更新", "利用可能な次のリリースを適用"], ["リリースを修復", "途中または停止したインストールを修復"], ["エディションを変換", "Core と Full を切り替え"], ["アクセスアドレス", "設定済みの公開 URL を表示"],
       ["初期化資格情報", "一度だけ使う設定資格情報を表示"], ["アンインストール", "データを残してサービスを削除"],
@@ -152,6 +152,24 @@ const copies: Record<Locale, UiCopy> = {
 }
 
 export interface ScreenCopy {
+  editionTitle: string
+  stable: string
+  coreDetail: string
+  fullDetail: string
+  recheck: string
+  openDocker: string
+  installDocker: string
+  downloadDocker: string
+  manualDocker: string
+  dockerWait: string
+  dockerTimeout: string
+  openFailed: string
+  resources: string
+  engineMissing: string
+  engineStopped: string
+  startEngine: string
+  startingEngine: string
+  engineFailed: string
   states: Record<string, string>
   updateFailed: string
   current: string
@@ -189,6 +207,24 @@ export interface ScreenCopy {
 
 const screenCopies: Record<Locale, ScreenCopy> = {
   "zh-CN": {
+    editionTitle: "选择安装版本",
+    stable: "最新稳定版",
+    coreDetail: "智能体工作区、任务、技能和插件",
+    fullDetail: "包含 Core，增加内置知识库的文档解析、索引和检索",
+    recheck: "重新检查",
+    openDocker: "打开 Docker Desktop",
+    installDocker: "添加 Docker 官方 APT 源，安装并启动 Docker Engine 和 Compose",
+    downloadDocker: "下载官方安装包",
+    manualDocker: "打开 Docker.dmg，把 Docker 拖到「应用程序」，然后启动它。",
+    dockerWait: "请在 Docker Desktop 中完成首次设置。引擎就绪后会自动继续预检。",
+    dockerTimeout: "等待超时。请运行 docker info 检查引擎连接。",
+    openFailed: "无法自动打开。请手动打开以下地址或应用。",
+    resources: "可用 / 所需",
+    engineMissing: "未检测到本机 Docker Engine。",
+    engineStopped: "本机 Docker 服务已停止。",
+    startEngine: "启动本机 Docker 服务",
+    startingEngine: "正在等待 Docker 服务就绪，随后会自动继续预检。",
+    engineFailed: "Docker 准备失败。查看上方输出，检查软件源和服务日志。",
     states: { ready: "运行正常", running: "运行中，未就绪", starting: "正在启动", stopped: "已停止", retained: "数据已保留",
       legacy: "旧版安装", "legacy-pending": "操作未完成", pending: "操作未完成", unknown: "无法确认服务状态" },
     updateFailed: "检查更新失败 · 检查网络，按 R 重试", current: "未发现新版本", checking: "正在检查更新", operationFailed: "操作失败", operationComplete: "操作完成",
@@ -200,6 +236,24 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     openAddress: "打开访问地址", backHome: "返回首页", errorTitle: "安装失败", retry: "重试", languageTitle: "选择语言", languageDescription: "使用 ↑↓ 选择语言，按 Enter 应用。", applyLanguage: "应用语言", cancelLanguage: "取消",
   },
   "en-US": {
+    editionTitle: "Choose an edition",
+    stable: "Latest stable release",
+    coreDetail: "Agent workspaces, tasks, skills and plugins",
+    fullDetail: "Core plus document parsing, indexing and knowledge base search",
+    recheck: "Recheck",
+    openDocker: "Open Docker Desktop",
+    installDocker: "Add Docker’s official APT source, install Engine and Compose, and start Docker",
+    downloadDocker: "Download from Docker",
+    manualDocker: "Open Docker.dmg, drag Docker to Applications, then open it.",
+    dockerWait: "Finish setup in Docker Desktop. Preflight will resume when the engine is ready.",
+    dockerTimeout: "Timed out. Check the engine connection with docker info.",
+    openFailed: "Could not open automatically. Open this address or app manually.",
+    resources: "Available / required",
+    engineMissing: "No local Docker Engine was found.",
+    engineStopped: "The local Docker service is stopped.",
+    startEngine: "Start the local Docker service",
+    startingEngine: "Waiting for Docker. Preflight will resume automatically.",
+    engineFailed: "Docker setup failed. Check the output above, package sources and service logs.",
     states: { ready: "Running · healthy", running: "Running · not ready", starting: "Starting", stopped: "Stopped", retained: "Data retained",
       legacy: "Legacy installation", "legacy-pending": "Operation pending", pending: "Operation pending", unknown: "Service state unknown" },
     updateFailed: "Update check failed · R to retry", current: "No newer release", checking: "Checking for updates", operationFailed: "Operation failed", operationComplete: "Operation complete",
@@ -211,6 +265,24 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     openAddress: "Open address", backHome: "Return home", errorTitle: "Installation failed", retry: "Retry", languageTitle: "Choose language", languageDescription: "Use ↑↓ to choose a language, then press Enter to apply.", applyLanguage: "Apply language", cancelLanguage: "Cancel",
   },
   "es-ES": {
+    editionTitle: "Elige una edición",
+    stable: "Última versión estable",
+    coreDetail: "Espacios de agentes, tareas, habilidades y complementos",
+    fullDetail: "Core con análisis, indexación y búsqueda en la base de conocimiento",
+    recheck: "Volver a comprobar",
+    openDocker: "Abrir Docker Desktop",
+    installDocker: "Añadir el repositorio APT oficial de Docker, instalar Engine y Compose e iniciar Docker",
+    downloadDocker: "Descargar desde Docker",
+    manualDocker: "Abre Docker.dmg, arrastra Docker a Aplicaciones y ábrelo.",
+    dockerWait: "Completa la configuración de Docker Desktop. La comprobación continuará al iniciarse el motor.",
+    dockerTimeout: "Tiempo agotado. Verifica la conexión con docker info.",
+    openFailed: "No se pudo abrir automáticamente. Abre la dirección o la aplicación manualmente.",
+    resources: "Disponible / necesario",
+    engineMissing: "No se detectó Docker Engine en el equipo.",
+    engineStopped: "El servicio Docker local está detenido.",
+    startEngine: "Iniciar el servicio Docker local",
+    startingEngine: "Esperando a Docker. La comprobación continuará automáticamente.",
+    engineFailed: "Falló la preparación de Docker. Revisa la salida anterior, los repositorios y los registros del servicio.",
     states: { ready: "En ejecución · listo", running: "En ejecución · no disponible", starting: "Iniciando", stopped: "Detenido", retained: "Datos conservados",
       legacy: "Versión anterior", "legacy-pending": "Operación pendiente", pending: "Operación pendiente", unknown: "Estado desconocido" },
     updateFailed: "Error al buscar versiones · R para reintentar", current: "Sin nuevas versiones", checking: "Buscando actualizaciones", operationFailed: "Error en la operación", operationComplete: "Operación completada",
@@ -222,6 +294,24 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     openAddress: "Abrir dirección", backHome: "Volver al inicio", errorTitle: "Error de instalación", retry: "Reintentar", languageTitle: "Elegir idioma", languageDescription: "Usa ↑↓ para elegir un idioma y pulsa Enter para aplicarlo.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
   },
   "pt-BR": {
+    editionTitle: "Escolha uma edição",
+    stable: "Versão estável mais recente",
+    coreDetail: "Espaços de agentes, tarefas, habilidades e plugins",
+    fullDetail: "Core com análise, indexação e busca na base de conhecimento",
+    recheck: "Verificar de novo",
+    openDocker: "Iniciar o Docker Desktop",
+    installDocker: "Adicionar o repositório APT oficial do Docker, instalar Engine e Compose e iniciar o Docker",
+    downloadDocker: "Baixar do site do Docker",
+    manualDocker: "Abra Docker.dmg, arraste Docker para Aplicativos e abra o app.",
+    dockerWait: "Conclua a configuração do Docker Desktop. A verificação continuará quando o mecanismo estiver pronto.",
+    dockerTimeout: "Tempo esgotado. Verifique a conexão com docker info.",
+    openFailed: "Não foi possível abrir. Acesse o endereço ou abra o app manualmente.",
+    resources: "Disponível / necessário",
+    engineMissing: "O Docker Engine local não foi encontrado.",
+    engineStopped: "O serviço Docker local está parado.",
+    startEngine: "Iniciar o serviço Docker local",
+    startingEngine: "Aguardando o Docker. A verificação continuará automaticamente.",
+    engineFailed: "Falha ao preparar o Docker. Confira a saída acima, os repositórios e os logs do serviço.",
     states: { ready: "Em execução · pronto", running: "Em execução · indisponível", starting: "Iniciando", stopped: "Parado", retained: "Dados mantidos",
       legacy: "Instalação antiga", "legacy-pending": "Operação pendente", pending: "Operação pendente", unknown: "Estado desconhecido" },
     updateFailed: "Falha na consulta · R para tentar de novo", current: "Sem novas versões", checking: "Buscando atualizações", operationFailed: "Falha na operação", operationComplete: "Operação concluída",
@@ -233,6 +323,24 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     openAddress: "Abrir endereço", backHome: "Voltar ao início", errorTitle: "Falha na instalação", retry: "Tentar novamente", languageTitle: "Escolher idioma", languageDescription: "Use ↑↓ para escolher um idioma e pressione Enter para aplicar.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
   },
   "fr-FR": {
+    editionTitle: "Choisissez une édition",
+    stable: "Dernière version stable",
+    coreDetail: "Espaces de travail des agents, tâches, compétences et extensions",
+    fullDetail: "Core avec analyse, indexation et recherche dans la base de connaissances",
+    recheck: "Revérifier",
+    openDocker: "Ouvrir Docker Desktop",
+    installDocker: "Ajouter le dépôt APT officiel de Docker, installer Engine et Compose et démarrer Docker",
+    downloadDocker: "Télécharger depuis le site de Docker",
+    manualDocker: "Ouvrez Docker.dmg, glissez Docker dans Applications et lancez-le.",
+    dockerWait: "Terminez la configuration de Docker Desktop. Le contrôle reprendra dès que le moteur sera prêt.",
+    dockerTimeout: "Délai dépassé. Vérifiez la connexion avec docker info.",
+    openFailed: "Ouverture impossible. Ouvrez cette adresse ou application manuellement.",
+    resources: "Disponible / requis",
+    engineMissing: "Aucun moteur Docker local détecté.",
+    engineStopped: "Le service Docker local est arrêté.",
+    startEngine: "Démarrer le service Docker local",
+    startingEngine: "En attente de Docker. Le contrôle reprendra automatiquement.",
+    engineFailed: "Échec de la préparation de Docker. Vérifiez la sortie ci-dessus, les dépôts et les journaux du service.",
     states: { ready: "En marche · prêt", running: "En marche · indisponible", starting: "Démarrage", stopped: "À l’arrêt", retained: "Données conservées",
       legacy: "Ancienne installation", "legacy-pending": "Opération en attente", pending: "Opération en attente", unknown: "État inconnu" },
     updateFailed: "Échec de la recherche · R pour réessayer", current: "Aucune nouvelle version", checking: "Recherche de mises à jour", operationFailed: "Échec de l’opération", operationComplete: "Opération terminée",
@@ -244,6 +352,24 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     openAddress: "Ouvrir l’adresse", backHome: "Retour à l’accueil", errorTitle: "Échec de l’installation", retry: "Réessayer", languageTitle: "Choisir la langue", languageDescription: "Utilisez ↑↓ puis appuyez sur Entrée pour appliquer.", applyLanguage: "Appliquer la langue", cancelLanguage: "Annuler",
   },
   "ja-JP": {
+    editionTitle: "インストールするエディションを選択",
+    stable: "最新の安定版",
+    coreDetail: "エージェントのワークスペース、タスク、スキル、プラグイン",
+    fullDetail: "Core に加え、ナレッジベースの文書解析、索引作成、検索に対応",
+    recheck: "再確認",
+    openDocker: "Docker Desktop を開く",
+    installDocker: "Docker 公式 APT リポジトリを追加し、Engine と Compose を導入して Docker を起動",
+    downloadDocker: "公式インストーラをダウンロード",
+    manualDocker: "Docker.dmg を開き、Docker を「アプリケーション」に移して起動してください。",
+    dockerWait: "Docker Desktop の初期設定を完了してください。エンジンの起動後に事前確認を再開します。",
+    dockerTimeout: "時間切れです。docker info で接続を確認してください。",
+    openFailed: "自動で開けませんでした。次のアドレスまたはアプリを手動で開いてください。",
+    resources: "利用可能 / 必要量",
+    engineMissing: "ローカルの Docker Engine が見つかりません。",
+    engineStopped: "ローカルの Docker サービスが停止しています。",
+    startEngine: "ローカルの Docker サービスを起動",
+    startingEngine: "Docker の起動を待っています。事前確認は自動で再開します。",
+    engineFailed: "Docker の準備に失敗しました。上の出力、パッケージの取得先、サービスログを確認してください。",
     states: { ready: "稼働中 · 正常", running: "稼働中 · 未準備", starting: "起動中", stopped: "停止中", retained: "データ保持",
       legacy: "旧バージョン", "legacy-pending": "操作が未完了", pending: "操作が未完了", unknown: "状態不明" },
     updateFailed: "更新の確認に失敗 · R で再試行", current: "新しいバージョンなし", checking: "更新を確認中", operationFailed: "操作に失敗しました", operationComplete: "操作完了",

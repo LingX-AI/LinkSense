@@ -1,9 +1,10 @@
 import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
-import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, matchesShortcut, truncate, widthOf, wrap } from "tui"
+import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
 import { runEngine, runInteractiveAction } from "./engine.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
 import { failureAdvice } from "./failures.js"
+import { desktopSetup, dockerDownload, linuxEngine, prepareDocker, type DockerSetup } from "./setup.js"
 import { approvedInstallation, failureDetails, type Edition, type ManagerEvent } from "./protocol.js"
 
 const accent = { fg: "#7dd3fc" as const }
@@ -20,7 +21,7 @@ const localeNames: Record<Locale, string> = {
   "ja-JP": "日本語",
 }
 
-type Screen = "home" | "preflight" | "confirm" | "running" | "complete" | "error" | "language"
+type Screen = "home" | "edition" | "preflight" | "confirm" | "running" | "complete" | "error" | "language"
 type ReturnScreen = Exclude<Screen, "language">
 
 interface State {
@@ -36,6 +37,9 @@ interface State {
   title: string
   status: string
   issue: ReturnType<typeof failureDetails>
+  preflightIssue?: boolean
+  setup?: DockerSetup
+  setupStatus?: Awaited<ReturnType<typeof prepareDocker>> | "dockerTimeout"
   measurement?: string
   stage: string
   progress: number
@@ -143,7 +147,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
   text(frame, x, y, fit(title, room), { fg: "#f8fafc", bold: true })
   const host = state.host
   const edition = state.edition === "core" ? copy.core : copy.full
-  const identity = host.version ? "  ·  " + edition + " " + host.version : host.code === "fresh" ? "  ·  " + edition : ""
+  const identity = host.version ? "  ·  " + edition + " " + host.version : ""
   text(frame, x, y + 1, fit("● " + hostLabel(host, screen) + identity, room),
     host.code === "ready" ? green : host.code === "unknown" ? danger : accent)
   const release = state.latest ? screen.latest + "  " + state.latest : state.lookup === "checking" ? screen.checking
@@ -174,6 +178,25 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
     text(frame, 2, line++, fit(detail, width - 4), muted)
   }
   footer(frame, Math.min(frame.rect.rows - 1, line + 1), nav)
+}
+
+function renderEdition(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
+  const width = Math.min(frame.rect.columns, 84)
+  const room = Math.max(1, width - 7)
+  text(frame, 2, 0, fit(screen.editionTitle, width - 4), { ...white, bold: true })
+  const release = state.simulate ? copy.simulationMode : state.latest ?? screen.stable
+  text(frame, 2, 1, fit(release, width - 4), muted)
+  let y = 3
+  for (const edition of ["core", "full"] as const) {
+    const active = state.edition === edition
+    if (active) text(frame, 2, y, "▸", accent)
+    text(frame, 4, y, copy[edition], active ? { ...accent, bold: true } : white)
+    text(frame, 14, y++, edition === "core" ? "Docker ≥ 8 GiB" : "Docker ≥ 10 GiB", muted)
+    const detail = edition === "core" ? screen.coreDetail : screen.fullDetail
+    for (const line of wrap(detail, room)) text(frame, 4, y++, line, active ? white : muted)
+    y++
+  }
+  footer(frame, y, `↑↓   enter ${screen.preflightTitle} · esc ${screen.backHome} · L`)
 }
 
 function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
@@ -290,18 +313,49 @@ function renderError(frame: Frame, state: State, copy: ReturnType<typeof copyFor
   const width = frame.rect.columns
   const action = state.actions[state.index]
   const [cause, fix] = failureAdvice(locale, state.issue.code, state.issue.reason)
-  header(frame, width, copy, action === "install" ? screen.errorTitle : screen.operationFailed, state.simulate)
-  const card = drawBox(frame.cells, { x: 1, y: 2, columns: width - 2, rows: frame.rect.rows - 3 }, { border: "rounded" })
-  const room = Math.max(1, card.columns - 6)
-  text(frame, card.x + 2, card.y, fit(copy.actions[action].label, room), { fg: "#f8fafc", bold: true })
-  let y = card.y + 2
-  text(frame, card.x + 1, y, "×", danger)
-  for (const value of wrap(cause, room)) text(frame, card.x + 3, y++, value, danger)
-  if (state.measurement) text(frame, card.x + 3, y++, state.measurement, white)
-  text(frame, card.x + 1, ++y, "→", green)
-  for (const value of wrap(fix, room)) text(frame, card.x + 3, y++, value, white)
-  const retry = state.issue.code === "host_changed" || state.issue.code === "setup_credential" ? "" : "enter " + screen.retry + " · "
-  footer(frame, frame.rect.rows - 1, retry + "esc " + screen.backHome + " · L")
+  const title = state.preflightIssue ? screen.preflightTitle : action === "install" ? screen.errorTitle : screen.operationFailed
+  const step = action === "install" && !state.preflightIssue && state.installStep ? screen.installSteps[state.installStep - 1] : ""
+  const detail = action === "install" ? copy[state.edition] : copy.actions[action].label
+  const room = Math.max(1, Math.min(80, width - 6))
+  let y = 0
+  const write = (value: string, style: StyleInput = white) => {
+    for (const line of wrap(value, room)) text(frame, 2, y++, line, style)
+  }
+  write([title, detail, step].filter(Boolean).join("  ·  "), accent)
+  y++
+  const setup = state.setup
+  const status = state.setupStatus
+  if (status === "waiting") {
+    if (setup?.kind === "download") write(screen.manualDocker)
+    write(process.platform === "linux" ? screen.startingEngine : screen.dockerWait, green)
+  } else {
+    const problem = setup?.kind === "install" ? screen.engineMissing : setup?.kind === "start" ? screen.engineStopped : cause
+    write("× " + (status ? screen[status] : problem), danger)
+    if (state.measurement) write(screen.resources + "  " + state.measurement)
+    y++
+    if (status === "openFailed") write(setup?.kind === "download" ? dockerDownload() : "Docker.app")
+    if (status === "engineFailed" || (status === "dockerTimeout" && process.platform === "linux")) {
+      write("journalctl -u docker.service -n 30", muted)
+      write("https://docs.docker.com/engine/install/", muted)
+    } else if (setup?.kind === "install") write("Y  " + screen.installDocker, green)
+    else if (setup?.kind === "start") {
+      write("Y  " + screen.startEngine, green)
+      write("   systemctl start docker.service", muted)
+    } else if (setup?.kind === "open") write("O  " + screen.openDocker, green)
+    else if (setup?.kind === "download") {
+      write("O  " + screen.downloadDocker, green)
+      write(screen.manualDocker, muted)
+    } else {
+      write("→ " + fix)
+      if (process.platform === "linux" && ["docker_missing", "docker_unreachable", "docker_api", "tools"].includes(state.issue.code)) {
+        write("https://docs.docker.com/engine/install/", muted)
+      }
+    }
+  }
+  const back = "esc " + screen.backHome + " · L"
+  const nav = state.preflightIssue ? (status === "waiting" ? "" : "R " + screen.recheck + " · ") + "C " + copy.edition + " · " + back
+    : requiresConfirmation(action) ? "enter " + screen.backHome + " · L" : "enter " + screen.retry + " · " + back
+  footer(frame, y + 1, nav)
 }
 
 function renderLanguage(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, currentLocale: Locale) {
@@ -330,6 +384,7 @@ function viewFor(state: State, getLocale: () => Locale) {
     const screen = screenCopy(locale)
     clear(frame.cells)
     if (state.screen === "home") renderHome(frame, state, copy, screen, locale)
+    else if (state.screen === "edition") renderEdition(frame, state, copy, screen)
     else if (state.screen === "preflight" || state.screen === "confirm") renderPreflight(frame, state, copy, screen)
     else if (state.screen === "running") renderRunning(frame, state, copy, screen, spring)
     else if (state.screen === "complete") renderComplete(frame, state, copy, screen)
@@ -379,6 +434,13 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   let closed = false
   let refreshing = false
   let lookup: { cancel?: () => void } | undefined
+  let readiness: ReturnType<typeof setTimeout> | undefined
+  let engineAction: DockerSetup | undefined
+  const cancelLookup = () => {
+    revision++
+    clearTimeout(readiness)
+    lookup?.cancel?.()
+  }
   const checkRelease = async () => {
     const host = state.host
     const fresh = host.code === "fresh"
@@ -430,6 +492,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     app.redraw()
   }
   const goHome = () => {
+    cancelLookup()
     const refreshHost = state.screen === "error" || state.screen === "confirm"
     state.credential = undefined
     state.initialInstall = false
@@ -445,6 +508,9 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   }
   const showError = (events: ManagerEvent[], fallback?: string) => {
     state.issue = failureDetails(events, fallback)
+    state.preflightIssue = state.screen === "preflight"
+    if (!state.preflightIssue) state.setup = undefined
+    state.setupStatus = undefined
     state.measurement = undefined
     for (const event of events) {
       if ((event.type === "storage" && state.issue.code === "storage") ||
@@ -457,17 +523,64 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     app.redraw()
   }
   const preflight = async () => {
+    cancelLookup()
     state.screen = "preflight"
     state.plan = undefined
     state.running = !simulate
     app.redraw()
     if (simulate) return
+    state.setup = undefined
+    if (process.platform === "linux") {
+      const action = await linuxEngine("probe")
+      if (action === "install" || action === "start") {
+        state.setup = { kind: action }
+        return showError([], action === "install" ? "docker_missing" : "docker_unreachable")
+      }
+    }
     const plan = await runEngine({ action: "plan", edition: state.edition, lang: currentLocale, port, version }, () => {})
     state.running = false
     state.plan = approvedInstallation(plan.events, port, version)
-    if (plan.code !== 0 || !state.plan) return showError(plan.events, plan.code ? "unknown" : "invalid_plan")
+    if (plan.code !== 0 || !state.plan) {
+      const issue = failureDetails(plan.events, plan.code ? "unknown" : "invalid_plan")
+      if (process.platform === "darwin") state.setup = desktopSetup(issue.reason ?? issue.code)
+      return showError(plan.events, issue.code)
+    }
     state.address = `http://localhost:${state.plan.port}`
     app.redraw()
+  }
+
+  const selectEdition = () => {
+    cancelLookup()
+    state.screen = "edition"
+    state.plan = undefined
+    app.redraw()
+  }
+  const waitForDocker = () => {
+    const stamp = ++revision
+    const deadline = Date.now() + 180000
+    const check = async () => {
+      if (closed || stamp !== revision) return
+      if (state.screen === "language") { readiness = setTimeout(check, 2500); return }
+      if (Date.now() >= deadline) {
+        state.setupStatus = "dockerTimeout"
+        app.redraw()
+        return
+      }
+      lookup = {}
+      const result = await runEngine({ action: "status", args: ["status", "--docker-ready"], lookup }, () => {})
+      if (closed || stamp !== revision) return
+      if (state.screen === "error" && result.code === 0) return preflight()
+      readiness = setTimeout(check, 2500)
+    }
+    void check()
+  }
+  const runSetup = async (setup: DockerSetup) => {
+    state.setup = setup
+    state.running = true
+    state.setupStatus = await prepareDocker(setup)
+    state.running = false
+    if (state.setupStatus === "waiting") waitForDocker()
+    if (setup.kind === "open" || setup.kind === "download") app.redraw()
   }
 
   const openLanguage = () => {
@@ -555,22 +668,21 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     app.redraw()
   }
   const choose = () => {
-    revision++
-    lookup?.cancel?.()
     const action = state.actions[state.index]
+    if (action === "install") return selectEdition()
+    cancelLookup()
     if (action === "convert") state.edition = state.host.edition === "core" ? "full" : "core"
-    if (action === "install") void preflight()
-    else if (requiresConfirmation(action)) { state.screen = "confirm"; app.redraw() }
+    if (requiresConfirmation(action)) { state.screen = "confirm"; app.redraw() }
     else void start()
   }
   setHost(await readOverview())
   setActions()
-  app = runApp({ rows: 19, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
+  const launch = () => runApp({ rows: 19, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
     // Keep the supervisor alive while the bundled installer holds the installation lock.
     if (state.running && !simulate) return true
     if (matchesShortcut(key, "q") || matchesShortcut(key, "ctrl+c")) {
       closed = true
-      lookup?.cancel?.()
+      cancelLookup()
       state.credential = undefined
       state.initialInstall = false
       app.stop()
@@ -586,6 +698,13 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     }
     if (matchesShortcut(key, "l")) { openLanguage(); return true }
     if (matchesShortcut(key, "escape")) { if (state.screen !== "home") goHome(); return true }
+    if (state.screen === "edition") {
+      if (matchesShortcut(key, "up") || matchesShortcut(key, "down")) {
+        state.edition = state.edition === "core" ? "full" : "core"
+        app.redraw()
+      } else if (matchesShortcut(key, "enter")) void preflight()
+      return true
+    }
     if (state.screen === "confirm") {
       if (matchesShortcut(key, "y")) void start()
       return true
@@ -596,26 +715,47 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       return false
     }
     if (state.screen === "error") {
-      if (matchesShortcut(key, "enter")) { if (state.issue.code === "host_changed" || state.issue.code === "setup_credential") goHome(); else choose(); return true }
-      return false
+      if (state.preflightIssue) {
+        if (matchesShortcut(key, "c")) { selectEdition(); return true }
+        if (state.setupStatus === "waiting") return true
+        if (matchesShortcut(key, "r")) void preflight()
+        else if (matchesShortcut(key, "y") && (state.setup?.kind === "install" || state.setup?.kind === "start") && !state.setupStatus) {
+          // Give the package manager the foreground terminal, including its own prompts.
+          engineAction = state.setup
+          app.stop()
+        } else if (matchesShortcut(key, "o") && (state.setup?.kind === "open" || state.setup?.kind === "download")) {
+          void runSetup(state.setup)
+        }
+      } else if (matchesShortcut(key, "enter")) {
+        if (requiresConfirmation(state.actions[state.index])) goHome()
+        else choose()
+      }
+      return true
     }
     if (state.screen === "preflight") {
-      if (matchesShortcut(key, "c")) { state.edition = state.edition === "core" ? "full" : "core"; void preflight(); return true }
+      if (matchesShortcut(key, "c")) { selectEdition(); return true }
       if (matchesShortcut(key, "enter")) { void start(); return true }
       return false
     }
     if (matchesShortcut(key, "up")) { state.index = (state.index + state.actions.length - 1) % state.actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "down")) { state.index = (state.index + 1) % state.actions.length; app.redraw(); return true }
     if (matchesShortcut(key, "r")) { if (state.lookup !== "checking") void refresh(true); return true }
-    if (matchesShortcut(key, "c") && state.host.code === "fresh") { state.edition = state.edition === "core" ? "full" : "core"; app.redraw(); return true }
+    if (matchesShortcut(key, "c") && state.host.code === "fresh") { state.index = state.actions.indexOf("install"); selectEdition(); return true }
     if (matchesShortcut(key, "enter")) { choose(); return true }
     return false
   } })
-  void checkRelease()
   const poll = setInterval(() => {
     if (!simulate && state.screen === "home" && state.lookup !== "checking" && !state.running) void refresh(false)
   }, 15000)
-  await app.done()
+  while (!closed) {
+    process.stdout.write("\n\n")
+    app = launch()
+    if (state.screen === "home") void checkRelease()
+    await app.done()
+    if (!engineAction) break
+    await runSetup(engineAction)
+    engineAction = undefined
+  }
   clearInterval(poll)
 }
 
