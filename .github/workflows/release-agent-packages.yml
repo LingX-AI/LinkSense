@@ -96,17 +96,21 @@ jobs:
           node-version: 24
       - name: Exercise native archives with the package builder
         env:
-          ARCH: ${{ matrix.architecture }}
-          NODE_BASE: ${{ needs.prepare.outputs.node }}
-          WORKER_BASE: ${{ needs.prepare.outputs.worker }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.node }}
+          BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.worker }}
         run: |
           set -euo pipefail
           image=linksense-agent-packages-smoke:package-check
-          build=(docker buildx build --platform "linux/$ARCH" -f deploy/docker/Dockerfile.agent-packages
-            --build-arg "BASELINE_NODE_IMAGE=$NODE_BASE" --build-arg "BASELINE_WORKER_IMAGE=$WORKER_BASE")
-          "${build[@]}" --target agent-packages --output "type=local,dest=$RUNNER_TEMP/packages" .
-          "${build[@]}" --target smoke --load -t "$image" .
+          docker buildx build --platform "linux/$ARCHITECTURE" --file deploy/docker/Dockerfile.agent-packages \
+            --build-arg "BASELINE_NODE_IMAGE=$BASELINE_NODE_IMAGE" \
+            --build-arg "BASELINE_WORKER_IMAGE=$BASELINE_WORKER_IMAGE" \
+            --target smoke --load --tag "$image" .
           docker run --rm --pull never --network none "$image"
+          mkdir -p "$RUNNER_TEMP/packages"
+          container=$(docker create --pull never --network none "$image")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/opt/linksense/agent-archives/." "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: agent-packages-${{ matrix.architecture }}

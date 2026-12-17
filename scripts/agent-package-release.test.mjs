@@ -232,10 +232,11 @@ test("only a gated manual release signs both verified native builds, without tak
   const packageWorkflow = JSON.stringify(workflow);
   assert.doesNotMatch(packageWorkflow, /baseline-adoption|deploy\/baselines\/images\.lock\.json|Dockerfile\.runner/u);
   assert.match(packageWorkflow, /scripts\/agent-package-builder\.mjs/u);
-  assert.match(packageWorkflow, /deploy\/docker\/Dockerfile\.agent-packages/u);
-  assert.match(packageWorkflow, /--target smoke/u);
   assert.doesNotMatch(JSON.stringify(build), /stage-agent-packages|worker-isolation-smoke/u);
-  assert.deepEqual(build.strategy.matrix.include.map(job => job.architecture), ["amd64", "arm64"]);
+  assert.deepEqual(build.strategy.matrix.include, [
+    { architecture: "amd64", runner: "ubuntu-24.04" },
+    { architecture: "arm64", runner: "ubuntu-24.04-arm" },
+  ]);
   assert.equal(scan.needs, "build");
   assert.deepEqual(publish.needs, ["prepare", "scan"]);
   assert.match(publish.if, /refs\/heads\/main/u);
@@ -263,6 +264,51 @@ test("only a gated manual release signs both verified native builds, without tak
   assert.match(mirror.steps.at(-1).run, /cmp.*agent-packages\.json/u);
 });
 
+test("each native build copies its archives after the same image passes offline smoke", t => {
+  const { build } = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8")).jobs;
+  const step = build.steps.find(step => step.run?.includes("docker run"));
+  const temp = mkdtempSync(join(tmpdir(), "agent package runner "));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const destination = join(temp, "packages");
+  const image = "linksense-agent-packages-smoke:package-check";
+  const commands = [
+    ["buildx", "build", "--platform", "linux/arm64", "--file", "deploy/docker/Dockerfile.agent-packages",
+      "--build-arg", "BASELINE_NODE_IMAGE=node-test", "--build-arg", "BASELINE_WORKER_IMAGE=worker-test",
+      "--target", "smoke", "--load", "--tag", image, "."],
+    ["run", "--rm", "--pull", "never", "--network", "none", image],
+    ["create", "--pull", "never", "--network", "none", image],
+    ["cp", "smoke-container:/opt/linksense/agent-archives/.", destination],
+    ["rm", "smoke-container"],
+  ];
+  const run = fail => spawnSync("bash", ["-c", `
+docker() {
+  printf '%s\\n' "$@" >&2
+  if [[ "$1" == "$FAIL" ]]; then return 17; fi
+  case "$1" in
+    create) echo smoke-container ;;
+    cp) test -d "$RUNNER_TEMP/packages" ;;
+  esac
+}
+${step.run}`], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: temp, ARCHITECTURE: "arm64",
+      BASELINE_NODE_IMAGE: "node-test", BASELINE_WORKER_IMAGE: "worker-test", FAIL: fail },
+    encoding: "utf8",
+  });
+  assert.deepEqual(step.env, {
+    ARCHITECTURE: "${{ matrix.architecture }}",
+    BASELINE_NODE_IMAGE: "${{ needs.prepare.outputs.node }}",
+    BASELINE_WORKER_IMAGE: "${{ needs.prepare.outputs.worker }}",
+  });
+  const built = run("");
+  assert.equal(built.status, 0, built.stderr);
+  assert.deepEqual(built.stderr.trim().split("\n"), commands.flat());
+  for (const [command, count] of [["buildx", 1], ["run", 2], ["create", 3], ["cp", 5], ["rm", 5]]) {
+    const failed = run(command);
+    assert.equal(failed.status, 17, failed.stderr);
+    assert.deepEqual(failed.stderr.trim().split("\n"), commands.slice(0, count).flat());
+  }
+});
+
 test("Agent package builds use their own pinned builder instead of product image baselines", () => {
   const images = readAgentPackageBuilder();
   assert.match(images.node, /^ghcr\.io\/lingx-ai\/linksense-runtime-node@sha256:[a-f0-9]{64}$/u);
@@ -276,8 +322,15 @@ test("Agent package builds use their own pinned builder instead of product image
   assert.match(dockerfile, /if ! codex --version >\/dev\/null 2>&1/u);
   assert.match(dockerfile, /rm -rf \/artifacts.*mkdir -p \/artifacts/su);
   assert.match(dockerfile, /dsh-runtime-smoke\.mjs/u);
-  const packageBuild = dockerfile.split("FROM dependencies AS package-build\n")[1].split("\nFROM ")[0];
-  assert.doesNotMatch(packageBuild, /apps\/runner|@linksense\/runner/u);
+  assert.match(dockerfile, /^FROM scratch AS agent-packages\nCOPY --from=packaged-agents \/artifacts\/ \/$/mu);
+  assert.match(dockerfile, /^COPY --from=packaged-agents \/artifacts \/opt\/linksense\/agent-archives$/mu);
+  const [archiveStages, smokeStages] = dockerfile.split(/\nFROM .* AS runner-build\n/u);
+  const manifests = [...archiveStages.matchAll(/^COPY ((?:apps|packages)\/[^ ]+\/package\.json) /gmu)];
+  assert.deepEqual(manifests.map(([, filename]) => filename).sort(), [
+    "apps/runner/package.json", "packages/ai-adapter/package.json", "packages/shared/package.json",
+  ]);
+  assert.doesNotMatch(archiveStages, /^COPY apps\/runner\s|@linksense\/runner/mu);
+  assert.match(smokeStages, /^COPY apps\/runner apps\/runner$/mu);
 });
 
 test("the Agent package builder follows the verified product Worker runtime", () => {
