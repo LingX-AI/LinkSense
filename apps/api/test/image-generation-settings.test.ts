@@ -39,9 +39,11 @@ describe("image editing provider contracts", () => {
   it.each([1, 2, 3, 4])("composes %i ordered inputs in one HTTP edit with an unknown gateway alias and bills one output", async (count) => {
     const model = `gateway/${randomUUID()}`
     const inputs = await referenceImages(count)
-    const received: string[] = []
+    const received: { file: string; type: string; data: string }[] = []
     const fields: Record<string, unknown> = {}
     const gateway = Fastify()
+    const requests: string[] = []
+    gateway.addHook("onRequest", async (req) => { requests.push(`${req.method} ${req.url}`) })
     await gateway.register(multipart)
     gateway.post("/v1/images/edits", async (req) => {
       const layers = []
@@ -49,7 +51,7 @@ describe("image editing provider contracts", () => {
         if (part.type === "file") {
           if (part.fieldname !== "image[]") throw new Error("unexpected edit field")
           const input = await part.toBuffer()
-          received.push(input.toString("base64"))
+          received.push({ file: part.filename, type: part.mimetype, data: input.toString("base64") })
           layers.push({ input, left: layers.length, top: 0 })
         } else {
           fields[part.fieldname] = part.value
@@ -60,15 +62,18 @@ describe("image editing provider contracts", () => {
       return { data: [{ b64_json: combined.toString("base64") }] }
     })
     const address = await gateway.listen({ host: "127.0.0.1", port: 0 })
-    const send = vi.fn<typeof fetch>(fetch)
-    const { service, recorder } = await configuredProviderHarness("openai_compatible", model, send, `${address}/v1`)
+    const nativeFetch = vi.spyOn(globalThis, "fetch")
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", model, undefined, `${address}/v1`)
     const { app, generate } = await imageGenerationApiHarness(service)
     try {
       const response = await generate({ ...request, input_images: inputs, count: 1 })
       expect(response.statusCode).toBe(200)
-      expect(send).toHaveBeenCalledOnce()
+      expect(requests).toEqual(["POST /v1/images/edits"])
+      expect(nativeFetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ dispatcher: expect.anything() }))
       expect(fields).toEqual({ model, prompt: request.prompt, n: "1" })
-      expect(received).toEqual(inputs.map((image) => image.data_base64))
+      expect(received).toEqual(inputs.map((image, index) => ({
+        file: `input-${index}.png`, type: image.mime_type, data: image.data_base64,
+      })))
       const result = imageGenerationInternalResultSchema.parse(response.json())
       expect(result).toMatchObject({ model, image_count: 1, unit_price: "0.25", total_cost: "0.25" })
       expect(result.images).toHaveLength(1)
@@ -80,9 +85,34 @@ describe("image editing provider contracts", () => {
         model, tokenUsage: expect.objectContaining({ inputTokens: 0, outputTokens: 1, totalTokens: 1 }),
       }))
     } finally {
+      nativeFetch.mockRestore()
       await app.close()
       await gateway.close()
     }
+  })
+
+  it("uses the default transport for JSON generation and the resulting image download", async () => {
+    const gateway = Fastify()
+    const model = randomUUID()
+    const requests: string[] = []
+    gateway.addHook("onRequest", async (req) => { requests.push(`${req.method} ${req.url}`) })
+    const generate = vi.fn()
+    gateway.post("/v1/images/generations", async (req) => {
+      generate(req.body)
+      return { data: [{ url: `${address}/output.png` }] }
+    })
+    gateway.get("/output.png", async (_req, reply) => reply.type("image/png").send(ONE_PIXEL_PNG))
+    const address = await gateway.listen({ host: "127.0.0.1", port: 0 })
+    try {
+      const { service, recorder } = await configuredProviderHarness("openai_compatible", model, undefined, `${address}/v1`)
+      const result = await service.generate({
+        ...scope, request: { prompt: request.prompt, image_name: request.image_name, count: 1 },
+      })
+      expect(result.image_count).toBe(1)
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model, prompt: request.prompt, n: 1 }))
+      expect(requests).toEqual(["POST /v1/images/generations", "GET /output.png"])
+      expect(recorder.recordModelUsage).toHaveBeenCalledOnce()
+    } finally { await gateway.close() }
   })
 
   it("rejects five inputs before forwarding or billing even for an unknown compatible model", async () => {
@@ -1777,7 +1807,7 @@ async function referenceImages(count: number) {
 async function configuredProviderHarness(
   provider: ImageGenerationProvider,
   model: string,
-  fetchImpl: typeof fetch,
+  fetchImpl: typeof fetch | undefined,
   baseUrl?: string,
 ): Promise<{
   service: ImageGenerationSettingsService

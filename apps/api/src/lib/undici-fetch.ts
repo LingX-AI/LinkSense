@@ -1,5 +1,6 @@
 import {
   fetch as undiciFetch,
+  FormData as UndiciFormData,
   type Dispatcher,
 } from "undici"
 
@@ -14,8 +15,16 @@ export function fetchWithUndici(
   input: Parameters<typeof fetch>[0],
   init?: RequestInit & { dispatcher?: Dispatcher },
 ): Promise<Response> {
+  let options = init as UndiciRequestInit | undefined
+  // Undici treats Node's global FormData as plain text. Append each entry
+  // in order so repeated file fields and their filenames survive encoding.
+  if (init?.body instanceof FormData) {
+    const body = new UndiciFormData()
+    for (const [name, value] of init.body) body.append(name, value)
+    options = { ...options, body }
+  }
   return undiciFetch(
     input as Parameters<typeof undiciFetch>[0],
-    init as UndiciRequestInit,
+    options,
   ) as unknown as Promise<Response>
 }

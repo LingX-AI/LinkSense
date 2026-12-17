@@ -31,6 +31,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js"
 import { decryptJson, encryptJson } from "../../lib/crypto.js"
 import { AppError } from "../../lib/errors.js"
 import { detectSafeRasterImage } from "../../lib/safe-raster-image.js"
+import { fetchWithUndici } from "../../lib/undici-fetch.js"
 import type { AuditContext } from "../audit/service.js"
 import type { ModelUsageRecorder } from "../usage/model-usage.js"
 import { prepareImageInput, type ImageReferenceFields, type PreparedImageInput } from "./image-editing.js"
@@ -146,7 +147,7 @@ export class ImageGenerationSettingsService {
     private readonly prisma: PrismaClient,
     private readonly config: AppConfig,
     private readonly usageRecorder: ModelUsageRecorder,
-    fetchImpl: ImageGenerationFetch = fetch,
+    fetchImpl: ImageGenerationFetch = fetchWithUndici,
     private readonly now: () => Date = () => new Date(),
   ) {
     this.fetchImpl = (...args) => fetchImpl(...args).catch((error: unknown) => {

@@ -13,7 +13,6 @@ const conversationId = "01900000-0000-7000-8000-000000000001"
 const roots: string[] = []
 
 afterEach(async () => {
-  vi.unstubAllGlobals()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -37,8 +36,7 @@ async function harness(generated = original) {
     },
   ), { headers: { "content-type": "application/json" } })
   })
-  vi.stubGlobal("fetch", fetchMock)
-  const module = imageGenerationCoreMcpModule.create({ workspaceRoot: root, environment: {
+  const module = imageGenerationCoreMcpModule.create({ workspaceRoot: root, fetch: fetchMock, environment: {
     LINKSENSE_IMAGE_GENERATION_ENDPOINT: "http://images.example.test/generate",
     LINKSENSE_IMAGE_GENERATION_TOKEN: "image-token-000000000000000000000000000000",
     LINKSENSE_FILE_SERVICE_ENDPOINT: "http://files.example.test/register",
