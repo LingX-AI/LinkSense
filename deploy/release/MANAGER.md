@@ -73,7 +73,7 @@ Install the pinned Node dependencies from the repository root, then build the
 native manager archives.
 
 ```sh
-pnpm --dir deploy/release install --frozen-lockfile --ignore-workspace
+pnpm --dir deploy/release install --frozen-lockfile --ignore-workspace --ignore-scripts
 scripts/package-install-manager.sh ./manager-packages
 node scripts/prepare-manager-bootstrap.mjs ./manager-packages
 ```

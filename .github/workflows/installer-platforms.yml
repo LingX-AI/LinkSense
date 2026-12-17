@@ -78,7 +78,7 @@ jobs:
       - name: Test the native installer manager
         if: ${{ !cancelled() }}
         working-directory: deploy/release
-        run: pnpm install --frozen-lockfile --ignore-workspace && pnpm test && pnpm typecheck
+        run: pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts && pnpm test && pnpm typecheck
 
   distribution-scripts:
     name: Container scripts (${{ matrix.distribution }})
