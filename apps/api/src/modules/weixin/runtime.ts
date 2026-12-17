@@ -58,7 +58,7 @@ type WeixinTypingSession = {
   turnId: string;
   peerUserId: string;
   typingTicket: string;
-  timer: ReturnType<typeof setInterval>;
+  timer: ReturnType<typeof setTimeout>;
 };
 
 type WeixinConnectionRow = Parameters<typeof decryptWeixinConnectionState>[0];
@@ -639,9 +639,24 @@ export class WeixinRuntime {
     });
   }
 
-  async #refreshTypingSession(key: string): Promise<void> {
-    const session = this.activeTyping.get(key);
-    if (!session) return;
+  #scheduleTypingRefresh(key: string): ReturnType<typeof setTimeout> {
+    // A slow typing request holds the account lock. Do not queue more keepalives
+    // while it is outstanding or restart a session after delivery has stopped it.
+    const timer = setTimeout(() => {
+      const session = this.activeTyping.get(key);
+      if (!this.started || session?.timer !== timer) return;
+      void this.#refreshTypingSession(session).catch(() => undefined).finally(() => {
+        if (this.started && this.activeTyping.get(key) === session) {
+          session.timer = this.#scheduleTypingRefresh(key);
+        }
+      });
+    }, TYPING_KEEPALIVE_MS);
+    timer.unref();
+    return timer;
+  }
+
+  async #refreshTypingSession(session: WeixinTypingSession): Promise<void> {
+    const { key } = session;
     const connection = await this.repository.findActiveConnection(
       session.connectionId,
     );
@@ -704,7 +719,7 @@ export class WeixinRuntime {
 
   #clearTypingSession(session: WeixinTypingSession): void {
     this.activeTyping.delete(session.key);
-    clearInterval(session.timer);
+    clearTimeout(session.timer);
   }
 
   async #cancelTypingSession(session: WeixinTypingSession): Promise<void> {
@@ -865,11 +880,8 @@ export class WeixinRuntime {
       turnId: input.turnId,
       peerUserId: input.peerUserId,
       typingTicket,
-      timer: setInterval(() => {
-        void this.#refreshTypingSession(key).catch(() => undefined);
-      }, TYPING_KEEPALIVE_MS),
+      timer: this.#scheduleTypingRefresh(key),
     };
-    session.timer.unref();
     this.activeTyping.set(key, session);
   }
 

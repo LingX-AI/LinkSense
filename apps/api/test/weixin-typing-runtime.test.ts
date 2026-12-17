@@ -31,6 +31,31 @@ afterEach(async () => {
 });
 
 describe("Weixin typing lifecycle", () => {
+  it("does not queue typing refreshes behind a slow request that holds the account lock", async () => {
+    const harness = createHarness();
+    const runtime = harness.createRuntime();
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(0);
+    harness.state.available = false;
+    let finish = () => {};
+    harness.client.sendTyping.mockReturnValueOnce(new Promise<void>((resolve) => {
+      finish = resolve;
+    }));
+    try {
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(harness.typingStatuses()).toEqual(["typing", "typing"]);
+      expect(harness.coordinator.acquireLease.mock.calls.filter(([scope]) => scope === "user-lifecycle"))
+        .toHaveLength(2);
+    } finally {
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(harness.typingStatuses()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(harness.typingStatuses()).toHaveLength(3);
+  });
+
   it("sends the completion notice and cancels typing when there is no reply text", async () => {
     const harness = createHarness();
     const runtime = harness.createRuntime();
