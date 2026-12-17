@@ -13,14 +13,14 @@ validated shell engine as scripted operations.
 ## Interactive menu
 
 Run `./linksense-manager` without an action to open the menu. Use the arrow
-keys to select an operation, Enter to run it, `c` to switch Core or Full and
-`q` to quit. The menu includes installation, status, diagnostics, network,
+keys to select an operation, Enter to run it, `c` to switch Core or Full, `l`
+to cycle languages and `q` to quit. The menu includes installation, status, diagnostics, network,
 service lifecycle, resume, upgrade, repair, edition conversion, address,
 credential and uninstall operations.
 
 The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
-French and Japanese. Select a language with `--lang` before opening the menu.
-The default is Simplified Chinese, matching the shell installer fallback.
+French and Japanese. Use `l` inside the menu or select a language with `--lang`
+before opening it. The default is Simplified Chinese, matching the shell installer fallback.
 
 ```sh
 ./linksense-manager --lang zh-CN
