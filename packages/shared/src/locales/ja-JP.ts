@@ -63,6 +63,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 
   SERVICE_TEMPORARILY_UNAVAILABLE: "システムを一時的に利用できません。少し待ってから再試行してください。",
   APPLICATION_VERSION_TOO_LOW: "既存の最新バージョン v{{version}} より高いバージョンを指定してください。",
+  APPLICATION_SAVE_BUSY: "このアカウントで別の操作を処理しています。少し待ってからもう一度保存してください。",
   APPLICATION_RUNTIME_BUSY: "このアプリケーションには実行中の通常タスクがあるため、保存・更新できません。停止するか完了を待ってから再試行してください。",
   APPLICATION_CENTER_UNAVAILABLE: "このアプリケーションはアプリケーションセンターから削除されました。",
   APPLICATION_RUNTIME_UPDATING: "アプリケーションを更新中です。完了後に再試行してください。",

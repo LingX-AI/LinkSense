@@ -63,6 +63,7 @@ export const errorMessages: Record<ErrorCode, string> = {
 
  SERVICE_TEMPORARILY_UNAVAILABLE: "Le système est temporairement indisponible. Réessayez dans un instant.",
  APPLICATION_VERSION_TOO_LOW: "La version doit être supérieure à la dernière version existante v{{version}}. Choisissez une version supérieure.",
+ APPLICATION_SAVE_BUSY: "Une autre opération est en cours sur votre compte. Patientez un instant, puis réessayez d’enregistrer.",
  APPLICATION_RUNTIME_BUSY: "Cette application a des tâches ordinaires en cours et ne peut pas être enregistrée ni mise à jour. Arrêtez-les ou attendez leur fin, puis réessayez.",
  APPLICATION_CENTER_UNAVAILABLE: "Cette application a été retirée du Centre d’applications.",
  APPLICATION_RUNTIME_UPDATING: "L’application est en cours de mise à jour. Réessayez une fois la mise à jour terminée.",

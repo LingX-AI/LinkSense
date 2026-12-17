@@ -6100,6 +6100,7 @@ export const jaJP = {
         "このユーザーまたはグループは、既にアプリケーションへのアクセス権を持っています。",
       packageInvalid:
         "操作可能なアプリケーションのパッケージが無効です。ZIP のルートに有効な manifest.json と index.html が含まれていることを確認してください。",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "ja-JP"),
       runtimeBusy:
         "このアプリケーションには実行中の通常タスクがあるため、保存・更新できません。停止するか完了を待ってから再試行してください。",
       centerUnavailable:
