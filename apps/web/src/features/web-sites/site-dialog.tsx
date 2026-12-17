@@ -75,7 +75,7 @@ export type SiteAction =
 export type SiteLookup =
   | { kind: "loading" }
   | { kind: "error"; error: Error; retry: () => void }
-  | { kind: "ready"; site: WebSite | null }
+  | { kind: "ready"; site: WebSite | null; refreshing?: boolean }
 export function SiteDialog({
   action,
   onClose,
@@ -122,6 +122,7 @@ export function SiteDialog({
   const [result, setResult] = useState<WebSite | null>(null)
   const [showUpdateOther, setShowUpdateOther] = useState(false)
   const lookupPending = lookup?.kind === "loading"
+  const lookupRefreshing = lookup?.kind === "ready" && lookup.refreshing
   const lookupError = lookup?.kind === "error" ? lookup.error : null
   const existingSite = lookup?.kind === "ready" ? lookup.site : null
   const viewingExisting = Boolean(existingSite && !showUpdateOther && !result)
@@ -166,7 +167,7 @@ export function SiteDialog({
   }))
   const valid =
     action.kind === "share"
-      ? lookupPending || lookupError || viewingExisting
+      ? lookupPending || lookupRefreshing || lookupError || viewingExisting
         ? false
         : publishMode === "update"
           ? Boolean(selectedSite)
