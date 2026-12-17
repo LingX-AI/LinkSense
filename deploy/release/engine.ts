@@ -26,6 +26,10 @@ export interface EngineResult {
   events: ManagerEvent[]
 }
 
+export interface RunOptions {
+  signal?: AbortSignal
+}
+
 export interface PurgeScope {
   edition: Edition
   version: string
@@ -97,13 +101,14 @@ async function materializeScripts(): Promise<{ directory: string; cleanup: () =>
   return { directory, cleanup: () => rm(directory, { recursive: true, force: true }) }
 }
 
-export function runEngine(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
-  return run(request, onEvent)
+export function runEngine(request: EngineRequest, onEvent: (event: ManagerEvent) => void, options: RunOptions = {}): Promise<EngineResult> {
+  return run(request, onEvent, undefined, options.signal)
 }
 
-async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => void, purge?: "preview" | PurgeScope): Promise<PurgeResult> {
+async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => void, purge?: "preview" | PurgeScope, signal?: AbortSignal): Promise<PurgeResult> {
   const directory = request.simulate ? simulatedPurgeDir : process.env.LINKSENSE_INSTALL_DIR ||
     (process.platform === "darwin" ? `${process.env.HOME}/.linksense` : "/opt/linksense")
+  if (signal?.aborted) return { code: 130, events: [] }
   if (purge && (request.action !== "uninstall" || request.args || !request.version || !request.edition)) return purgeFailure(onEvent)
   if (purge && purge !== "preview" && (!purgeDigest.test(purge.digest) || purge.edition !== request.edition ||
     purge.version !== request.version || purge.installDir.replace(/\/+$/, "") !== directory.replace(/\/+$/, ""))) return purgeFailure(onEvent)
@@ -128,6 +133,7 @@ async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => voi
     }
     for (const event of events) {
       await new Promise((resolve) => setTimeout(resolve, request.action === "network" ? 350 : 100))
+      if (signal?.aborted) return { code: 130, events }
       onEvent(event)
     }
     return { code: 0, events }
@@ -205,11 +211,16 @@ async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => voi
   const interrupt = () => { child.kill("SIGINT") }
   const supervised = installerAction || Boolean(purge && purge !== "preview")
   if (supervised) process.on("SIGINT", interrupt)
+  if (signal) {
+    if (signal.aborted) interrupt()
+    else signal.addEventListener("abort", interrupt, { once: true })
+  }
   const code = await new Promise<number>((resolve) => {
     child.on("error", () => resolve(1))
     child.on("close", (value) => resolve(value ?? 1))
   })
   if (supervised) process.off("SIGINT", interrupt)
+  signal?.removeEventListener("abort", interrupt)
   if (pending) consume(pending)
   if (request.lookup) request.lookup.cancel = undefined
   await scripts.cleanup()
@@ -223,10 +234,10 @@ async function run(request: EngineRequest, onEvent: (event: ManagerEvent) => voi
 }
 
 // Only the first successful installation emits "installed". A healthy re-run also exits 0.
-export async function runInteractiveAction(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
+export async function runInteractiveAction(request: EngineRequest, onEvent: (event: ManagerEvent) => void, options: RunOptions = {}): Promise<EngineResult> {
   const result = await run(request, event => {
     if (event.type !== "credential" || request.simulate) onEvent(event)
-  }, request.purge)
+  }, request.purge, options.signal)
   if (request.action === "install" && !request.simulate && result.code === 0 &&
       result.events.some(event => event.type === "finish" && event.ok) && !result.events.some(event => event.type === "failure")) {
     const setup = await runEngine({ action: "credential", lang: request.lang }, () => {})

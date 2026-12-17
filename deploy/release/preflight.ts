@@ -1,6 +1,7 @@
-import { drawMeter, text, truncate, widthOf, type Frame, type StyleInput } from "tui"
+import type { Frame } from "tui"
+import type { ScreenCopy, UiCopy } from "./i18n.js"
+import { drawProgress, type ProgressStep } from "./progress.js"
 import type { ManagerEvent } from "./protocol.js"
-import { spinnerMark } from "./spinner.js"
 
 export function nextPreflightPhase(current: number, event: ManagerEvent): number {
   if (event.type === "stage" && (event.step ?? 0) >= 2) return Math.max(current, 1)
@@ -8,39 +9,31 @@ export function nextPreflightPhase(current: number, event: ManagerEvent): number
   return current
 }
 
-export function drawPreflightChecks(
+export interface PreflightProgressView {
+  running: boolean
+  phase: number
+  edition: string
+  completeDetail: string
+}
+
+export function drawPreflightProgress(
   frame: Frame,
-  x: number,
-  y: number,
-  width: number,
-  labels: readonly string[],
-  running: boolean,
-  phase: number,
-  reduced: boolean,
+  body: { x: number; y: number; columns: number; rows: number },
+  copy: UiCopy,
+  screen: ScreenCopy,
+  view: PreflightProgressView,
 ): number {
-  if (labels.length === 0) return y
-  const active = Math.max(0, Math.min(labels.length - 1, Math.floor(phase)))
-  const mark = running ? spinnerMark(frame, reduced) : ""
-  let row = y
-  for (const [index, label] of labels.entries()) {
-    const done = !running || index < active
-    const current = running && index === active
-    const progressMark = done ? "✓" : current ? mark : "·"
-    const style: StyleInput = done ? frame.theme.success : current ? frame.theme.primary : frame.theme.muted
-    text(frame, x, row++, truncate(`${progressMark} ${label}`, Math.max(1, width)), style)
-  }
-  if (running) {
-    const value = (active + 0.5) / labels.length
-    const percent = `${Math.round(value * 100)}%`
-    const meterColumns = Math.max(0, width - widthOf(percent) - 2)
-    if (meterColumns > 1) {
-      drawMeter(frame, { x, y: row, columns: meterColumns, rows: 1 }, value, {
-        style: frame.theme.primary,
-        track: frame.theme.muted,
-      })
-      text(frame, x + width - widthOf(percent), row, percent, frame.theme.muted)
-      row++
-    }
-  }
-  return row
+  const labels = [screen.installSteps[0], screen.installSteps[1], `${copy.edition}: ${view.edition}`]
+  const active = Math.max(0, Math.min(labels.length - 1, Math.floor(view.phase)))
+  const steps: ProgressStep[] = labels.map((label, index) => ({
+    label,
+    state: !view.running || index < active ? "done" : index === active ? "active" : "pending",
+  }))
+  return drawProgress(frame, body, {
+    running: view.running,
+    label: `${view.running ? copy.checking : screen.readyToInstall} · ${view.edition}`,
+    progress: view.running ? (active + 0.5) / labels.length : 1,
+    detail: view.running ? `${copy.stage} ${active + 1}/${labels.length} · ${labels[active]}` : view.completeDetail,
+    steps,
+  })
 }

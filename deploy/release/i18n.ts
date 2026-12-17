@@ -18,6 +18,7 @@ export interface UiCopy {
   simulationMode: string
   runningInstaller: string
   preparing: string
+  checking: string
   stage: string
   eventUpdates: (count: number) => string
   noChanges: string
@@ -57,7 +58,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "原生安装管理器  /  tui", live: "正在安装", ready: "安装完成", chooseOperation: "选择操作", edition: "版本", core: "Core", full: "Full",
     navigation: "↑↓ 选择   enter 确认   r 刷新   L 语言   esc 退出", simulationMode: "模拟模式 · 不修改主机", runningInstaller: "正在运行内置安装器", preparing: "准备中",
     eventUpdates: (count) => `${count} 个事件更新`, noChanges: "未进行任何更改", returnMenu: "enter 返回菜单", quit: "q 退出", images: (current, total) => `镜像  ${current}/${total}`, layer: "层", networkPassed: "网关健康检查通过", stage: "阶段",
-    simulationComplete: "模拟完成，主机未被修改", installationComplete: "安装完成", failure: (message) => `失败：${message}`,
+    checking: "正在检查", simulationComplete: "模拟完成，主机未被修改", installationComplete: "安装完成", failure: (message) => `失败：${message}`,
     operation: "操作", environment: "模拟环境", simulation: "模拟", production: "生产", checklist: ["预检", "下载", "配置", "健康检查", "启动", "验证"],
     metricImages: "镜像", help: "l 打开语言面板 · c 切换版本 · q 退出",
     stages: { preflight: "检查主机环境", download: "拉取运行时镜像", configure: "写入隔离配置", start: "启动服务" },
@@ -72,7 +73,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "Native install manager  /  tui", live: "Installing", ready: "Installed", chooseOperation: "Choose an operation", edition: "Edition", core: "Core", full: "Full",
     navigation: "↑↓ select   enter open   r refresh   L language   esc quit", simulationMode: "Simulation mode · host untouched", runningInstaller: "Running bundled installer", preparing: "Preparing",
     eventUpdates: (count) => `${count} event updates received`, noChanges: "No changes were made", returnMenu: "enter return to menu", quit: "q quit", images: (current, total) => `Images  ${current}/${total}`, layer: "Layer", networkPassed: "Gateway health check passed", stage: "Stage",
-    simulationComplete: "Simulation completed without changing this host", installationComplete: "Installation completed", failure: (message) => `Failure: ${message}`,
+    checking: "Checking", simulationComplete: "Simulation completed without changing this host", installationComplete: "Installation completed", failure: (message) => `Failure: ${message}`,
     operation: "Operation", environment: "Environment", simulation: "simulation", production: "production", checklist: ["Preflight", "Download", "Configure", "Health check", "Start", "Verify"],
     metricImages: "Images", help: "l open language panel · c toggle edition · q quit",
     stages: { preflight: "Checking host readiness", download: "Pulling runtime images", configure: "Writing isolated configuration", start: "Starting services" },
@@ -87,7 +88,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "Gestor de instalación nativo  /  tui", live: "Instalando", ready: "Instalado", chooseOperation: "Elige una operación", edition: "Edición", core: "Core", full: "Full",
     navigation: "↑↓ elegir   enter abrir   r refrescar   L idioma   esc salir", simulationMode: "Modo simulación · el equipo no se modifica", runningInstaller: "Ejecutando el instalador incluido", preparing: "Preparando",
     eventUpdates: (count) => `${count} actualizaciones de eventos recibidas`, noChanges: "No se realizaron cambios", returnMenu: "enter volver al menú", quit: "q salir", images: (current, total) => `Imágenes  ${current}/${total}`, layer: "Capa", networkPassed: "Comprobación de salud de la puerta de enlace correcta", stage: "Etapa",
-    simulationComplete: "La simulación terminó sin modificar el equipo", installationComplete: "Instalación completada", failure: (message) => `Error: ${message}`,
+    checking: "Comprobando", simulationComplete: "La simulación terminó sin modificar el equipo", installationComplete: "Instalación completada", failure: (message) => `Error: ${message}`,
     operation: "Operación", environment: "Entorno", simulation: "simulación", production: "producción", checklist: ["Precomprobación", "Descarga", "Configuración", "Salud", "Inicio", "Verificación"],
     metricImages: "Imágenes", help: "l abrir panel de idioma · c cambiar edición · q salir",
     stages: { preflight: "Comprobando el equipo", download: "Descargando imágenes de ejecución", configure: "Escribiendo la configuración aislada", start: "Iniciando servicios" },
@@ -102,7 +103,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "Gerenciador nativo de instalação  /  tui", live: "Instalando", ready: "Instalado", chooseOperation: "Escolha uma operação", edition: "Edição", core: "Core", full: "Full",
     navigation: "↑↓ mover   enter abrir   r atualizar   L idioma   esc sair", simulationMode: "Modo de simulação · o host não será alterado", runningInstaller: "Executando o instalador incluído", preparing: "Preparando",
     eventUpdates: (count) => `${count} atualizações de eventos recebidas`, noChanges: "Nenhuma alteração foi feita", returnMenu: "enter voltar ao menu", quit: "q sair", images: (current, total) => `Imagens  ${current}/${total}`, layer: "Camada", networkPassed: "Verificação de integridade do gateway concluída", stage: "Etapa",
-    simulationComplete: "A simulação foi concluída sem alterar este host", installationComplete: "Instalação concluída", failure: (message) => `Falha: ${message}`,
+    checking: "Verificando", simulationComplete: "A simulação foi concluída sem alterar este host", installationComplete: "Instalação concluída", failure: (message) => `Falha: ${message}`,
     operation: "Operação", environment: "Ambiente", simulation: "simulação", production: "produção", checklist: ["Pré-verificação", "Download", "Configuração", "Integridade", "Início", "Verificação"],
     metricImages: "Imagens", help: "l abrir painel de idioma · c alternar edição · q sair",
     stages: { preflight: "Verificando o host", download: "Baixando imagens de runtime", configure: "Gravando a configuração isolada", start: "Iniciando serviços" },
@@ -117,7 +118,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "Gestionnaire d’installation natif  /  tui", live: "Installation en cours", ready: "Installation terminée", chooseOperation: "Choisissez une opération", edition: "Édition", core: "Core", full: "Full",
     navigation: "↑↓ choix   enter ouvrir   r actualiser   L langue   esc quitter", simulationMode: "Mode simulation · l’hôte reste inchangé", runningInstaller: "Exécution de l’installeur intégré", preparing: "Préparation",
     eventUpdates: (count) => `${count} mises à jour reçues`, noChanges: "Aucune modification effectuée", returnMenu: "enter revenir au menu", quit: "q quitter", images: (current, total) => `Images  ${current}/${total}`, layer: "Couche", networkPassed: "Vérification de santé de la passerelle réussie", stage: "Étape",
-    simulationComplete: "Simulation terminée sans modifier cet hôte", installationComplete: "Installation terminée", failure: (message) => `Échec : ${message}`,
+    checking: "Vérification", simulationComplete: "Simulation terminée sans modifier cet hôte", installationComplete: "Installation terminée", failure: (message) => `Échec : ${message}`,
     operation: "Opération", environment: "Environnement", simulation: "simulation", production: "production", checklist: ["Précontrôle", "Téléchargement", "Configuration", "Santé", "Démarrage", "Vérification"],
     metricImages: "Images", help: "l ouvrir le panneau de langue · c changer d’édition · q quitter",
     stages: { preflight: "Vérification de l’hôte", download: "Téléchargement des images d’exécution", configure: "Écriture de la configuration isolée", start: "Démarrage des services" },
@@ -132,7 +133,7 @@ const copies: Record<Locale, UiCopy> = {
     subtitle: "ネイティブインストールマネージャー  /  tui", live: "インストール中", ready: "インストール完了", chooseOperation: "操作を選択", edition: "エディション", core: "Core", full: "Full",
     navigation: "↑↓ 選択   enter 決定   r 更新   L 言語   esc 終了", simulationMode: "シミュレーション · ホストは変更されません", runningInstaller: "組み込みインストーラーを実行中", preparing: "準備中",
     eventUpdates: (count) => `${count} 件のイベント更新を受信`, noChanges: "変更はありません", returnMenu: "enter メニューに戻る", quit: "q 終了", images: (current, total) => `イメージ  ${current}/${total}`, layer: "レイヤー", networkPassed: "ゲートウェイのヘルスチェックに成功", stage: "ステージ",
-    simulationComplete: "シミュレーションが完了しました。ホストは変更されていません", installationComplete: "インストールが完了しました", failure: (message) => `失敗：${message}`,
+    checking: "確認中", simulationComplete: "シミュレーションが完了しました。ホストは変更されていません", installationComplete: "インストールが完了しました", failure: (message) => `失敗：${message}`,
     operation: "操作", environment: "環境", simulation: "シミュレーション", production: "本番", checklist: ["事前確認", "ダウンロード", "構成", "ヘルスチェック", "起動", "検証"],
     metricImages: "イメージ", help: "l 言語パネルを開く · c エディション切替 · q 終了",
     stages: { preflight: "ホストの準備状態を確認", download: "実行イメージを取得", configure: "分離構成を書き込み", start: "サービスを起動" },
@@ -209,7 +210,9 @@ export interface ScreenCopy {
   languageTitle: string
   languageDescription: string
   applyLanguage: string
-  cancelLanguage: string
+  cancel: string
+  cancelling: string
+  cancelled: string
 }
 
 const screenCopies: Record<Locale, ScreenCopy> = {
@@ -262,7 +265,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["检查主机环境", "校验发布文件", "验证容器运行环境", "拉取镜像", "准备数据卷", "启动并检查服务", "保存安装状态"],
     confirmAction: "确认执行", preflightTitle: "安装前检查", preflightDescription: "确认主机环境和安装参数，然后开始安装。", readyToInstall: "可以开始安装", completeTitle: "安装完成",
     credentialHint: "请保存此凭证，用它创建首位管理员。离开此页面后不再显示。", credentialSimulation: "模拟凭证仅供演示。", copyCredential: "复制凭证", copied: "已复制",
-    openAddress: "打开访问地址", backHome: "返回首页", errorTitle: "安装失败", retry: "重试", languageTitle: "选择语言", languageDescription: "使用 ↑↓ 选择语言，按 Enter 应用。", applyLanguage: "应用语言", cancelLanguage: "取消",
+    openAddress: "打开访问地址", backHome: "返回首页", errorTitle: "安装失败", retry: "重试", languageTitle: "选择语言", languageDescription: "使用 ↑↓ 选择语言，按 Enter 应用。", applyLanguage: "应用语言", cancel: "取消", cancelling: "正在取消，请稍候…", cancelled: "安装已取消，可稍后继续。",
   },
   "en-US": {
     editionTitle: "Choose an edition",
@@ -313,7 +316,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["Check host", "Verify release", "Check container runtime", "Pull images", "Prepare volumes", "Start and check services", "Save installation state"],
     confirmAction: "Confirm action", preflightTitle: "Preflight", preflightDescription: "Review host readiness and install settings before starting.", readyToInstall: "Ready to install", completeTitle: "Installation complete",
     credentialHint: "Save this credential to create the first administrator. It will not be shown again after initialization.", credentialSimulation: "This is a simulate-only example, not a real credential.", copyCredential: "Copy credential", copied: "Copied",
-    openAddress: "Open address", backHome: "Return home", errorTitle: "Installation failed", retry: "Retry", languageTitle: "Choose language", languageDescription: "Use ↑↓ to choose a language, then press Enter to apply.", applyLanguage: "Apply language", cancelLanguage: "Cancel",
+    openAddress: "Open address", backHome: "Return home", errorTitle: "Installation failed", retry: "Retry", languageTitle: "Choose language", languageDescription: "Use ↑↓ to choose a language, then press Enter to apply.", applyLanguage: "Apply language", cancel: "Cancel", cancelling: "Cancelling, please wait…", cancelled: "Installation cancelled. You can resume later.",
   },
   "es-ES": {
     editionTitle: "Elige una edición",
@@ -364,7 +367,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["Comprobar el equipo", "Verificar la versión", "Comprobar el entorno Docker", "Descargar imágenes", "Preparar volúmenes", "Iniciar y comprobar servicios", "Guardar el estado"],
     confirmAction: "Confirmar acción", preflightTitle: "Precomprobación", preflightDescription: "Revisa el equipo y la configuración antes de comenzar.", readyToInstall: "Listo para instalar", completeTitle: "Instalación completada",
     credentialHint: "Guarda esta credencial para crear el primer administrador. No volverá a mostrarse tras la inicialización.", credentialSimulation: "Este es un ejemplo de simulate, no una credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
-    openAddress: "Abrir dirección", backHome: "Volver al inicio", errorTitle: "Error de instalación", retry: "Reintentar", languageTitle: "Elegir idioma", languageDescription: "Usa ↑↓ para elegir un idioma y pulsa Enter para aplicarlo.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
+    openAddress: "Abrir dirección", backHome: "Volver al inicio", errorTitle: "Error de instalación", retry: "Reintentar", languageTitle: "Elegir idioma", languageDescription: "Usa ↑↓ para elegir un idioma y pulsa Enter para aplicarlo.", applyLanguage: "Aplicar idioma", cancel: "Cancelar", cancelling: "Cancelando, espera…", cancelled: "Instalación cancelada. Puedes reanudarla más tarde.",
   },
   "pt-BR": {
     editionTitle: "Escolha uma edição",
@@ -415,7 +418,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["Verificar o host", "Validar a versão", "Verificar o ambiente Docker", "Baixar imagens", "Preparar volumes", "Iniciar e verificar serviços", "Salvar o estado"],
     confirmAction: "Confirmar ação", preflightTitle: "Pré-verificação", preflightDescription: "Revise o host e as configurações antes de iniciar.", readyToInstall: "Pronto para instalar", completeTitle: "Instalação concluída",
     credentialHint: "Salve esta credencial para criar o primeiro administrador. Ela não será exibida novamente após a inicialização.", credentialSimulation: "Este é um exemplo somente do simulate, não uma credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
-    openAddress: "Abrir endereço", backHome: "Voltar ao início", errorTitle: "Falha na instalação", retry: "Tentar novamente", languageTitle: "Escolher idioma", languageDescription: "Use ↑↓ para escolher um idioma e pressione Enter para aplicar.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
+    openAddress: "Abrir endereço", backHome: "Voltar ao início", errorTitle: "Falha na instalação", retry: "Tentar novamente", languageTitle: "Escolher idioma", languageDescription: "Use ↑↓ para escolher um idioma e pressione Enter para aplicar.", applyLanguage: "Aplicar idioma", cancel: "Cancelar", cancelling: "Cancelando, aguarde…", cancelled: "Instalação cancelada. Você pode retomá-la mais tarde.",
   },
   "fr-FR": {
     editionTitle: "Choisissez une édition",
@@ -466,7 +469,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["Vérifier l’hôte", "Valider la version", "Vérifier le moteur Docker", "Télécharger les images", "Préparer les volumes", "Démarrer et vérifier les services", "Enregistrer l’état"],
     confirmAction: "Confirmer l’action", preflightTitle: "Précontrôle", preflightDescription: "Vérifiez l’hôte et les paramètres avant de commencer.", readyToInstall: "Prêt à installer", completeTitle: "Installation terminée",
     credentialHint: "Enregistrez cet identifiant pour créer le premier administrateur. Il ne sera plus affiché après l’initialisation.", credentialSimulation: "Ceci est un exemple de simulation, pas un identifiant réel.", copyCredential: "Copier l’identifiant", copied: "Copié",
-    openAddress: "Ouvrir l’adresse", backHome: "Retour à l’accueil", errorTitle: "Échec de l’installation", retry: "Réessayer", languageTitle: "Choisir la langue", languageDescription: "Utilisez ↑↓ puis appuyez sur Entrée pour appliquer.", applyLanguage: "Appliquer la langue", cancelLanguage: "Annuler",
+    openAddress: "Ouvrir l’adresse", backHome: "Retour à l’accueil", errorTitle: "Échec de l’installation", retry: "Réessayer", languageTitle: "Choisir la langue", languageDescription: "Utilisez ↑↓ puis appuyez sur Entrée pour appliquer.", applyLanguage: "Appliquer la langue", cancel: "Annuler", cancelling: "Annulation en cours…", cancelled: "Installation annulée. Vous pourrez reprendre plus tard.",
   },
   "ja-JP": {
     editionTitle: "インストールするエディションを選択",
@@ -517,7 +520,7 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     installSteps: ["ホストを確認", "リリースを検証", "コンテナ環境を確認", "イメージを取得", "ボリュームを準備", "サービスを起動して確認", "インストール状態を保存"],
     confirmAction: "操作を確認", preflightTitle: "事前確認", preflightDescription: "開始前にホストの準備状態と設定を確認します。", readyToInstall: "インストール可能", completeTitle: "インストール完了",
     credentialHint: "この認証情報を保存して最初の管理者を作成してください。初期化後は再表示されません。", credentialSimulation: "シミュレーション用のサンプルです。", copyCredential: "認証情報をコピー", copied: "コピーしました",
-    openAddress: "アドレスを開く", backHome: "ホームに戻る", errorTitle: "インストールに失敗しました", retry: "再試行", languageTitle: "言語を選択", languageDescription: "↑↓ で選択し、Enter で適用します。", applyLanguage: "言語を適用", cancelLanguage: "キャンセル",
+    openAddress: "アドレスを開く", backHome: "ホームに戻る", errorTitle: "インストールに失敗しました", retry: "再試行", languageTitle: "言語を選択", languageDescription: "↑↓ で選択し、Enter で適用します。", applyLanguage: "言語を適用", cancel: "キャンセル", cancelling: "キャンセルしています…", cancelled: "インストールをキャンセルしました。後で再開できます。",
   },
 }
 

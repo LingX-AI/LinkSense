@@ -160,6 +160,41 @@ sleep 0.2
   }
 })
 
+test("an interactive installation can be cancelled with its abort signal", async () => {
+  const original = { ...embeddedScripts }
+  const listeners = process.listenerCount("SIGINT")
+  try {
+    embeddedScripts["linksense-installer.sh"] = `#!/bin/sh
+trap 'exit 130' INT
+trap 'echo port 18166 >&3' EXIT
+echo 'image POSTGRES origin' >&3
+sleep 0.2
+`
+    const controller = new AbortController()
+    const result = await runInteractiveAction({ action: "install" }, event => {
+      if (event.type === "image") controller.abort()
+    }, { signal: controller.signal })
+    assert.equal(result.code, 130)
+    assert.deepEqual(result.events.at(-1), { type: "port", port: 18166 })
+    assert.equal(process.listenerCount("SIGINT"), listeners)
+  } finally {
+    for (const key of Object.keys(embeddedScripts)) delete embeddedScripts[key]
+    Object.assign(embeddedScripts, original)
+  }
+})
+
+test("a simulated installation stops promptly when cancelled", async () => {
+  const controller = new AbortController()
+  const events: string[] = []
+  const result = await runInteractiveAction({ action: "install", simulate: true }, event => {
+    events.push(event.type)
+    if (event.type === "stage") controller.abort()
+  }, { signal: controller.signal })
+  assert.equal(result.code, 130)
+  assert.deepEqual(events, ["stage"])
+  assert.ok(events.length < simulationEvents("core").length)
+})
+
 test("real image completion and stage events come through intact even across partial reads", async () => {
   const original = { ...embeddedScripts }
   try {

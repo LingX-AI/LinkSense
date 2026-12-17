@@ -5,7 +5,7 @@ import { confirmationChoices, errorChoices, moveChoice } from "./controls.js"
 import { previewUninstall, runEngine, runInteractiveAction, type PurgeScope } from "./engine.js"
 import { drawInstallProgress } from "./install-progress.js"
 import { drawNetworkCheck } from "./network.js"
-import { drawPreflightChecks, nextPreflightPhase } from "./preflight.js"
+import { drawPreflightProgress, nextPreflightPhase } from "./preflight.js"
 import { busyLabel, spinnerMark } from "./spinner.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
@@ -55,6 +55,8 @@ interface State {
   stage: string
   progress: number
   preflightPhase: number
+  cancelling: boolean
+  notice?: string
   imageCurrent: number
   imageTotal: number
   networkResults: ManagerEvent[]
@@ -168,9 +170,9 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
   const separate = !!identity && widthOf("● " + label + identity) > room
   text(frame, x, y + 1, fit("● " + label + (separate ? "" : identity), room),
     host.code === "ready" ? green : help ? danger : accent)
-  const release = state.latest ? screen.latest + "  " + state.latest : state.lookup === "checking" ? busyLabel(frame, screen.checking, reduced)
+  const release = state.notice ? state.notice : state.latest ? screen.latest + "  " + state.latest : state.lookup === "checking" ? busyLabel(frame, screen.checking, reduced)
     : state.lookup === "failed" ? screen.updateFailed : state.lookup === "current" ? screen.current : ""
-  text(frame, x, y + 2, fit(separate ? identity.slice(5) : release, room), state.upgrade ? green : muted)
+  text(frame, x, y + 2, fit(separate ? identity.slice(5) : release, room), state.notice ? accent : state.upgrade ? green : muted)
 
   const top = compact ? 4 : 6
   const nav = widthOf(copy.navigation) <= width - 4 ? copy.navigation : "↑↓   enter   esc   L"
@@ -217,28 +219,18 @@ function renderEdition(frame: Frame, state: State, copy: ReturnType<typeof copyF
 
 function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>) {
   const body = header(frame, copy, screen.preflightTitle, state.simulate)
-  const room = Math.max(1, body.columns - 4)
   const selected = copy.actions[state.actions[state.index]]
-  const nav = state.running ? copy.preparing : "↑↓   enter   esc " + screen.back
-  const bodyEnd = frame.rect.rows - wrap(nav, room).length - (state.running ? 0 : 2)
-  const target = state.plan ? `LinkSense ${state.plan.version}   ${state.address}` : state.simulate ? copy.simulationMode : copy.production
-  const targetLines = wrap(target, room)
-  const description = wrap(screen.preflightDescription, room)
-  let y = body.y + 1
-  const checks = [screen.installSteps[0], screen.installSteps[1], `${copy.edition}: ${copy[state.edition]}`]
-  const summaryY = bodyEnd - targetLines.length
-  const progressRows = state.running ? 1 : 0
-  if (y + description.length + checks.length + progressRows + 3 <= summaryY) {
-    text(frame, 2, y++, fit(selected.label, room), { ...white, bold: true })
-    for (const line of description) text(frame, 2, y++, line, muted)
-    y++
+  const completeDetail = state.plan ? `LinkSense ${state.plan.version}   ${state.address}` : state.simulate ? copy.simulationMode : copy.production
+  const next = drawPreflightProgress(frame, body, copy, screen, {
+    running: state.running, phase: state.preflightPhase, edition: copy[state.edition], completeDetail,
+  })
+  if (state.running) {
+    const reduced = process.env.REDUCE_MOTION === "1"
+    footer(frame, frame.rect.rows - 1, state.cancelling ? busyLabel(frame, screen.cancelling, reduced) : `esc ${screen.cancel}`)
+    return
   }
-  y = drawPreflightChecks(frame, 2, y, room, checks, state.running, state.preflightPhase, process.env.REDUCE_MOTION === "1")
-  const activeCheck = checks[Math.min(state.preflightPhase, checks.length - 1)]
-  if (y < summaryY) text(frame, 2, y++, fit(state.running ? activeCheck : screen.readyToInstall, room), state.running ? muted : green)
-  for (const line of targetLines.slice(0, Math.max(0, bodyEnd - y))) text(frame, 2, y++, line, white)
-  if (!state.running) y = menu(frame, Math.min(y + 1, bodyEnd), state.choice, [selected.label, copy.edition])
-  footer(frame, y + 1, nav)
+  const y = menu(frame, Math.min(next + 1, frame.rect.rows - 4), state.choice, [selected.label, copy.edition])
+  footer(frame, y + 1, `↑↓   enter   esc ${screen.backHome} · L`)
 }
 
 function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, spring: ReturnType<typeof createSpring>) {
@@ -259,6 +251,7 @@ function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyF
     installStep: state.installStep, imageCurrent: state.imageCurrent, imageTotal: state.imageTotal,
     edition: copy[state.edition],
   })
+  footer(frame, frame.rect.rows - 1, state.cancelling ? busyLabel(frame, screen.cancelling, reduced) : `esc ${screen.cancel}`)
 }
 
 function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, locale: Locale) {
@@ -376,7 +369,7 @@ function renderError(frame: Frame, state: State, copy: ReturnType<typeof copyFor
 
 function renderLanguage(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, currentLocale: Locale) {
   const body = header(frame, copy, screen.languageTitle, state.simulate)
-  const nav = `enter ${screen.applyLanguage} · esc ${screen.cancelLanguage}`
+  const nav = `enter ${screen.applyLanguage} · esc ${screen.cancel}`
   const room = Math.max(1, body.columns - 4)
   const space = Math.max(1, frame.rect.rows - body.y - wrap(nav, room).length - 2)
   const first = Math.max(0, state.languageIndex - space + 1)
@@ -448,7 +441,7 @@ function renderChoices(frame: Frame, state: State, copy: ReturnType<typeof copyF
     }
     const more = scope && state.page + 1 < state.pages
     const labels = confirmationChoices(action, !!scope).map(id =>
-      id === "cancel" ? screen.cancelLanguage : id === "execute" ? selected.label : more ? screen.next : screen[id])
+      id === "cancel" ? screen.cancel : id === "execute" ? selected.label : more ? screen.next : screen[id])
     row = menu(frame, row + 1, state.choice, labels, scope && !more ? 1 : -1)
   }
   const page = state.purge && state.pages > 1 ? "  " + (state.page + 1) + "/" + state.pages : ""
@@ -480,7 +473,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     screen: "home", languageReturn: "home", languageIndex: supportedLocales.indexOf(locale), index: 0, simulate, edition: initialEdition,
     host: { type: "status", code: simulate ? "fresh" : "unknown" }, actions: [], issue: { code: "unknown" },
     running: false, ok: true, initialInstall: false, title: "", status: "", stage: "", progress: 0,
-    preflightPhase: 0,
+    preflightPhase: 0, cancelling: false,
     networkResults: [],
     choice: 0, purged: false, page: 0, pages: 1,
     imageCurrent: 0, imageTotal: 0, installStep: 0, credentialCopied: false,
@@ -520,6 +513,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   let lookup: { cancel?: () => void } | undefined
   let readiness: ReturnType<typeof setTimeout> | undefined
   let engineAction: DockerSetup | undefined
+  let activeAbort: AbortController | undefined
   const cancelLookup = () => {
     revision++
     clearTimeout(readiness)
@@ -585,6 +579,8 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     state.screen = "home"
     state.title = ""
     state.plan = undefined
+    state.cancelling = false
+    state.notice = undefined
     setHost(state.host)
     state.index = 0
     state.actions = actionsFor(state.host)
@@ -607,6 +603,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       }
     }
     state.running = false
+    state.cancelling = false
     state.screen = "error"
     app.redraw()
   }
@@ -617,12 +614,24 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     state.plan = undefined
     state.running = !simulate
     state.preflightPhase = 0
+    state.cancelling = false
     app.redraw()
     if (simulate) return
+    const controller = new AbortController()
+    activeAbort = controller
     state.setup = undefined
     if (process.platform === "linux") {
       const action = await linuxEngine("probe")
+      if (controller.signal.aborted) {
+        if (activeAbort === controller) activeAbort = undefined
+        state.running = false
+        state.cancelling = false
+        state.screen = "edition"
+        app.redraw()
+        return
+      }
       if (action === "install" || action === "start") {
+        if (activeAbort === controller) activeAbort = undefined
         state.setup = { kind: action }
         return showError([], action === "install" ? "docker_missing" : "docker_unreachable")
       }
@@ -633,7 +642,16 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
         state.preflightPhase = phase
         if (state.screen === "preflight") app.redraw()
       }
-    })
+    }, { signal: controller.signal })
+    if (activeAbort === controller) activeAbort = undefined
+    if (controller.signal.aborted) {
+      state.running = false
+      state.cancelling = false
+      state.screen = "edition"
+      state.plan = undefined
+      app.redraw()
+      return
+    }
     state.running = false
     state.plan = approvedInstallation(plan.events, port, version)
     if (plan.code !== 0 || !state.plan) {
@@ -692,6 +710,8 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   const resetRunState = (selected: ActionId) => {
     const copy = copyFor(currentLocale)
     state.running = true
+    state.cancelling = false
+    state.notice = undefined
     state.screen = "running"
     state.ok = true
     state.initialInstall = false
@@ -777,11 +797,30 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     }
     const target = selected === "install" ? state.plan : selected === "upgrade" ? state.upgrade : undefined
     if (selected === "upgrade" && !target) return showError([], "host_changed")
+    const controller = selected === "install" ? new AbortController() : undefined
+    activeAbort = controller
     const result = await runInteractiveAction({
       action: selected, edition: state.edition, simulate, lang: currentLocale, ...target,
       args: selected === "status" ? ["status", "--overview"] : undefined,
       ...(purge ? { purge, version: purge.version } : {}),
-    }, handleEvent)
+    }, handleEvent, controller ? { signal: controller.signal } : undefined)
+    if (activeAbort === controller) activeAbort = undefined
+    if (result.code === 130 && state.cancelling) {
+      state.cancelling = false
+      state.running = false
+      state.title = ""
+      state.plan = undefined
+      state.credential = undefined
+      state.initialInstall = false
+      setHost(simulate ? state.host : await readOverview())
+      state.screen = "home"
+      state.index = 0
+      setActions()
+      state.notice = screenCopy(currentLocale).cancelled
+      app.redraw()
+      if (!simulate) void checkRelease()
+      return
+    }
     if (result.code !== 0 || !state.ok) return showError(events)
     state.purged = !!purge
     const overview = selected === "status" && events.length === 1 && events[0].type === "status" ? events[0] : undefined
@@ -803,8 +842,14 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   setHost(await readOverview())
   setActions()
   const launch = () => runApp({ rows: 19, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
-    // Keep the supervisor alive while the bundled installer holds the installation lock.
-    if (state.running && !simulate) return true
+    if (state.running) {
+      if (matchesShortcut(key, "escape") && !state.cancelling && activeAbort) {
+        state.cancelling = true
+        activeAbort.abort()
+        app.redraw()
+      }
+      return true
+    }
     if (matchesShortcut(key, "q") || matchesShortcut(key, "ctrl+c")) {
       closed = true
       cancelLookup()
@@ -813,7 +858,10 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       app.stop()
       return true
     }
-    if (state.running) return true
+    if (state.notice) {
+      state.notice = undefined
+      app.redraw()
+    }
     const direction = matchesShortcut(key, "up") ? -1 : matchesShortcut(key, "down") ? 1 : 0
     const enter = matchesShortcut(key, "enter")
     const escape = matchesShortcut(key, "escape")
