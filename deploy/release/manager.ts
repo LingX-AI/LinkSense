@@ -1,6 +1,7 @@
 import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
 import { clear, drawMeter, createSpring, defaultTheme, drawBox, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
 import { runEngine, runInteractiveAction } from "./engine.js"
+import { drawNetworkCheck } from "./network.js"
 import { copyFor, resolveLocale, screenCopy, supportedLocales, type ActionId, type Locale } from "./i18n.js"
 import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, type Host, type Upgrade } from "./home.js"
 import { failureAdvice } from "./failures.js"
@@ -49,6 +50,8 @@ interface State {
   layerTotal: number
   rate: string
   eventCount: number
+  networkStarted: number
+  networkResults: ManagerEvent[]
   installStep: number
   host: Host
   actions: ActionId[]
@@ -100,13 +103,13 @@ function lines(value: string, width: number): string[] {
   return result.length ? result : [""]
 }
 
-function header(frame: Frame, width: number, copy: ReturnType<typeof copyFor>, title: string, simulate: boolean) {
+function header(frame: Frame, width: number, copy: ReturnType<typeof copyFor>, title: string, simulate: boolean, elapsed = frame.time) {
   text(frame, 2, 0, "▲ linksense", accent)
   text(frame, 16, 0, "─".repeat(Math.max(8, width - 34)), { fg: "#475569" })
   text(frame, 2, 1, title, { fg: "#f8fafc", bold: true })
   const mode = simulate ? copy.simulation : copy.production
   text(frame, Math.max(2, width - widthOf(mode) - 12), 1, mode, muted)
-  text(frame, Math.max(2, width - 11), 1, clockLabel(frame.time), muted)
+  text(frame, Math.max(2, width - 11), 1, clockLabel(elapsed), muted)
 }
 
 function footer(frame: Frame, y: number, value: string) {
@@ -233,12 +236,14 @@ function renderPreflight(frame: Frame, state: State, copy: ReturnType<typeof cop
 }
 
 function renderRunning(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, spring: ReturnType<typeof createSpring>) {
-  spring.to(state.progress)
-  const progress = spring.update(frame)
   const width = frame.rect.columns
-  header(frame, width, copy, state.title || copy.runningInstaller, state.simulate)
+  const network = state.actions[state.index] === "network"
+  header(frame, width, copy, state.title || copy.runningInstaller, state.simulate, network ? performance.now() - state.networkStarted : frame.time)
   const outer = { x: 1, y: 2, columns: width - 2, rows: frame.rect.rows - 3 }
   const card = drawBox(frame.cells, outer, { border: "rounded" })
+  if (network) return drawNetworkCheck(frame, card, screen, state.networkResults, process.env.REDUCE_MOTION === "1")
+  spring.to(state.progress)
+  const progress = spring.update(frame)
   if (state.actions[state.index] !== "install") {
     text(frame, card.x + 2, card.y + 1, state.title, white)
     text(frame, card.x + 2, card.y + 3, state.status, accent)
@@ -400,6 +405,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     screen: "home", languageReturn: "home", languageIndex: supportedLocales.indexOf(locale), index: 0, simulate, edition: initialEdition,
     host: { type: "status", code: simulate ? "fresh" : "unknown" }, actions: [], issue: { code: "unknown" },
     running: false, ok: true, initialInstall: false, title: "", status: "", stage: "", progress: 0,
+    networkStarted: 0, networkResults: [],
     imageCurrent: 0, imageTotal: 0, layerCurrent: 0, layerTotal: 0, rate: "", eventCount: 0, installStep: 0, credentialCopied: false,
     copyRequested: false, address: `http://localhost:${port ?? 18081}`,
   }
@@ -606,6 +612,10 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     state.layerTotal = 0
     state.rate = ""
     state.eventCount = 0
+    if (selected === "network") {
+      state.networkStarted = performance.now()
+      state.networkResults = []
+    }
     state.installStep = 0
     state.credential = undefined
     state.credentialCopied = false
@@ -629,6 +639,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     const handleEvent = (event: ManagerEvent) => {
       events.push(event)
       state.eventCount += 1
+      if (event.type === "network" && selected === "network") state.networkResults.push(event)
       if (event.type === "stage" && (!simulate || selected === "install")) {
         state.installStep = selected === "install" && event.total === 7 ? event.step ?? 0 : 0
         state.stage = event.name

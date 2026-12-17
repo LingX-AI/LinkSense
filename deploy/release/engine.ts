@@ -42,8 +42,13 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     const events: ManagerEvent[] = request.action === "install"
       ? simulationEvents(request.edition ?? "core", resolveLocale(request.lang))
       : [{ type: "finish", ok: true }]
+    if (request.action === "network") {
+      const probes = ["terminal", "docker", "credentials", "pull"]
+      if (request.edition === "full") probes.splice(1, 0, "tokenizer")
+      events.unshift(...probes.map((code): ManagerEvent => ({ type: "network", code, source: "pass" })))
+    }
     for (const event of events) {
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await new Promise((resolve) => setTimeout(resolve, request.action === "network" ? 350 : 100))
       onEvent(event)
     }
     return { code: 0, events }

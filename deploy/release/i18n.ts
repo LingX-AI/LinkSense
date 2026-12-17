@@ -157,6 +157,8 @@ export interface ScreenCopy {
   coreDetail: string
   fullDetail: string
   recheck: string
+  checkingNetwork: string
+  probes: { terminal: string; tokenizer: string; docker: string; credentials: string; pull: string }
   openDocker: string
   installDocker: string
   downloadDocker: string
@@ -212,6 +214,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "智能体工作区、任务、技能和插件",
     fullDetail: "包含 Core，增加内置知识库的文档解析、索引和检索",
     recheck: "重新检查",
+    checkingNetwork: "正在检查网络连接",
+    probes: { terminal: "发布文件访问", tokenizer: "分词器下载", docker: "Docker 引擎", credentials: "Docker 凭证助手", pull: "镜像拉取" },
     openDocker: "打开 Docker Desktop",
     installDocker: "添加 Docker 官方 APT 源，安装并启动 Docker Engine 和 Compose",
     downloadDocker: "下载官方安装包",
@@ -241,6 +245,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "Agent workspaces, tasks, skills and plugins",
     fullDetail: "Core plus document parsing, indexing and knowledge base search",
     recheck: "Recheck",
+    checkingNetwork: "Checking network access",
+    probes: { terminal: "Release files", tokenizer: "Tokenizer download", docker: "Docker Engine", credentials: "Docker credential helper", pull: "Image pull" },
     openDocker: "Open Docker Desktop",
     installDocker: "Add Docker’s official APT source, install Engine and Compose, and start Docker",
     downloadDocker: "Download from Docker",
@@ -270,6 +276,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "Espacios de agentes, tareas, habilidades y complementos",
     fullDetail: "Core con análisis, indexación y búsqueda en la base de conocimiento",
     recheck: "Volver a comprobar",
+    checkingNetwork: "Comprobando la conexión de red",
+    probes: { terminal: "Archivos de la versión", tokenizer: "Descarga del tokenizador", docker: "Motor de Docker", credentials: "Asistente de credenciales de Docker", pull: "Descarga de imágenes" },
     openDocker: "Abrir Docker Desktop",
     installDocker: "Añadir el repositorio APT oficial de Docker, instalar Engine y Compose e iniciar Docker",
     downloadDocker: "Descargar desde Docker",
@@ -299,6 +307,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "Espaços de agentes, tarefas, habilidades e plugins",
     fullDetail: "Core com análise, indexação e busca na base de conhecimento",
     recheck: "Verificar de novo",
+    checkingNetwork: "Verificando a conexão de rede",
+    probes: { terminal: "Arquivos da versão", tokenizer: "Download do tokenizador", docker: "Motor do Docker", credentials: "Auxiliar de credenciais do Docker", pull: "Download de imagens" },
     openDocker: "Iniciar o Docker Desktop",
     installDocker: "Adicionar o repositório APT oficial do Docker, instalar Engine e Compose e iniciar o Docker",
     downloadDocker: "Baixar do site do Docker",
@@ -328,6 +338,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "Espaces de travail des agents, tâches, compétences et extensions",
     fullDetail: "Core avec analyse, indexation et recherche dans la base de connaissances",
     recheck: "Revérifier",
+    checkingNetwork: "Vérification de la connexion réseau",
+    probes: { terminal: "Fichiers de version", tokenizer: "Téléchargement du segmenteur", docker: "Moteur Docker", credentials: "Assistant d’identification Docker", pull: "Téléchargement des images" },
     openDocker: "Ouvrir Docker Desktop",
     installDocker: "Ajouter le dépôt APT officiel de Docker, installer Engine et Compose et démarrer Docker",
     downloadDocker: "Télécharger depuis le site de Docker",
@@ -357,6 +369,8 @@ const screenCopies: Record<Locale, ScreenCopy> = {
     coreDetail: "エージェントのワークスペース、タスク、スキル、プラグイン",
     fullDetail: "Core に加え、ナレッジベースの文書解析、索引作成、検索に対応",
     recheck: "再確認",
+    checkingNetwork: "ネットワーク接続を確認中",
+    probes: { terminal: "リリースファイル", tokenizer: "トークナイザーの取得", docker: "Docker エンジン", credentials: "Docker 認証ヘルパー", pull: "イメージの取得" },
     openDocker: "Docker Desktop を開く",
     installDocker: "Docker 公式 APT リポジトリを追加し、Engine と Compose を導入して Docker を起動",
     downloadDocker: "公式インストーラをダウンロード",
