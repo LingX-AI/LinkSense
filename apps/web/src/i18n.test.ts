@@ -333,10 +333,20 @@ describe("i18n resources", () => {
   it.each(supportedLanguages)(
     "localizes gateway failures and historical JSON in %s",
     (locale) => {
-      for (const code of Object.keys(modelGatewayErrorMessages)) {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (locale !== "zh-CN") fallback.removeResourceBundle(locale, "translation")
+      for (const [code, message] of Object.entries(modelGatewayErrorMessages)) {
         const key = `errors.modelGateway.${code}`
         const translated = i18n.t(key, { lng: locale })
         expect(translated).not.toBe(key)
+        expect(fallback.t(key, { lng: locale })).toBe(
+          i18n.t(key, { lng: "zh-CN" })
+        )
+        expect(
+          getPublicRuntimeMessage(message, "fallback", (candidate) =>
+            i18n.t(candidate, { lng: locale })
+          )
+        ).toBe(translated)
         if (locale !== "zh-CN")
           expect(translated).not.toBe(i18n.t(key, { lng: "zh-CN" }))
         expect(
