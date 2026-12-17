@@ -63,7 +63,7 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose 
       <Dropdown.Portal>
         <Dropdown.Positioner side="right" align="start" sideOffset={5} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }} className="menu-position">
-          <Dropdown.Popup aria-label={label} className="popover mp-effort-menu" onKeyDown={event => {
+          <Dropdown.Popup aria-label={label} className="popover mp-effort-menu" data-browser-occluder="" onKeyDown={event => {
             const choice = choices[shortcutIndex(event)]
             if (!disabled && choice) {
               event.preventDefault()
@@ -171,7 +171,7 @@ export function ReasoningModelPicker({
           <Popover.Positioner side="top" align="end" sideOffset={8} collisionPadding={10}
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             className="menu-position">
-            <Popover.Popup className="popover mp" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
+            <Popover.Popup className="popover mp" data-browser-occluder="" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
               search.current ?? (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
                 if ((event.target as HTMLElement).closest('input, textarea, [role=menu]')) return
                 const choice = visible.filter(item => !item.disabled)[shortcutIndex(event)]

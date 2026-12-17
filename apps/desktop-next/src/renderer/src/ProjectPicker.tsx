@@ -66,7 +66,8 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
 
         <Popover.Portal>
           <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={10} className="menu-position">
-            <Popover.Popup className="popover project-popover" initialFocus={projects.length ? searchRef : true}
+            <Popover.Popup className="popover project-popover" data-browser-occluder=""
+              initialFocus={projects.length ? searchRef : true}
               aria-label={t('chat.project.dialogAria')}>
               {projects.length > 0 && (
                 <label className="project-search">

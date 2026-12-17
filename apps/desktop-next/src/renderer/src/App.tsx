@@ -516,10 +516,8 @@ export function App() {
   }, [enabledProviders, fail, loadProviders, statuses, taskId])
 
   const openProviderSetup = useCallback(
-    (id: AgentId) => {
-      void window.linksense.openWebPage(PROVIDER_SETUP_URLS[id]).catch(fail)
-    },
-    [fail],
+    (id: AgentId) => window.linksense.openWebPage(PROVIDER_SETUP_URLS[id]),
+    [],
   )
 
   const markTaskWorking = useCallback((id: string, working: boolean) => {
@@ -924,7 +922,7 @@ export function App() {
   function showSetup(id: AgentId, draftId?: string) {
     const target = agents.find(item => item.id === id)
     if (target?.runtime) setSetup({ agent: target, draftId })
-    else openProviderSetup(id)
+    else void openProviderSetup(id).catch(fail)
   }
 
   useEffect(() => {
@@ -2011,7 +2009,10 @@ export function App() {
       {setup && <RuntimeSetup
         agent={setup.agent}
         onClose={() => setSetup(null)}
-        onGuide={() => openProviderSetup(setup.agent.id)}
+        onGuide={() => {
+          const id = setup.agent.id
+          void openProviderSetup(id).then(() => setSetup(null), fail)
+        }}
         onReady={async rescan => {
           const id = setup.agent.id
           const found = await loadProviders(rescan)

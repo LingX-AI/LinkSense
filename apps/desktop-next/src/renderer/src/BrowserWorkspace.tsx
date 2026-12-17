@@ -20,6 +20,7 @@ import {
 import {
   emitBrowserAnnotationEvent, focusBrowserAnnotationComposer, subscribeBrowserAnnotationCommands,
 } from './browserAnnotationBridge'
+import { shouldOccludeBrowser, type BrowserOcclusionOverlay, type BrowserOcclusionRect } from './browserOcclusion'
 import { measureViewBounds } from './measureViewBounds'
 import './browserWorkspace.css'
 
@@ -33,7 +34,6 @@ interface InAppBrowserController {
   deactivate: () => void
   hide: () => Promise<void>
   toggle: () => Promise<void>
-  setOccluded: (active: boolean) => void
 }
 
 const InAppBrowserContext = createContext<InAppBrowserController | null>(null)
@@ -50,7 +50,9 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   const previousVisible = useRef(false)
   const previousStateVisible = useRef(false)
   const previousActivation = useRef<number | null>(null)
-  const occluders = useRef(0)
+  const viewport = useRef<BrowserOcclusionRect | null>(null)
+  const occluded = useRef(false)
+  const occlusionFrame = useRef<number | null>(null)
 
   useEffect(() => {
     let subscribed = true
@@ -81,13 +83,65 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
     previousVisible.current = !!state?.visible
   }, [state?.visible])
 
-  const send = useCallback((command: DesktopBrowserCommand) => window.linksense.inAppBrowser(command), [])
-  const setOccluded = useCallback((active: boolean) => {
-    const wasOccluded = occluders.current > 0
-    occluders.current = Math.max(0, occluders.current + (active ? 1 : -1))
-    const occluded = occluders.current > 0
-    if (wasOccluded !== occluded) void send({ type: 'occlude', occluded }).catch(() => undefined)
-  }, [send])
+  const flushOcclusion = useCallback(() => {
+    const overlays: BrowserOcclusionOverlay[] = []
+    for (const element of document.querySelectorAll<HTMLElement>(
+      'dialog[open], [aria-modal="true"], [data-browser-occluder]',
+    )) {
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') continue
+      const rect = element.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) continue
+      overlays.push({
+        modal: element.matches('dialog[open], [aria-modal="true"]'),
+        bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      })
+    }
+    const next = shouldOccludeBrowser(viewport.current, overlays)
+    if (occluded.current === next) return
+    occluded.current = next
+    void window.linksense.inAppBrowser({ type: 'occlude', occluded: next }).catch(() => undefined)
+  }, [])
+  const scheduleOcclusion = useCallback(() => {
+    if (occlusionFrame.current !== null) return
+    occlusionFrame.current = requestAnimationFrame(() => {
+      occlusionFrame.current = null
+      flushOcclusion()
+    })
+  }, [flushOcclusion])
+  const send = useCallback((command: DesktopBrowserCommand) => {
+    if (command.type === 'bounds') {
+      viewport.current = command.bounds
+      flushOcclusion()
+    }
+    return window.linksense.inAppBrowser(command)
+  }, [flushOcclusion])
+
+  useEffect(() => {
+    const observer = new MutationObserver(flushOcclusion)
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        'open', 'aria-modal', 'data-browser-occluder', 'data-open', 'data-closed', 'data-popup-open',
+        'aria-hidden', 'hidden', 'style',
+      ],
+    })
+    window.addEventListener('resize', scheduleOcclusion)
+    document.addEventListener('scroll', scheduleOcclusion, true)
+    flushOcclusion()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', scheduleOcclusion)
+      document.removeEventListener('scroll', scheduleOcclusion, true)
+      if (occlusionFrame.current !== null) {
+        cancelAnimationFrame(occlusionFrame.current)
+        occlusionFrame.current = null
+      }
+    }
+  }, [flushOcclusion, scheduleOcclusion])
+
   const sendAnnotation = useCallback(
     (command: DesktopBrowserAnnotationCommand) => window.linksense.inAppBrowserAnnotation(command),
     [],
@@ -122,8 +176,8 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   useEffect(() => window.linksense.onInAppBrowserAnnotation(onAnnotationEvent), [])
 
   const value = useMemo<InAppBrowserController>(() => ({
-    state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle, setOccluded,
-  }), [state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle, setOccluded])
+    state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle,
+  }), [state, visible, tabActive, send, sendAnnotation, activate, deactivate, hide, toggle])
 
   return <InAppBrowserContext.Provider value={value}>{children}</InAppBrowserContext.Provider>
 }

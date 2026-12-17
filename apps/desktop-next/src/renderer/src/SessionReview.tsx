@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
 import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, List, X } from 'lucide-react'
@@ -7,7 +7,6 @@ import type { Message } from '../../shared/protocol'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
-import { useInAppBrowser } from './BrowserWorkspace'
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 
@@ -152,7 +151,6 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
 
 export function SessionReview(props: Props) {
   const { t } = useTranslation()
-  const browser = useInAppBrowser()
   const { host, taskId, source, projectPath, previewOpen, onOpenChanges } = props
   const project = source === 'local' ? projectPath : null
   const [browse, setBrowse] = useState(false)
@@ -168,12 +166,6 @@ export function SessionReview(props: Props) {
   const panelId = useId()
   const label = t('workspace.reviewTitle')
   const dock = host && wide
-  const overlayOpen = (!dock && open) || diff !== null
-  useEffect(() => {
-    if (!overlayOpen) return
-    browser.setOccluded(true)
-    return () => browser.setOccluded(false)
-  }, [browser.setOccluded, overlayOpen])
   // The available space depends on the resizable sidebar, not just the window.
   useLayoutEffect(() => {
     if (!host) return
@@ -263,7 +255,8 @@ export function SessionReview(props: Props) {
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>
-              <Popover.Popup className="popover session-review" aria-label={label} finalFocus={() => !composing.current}>
+              <Popover.Popup className="popover session-review" data-browser-occluder=""
+                aria-label={label} finalFocus={() => !composing.current}>
                 {open && body()}
               </Popover.Popup>
             </Popover.Positioner>

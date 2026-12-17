@@ -150,7 +150,7 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" side="top" align="end" sideOffset={8} collisionPadding={10}>
-          <Popover.Popup className="popover context-usage-popup">
+          <Popover.Popup className="popover context-usage-popup" data-browser-occluder="">
             <Popover.Title className="context-usage-title">{t('contextUsage.title')}</Popover.Title>
             <div className="context-usage-overview">
               <strong>{t('contextUsage.percentUsed', { percent })}</strong>

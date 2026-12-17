@@ -144,7 +144,8 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
           } }
         }} side="top" align="start" sideOffset={9} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className="popover composer-mention-panel" initialFocus={false} finalFocus={false}>
+          <Popover.Popup className="popover composer-mention-panel" data-browser-occluder=""
+            initialFocus={false} finalFocus={false}>
             {folder && <button type="button" tabIndex={-1} className="composer-command-heading composer-mention-up"
               aria-label={t('workspace.up')} aria-keyshortcuts="ArrowLeft"
               onMouseDown={event => event.preventDefault()} onClick={() => browse(parent)}>

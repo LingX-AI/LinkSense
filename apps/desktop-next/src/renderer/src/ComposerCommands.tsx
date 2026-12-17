@@ -215,6 +215,7 @@ export function useComposerCommands({
           side="top" align="start" sideOffset={7} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
           <Popover.Popup className={'composer-command-panel' + (preview ? ' has-preview' : '')}
+            data-browser-occluder=""
             initialFocus={false} finalFocus={false}>
             <div className="popover composer-command-results">
               {!!visible.length && (

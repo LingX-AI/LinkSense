@@ -155,7 +155,8 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
           side="top" align="start" sideOffset={8} collisionPadding={12}
           collisionBoundary={scroller.current ?? undefined}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className="popover message-selection-popup" initialFocus={false} finalFocus={false}>
+          <Popover.Popup className="popover message-selection-popup" data-browser-occluder=""
+            initialFocus={false} finalFocus={false}>
             {editing ? <QuoteForm text={text} onAdd={note => {
               onQuote?.({ id: crypto.randomUUID(), text, note, ...(source ? { source } : {}) })
               close()
@@ -192,7 +193,7 @@ function QuoteDraftRow({ quote, onChange, onRemove }: {
         <Popover.Portal>
           <Popover.Positioner className="menu-position" side="top" align="start" sideOffset={6} collisionPadding={12}
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-            <Popover.Popup className="popover message-selection-popup">
+            <Popover.Popup className="popover message-selection-popup" data-browser-occluder="">
               <QuoteForm text={quote.text} initialNote={quote.note} onAdd={note => {
                 onChange({ ...quote, note })
                 setOpen(false)

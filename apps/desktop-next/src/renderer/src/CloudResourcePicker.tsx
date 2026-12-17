@@ -215,7 +215,7 @@ export function CloudResourcePicker(props: Props) {
         <Popover.Portal>
           <Popover.Positioner side="top" align="start" sideOffset={6} className="menu-position"
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }} collisionPadding={10}>
-            <Popover.Popup className="popover cloud-resource-panel" aria-label={title}>
+            <Popover.Popup className="popover cloud-resource-panel" data-browser-occluder="" aria-label={title}>
               <ResourceOptions {...props} />
             </Popover.Popup>
           </Popover.Positioner>

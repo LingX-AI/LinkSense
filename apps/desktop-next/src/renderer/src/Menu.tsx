@@ -120,6 +120,7 @@ export function MenuSurface({
     <div
       ref={surfaceRef}
       className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}${className ? ` ${className}` : ''}`}
+      data-browser-occluder=""
       role="menu"
       style={style}
     >
@@ -243,6 +244,7 @@ export function Menu({
             className="menu-position">
             <Dropdown.Popup
               className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}`}
+              data-browser-occluder=""
               data-trigger={className}
               finalFocus={finalFocus}
             >

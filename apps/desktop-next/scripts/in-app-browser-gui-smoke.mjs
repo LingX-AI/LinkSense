@@ -154,6 +154,61 @@ try {
     'The native browser page should return after closing Activity Panel')
   assert.equal((await visibleContents())?.id, nativeBrowser.id,
     'The existing browser page should be reattached without reloading')
+
+  await page.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click()
+  const shortcutsDialog = page.locator('dialog.shortcut-sheet[open]')
+  await shortcutsDialog.waitFor()
+  for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal(await visibleContents(), null, 'A modal dialog must hide the native browser page')
+  await shortcutsDialog.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await shortcutsDialog.waitFor({ state: 'hidden' })
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const view = await visibleContents()
+    if (view && JSON.stringify(view.bounds) === JSON.stringify(expectedBounds)) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.deepEqual((await visibleContents())?.bounds, expectedBounds,
+    'Closing a modal dialog must restore the native browser page')
+
+  await page.locator('.new-task-button').click()
+  const agentTrigger = page.locator('.task-agent-picker > button').first()
+  await agentTrigger.waitFor()
+  await agentTrigger.click()
+  const agentMenu = page.locator('.popover[data-trigger="task-agent-picker"]')
+  await agentMenu.waitFor()
+  const browserSurface = await browser.getByRole('tabpanel').boundingBox()
+  const agentMenuBox = await agentMenu.boundingBox()
+  assert.ok(browserSurface && agentMenuBox)
+  assert.ok(agentMenuBox.x + agentMenuBox.width <= browserSurface.x + 1,
+    'The agent menu should stay outside the browser viewport for this check')
+  assert.ok(await visibleContents(), 'A non-overlapping popover must not hide the native browser page')
+
+  await agentMenu.locator('.popover-item').filter({ hasText: 'DeepSeek Harness' }).click()
+  const setupDialog = page.locator('dialog.runtime-setup[open]')
+  await setupDialog.waitFor()
+  for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal(await visibleContents(), null, 'Runtime setup must hide the native browser page')
+  await app.evaluate(({ session }) => {
+    session.fromPartition('linksense-in-app-browser').webRequest.onBeforeRequest(
+      { urls: ['https://github.com/*'] },
+      (_details, callback) => callback({ cancel: true }),
+    )
+  })
+  await setupDialog.getByRole('button', { name: 'Setup guide', exact: true }).click()
+  await setupDialog.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelector('.browser-address input')?.value.startsWith(
+    'https://github.com/deepseek-ai/deepseek-harness',
+  ))
+  await browser.locator('.browser-tab').last().locator('.browser-tab-close').click()
+  await expectTab('First fixture')
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Browser smoke fixture' }).click()
+  await page.waitForFunction(() => document.querySelector('.composer-area .composer-command-input [role="textbox"]')?.textContent ===
+    'Keep the original composer draft')
+
   await splitter.focus()
   await page.keyboard.press('ArrowRight')
   await page.waitForFunction(previous => {
