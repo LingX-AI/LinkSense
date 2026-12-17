@@ -48,8 +48,12 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
   const scripts = await materializeScripts()
   const events: ManagerEvent[] = []
   const output: string[] = []
-  const args = request.args ?? (request.action === "plan" ? ["--plan"] : request.action === "network" ? ["--check-network"] : [])
   const installerAction = new Set(["plan", "install", "network", "convert", "check-convert", "repair", "resume", "upgrade"]).has(request.action)
+  const args = request.args ?? (installerAction
+    ? request.action === "plan" ? ["--plan"] : request.action === "network" ? ["--check-network"] : []
+    : request.action === "check-update" ? ["upgrade", "--check"]
+      : request.action === "uninstall" ? ["uninstall", "--keep-data"]
+        : request.action === "status" || request.action === "diagnose" ? [request.action, "--json"] : [request.action])
   const file = installerAction ? "linksense-installer.sh" : "linksense-cli.sh"
   const shellAction = request.action === "plan" || request.action === "network" ? "install" : request.action === "check-convert" ? "convert" : request.action
   const environment: NodeJS.ProcessEnv = {
@@ -57,31 +61,52 @@ export async function runEngine(request: EngineRequest, onEvent: (event: Manager
     LINKSENSE_MANAGER_EVENTS: "1",
     LINKSENSE_INSTALL_ACTION: installerAction ? shellAction : "",
     LINKSENSE_CONVERT_CHECK: request.action === "check-convert" ? "true" : "",
-    LINKSENSE_INSTALL_EDITION: request.edition ?? "core",
-    LINKSENSE_MANAGER_MANIFEST: request.manifest ?? "",
-    LINKSENSE_VERSION: request.version ?? "",
-    LINKSENSE_HTTP_PORT: request.port ? String(request.port) : "",
-    LINKSENSE_CLI_LANGUAGE: request.lang ?? "",
+    LINKSENSE_INSTALL_EDITION: request.action === "resume" ? "" : request.edition ?? "core",
+    LINKSENSE_MANAGER_MANIFEST: request.manifest ?? process.env.LINKSENSE_MANAGER_MANIFEST ?? "",
+    LINKSENSE_VERSION: request.version ?? process.env.LINKSENSE_VERSION ?? "",
+    LINKSENSE_HTTP_PORT: request.port ? String(request.port) : process.env.LINKSENSE_HTTP_PORT ?? "",
+    LINKSENSE_CLI_LANGUAGE: request.lang ?? process.env.LINKSENSE_CLI_LANGUAGE ?? "",
   }
-  const child = spawn("/bin/sh", ["-c", "exec 3>&1; exec \"$@\"", "linksense-manager", path.join(scripts.directory, file), ...args], {
+  // The installer sends public events on fd 3. Its ordinary stdout is not an event source.
+  const command = installerAction ? 'exec 3>&1; exec "$@" >/dev/null' : 'exec 3>&1; exec "$@"'
+  const child = spawn("/bin/sh", ["-c", command, "linksense-manager", path.join(scripts.directory, file), ...args], {
     env: environment,
     stdio: ["ignore", "pipe", "pipe"],
   })
-  const consume = (chunk: Buffer, stream: "mixed" | "output") => {
-    for (const line of chunk.toString("utf8").split(/\r?\n/)) {
-      if (!line) continue
-      if (stream === "mixed") {
-        const event = parseManagerEvent(line)
-        if (event) {
-          events.push(event)
-          onEvent(event)
-        }
-      } else output.push(line)
-    }
+  let pending = ""
+  const consume = (line: string) => {
+    const event = parseManagerEvent(line)
+    if (!event || (event.type === "credential" && request.action !== "credential")) return
+    if (event.type === "finish" && (!installerAction || line.trim() !== "installed")) return
+    events.push(event)
+    onEvent(event)
   }
-  child.stdout?.on("data", (chunk: Buffer) => consume(chunk, "mixed"))
-  child.stderr?.on("data", (chunk: Buffer) => consume(chunk, "output"))
-  const code = await new Promise<number>((resolve) => child.on("close", (value) => resolve(value ?? 1)))
+  child.stdout?.on("data", (chunk: Buffer) => {
+    const lines = (pending + chunk.toString("utf8")).split(/\r?\n/)
+    pending = lines.pop() ?? ""
+    for (const line of lines) if (line) consume(line)
+  })
+  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")))
+  const code = await new Promise<number>((resolve) => {
+    child.on("error", () => resolve(1))
+    child.on("close", (value) => resolve(value ?? 1))
+  })
+  if (pending) consume(pending)
   await scripts.cleanup()
-  return { code, events, output: output.join("\n") }
+  return { code, events, output: output.join("").trimEnd() }
+}
+
+// Only the first successful installation emits "installed". A healthy re-run also exits 0.
+export async function runInteractiveAction(request: EngineRequest, onEvent: (event: ManagerEvent) => void): Promise<EngineResult> {
+  const result = await runEngine(request, event => {
+    if (event.type !== "credential" || request.simulate) onEvent(event)
+  })
+  if (request.action === "install" && !request.simulate && result.code === 0 &&
+      result.events.some(event => event.type === "finish" && event.ok) && !result.events.some(event => event.type === "failure")) {
+    const setup = await runEngine({ action: "credential", lang: request.lang }, () => {})
+    const credential = setup.events.find(event => event.type === "credential")
+    if (setup.code === 0 && credential?.type === "credential" && credential.status === "pending") onEvent(credential)
+    else if (setup.code !== 0 || !credential) onEvent({ type: "failure", message: "credential" })
+  }
+  return result
 }

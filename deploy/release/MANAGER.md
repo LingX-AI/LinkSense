@@ -14,7 +14,8 @@ validated shell engine as scripted operations.
 
 Run `./linksense-manager` without an action to open the LinkSense home menu.
 Use the arrow keys to select an operation and Enter to open it. Installation
-opens a preflight page before the progress view. `c` switches Core or Full,
+runs the read-only plan before enabling confirmation. The progress view counts
+verified images and follows the installer’s seven stages. `c` switches Core or Full,
 `l` opens the language picker, and `q` quits. After an operation, Enter returns
 to Home. The menu includes installation, status, diagnostics, network, service
 lifecycle, resume, upgrade, repair, edition conversion, address, credential
@@ -32,7 +33,8 @@ before opening it. The default is Simplified Chinese, matching the shell install
 The progress screen shows the current stage, animated progress, image and
 layer counts, download rate and the final result. The initial-install completion
 page displays the initialization credential once and offers `p` to copy it.
-Other operations never display that credential. Interactive simulation never
+Repeating an installation before or after administrator setup does not display
+that credential. Returning home clears it from the interactive state. Interactive simulation never
 touches Docker, the network or the filesystem.
 
 ## Simulation
@@ -77,8 +79,9 @@ node scripts/prepare-manager-bootstrap.mjs ./manager-packages
 ```
 
 The packaging step creates macOS and Linux AMD64 and ARM64 archives, checksum
-metadata and the bootstrap launcher. Cross compilation requires the matching
-`scriptc` target toolchain.
+metadata and the bootstrap launcher. Cross compilation requires Zig and the macOS SDK on a Mac. The pinned
+`scriptc` runtime packs provide both architectures. The Linux archives use
+static musl executables so the host does not need a specific glibc version.
 
 ## Verify a candidate
 

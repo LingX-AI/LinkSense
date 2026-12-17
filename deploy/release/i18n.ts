@@ -157,6 +157,10 @@ export interface ScreenCopy {
   tools: string
   host: string
   notInstalled: string
+  installed: string
+  pending: string
+  installedVersion: string
+  installSteps: string[]
   latest: string
   preflightTitle: string
   preflightDescription: string
@@ -179,36 +183,48 @@ export interface ScreenCopy {
 const screenCopies: Record<Locale, ScreenCopy> = {
   "zh-CN": {
     welcome: "欢迎使用 LinkSense", operations: "常用操作", tools: "工具", host: "主机状态", notInstalled: "尚未安装", latest: "最新版本",
+    installed: "已安装", pending: "安装未完成", installedVersion: "已安装版本",
+    installSteps: ["检查主机环境", "校验发布文件", "验证容器运行环境", "拉取镜像", "准备数据卷", "启动并检查服务", "保存安装状态"],
     preflightTitle: "安装前检查", preflightDescription: "确认主机环境和安装参数，然后开始安装。", readyToInstall: "可以开始安装", completeTitle: "安装完成",
     credentialHint: "请保存此 credential，用它创建第一个管理员。初始化后不会再次显示。", credentialSimulation: "这是 simulate 使用的示例值，不是真实凭据。", copyCredential: "复制 credential", copied: "已复制",
     openAddress: "打开访问地址", backHome: "返回首页", errorTitle: "安装失败", retry: "重试", languageTitle: "选择语言", languageDescription: "使用 ↑↓ 选择语言，按 Enter 应用。", applyLanguage: "应用语言", cancelLanguage: "取消",
   },
   "en-US": {
     welcome: "Welcome to LinkSense", operations: "Operations", tools: "Tools", host: "Host status", notInstalled: "Not installed", latest: "Latest release",
+    installed: "Installed", pending: "Setup pending", installedVersion: "Installed version",
+    installSteps: ["Check host", "Verify release", "Check container runtime", "Pull images", "Prepare volumes", "Start and check services", "Save installation state"],
     preflightTitle: "Preflight", preflightDescription: "Review host readiness and install settings before starting.", readyToInstall: "Ready to install", completeTitle: "Installation complete",
     credentialHint: "Save this credential to create the first administrator. It will not be shown again after initialization.", credentialSimulation: "This is a simulate-only example, not a real credential.", copyCredential: "Copy credential", copied: "Copied",
     openAddress: "Open address", backHome: "Return home", errorTitle: "Installation failed", retry: "Retry", languageTitle: "Choose language", languageDescription: "Use ↑↓ to choose a language, then press Enter to apply.", applyLanguage: "Apply language", cancelLanguage: "Cancel",
   },
   "es-ES": {
     welcome: "Bienvenido a LinkSense", operations: "Operaciones", tools: "Herramientas", host: "Estado del equipo", notInstalled: "No instalado", latest: "Última versión",
+    installed: "Instalado", pending: "Instalación pendiente", installedVersion: "Versión instalada",
+    installSteps: ["Comprobar el equipo", "Verificar la versión", "Comprobar el entorno Docker", "Descargar imágenes", "Preparar volúmenes", "Iniciar y comprobar servicios", "Guardar el estado"],
     preflightTitle: "Precomprobación", preflightDescription: "Revisa el equipo y la configuración antes de comenzar.", readyToInstall: "Listo para instalar", completeTitle: "Instalación completada",
     credentialHint: "Guarda esta credencial para crear el primer administrador. No volverá a mostrarse tras la inicialización.", credentialSimulation: "Este es un ejemplo de simulate, no una credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
     openAddress: "Abrir dirección", backHome: "Volver al inicio", errorTitle: "Error de instalación", retry: "Reintentar", languageTitle: "Elegir idioma", languageDescription: "Usa ↑↓ para elegir un idioma y pulsa Enter para aplicarlo.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
   },
   "pt-BR": {
     welcome: "Bem-vindo ao LinkSense", operations: "Operações", tools: "Ferramentas", host: "Status do host", notInstalled: "Não instalado", latest: "Versão mais recente",
+    installed: "Instalado", pending: "Instalação pendente", installedVersion: "Versão instalada",
+    installSteps: ["Verificar o host", "Validar a versão", "Verificar o ambiente Docker", "Baixar imagens", "Preparar volumes", "Iniciar e verificar serviços", "Salvar o estado"],
     preflightTitle: "Pré-verificação", preflightDescription: "Revise o host e as configurações antes de iniciar.", readyToInstall: "Pronto para instalar", completeTitle: "Instalação concluída",
     credentialHint: "Salve esta credencial para criar o primeiro administrador. Ela não será exibida novamente após a inicialização.", credentialSimulation: "Este é um exemplo somente do simulate, não uma credencial real.", copyCredential: "Copiar credencial", copied: "Copiada",
     openAddress: "Abrir endereço", backHome: "Voltar ao início", errorTitle: "Falha na instalação", retry: "Tentar novamente", languageTitle: "Escolher idioma", languageDescription: "Use ↑↓ para escolher um idioma e pressione Enter para aplicar.", applyLanguage: "Aplicar idioma", cancelLanguage: "Cancelar",
   },
   "fr-FR": {
     welcome: "Bienvenue dans LinkSense", operations: "Opérations", tools: "Outils", host: "État de l’hôte", notInstalled: "Non installé", latest: "Dernière version",
+    installed: "Installé", pending: "Installation en attente", installedVersion: "Version installée",
+    installSteps: ["Vérifier l’hôte", "Valider la version", "Vérifier le moteur Docker", "Télécharger les images", "Préparer les volumes", "Démarrer et vérifier les services", "Enregistrer l’état"],
     preflightTitle: "Précontrôle", preflightDescription: "Vérifiez l’hôte et les paramètres avant de commencer.", readyToInstall: "Prêt à installer", completeTitle: "Installation terminée",
     credentialHint: "Enregistrez cet identifiant pour créer le premier administrateur. Il ne sera plus affiché après l’initialisation.", credentialSimulation: "Ceci est un exemple de simulation, pas un identifiant réel.", copyCredential: "Copier l’identifiant", copied: "Copié",
     openAddress: "Ouvrir l’adresse", backHome: "Retour à l’accueil", errorTitle: "Échec de l’installation", retry: "Réessayer", languageTitle: "Choisir la langue", languageDescription: "Utilisez ↑↓ puis appuyez sur Entrée pour appliquer.", applyLanguage: "Appliquer la langue", cancelLanguage: "Annuler",
   },
   "ja-JP": {
     welcome: "LinkSense へようこそ", operations: "操作", tools: "ツール", host: "ホストの状態", notInstalled: "未インストール", latest: "最新リリース",
+    installed: "インストール済み", pending: "インストール保留中", installedVersion: "インストール済みのバージョン",
+    installSteps: ["ホストを確認", "リリースを検証", "コンテナ環境を確認", "イメージを取得", "ボリュームを準備", "サービスを起動して確認", "インストール状態を保存"],
     preflightTitle: "事前確認", preflightDescription: "開始前にホストの準備状態と設定を確認します。", readyToInstall: "インストール可能", completeTitle: "インストール完了",
     credentialHint: "この credential を保存して最初の管理者を作成してください。初期化後は再表示されません。", credentialSimulation: "これは simulate 専用の例で、実際の credential ではありません。", copyCredential: "credential をコピー", copied: "コピーしました",
     openAddress: "アドレスを開く", backHome: "ホームに戻る", errorTitle: "インストールに失敗しました", retry: "再試行", languageTitle: "言語を選択", languageDescription: "↑↓ で選択し、Enter で適用します。", applyLanguage: "言語を適用", cancelLanguage: "キャンセル",

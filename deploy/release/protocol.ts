@@ -3,11 +3,16 @@ import { copyFor, type Locale } from "./i18n.js"
 export type Edition = "core" | "full"
 
 export type ManagerEvent =
-  | { type: "stage"; name: string; status?: string; progress?: number }
+  | { type: "stage"; name: string; status?: string; progress?: number; step?: number; total?: number }
+  | { type: "status"; code: string; edition?: Edition; version?: string; port?: number }
+  | { type: "port"; port: number }
+  | { type: "memory" | "startup" | "storage"; available: number; required: number }
+  | { type: "image"; image: string; source: string }
+  | { type: "probe"; code: "full" }
   | { type: "images"; current: number; total: number }
   | { type: "layer"; image?: string; current: number; total: number; bytes?: number; rate?: number }
   | { type: "release"; version?: string }
-  | { type: "network"; status?: string }
+  | { type: "network"; status?: string; code?: string; source?: string }
   | { type: "credential"; status: "pending" | "expired" | "not_required"; credential?: string }
   | { type: "failure"; message: string }
   | { type: "finish"; ok: boolean; message?: string }
@@ -23,6 +28,17 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
       const value: unknown = JSON.parse(line)
       if (value && typeof value === "object") {
         const event = value as Record<string, unknown>
+        if (event.state === "fresh" && Object.keys(event).length === 1) return { type: "status", code: "fresh" }
+        const { state, ready, pending, edition, version, http_port: port } = event
+        if ((edition === "core" || edition === "full") && typeof version === "string" && /^v\d+\.\d+\.\d+$/.test(version)
+          && typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535) {
+          if (typeof state === "string" && /^(ready|starting|running|stopped|pending|retained|legacy|legacy-pending|unknown)$/.test(state)) {
+            return { type: "status", code: state, edition, version, port }
+          }
+          if (typeof ready === "boolean" && typeof pending === "boolean") {
+            return { type: "status", code: pending ? "pending" : ready ? "ready" : "unknown", edition, version, port }
+          }
+        }
         const keys = Object.keys(event)
         if (keys.length > 0 && keys.every((key) => key === "status" || key === "credential") && ["pending", "expired", "not_required"].includes(String(event.status))) {
           const status = event.status as "pending" | "expired" | "not_required"
@@ -37,11 +53,22 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
     }
     const fields = line.split(" ")
     const kind = fields[0]
-    const number = (value: string | undefined) => value && /^\d+$/.test(value) ? Number(value) : undefined
+    const number = (value: string | undefined) => value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
     if (kind === "stage") {
       const current = number(fields[1]); const total = number(fields[2])
-      return current !== undefined && total && total > 0 ? { type: "stage", name: `step-${current}`, progress: Math.min(1, current / total) } : undefined
+      return current && total && current <= total ? { type: "stage", name: `step-${current}`, step: current, total, progress: (current - 1) / total } : undefined
     }
+    if (kind === "memory" || kind === "storage" || kind === "startup") {
+      const available = number(fields[1]); const required = number(fields[2])
+      return available !== undefined && required !== undefined ? { type: kind, available, required } : undefined
+    }
+    if (kind === "port") {
+      const port = number(fields[1])
+      return port && port <= 65535 ? { type: "port", port } : undefined
+    }
+    if (line === "probe full") return { type: "probe", code: "full" }
+    if (kind === "image" && /^(LINKSENSE_(API|WEB|MIGRATE|RUNNER|WORKER)|POSTGRES|REDIS|MINIO|MINIO_CLIENT|BUSYBOX|GATEWAY|ELASTICSEARCH|DOCLING)$/.test(fields[1] ?? "")
+      && ["cache", "origin", "mirror"].includes(fields[2] ?? "") && fields.length === 3) return { type: "image", image: fields[1], source: fields[2] }
     if (kind === "images") {
       const current = number(fields[1]); const total = number(fields[2])
       return current !== undefined && total !== undefined && total > 0 ? { type: "images", current, total } : undefined
@@ -51,9 +78,9 @@ export function parseManagerEvent(line: string): ManagerEvent | undefined {
       return current !== undefined && total !== undefined && total > 0 ? { type: "layer", image: fields[1], current, total } : undefined
     }
     if (kind === "release" && /^v[0-9]+(?:\.[0-9]+){1,3}$/.test(fields[1] ?? "")) return { type: "release", version: fields[1] }
-    if (kind === "network" && fields[2] && ["pass", "fail"].includes(fields[2])) return { type: "network", status: `${fields[1]} ${fields[2]}` }
+    if (kind === "network" && /^(terminal|docker|credentials|pull|tokenizer)$/.test(fields[1] ?? "") && fields[2] && ["pass", "fail"].includes(fields[2])) return { type: "network", code: fields[1], source: fields[2], status: `${fields[1]} ${fields[2]}` }
     if (kind === "failure" && fields[1] && /^[a-z_]+$/.test(fields[1])) return { type: "failure", message: fields[1] }
-    if (kind === "installed") return { type: "finish", ok: true }
+    if (line === "installed") return { type: "finish", ok: true }
     return undefined
   }
   try {
