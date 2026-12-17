@@ -85,7 +85,9 @@ COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
 COPY --from=package-build /opt/linksense/agents/pi /opt/linksense/agents/pi
 COPY --from=codex-runtime /opt/linksense/agents/codex /opt/linksense/agents/codex
 COPY --from=dsh-runtime /opt/linksense/agents/dsh /opt/linksense/agents/dsh
-RUN --network=none chmod -R u=rwX,go=rX /opt/linksense/agents \
+RUN --network=none rm -rf /artifacts \
+  && mkdir -p /artifacts \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents \
   && node /tmp/agent-packages.mjs archive /opt/linksense/agents /artifacts "$TARGETARCH"
 
 FROM scratch AS agent-packages
