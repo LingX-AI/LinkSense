@@ -1392,7 +1392,7 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /\.conclusion == "success"/u)
   assert.match(workflow, /require_successful_workflow ci\.yml CI push/u)
   assert.match(workflow, /require_successful_workflow security\.yml Security push,public,workflow_dispatch,schedule/u)
-  assert.match(workflow, /env\.WORKFLOW_EVENTS \| split\(","\) \| index\(\$event\)/u)
+  assert.match(workflow, /\.event \| IN\(env\.WORKFLOW_EVENTS \| split\(","\)\[\]\)/u)
   assert.match(workflow, /\.name == "codeql" and \.conclusion == "success"/u)
   assert.match(workflow, /-f head_sha="\$SOURCE_SHA"/u)
   assert.match(workflow, /-f status=completed/u)
@@ -1436,7 +1436,8 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u)
   assert.match(workflow, /installation-smoke:/u)
   assert.doesNotMatch(workflow, /self-hosted|linksense-full-release/u)
-  assert.match(workflow, /docker buildx imagetools create/u)
+  assert.match(workflow, /git show "\$GITHUB_SHA:scripts\/merge-release-index\.sh"/u)
+  assert.match(await readFile(path.join(root, "scripts/merge-release-index.sh"), "utf8"), /docker buildx imagetools create/u)
   assert.match(workflow, /node scripts\/publish-release\.mjs release-assets/u)
   assert.doesNotMatch(workflow, /gh release (?:create|upload|edit)/u)
   const assetsJob = workflow.split("\n  assets:")[1].split("\n  installation-smoke:")[0]

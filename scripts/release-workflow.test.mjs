@@ -697,6 +697,78 @@ for (const [version, apiStatus, accepted, expected = version] of [
   })
 }
 
+test("all installation runners consume one frozen previous version and skip it only on the first release", t => {
+  const { jobs } = parse(workflow)
+  const steps = jobs.prepare.steps
+  const fetch = steps.find(step => step.run?.includes("gh release download"))
+  const artifact = step => step.with?.name === "previous-release-assets"
+  assert.equal(fetch.if, "steps.upgrade.outputs.version != ''")
+  assert.equal(steps.find(artifact).if, fetch.if)
+  assert.equal(steps.find(artifact).with.path, "previous-release-assets/")
+  const gate = jobs["installation-smoke"]
+  assert.equal(gate.steps.find(artifact).if, "needs.prepare.outputs.previous_version != ''")
+  assert.equal(gate.steps.find(artifact).with.path, "previous-release-assets")
+  assert.doesNotMatch(JSON.stringify(gate), /gh release download/u)
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-release-prior-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(path.join(directory, "previous-release-assets"))
+  const version = "RELEASE_VERSION=v0.3.16\n"
+  for (const manifest of [version, "", version.repeat(2), "RELEASE_VERSION=v0.3.15\n"]) {
+    writeFileSync(path.join(directory, "previous-release-assets/release-manifest.env"), manifest)
+    const result = spawnSync("bash", ["-ec", 'gh() { test "$*" = "release download v0.3.16 --repo example/repo --dir previous-release-assets"; }\n' + fetch.run], {
+      cwd: directory, env: { PATH: process.env.PATH, PREVIOUS_VERSION: "v0.3.16", GITHUB_REPOSITORY: "example/repo" },
+    })
+    assert.equal(result.status === 0, manifest === version)
+  }
+})
+
+test("both candidate index batches reject missing, foreign, failed and single-architecture images", t => {
+  const product = parse(workflow).jobs["image-indexes"]
+  const baseline = parse(readFileSync(".github/workflows/maintain-baselines.yml", "utf8")).jobs.assemble
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-index-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  for (const name of ["scripts", "image-platform-references", "image-references"]) mkdirSync(path.join(directory, name))
+  writeFileSync(path.join(directory, "scripts/resolve-release-image.sh"), readFileSync("scripts/resolve-release-image.sh"))
+  writeFileSync(path.join(directory, "docker"), `#!/bin/bash
+set -eu
+if [[ $3 == create ]]; then
+  [[ $4 == --tag && $5 == "$EXPECTED" && $6 == "$AMD64" && $7 == "$ARM64" && $FAIL != create ]]
+else
+  [[ $3 == inspect && $4 == --raw && $5 == "$EXPECTED" ]]
+  printf %s "$INDEX"
+fi`, { mode: 0o755 })
+  const helper = path.resolve("scripts/merge-release-index.sh")
+  for (const [job, name, tag] of [[product, "api", "candidate-1-1"], [baseline, "runtime-node", "baseline-1-1"]]) {
+    assert.match(JSON.stringify(job), /xargs -n 1 -P 3 bash .*merge-release-index\.sh/u)
+    const repository = "ghcr.io/lingx-ai/linksense-" + name
+    const AMD64 = repository + "@sha256:" + "a".repeat(64)
+    const ARM64 = repository + "@sha256:" + "b".repeat(64)
+    for (const FAIL of ["missing", "foreign", "create", "architecture", ""]) {
+      const INDEX = JSON.stringify({ manifests: (FAIL === "architecture" ? ["amd64"] : ["amd64", "arm64"])
+        .map(architecture => ({ platform: { os: "linux", architecture } })) })
+      writeFileSync(path.join(directory, "image-platform-references", name + "-amd64"), AMD64)
+      if (FAIL !== "missing") writeFileSync(path.join(directory, "image-platform-references", name + "-arm64"),
+        FAIL === "foreign" ? ARM64.replace(name, "other") : ARM64)
+      const result = spawnSync("bash", [helper, tag, name], {
+        cwd: directory, timeout: 5_000, encoding: "utf8",
+        env: { PATH: directory + ":" + process.env.PATH, FAIL, INDEX, EXPECTED: repository + ":" + tag, AMD64, ARM64 },
+      })
+      assert.equal(result.status === 0, !FAIL, result.stderr)
+      if (!FAIL) assert.equal(readFileSync(path.join(directory, "image-references", name), "utf8").trim(),
+        repository + "@sha256:" + createHash("sha256").update(INDEX).digest("hex"))
+    }
+  }
+})
+
+test("storage upgrades use only frozen inputs and still block publication", () => {
+  const { jobs } = parse(workflow)
+  const storage = jobs["storage-upgrade"]
+  assert.equal(storage.needs, "prepare")
+  assert.deepEqual(storage.steps.filter(step => step.uses?.startsWith("actions/download-artifact@")).map(step => step.with.name), ["release-inputs"])
+  assert.match(storage.steps.at(-1).run, /sha256sum -c SHA256SUMS[\s\S]+storage-image-upgrade-smoke\.mjs/u)
+  assert.ok(jobs.release.needs.includes("storage-upgrade"))
+})
+
 test("formal image tags and GitHub Release publication require every architecture security scan", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("image-security"))

@@ -100,7 +100,7 @@ jobs:
                 -f head_sha="$SOURCE_SHA" \
                 -f status=completed \
                 -f per_page=100 \
-                --jq 'first(.workflow_runs[] | .event as $event | select(.head_sha == env.TARGET_SHA and .head_branch == "main" and .conclusion == "success" and (env.WORKFLOW_EVENTS | split(",") | index($event)))) | select(. != null) | [.id, .html_url] | @tsv'
+                --jq 'first(.workflow_runs[] | select(.head_sha == env.TARGET_SHA and .head_branch == "main" and .conclusion == "success" and (.event | IN(env.WORKFLOW_EVENTS | split(",")[])))) | select(. != null) | [.id, .html_url] | @tsv'
             )
             test -n "$workflow_run" || {
               echo "$workflow_name must pass on main at $SOURCE_SHA before releasing." >&2
@@ -163,6 +163,25 @@ jobs:
             printf '%s' "$previous" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
           fi
           echo "version=$previous" >> "$GITHUB_OUTPUT"
+
+      - name: Download the previous release once for every upgrade runner
+        if: steps.upgrade.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_VERSION: ${{ steps.upgrade.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --dir previous-release-assets
+          identity=$(grep '^RELEASE_VERSION=' previous-release-assets/release-manifest.env)
+          test "$identity" = "RELEASE_VERSION=$PREVIOUS_VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.upgrade.outputs.version != ''
+        with:
+          name: previous-release-assets
+          path: previous-release-assets/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -376,6 +395,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
@@ -537,6 +559,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -554,19 +579,14 @@ jobs:
           CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
         run: |
           set -euo pipefail
+          names=$(node scripts/release-image-inventory.mjs names)
+          test -n "$names"
+          if [ "$GITHUB_SHA" != "$(git rev-parse HEAD)" ]; then
+            git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          fi
+          git show "$GITHUB_SHA:scripts/merge-release-index.sh" > "$RUNNER_TEMP/merge-release-index.sh"
           mkdir image-references
-          for name in $(node scripts/release-image-inventory.mjs names); do
-            amd64_reference=$(cat "image-platform-references/$name-amd64")
-            arm64_reference=$(cat "image-platform-references/$name-arm64")
-            candidate_reference="ghcr.io/lingx-ai/linksense-${name}:${CANDIDATE_TAG}"
-            docker buildx imagetools create \
-              --tag "$candidate_reference" \
-              "$amd64_reference" \
-              "$arm64_reference"
-            scripts/resolve-release-image.sh \
-              "$candidate_reference" linux/amd64 linux/arm64 \
-              > "image-references/$name"
-          done
+          xargs -n 1 -P 3 bash "$RUNNER_TEMP/merge-release-index.sh" "$CANDIDATE_TAG" <<< "$names"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: image-indexes
@@ -576,7 +596,7 @@ jobs:
           overwrite: true
 
   storage-upgrade:
-    needs: [prepare, image-indexes]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -589,10 +609,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: image-indexes
-          path: image-references
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-inputs
@@ -637,14 +653,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/linksense-trivy"
-          curl --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 2 \
-            --connect-timeout 15 --max-time 300 -fsSL \
-            https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz \
-            -o "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz" 2>> image-security-reports/setup.log
-          printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' \
-            "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz" | sha256sum -c - >> image-security-reports/setup.log 2>&1
-          tar -xzf "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz" -C "$RUNNER_TEMP/linksense-trivy" trivy \
-            >> image-security-reports/setup.log 2>&1
+          {
+            curl --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 15 --max-time 300 -fsSL \
+              https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz \
+              -o "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz"
+            printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' \
+              "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/linksense-trivy/trivy.tar.gz" -C "$RUNNER_TEMP/linksense-trivy" trivy
+          } >> image-security-reports/setup.log 2>&1
           echo "$RUNNER_TEMP/linksense-trivy" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -735,14 +752,16 @@ jobs:
           test "$(sed -n 's/^RELEASE_VERSION=//p' release-inputs/identity.env)" = "$RELEASE_VERSION"
           test "$(sed -n 's/^SOURCE_SHA=//p' release-inputs/identity.env)" = "$RELEASE_GIT_COMMIT"
           test "$(sed -n 's/^RELEASE_WORKFLOW_ID=//p' release-inputs/identity.env)" = "$RELEASE_WORKFLOW_ID"
-          export RELEASE_BUILD_TIME="$(sed -n 's/^RELEASE_BUILD_TIME=//p' release-inputs/identity.env)"
+          RELEASE_BUILD_TIME="$(sed -n 's/^RELEASE_BUILD_TIME=//p' release-inputs/identity.env)"
+          export RELEASE_BUILD_TIME
           node scripts/release-image-inventory.mjs upstream-env release-inputs/upstream-images.env > final-upstream-images.env
           while IFS='=' read -r key value; do
             export "$key=$value"
           done < final-upstream-images.env
           for name in api web migrate runner worker; do
             key=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
-            export "IMAGE_LINKSENSE_${key}=$(cat "image-references/$name")"
+            reference=$(cat "image-references/$name")
+            export "IMAGE_LINKSENSE_${key}=$reference"
           done
           cp -R release-inputs/release-assets release-assets
           node scripts/generate-release-manifest.mjs \
@@ -750,7 +769,7 @@ jobs:
           (
             cd release-assets
             sha256sum release-manifest.env > release-manifest.env.sha256
-            sha256sum * > SHA256SUMS
+            sha256sum -- * > SHA256SUMS
           )
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -832,14 +851,11 @@ jobs:
         with:
           name: release-assets
           path: release-assets
-      - name: Download the frozen previous release for upgrade verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
-        run: |
-          if [ -n "$PREVIOUS_VERSION" ]; then
-            gh release download "$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --dir previous-release-assets
-          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.prepare.outputs.previous_version != ''
+        with:
+          name: previous-release-assets
+          path: previous-release-assets
       - name: Verify installation, repair, and upgrade with the exact candidate assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
@@ -852,7 +868,11 @@ jobs:
         run: |
           set -eu
           set -- release-assets "$EDITION" installation-reports
-          if [ -n "$PREVIOUS_VERSION" ]; then set -- "$@" previous-release-assets; fi
+          if [ -n "$PREVIOUS_VERSION" ]; then
+            identity=$(grep '^RELEASE_VERSION=' previous-release-assets/release-manifest.env)
+            test "$identity" = "RELEASE_VERSION=$PREVIOUS_VERSION"
+            set -- "$@" previous-release-assets
+          fi
           sudo env "PATH=$PATH" "RELEASE_VERSION=$RELEASE_VERSION" "SOURCE_SHA=$SOURCE_SHA" \
             "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" \
             "LINKSENSE_AI_HARNESS=$LINKSENSE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
@@ -883,6 +903,9 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -924,9 +947,6 @@ jobs:
             release_reference="ghcr.io/lingx-ai/linksense-${name}:${RELEASE_VERSION}"
             bash "$RUNNER_TEMP/promote-release-image.sh" "$release_reference" "$tested_reference"
           done
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
       - name: Verify all draft assets before publishing the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

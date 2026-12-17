@@ -60,7 +60,7 @@ jobs:
           echo "baseline_id=baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$(node deploy/baselines/tools/baseline-images.mjs fingerprint)" >> "$GITHUB_OUTPUT"
           date -u '+%Y-%m-%dT%H:%M:%SZ' > baseline-inputs/built-at
-          (cd baseline-inputs && sha256sum * > SHA256SUMS)
+          (cd baseline-inputs && sha256sum -- * > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: baseline-inputs
@@ -215,6 +215,10 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=hardened-${{ matrix.component.name }}-${{ matrix.platform.architecture }}
           cache-to: type=gha,mode=min,scope=hardened-${{ matrix.component.name }}-${{ matrix.platform.architecture }},timeout=2m,ignore-error=true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: matrix.component.name == 'elasticsearch'
+        with:
+          node-version: 24
       - name: Verify the patched component entrypoint
         env:
           COMPONENT: ${{ matrix.component.name }}
@@ -288,17 +292,16 @@ jobs:
           set -euo pipefail
           pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
           (cd baseline-inputs && sha256sum -c SHA256SUMS)
-          export BASELINE_BUILD_TIME="$(cat baseline-inputs/built-at)"
+          BASELINE_BUILD_TIME=$(cat baseline-inputs/built-at)
+          export BASELINE_BUILD_TIME
+          names=$(node deploy/baselines/tools/baseline-images.mjs names)
+          test -n "$names"
           mkdir image-references
-          for name in $(node deploy/baselines/tools/baseline-images.mjs names); do
-            reference="ghcr.io/lingx-ai/linksense-${name}:${BASELINE_ID}"
-            docker buildx imagetools create --tag "$reference" \
-              "$(cat image-platform-references/$name-amd64)" "$(cat image-platform-references/$name-arm64)"
-            sh scripts/resolve-release-image.sh "$reference" linux/amd64 linux/arm64 > "image-references/$name"
-          done
+          xargs -n 1 -P 3 bash scripts/merge-release-index.sh "$BASELINE_ID" <<< "$names"
           node deploy/baselines/tools/verify-office-layer.mjs image-references
           node deploy/baselines/tools/baseline-images.mjs assemble image-references baseline-inputs/upstream-images.env baseline-candidate
-          (cd baseline-candidate && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
+          (cd baseline-candidate && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" baseline-candidate/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: baseline-candidate
@@ -371,6 +374,9 @@ jobs:
         with:
           name: baseline-candidate
           path: baseline-candidate
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - name: Verify existing object and identity preservation
         run: |
           (cd baseline-candidate && sha256sum -c SHA256SUMS)
@@ -391,6 +397,9 @@ jobs:
         with:
           name: baseline-candidate
           path: baseline-candidate
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - name: Verify anonymous availability before accepting the new baseline
         run: |
           set -euo pipefail
