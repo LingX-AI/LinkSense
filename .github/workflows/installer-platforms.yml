@@ -39,6 +39,9 @@ concurrency:
 
 jobs:
   gateway-routing:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-platform' || format('linksense-installer-gateway-{0}', github.run_id) }}
+      queue: max
     name: Installer and production gateways
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -51,14 +54,19 @@ jobs:
         run: node scripts/installer-gateway-smoke.mjs
 
   native-scripts:
+    # macOS gets a separate queue per runner label and PR/main class.
+    concurrency:
+      group: ${{ startsWith(matrix.runner, 'macos-') && format('linksense-installer-{0}-{1}', github.event_name == 'pull_request' && 'pr' || 'main', matrix.runner) || (github.event_name == 'pull_request' && 'linksense-pr-platform') || format('linksense-installer-native-{0}-{1}', github.run_id, matrix.runner) }}
+      queue: max
     name: Scripts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     # Leave time after script compatibility checks to upload reports and build and test the native manager.
     timeout-minutes: ${{ startsWith(matrix.runner, 'macos-') && 20 || 10 }}
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15]
+        runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -114,11 +122,15 @@ jobs:
             jq -e '.ok and .events[-1].ok and all(.events[]; has("credential") | not)'
 
   distribution-scripts:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-platform' || format('linksense-installer-distro-{0}-{1}', github.run_id, matrix.distribution) }}
+      queue: max
     name: Container scripts (${{ matrix.distribution }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - distribution: debian-12

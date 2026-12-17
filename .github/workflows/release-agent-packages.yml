@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-packages-release
+  group: linksense-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:

@@ -15,6 +15,9 @@ concurrency:
 
 jobs:
   static:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-static' || format('linksense-ci-static-{0}', github.run_id) }}
+      queue: max
     name: Static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -50,6 +53,9 @@ jobs:
           exit "$exit_status"
 
   backend_unit:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-backend' || format('linksense-ci-backend-{0}', github.run_id) }}
+      queue: max
     name: Backend and package tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -126,6 +132,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include:
           - suite: application
@@ -159,6 +166,9 @@ jobs:
         run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --shard=${{ matrix.shard }}
 
   web_pr_unit:
+    concurrency:
+      group: linksense-pr-web-control
+      queue: max
     name: Web tests (affected)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -197,6 +207,12 @@ jobs:
         run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}
 
   web_pr_shards:
+    # Plans have at most six entries. The first shard queue also hosts the planner.
+    concurrency:
+      group: >-
+        ${{ contains(fromJSON('[0,3]'), strategy.job-index) && 'linksense-pr-web-control'
+            || format('linksense-pr-web-{0}', contains(fromJSON('[1,4]'), strategy.job-index)) }}
+      queue: max
     name: Web tests (affected ${{ matrix.suite }} ${{ matrix.shard }})
     needs: web_pr_unit
     if: github.event_name == 'pull_request' && needs.web_pr_unit.outputs.shards != '[]'
@@ -204,6 +220,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include: ${{ fromJSON(needs.web_pr_unit.outputs.shards) }}
     env:
@@ -250,6 +267,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         check: [interactive-files, image-previews, development-instructions, embed-first-login, web-sites, privileged-filesystem]
     steps:
@@ -311,6 +329,9 @@ jobs:
       - run: pnpm build
 
   verify:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-static' || format('linksense-ci-verify-{0}', github.run_id) }}
+      queue: max
     # Keep the historical check name for branch protection compatibility.
     name: verify
     if: always()

@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   build:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-platform' || format('linksense-dependency-build-{0}-{1}', github.run_id, matrix.architecture) }}
+      queue: max
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     permissions:
@@ -81,6 +84,9 @@ jobs:
           retention-days: 3
 
   download:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-platform' || format('linksense-dependency-download-{0}-{1}', github.run_id, matrix.architecture) }}
+      queue: max
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 5

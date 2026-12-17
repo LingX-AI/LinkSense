@@ -225,7 +225,7 @@ test("the publish job signs only scanned archives alongside a checkout with work
 test("only a gated manual release signs both verified native builds, without taking over latest", () => {
   const workflow = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8"));
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  assert.equal(workflow.concurrency.group, "agent-packages-release");
+  assert.equal(workflow.concurrency.group, "linksense-release");
   const { prepare, build, scan, publish } = workflow.jobs;
   assert.match(prepare.steps[0].run, /ci.yml security.yml/u);
   assert.match(prepare.steps[0].run, /GITHUB_TRIGGERING_ACTOR/u);

@@ -12,6 +12,66 @@ const root = path.resolve(import.meta.dirname, "..")
 const workflow = readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8")
 const { parse } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml")
 
+test("PR and release runner budgets leave room for main and macOS", () => {
+  const readWorkflow = name => parse(readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8"))
+  const ci = readWorkflow("ci")
+  const security = readWorkflow("security")
+  const platforms = readWorkflow("installer-platforms")
+  const dependencies = readWorkflow("dependency-actions-smoke")
+  const requirePrQueue = (job, group) => {
+    assert.equal(job.concurrency.queue, "max")
+    assert.match(job.concurrency.group, /github\.event_name == 'pull_request'/u)
+    assert.ok(job.concurrency.group.includes("'" + group + "'"), job.concurrency.group)
+    assert.match(job.concurrency.group, /github\.run_id/u)
+  }
+  for (const source of [ci, security, platforms, dependencies]) {
+    assert.equal(source.concurrency["cancel-in-progress"], true)
+  }
+  requirePrQueue(ci.jobs.static, "linksense-pr-static")
+  requirePrQueue(ci.jobs.backend_unit, "linksense-pr-backend")
+  requirePrQueue(ci.jobs.verify, "linksense-pr-static")
+  assert.deepEqual(ci.jobs.web_pr_unit.concurrency, { group: "linksense-pr-web-control", queue: "max" })
+  assert.deepEqual(ci.jobs.web_pr_shards.concurrency, {
+    group: "${{ contains(fromJSON('[0,3]'), strategy.job-index) && 'linksense-pr-web-control'\n    || format('linksense-pr-web-{0}', contains(fromJSON('[1,4]'), strategy.job-index)) }}",
+    queue: "max",
+  })
+  assert.equal(ci.jobs.web_pr_shards.strategy["max-parallel"], 3)
+  assert.equal(ci.jobs.web_unit.strategy["max-parallel"], 3)
+  assert.equal(ci.jobs.integration.strategy["max-parallel"], 2)
+
+  for (const id of ["secret-scan", "production-audit", "dependency-review"]) {
+    requirePrQueue(security.jobs[id], "linksense-pr-audit")
+  }
+  requirePrQueue(security.jobs.codeql, "linksense-pr-codeql")
+  for (const job of [
+    platforms.jobs["gateway-routing"], platforms.jobs["native-scripts"], platforms.jobs["distribution-scripts"],
+    dependencies.jobs.build, dependencies.jobs.download,
+  ]) {
+    requirePrQueue(job, "linksense-pr-platform")
+  }
+  const native = platforms.jobs["native-scripts"]
+  assert.match(native.concurrency.group, /startsWith\(matrix\.runner, 'macos-'\) && format\('linksense-installer-\{0\}-\{1\}', github\.event_name == 'pull_request' && 'pr' \|\| 'main', matrix\.runner\)/u)
+  assert.deepEqual(native.strategy.matrix.runner.slice(0, 2), ["macos-15", "macos-15-intel"])
+  assert.equal(native.strategy["max-parallel"], 3)
+  assert.equal(platforms.jobs["distribution-scripts"].strategy["max-parallel"], 2)
+
+  for (const [file, limits] of [
+    ["release", { images: 3, "installation-smoke": 4 }],
+    ["release-agent-runtime", {}],
+    ["release-agent-packages", {}],
+    ["maintain-baselines", { build: 4 }],
+    ["verify-application-images", { build: 4 }],
+    ["image-preflight", {}],
+    ["installer-smoke", { ubuntu: 4 }],
+  ]) {
+    const source = readWorkflow(file)
+    assert.deepEqual(source.concurrency, { group: "linksense-release", queue: "max", "cancel-in-progress": false }, file)
+    for (const [job, limit] of Object.entries(limits)) {
+      assert.equal(source.jobs[job].strategy["max-parallel"], limit, file + "/" + job)
+    }
+  }
+})
+
 test("release jobs check out one immutable approved source instead of a moving main branch", () => {
   const release = parse(workflow)
   assert.deepEqual(release.on.workflow_dispatch.inputs.source_sha, {
@@ -116,7 +176,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.deepEqual(platforms.permissions, { contents: "read" })
   assert.deepEqual(platforms.on.pull_request.paths, platforms.on.push.paths)
   assert.ok(platforms.on.pull_request.paths.includes("deploy/release/**"))
-  assert.deepEqual(platforms.jobs["native-scripts"].strategy.matrix.runner, ["ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"])
+  assert.deepEqual(platforms.jobs["native-scripts"].strategy.matrix.runner, ["macos-15", "macos-15-intel", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm"])
   assert.equal(platforms.jobs["distribution-scripts"].strategy.matrix.include.length, 6)
   for (const job of [platforms.jobs["native-scripts"], platforms.jobs["distribution-scripts"]]) {
     assert.equal(job.strategy["fail-fast"], false)
@@ -210,7 +270,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(footprint.run, /\.allocatedKiB <= \.reserveMiB \* 1024/u)
   assert.doesNotMatch(footprint.run, /docker (?:pull|create|run|rm|system)|prune/u)
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
-    assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
+    assert.deepEqual(job.strategy.matrix.edition.toSorted(), ["core", "full"])
     assert.equal(job["continue-on-error"], undefined)
   }
   assert.match(JSON.stringify(lifecycle.jobs.assets), /prepare-installer-test-assets\.mjs/u)

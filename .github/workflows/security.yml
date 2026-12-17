@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   secret-scan:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-audit' || format('linksense-security-secret-scan-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -28,6 +31,9 @@ jobs:
         run: scripts/run-gitleaks.sh
 
   production-audit:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-audit' || format('linksense-security-production-audit-{0}', github.run_id) }}
+      queue: max
     # Releases also accept Security runs triggered by a change to public visibility.
     runs-on: ubuntu-24.04
     steps:
@@ -44,6 +50,9 @@ jobs:
       - run: sh scripts/audit-dsh-dependencies.sh
 
   dependency-review:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-audit' || format('linksense-security-dependency-review-{0}', github.run_id) }}
+      queue: max
     if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     steps:
@@ -53,6 +62,9 @@ jobs:
           fail-on-severity: high
 
   codeql:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-codeql' || format('linksense-security-codeql-{0}', github.run_id) }}
+      queue: max
     if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     permissions:

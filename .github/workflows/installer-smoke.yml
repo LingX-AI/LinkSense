@@ -23,6 +23,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: linksense-release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   assets:
     runs-on: ubuntu-24.04
@@ -99,8 +104,9 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        edition: [core, full]
+        edition: [full, core]
         suite: ${{ fromJSON(inputs.source_images && '["all"]' || '["fresh","upgrade"]') }}
         platform:
           - runner: ubuntu-22.04

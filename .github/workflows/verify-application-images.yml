@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: linksense-application-image-verification-${{ github.ref }}
+  group: linksense-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   runtime-candidate:
@@ -86,6 +87,7 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         application:
           - { name: api, dockerfile: deploy/docker/Dockerfile.api, target: runtime }

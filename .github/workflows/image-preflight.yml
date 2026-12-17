@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: linksense-release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   elasticsearch-startup:
     if: inputs.elasticsearch_image != ''
