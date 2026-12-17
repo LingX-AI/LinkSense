@@ -478,9 +478,19 @@ body.sidebar-resize-active * {
 .nav-label {
   flex: 1;
   min-width: 0;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  border-radius: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.nav-label.is-renameable {
+  cursor: text;
+  user-select: text;
+}
+.nav-label.is-renameable:hover {
+  background: color-mix(in srgb, var(--ls-text) 7%, transparent);
 }
 .nav-item.is-editing {
   cursor: text;
@@ -1200,11 +1210,23 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .main-title {
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  margin: -4px -8px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.main-title:has(.main-title-rename:hover),
+.main-title:has(.main-title-rename:focus-visible) {
+  background: var(--bg-hover);
+}
+.main-title:has(.main-title-rename:focus-visible) {
+  outline: 1px solid var(--ls-selection-border);
+  outline-offset: 2px;
 }
 .main-title-edit,
 .main-title-rename {
@@ -1218,20 +1240,21 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .main-title-rename {
   display: block;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
   padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font: inherit;
+  text-align: left;
   border-radius: 5px;
   cursor: text;
+  user-select: text;
 }
-.main-title:has(.main-title-rename:focus-visible) { overflow: visible; }
 .main-title-rename:focus-visible {
-  outline: 1px solid var(--ls-selection-border);
-  outline-offset: 2px;
-  background: var(--bg-hover);
+  outline: none;
 }
 .main-title-input {
   width: auto;

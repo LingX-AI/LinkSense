@@ -154,7 +154,7 @@ export function SessionReview(props: Props) {
   const { host, taskId, source, projectPath, previewOpen, onOpenChanges } = props
   const project = source === 'local' ? projectPath : null
   const [browse, setBrowse] = useState(false)
-  const [directory, setDirectory] = useState('')
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
   const [open, setOpen] = useState(false)
   const [wide, setWide] = useState(false)
   const layoutKey = `linksense:session-details:${source}:${taskId}`
@@ -208,7 +208,13 @@ export function SessionReview(props: Props) {
         <button type="button" className="icon-btn small" onClick={close} aria-label={t('workbench.hidePanel')}><X size={15} /></button>
       </header>
       {project && browse ? (
-        <ProjectDirectory taskId={taskId} root={project} directory={directory} onNavigate={setDirectory}
+        <ProjectDirectory taskId={taskId} root={project} expanded={expandedFolders}
+          onToggle={(path, open) => setExpandedFolders(current => {
+            const next = new Set(current)
+            if (open) next.add(path)
+            else next.delete(path)
+            return next
+          })}
           onOpen={(path, name) => onOpen({ kind: 'file', key: 'file:' + path, name, path })} />
       ) : (
         <ReviewBody {...props} onOpen={onOpen} folded={folded} onToggle={id => updateLayout({

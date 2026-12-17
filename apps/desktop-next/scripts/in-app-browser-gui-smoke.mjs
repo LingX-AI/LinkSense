@@ -141,6 +141,8 @@ try {
   await activity.click()
   const activityPanel = page.locator('.popover.session-review[aria-label="Activity Panel"]')
   await activityPanel.waitFor()
+  const activityWidth = await activityPanel.evaluate(element => element.getBoundingClientRect().width)
+  assert.ok(activityWidth >= 400, `Activity Panel should show long values (${activityWidth}px wide)`)
   for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
     await new Promise(resolve => setTimeout(resolve, 50))
   }

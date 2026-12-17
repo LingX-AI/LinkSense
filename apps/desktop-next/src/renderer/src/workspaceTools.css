@@ -154,6 +154,26 @@
 .project-directory .session-entry { gap: 7px; font: 12px/1.5 var(--mono); }
 .project-directory .session-entry svg:last-child { margin-inline-start: auto; }
 .project-directory .session-entry:has(svg:last-child) svg:first-child { color: var(--brand); }
+.project-directory .session-entry[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
+.project-directory .session-entry > svg:last-child { transition: transform 140ms ease; }
+.project-tree-list,
+.project-tree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project-tree-children {
+  margin-inline-start: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--desktop-divider);
+}
+.project-tree-status {
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.project-directory .session-entry bdi { min-width: 0; }
 .directory-path {
   display: flex;
   gap: 6px;
@@ -170,13 +190,11 @@
   gap: 4px;
 }
 .directory-path button { flex: none; }
-.directory-path .icon-btn:first-child { margin-inline-start: -7px; }
-.directory-path > bdi:focus { color: var(--text); outline: none; }
 .popover.session-review {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  width: min(320px, var(--available-width, 95vw));
+  width: min(420px, var(--available-width, 95vw));
   max-width: none;
   padding: 0;
 }

@@ -170,7 +170,7 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, navigation,
         </button>
       )}
       {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
-      <div className={`main-title${editing ? ' is-editing' : ''}`} title={editing ? undefined : title}>
+      <div className={`main-title${editing ? ' is-editing' : ''}`}>
         {editing ? (
           <span className="main-title-edit">
             <input
@@ -202,16 +202,19 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, navigation,
             {failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
           </span>
         ) : onRename ? (
-          <span className="main-title-rename no-drag" tabIndex={0} aria-keyshortcuts="F2"
+          <button type="button" className="main-title-rename no-drag"
+            aria-label={title}
+            aria-keyshortcuts="F2"
             aria-description={t('nav.renameChat')}
-            onDoubleClick={startRename}
+            data-tooltip={t('nav.rename')}
+            onClick={startRename}
             onKeyDown={event => {
               if (event.key !== 'F2') return
               event.preventDefault()
               startRename()
             }}>
             {title}
-          </span>
+          </button>
         ) : title}
       </div>
       {mode}

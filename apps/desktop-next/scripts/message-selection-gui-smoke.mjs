@@ -39,6 +39,11 @@ try {
     JSON.stringify([{ type: 'text', text: 'User bubble text that should be quotable.' }]), 'done', now)
   insert.run('selection-assistant', task.id, 'assistant', 'codex',
     JSON.stringify([{ type: 'text', text: 'Assistant paragraph with selectable words for quoting.' }]), 'done', now)
+  const middle = new Date(Date.parse(now) + 500).toISOString()
+  insert.run('scroll-filler-user', task.id, 'user', 'codex',
+    JSON.stringify([{ type: 'text', text: 'Filler prompt for the scroll regression.' }]), 'done', middle)
+  insert.run('scroll-filler-assistant', task.id, 'assistant', 'codex',
+    JSON.stringify([{ type: 'text', text: 'Filler response for the scroll regression.' }]), 'done', middle)
   const longProse = '请逐条解释这段引用里的限制条件、依赖关系、验证方式和可能出现的边界情况，并保留所有原始术语，不要省略任何细节。'.repeat(6)
   const longToken = 'QUOTE_TOKEN_' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.repeat(14)
   const later = new Date(Date.parse(now) + 1000).toISOString()
@@ -51,7 +56,7 @@ try {
   await page.reload()
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Selection fixture' }).click()
   await page.locator('.msg-assistant .md').filter({ hasText: 'selectable words' }).waitFor()
-  await page.locator('.msg-user .bubble').waitFor()
+  await page.locator('.msg-user .bubble').filter({ hasText: 'User bubble text' }).waitFor()
 
   const dragSelect = async (selector, word) => {
     await page.locator(selector).first().evaluate(node => node.scrollIntoView({ block: 'center' }))
@@ -129,6 +134,18 @@ try {
   await popup.waitFor()
   await waitForHighlight('linksense-quote-selection', ['selectable words'])
   await assertPopupFits('selection actions')
+  const scrollPosition = await page.locator('.thread').evaluate(thread => {
+    const before = thread.scrollTop
+    thread.scrollTop += before > 30 ? -30 : 30
+    return { before, after: thread.scrollTop }
+  })
+  assert.notEqual(scrollPosition.after, scrollPosition.before, 'The regression scroll moved the thread')
+  await page.waitForTimeout(120)
+  assert.equal(await page.evaluate(() => document.getSelection()?.toString() ?? ''), 'selectable words',
+    'Scrolling keeps the quoted selection alive')
+  await popup.waitFor()
+  await waitForHighlight('linksense-quote-selection', ['selectable words'])
+  await assertPopupFits('selection actions after scrolling')
   await popup.getByRole('button', { name: 'Quote', exact: true }).click()
   await assertPopupFits('quote form')
   assert.equal(await popup.locator('textarea').count(), 0)
@@ -294,6 +311,28 @@ try {
   const side = page.getByRole('complementary', { name: 'Side chat', exact: true })
   await side.locator('.side-chat-composer .sent-quote').waitFor()
   await quoteBounds(side.locator('.side-chat-composer'), 'side-chat composer')
+
+  const piTask = await page.evaluate(async () =>
+    window.linksense.request('task.create', { title: 'Pi quote fixture', project_id: null }))
+  const piDatabase = new DatabaseSync(join(directory, 'linksense.db'))
+  const piNow = new Date().toISOString()
+  piDatabase.prepare('INSERT INTO messages(id,task_id,role,agent,parts,status,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run('pi-quote-user', piTask.id, 'user', 'pi', JSON.stringify([{ type: 'text', text: 'Pi quote prompt' }]), 'done', piNow)
+  piDatabase.prepare('INSERT INTO messages(id,task_id,role,agent,parts,status,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run('pi-quote-assistant', piTask.id, 'assistant', 'pi',
+      JSON.stringify([{ type: 'text', text: 'Pi paragraph with quotable text.' }]), 'done', piNow)
+  piDatabase.close()
+  await page.reload()
+  await page.locator('.recent-task button[data-location=local]').filter({ hasText: 'Pi quote fixture' }).click()
+  await page.locator('.msg-assistant .md').filter({ hasText: 'Pi paragraph with quotable text' }).waitFor()
+  await dragSelect('.msg-assistant .md', 'quotable text')
+  await popup.waitFor()
+  const actionButtons = popup.locator('.selection-actions > button')
+  assert.equal(await actionButtons.count(), 1, 'Pi selection actions contain only Quote')
+  const popupWidth = await popup.evaluate(element => element.getBoundingClientRect().width)
+  const buttonWidth = await actionButtons.evaluate(element => element.getBoundingClientRect().width)
+  assert.ok(popupWidth <= buttonWidth + 16,
+    `Pi Quote toolbar should fit its content (${popupWidth}px for a ${buttonWidth}px button)`)
   assert.equal(errors.length, 0, errors.join('\n'))
 } finally {
   if (app) await app.close()

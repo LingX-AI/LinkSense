@@ -608,6 +608,22 @@ export function Sidebar({
     }
   }
 
+  const startChatRenameFromLabel = (
+    event: ReactMouseEvent<HTMLSpanElement>,
+    selected: boolean,
+    location: 'local' | 'cloud',
+    id: string,
+    title: string,
+  ) => {
+    if (!selected) return
+    event.preventDefault()
+    event.stopPropagation()
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && selection.anchorNode && selection.focusNode &&
+        event.currentTarget.contains(selection.anchorNode) && event.currentTarget.contains(selection.focusNode)) return
+    startChatRename(location, id, title)
+  }
+
   const openProjectEditor = (project: Project) => {
     hideSidebarPreview()
     closeItemContextMenu()
@@ -877,11 +893,11 @@ export function Sidebar({
                               ? 'sidebar-task-preview' : undefined}
                           >
                             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-                            <span className="nav-label" onDoubleClick={event => {
-                              event.preventDefault()
-                              event.stopPropagation()
-                              startChatRename(location, task.id, task.title)
-                            }}>
+                            <span className={`nav-label${selected ? ' is-renameable' : ''}`}
+                              data-tooltip={selected ? t('nav.rename') : undefined}
+                              onClick={event => startChatRenameFromLabel(
+                                event, selected, location, task.id, task.title,
+                              )}>
                               {task.title}
                             </span>
                           </button>
@@ -1153,11 +1169,11 @@ export function Sidebar({
                           }
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
-                          <span className="nav-label" onDoubleClick={event => {
-                            event.preventDefault()
-                            event.stopPropagation()
-                            startChatRename('local', task.id, task.title)
-                          }}>
+                          <span className={`nav-label${selected ? ' is-renameable' : ''}`}
+                            data-tooltip={selected ? t('nav.rename') : undefined}
+                            onClick={event => startChatRenameFromLabel(
+                              event, selected, 'local', task.id, task.title,
+                            )}>
                             {task.title}
                           </span>
                         </button>

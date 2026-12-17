@@ -93,10 +93,10 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
     const bounds = element.getBoundingClientRect()
     return text.left >= bounds.left && text.right <= bounds.right + 0.5
   }), 'The full short title remains visible without clipping')
-  await title.click()
-  assert.equal(await title.locator('.main-title-input').count(), 0, 'A single click does not start renaming')
-  await title.dblclick()
+  await title.locator('.main-title-rename').click()
   const nameField = title.locator('.main-title-input')
+  await nameField.waitFor()
+  assert.equal(await page.getByRole('dialog', { name: 'Rename chat', exact: true }).count(), 0)
   assert.equal(await nameField.inputValue(), 'Desktop architecture review')
   await nameField.fill('A revised cloud task')
   await nameField.press('Enter')

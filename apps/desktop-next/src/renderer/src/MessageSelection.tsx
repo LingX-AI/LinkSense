@@ -103,6 +103,7 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
   useEffect(() => {
     const root = scroller.current
     if (!root) return
+    let scrollFrame: number | undefined
     const cancelPendingOpen = () => window.clearTimeout(pendingOpen.current)
     const update = (event: Event) => {
       cancelPendingOpen()
@@ -113,12 +114,25 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
       }
       readSelection(event)
     }
-    const onScroll = () => { cancelPendingOpen(); setAnchor(null); setEditing(false) }
+    const onScroll = () => {
+      cancelPendingOpen()
+      if (scrollFrame !== undefined) return
+      scrollFrame = window.requestAnimationFrame(() => {
+        scrollFrame = undefined
+        setAnchor(current => {
+          if (!current) return current
+          if (!current.range.startContainer.isConnected) return null
+          const rect = current.range.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0 ? { ...current, rect } : current
+        })
+      })
+    }
     document.addEventListener('pointerup', update)
     root.addEventListener('keyup', update)
     root.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       cancelPendingOpen()
+      if (scrollFrame !== undefined) window.cancelAnimationFrame(scrollFrame)
       document.removeEventListener('pointerup', update)
       root.removeEventListener('keyup', update)
       root.removeEventListener('scroll', onScroll)

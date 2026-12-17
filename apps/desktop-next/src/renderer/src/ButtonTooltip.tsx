@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom'
 
 interface ActiveTooltip {
-  button: HTMLButtonElement
+  target: HTMLElement
   text: string
 }
 
@@ -18,30 +18,36 @@ const compact = (value: string) => {
   return text.length > 88 ? `${text.slice(0, 85)}…` : text
 }
 
-function buttonTooltip(button: HTMLButtonElement): string | null {
-  const explicit = button.dataset.tooltip
+function visibleText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+  if (!(node instanceof HTMLElement) || node.classList.contains('sr-only') || node.hidden) return ''
+  return Array.from(node.childNodes, visibleText).filter(Boolean).join(' ')
+}
+
+function tooltipText(target: HTMLElement): string | null {
+  const explicit = target.dataset.tooltip
   if (explicit) return compact(explicit)
 
-  const accessibleName = button.getAttribute('aria-label')
+  const accessibleName = target.getAttribute('aria-label')
   if (accessibleName) return compact(accessibleName)
 
-  const title = button.getAttribute('title')
+  const title = target.getAttribute('title')
   if (title && !/^[-a-z]+(?:_[-a-z]+)+$/i.test(title)) return compact(title)
 
-  const menuLabel = button.querySelector<HTMLElement>('.popover-item-label')?.innerText
+  const menuLabel = target.querySelector<HTMLElement>('.popover-item-label')?.innerText
   if (menuLabel) return compact(menuLabel)
 
-  return compact(button.innerText)
+  return compact(visibleText(target))
 }
 
 /**
- * One consistent tooltip layer for every button in the renderer. Event delegation keeps
- * buttons lightweight and also covers controls mounted later inside menus and dialogs.
+ * One consistent tooltip layer for buttons and explicit tooltip targets in the renderer.
+ * Event delegation keeps controls lightweight and covers elements mounted later.
  */
 export function ButtonTooltip() {
   const tooltipId = useId()
   const tooltipRef = useRef<HTMLDivElement>(null)
-  const targetRef = useRef<HTMLButtonElement | null>(null)
+  const targetRef = useRef<HTMLElement | null>(null)
   const timerRef = useRef<number | null>(null)
   const nativeTitleRef = useRef<string | null>(null)
   const pointerDownAt = useRef(0)
@@ -71,54 +77,54 @@ export function ButtonTooltip() {
   }, [clearTimer, restoreNativeTitle])
 
   useEffect(() => {
-    const schedule = (button: HTMLButtonElement, delay: number) => {
+    const schedule = (target: HTMLElement, delay: number) => {
       if (
-        button.dataset.tooltipIgnore === 'true' ||
-        button.closest('.popover, [role="menu"], [role="listbox"]')
+        target.dataset.tooltipIgnore === 'true' ||
+        target.closest('.popover, [role="menu"], [role="listbox"]')
       ) {
         dismiss()
         return
       }
-      const text = buttonTooltip(button)
+      const text = tooltipText(target)
       if (!text) return
 
-      if (targetRef.current !== button) {
+      if (targetRef.current !== target) {
         dismiss()
-        targetRef.current = button
-        nativeTitleRef.current = button.getAttribute('title')
-        if (nativeTitleRef.current !== null) button.removeAttribute('title')
+        targetRef.current = target
+        nativeTitleRef.current = target.getAttribute('title')
+        if (nativeTitleRef.current !== null) target.removeAttribute('title')
       }
 
       clearTimer()
       timerRef.current = window.setTimeout(() => {
-        if (!button.isConnected) return dismiss()
+        if (!target.isConnected) return dismiss()
         setPosition(null)
-        setActive({ button, text })
+        setActive({ target, text })
       }, delay)
     }
 
-    const buttonFrom = (target: EventTarget | null) =>
-      target instanceof Element ? target.closest<HTMLButtonElement>('button') : null
+    const targetFrom = (target: EventTarget | null) =>
+      target instanceof Element ? target.closest<HTMLElement>('button, [data-tooltip]') : null
 
     const onPointerOver = (event: PointerEvent) => {
-      const button = buttonFrom(event.target)
-      if (!button || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return
-      schedule(button, 420)
+      const target = targetFrom(event.target)
+      if (!target || (event.relatedTarget instanceof Node && target.contains(event.relatedTarget))) return
+      schedule(target, 420)
     }
     const onPointerOut = (event: PointerEvent) => {
-      const button = buttonFrom(event.target)
-      if (!button || button !== targetRef.current) return
-      if (event.relatedTarget instanceof Node && button.contains(event.relatedTarget)) return
-      if (document.activeElement !== button) dismiss()
+      const target = targetFrom(event.target)
+      if (!target || target !== targetRef.current) return
+      if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return
+      if (document.activeElement !== target) dismiss()
     }
     const onFocusIn = (event: FocusEvent) => {
-      const button = buttonFrom(event.target)
-      if (!button || performance.now() - pointerDownAt.current < 140) return
-      schedule(button, 80)
+      const target = targetFrom(event.target)
+      if (!target || performance.now() - pointerDownAt.current < 140) return
+      schedule(target, 80)
     }
     const onFocusOut = (event: FocusEvent) => {
-      const button = buttonFrom(event.target)
-      if (!button || button !== targetRef.current || button.matches(':hover')) return
+      const target = targetFrom(event.target)
+      if (!target || target !== targetRef.current || target.matches(':hover')) return
       dismiss()
     }
     const onPointerDown = () => {
@@ -152,9 +158,9 @@ export function ButtonTooltip() {
 
   useLayoutEffect(() => {
     const tooltip = tooltipRef.current
-    if (!active || !tooltip || !active.button.isConnected) return
+    if (!active || !tooltip || !active.target.isConnected) return
 
-    const anchor = active.button.getBoundingClientRect()
+    const anchor = active.target.getBoundingClientRect()
     const width = tooltip.offsetWidth
     const height = tooltip.offsetHeight
     const gap = 9
