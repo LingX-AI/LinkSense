@@ -583,17 +583,45 @@ export const runnerCodexPreviewLimits = {
   agentLabelCharacters: 80,
 } as const;
 
+function refinePreviewSecurity(
+  value: string,
+  context: z.RefinementCtx,
+  requireSafePath = false,
+) {
+  const hasControl = securityPreviewCandidates(value).some(
+    hasDirectUnsafeFormatting,
+  );
+  // Secret and path checks use the same normalized/decoded candidates. Building
+  // them once preserves every existing safety check without repeating the most
+  // expensive string work for each refinement.
+  const strippedCandidates = securityPreviewCandidates(value, true);
+  const hasSecret = strippedCandidates.some(
+    hasDirectObviousUnredactedSecret,
+  );
+  const hasUnsafePath = requireSafePath
+    ? !isSafePathPreview(value)
+    : strippedCandidates.some((candidate) =>
+        hasDirectRawAbsolutePath(candidate, new Set<string>()),
+      );
+  if (hasControl) {
+    context.addIssue({ code: "custom", message: "unsafe_preview_control" });
+  }
+  if (hasSecret) {
+    context.addIssue({ code: "custom", message: "unsafe_preview_secret" });
+  }
+  if (hasUnsafePath) {
+    context.addIssue({ code: "custom", message: "unsafe_preview_path" });
+  }
+}
+
 function runnerCodexSafeTextPreviewSchema(maximum: number) {
   return z
     .string()
     .min(1)
     .max(maximum)
-    .refine((value) => !hasControlCharacter(value), "unsafe_preview_control")
-    .refine(
-      (value) => !hasObviousUnredactedSecret(value),
-      "unsafe_preview_secret",
-    )
-    .refine((value) => !hasRawAbsolutePath(value), "unsafe_preview_path");
+    .superRefine((value, context) =>
+      refinePreviewSecurity(value, context),
+    );
 }
 
 export const runnerCodexErrorMessageSchema = runnerCodexSafeTextPreviewSchema(
@@ -607,12 +635,9 @@ const runnerCodexPathPreviewSchema = z
   .string()
   .min(1)
   .max(runnerCodexPreviewLimits.pathCharacters)
-  .refine((value) => !hasControlCharacter(value), "unsafe_preview_control")
-  .refine(
-    (value) => !hasObviousUnredactedSecret(value),
-    "unsafe_preview_secret",
-  )
-  .refine(isSafePathPreview, "unsafe_preview_path");
+  .superRefine((value, context) =>
+    refinePreviewSecurity(value, context, true),
+  );
 const runnerCodexFileChangeKindSchema = z.enum(["add", "delete", "update"]);
 const runnerCodexQueryPreviewSchema = runnerCodexSafeTextPreviewSchema(
   runnerCodexPreviewLimits.queryCharacters,
@@ -681,6 +706,18 @@ const sharedBearerPattern = /\bbearer\s+("[^"]*"|'[^']*'|[^\s,;&|]+)/giu;
 const sharedUrlUserInfoPattern = /\b[a-z][a-z0-9+.-]*:\/\/([^@\s/]+)@/giu;
 const sharedEnvironmentAssignmentPattern =
   /(?:^|[\s;,(])(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*("[^"]*"|'[^']*'|[^\s,;&|)]+)/giu;
+// A negative hint only skips work when none of the detailed secret patterns
+// can match. Keep it deliberately broader than the rules below.
+const sharedSensitiveCandidateHintPattern =
+  /(?:token|secret|key|password|passwd|passphrase|authorization|cookie|credential|signature|session|sig|pwd|jwt|bearer|=|@|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|eyJ|AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA|AGPA|AIza|npm_|sk_|sk-|rk-|pk-)/iu;
+const sharedSensitiveAssignmentPatterns = [
+  sharedSensitiveAssignmentPattern,
+  sharedQuotedSensitiveAssignmentPattern,
+  sharedApiKeyPhrasePattern,
+  sharedBearerPattern,
+  sharedUrlUserInfoPattern,
+  sharedEnvironmentAssignmentPattern,
+] as const;
 const sharedControlCharacterPattern = /[\u0000-\u001f\u007f-\u009f]/u;
 const sharedControlCharacterGlobalPattern = /[\u0000-\u001f\u007f-\u009f]/gu;
 const sharedDefaultIgnorablePattern = /\p{Default_Ignorable_Code_Point}/u;
@@ -705,10 +742,6 @@ const sharedKnownCredentialPatterns = [
   /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----/u,
 ] as const;
 
-function hasControlCharacter(value: string): boolean {
-  return securityPreviewCandidates(value).some(hasDirectUnsafeFormatting);
-}
-
 function hasDirectUnsafeFormatting(value: string): boolean {
   return (
     sharedControlCharacterPattern.test(value) ||
@@ -716,21 +749,9 @@ function hasDirectUnsafeFormatting(value: string): boolean {
   );
 }
 
-function hasObviousUnredactedSecret(value: string): boolean {
-  return securityPreviewCandidates(value, true).some(
-    hasDirectObviousUnredactedSecret,
-  );
-}
-
 function hasDirectObviousUnredactedSecret(value: string): boolean {
-  for (const pattern of [
-    sharedSensitiveAssignmentPattern,
-    sharedQuotedSensitiveAssignmentPattern,
-    sharedApiKeyPhrasePattern,
-    sharedBearerPattern,
-    sharedUrlUserInfoPattern,
-    sharedEnvironmentAssignmentPattern,
-  ]) {
+  if (!sharedSensitiveCandidateHintPattern.test(value)) return false;
+  for (const pattern of sharedSensitiveAssignmentPatterns) {
     pattern.lastIndex = 0;
     for (const match of value.matchAll(pattern)) {
       if (!isRedactedValue(match[1])) return true;
@@ -744,12 +765,6 @@ function hasDirectObviousUnredactedSecret(value: string): boolean {
 
 function isRedactedValue(value: string | undefined): boolean {
   return value?.replace(/^["']|["']$/gu, "") === "[REDACTED]";
-}
-
-function hasRawAbsolutePath(value: string): boolean {
-  return securityPreviewCandidates(value, true).some((candidate) =>
-    hasDirectRawAbsolutePath(candidate, new Set<string>()),
-  );
 }
 
 function hasDirectRawAbsolutePath(
@@ -1946,7 +1961,18 @@ export type RunnerTextDeltaEvent = Extract<RunnerCodexEvent, {
 }>;
 
 export function isRunnerTextDeltaEvent(input: RunnerConversationEvent): input is RunnerTextDeltaEvent {
-  return runnerTextDeltaBatchKey(input) !== null;
+  if (!("method" in input) || "preparation" in input) return false;
+  switch (input.method) {
+    case "item/agentMessage/delta":
+    case "item/plan/delta":
+      return true;
+    case "item/reasoning/summaryTextDelta":
+      return input.params.summaryIndex !== undefined;
+    case "item/reasoning/textDelta":
+      return input.params.contentIndex !== undefined;
+    default:
+      return false;
+  }
 }
 
 export const runnerEventBatchSchema = z.strictObject({

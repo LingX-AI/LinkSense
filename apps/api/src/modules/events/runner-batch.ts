@@ -15,11 +15,15 @@ export async function projectRunnerEventBatch<Entry extends RunnerEventBatch["ev
     const first = events[index];
     if (!first) break;
     const text: Array<{ deliveryId: string; event: RunnerTextDeltaEvent }> = [];
-    const key = runnerTextDeltaBatchKey(first.event);
-    if (key !== null) {
-      for (const next of events.slice(index)) {
-        if (!isRunnerTextDeltaEvent(next.event) || runnerTextDeltaBatchKey(next.event) !== key) break;
-        text.push({ deliveryId: next.deliveryId, event: next.event });
+    if (isRunnerTextDeltaEvent(first.event)) {
+      const key = runnerTextDeltaBatchKey(first.event);
+      if (key !== null) {
+        text.push({ deliveryId: first.deliveryId, event: first.event });
+        for (let nextIndex = index + 1; nextIndex < events.length; nextIndex++) {
+          const next = events[nextIndex];
+          if (!next || !isRunnerTextDeltaEvent(next.event) || runnerTextDeltaBatchKey(next.event) !== key) break;
+          text.push({ deliveryId: next.deliveryId, event: next.event });
+        }
       }
     }
     const entries = events.slice(index, index + Math.max(1, text.length));

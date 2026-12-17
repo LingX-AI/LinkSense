@@ -15,6 +15,7 @@ import {
 import { TurnKnowledgeSourceStore } from "../src/modules/events/knowledge-source-store.js";
 import { ConversationEventService } from "../src/modules/events/service.js";
 import type { AppServices } from "../src/services.js";
+import { runnerEventBatchSchema } from "@linksense/shared";
 import type { RunnerHarnessStatus, RunnerHarnessTurnEvent, RunnerTextDeltaEvent } from "@linksense/shared";
 
 const OWNER_ID = "10000000-0000-4000-8000-000000000001";
@@ -563,6 +564,17 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     await expect(fixture.service.ingestTextDeltaBatch(CONVERSATION_ID, [textDeltaEntry("a", 1), textDeltaEntry("b", 2)])).rejects.toThrow("disk write failed");
     expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
     expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does not reparse a route-validated text batch inside the service", async () => {
+    const fixture = eventFixture();
+    const parse = vi.spyOn(runnerEventBatchSchema, "parse");
+    try {
+      await fixture.service.ingestTextDeltaBatch(CONVERSATION_ID, [textDeltaEntry("a", 1)]);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("rejects a text group spanning native streams before starting a transaction", async () => {

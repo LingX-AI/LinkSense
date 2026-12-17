@@ -8,6 +8,7 @@ import {
   referencedRunnerCodexSubAgentKeys,
   runnerCodexAgentKeysSchema,
   runnerCodexErrorInfoSchema,
+  runnerCodexErrorMessageSchema,
   runnerCodexEventSchema,
   runnerCodexPreviewLimits,
   runnerConversationEventSchema,
@@ -652,6 +653,33 @@ describe("runner Codex event contract", () => {
         runnerCodexEventSchema.safeParse(nativeItemEvent(item)).success,
         item.type,
       ).toBe(true);
+    }
+  });
+
+  // Split scanner-recognized prefixes so synthetic fixtures are not stored as credential-shaped literals.
+  it.each([
+    "ghp_abcdefghijklmnopqrst",
+    "github_pat_abcdefghijklmnopqrst",
+    "glpat-" + "abcdefghijklmnopqrst",
+    "xoxb-abcdefghijklmnopqrst",
+    "eyJabcde.eyJabcde.abcdefgh",
+    "AKIA" + "ABCDEFGHIJKLMNOP",
+    "AIzaabcdefghijklmnopqrstuvwxyzABCD",
+    "npm_abcdefghijklmnopqrst",
+    "sk_live_" + "abcdefghijklmnop",
+    "-----BEGIN PRIVATE KEY-----",
+    "sk-abcdefgh",
+    "rk-abcdefgh",
+    "pk-abcdefgh",
+    "export FOO=bar",
+    "proto://user@host",
+    "api key = raw-secret",
+    "{\"sig\":\"raw-secret\"}",
+  ])("continues rejecting synthetic credential material %#", preview => {
+    const result = runnerCodexErrorMessageSchema.safeParse(preview);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map(issue => issue.message)).toContain("unsafe_preview_secret");
     }
   });
 
