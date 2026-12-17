@@ -115,6 +115,9 @@ export class RerankClient {
       throw new KnowledgeProcessingError("KNOWLEDGE_RERANK_RESPONSE_INVALID");
     }
     const queryTokens = this.estimator.count(query);
+    const rerankBodies = candidates.map((candidate) =>
+      selectRerankBody(candidate, this.estimator),
+    );
 
     for (const percentage of LENGTH_BUDGET_PERCENTAGES) {
       const pairBudget = Math.floor(
@@ -125,10 +128,10 @@ export class RerankClient {
         throw new KnowledgeProcessingError("KNOWLEDGE_RERANK_RESPONSE_INVALID");
       }
       const documents: string[] = [];
-      for (const candidate of candidates) {
+      for (const [index, candidate] of candidates.entries()) {
         const protectedText = truncateContextHeadTail({
           context: serializeTitlePath(candidate.titlePath),
-          body: candidate.parentText,
+          body: rerankBodies[index]!,
           maximumTokens: documentBudget,
           marker: RERANK_TRUNCATION_MARKER,
           estimator: this.estimator,
@@ -591,6 +594,30 @@ function mergeMatchedChildren(
       leftChild.order - rightChild.order ||
       leftChild.childId.localeCompare(rightChild.childId),
   );
+}
+
+/**
+ * Rerank the evidence that retrieved a long parent instead of sending unrelated
+ * parent passages. The candidate retains parentText for final response expansion.
+ */
+function selectRerankBody(
+  candidate: FusedParentCandidate,
+  estimator: TokenEstimator,
+): string {
+  const passages = candidate.matchedChildren
+    .filter((child) => child.rawText.trim() !== "")
+    .map((child) => {
+      const titlePath = serializeTitlePath(child.titlePath);
+      return titlePath === ""
+        ? child.rawText
+        : `${titlePath}\n\n${child.rawText}`;
+    });
+  if (passages.length === 0) return candidate.parentText;
+
+  const evidence = passages.join("\n\n---\n\n");
+  return estimator.count(evidence) < estimator.count(candidate.parentText)
+    ? evidence
+    : candidate.parentText;
 }
 
 function serializeTitlePath(path: readonly string[]): string {

@@ -12,9 +12,12 @@ import {
 import { KnowledgeProcessingError } from "../src/modules/knowledge-processing/errors.js";
 import {
   KnowledgeRetrievalOrchestrator,
+  RerankClient,
   normalizeRetrievalParameters,
   reciprocalRankFusion,
+  type FusedParentCandidate,
 } from "../src/modules/knowledge-processing/retrieval.js";
+import type { TokenEstimator } from "../src/modules/knowledge-processing/token-estimator.js";
 
 const KNOWLEDGE_BASE_ID = "00000000-0000-4000-8000-000000000001";
 const DOCUMENT_ID = "00000000-0000-4000-8000-000000000002";
@@ -340,6 +343,85 @@ describe("parent retrieval fusion", () => {
   });
 });
 
+describe("knowledge rerank evidence selection", () => {
+  it("uses smaller matched-child evidence without changing the returned parent", async () => {
+    const candidate = rerankCandidate({
+      parentText: `parent-only context ${"unrelated ".repeat(200)}tail`,
+      matchedChildren: [
+        {
+          ...matchedChild(`${VERSION_ID}:0:dense`, 0, [2], ["dense"]),
+          rawText: "dense evidence",
+          titlePath: ["Policy", "Access"],
+        },
+        {
+          ...matchedChild(`${VERSION_ID}:1:lexical`, 1, [3], ["lexical"]),
+          rawText: "lexical evidence",
+          titlePath: ["Policy", "Access"],
+        },
+      ],
+    });
+
+    const { documents, result } = await captureRerank([candidate]);
+
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toContain("dense evidence");
+    expect(documents[0]).toContain("lexical evidence");
+    expect(documents[0]).toContain("## Access");
+    expect(documents[0]).not.toContain("parent-only context");
+    expect(documents[0]).not.toContain("unrelated");
+    expect(result.items[0]?.candidate.parentText).toBe(candidate.parentText);
+  });
+
+  it("falls back to the full parent when no matched-child evidence exists", async () => {
+    const candidate = rerankCandidate({
+      parentText: "complete parent text without child evidence",
+      matchedChildren: [],
+    });
+
+    const { documents } = await captureRerank([candidate]);
+
+    expect(documents).toEqual([
+      "# Policy\n\ncomplete parent text without child evidence",
+    ]);
+  });
+
+  it("keeps the full parent when evidence does not reduce the input", async () => {
+    const candidate = rerankCandidate({
+      parentText: "short parent",
+      matchedChildren: [
+        {
+          ...matchedChild(`${VERSION_ID}:0:verbose`, 0, [2], ["dense"]),
+          rawText: "short parent with extra evidence words",
+          titlePath: ["Different", "Long", "Heading"],
+        },
+      ],
+    });
+
+    const { documents } = await captureRerank([candidate]);
+
+    expect(documents).toEqual(["# Policy\n\nshort parent"]);
+  });
+
+  it("applies the existing per-document budget to matched-child evidence", async () => {
+    const candidate = rerankCandidate({
+      titlePath: [],
+      parentText: "parent ".repeat(200),
+      matchedChildren: [
+        {
+          ...matchedChild(`${VERSION_ID}:0:long`, 0, [2], ["dense"]),
+          rawText: "evidence ".repeat(100),
+          titlePath: [],
+        },
+      ],
+    });
+
+    const { documents } = await captureRerank([candidate], 20);
+
+    expect(rerankWords(documents[0]!).length).toBeLessThanOrEqual(17);
+    expect(documents[0]).toContain("linksense rerank truncation v1");
+  });
+});
+
 describe("index integrity and candidate count", () => {
   it("includes page and child metadata in the integrity digest but excludes vectors and retrieval text", () => {
     const parent = indexedParent();
@@ -438,6 +520,57 @@ describe("index integrity and candidate count", () => {
     );
   });
 });
+
+const rerankWordEstimator: TokenEstimator = {
+  count: (text) => rerankWords(text).length,
+  truncateHead: (text, maximumTokens) =>
+    rerankWords(text).slice(0, maximumTokens).join(" "),
+  truncateTail: (text, maximumTokens) =>
+    rerankWords(text).slice(-maximumTokens).join(" "),
+};
+
+function rerankWords(text: string): string[] {
+  return text.trim() === "" ? [] : text.trim().split(/\s+/u);
+}
+
+function rerankCandidate(
+  overrides: Partial<FusedParentCandidate> = {},
+): FusedParentCandidate {
+  return { ...parentHit(), rrfScore: 1, ...overrides };
+}
+
+async function captureRerank(
+  candidates: readonly FusedParentCandidate[],
+  maximumInputTokens = 1_000,
+) {
+  const requests: string[][] = [];
+  const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as { documents: string[] };
+    requests.push(body.documents);
+    return new Response(
+      JSON.stringify({
+        results: body.documents.map((_, index) => ({
+          index,
+          relevance_score: 1 - index / 10,
+        })),
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  });
+  const client = new RerankClient(
+    {
+      baseUrl: "https://rerank.example.test/v1",
+      model: "rerank-v1",
+      timeoutMs: 1_000,
+      maximumInputTokens,
+    },
+    fetcher,
+    rerankWordEstimator,
+  );
+
+  const result = await client.rerank("query", candidates);
+  return { documents: requests[0]!, result };
+}
 
 function createAdapter(port: ReturnType<typeof mockPort>) {
   return new ElasticsearchKnowledgeAdapter(
