@@ -1969,6 +1969,9 @@ test("dependency auditing is not duplicated across CI and branch security runs",
   const audit = parseYaml(securityWorkflow).jobs["production-audit"]
   assert.equal(audit.if, undefined)
   assert.equal(audit["continue-on-error"], undefined)
+  assert.deepEqual(audit.steps.filter(step => step.run?.startsWith("pnpm install")), [
+    { run: "pnpm install --frozen-lockfile --lockfile-only --ignore-scripts" },
+  ])
   for (const command of [auditCommand, "sh scripts/audit-dsh-dependencies.sh"]) {
     const step = audit.steps.find(item => item.run === command)
     assert.ok(step && !step.if && !step["continue-on-error"], command)
