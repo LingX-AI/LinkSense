@@ -188,7 +188,17 @@ die() {
     docker_stopped) host_event failure docker_unreachable ;;
     health_failed) host_event failure stability ;;
     install_missing) host_report_missing_state ;;
-    invalid_install|invalid_command|volume_invalid|volume_missing) host_event failure invalid_config ;;
+    invalid_install) host_event reason "${3:-saved_state}"; host_event failure invalid_config ;;
+    unsupported_host) host_event reason platform; host_event failure invalid_config ;;
+    invalid_command|service_invalid) host_event reason invalid_args; host_event failure invalid_config ;;
+    volume_invalid|volume_missing) host_event reason volume; host_event failure invalid_config ;;
+    uninstall_failed) host_event reason uninstall; host_event failure invalid_config ;;
+    convert_same) host_event reason edition; host_event failure invalid_config ;;
+    credential_unavailable) host_event failure setup_credential ;;
+    repair_missing|upgrade_missing) host_event reason launcher; host_event failure invalid_config ;;
+    port_invalid|port_restricted) host_event reason http_port; host_event failure invalid_config ;;
+    port_occupied) host_event failure port ;;
+    port_unsupported) host_event reason port_change; host_event failure invalid_config ;;
   esac
   [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
@@ -264,8 +274,8 @@ file_mode() {
 validate_installation_file() {
   file=$1
   [ -f "$file" ] && [ ! -L "$file" ] || die install_missing "$INSTALL_DIR"
-  [ "$(file_owner_uid "$file" 2>/dev/null || true)" = "$CURRENT_UID" ] || die invalid_install "$file"
-  [ "$(file_mode "$file" 2>/dev/null || true)" = 600 ] || die invalid_install "$file"
+  [ "$(file_owner_uid "$file" 2>/dev/null || true)" = "$CURRENT_UID" ] || die invalid_install "$file" private_file
+  [ "$(file_mode "$file" 2>/dev/null || true)" = 600 ] || die invalid_install "$file" private_file
 }
 
 validate_port() {
@@ -278,7 +288,7 @@ validate_version() {
 }
 
 validate_install_dir() {
-  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR" install_dir
   [ -d "$install_root" ] || die install_missing "$INSTALL_DIR"
 }
 
@@ -356,10 +366,10 @@ load_installation() {
   case "$EDITION" in core|full) ;; *) die invalid_install "$STATE_FILE" ;; esac
   validate_version "$VERSION" || die invalid_install "$STATE_FILE"
   case "$PLATFORM" in linux-amd64|linux-arm64) ;; *) die invalid_install "$STATE_FILE" ;; esac
-  [ "$PLATFORM" = "$HOST_PLATFORM" ] || die invalid_install "$STATE_FILE"
-  validate_port "$HTTP_PORT" || die invalid_install "$STATE_FILE"
-  [ "$HTTP_PORT" = "$RUNTIME_PORT" ] || die invalid_install "$ENV_FILE"
-  printf '%s' "$PUBLIC_BASE_URL" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || die invalid_install "$ENV_FILE"
+  [ "$PLATFORM" = "$HOST_PLATFORM" ] || die invalid_install "$STATE_FILE" platform
+  validate_port "$HTTP_PORT" || die invalid_install "$STATE_FILE" saved_port
+  [ "$HTTP_PORT" = "$RUNTIME_PORT" ] || die invalid_install "$ENV_FILE" saved_port
+  printf '%s' "$PUBLIC_BASE_URL" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || die invalid_install "$ENV_FILE" public_url
 }
 
 ensure_docker() {
@@ -484,17 +494,17 @@ manager_service_state() (
 )
 
 manager_overview() {
-  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR" install_dir
   if [ ! -e "$install_root" ]; then
     parent=$(dirname "$install_root")
-    [ -d "$parent" ] && [ -x "$parent" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
+    [ -d "$parent" ] && [ -x "$parent" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR" install_dir
     printf '{"state":"fresh"}\n'
     return
   fi
   load_installation manager
   if [ -e "$INSTALL_DIR/install.pending" ] || [ -L "$INSTALL_DIR/install.pending" ]; then
     [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ] &&
-      [ ! -e "$INSTALL_DIR/upgrade.pending" ] && [ ! -L "$INSTALL_DIR/upgrade.pending" ] || die invalid_install "$INSTALL_DIR"
+      [ ! -e "$INSTALL_DIR/upgrade.pending" ] && [ ! -L "$INSTALL_DIR/upgrade.pending" ] || die invalid_install "$INSTALL_DIR" checkpoint
   fi
   if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
     validate_installation_file "$INSTALL_DIR/upgrade.pending"
@@ -548,9 +558,9 @@ lock_runtime_operation() {
   require_completed_operation
   runtime_matches_state || die invalid_install "$ENV_FILE"
   ensure_docker
-  pin_docker_endpoint || die invalid_install "$ENV_FILE"
+  pin_docker_endpoint || die invalid_install "$ENV_FILE" docker_context
   [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] &&
-    host_check_project_directory || die invalid_install "$INSTALL_DIR"
+    host_check_project_directory || die invalid_install "$INSTALL_DIR" project
   # Stop remains available even when storage needs recovery.
   [ "${1:-}" = stop ] && return 0
   load_volume_ownership
@@ -1139,7 +1149,7 @@ command_doctor() {
   host_capabilities
   DOCTOR_CATEGORY=config
   runtime_matches_state || die invalid_install "$ENV_FILE"
-  compose config --quiet || { host_event failure invalid_config; exit 1; }
+  compose config --quiet || { host_event reason compose; host_event failure invalid_config; exit 1; }
   load_volume_ownership
   old_ifs=$IFS
   IFS=,

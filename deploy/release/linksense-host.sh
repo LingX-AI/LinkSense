@@ -480,9 +480,17 @@ host_event() {
       case "$2" in *[!v0-9.]*) return 0 ;; esac
       case "$3" in *[!0-9a-f]*) return 0 ;; esac
       [ "${#2}" -le 64 ] && [ "${#3}" -eq 64 ] || return 0 ;;
+    reason:2)
+      case "$2" in
+        http_port|saved_port|port_change|public_url|install_dir|release_url|image_mirror|tokenizer_mirror|cpu_mode|cpu_change|ai_harness|ai_conflict) ;;
+        missing_state|saved_state|private_file|checkpoint|version|edition|manifest|checksum|invalid_args|platform|full_cpu|launcher|cache) ;;
+        resources|compose|project|volume|network|active_tasks|unhealthy|downgrade|uninstall|curl|cmp|script) ;;
+        docker|credential|docker_context|docker_unreachable|docker_api) ;;
+        *) return 0 ;;
+      esac ;;
     failure:2)
       case "$2" in
-        docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old) ;;
+        docker_missing|docker_context|docker_unreachable|docker_client|docker_api|compose_missing|compose_old|setup_credential) ;;
         capability|convert_check_image_missing|cpu_required|credential|download|engine|invalid_config|locked|memory|missing|no_checkpoint|operation_pending|port|postgres_backup|postgres_backup_size|postgres_runtime|probe|pull|required_command|stability|storage|sysctl|tools|permissions|docker|migration_pending) ;;
         *) return 0 ;;
       esac ;;
@@ -512,8 +520,37 @@ host_event() {
 
 host_report_missing_state() {
   # A damaged or incomplete instance must not be offered as an empty target.
-  if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then host_event failure invalid_config
+  if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then host_event reason missing_state; host_event failure invalid_config
   else host_event failure missing; fi
+}
+
+host_config_failure() {
+  # Convert internal field names and checks to public reasons. Never send their values.
+  case "$1" in
+    LINKSENSE_INSTALL_DIR|installation_root|install_directory_changed) host_event reason install_dir ;;
+    LINKSENSE_RELEASE_BASE_URL) host_event reason release_url ;;
+    LINKSENSE_IMAGE_MIRROR) host_event reason image_mirror ;;
+    LINKSENSE_HUGGINGFACE_MIRRORS) host_event reason tokenizer_mirror ;;
+    LINKSENSE_CPU_QUOTA_MODE) host_event reason cpu_mode ;;
+    CPU_mode_change_requires_upgrade|release_has_no_CPU_compatibility_support) host_event reason cpu_change ;;
+    LINKSENSE_AI_HARNESS*|RESOURCE_AI_HARNESS_FORMAT) host_event reason ai_harness ;;
+    LINKSENSE_MANAGER_MANIFEST|image_digest) host_event reason checksum ;;
+    RESOURCE_*|TOKENIZER_FILE_*|image_reserve=*) host_event reason manifest ;;
+    edition|LINKSENSE_EDITION) host_event reason edition ;;
+    installer_arguments) host_event reason invalid_args ;;
+    cache_*) host_event reason cache ;;
+    Docker_credsStore) host_event reason credential ;;
+    Docker_NCPU|docker_*_list|*/inspect) host_event reason docker ;;
+    LINKSENSE_*_MEMORY_MB*|LINKSENSE_*_NODE_OPTIONS|LINKSENSE_DOCLING_*_CPUS|LINKSENSE_KB_*_CONCURRENCY) host_event reason resources ;;
+    linksense-knowledge-internal/*|LINKSENSE_KNOWLEDGE_NETWORK) host_event reason network ;;
+    LINKSENSE_*_VOLUME|STATE_DATA_VOLUMES|*/ownership*|*/identity|backups|user-data) host_event reason volume ;;
+    COMPOSE_PROJECT_NAME|com.docker.compose.project*|worker_instance) host_event reason project ;;
+    STATE_*|install-state.env|installation_identity) host_event reason saved_state ;;
+    UPGRADE_*|*.pending|conflicting_checkpoints) host_event reason checkpoint ;;
+    purge_*) host_event reason uninstall ;;
+    */bin) host_event reason launcher ;;
+  esac
+  host_event failure invalid_config
 }
 
 host_fail() {
@@ -521,6 +558,9 @@ host_fail() {
   shift
   if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
     case "$host_error:${1:-}" in
+      invalid_config:*) host_config_failure "${1:-}" ;;
+      ai_harness_conflict:*) host_event reason ai_conflict; host_event failure invalid_config ;;
+      required_command:*) host_event reason "${1%% *}"; host_event failure required_command ;;
       tools:DockerDesktop)
         if [ -z "$DOCKER_CLI" ]; then host_event failure docker_missing
         else host_event failure docker_client; fi ;;
