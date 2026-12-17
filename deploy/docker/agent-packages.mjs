@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 
 const copy = { recursive: true, verbatimSymlinks: true };
 
@@ -83,25 +84,28 @@ function checkLinks(root) {
   }
 }
 
-function archive(source, output, architecture) {
+async function archive(source, output, architecture) {
   assert(["amd64", "arm64"].includes(architecture), "Unsupported architecture");
   mkdirSync(output, { recursive: true });
-  for (const agent of ["codex", "pi", "dsh"]) {
+  const commands = ["codex", "pi", "dsh"].map(agent => {
     const root = realpathSync(join(source, agent));
     checkLinks(root);
     const file = join(output, "linksense-agent-" + agent + "-linux-" + architecture + ".tar.gz");
-    execFileSync("tar", [
+    return [
       "--format=gnu", "--sort=name", "--mtime=@0", "--numeric-owner", "--owner=0", "--group=0",
       "--exclude=./node_modules/.modules.yaml", "--exclude=./node_modules/.pnpm-workspace-state-v1.json",
       "--hard-dereference", "-czf", file, "-C", root, ".",
-    ]);
-  }
+    ];
+  });
+  const run = promisify(execFile);
+  const results = await Promise.allSettled(commands.map(args => run("tar", args)));
+  for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
 const [, , command, source, destination, architecture] = process.argv;
 switch (command) {
   case "split-pi": splitPi(source, destination); break;
   case "copy-codex": copyCodex(source, destination); break;
-  case "archive": archive(source, destination, architecture); break;
+  case "archive": await archive(source, destination, architecture); break;
   default: throw new Error("Expected split-pi, copy-codex or archive");
 }

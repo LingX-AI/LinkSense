@@ -102,6 +102,45 @@ test("a missing, empty, linked or unexpected package is never signed", async t =
   await assert.rejects(packageManifest(root), /Unexpected Agent release files/u);
 });
 
+test("all six archives must unpack and pass Trivy before the scan job exposes any digests", t => {
+  const { scan } = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8")).jobs;
+  const script = scan.steps.find(step => step.run?.includes("> verified.sha256")).run;
+  assert(!script.includes("curl"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-scan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const assets = fixture(t);
+  mkdirSync(join(dir, "packages"));
+  mkdirSync(join(dir, "trivy"));
+  writeFileSync(join(dir, "trivy/trivy"), `#!/usr/bin/env bash
+set -eu
+test "$*" = "rootfs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 unpacked"
+touch scanned
+for f in packages/*.tar.gz; do test -s "unpacked/\${f##*/}/\${f##*/}"; done
+exit "$SCAN_STATUS"
+`, { mode: 0o755 });
+  const run = (code = 0) => {
+    rmSync(join(dir, "unpacked"), { recursive: true, force: true });
+    rmSync(join(dir, "scanned"), { force: true });
+    return spawnSync("bash", ["-euc", script], {
+      cwd: dir, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, SCAN_STATUS: String(code) },
+    });
+  };
+  const files = readdirSync(assets);
+  const pack = name => assert.equal(spawnSync("tar", ["-czf", join(dir, "packages", name), "-C", assets, name]).status, 0);
+  files.slice(0, -1).forEach(pack);
+  assert.notEqual(run().status, 0);
+  assert(!existsSync(join(dir, "scanned")));
+  writeFileSync(join(dir, "packages", files.at(-1)), "broken");
+  assert.notEqual(run().status, 0);
+  assert(!existsSync(join(dir, "scanned")));
+  pack(files.at(-1));
+  assert.notEqual(run(1).status, 0);
+  assert(existsSync(join(dir, "scanned")));
+  assert(!existsSync(join(dir, "verified.sha256")));
+  assert.equal(run().status, 0);
+  assert.equal(readFileSync(join(dir, "verified.sha256"), "utf8").trim().split("\n").length, 6);
+});
+
 test("the publish job signs only scanned archives alongside a checkout with workspace packages", t => {
   const { scan, publish } = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8")).jobs;
   const archives = fixture(t);
@@ -265,11 +304,22 @@ echo "$op $name" >> "$RUNNER_TEMP/actions"
 case "$op" in
   head-object)
     if test "$name" = "\${DENIED:-}"; then echo "Http Status Code: 403." >&2; exit 2; fi
+    if test "$name" = "\${TIMEOUT:-}"; then echo "Request timeout" >&2; exit 2; fi
     if ! test -f "$object"; then echo "Http Status Code: 404." >&2; exit 2; fi ;;
   get-object) cat "$object" ;;
   put-object)
     test "$immutable" = 1
     test ! -e "$object"
+    if test "$name" = "\${WAIT_FOR_PEER:-}"; then
+      for attempt in {1..100}; do
+        test -f "$RUNNER_TEMP/linksense-agent-codex-linux-arm64.tar.gz" && break
+        sleep 0.02
+      done
+      test -f "$RUNNER_TEMP/linksense-agent-codex-linux-arm64.tar.gz"
+    fi
+    if test "$name" = agent-packages.json; then
+      for archive in linksense-agent-*.tar.gz; do cmp "$archive" "$RUNNER_TEMP/$archive"; done
+    fi
     if test "$name" = "\${FAIL:-}"; then echo "$OSS_ACCESS_KEY_SECRET" >&2; exit 2; fi
     cp "$file" "$object" ;;
   *) exit 1 ;;
@@ -310,6 +360,12 @@ test("the mirror refuses an envelope that the Controller would reject even with 
   assert.deepEqual(actions(), []);
 });
 
+test("the mirror transfers independent archives concurrently and waits for all of them before the manifest", t => {
+  const { run, actions } = mirrorFixture(t);
+  assert.equal(run({ WAIT_FOR_PEER: "linksense-agent-codex-linux-amd64.tar.gz" }), 0);
+  assert.equal(actions().at(-1), "put-object agent-packages.json");
+});
+
 test("a partial mirror retries only missing archives, committing the signed manifest last", t => {
   const { temp, run, actions } = mirrorFixture(t);
   const asset = "linksense-agent-dsh-linux-amd64.tar.gz";
@@ -331,6 +387,7 @@ test("the mirror refuses denied reads and never replaces a conflicting OSS objec
   const { temp, run, actions } = mirrorFixture(t);
   const asset = "linksense-agent-codex-linux-amd64.tar.gz";
   assert.notEqual(run({ DENIED: asset }), 0);
+  assert.notEqual(run({ TIMEOUT: "linksense-agent-pi-linux-arm64.tar.gz" }), 0);
   writeFileSync(join(temp, asset), "different");
   assert.notEqual(run(), 0);
   assert.equal(readFileSync(join(temp, asset), "utf8"), "different");

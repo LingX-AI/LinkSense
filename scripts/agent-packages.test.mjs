@@ -129,6 +129,36 @@ test("packaging rejects escaping or absolute links and unsupported CPU architect
   assert.throws(() => run("archive", packs, join(root, "out"), "x86"), /Unsupported architecture/u);
 });
 
+test("all three independent archivers can start together and any failure blocks the package build", (t) => {
+  const { root } = fixture(t);
+  for (const kind of ["codex", "pi", "dsh"]) mkdirSync(join(root, kind));
+  writeFileSync(join(root, "tar"), `#!/usr/bin/env bash
+set -eu
+while [ "$1" != -czf ]; do shift; done
+touch "$2.started"
+for attempt in {1..100}; do
+  files=("$OUT"/*.started)
+  if [ "\${#files[@]}" = 3 ]; then
+    if [[ "$2" = *"-$FAIL-"* ]]; then exit 7; fi
+    echo "$4" > "$2"
+    exit 0
+  fi
+  sleep 0.02
+done
+exit 8
+`, { mode: 0o755 });
+  const archive = (arch, fail = "") => execFileSync(process.execPath, [packager, "archive", root, join(root, arch), arch], {
+    env: { PATH: root + ":" + process.env.PATH, OUT: join(root, arch), FAIL: fail }, stdio: "pipe", timeout: 10_000,
+  });
+  archive("amd64");
+  for (const kind of ["codex", "pi", "dsh"]) {
+    const file = join(root, "amd64", `linksense-agent-${kind}-linux-amd64.tar.gz`);
+    assert.equal(readFileSync(file, "utf8").trim(), join(root, kind));
+  }
+  assert.throws(() => archive("arm64", "pi"), /Command failed/u);
+  assert(existsSync(join(root, "arm64/linksense-agent-dsh-linux-arm64.tar.gz")));
+});
+
 test("the release Worker and Controller contain only the shared application and expose independent Agent archives", () => {
   const dockerfile = readFileSync("deploy/docker/Dockerfile.runner", "utf8");
   for (const stage of ["worker", "controller"]) {

@@ -124,19 +124,22 @@ jobs:
           pattern: agent-packages-*
           merge-multiple: true
           path: packages
-      - name: Scan all native packages before signing
+      - name: Verify the pinned Trivy scanner
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trivy" unpacked
+          mkdir -p "$RUNNER_TEMP/trivy"
           curl -fsSL --retry 3 --max-time 180 \
             https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy/archive.tar.gz"
           printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' "$RUNNER_TEMP/trivy/archive.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/trivy/archive.tar.gz" -C "$RUNNER_TEMP/trivy" trivy
-          for asset in packages/*.tar.gz; do
-            target="unpacked/${asset##*/}"
-            mkdir "$target"
-            tar -xzf "$asset" --no-same-owner -C "$target"
-          done
+      - name: Scan all native packages before signing
+        run: |
+          set -euo pipefail
+          assets=(packages/*.tar.gz)
+          test "${#assets[@]}" = 6
+          mkdir unpacked
+          for asset in "${assets[@]}"; do mkdir "unpacked/${asset##*/}"; done
+          printf '%s\0' "${assets[@]#packages/}" | xargs -0 -P 3 -I{} tar -xzf 'packages/{}' --no-same-owner -C 'unpacked/{}'
           "$RUNNER_TEMP/trivy/trivy" rootfs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 unpacked
           sha256sum packages/*.tar.gz > verified.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -14,8 +14,9 @@ oss() {
     --connect-timeout 10 --read-timeout 120 --retry-times 2
 }
 
-# Check existing objects on a retry. Never replace a different object or
-# publish the signed manifest while any archive is missing.
+# Check the whole signed set before starting any writes, including on retries.
+missing=()
+manifest_missing=false
 for name in linksense-agent-*-linux-*.tar.gz agent-packages.json; do
   key="$prefix/$name"
   if result=$(oss head-object --key "$key" 2>&1); then
@@ -30,12 +31,37 @@ for name in linksense-agent-*-linux-*.tar.gz agent-packages.json; do
     echo "Cannot check OSS object $key" >&2
     exit 1
   fi
-  type=application/gzip
-  if [[ "$name" == agent-packages.json ]]; then type=application/json; fi
+  if [[ "$name" == agent-packages.json ]]; then
+    manifest_missing=true
+  else
+    missing+=("$name")
+  fi
+done
+
+upload() {
+  local name=$1 key="$prefix/$1" type=$2
   if ! oss put-object --key "$key" --body "file://$name" --forbid-overwrite=true \
       --content-type "$type" --cache-control "public, max-age=31536000, immutable, no-transform" >/dev/null 2>&1; then
     echo "Failed to upload OSS object $key" >&2
     exit 1
   fi
   echo "Uploaded $key"
-done
+}
+
+# Signature verification limits this batch to six archives. Reap every
+# transfer even on failure, and publish the manifest only after all succeed.
+if (( ${#missing[@]} )); then
+  pids=()
+  failed=0
+  for name in "${missing[@]}"; do
+    upload "$name" application/gzip &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  if (( failed )); then exit 1; fi
+fi
+if [[ "$manifest_missing" == true ]]; then
+  upload agent-packages.json application/json
+fi
