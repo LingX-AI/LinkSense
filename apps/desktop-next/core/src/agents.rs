@@ -91,9 +91,15 @@ const SPECS: &[Spec] = &[
 ];
 
 fn pi_adapter(launch: &AcpAgentConfig, cli: &std::path::Path) -> AcpAgentConfig {
-    launch
-        .clone()
-        .env("PI_ACP_PI_COMMAND", cli.to_string_lossy())
+    let mut config = launch.clone();
+    if let Some(wrapper) = std::env::var_os("LINKSENSE_PI_BROWSER_WRAPPER") {
+        config = config
+            .env("PI_ACP_PI_COMMAND", wrapper.to_string_lossy())
+            .env("LINKSENSE_PI_REAL_COMMAND", cli.to_string_lossy());
+    } else {
+        config = config.env("PI_ACP_PI_COMMAND", cli.to_string_lossy());
+    }
+    config
 }
 
 #[derive(Serialize)]
@@ -902,6 +908,10 @@ impl Connection {
         } else {
             match self.ctx.agents.adapter(&self.agent, cli.as_deref()) {
                 Some(mut config) => loop {
+                    config = config
+                        .clone()
+                        .env("LINKSENSE_BROWSER_TASK_ID", &self.task_id)
+                        .env("LINKSENSE_BROWSER_CWD", &self.cwd);
                     let adapter = AcpAgent::new(config.clone());
                     let adapter = if self.agent == deepseek::ID || self.agent == PI_ID {
                         adapter

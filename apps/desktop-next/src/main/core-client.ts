@@ -49,9 +49,9 @@ export class CoreClient extends EventEmitter {
   private exited = false
   private closing = false
 
-  constructor(binary: string, args: string[]) {
+  constructor(binary: string, args: string[], environment?: NodeJS.ProcessEnv) {
     super()
-    const env = { ...process.env }
+    const env = { ...process.env, ...environment }
     if (args.includes('--managed-clis')) {
       for (const name of ['CODEX', 'CLAUDE', 'PI', 'DSH']) delete env[`LINKSENSE_${name}_BIN`]
     }

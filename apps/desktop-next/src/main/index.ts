@@ -73,6 +73,7 @@ import { agentHostProfiles } from './agent-host-profiles'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
 import { InAppBrowser } from './in-app-browser'
+import { ensurePiBrowserLauncher, piBrowserExtensionPath } from './pi-browser-launcher'
 import { desktopBrowserName } from '../shared/in-app-browser'
 import { resolveLocale } from './locale'
 import { ComputerHost } from './computer-host'
@@ -482,6 +483,8 @@ function startCore(): CoreClient {
   const generation = ++coreGeneration
   const binary = resolveCoreBinary()
   const dataDir = app.getPath('userData')
+  const piBrowserLauncher = ensurePiBrowserLauncher(dataDir, process.execPath)
+  const piBrowserExtension = piBrowserExtensionPath(dataDir)
   const codexHome = codexHomePath(dataDir)
   const runtimeHome = runtimeHomePath(dataDir)
   mkdirSync(codexHome, { recursive: true })
@@ -494,6 +497,8 @@ function startCore(): CoreClient {
     HOME: runtimeHome,
     USERPROFILE: runtimeHome,
     LINKSENSE_DATA_DIR: dataDir,
+    LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
+    LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
   }
@@ -537,7 +542,11 @@ function startCore(): CoreClient {
     )),
   ]
   if (import.meta.env.DEV) console.log('[main] spawning core')
-  const client = new CoreClient(binary, args)
+  const client = new CoreClient(binary, args, {
+    ...browserHost.environment(),
+    LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
+    LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
+  })
   void bindRuntimes(client).catch(() => console.warn('[main] Local runtime detection did not complete'))
   const pendingRequests = new Map<string, () => void>()
 
