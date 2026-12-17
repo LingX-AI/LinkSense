@@ -81,7 +81,12 @@ SUMS
   # The manager owns cancellation and waits for data operations to finish.
   trap ':' HUP INT TERM
   if [ -t 1 ] && [ ! -t 0 ] && [ -r /dev/tty ]; then
-    launch "$@" < /dev/tty
+    if [ "$os" = darwin ]; then
+      # On macOS the native key reader needs the PTY itself, not the /dev/tty alias.
+      launch "$@" <&1
+    else
+      launch "$@" < /dev/tty
+    fi
   else
     launch "$@"
   fi
