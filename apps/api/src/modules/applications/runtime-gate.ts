@@ -3,6 +3,7 @@ import type { LinkSenseRedis } from "../../adapters/redis.js";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import { hasActiveApplicationTasks } from "./publication-readiness.js";
 import { AppError } from "../../lib/errors.js";
+import { assertExecutionPrincipalActive } from "../../lib/execution-principal.js";
 import { withUserRuntimeLease, assertUserRuntimeLeaseCurrent } from "../../lib/user-runtime-lease.js";
 
 type Store = Pick<LinkSenseRedis, "acquireUserRuntimeLease" | "renewUserRuntimeLease" | "releaseUserRuntimeLease" |
@@ -21,11 +22,18 @@ export class ApplicationRuntimeGate {
   }
 
   async change<T>(ownerId: string, applicationId: string, action: (assertCurrent: () => void) => Promise<T>, debug = false,
-    options: { waitForReaders?: boolean } = {}): Promise<T> {
+    options: { waitForReaders?: boolean; waitForOwner?: boolean } = {}): Promise<T> {
     const key = keyFor(ownerId, applicationId);
     const existing = writes.getStore();
     if (existing?.key === key) { existing.assertCurrent(); return action(existing.assertCurrent); }
-    return withUserRuntimeLease(this.store, ownerId, () => this.changeLocked(ownerId, applicationId, action, debug, options), { wait: false });
+    // Channel sends can briefly hold the account lock. Only wait before admission,
+    // never retry the publication or delay an application-level busy response.
+    const { waitForOwner = false, ...lockOptions } = options;
+    return withUserRuntimeLease(this.store, ownerId, async assertCurrent => {
+      if (waitForOwner) await assertExecutionPrincipalActive(this.prisma, ownerId);
+      assertCurrent();
+      return this.changeLocked(ownerId, applicationId, action, debug, lockOptions);
+    }, waitForOwner ? { unavailableCode: "APPLICATION_SAVE_BUSY" } : { wait: false });
   }
 
   private async changeLocked<T>(ownerId: string, applicationId: string, action: (assertCurrent: () => void) => Promise<T>, debug: boolean,

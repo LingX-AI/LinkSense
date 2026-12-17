@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationRuntimeGate } from "../src/modules/applications/runtime-gate.js";
 import { AppError } from "../src/lib/errors.js";
 import { hasActiveApplicationTasks } from "../src/modules/applications/publication-readiness.js";
@@ -30,12 +30,79 @@ function fixture() {
     releaseUserLifecycleLock: vi.fn(async (key: string, token: string) => { if (writers.get(key) === token) writers.delete(key); }),
   };
   const prisma = { $queryRaw: vi.fn(async () => [] as Array<{ id: string }>),
+    user: { findUnique: vi.fn(async () => ({ status: "active" })) },
     conversation: { findMany: vi.fn(async () => [{ id: "idle-task" }]) } };
   const close = vi.fn(async () => {});
   return { store, prisma, close, gate: new ApplicationRuntimeGate(prisma as never, store, close) };
 }
 
 describe("application runtime installation gate", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("waits for a transient account lock before publishing exactly once", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.store.acquireUserRuntimeLease.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const publish = vi.fn(async () => "1.0.3");
+    const result = expect(f.gate.change("user", "app", publish, false, { waitForOwner: true })).resolves.toBe("1.0.3");
+    await vi.advanceTimersByTimeAsync(75);
+    expect(f.store.acquireUserLifecycleLock).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50);
+    await result;
+    expect(publish).toHaveBeenCalledOnce();
+    expect(f.close).toHaveBeenCalledOnce();
+    expect(f.store.releaseUserRuntimeLease).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not publish if a task starts or the account is disabled while waiting", async () => {
+    vi.useFakeTimers();
+    for (const disabled of [false, true]) {
+      const f = fixture();
+      f.store.acquireUserRuntimeLease.mockResolvedValueOnce(null);
+      const publish = vi.fn();
+      const result = expect(f.gate.change("user", "app", publish, false, { waitForOwner: true }))
+        .rejects.toMatchObject({ code: disabled ? "USER_DISABLED" : "APPLICATION_RUNTIME_BUSY" });
+      await vi.advanceTimersByTimeAsync(10);
+      if (disabled) f.prisma.user.findUnique.mockResolvedValue({ status: "disabled" });
+      else f.prisma.$queryRaw.mockResolvedValue([{ id: "new-task" }]);
+      await vi.advanceTimersByTimeAsync(50);
+      await result;
+      expect(f.close).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(f.store.releaseUserRuntimeLease).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("reports a prolonged account lock without trying to write or delaying other admission paths", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.store.acquireUserRuntimeLease.mockResolvedValue(null);
+    const publish = vi.fn();
+    await expect(f.gate.change("user", "app", publish, false, { waitForReaders: false }))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    expect(f.store.acquireUserRuntimeLease).toHaveBeenCalledOnce();
+    const result = expect(f.gate.change("user", "app", publish, false, { waitForOwner: true }))
+      .rejects.toMatchObject({ code: "APPLICATION_SAVE_BUSY" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await result;
+    expect(f.store.acquireUserLifecycleLock).not.toHaveBeenCalled();
+    expect(f.close).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not retry a conflicting write after the account lock has been acquired", async () => {
+    const f = fixture();
+    const conflict = new AppError("CONFLICT");
+    const publish = vi.fn().mockRejectedValue(conflict);
+    await expect(f.gate.change("user", "app", publish, false, { waitForOwner: true })).rejects.toBe(conflict);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(f.store.releaseUserLifecycleLock).toHaveBeenCalledOnce();
+    expect(f.store.releaseUserRuntimeLease).toHaveBeenCalledOnce();
+  });
+
   it("still rejects publication when a task starts after the dialog's readiness check", async () => {
     const f = fixture();
     await expect(hasActiveApplicationTasks(f.prisma as never, "user", "app")).resolves.toBe(false);

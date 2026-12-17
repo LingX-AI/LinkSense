@@ -259,6 +259,7 @@ export const errors = {
     grantConflict: "Cet utilisateur ou groupe a déjà accès à l’application.",
     packageInvalid:
       "Le paquet d’application interactive est invalide. Vérifiez manifest.json, index.html et la structure des fichiers.",
+    saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "fr-FR"),
     runtimeBusy:
       "Cette application a des tâches ordinaires en cours et ne peut pas être enregistrée ni mise à jour. Arrêtez-les ou attendez leur fin, puis réessayez.",
     centerUnavailable:

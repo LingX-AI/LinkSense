@@ -13,6 +13,7 @@ import {
   runnerStartSettledReceiptSchema,
   sensitiveDataRelayResultSchema,
   userWorkspacePathSchema,
+  imageGenerationTimeouts,
   imagePreviewRegistrationSchema,
   imagePreviewRegistrationResultSchema,
   knowledgeDocumentDownloadTicketSchema,
@@ -42,6 +43,7 @@ import type {
 import { fileServiceErrorFromApi } from "./file-service-error.js";
 import { ImagePreviewRequestError } from "./image-preview-error.js";
 import { imageGenerationErrorFromApi, imageGenerationErrorFromTransport } from "./image-generation-error.js";
+import { imageGenerationInternalPath, imageGenerationTransport, readImageGenerationResponse } from "./image-generation-http.js";
 import { knowledgeSearchErrorFromApi } from "./knowledge-search-error.js";
 import { knowledgeServiceErrorFromApi } from "./knowledge-service-error.js";
 import { knowledgeDownloadInternalPath, knowledgeDownloadIssueInternalPath } from "./knowledge-download-relay.js";
@@ -755,12 +757,12 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const response = await this.request(
-      "/internal/image-generation/generate",
+      imageGenerationInternalPath,
       body,
       ownerId,
       signal,
     ).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error); });
-    const responseBody = await parseResponseBody(response);
+    const responseBody = await readImageGenerationResponse(response);
     if (!response.ok) {
       throw imageGenerationErrorFromApi(response.status, responseBody);
     }
@@ -1023,8 +1025,8 @@ export class HttpRunnerEventSink implements RunnerEventSink {
             DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS,
         ).workerRelayMs
       : pathname.startsWith("/internal/web-search/") ? 75_000
-      : pathname.startsWith("/internal/image-generation/")
-        ? 180_000
+      : pathname === imageGenerationInternalPath
+        ? imageGenerationTimeouts.workerRelayMs
       : pathname === "/internal/application-builder" || pathname === "/internal/web-sites" || pathname.startsWith("/internal/web-sites/") || pathname.startsWith("/internal/connections/") || pathname === "/internal/browser-use/execute" || pathname.startsWith("/internal/automations/") || pathname.startsWith("/internal/skills/") ? 60_000
       : pathname === "/internal/runner/process-exit"
         ? (this.options.processExitTimeoutMs ?? 150_000)
@@ -1048,7 +1050,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
           ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
         },
         body: JSON.stringify(body),
-        signal,
+        ...(pathname === imageGenerationInternalPath ? imageGenerationTransport(signal) : { signal }),
       },
     );
   }

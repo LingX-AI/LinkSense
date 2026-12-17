@@ -92,9 +92,22 @@ describe("application edit and publication", () => {
     expect(f.versions[1]).toMatchObject({ versionLabel: "1.2.4", definitionJson: { name: "New name", description: null, instructions: "New instructions", model: null, reasoningEffort: null, usageInstructions: "Existing guide" } });
     expect(f.installed()).toBe(f.versions[1]?.id);
     expect(f.app().publishedVersionId).toBe(PREVIOUS);
-    expect(f.gate.change).toHaveBeenCalledWith(OWNER, APP, expect.any(Function));
+    expect(f.gate.change).toHaveBeenCalledWith(OWNER, APP, expect.any(Function), false, { waitForOwner: true });
     expect(f.assertCurrent).toHaveBeenCalled();
     expect(f.prisma.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it("requests the same account wait for initial and replacement interactive releases", async () => {
+    const f = fixture("interactive");
+    const busy = new AppError("APPLICATION_SAVE_BUSY");
+    f.gate.change.mockRejectedValue(busy);
+    await expect(f.service.publish(actor, APP, release)).rejects.toBe(busy);
+    await expect(f.service.updateInteractivePackage(actor, APP, Buffer.alloc(0), {}, [], { release })).rejects.toBe(busy);
+    expect(f.gate.change).toHaveBeenCalledTimes(2);
+    for (const call of [1, 2]) {
+      expect(f.gate.change).toHaveBeenNthCalledWith(call, OWNER, APP, expect.any(Function), false, { waitForOwner: true });
+    }
+    expect(f.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it.each(["standard", "interactive"] as const)("rejects lower versions for %s without persisting edits", async kind => {

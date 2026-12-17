@@ -182,6 +182,10 @@ export const errorCatalog = {
       "en-US": "The version must be higher than the highest existing version, v{{version}}. Choose a higher version.",
     },
   },
+  APPLICATION_SAVE_BUSY: {
+    message_key: "errors.application.saveBusy", http_status: 409,
+    messages: { "zh-CN": "当前账号正在处理其他操作，请稍后再保存。", "en-US": "Another operation is in progress on your account. Wait a moment and try saving again." },
+  },
   APPLICATION_RUNTIME_BUSY: {
     message_key: "errors.application.runtimeBusy", http_status: 409,
     messages: { "zh-CN": "该应用有正式任务正在进行，暂时无法保存或更新。请停止相关任务或等待完成后重试。", "en-US": "This application has regular tasks in progress and cannot be saved or updated. Stop them or wait for completion, then try again." },
