@@ -43,7 +43,7 @@ async function exercise(count) {
     }
     await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
     await page.reload()
-    const draft = page.locator('.composer-area textarea')
+    const draft = page.locator('.composer-area .composer-command-input [role="textbox"]')
     await draft.fill('Keep this unsent draft')
     const trigger = page.locator('.pill-model')
     if (count) await trigger.filter({ hasText: models[0].name }).waitFor()
@@ -189,7 +189,7 @@ async function exercise(count) {
       assert.equal(await rows.count(), 1, 'A private endpoint must not list unrelated built-in models')
       await page.keyboard.press('Escape')
     }
-    assert.equal(await draft.inputValue(), 'Keep this unsent draft')
+    assert.equal(await draft.innerText(), 'Keep this unsent draft')
     assert.deepEqual(errors, [])
     console.log('Model menu passed', count || 'native')
   } finally {

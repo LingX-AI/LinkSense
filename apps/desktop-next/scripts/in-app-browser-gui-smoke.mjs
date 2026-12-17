@@ -50,7 +50,7 @@ try {
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  const composer = page.locator('.composer-area textarea')
+  const composer = page.locator('.composer-area .composer-command-input [role="textbox"]')
   await composer.waitFor()
   const task = await page.evaluate(async () => {
     localStorage.setItem('linksense.language', 'en-US')
@@ -281,7 +281,7 @@ try {
   await page.getByRole('button', { name: 'Close In-app Browser', exact: true }).click()
   await browser.waitFor({ state: 'detached' })
   assert.equal(await visibleContents(), null)
-  assert.equal(await composer.inputValue(), 'Keep the original composer draft')
+  assert.equal(await composer.innerText(), 'Keep the original composer draft')
   await app.evaluate(({ BrowserWindow, Menu }) => {
     Menu.getApplicationMenu().getMenuItemById('in-app-browser').click(undefined, BrowserWindow.getAllWindows()[0], {})
   })

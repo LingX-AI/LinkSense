@@ -236,7 +236,7 @@ try {
   await page.getByRole('button', { name: 'Allow Web handoff', exact: true }).click()
   await page.getByRole('button', { name: 'Disable Web handoff', exact: true }).waitFor()
   await page.locator('.sidebar-back-to-app').click()
-  const input = page.locator('.composer-area textarea:visible')
+  const input = page.locator('.composer-area .composer-command-input [role="textbox"]:visible')
   phase = 'cross-location draft'
   await input.fill(marker)
   const move = async location => {
@@ -246,11 +246,11 @@ try {
   await move('Cloud')
   const cloud = page.getByRole('textbox', { name: 'Message the cloud agent' })
   await cloud.waitFor()
-  assert.equal(await cloud.inputValue(), marker)
+  assert.equal(await cloud.innerText(), marker)
   await cloud.fill(marker + ' local')
   await move('Local')
   await input.waitFor()
-  assert.equal(await input.inputValue(), marker + ' local')
+  assert.equal(await input.innerText(), marker + ' local')
   phase = 'first local turn'
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await page.locator('.msg-assistant.status-done').first().waitFor({ timeout: 90000 })

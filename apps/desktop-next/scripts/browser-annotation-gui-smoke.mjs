@@ -36,7 +36,7 @@ try {
   page.setDefaultTimeout(15_000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  const composer = page.locator('.composer-area textarea')
+  const composer = page.locator('.composer-area .composer-command-input [role="textbox"]')
   await composer.waitFor()
   const task = await page.evaluate(async () => {
     localStorage.setItem('linksense.language', 'en-US')
@@ -127,7 +127,7 @@ try {
 
   await browserScript("document.querySelector('.lsa-button[data-action=\"send\"]').click()")
   await browser.waitFor({ state: 'detached' })
-  await page.waitForFunction(() => document.activeElement?.matches('.composer-area textarea'))
+  await page.waitForFunction(() => document.activeElement?.matches('.composer-area .composer-command-input [role="textbox"]'))
   assert.equal(await chip.count(), 1)
   await chip.click()
   const card = page.locator('.browser-annotation-card')

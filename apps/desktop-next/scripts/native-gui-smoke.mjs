@@ -36,10 +36,10 @@ try {
     localStorage.setItem('linksense.providers.default', 'codex'),
   )
   await page.reload()
-  await page.getByPlaceholder('How can I help you today?').waitFor()
+  await page.getByRole('textbox', { name: 'How can I help you today?', exact: true }).waitFor()
   console.log('initial', await page.locator('body').innerText())
   await page
-    .getByPlaceholder('How can I help you today?')
+    .getByRole('textbox', { name: 'How can I help you today?', exact: true })
     .fill(
       'Reply with exactly: gui-native-ok. Do not use tools or modify files.',
     )

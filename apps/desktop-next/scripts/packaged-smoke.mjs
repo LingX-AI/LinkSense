@@ -147,7 +147,7 @@ try {
   assert.ok(empty.every(agent => !agent.available && agent.runtime.source === 'missing'))
   await assert.rejects(page.evaluate(() => window.linksense.request('agent.configure_local_clis', { paths: {} })),
     /INVALID_REQUEST/)
-  const input = page.locator('.composer-area textarea')
+  const input = page.locator('.composer-area .composer-command-input [role="textbox"]')
   await input.fill('Keep this draft')
   assert.ok(await page.locator('.composer-area .send').isDisabled())
   await page.locator('.task-agent-picker > button').click()
@@ -156,7 +156,7 @@ try {
   await setup.waitFor()
   await page.keyboard.press('Escape')
   await setup.waitFor({ state: 'hidden' })
-  assert.equal(await input.inputValue(), 'Keep this draft')
+  assert.equal(await input.innerText(), 'Keep this draft')
   assert.equal((await inventory(page)).some(agent => agent.available), false)
   await page.locator('.sidebar-settings-trigger').click()
   await page.locator('.settings-category-list').getByRole('button', { name: '设备与权限', exact: true }).click()

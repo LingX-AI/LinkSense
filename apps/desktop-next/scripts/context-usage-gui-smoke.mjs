@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
@@ -36,6 +36,7 @@ const fakeOutput = [
   ['message_stop', { type: 'message_stop' }],
 ].map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('')
 
+let receivedReference = false
 const server = createServer(async (request, response) => {
   let body = ''
   for await (const chunk of request) body += chunk
@@ -45,6 +46,7 @@ const server = createServer(async (request, response) => {
     return
   }
   if (request.method === 'POST' && request.url?.startsWith('/v1/messages')) {
+    receivedReference ||= body.includes('@notes/fixture.txt')
     response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' })
     response.end(fakeOutput)
     return
@@ -91,11 +93,29 @@ try {
     localStorage.setItem('linksense.providers.default', 'claude')
   })
   await page.reload()
-  const input = page.locator('.composer-area textarea')
+  const input = page.locator('.composer-command-input').getByRole('textbox')
   await input.waitFor()
-  await input.fill('Hello Claude context fixture')
-  await page.locator('.composer .send:not(.stop)').click()
+  const cwd = await page.evaluate(async () => {
+    const [task] = await window.linksense.request('task.list', { project_id: null })
+    return (await window.linksense.request('task.context', { task_id: task.id })).cwd
+  })
+  assert.ok(cwd.startsWith(directory + '/') || cwd.startsWith('/private' + directory + '/'))
+  await mkdir(join(cwd, 'notes'), { recursive: true })
+  await writeFile(join(cwd, 'notes', 'fixture.txt'), 'Isolated file reference')
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  await input.fill('Hello Claude context fixture @fixture')
+  await page.keyboard.press('Enter')
+  assert.match(await input.innerText(), /@fixture/, 'Enter during the search must not send the partial query')
+  await page.clock.resume()
+  await page.getByRole('option').filter({ hasText: 'fixture.txt' }).waitFor()
+  await page.keyboard.press('Enter')
+  await input.locator('.composer-mention-token').waitFor()
+  await page.keyboard.press('Enter')
   await page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).waitFor()
+  assert.match(await page.locator('.msg-user .bubble').first().innerText(), /@notes\/fixture\.txt/)
+  assert.ok(receivedReference, 'the picked path reached the isolated Claude service')
+  assert.equal(await input.locator('.composer-mention-token').count(), 0)
   await input.fill('/')
   const slash = page.getByRole('listbox', { name: 'Agent skills and commands', exact: true })
   await slash.waitFor()
@@ -179,6 +199,8 @@ try {
   if (compactFooter.modelEffortDisplay !== null) assert.equal(compactFooter.modelEffortDisplay, 'none')
   assert.equal(compactFooter.modelChevronDisplay, 'none')
   assert.notEqual(compactFooter.modelIconDisplay, 'none')
+  const model = page.locator('.composer-context-bar .pill-model')
+  const permission = page.locator('.composer-context-bar .permission-menu .pill')
   await model.hover()
   assert.equal(await model.evaluate(button => button.getBoundingClientRect().width), 24,
     'Hovering keeps the compact model control icon-only')
@@ -275,7 +297,31 @@ try {
   await restored.getByText('Compacts around 67k', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
 
+  const reply = page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).last()
+  await reply.hover()
+  await reply.getByRole('button', { name: 'Ask in side chat', exact: true }).click()
+  const side = page.locator('.side-chat-composer')
+  const question = side.getByRole('textbox', { name: 'Ask a quick question' })
+  const refs = side.locator('.composer-mention-token')
+  await question.fill('@notes')
+  const mentionList = page.getByRole('listbox', { name: 'Workspace file mentions' })
+  await mentionList.getByRole('option', { selected: true }).filter({ hasText: 'notes' }).waitFor()
+  await question.press('Tab')
+  await refs.first().waitFor()
+  await page.keyboard.insertText('@fixture')
+  await mentionList.getByRole('option').filter({ hasText: 'fixture.txt' }).waitFor()
+  await question.press('Enter')
+  await refs.nth(1).waitFor()
+  assert.deepEqual(await refs.allTextContents(), ['notes/', 'fixture.txt'])
+  await question.press('Backspace')
+  await question.press('Backspace')
+  assert.deepEqual(await refs.allTextContents(), ['notes/'])
+  await question.press('ControlOrMeta+z')
+  await refs.nth(1).waitFor()
+  assert.equal(await page.locator('.composer-area .composer-mention-token').count(), 0)
+
   console.log(JSON.stringify({ passed: true, directory, checks: [
+    'Claude main and side chat file and folder mentions, removal, undo and draft isolation',
     'Claude context categories and deferred rows',
     'expandable skills with translated sources',
     'nested auto-compact menu stays inside the context popover',

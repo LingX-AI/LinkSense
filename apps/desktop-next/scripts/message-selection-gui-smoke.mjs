@@ -27,7 +27,7 @@ try {
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.locator('.composer-area textarea').waitFor()
+  await page.locator('.composer-area .composer-command-input [role="textbox"]').waitFor()
   const task = await page.evaluate(async () => {
     localStorage.setItem('linksense.language', 'en-US')
     return window.linksense.request('task.create', { title: 'Selection fixture', project_id: null })
@@ -134,7 +134,7 @@ try {
   await page.locator('.quote-draft-row').getByText('selectable words', { exact: true }).waitFor()
   await waitForHighlight('linksense-quote-selection', [])
   await waitForHighlight('linksense-draft-quotes', ['selectable words'])
-  assert.equal(await page.locator('.composer-area textarea').evaluate(element => element === document.activeElement), true,
+  assert.equal(await page.locator('.composer-area .composer-command-input [role="textbox"]').evaluate(element => element === document.activeElement), true,
     'Enter returns focus to the composer for the next send')
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 700))
@@ -153,7 +153,7 @@ try {
   await popup.locator('input').press('Enter')
   await waitForHighlight('linksense-draft-quotes', ['selectable words', 'quotable'])
   await waitForHighlight('linksense-quote-selection', [])
-  assert.equal(await page.locator('.composer-area textarea').evaluate(element => element === document.activeElement), true)
+  assert.equal(await page.locator('.composer-area .composer-command-input [role="textbox"]').evaluate(element => element === document.activeElement), true)
   const rows = page.locator('.quote-draft-row')
   await rows.filter({ hasText: 'selectable words' }).getByRole('button', { name: 'Remove quote' }).click()
   await waitForHighlight('linksense-draft-quotes', ['quotable'])
