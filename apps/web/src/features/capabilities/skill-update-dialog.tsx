@@ -70,7 +70,7 @@ export function SkillUpdateDialog(props: SkillUpdateDialogProps) {
           <DialogTitle>{t("marketplace.updatePersonalSkill")}</DialogTitle>
           <DialogDescription>{t("skillUpdate.description")}</DialogDescription>
         </DialogHeader>
-        {detail.isFetching || detail.isPending ? (
+        {detail.isPending || !detail.isFetchedAfterMount ? (
           <div
             role="status"
             aria-label={t("skillUpdate.loading")}
