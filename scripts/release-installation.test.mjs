@@ -1952,7 +1952,14 @@ test("pull requests run affected package tests while main keeps the full suite",
   const backend = jobs.backend_unit
   const select = backend.steps.find(step => step.name === "Select PR test scope")
   const affected = backend.steps.find(step => step.name === "Run affected package tests in parallel")
-  const full = backend.steps.find(step => step.if === "github.event_name != 'pull_request'")
+  const runnerSuite = backend.steps.find(step => step.name === "Run full Runner tests")
+  const packageSuites = backend.steps.find(step => step.name === "Run the remaining full package tests in parallel")
+  assert.equal(runnerSuite.if, "github.event_name != 'pull_request'")
+  assert.equal(runnerSuite.id, "full_runner")
+  assert.equal(packageSuites.if, "${{ !cancelled() && steps.full_runner.outcome != 'skipped' }}")
+  assert.equal(runnerSuite.run, "pnpm --filter @linksense/runner test")
+  assert.ok(backend.steps.indexOf(runnerSuite) < backend.steps.indexOf(packageSuites))
+  assert.doesNotMatch(packageSuites.run, /@linksense\/runner/u)
   const changed = '${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}'
   assert.equal(select.if, "github.event_name == 'pull_request'")
   assert.equal(select.env.VITEST_BASE_SHA, base)
@@ -1961,11 +1968,11 @@ test("pull requests run affected package tests while main keeps the full suite",
   for (const pkg of ["packages/shared", "packages/ai-adapter", "apps/api", "apps/runner"]) {
     const { name, scripts } = JSON.parse(await readFile(path.join(root, pkg, "package.json"), "utf8"))
     assert.ok(affected.run.split("\n").includes(`pnpm --filter ${name} exec ${scripts.test} ${changed} & pids+=("$!")`), pkg)
-    assert.ok(full.run.includes(`--filter ${name}`), pkg)
+    assert.ok([runnerSuite, packageSuites].some(step => step.run.includes(`--filter ${name}`)), pkg)
   }
   assert.ok(affected.run.includes("pnpm --filter @linksense/docs test"))
-  assert.match(full.run, /--filter @linksense\/docs test$/u)
-  assert.doesNotMatch(full.run, /--changed/u)
+  assert.match(packageSuites.run, /--filter @linksense\/docs test$/u)
+  assert.doesNotMatch([runnerSuite, packageSuites].map(step => step.run).join("\n"), /--changed/u)
 
   const { web_unit: web, web_pr_unit: pr, web_pr_shards: shards } = jobs
   assert.equal(web.if, "github.event_name != 'pull_request'")

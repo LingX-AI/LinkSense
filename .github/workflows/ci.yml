@@ -89,9 +89,14 @@ jobs:
           node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap(process.argv[1]);' "$dsh_runtime"
           pnpm --dir "$dsh_runtime" install --prod --frozen-lockfile --registry=https://registry.npmjs.org
           node packages/ai-adapter/tests/dsh-runtime-smoke.mjs "$dsh_runtime"
-      - name: Run full package tests in parallel
+      - name: Run full Runner tests
+        id: full_runner
         if: github.event_name != 'pull_request'
-        run: pnpm --parallel --filter @linksense/shared --filter @linksense/ai-adapter --filter @linksense/api --filter @linksense/runner --filter @linksense/docs test
+        # The image history tests perform native encoding and need the runner's CPU.
+        run: pnpm --filter @linksense/runner test
+      - name: Run the remaining full package tests in parallel
+        if: ${{ !cancelled() && steps.full_runner.outcome != 'skipped' }}
+        run: pnpm --parallel --filter @linksense/shared --filter @linksense/ai-adapter --filter @linksense/api --filter @linksense/docs test
       - &pr_test_scope
         name: Select PR test scope
         if: github.event_name == 'pull_request'
