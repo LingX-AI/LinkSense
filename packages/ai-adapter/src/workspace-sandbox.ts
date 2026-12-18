@@ -33,12 +33,7 @@ type WorkspaceSandboxSession = HarnessV2NetworkSandboxSession & {
 };
 
 type WorkspaceSandboxOptions = {
-  /**
-   * Model-provider origins that worker-local request transformations must
-   * intercept. Harnesses such as Codex embed the provider URL in their command
-   * instead of reading it from the process environment.
-   */
-  requestTransformationBaseUrls?: readonly string[];
+  modelGatewayBaseUrl?: string;
   /** The owner's non-secret shell environment for built-in workspace tools. */
   toolEnvironment?: Readonly<Record<string, string>>;
   /** Session-private environment applied before the harness overrides. */
@@ -102,24 +97,12 @@ export function createWorkspaceSandbox(
 ): WorkspaceSandboxSession {
   const root = resolve(workspace);
   const requestTransformations: HarnessV2RequestTransformation[] = [];
-  const requestTransformationOrigins = new Set(
-    (options.requestTransformationBaseUrls ?? []).map((baseUrl) => {
-      const url = new URL(baseUrl);
-      if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") {
-        throw new Error(
-          "Request transformations require a loopback HTTP model gateway",
-        );
-      }
-      return url.origin;
-    }),
-  );
-  if (requestTransformationOrigins.size > 1) {
-    throw new Error(
-      "A workspace sandbox can transform requests to only one model gateway",
-    );
+  const gateway = options.modelGatewayBaseUrl ? new URL(options.modelGatewayBaseUrl) : undefined;
+  if (gateway && (gateway.protocol !== "http:" || gateway.hostname !== "127.0.0.1" ||
+      !gateway.port || gateway.username || gateway.password || gateway.pathname !== "/v1" ||
+      gateway.search || gateway.hash)) {
+    throw new Error("Request transformations require a loopback HTTP model gateway");
   }
-  const requestTransformationOrigin = requestTransformationOrigins.values().next()
-    .value as string | undefined;
   let localProxyPromise: Promise<{ origin: string; server: Server }> | undefined;
 
   const resolvePath = (target: string): string => {
@@ -130,7 +113,7 @@ export function createWorkspaceSandbox(
     (error as NodeJS.ErrnoException).code === "ENOENT";
 
   const startLocalProxy = async (
-    targetOrigin: string,
+    target: URL,
   ): Promise<{ origin: string; server: Server }> => {
     if (localProxyPromise !== undefined) {
       const proxy = await localProxyPromise;
@@ -139,11 +122,10 @@ export function createWorkspaceSandbox(
     localProxyPromise = new Promise((resolveProxy, reject) => {
       const server = createServer((incoming, response) => {
         const requestPath = incoming.url ?? "/";
-        if (!requestPath.startsWith("/")) {
+        if (!requestPath.startsWith("/") || requestPath.startsWith("//") || requestPath.includes("\\")) {
           response.writeHead(400).end();
           return;
         }
-        const target = new URL(targetOrigin);
         const upstreamUrl = new URL(requestPath, target);
         // WHATWG URL parsing treats scheme-relative and backslash paths as
         // another origin; the loopback proxy must only reach its gateway.
@@ -165,7 +147,10 @@ export function createWorkspaceSandbox(
             Object.assign(headers, transformation.transform.headers);
           }
         }
-        const upstream = httpRequest(upstreamUrl, {
+        const upstream = httpRequest({
+          hostname: "127.0.0.1",
+          port: Number(target.port),
+          path: upstreamUrl.pathname + upstreamUrl.search,
           method: incoming.method,
           headers,
         });
@@ -203,13 +188,9 @@ export function createWorkspaceSandbox(
     options: T,
   ): Promise<T> => {
     if (requestTransformations.length === 0) return options;
-    const environmentBaseUrl = options.env?.ANTHROPIC_BASE_URL;
-    const targetOrigin = requestTransformationOrigin ??
-      (environmentBaseUrl === undefined
-        ? undefined
-        : new URL(environmentBaseUrl).origin);
-    if (targetOrigin === undefined) return options;
-    const proxy = await startLocalProxy(targetOrigin);
+    if (!gateway) throw new Error("Request transformations require a model gateway");
+    const targetOrigin = gateway.origin;
+    const proxy = await startLocalProxy(gateway);
     const proxiedEnvironment = Object.fromEntries(
       Object.entries(options.env ?? {}).map(([key, value]) => {
         const url = URL.canParse(value) ? new URL(value) : undefined;

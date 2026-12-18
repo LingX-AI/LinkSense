@@ -52,7 +52,7 @@ export async function openClaudeSession(
   const claudeConfigDir = runtimeHome === undefined
     ? undefined
     : join(runtimeHome, ".claude");
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { modelGatewayBaseUrl: gatewayBaseUrl });
   return openHarnessV2Session({
     harnessId: "claude",
     configuration,

@@ -147,8 +147,21 @@ describe("createWorkspaceSandbox", () => {
     await expect(sandbox.readTextFile({ path: "a\0b" })).rejects.toThrow("NUL byte");
   });
 
-  it("rewrites credentials for a loopback model gateway without exposing them to the process", async () => {
+  it("does not derive a transformation proxy target from the command environment", async () => {
     const { sandbox } = await fixture();
+    await sandbox.addRequestTransformations([{
+      match: { host: "127.0.0.1" },
+      transform: { headers: { "x-fixture": "test" } },
+    }]);
+    await expect(sandbox.run({
+      command: "true",
+      env: { ANTHROPIC_BASE_URL: "http://example.invalid" },
+    })).rejects.toThrow("model gateway");
+    await sandbox.stop();
+  });
+
+  it("rewrites credentials for a loopback model gateway without exposing them to the process", async () => {
+    const { root } = await fixture();
     let receivedAuthorization: string | undefined;
     let receivedPath: string | undefined;
     let requests = 0;
@@ -166,6 +179,9 @@ describe("createWorkspaceSandbox", () => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+      const sandbox = createWorkspaceSandbox(root, "Task workspace", "claude", {
+        modelGatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      });
       await sandbox.addRequestTransformations([{
         match: {
           host: "127.0.0.1",
@@ -233,7 +249,7 @@ describe("createWorkspaceSandbox", () => {
       }
       const baseUrl = `http://127.0.0.1:${address.port}/v1`;
       const sandbox = createWorkspaceSandbox(root, "Task workspace", "codex", {
-        requestTransformationBaseUrls: [baseUrl],
+        modelGatewayBaseUrl: baseUrl,
       });
       await sandbox.addRequestTransformations([{
         match: {

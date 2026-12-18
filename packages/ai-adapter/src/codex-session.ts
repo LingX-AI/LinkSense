@@ -175,7 +175,7 @@ export async function openCodexSession(
             inheritProcessEnvironment:
               configuration.inheritProcessEnvironment,
           }),
-      requestTransformationBaseUrls: [gatewayBaseUrl],
+      modelGatewayBaseUrl: gatewayBaseUrl,
       ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
     },
   );
