@@ -97,7 +97,7 @@ test('transcriptFromCloud preserves persisted messages and running turn state', 
 })
 
 test('alternative agents own restored messages and live replies independently of the server default', () => {
-  for (const agent of ['pi', 'dsh'] as const) {
+  for (const agent of ['pi', 'claude', 'ai-sdk', 'dsh'] as const) {
     const detail = runningDetail()
     detail.conversation.ai_harness = agent
     detail.turns[0]!.collaboration_mode = 'default'
@@ -109,25 +109,27 @@ test('alternative agents own restored messages and live replies independently of
       payload: { schema_version: 1, role: 'assistant', message_id: messageId, delta: 'OK' },
     } as ConversationEvent)
     assert.equal(streamed.messages[0]?.agent, agent)
-    assert.equal(cloudSteerTarget(streamed, 'codex'), agent === 'pi' ? turnId : null)
+    assert.equal(cloudSteerTarget(streamed, 'codex'), agent === 'dsh' ? null : turnId)
   }
   assert.equal(cloudSteerTarget(transcriptFromCloud(runningDetail()), 'dsh'), turnId)
 })
 
-test('Pi steering requires the same ordinary turn and stops for Plan, Goal or interruption', () => {
-  const detail = runningDetail()
-  detail.conversation.ai_harness = 'pi'
-  for (const changes of [
-    { collaboration_mode: 'plan' }, { task_kind: 'goal' }, { task_kind: 'compact' },
-    { interruptRequested: true },
-  ] as const) {
-    const turns = detail.turns.map(turn => ({ ...turn, ...changes }))
-    assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, turns }), 'pi'), null)
-  }
-  assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, hasActiveGoal: true }), 'pi'), null)
-  const snapshot = transcriptFromCloud(detail)
-  assert.equal(cloudSteerTarget({ ...snapshot, activeTurnId: 'next' }, 'pi'), null)
-})
+for (const agent of ['pi', 'claude', 'ai-sdk'] as const) {
+  test(agent + ' steering requires the same ordinary turn and stops for Plan, Goal or interruption', () => {
+    const detail = runningDetail()
+    detail.conversation.ai_harness = agent
+    for (const changes of [
+      { collaboration_mode: 'plan' }, { task_kind: 'goal' }, { task_kind: 'compact' },
+      { interruptRequested: true },
+    ] as const) {
+      const turns = detail.turns.map(turn => ({ ...turn, ...changes }))
+      assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, turns }), agent), null)
+    }
+    assert.equal(cloudSteerTarget(transcriptFromCloud({ ...detail, hasActiveGoal: true }), agent), null)
+    const snapshot = transcriptFromCloud(detail)
+    assert.equal(cloudSteerTarget({ ...snapshot, activeTurnId: 'next' }, agent), null)
+  })
+}
 
 test('cloud delta events append to the active assistant without a render per token', () => {
   const first = applyCloudEvent(

@@ -4598,8 +4598,7 @@ export class ConversationService {
         // instruction to that finished turn.
         if (
           "harness" in target &&
-          (!piTurnIsRunning(turn) ||
-            (harness === "pi" && !await piSessionControlAllowed(this.prisma, owned)))
+          !await canSteerRunningTurn(this.prisma, owned, harness, turn)
         ) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
@@ -4945,8 +4944,7 @@ export class ConversationService {
         const conversation = await tx.conversation.findUnique({ where: { id: input.conversationId } });
         if (!conversation || conversation.ownerId !== input.ownerId ||
           pending.collaborationMode !== "default" || pending.idempotencyKey?.startsWith("automation:") ||
-          !piTurnIsRunning(running) ||
-          (input.harness === "pi" && !await piSessionControlAllowed(tx, conversation))) {
+          !await canSteerRunningTurn(tx, conversation, input.harness, running)) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
       }
@@ -10248,12 +10246,17 @@ function conversationHarness(row: { aiHarness?: string }): AiHarnessKind {
   return aiHarnessKindSchema.default(DEFAULT_AI_HARNESS).parse(row.aiHarness);
 }
 
-async function piSessionControlAllowed(
+async function canSteerRunningTurn(
   db: Pick<Prisma.TransactionClient, "conversationGoal">,
   conversation: Conversation,
+  harness: AiHarnessKind,
+  turn: ConversationTurn,
 ): Promise<boolean> {
+  if (conversationHarness(conversation) !== harness || turn.status !== "running" ||
+    turn.interruptRequestedAt !== null || turn.interruptedAt !== null || turn.completedAt !== null) return false;
+  if (harness === "codex") return true;
   if (
-    conversation.aiHarness !== "pi" || conversation.codexThreadId !== null ||
+    conversation.codexThreadId !== null ||
     conversation.archiveStatus !== "active" || conversation.collaborationMode !== "default" ||
     conversation.applicationId !== null || conversation.sideChatParentId !== null
   ) return false;
@@ -10279,11 +10282,6 @@ function steerTarget(
     turn.codexThreadId !== null || turn.codexTurnId !== null ||
     turn.taskKind !== "turn" || turn.collaborationMode !== "default") return null;
   return { harness };
-}
-
-function piTurnIsRunning(turn: ConversationTurn): boolean {
-  return turn.status === "running" && turn.interruptRequestedAt === null &&
-    turn.interruptedAt === null && turn.completedAt === null;
 }
 
 /**

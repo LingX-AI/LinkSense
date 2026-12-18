@@ -500,7 +500,9 @@ impl AgentPool {
         assistant_message_id: &str,
         text: &str,
     ) -> Result<(), String> {
-        if !matches!(agent, "codex" | PI_ID | "ai-sdk") || !self.runtimes.contains_key(agent) {
+        if !matches!(agent, "codex" | "claude" | PI_ID | "ai-sdk")
+            || !self.runtimes.contains_key(agent)
+        {
             return Err("STEER_UNAVAILABLE".into());
         }
         let (reply, answer) = oneshot::channel();

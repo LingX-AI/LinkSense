@@ -11759,6 +11759,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { harness: "pi", recover: true },
     { harness: "ai-sdk", recover: false },
     { harness: "ai-sdk", recover: true },
+    { harness: "claude", recover: false },
+    { harness: "claude", recover: true },
   ])("promotes the FIFO plain-text pending request exactly once ($harness, recovering $recover)", async ({ harness, recover }) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow(recover ? { status: "completed", completedAt: NOW } : {});
@@ -11885,11 +11887,14 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { turn: { interruptRequestedAt: NOW } },
     { turn: { status: "completed" } },
     { goal: "paused" },
-  ])("keeps a Pi pending guide queued when its context is ineligible %j", async (input) => {
+    { harness: "ai-sdk", goal: "paused" },
+    { harness: "claude", goal: "paused" },
+  ])("keeps a pending guide queued when its context is ineligible %j", async (input) => {
     const fixture = await conversationFixture();
-    const conversation = conversationRow({ aiHarness: "pi" });
+    const conversation = conversationRow({ aiHarness: input.harness ?? "pi" });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
     const tx = fixture.defaultTransaction;
+    tx.conversation.findUnique.mockResolvedValue(conversation);
     const pending = pendingRow(input.pending);
     tx.pendingRequest.findFirst.mockResolvedValue(pending);
     tx.conversationTurn.findFirst.mockResolvedValue(piTurnRow(input.turn));
@@ -12040,7 +12045,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "ai-sdk", "codex"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
+  it.each(["pi", "ai-sdk", "codex", "claude"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow({ submitMode: "normal" });
     const operationId = "60000000-0000-4000-8000-000000000001";
@@ -12119,7 +12124,10 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
   it.each([
     { conversation: { aiHarness: "dsh" }, error: "AI_HARNESS_UNSUPPORTED" },
-    { conversation: { aiHarness: "claude" }, error: "AI_HARNESS_UNSUPPORTED" },
+    { conversation: { aiHarness: "claude" }, turn: { taskKind: "goal" } },
+    { conversation: { aiHarness: "claude" }, goal: "paused" },
+    { conversation: { aiHarness: "claude", applicationId: APPLICATION_ID } },
+    { conversation: { aiHarness: "ai-sdk", sideChatParentId: APPLICATION_ID } },
     { conversation: { collaborationMode: "plan" } },
     { conversation: { applicationId: APPLICATION_ID } },
     { conversation: { sideChatParentId: APPLICATION_ID } },
@@ -12132,7 +12140,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { turn: { submittedBy: APPLICATION_ID } },
     { turn: { codexThreadId: "native", codexTurnId: "turn" } },
     { goal: "paused" },
-  ])("refuses new Pi steering outside an active ordinary turn %j", async (input) => {
+  ])("refuses new steering outside an active ordinary turn %j", async (input) => {
     const fixture = await conversationFixture();
     const turn = piTurnRow(input.turn);
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: "pi", ...input.conversation }));

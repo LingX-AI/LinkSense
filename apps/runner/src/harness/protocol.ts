@@ -21,33 +21,16 @@ const maxFrameBytes = maxHarnessStateBytes + 1024;
 export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
 export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
 
-const toolActivityKinds = new Map<string, HarnessToolActivityKind>([
-  ["bash", "command"],
-  ["Bash", "command"],
-  ["read", "read"],
-  ["Read", "read"],
-  ["readFile", "read"],
-  ["write", "write"],
-  ["Write", "write"],
-  ["writeFile", "write"],
-  ["edit", "write"],
-  ["Edit", "write"],
-  ["editFile", "write"],
-  ["apply_patch", "write"],
-  ["patchFiles", "write"],
-  ["deleteFile", "write"],
-  ["grep", "search"],
-  ["Grep", "search"],
-  ["glob", "search"],
-  ["Glob", "search"],
-  ["find", "search"],
-  ["ls", "read"],
-  ["listDirectory", "read"],
-]);
-
-/** Only the category crosses the child pipe. Never forward tool arguments or paths. */
-export function toolActivityKind(toolName: string): HarnessToolActivityKind {
-  return toolActivityKinds.get(toolName) ?? "other";
+/** Accept canonical kinds and names from tools without metadata, including DSH. */
+export function toolActivityKind(toolName: string, canonicalKind?: string): HarnessToolActivityKind {
+  switch ((canonicalKind ?? toolName).toLowerCase()) {
+    case "shell": case "bash": return "command";
+    case "read": case "readfile": case "ls": case "listdirectory": case "webfetch": return "read";
+    case "write": case "writefile": case "edit": case "editfile":
+    case "apply_patch": case "patchfiles": case "deletefile": return "write";
+    case "grep": case "glob": case "find": case "websearch": return "search";
+    default: return canonicalKind ? toolActivityKind(toolName) : "other";
+  }
 }
 
 export const harnessResumeStateSchema = z.strictObject({

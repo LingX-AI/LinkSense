@@ -45,6 +45,22 @@ let origin
 let currentAgent
 let currentFile
 
+async function completedHistory(page, taskId, count) {
+  let history
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    history = await page.evaluate(id => window.linksense.request('chat.history', { task_id: id }), taskId)
+    if (history.length >= count && history.at(-1)?.status !== 'streaming') break
+    await delay(250)
+  }
+  if (history?.at(-1)?.status !== 'done') {
+    console.log('Model preparation trace:', JSON.stringify(await page.evaluate(() => window.modelTrace)))
+  }
+  assert.equal(history?.at(-1)?.status, 'done', JSON.stringify(history))
+  assert.equal(history.length, count)
+  return history
+}
+
 function events(rows) {
   return rows.map(([name, value]) => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...value })}\n\n`).join('')
 }
@@ -331,17 +347,7 @@ try {
       throw error
     }
     await send.click()
-    let history
-    const deadline = Date.now() + 60_000
-    while (Date.now() < deadline) {
-      history = await page.evaluate(id => window.linksense.request('chat.history', { task_id: id }), task.id)
-      if (history.at(-1)?.status === 'done' || history.at(-1)?.status === 'error') break
-      await delay(250)
-    }
-    if (history?.at(-1)?.status !== 'done') {
-      console.log('Model preparation trace:', JSON.stringify(await page.evaluate(() => window.modelTrace)))
-    }
-    assert.equal(history?.at(-1)?.status, 'done', JSON.stringify(history))
+    const history = await completedHistory(page, task.id, 2)
     assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-complete-' + agent))
     assert.ok(calls.has(agent), 'Selected gateway, credential, model and tool request for ' + agent)
     assert.equal(calls.get(agent), expectedRoute,
@@ -359,6 +365,14 @@ try {
       const timeout = Date.now() + 45_000
       while (!held.has(agent) && Date.now() < timeout) await delay(100)
       assert.ok(held.has(agent), 'Stream started for ' + agent)
+      if (agent === 'claude') {
+        await page.evaluate(async task_id => {
+          const history = await window.linksense.request('chat.history', { task_id })
+          await window.linksense.request('chat.steer', {
+            task_id, assistant_message_id: history.at(-1).id, text: 'steer-before-cancel',
+          })
+        }, task.id)
+      }
       await page.locator('.composer-area .send.stop').click()
       while (!closed.has(agent) && Date.now() < timeout) await delay(100)
       assert.ok(closed.has(agent), 'Abort reached upstream for ' + agent)
@@ -390,7 +404,7 @@ try {
       await page.locator('.composer-area .send:enabled').click()
       await page.getByText('shared-complete-' + agent, { exact: true }).first().waitFor()
       assert.ok(handoffs.has(agent), 'History handed off to the explicitly selected model')
-      assert.deepEqual((await history()).slice(0, 2), original)
+      assert.deepEqual((await completedHistory(page, task_id, 4)).slice(0, 2), original)
       console.log('Legacy history required explicit selection and continued for', agent)
     }
     await page.evaluate(async () => {
@@ -410,9 +424,7 @@ try {
       await reopened.locator('.composer-command-input [role="textbox"]').fill('shared-provider-fixture-' + agent + ' resumed-' + agent)
       await reopened.locator('.composer-area .send:enabled').click()
       await reopened.getByText('shared-resumed-' + agent, { exact: true }).first().waitFor()
-      const history = await reopened.evaluate(task_id => window.linksense.request('chat.history', { task_id }), task_id)
-      assert.equal(history.length, 6)
-      assert.equal(history.at(-1)?.status, 'done')
+      const history = await completedHistory(reopened, task_id, 6)
       assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-resumed-' + agent))
       console.log('Pinned provider survived restart and a new default for', agent)
     }

@@ -493,7 +493,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const { conversationId, projectionTurnId, operationId, ownerId, text } = input;
     return this.withLock(conversationId, async () => {
       const harness = this.options.harness;
-      if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+      if (aiHarnessCapabilities(harness).steer !== "native") {
         throw new SteerOperationIdempotencyConflictError();
       }
       this.assertOwner(input);
@@ -554,7 +554,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     operationId: string,
   ): Promise<AlternativeSteerOperationState | null> {
     const harness = this.options.harness;
-    if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+    if (aiHarnessCapabilities(harness).steer !== "native") {
       throw new SteerOperationIdempotencyConflictError();
     }
     const state = await this.steers.readAlternative(conversationId, operationId);

@@ -51,7 +51,7 @@ export interface CloudTranscript {
   turnModel?: string | null
   harness?: AiHarnessKind
   collaborationMode?: 'default' | 'plan'
-  piSteerTurnId?: string | null
+  ordinarySteerTurnId?: string | null
   contextUsage?: ContextUsage | null
   contextUsageCursor?: ContextUsageCursor | null
   contextCompactedAt?: string | null
@@ -71,7 +71,7 @@ export function cloudSteerTarget(transcript: CloudTranscript, harness: string | 
   if (!transcript.busy || transcript.status !== 'running' || !transcript.activeTurnId) return null
   const agent = transcript.harness ?? aiHarnessKindSchema.safeParse(harness ?? DEFAULT_AI_HARNESS).data
   if (!agent || aiHarnessCapabilities(agent).steer !== 'native' ||
-      (agent === 'pi' && transcript.piSteerTurnId !== transcript.activeTurnId) ||
+      (agent !== 'codex' && transcript.ordinarySteerTurnId !== transcript.activeTurnId) ||
       transcript.userInputRequests.some(request => request.status === 'pending' || request.status === 'answering') ||
       transcript.planReviews.some(review => review.status === 'pending' || review.status === 'preparing')) return null
   return transcript.activeTurnId
@@ -278,7 +278,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     contextCompactedAt,
     collaborationMode: detail.conversation.collaboration_mode ?? 'default',
     // A status event alone can't identify a managed Goal, Plan or compaction.
-    piSteerTurnId: harness === 'pi' && running?.task_kind === 'turn' &&
+    ordinarySteerTurnId: running?.task_kind === 'turn' &&
       running.collaboration_mode === 'default' && detail.conversation.collaboration_mode !== 'plan' &&
       !running.interruptRequested && !detail.hasActiveGoal && !detail.startingTurn &&
       !detail.conversation.modelLocked ? running.id : null,

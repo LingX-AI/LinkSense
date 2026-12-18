@@ -23,7 +23,7 @@ const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
   codex: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   pi: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
-  claude: { plan: "managed", goal: "managed", steer: "unsupported", compact: "unsupported" },
+  claude: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   "ai-sdk": { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
 };
 

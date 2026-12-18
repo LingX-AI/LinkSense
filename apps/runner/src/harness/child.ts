@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { coreMcpServerKey } from "@linksense/shared";
+import { aiHarnessCapabilities, coreMcpServerKey } from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
@@ -55,7 +55,7 @@ try {
       if (
         message.type !== "steer" ||
         !started ||
-        (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") ||
+        aiHarnessCapabilities(harness).steer !== "native" ||
         collaborationMode === "plan" ||
         goal
       ) {
@@ -224,12 +224,12 @@ try {
           finished = part.finishReason === "stop" ||
             (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
+          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName, part.canonicalKind));
         } else if (part.type === "tool-result") {
           reportTool(
             part.toolCallId,
             part.isError === true ? "failed" : "completed",
-            toolActivityKind(part.toolName),
+            toolActivityKind(part.toolName, part.canonicalKind),
           );
         }
       };

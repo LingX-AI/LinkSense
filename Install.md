@@ -207,10 +207,11 @@ and side chats use ordinary task context. Native thread forking and message
 regeneration are unavailable after the Codex V2 migration. DeepSeek Harness is
 a preview.
 
-Codex, Pi, and AI SDK support steering during an ordinary running task.
-Manual context compaction is not exposed by the current Vercel Harness V2
-integration. A new attachment or knowledge-base selection still requires a
-queued turn.
+Codex, Claude Code, Pi, and AI SDK accept text guidance during an ordinary
+running task. A new attachment or knowledge-base selection requires a queued
+turn. Manual compaction is unavailable. With a known context window, AI SDK
+can automatically summarize older history using the selected model. This
+requires an additional model call.
 
 For ordinary tasks all five Agents offer **Plan mode** and **Goal** in the
 composer. Codex, Pi, Claude Agent, and AI SDK use LinkSense-managed Plan tool
