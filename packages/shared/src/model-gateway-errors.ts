@@ -51,6 +51,7 @@ function isVllmContextLengthExceededError(error: Record<string, unknown>): boole
   const type = lower(error.type);
   const parameter = lower(error.parameter) || lower(error.param);
   const messageMatches = message.includes("maximum context length") ||
+    (message.includes("prompt is too long") && (message.includes("token") || message.includes("maximum"))) ||
     (message.includes("max_model_len") && (message.includes("exceed") || message.includes("larger than"))) ||
     (message.includes("input tokens") && message.includes("reduce the length of the input prompt"));
   return messageMatches && (

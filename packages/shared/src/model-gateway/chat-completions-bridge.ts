@@ -98,19 +98,22 @@ export function chatCompletionToResponse(
   source: JsonObject,
   fallbackModel: string,
 ): JsonObject {
-  const choices = Array.isArray(source.choices) ? source.choices : [];
-  const firstChoice = choices.find(isRecord);
-  const terminal = chatTerminal(firstChoice?.finish_reason) ?? "completed";
-  const status = terminal === "completed" ? "completed" : "incomplete";
-  const message = isRecord(firstChoice?.message) ? firstChoice.message : {};
-  const output: JsonObject[] = [];
-  if (Array.isArray(message.tool_calls)) {
-    for (const call of message.tool_calls) {
-      if (!isRecord(call)) continue;
-      output.push(chatToolCallToResponseItem(call, status));
-    }
+  const firstChoice: unknown = Array.isArray(source.choices) ? source.choices[0] : undefined;
+  if (!isRecord(firstChoice) || !isRecord(firstChoice.message)) {
+    throw new Error("model provider returned an invalid chat completion");
   }
-  const text = chatContentText(message.content);
+  const terminal = chatTerminal(firstChoice.finish_reason) ?? "completed";
+  const status = terminal === "completed" ? "completed" : "incomplete";
+  const message = firstChoice.message;
+  const output: JsonObject[] = [];
+  const callIds = new Set<string>();
+  for (const call of chatToolCalls(message.tool_calls)) {
+    output.push(chatToolCallToResponseItem(call, status, callIds));
+  }
+  const text = chatContentText(message.content) || stringValue(message.refusal);
+  if (status === "completed" && !text && !output.length) {
+    throw new Error("model provider returned an empty chat completion");
+  }
   if (text !== "" || output.length === 0) {
     output.push(responseMessageItem(text, status));
   }
@@ -199,13 +202,12 @@ export async function* chatCompletionStreamToResponses(
       };
       return;
     }
-    if (!isRecord(payload) || isRecord(payload.error)) {
+    if (!isRecord(payload) || !Array.isArray(payload.choices)) {
       throw new Error("model provider returned an invalid stream event");
     }
     if (payload.usage !== undefined) usage = payload.usage;
-    const choices = Array.isArray(payload.choices) ? payload.choices : [];
-    for (const choice of choices) {
-      if (!isRecord(choice)) continue;
+    for (const choice of payload.choices) {
+      if (!isRecord(choice)) throw new Error("model provider returned an invalid stream event");
       const finish = chatTerminal(choice.finish_reason);
       if (finish && (terminal === undefined || terminal === "completed" || finish === "content_filter")) {
         terminal = finish;
@@ -215,7 +217,7 @@ export async function* chatCompletionStreamToResponses(
         : isRecord(choice.message)
           ? choice.message
           : {};
-      const content = chatContentText(delta.content);
+      const content = chatContentText(delta.content) || stringValue(delta.refusal);
       if (content !== "") {
         if (!textState) {
           textState = {
@@ -264,11 +266,7 @@ export async function* chatCompletionStreamToResponses(
         };
       }
 
-      const toolCalls = Array.isArray(delta.tool_calls)
-        ? delta.tool_calls
-        : [];
-      for (const rawCall of toolCalls) {
-        if (!isRecord(rawCall)) continue;
+      for (const rawCall of chatToolCalls(delta.tool_calls)) {
         const index =
           typeof rawCall.index === "number" && Number.isInteger(rawCall.index)
             ? rawCall.index
@@ -278,10 +276,7 @@ export async function* chatCompletionStreamToResponses(
           state = {
             outputIndex: nextOutputIndex++,
             itemId: itemId("fc"),
-            callId:
-              typeof rawCall.id === "string"
-                ? rawCall.id
-                : itemId("call"),
+            callId: "",
             name: "",
             arguments: "",
             emittedArguments: 0,
@@ -289,16 +284,27 @@ export async function* chatCompletionStreamToResponses(
           };
           toolStates.set(index, state);
         }
-        if (typeof rawCall.id === "string") state.callId = rawCall.id;
+        const callId = stringValue(rawCall.id);
+        if (callId && state.callId && state.callId !== callId) {
+          throw new Error("model provider changed a tool call ID");
+        }
+        state.callId ||= callId;
         const fn = isRecord(rawCall.function) ? rawCall.function : {};
-        if (typeof fn.name === "string") state.name += fn.name;
+        const name = stringValue(fn.name);
+        if (name && name !== state.name) {
+          if (state.added) throw new Error("model provider changed a tool name");
+          state.name += name;
+        }
         if (typeof fn.arguments === "string") {
           state.arguments += fn.arguments;
         } else if (isRecord(fn.arguments)) {
           state.arguments += JSON.stringify(fn.arguments);
+        } else if (fn.arguments != null) {
+          throw new Error("model provider returned invalid function arguments");
         }
         if (
           !state.added &&
+          state.callId !== "" &&
           state.name !== "" &&
           state.arguments !== ""
         ) {
@@ -348,8 +354,10 @@ export async function* chatCompletionStreamToResponses(
   }
   const incomplete = terminal !== "completed";
   if (!incomplete) {
+    if (!textState && !toolStates.size) throw new Error("model provider returned an empty chat completion");
+    const callIds = new Set<string>();
     for (const state of toolStates.values()) {
-      assertValidFunctionArguments(state.arguments);
+      assertValidFunctionCall(callIds, state.callId, state.name, state.arguments);
     }
   }
   const status = incomplete ? "incomplete" : "completed";
@@ -360,7 +368,7 @@ export async function* chatCompletionStreamToResponses(
       type: "function_call",
       status,
       call_id: state.callId,
-      name: state.name || "unknown_tool",
+      name: state.name,
       arguments: incomplete ? state.arguments : state.arguments || "{}",
     };
     indexedOutput.push({ outputIndex: state.outputIndex, item });
@@ -378,7 +386,7 @@ export async function* chatCompletionStreamToResponses(
             type: "function_call",
             status: "in_progress",
             call_id: state.callId,
-            name: state.name || "unknown_tool",
+            name: state.name,
             arguments: "",
           },
         },
@@ -452,30 +460,6 @@ export async function* chatCompletionStreamToResponses(
         },
       };
     }
-  }
-
-  if (indexedOutput.length === 0 && !incomplete) {
-    const item = responseMessageItem("", status);
-    const outputIndex = nextOutputIndex;
-    yield {
-      event: "response.output_item.added",
-      data: {
-        type: "response.output_item.added",
-        output_index: outputIndex,
-        sequence_number: sequence++,
-        item: { ...item, status: "in_progress", content: [] },
-      },
-    };
-    yield {
-      event: "response.output_item.done",
-      data: {
-        type: "response.output_item.done",
-        output_index: outputIndex,
-        sequence_number: sequence++,
-        item,
-      },
-    };
-    indexedOutput.push({ outputIndex, item });
   }
 
   const output = indexedOutput
@@ -705,28 +689,42 @@ function chatTerminal(finishReason: unknown): ChatTerminal | undefined {
   }
 }
 
-function assertValidFunctionArguments(args: string): void {
+function chatToolCalls(value: unknown): JsonObject[] {
+  if (value == null) return [];
+  if (!Array.isArray(value) || !value.every(isRecord) ||
+      value.some(call => call.type != null && call.type !== "function")) {
+    throw new Error("model provider returned invalid tool calls");
+  }
+  return value;
+}
+
+function assertValidFunctionCall(callIds: Set<string>, callId: string, name: string, args: string): void {
+  if (!callId || !name || callIds.has(callId)) throw new Error("model provider returned an invalid tool call");
+  callIds.add(callId);
   if (args === "") return;
+  let input: unknown;
   try {
-    JSON.parse(args);
+    input = JSON.parse(args);
   } catch {
     throw new Error("model provider returned invalid function arguments");
   }
+  if (!isRecord(input)) throw new Error("model provider returned invalid function arguments");
 }
 
-function chatToolCallToResponseItem(source: JsonObject, status: TerminalStatus): JsonObject {
+function chatToolCallToResponseItem(source: JsonObject, status: TerminalStatus, callIds: Set<string>): JsonObject {
   const fn = isRecord(source.function) ? source.function : {};
+  const callId = stringValue(source.id);
+  const name = stringValue(fn.name);
   const args = typeof fn.arguments === "string"
     ? fn.arguments
     : JSON.stringify(fn.arguments ?? {});
-  if (status === "completed") assertValidFunctionArguments(args);
+  if (status === "completed") assertValidFunctionCall(callIds, callId, name, args);
   return {
     id: itemId("fc"),
     type: "function_call",
     status,
-    call_id:
-      typeof source.id === "string" ? source.id : itemId("call"),
-    name: stringValue(fn.name) || "unknown_tool",
+    call_id: callId,
+    name,
     arguments: args,
   };
 }
@@ -782,6 +780,9 @@ function normalizeUsage(value: unknown): JsonObject | null {
       numberValue(value.total_tokens) ?? inputTokens + outputTokens,
     input_tokens_details: {
       cached_tokens: numberValue(inputDetails.cached_tokens) ?? 0,
+      ...(numberValue(inputDetails.cache_write_tokens) !== undefined
+        ? { cache_write_tokens: inputDetails.cache_write_tokens }
+        : {}),
     },
     output_tokens_details: {
       reasoning_tokens: numberValue(outputDetails.reasoning_tokens) ?? 0,
