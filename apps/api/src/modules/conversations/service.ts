@@ -3853,6 +3853,18 @@ export class ConversationService {
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        const replay = input.idempotencyKey
+          ? await tx.pendingRequest.findFirst({
+              where: {
+                conversationId,
+                idempotencyKey: input.idempotencyKey,
+              },
+            })
+          : null;
+        if (replay) {
+          assertPendingRequestReplay(replay, ownerId, input, inputText);
+          return { pending: replay, event: null };
+        }
         const running = await tx.conversationTurn.findFirst({
           where: { conversationId, status: "running" },
         });
@@ -3956,7 +3968,26 @@ export class ConversationService {
           },
         });
         return { pending, event };
+      }).catch(async (error: unknown) => {
+        if (
+          input.idempotencyKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          const replay = await this.prisma.pendingRequest.findFirst({
+            where: {
+              conversationId,
+              idempotencyKey: input.idempotencyKey,
+            },
+          });
+          if (replay) {
+            assertPendingRequestReplay(replay, ownerId, input, inputText);
+            return { pending: replay, event: null };
+          }
+        }
+        throw error;
       });
+      if (!result.event) return projectPending(result.pending);
       await this.audit.write({
         ...context,
         actorId: ownerId,
@@ -10821,6 +10852,25 @@ function projectPending(
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
+}
+
+function assertPendingRequestReplay(
+  row: Parameters<typeof projectPending>[0],
+  ownerId: string,
+  input: PendingTurnSubmission,
+  inputText: string,
+) {
+  if (
+    row.submittedBy !== ownerId ||
+    row.inputText !== inputText ||
+    row.collaborationMode !== (input.collaborationMode ?? "default") ||
+    JSON.stringify(jsonStringArray(row.priorityCapabilityIdsJson)) !==
+      JSON.stringify(input.priorityCapabilityIds) ||
+    JSON.stringify(jsonStringArray(row.knowledgeBaseIdsJson)) !==
+      JSON.stringify(input.knowledgeBaseIds ?? [])
+  ) {
+    throw new AppError("CONFLICT");
+  }
 }
 
 function projectUserInputRequest(row: {

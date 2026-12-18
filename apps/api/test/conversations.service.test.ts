@@ -10944,6 +10944,130 @@ describe("ConversationService pending and turn materialization", () => {;;;
     );
   });
 
+  it("replays an existing pending request without duplicating writes or events", async () => {
+    const fixture = await conversationFixture();
+    const idempotencyKey = "pending-replay-operation";
+    const pending = pendingRow({
+      inputText: "next private request",
+      priorityCapabilityIdsJson: ["capability-1"],
+      idempotencyKey,
+    });
+    const transaction = transactionFixture();
+    transaction.conversationTurn.findFirst.mockResolvedValueOnce({
+      id: "running-turn",
+    });
+    transaction.pendingRequest.findFirst.mockResolvedValueOnce(pending);
+    fixture.prisma.$transaction.mockImplementationOnce(
+      async (action: (tx: typeof transaction) => Promise<unknown>) =>
+        action(transaction),
+    );
+
+    await expect(
+      fixture.service.createPending(
+        OWNER_ID,
+        CONVERSATION_ID,
+        {
+          inputText: "next private request",
+          priorityCapabilityIds: ["capability-1"],
+          idempotencyKey,
+        },
+        {},
+      ),
+    ).resolves.toMatchObject({
+      id: PENDING_ID,
+      input_text: "next private request",
+      idempotency_key: idempotencyKey,
+    });
+
+    expect(transaction.pendingRequest.findFirst).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, idempotencyKey },
+    });
+    expect(transaction.conversationTurn.findFirst).not.toHaveBeenCalled();
+    expect(transaction.pendingRequest.create).not.toHaveBeenCalled();
+    expect(transaction.conversationFile.updateMany).not.toHaveBeenCalled();
+    expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.audit.write).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
+  it("returns the original pending request after a concurrent idempotency-key conflict", async () => {
+    const fixture = await conversationFixture();
+    const idempotencyKey = "pending-concurrent-operation";
+    const pending = pendingRow({ idempotencyKey });
+    const transaction = transactionFixture();
+    transaction.conversationTurn.findFirst.mockResolvedValueOnce({
+      id: "running-turn",
+    });
+    transaction.pendingRequest.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("duplicate idempotency key", {
+        code: "P2002",
+        clientVersion: "test",
+      }),
+    );
+    fixture.prisma.pendingRequest.findFirst.mockResolvedValueOnce(pending);
+    fixture.prisma.$transaction.mockImplementationOnce(
+      async (action: (tx: typeof transaction) => Promise<unknown>) =>
+        action(transaction),
+    );
+
+    await expect(
+      fixture.service.createPending(
+        OWNER_ID,
+        CONVERSATION_ID,
+        {
+          inputText: "next private request",
+          priorityCapabilityIds: [],
+          idempotencyKey,
+        },
+        {},
+      ),
+    ).resolves.toMatchObject({
+      id: PENDING_ID,
+      idempotency_key: idempotencyKey,
+    });
+
+    expect(fixture.prisma.pendingRequest.findFirst).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, idempotencyKey },
+    });
+    expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.audit.write).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
+  it("rejects an idempotency-key replay with different pending content", async () => {
+    const fixture = await conversationFixture();
+    const idempotencyKey = "pending-changed-operation";
+    const transaction = transactionFixture();
+    transaction.conversationTurn.findFirst.mockResolvedValueOnce({
+      id: "running-turn",
+    });
+    transaction.pendingRequest.findFirst.mockResolvedValueOnce(
+      pendingRow({ idempotencyKey }),
+    );
+    fixture.prisma.$transaction.mockImplementationOnce(
+      async (action: (tx: typeof transaction) => Promise<unknown>) =>
+        action(transaction),
+    );
+
+    await expect(
+      fixture.service.createPending(
+        OWNER_ID,
+        CONVERSATION_ID,
+        {
+          inputText: "edited request",
+          priorityCapabilityIds: [],
+          idempotencyKey,
+        },
+        {},
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(transaction.pendingRequest.create).not.toHaveBeenCalled();
+    expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.audit.write).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
   it("creates a pending request while an accepted turn start is still projecting", async () => {
     const fixture = await conversationFixture();
     const projectionTurnId = "40000000-0000-4000-8000-000000000099";
