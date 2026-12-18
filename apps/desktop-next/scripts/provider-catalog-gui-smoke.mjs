@@ -249,13 +249,13 @@ try {
   const alert = page.locator('.composer-hint[role=alert]')
   await alert.filter({ hasText: '未提供默认模型' }).waitFor()
   assert.ok(await page.locator('.composer-area .send').isDisabled())
+  await alert.getByRole('button', { name: '管理模型', exact: true }).click()
+  await page.locator('#settings-panel-models').waitFor()
   gateway = 'offline'
-  await openSettings()
   await back.click()
   await alert.filter({ hasText: '未连接到本机 Magpie' }).waitFor()
   gateway = 'ready'
-  await openSettings()
-  await back.click()
+  await alert.getByRole('button', { name: '重新连接', exact: true }).click()
   await trigger.filter({ hasText: 'Local model' }).waitFor()
   await trigger.click()
   await page.locator('.mp-effort-trigger').hover()
