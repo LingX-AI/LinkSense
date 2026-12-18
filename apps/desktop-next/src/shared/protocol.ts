@@ -334,6 +334,7 @@ export interface AgentConfig {
   task_id: string
   agent: AgentId
   options: AgentConfigOption[]
+  provider_id?: string | null
 }
 
 export type Notification =

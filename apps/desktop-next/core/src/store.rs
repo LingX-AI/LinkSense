@@ -1177,6 +1177,132 @@ impl Store {
         })?;
         Ok(())
     }
+
+    pub fn model_source(
+        &self,
+        task_id: &str,
+        agent: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let values = self.config_values(task_id, agent)?;
+        let field = |key: &str| {
+            values.iter().find_map(|(id, value)| {
+                (id == key)
+                    .then(|| value.as_str().map(str::to_owned))
+                    .flatten()
+            })
+        };
+        let provider = field("linksense_provider");
+        let mut model = field("linksense_provider_model");
+        if let Some(source) = provider.as_deref().filter(|id| !id.is_empty()) {
+            if let Some(current) = field("model") {
+                let group = format!("linksense-{source}");
+                let selected = match agent {
+                    "dsh" => serde_json::from_str::<[String; 2]>(&current)
+                        .ok()
+                        .filter(|[id, _]| *id == group)
+                        .map(|[_, model]| model),
+                    "pi" => current.strip_prefix(&format!("{group}/")).map(str::to_owned),
+                    _ => Some(current),
+                };
+                if selected.is_some() {
+                    model = selected;
+                }
+            }
+        }
+        Ok((provider, model))
+    }
+
+    pub fn remember_model_provider(
+        &self,
+        task_id: &str,
+        agent: &str,
+        provider_id: &str,
+    ) -> Result<()> {
+        let value = Value::from(provider_id).to_string();
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            if matches!(agent, "pi" | "dsh") {
+                // Shared drafts need the current gateway. Native account rescans can resume.
+                tx.execute(
+                    &format!("DELETE FROM agent_sessions WHERE task_id = ?1 AND agent = ?2
+                     AND task_id IN ({}) AND (?3 != '\"\"' OR EXISTS (
+                       SELECT 1 FROM agent_config WHERE task_id = ?1 AND agent = ?2
+                       AND config_id = 'linksense_resolved_provider' AND value != '\"\"'))",
+                       Self::EMPTY_TASKS),
+                    params![task_id, agent, value],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_resolved_provider', ?3)
+                 ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
+                params![task_id, agent, value],
+            )?;
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    pub fn resolved_model_provider(&self, task_id: &str, agent: &str) -> Result<Option<String>> {
+        Ok(self
+            .config_values(task_id, agent)?
+            .into_iter()
+            .find_map(|(id, value)| {
+                (id == "linksense_resolved_provider")
+                    .then(|| value.as_str().map(str::to_owned))
+                    .flatten()
+            }))
+    }
+
+    pub fn pin_model_provider(&self, task_id: &str, agent: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR IGNORE INTO agent_config (task_id, agent, config_id, value)
+                 SELECT task_id, agent, 'linksense_provider', value FROM agent_config
+                 WHERE task_id = ?1 AND agent = ?2 AND config_id = 'linksense_resolved_provider' AND value != '\"\"'",
+                params![task_id, agent],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// A provider switch opens a new native session. Only an unsent draft may do that.
+    pub fn select_draft_model_source(
+        &self,
+        task_id: &str,
+        agent: &str,
+        provider_id: &str,
+        model_id: Option<&str>,
+    ) -> Result<bool> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let empty: bool = tx.query_row(
+                &format!("SELECT EXISTS (SELECT 1 FROM ({}) WHERE id = ?1)", Self::EMPTY_TASKS),
+                [task_id], |row| row.get(0),
+            )?;
+            if !empty { return Ok(false); }
+            tx.execute(
+                "DELETE FROM agent_config WHERE task_id = ?1 AND agent = ?2 AND config_id IN ('model', 'thought_level', 'reasoning_effort', 'linksense_provider', 'linksense_provider_model', 'linksense_resolved_provider')",
+                params![task_id, agent],
+            )?;
+            tx.execute(
+                "DELETE FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3)",
+                params![task_id, agent, format!("{agent}:native-v1")],
+            )?;
+            tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider', ?3)",
+                params![task_id, agent, Value::from(provider_id).to_string()])?;
+            if let Some(model) = model_id {
+                tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider_model', ?3)",
+                    params![task_id, agent, Value::from(model).to_string()])?;
+                if agent != "dsh" {
+                    let value = if agent == "pi" { format!("linksense-{provider_id}/{model}") } else { model.to_owned() };
+                    tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'model', ?3)",
+                        params![task_id, agent, Value::from(value).to_string()])?;
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1666,6 +1792,111 @@ mod tests {
             ]
         );
         assert!(s.config_values("t", "claude").unwrap().is_empty());
+    }
+
+    #[test]
+    fn draft_provider_selection_is_persisted_and_cannot_change_a_running_chat() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "draft").unwrap();
+        store
+            .begin_session(&task.id, "claude:native-v1", "old", true)
+            .unwrap();
+        assert!(store
+            .select_draft_model_source(&task.id, "claude", "team", Some("model-a"))
+            .unwrap());
+        assert_eq!(
+            store.model_source(&task.id, "claude").unwrap(),
+            (Some("team".into()), Some("model-a".into()))
+        );
+        assert!(store
+            .session_id(&task.id, "claude:native-v1")
+            .unwrap()
+            .is_none());
+        store
+            .remember_model_provider(&task.id, "claude", "other")
+            .unwrap();
+        store
+            .insert_message(&task.id, "user", Some("claude"), &text("hello"), "done")
+            .unwrap();
+        assert!(!store
+            .select_draft_model_source(&task.id, "claude", "", None)
+            .unwrap());
+        assert_eq!(
+            store.model_source(&task.id, "claude").unwrap().0.as_deref(),
+            Some("team")
+        );
+    }
+
+    #[test]
+    fn shared_model_selection_tracks_native_model_changes() {
+        let store = Store::in_memory().unwrap();
+        for (agent, value) in [
+            ("claude", "next"),
+            ("codex", "next"),
+            ("pi", "linksense-team/next"),
+            ("dsh", r#"["linksense-team","next"]"#),
+        ] {
+            let task = store.create_task(None, "Draft").unwrap();
+            assert!(store
+                .select_draft_model_source(&task.id, agent, "team", Some("initial"))
+                .unwrap());
+            store
+                .set_config_value(&task.id, agent, "model", &Value::from(value))
+                .unwrap();
+            assert_eq!(
+                store.model_source(&task.id, agent).unwrap(),
+                (Some("team".into()), Some("next".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn shared_acp_drafts_refresh_without_discarding_native_account_sessions() {
+        let store = Store::in_memory().unwrap();
+        for agent in ["pi", "dsh"] {
+            let task = store.create_task(None, "Draft").unwrap();
+            store.begin_session(&task.id, agent, "native", true).unwrap();
+            store.remember_model_provider(&task.id, agent, "").unwrap();
+            assert_eq!(
+                store.session_id(&task.id, agent).unwrap().as_deref(),
+                Some("native")
+            );
+            store.remember_model_provider(&task.id, agent, "team").unwrap();
+            assert!(store.session_id(&task.id, agent).unwrap().is_none());
+            store.begin_session(&task.id, agent, "shared", true).unwrap();
+            store.remember_model_provider(&task.id, agent, "").unwrap();
+            assert!(store.session_id(&task.id, agent).unwrap().is_none());
+            store.begin_session(&task.id, agent, "started", true).unwrap();
+            store
+                .insert_message(&task.id, "user", Some(agent), &text("hello"), "done")
+                .unwrap();
+            store.remember_model_provider(&task.id, agent, "team").unwrap();
+            assert_eq!(
+                store.session_id(&task.id, agent).unwrap().as_deref(),
+                Some("started")
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_default_is_pinned_only_when_the_draft_starts() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "draft").unwrap();
+        store
+            .remember_model_provider(&task.id, "claude", "first")
+            .unwrap();
+        assert_eq!(store.model_source(&task.id, "claude").unwrap(), (None, None));
+        store
+            .remember_model_provider(&task.id, "claude", "second")
+            .unwrap();
+        store.pin_model_provider(&task.id, "claude").unwrap();
+        store
+            .remember_model_provider(&task.id, "claude", "third")
+            .unwrap();
+        assert_eq!(
+            store.model_source(&task.id, "claude").unwrap(),
+            (Some("second".into()), None)
+        );
     }
 
     #[test]

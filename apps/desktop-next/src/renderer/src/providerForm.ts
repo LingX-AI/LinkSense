@@ -1,5 +1,9 @@
 import { z } from 'zod'
-import type { DiscoverModelsInput, ModelProviderModel, ModelProviderSettingsSummary, ModelProviderSummary, SaveModelProviderItem, SaveModelProvidersInput } from '../../shared/model-providers'
+import {
+  providerEndpoint, providerProtocolSchema,
+  type DiscoverModelsInput, type ModelProviderEndpoints, type ModelProviderModel, type ModelProviderSettingsSummary,
+  type ModelProviderSummary, type ProviderProtocol, type SaveModelProviderItem, type SaveModelProvidersInput,
+} from '../../shared/model-providers.ts'
 import { normalizeLinkSenseServerUrl } from '../../shared/linksense-server-url.ts'
 
 export type DraftState = 'clean' | 'dirty' | 'saving'
@@ -49,6 +53,9 @@ export function draftForProvider(provider?: ModelProviderSummary): ProviderDraft
     id: provider?.id ?? crypto.randomUUID(),
     name: provider?.name ?? '',
     baseUrl: provider?.baseUrl ?? '',
+    ...(provider?.protocol && { protocol: provider.protocol }),
+    ...(provider?.additionalEndpoints && { additionalEndpoints: { ...provider.additionalEndpoints } }),
+    ...(provider?.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
     defaultModel: provider?.defaultModel ?? '',
     models: configuredModels(provider),
     original: provider,
@@ -57,11 +64,19 @@ export function draftForProvider(provider?: ModelProviderSummary): ProviderDraft
   }
 }
 
+function endpointSignature(provider: ModelProviderEndpoints | undefined) {
+  return JSON.stringify(providerProtocolSchema.options.map(protocol => {
+    const endpoint = provider && providerEndpoint(provider, protocol)
+    return endpoint ? cleanSettingsUrl(endpoint, 'provider') ?? endpoint : ''
+  }))
+}
+
 export function hasProviderChanges(draft: ProviderDraft): boolean {
   const original = draft.original
   const models = configuredModels(original)
   return draft.source !== original?.source || draft.clearKey || draft.apiKey !== '' || draft.name !== (original?.name ?? '') ||
-    (cleanSettingsUrl(draft.baseUrl, 'provider') ?? draft.baseUrl) !== (original?.baseUrl ?? '') ||
+    endpointSignature(draft) !== endpointSignature(original) ||
+    (draft.anthropicAuth ?? 'bearer') !== (original?.anthropicAuth ?? 'bearer') ||
     draft.defaultModel !== (original?.defaultModel ?? '') || draft.models.length !== models.length ||
     draft.models.some((model, i) => models[i].id !== model.id || models[i].name !== model.name ||
       models[i].supportsImageInput !== model.supportsImageInput || models[i].contextWindow !== model.contextWindow ||
@@ -77,13 +92,15 @@ export function updateProviderUrl(draft: ProviderDraft, baseUrl: string): Provid
 
 export function credentialRequired(draft: ProviderDraft): boolean {
   return !!draft.original?.apiKeyConfigured && !draft.apiKey && !draft.clearKey &&
-    (draft.original.apiKeyNeedsReentry === true || cleanSettingsUrl(draft.baseUrl, 'provider') !== draft.original.baseUrl)
+    (draft.original.apiKeyNeedsReentry === true || endpointSignature(draft) !== endpointSignature(draft.original))
 }
 
-export function endpointFor(draft: ProviderDraft): DiscoverModelsInput {
+export function endpointFor(draft: ProviderDraft, protocol: ProviderProtocol = draft.protocol ?? 'responses'): DiscoverModelsInput {
   if (draft.source === 'magpie') return { source: draft.source, baseUrl: draft.baseUrl }
   return {
-    baseUrl: draft.baseUrl,
+    baseUrl: providerEndpoint(draft, protocol) ?? '',
+    ...(protocol !== 'responses' && { protocol }),
+    ...(draft.anthropicAuth && { anthropicAuth: draft.anthropicAuth }),
     ...(draft.clearKey ? { apiKey: '' } : draft.apiKey || !draft.original
       ? { apiKey: draft.apiKey } : { providerId: draft.id }),
   }
@@ -93,6 +110,9 @@ export function providerItem(draft: ProviderDraft): SaveModelProviderItem {
   const { id, baseUrl, defaultModel, models } = draft
   const { apiKey } = endpointFor(draft)
   return { id, name: providerNameFor(draft), baseUrl, defaultModel, models,
+    ...(draft.protocol && { protocol: draft.protocol }),
+    ...(draft.additionalEndpoints && { additionalEndpoints: draft.additionalEndpoints }),
+    ...(draft.anthropicAuth && { anthropicAuth: draft.anthropicAuth }),
     ...(draft.source && { source: draft.source }), ...(apiKey !== undefined ? { apiKey } : {}) }
 }
 
@@ -135,6 +155,9 @@ export const toSaveItems = (providers: ModelProviderSummary[]): SaveModelProvide
     id: provider.id,
     name: provider.name,
     baseUrl: provider.baseUrl,
+    ...(provider.protocol && { protocol: provider.protocol }),
+    ...(provider.additionalEndpoints && { additionalEndpoints: provider.additionalEndpoints }),
+    ...(provider.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
     defaultModel: provider.defaultModel,
     models: provider.models,
   }))

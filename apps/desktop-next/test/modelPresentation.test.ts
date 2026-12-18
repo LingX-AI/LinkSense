@@ -19,6 +19,7 @@ test('local runtime failures use translated hints', () => {
   assert.equal(localRuntimeError('DSH_UNAVAILABLE', t), 'translated/models.dshFailed')
   assert.equal(localRuntimeError('MAGPIE_UNAVAILABLE', t), 'translated/models.magpieOffline')
   assert.equal(localRuntimeError('MAGPIE_MODEL_MISSING', t), 'translated/models.magpieMissing')
+  assert.equal(localRuntimeError('MODEL_PROVIDER_SAVE_FAILED', t), 'translated/providerForm.saveFailed')
   assert.equal(localRuntimeError('CLAUDE_EFFORT_NOT_APPLIED', t), 'translated/chat.model.save')
   assert.equal(localRuntimeError('CONTEXT_COMPACTION_UNAVAILABLE', t), 'translated/contextUsage.updateFailed')
   assert.equal(localRuntimeError('An unrelated error', t), 'An unrelated error')

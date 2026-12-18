@@ -210,6 +210,14 @@ struct AgentSetConfig {
     value: Value,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentModelSource {
+    task_id: String,
+    agent: String,
+    provider_id: String,
+    model_id: Option<String>,
+}
+#[derive(Deserialize)]
 struct PermissionRespond {
     request_id: String,
     option_id: Option<String>,
@@ -457,6 +465,29 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 .await
                 .map_err(RpcError::failed)?;
             json!({})
+        }
+        "agent.select_model_source" => {
+            let p: AgentModelSource = parse(params)?;
+            let (task, cwd) = locate(ctx, &p.task_id, &p.agent)?;
+            let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
+            ctx.agents.select_model_source(
+                ctx,
+                &task.id,
+                &p.agent,
+                &cwd,
+                cli.as_deref(),
+                &p.provider_id,
+                p.model_id.as_deref(),
+            )?;
+            json!({})
+        }
+        "agent.model_source" => {
+            let p: TaskAgent = parse(params)?;
+            locate(ctx, &p.task_id, &p.agent)?;
+            let (selected, _) = ctx.store.model_source(&p.task_id, &p.agent)?;
+            let provider_id =
+                selected.or(ctx.store.resolved_model_provider(&p.task_id, &p.agent)?);
+            json!({ "provider_id": provider_id })
         }
         "permission.respond" => {
             let p: PermissionRespond = parse(params)?;

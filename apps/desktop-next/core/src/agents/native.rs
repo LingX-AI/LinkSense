@@ -169,16 +169,48 @@ impl Connection {
                         p["request_id"] = json!(key);
                         p["task_id"] = json!(updates.task_id);
                         p["agent"] = json!(updates.agent);
+                        let model_request = matches!(
+                            method,
+                            "model-provider.resolve" | "shared-model-provider.resolve"
+                        );
+                        if model_request {
+                            let Ok((provider, model)) = updates.runtime_model_source() else {
+                                updates.ctx.forget_elicitation(&key);
+                                pending_requests.lock().unwrap().remove(id);
+                                let _ = tx.send(json!({"id":id,"result":{"error":"MODEL_PROVIDER_KEY_UNAVAILABLE"}}));
+                                continue;
+                            };
+                            if let Some(provider) = provider {
+                                p["provider_id"] = json!(provider);
+                            }
+                            if method == "shared-model-provider.resolve" {
+                                if let Some(model) = model {
+                                    p["model_id"] = json!(model);
+                                }
+                            }
+                        }
                         updates.ctx.out.request(&key, method, p);
                         let tx = tx.clone();
                         let id = id.to_string();
                         let ctx = updates.ctx.clone();
                         let keys = pending_requests.clone();
+                        let task_id = updates.task_id.clone();
+                        let agent = updates.agent.clone();
                         tokio::spawn(async move {
-                            let result = reply
+                            let mut result = reply
                                 .await
                                 .unwrap_or(json!({"action":"cancel", "option_id":null}));
                             ctx.forget_elicitation(&key);
+                            if model_request {
+                                let provider = result["providerId"].as_str().unwrap_or("");
+                                if ctx
+                                    .store
+                                    .remember_model_provider(&task_id, &agent, provider)
+                                    .is_err()
+                                {
+                                    result = json!({"error":"MODEL_PROVIDER_SAVE_FAILED"});
+                                }
+                            }
                             keys.lock().unwrap().remove(&id);
                             let _ = tx.send(json!({"id":id,"result":result}));
                         });

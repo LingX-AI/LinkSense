@@ -6,7 +6,7 @@ import {
   type SideChatReference,
 } from '../shared/side-chat.ts'
 import { sideChatPrompt } from '../shared/side-chat-context.ts'
-import type { CodexModelConfig } from './model-providers.ts'
+import type { CodexModelConfig, SharedModelConfig } from './model-providers.ts'
 import { CodexDriver } from './runtime/codex.ts'
 import { ClaudeDriver } from './runtime/claude.ts'
 import type { ObjectValue, RuntimeSink } from './runtime/protocol.ts'
@@ -25,6 +25,7 @@ export async function runLocalSideChat(
   input: SideChatLocalRequest, messages: unknown, cwd: string, env: NodeJS.ProcessEnv,
   resolveModel: () => Promise<CodexModelConfig>, signal: AbortSignal, report: (text: string) => void,
   mainChatToolUrl?: string, references?: SideChatReference[],
+  resolveSharedModel?: () => Promise<SharedModelConfig | null>,
 ): Promise<string> {
   const text = sideChatPrompt(messages, input, references)
   const parts = new Map<string, string>()
@@ -36,6 +37,11 @@ export async function runLocalSideChat(
     request: async method => {
       if (method === 'model-provider.resolve') {
         const config = await resolveModel()
+        signal.throwIfAborted()
+        return config
+      }
+      if (method === 'shared-model-provider.resolve') {
+        const config = await resolveSharedModel?.() ?? null
         signal.throwIfAborted()
         return config
       }

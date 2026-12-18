@@ -24,7 +24,7 @@ export interface RuntimeSink {
   part(key: string, part: Part): void
   event(type: string, data: unknown, sourceSessionId?: string): void
   request(
-    method: 'permission.request' | 'elicitation.request' | 'model-provider.resolve',
+    method: 'permission.request' | 'elicitation.request' | 'model-provider.resolve' | 'shared-model-provider.resolve',
     params: unknown,
     signal?: AbortSignal,
   ): Promise<unknown>

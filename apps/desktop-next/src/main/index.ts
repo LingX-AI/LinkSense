@@ -15,6 +15,7 @@ import {
 } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -95,16 +96,19 @@ import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
 import { localAgentList } from './cli-models'
 import {
-  activeModelProvider,
   applyModelProviderInput,
   discoverModelProviderModels,
   localMagpieUrl,
   loadModelProviderSettings,
   probeModelProvider,
   resolveRuntimeModelRequest,
+  resolveSharedRuntimeModelRequest,
+  resolveSharedModelConfig,
   saveModelProviderSettings,
   summarizeModelProviders,
+  validateSharedModelSelection,
 } from './model-providers'
+import { prepareDshSharedModel } from './dsh-shared-model'
 import { checkForUpdate } from './updates'
 import {
   diagnosticsMenuLabel,
@@ -115,7 +119,7 @@ import {
   createSystemPowerLifecycle,
   type PowerLifecycle,
 } from './power'
-import { magpieFailureSchema, type LinkSenseServerModel } from '../shared/model-providers'
+import { magpieFailureSchema, sharedModelSelectionSchema, type LinkSenseServerModel } from '../shared/model-providers'
 import type {
   LinkSenseCapabilityListInput,
   LinkSenseMarketplaceListInput,
@@ -585,6 +589,22 @@ function startCore(): CoreClient {
   })
 
   client.on('request', (id: number | string, method: string, params: unknown) => {
+    if (generation === coreGeneration && method === 'shared-model-provider.resolve') {
+      void resolveSharedRuntimeModelRequest(dataDir, id, params)
+        .then(async result => {
+          if (!result || (params as { agent?: string }).agent !== 'dsh') return result
+          return prepareDshSharedModel(dataDir, (params as { task_id: string }).task_id, result)
+        })
+        .then(result => { if (generation === coreGeneration) client.respond(id, result) })
+        .catch(error => {
+          if (generation !== coreGeneration) return
+          const code = error instanceof Error ? error.message : ''
+          client.respond(id, { error: magpieFailureSchema.safeParse(code).success ||
+            ['MODEL_PROVIDER_INCOMPATIBLE', 'MODEL_PROVIDER_MODEL_MISSING'].includes(code)
+            ? code : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+        })
+      return
+    }
     if (generation === coreGeneration && method === 'model-provider.resolve') {
       const catalog = serverCatalog?.scope === linkSenseAccountScope(linkSenseStatus())
         ? serverCatalog.models : undefined
@@ -597,7 +617,7 @@ function startCore(): CoreClient {
           // Core maps an RPC error to cancellation. Keep actionable local failures
           // as an explicit, redacted result for the private worker.
           const code = error instanceof Error ? error.message : ''
-          if (magpieFailureSchema.safeParse(code).success) {
+          if (magpieFailureSchema.safeParse(code).success || code === 'MODEL_PROVIDER_INCOMPATIBLE') {
             client.respond(id, { error: code })
           } else {
             client.respondError(id, -32000, code === 'CLI_MODEL_CONFIG_INVALID' ? code : 'MODEL_PROVIDER_KEY_UNAVAILABLE')
@@ -891,7 +911,11 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       const summary = await bindRuntimes(client, refresh)
       return localAgentList(await client.request('agent.list', {}), capabilityDirs, summary)
     }
-    if (method === 'agent.connect' || method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
+    if (method === 'agent.select_model_source') {
+      const selection = sharedModelSelectionSchema.extend({ task_id: z.string().min(1), agent: localAgentIdSchema }).parse(params)
+      validateSharedModelSelection(app.getPath('userData'), selection.agent, selection.provider_id, selection.model_id)
+    }
+    if (method === 'agent.connect' || method === 'agent.select_model_source' || method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
       await bindRuntimes(client)
     }
     if (method === 'chat.send' && taskId && createdLocalDrafts.has(taskId)) {
@@ -988,14 +1012,18 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
       CLAUDE_CONFIG_DIR: capabilityDirs.claude }
     const scope = linkSenseAccountScope(linkSenseStatus())
     const catalog = serverCatalog?.scope === scope ? serverCatalog?.models : undefined
+    const source = z.object({ provider_id: z.string().nullable() }).parse(
+      await client.request('agent.model_source', { task_id: input.taskId, agent: input.agent }))
     const resolveModel = () => resolveRuntimeModelRequest(capabilityDirs.dataDir, input.requestId, {
       agent: 'codex', task_id: input.taskId, request_id: input.requestId,
+      ...(source.provider_id !== null && { provider_id: source.provider_id }),
     }, localModelRelay, catalog, capabilityDirs.codex)
+    const resolveSharedModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, 'claude', source.provider_id ?? '')
     const { runLocalSideChat } = await import('./local-side-chat')
     localToolHost = new SideChatToolHost(text =>
       deliverSideChatToMain(event.sender, input.requestId, text, signal))
     await localToolHost.start()
-    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references)
+    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references, resolveSharedModel)
   } finally {
     await localToolHost?.close()
     sideChatRuns.delete(input.requestId)
@@ -1171,13 +1199,15 @@ ipcMain.handle('model-providers:save', async (event, input: unknown) => {
     const previous = loadModelProviderSettings(dataDir)
     const next = applyModelProviderInput(previous, input)
     await saveModelProviderSettings(dataDir, next)
-    if (core && (previous.followServerModel !== next.followServerModel ||
-        !isDeepStrictEqual(activeModelProvider(previous), activeModelProvider(next)))) {
-      await core.request('agent.refresh_model_drafts', {}).catch(() => {
+    if (core && !isDeepStrictEqual(previous, next)) {
+      const client = core
+      await Promise.all(localAgentIdSchema.options.map(agent => client.request('agent.refresh_model_drafts', { agent }))).catch(() => {
         console.warn('[main] Unable to refresh draft model choices')
       })
     }
-    return summarizeModelProviders(loadModelProviderSettings(dataDir))
+    const summary = summarizeModelProviders(loadModelProviderSettings(dataDir))
+    if (win && !win.isDestroyed()) win.webContents.send('core:notification', { method: 'model.providers.changed', params: summary })
+    return summary
   } finally {
     savingProviders = false
   }

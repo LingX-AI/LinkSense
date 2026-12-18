@@ -1,5 +1,40 @@
 import { modelContextWindowSchema, type CodexModelReasoningCatalog, type ReasoningEffort } from '@linksense/shared'
 import { z } from 'zod'
+import type { AgentId } from './local-agents.ts'
+
+export const providerProtocolSchema = z.enum(['responses', 'chat-completions', 'anthropic-messages'])
+export type ProviderProtocol = z.infer<typeof providerProtocolSchema>
+export const providerEndpointsSchema = z.partialRecord(providerProtocolSchema, z.string())
+export const anthropicAuthSchema = z.enum(['bearer', 'api-key'])
+
+export interface ModelProviderEndpoints {
+  baseUrl: string
+  /** Older providers were configured for the Responses API. */
+  protocol?: ProviderProtocol
+  additionalEndpoints?: z.infer<typeof providerEndpointsSchema>
+  anthropicAuth?: z.infer<typeof anthropicAuthSchema>
+}
+
+export function providerEndpoint(provider: ModelProviderEndpoints, protocol: ProviderProtocol): string | undefined {
+  return (provider.protocol ?? 'responses') === protocol ? provider.baseUrl : provider.additionalEndpoints?.[protocol]
+}
+
+export function sharedEndpointFor(agent: AgentId, provider: ModelProviderEndpoints) {
+  const protocols: ProviderProtocol[] = agent === 'codex' ? ['responses']
+    : agent === 'claude' ? ['anthropic-messages']
+      : [provider.protocol ?? 'responses', ...providerProtocolSchema.options]
+  for (const protocol of protocols) {
+    const baseUrl = providerEndpoint(provider, protocol)
+    // DSH's native pi-ai adapter uses Anthropic's API-key header.
+    if (agent === 'dsh' && protocol === 'anthropic-messages' && provider.anthropicAuth !== 'api-key') continue
+    if (baseUrl) return { protocol, baseUrl }
+  }
+}
+
+export const sharedModelSelectionSchema = z.strictObject({
+  provider_id: z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,119})?$/u),
+  model_id: z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f-][^\x00-\x1f\x7f]*$/u).optional(),
+})
 
 export const magpieFailureSchema = z.enum(['MAGPIE_UNAVAILABLE', 'MAGPIE_MODEL_MISSING'])
 
@@ -22,11 +57,10 @@ export const modelProviderModelSchema = z.object({
 export type ModelProviderModel = z.infer<typeof modelProviderModelSchema>
 
 /** Main process only. Legacy and newly entered keys are protected on save. */
-export interface ModelProviderConfig {
+export interface ModelProviderConfig extends ModelProviderEndpoints {
   source?: 'magpie'
   id: string
   name: string
-  baseUrl: string
   apiKey: string
   encryptedApiKey?: string
   defaultModel: string
@@ -41,11 +75,10 @@ export interface ModelProviderSettings {
 }
 
 /** Renderer-facing provider without the API key. */
-export interface ModelProviderSummary {
+export interface ModelProviderSummary extends ModelProviderEndpoints {
   source?: 'magpie'
   id: string
   name: string
-  baseUrl: string
   defaultModel: string
   apiKeyConfigured: boolean
   apiKeyNeedsReentry?: true
@@ -58,11 +91,10 @@ export interface ModelProviderSettingsSummary {
   providers: ModelProviderSummary[]
 }
 
-export interface SaveModelProviderItem {
+export interface SaveModelProviderItem extends ModelProviderEndpoints {
   source?: 'magpie'
   id: string
   name: string
-  baseUrl: string
   /** Omit to keep a stored key for the same endpoint. An empty string clears it. */
   apiKey?: string
   defaultModel: string
@@ -103,6 +135,8 @@ export type LinkSenseCloudModelResult =
 export interface DiscoverModelsInput {
   source?: 'magpie'
   baseUrl: string
+  protocol?: ProviderProtocol
+  anthropicAuth?: z.infer<typeof anthropicAuthSchema>
   /** Omit to reuse a key only when the saved provider and endpoint both match. */
   apiKey?: string
   providerId?: string

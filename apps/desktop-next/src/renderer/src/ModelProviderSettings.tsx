@@ -7,6 +7,7 @@ import type {
   LinkSenseServerModel,
   SaveModelProvidersInput,
 } from '../../shared/model-providers'
+import { providerEndpoint, providerProtocolSchema, sharedEndpointFor, type ProviderProtocol } from '../../shared/model-providers'
 import { modelProviderNameSchema } from '@linksense/shared'
 import type { Agent, AgentId } from '../../shared/protocol'
 import { CheckCircle2Icon, EyeIcon, EyeOffIcon, RefreshCwIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
@@ -73,9 +74,6 @@ function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithou
   )
 }
 
-const claudeSource = 'cli:claude'
-const dshSource = 'cli:dsh'
-const piSource = 'cli:pi'
 const deepSeekEndpoint = 'https://api.deepseek.com'
 
 export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, localDefault, onChooseDefault }: {
@@ -92,6 +90,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
   const [action, setAction] = useState<'save' | 'probe' | 'magpie' | null>(null)
   const probePending = useRef(false)
   const [probe, setProbe] = useState<ModelProbeResult | null>(null)
+  const [probeApi, setProbeApi] = useState<ProviderProtocol | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [urlTouched, setUrlTouched] = useState(false)
@@ -113,14 +112,10 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
   const draftId = draft?.id
   const isMagpie = draft?.source === 'magpie'
   const busy = action !== null
-  const codex = agents.find(agent => agent.id === 'codex')
-  const claude = agents.find(agent => agent.id === 'claude')
-  const dsh = agents.find(agent => agent.id === 'dsh')
-  const pi = agents.find(agent => agent.id === 'pi')
-  const useClaude = localDefault === 'claude'
+  const codex = agents.find(agent => agent.id === 'codex' && agent.available)
   const useDsh = localDefault === 'dsh'
   const usePi = localDefault === 'pi'
-  const followServer = !!codex && localDefault === 'codex' && !!settings?.followServerModel
+  const followServer = !!settings?.followServerModel
   const state = action === 'save' ? 'saving' : draft && (hasProviderChanges(draft) || catalogInvalid) ? 'dirty' : 'clean'
 
   useLayoutEffect(() => { onDraftStateChange?.(state) }, [state, onDraftStateChange])
@@ -169,7 +164,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
     return window.linksense.onLinkSenseStatus(() => { void loadServer() })
   }, [loadServer])
 
-  function startEdit(provider?: ModelProviderSummary, preset?: Pick<ProviderDraft, 'name' | 'baseUrl' | 'source'>) {
+  function startEdit(provider?: ModelProviderSummary, preset?: Partial<Pick<ProviderDraft, 'name' | 'baseUrl' | 'source' | 'protocol' | 'additionalEndpoints'>>) {
     setProbe(null)
     setCatalogInvalid(false)
     setUrlConfirmed(!!provider || preset?.source === 'magpie')
@@ -219,8 +214,16 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
     setError(null)
     setNotice(null)
     setProbe(null)
+    setProbeApi(null)
     try {
-      setProbe(await window.linksense.probeModel({ ...endpointFor(draft), model: draft.defaultModel.trim() }))
+      for (const protocol of providerProtocolSchema.options) {
+        if (!providerEndpoint(draft, protocol)) continue
+        setProbeApi(protocol)
+        const result = await window.linksense.probeModel({ ...endpointFor(draft, protocol), model: draft.defaultModel.trim() })
+        if (result !== 'success') { setProbe(result); return }
+      }
+      setProbeApi(null)
+      setProbe('success')
     } catch {
       setProbe('failed')
     } finally {
@@ -229,7 +232,8 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
     }
   }
 
-  const urlInvalid = draft && draft.baseUrl !== '' && !cleanSettingsUrl(draft.baseUrl, 'provider')
+  const additionalUrlInvalid = !!draft && Object.values(draft.additionalEndpoints ?? {}).some(url => url && !cleanSettingsUrl(url, 'provider'))
+  const urlInvalid = draft && ((draft.baseUrl !== '' && !cleanSettingsUrl(draft.baseUrl, 'provider')) || additionalUrlInvalid)
   const needsKey = draft && draft.baseUrl.trim() !== '' && !urlInvalid && credentialRequired(draft)
   const keyHint = draft?.original?.apiKeyConfigured && !draft.apiKey
     ? draft.clearKey ? 'models.noApiKey'
@@ -273,36 +277,22 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
 
   const activate = async (activeId: string) => {
     if (!settings) return
-    if (activeId === claudeSource || activeId === dshSource || activeId === piSource) {
-      const selected = activeId === dshSource ? dsh : activeId === piSource ? pi : claude
-      if (selected) onChooseDefault(selected.id)
-      setNotice(null)
-      return
-    }
-    if (!codex) return
     const selected = activeId || null
-    // Selecting a fallback must not turn off the server preference.
-    const follow = settings.followServerModel && !((useClaude || useDsh || usePi) && serverModel?.model)
-    if (settings.activeId === selected && settings.followServerModel === follow) {
-      onChooseDefault('codex')
-      setNotice(null)
-      return
-    }
-    const saved = await save(
+    if (settings.activeId === selected) return
+    await save(
       {
         activeId: selected,
-        followServerModel: follow,
+        followServerModel: settings.followServerModel,
         providers: toSaveItems(settings.providers),
       },
       t('providerForm.preferenceSaved'),
     )
-    if (saved) onChooseDefault('codex')
   }
 
   const toggleServerModel = async () => {
     if (!settings) return
     const followServerModel = !followServer
-    const saved = await save(
+    await save(
       {
         activeId: settings.activeId,
         followServerModel,
@@ -314,7 +304,6 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
           : t('models.followOnNoServer')
         : t('models.followOff'),
     )
-    if (saved && followServerModel) onChooseDefault('codex')
   }
 
   if (!settings) {
@@ -335,14 +324,11 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
   }
 
   const serverFailed = signedIn && serverModel === null && followServer
-  const useServer = followServer && !!serverModel?.model
-  const activeId = usePi ? piSource : useDsh ? dshSource : useClaude ? claudeSource : settings.activeId ?? ''
-  const cli = agents.find(item => item.id === localDefault && (item.id !== 'codex' || !settings.activeId))
+  const activeId = settings.activeId ?? ''
+  const active = settings.providers.find(item => item.id === activeId)
+  const cli = agents.find(item => item.id === localDefault && item.available && (!active || !sharedEndpointFor(item.id, active)))
   function serverDescription() {
     if (!codex) return t('models.codexRequired')
-    if (useClaude) return t('models.claudeIndependent')
-    if (useDsh) return t('models.dshIndependent')
-    if (usePi) return t('models.piIndependent')
     if (!followServer) return t('models.followOff')
     if (serverModel === undefined) return t('providerForm.loading')
     if (!serverModel) return t(serverFailed ? 'providerForm.serverFailed' : 'models.serverModelSignedOut')
@@ -387,27 +373,35 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
       >
         <div className="settings-card settings-provider-card">
           <div className="settings-fields settings-provider-picker">
+            <label className="settings-field-label" htmlFor="settings-default-agent">{t('models.defaultAgent')}</label>
+            <SettingsSelect id="settings-default-agent" value={localDefault ?? ''}
+              disabled={busy || !!draft || !agents.some(item => item.available)}
+              onChange={event => {
+                const agent = agents.find(item => item.id === event.currentTarget.value && item.available)
+                if (agent) onChooseDefault(agent.id)
+              }}>
+              {!agents.some(item => item.id === localDefault) &&
+                <option value={localDefault ?? ''} disabled>{t('models.noRuntime')}</option>}
+              {agents.map(item => <option key={item.id} value={item.id} disabled={!item.available}>{item.name}</option>)}
+            </SettingsSelect>
             <label className="settings-field-label" htmlFor="settings-model-provider">
-              {t(useServer ? 'models.fallbackProvider' : 'models.activeProvider')}
+              {t('models.sharedDefault')}
             </label>
             <SettingsSelect
               id="settings-model-provider"
-              value={localDefault ? activeId : ''}
-              disabled={busy || !!draft || agents.length === 0}
+              value={activeId}
+              disabled={busy || !!draft}
               onChange={event => void activate(event.currentTarget.value)}
             >
-              {!localDefault && <option value="">{t('models.noRuntime')}</option>}
-              {(codex || localDefault === 'codex') && <option value="" disabled={!codex}>{codex?.name ?? 'Codex'}</option>}
-              {(claude || useClaude) && <option value={claudeSource} disabled={!claude}>{claude?.name ?? 'Claude Code'}</option>}
-              {(dsh || useDsh) && <option value={dshSource} disabled={!dsh}>{t('models.dshSource')}</option>}
-              {(pi || usePi) && <option value={piSource} disabled={!pi}>Pi</option>}
+              <option value="">{t('models.nativeSource')}</option>
               {settings.providers.map(provider => (
-                <option key={provider.id} value={provider.id} disabled={!codex}>{provider.name}</option>
+                <option key={provider.id} value={provider.id}>{provider.name}</option>
               ))}
             </SettingsSelect>
-            {((useDsh && !dsh) || (usePi && !pi)) && <div className="settings-copy settings-provider-current" role="status">
-              <span>{t(usePi ? 'models.piSetup' : 'models.dshSetup')}</span>
-            </div>}
+            {(useDsh || usePi) && !agents.some(item => item.id === localDefault && item.available) &&
+              <div className="settings-copy settings-provider-current" role="status">
+                <span>{t(usePi ? 'models.piSetup' : 'models.dshSetup')}</span>
+              </div>}
             {cli && <div className="settings-copy settings-provider-current" role="status">
               <span>{usePi ? t('models.piAccount')
                 : useDsh ? t('models.dshAccount')
@@ -425,9 +419,11 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
               <div className="settings-copy">
                 <span className="settings-provider-name">
                   <strong>{provider.name}</strong>
-                  {!useServer && codex && activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
+                  {activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
                 </span>
                 <span><code>{provider.baseUrl}</code></span>
+                <span>{providerProtocolSchema.options.filter(protocol => providerEndpoint(provider, protocol))
+                  .map(protocol => t(`models.apiProtocols.${protocol}`)).join(' · ')}</span>
                 <span>
                   {provider.models.find(model => model.id === provider.defaultModel)?.name ||
                     provider.defaultModel || t('models.noModelSelected')} ·{' '}
@@ -523,6 +519,40 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
                   />
                   {urlTouched && urlInvalid && <span id="provider-url-error" className="settings-inline-error">{t('providerForm.invalidUrl')}</span>}
                 </label>
+                {!isMagpie && <>
+                  <label className="model-provider-field">
+                    <span>{t('models.apiProtocol')}</span>
+                    <SettingsSelect value={draft.protocol ?? 'responses'} disabled={busy} onChange={event => {
+                      const protocol = providerProtocolSchema.parse(event.currentTarget.value)
+                      const additionalEndpoints = { ...draft.additionalEndpoints }
+                      delete additionalEndpoints[protocol]
+                      setDraft({ ...draft, protocol, additionalEndpoints })
+                    }}>
+                      {providerProtocolSchema.options.map(protocol => <option key={protocol} value={protocol}>
+                        {t(`models.apiProtocols.${protocol}`)}
+                      </option>)}
+                    </SettingsSelect>
+                  </label>
+                  {providerProtocolSchema.options.filter(protocol => protocol !== (draft.protocol ?? 'responses')).map(protocol => (
+                    <label key={protocol} className="model-provider-field">
+                      <span>{t('models.additionalEndpoint', { protocol: t(`models.apiProtocols.${protocol}`) })}</span>
+                      <input className="settings-text-input" type="url" inputMode="url" autoComplete="off" spellCheck={false}
+                        value={draft.additionalEndpoints?.[protocol] ?? ''} disabled={busy}
+                        aria-invalid={!!draft.additionalEndpoints?.[protocol] && !cleanSettingsUrl(draft.additionalEndpoints[protocol], 'provider')}
+                        onChange={event => setDraft({ ...draft, additionalEndpoints: {
+                          ...draft.additionalEndpoints, [protocol]: event.currentTarget.value,
+                        } })} />
+                    </label>
+                  ))}
+                  {providerEndpoint(draft, 'anthropic-messages') && <label className="model-provider-field">
+                    <span>{t('models.anthropicAuth')}</span>
+                    <SettingsSelect value={draft.anthropicAuth ?? 'bearer'} disabled={busy}
+                      onChange={event => setDraft({ ...draft, anthropicAuth: event.currentTarget.value === 'api-key' ? 'api-key' : 'bearer' })}>
+                      <option value="bearer">Authorization: Bearer</option>
+                      <option value="api-key">x-api-key</option>
+                    </SettingsSelect>
+                  </label>}
+                </>}
                 {!isMagpie && <div className="model-provider-field provider-key-field">
                   <label className="settings-field-label" htmlFor="provider-key">{t('models.apiKey')}</label>
                   <ProviderKeyInput
@@ -647,6 +677,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
                 <div className="settings-inline-note" role="status">{t('modelProbe.success')}</div>
               ) : probe ? (
                 <div className="settings-inline-error" role="alert">
+                  {probeApi && <strong>{t(`models.apiProtocols.${probeApi}`)} </strong>}
                   {probe === 'endpointChanged' || probe === 'keyUnavailable' || probe === 'unreadable'
                     ? t(`models.${probe}`)
                     : t(`modelProbe.${probe}`)}
@@ -668,7 +699,10 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange, agents, lo
               )}
               {!settings.providers.some(p => p.baseUrl === deepSeekEndpoint) && (
                 <button type="button" className="settings-action" disabled={busy}
-                  onClick={() => startEdit(undefined, { name: t('models.deepSeekApi'), baseUrl: deepSeekEndpoint })}>
+                  onClick={() => startEdit(undefined, {
+                    name: t('models.deepSeekApi'), baseUrl: deepSeekEndpoint, protocol: 'chat-completions',
+                    additionalEndpoints: { 'anthropic-messages': deepSeekEndpoint + '/anthropic' },
+                  })}>
                   {t('models.deepSeekApi')}
                 </button>
               )}

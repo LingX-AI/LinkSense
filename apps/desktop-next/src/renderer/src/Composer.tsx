@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { magpieFailureSchema } from '../../shared/model-providers'
+import { magpieFailureSchema, type ModelProviderSummary } from '../../shared/model-providers'
 import type {
   Agent,
   AgentConfigOption,
@@ -156,6 +156,9 @@ interface Props {
   onBrowserAnnotationsClear?: () => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
+  sharedProviders: ModelProviderSummary[]
+  sharedProviderId?: string
+  onChooseModelSource: (agent: AgentId, providerId: string, modelId?: string) => void
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   configuring: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
@@ -204,6 +207,7 @@ export function Composer({
   onBrowserAnnotationIncluded,
   onBrowserAnnotationsClear,
   optionsByAgent,
+  sharedProviders, sharedProviderId, onChooseModelSource,
   statusByAgent,
   configuring,
   onSetConfig,
@@ -302,8 +306,8 @@ export function Composer({
   }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
   const imageBlocked = blocksImageInput(agent, model, [...attachments, ...annotationAttachments])
   const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !model)
-  const gatewayError = agent === 'codex' && status?.state === 'exited' &&
-    magpieFailureSchema.safeParse(status.detail).success ? status.detail : null
+  const gatewayError = status?.state === 'exited' && status.detail &&
+    (magpieFailureSchema.safeParse(status.detail).success || status.detail.startsWith('MODEL_PROVIDER_')) ? status.detail : null
   const unavailable = noAgent || accountPending || !!gatewayError || needsChat || configuring || imageBlocked || cancelling
   const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
     (!!text.trim() || quotes.length > 0)
@@ -647,6 +651,10 @@ export function Composer({
         <ModelPicker
           agents={agents}
           agent={agent}
+          draft={draft}
+          sharedProviders={sharedProviders}
+          sharedProviderId={sharedProviderId}
+          onChooseModelSource={onChooseModelSource}
           optionsByAgent={optionsByAgent}
           statusByAgent={statusByAgent}
           hasChat={hasChat}

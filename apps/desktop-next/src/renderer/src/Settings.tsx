@@ -168,7 +168,7 @@ export function Settings({
             <ModelProviderSettings
               signedIn={connection?.signedIn}
               onDraftStateChange={onDraftStateChange}
-              agents={agents.filter(agent => agent.available && enabled[agent.id])}
+              agents={agents.filter(agent => enabled[agent.id] && (agent.available || agent.id === localDefault))}
               localDefault={localDefault}
               onChooseDefault={onChooseDefault}
             />

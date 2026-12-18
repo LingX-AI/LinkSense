@@ -65,7 +65,7 @@ try {
   const draft = page.locator('.composer-area .composer-command-input [role="textbox"]')
   await draft.fill('Keep this unsent draft')
   const trigger = page.locator('.pill-model')
-  await trigger.locator('.mp-level').waitFor()
+  await trigger.locator('.mp-level').waitFor({ state: 'attached' })
   const openSettings = async () => {
     await page.locator('.sidebar-settings-trigger').click()
     await page.locator('.settings-category-list button').nth(1).click()
@@ -117,6 +117,8 @@ try {
   await slowRequest
   assert.equal(requests.at(-1)?.[1], '/slow/models')
   await setUrl('/v1')
+  await page.getByLabel('OpenAI Chat Completions 地址（可选）', { exact: true }).fill(origin + '/chat/v1')
+  await page.getByLabel('Anthropic Messages 地址（可选）', { exact: true }).fill(origin + '/anthropic')
   const rows = page.locator('.catalog-entry')
   const row = label => rows.filter({ hasText: label })
   await row('Vista').waitFor()
@@ -167,6 +169,10 @@ try {
   const saved = await page.evaluate(() => window.linksense.modelProviders())
   const provider = saved.providers[0]
   assert.equal(provider.defaultModel, 'text')
+  assert.deepEqual(provider.additionalEndpoints, {
+    'chat-completions': origin + '/chat/v1',
+    'anthropic-messages': origin + '/anthropic',
+  })
   assert.deepEqual(provider.models, [
     { id: 'vision', name: 'Vista', contextWindow: 128000, supportsImageInput: true, maxOutputTokens: 8192 },
     { id: 'text', name: 'Writer', supportsImageInput: false, contextWindow: 32768, maxOutputTokens: 4096 },
@@ -189,7 +195,8 @@ try {
   await trigger.click()
   const choices = page.locator('.mp-model-list button')
   await choices.first().waitFor()
-  assert.equal(await choices.count(), 3)
+  assert.equal(await choices.count(), 4)
+  assert.equal(await choices.filter({ hasText: 'Agent 自带模型' }).count(), 1)
   assert.match(await choices.filter({ hasText: 'Writer' }).textContent(), /32,768/)
   await choices.filter({ hasText: 'Vista' }).click()
   await trigger.filter({ hasText: 'Vista' }).waitFor()
@@ -234,6 +241,11 @@ try {
   await page.locator('#settings-model-provider').selectOption(local.id)
   const back = page.locator('.sidebar-back-to-app')
   await back.click()
+  // A draft explicitly using Vista keeps its source when the global default changes.
+  await trigger.filter({ hasText: 'Vista' }).waitFor()
+  assert.equal(await draft.innerText(), 'Keep this unsent draft')
+  await trigger.click()
+  await choices.filter({ hasText: 'Local model' }).click()
   const alert = page.locator('.composer-hint[role=alert]')
   await alert.filter({ hasText: '未提供默认模型' }).waitFor()
   assert.ok(await page.locator('.composer-area .send').isDisabled())
@@ -249,7 +261,7 @@ try {
   await page.locator('.mp-effort-trigger').hover()
   const effort = page.getByRole('menu', { name: '推理强度', exact: true })
   await effort.getByRole('menuitemradio', { name: /^高/ }).click()
-  await trigger.locator('.mp-level').filter({ hasText: '高' }).waitFor()
+  await trigger.locator('.mp-level').filter({ hasText: '高' }).waitFor({ state: 'attached' })
   await page.keyboard.press('Escape')
   assert.equal(await draft.innerText(), 'Keep this unsent draft')
   assert.equal(await page.locator('.attachments img').count(), 1)

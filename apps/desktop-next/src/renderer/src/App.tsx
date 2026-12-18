@@ -1,7 +1,7 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
-import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
+import { displayedCurrentModel, localRuntimeError, nativeSharedModelValue } from './modelPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,7 +32,7 @@ import type {
   ThemePreference,
 } from '../../shared/protocol'
 import { request } from './api'
-import { magpieFailureSchema } from '../../shared/model-providers'
+import { magpieFailureSchema, type ModelProviderSettingsSummary } from '../../shared/model-providers'
 import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
@@ -292,6 +292,9 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
+  const [modelProviders, setModelProviders] = useState<ModelProviderSettingsSummary | null>(null)
+  const [modelSources, setModelSources] = useState<Record<string, string>>({})
+  const sourceSwitches = useRef(new Map<string, { providerId: string; modelId?: string; retried: boolean }>())
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
   const configPreferenceSync = useRef(new Set<string>())
@@ -399,6 +402,18 @@ export function App() {
     (err: unknown) => setError(userErrorMessage(err, t)),
     [t],
   )
+
+  useEffect(() => {
+    let active = true
+    void window.linksense.modelProviders().then(result => { if (active) setModelProviders(result) }).catch(fail)
+    return () => { active = false }
+  }, [fail])
+
+  const finishSourceSwitch = useCallback((key: string) => {
+    sourceSwitches.current.delete(key)
+    configRequests.current.delete(key)
+    setConfiguringSessions(new Set(configRequests.current))
+  }, [])
 
   const applyCommandEvent = useCallback((event: AgentEvent) => {
     if (event.kind !== 'available_commands_update') return
@@ -794,7 +809,18 @@ export function App() {
         }
         case 'agent.status': {
           const s = n.params as AgentStatus
-          setStatuses((prev) => ({ ...prev, [pairKey(s.task_id, s.agent)]: s }))
+          const key = pairKey(s.task_id, s.agent)
+          setStatuses((prev) => ({ ...prev, [key]: s }))
+          const pending = sourceSwitches.current.get(key)
+          if (s.state === 'exited' && pending) {
+            if (!pending.retried) {
+              pending.retried = true
+              void request('agent.connect', { task_id: s.task_id, agent: s.agent }).catch(error => {
+                finishSourceSwitch(key)
+                fail(error)
+              })
+            } else finishSourceSwitch(key)
+          }
           if (s.state === 'exited' || s.state === 'starting') {
             // Options belong to the session that just went away.
             setConfigs((prev) => {
@@ -812,9 +838,22 @@ export function App() {
         }
         case 'agent.config': {
           const c = n.params as AgentConfig
-          setConfigs((prev) => ({ ...prev, [pairKey(c.task_id, c.agent)]: c.options }))
+          const key = pairKey(c.task_id, c.agent)
+          const providerId = c.provider_id ?? ''
+          setModelSources(previous => ({ ...previous, [key]: providerId }))
+          setConfigs((prev) => ({ ...prev, [key]: c.options }))
+          const pending = sourceSwitches.current.get(key)
+          const model = c.options.find(option => option.type === 'select' && option.category === 'model')
+          if (pending && pending.providerId === providerId &&
+              (!pending.modelId || (model?.type === 'select' &&
+                model.current_value === nativeSharedModelValue(c.agent, providerId, pending.modelId)))) {
+            finishSourceSwitch(key)
+          }
           return
         }
+        case 'model.providers.changed':
+          setModelProviders(n.params as ModelProviderSettingsSummary)
+          return
       }
     })
     void request<string[]>('chat.active', {}).then(ids => {
@@ -857,7 +896,7 @@ export function App() {
       offExit()
       offRestarted()
     }
-  }, [applyCommandEvent, bumpTask, fail, markTaskWorking, refreshLocalQueue, setPermission, setElicitation])
+  }, [applyCommandEvent, bumpTask, fail, finishSourceSwitch, markTaskWorking, refreshLocalQueue, setPermission, setElicitation])
 
   const task = taskId
     ? (Object.values(tasksByProject)
@@ -939,9 +978,10 @@ export function App() {
 
   // A rejected gateway left no live worker to refresh when settings were saved.
   const reconnectGateway = useEffectEvent(() => {
-    if (!taskId || agent !== 'codex' || taskId !== preparedTask || cloudOpen) return
+    if (!taskId || !agent || taskId !== preparedTask || cloudOpen) return
     const status = statuses[pairKey(taskId, agent)]
-    if (status?.state === 'exited' && magpieFailureSchema.safeParse(status.detail).success) {
+    if (status?.state === 'exited' && (magpieFailureSchema.safeParse(status.detail).success ||
+        status.detail?.startsWith('MODEL_PROVIDER_'))) {
       request('agent.connect', { task_id: taskId, agent }).catch(fail)
     }
   })
@@ -1548,7 +1588,7 @@ export function App() {
           config_id: configId,
           value,
         })
-        if (preferenceCategory && typeof value === 'string') {
+        if (preferenceCategory && typeof value === 'string' && (preferenceCategory !== 'model' || !modelSources[key])) {
           saveAgentConfigPreference(localStorage, target, preferenceCategory, value)
         }
       } catch (err) {
@@ -1558,14 +1598,34 @@ export function App() {
         setConfiguringSessions(new Set(pending))
       }
     },
-    [taskId, configs, fail],
+    [taskId, configs, fail, modelSources],
   )
+
+  const chooseModelSource = useCallback(async (target: AgentId, providerId: string, modelId?: string) => {
+    if (!taskId || !draft || taskRef.current !== taskId) return
+    const key = pairKey(taskId, target)
+    if (configRequests.current.has(key)) return
+    configRequests.current.add(key)
+    sourceSwitches.current.set(key, { providerId, modelId, retried: false })
+    setConfiguringSessions(new Set(configRequests.current))
+    setError(null)
+    try {
+      await request('agent.select_model_source', {
+        task_id: taskId, agent: target, provider_id: providerId, ...(modelId ? { model_id: modelId } : {}),
+      })
+      setPreparedTask(taskId)
+    } catch (error) {
+      finishSourceSwitch(key)
+      if (taskRef.current === taskId) fail(error)
+    }
+  }, [taskId, draft, fail, finishSourceSwitch])
 
   useEffect(() => {
     if (!taskId || !draft || !agent) return
     const key = pairKey(taskId, agent)
     if (configRequests.current.has(key)) return
     for (const category of ['mode', 'model'] as const) {
+      if (category === 'model' && modelSources[key]) continue
       const target = configPreferenceToApply(
         configs[key],
         category,
@@ -1578,7 +1638,7 @@ export function App() {
       void setConfig(agent, target.configId, target.value)
       return
     }
-  }, [agent, configs, draft, setConfig, taskId])
+  }, [agent, configs, draft, modelSources, setConfig, taskId])
 
   const resolvePermission = useCallback(
     (optionId: string | null) => {
@@ -2236,6 +2296,9 @@ export function App() {
                         setError(null)
                       }}
                       optionsByAgent={optionsByAgent}
+                      sharedProviders={modelProviders?.providers ?? []}
+                      sharedProviderId={agent && taskId ? modelSources[pairKey(taskId, agent)] : undefined}
+                      onChooseModelSource={chooseModelSource}
                       statusByAgent={statusByAgent}
                       configuring={!!(taskId && agent && configuringSessions.has(pairKey(taskId, agent)))}
                       onSetConfig={setConfig}

@@ -5,7 +5,12 @@ import {
   modelIdentifierSchema, reasoningEffortSchema,
 } from '@linksense/shared'
 import { z } from 'zod'
-import { modelProviderModelSchema, providerEffort } from '../shared/model-providers.ts'
+import {
+  anthropicAuthSchema, modelProviderModelSchema, providerEffort, providerEndpoint,
+  providerEndpointsSchema, providerProtocolSchema, sharedEndpointFor,
+  type ModelProviderEndpoints, type ProviderProtocol,
+} from '../shared/model-providers.ts'
+import type { AgentId } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 import type {
   DiscoverModelsInput,
@@ -30,19 +35,32 @@ const localKeyPrefix = 'linksense-local:'
 
 type ModelKeyReader = Pick<DesktopCredentialStore, 'open'>
 
-function providerContext(provider: ModelProviderConfig): string {
-  return JSON.stringify(['linksense-desktop-provider-v1', provider.id, provider.baseUrl])
+function providerContext(provider: ModelProviderEndpoints & { id: string }): string {
+  if ((!provider.protocol || provider.protocol === 'responses') &&
+      !providerEndpoint(provider, 'chat-completions') && !providerEndpoint(provider, 'anthropic-messages')) {
+    return JSON.stringify(['linksense-desktop-provider-v1', provider.id, provider.baseUrl])
+  }
+  return JSON.stringify(['linksense-desktop-provider-v2', provider.id,
+    providerProtocolSchema.options.map(protocol => [protocol, providerEndpoint(provider, protocol)])])
 }
 
-const providerEndpoint = z.object({
+const endpointFields = {
+  protocol: providerProtocolSchema.optional(),
+  additionalEndpoints: providerEndpointsSchema.optional(),
+  anthropicAuth: anthropicAuthSchema.optional(),
+}
+const providerEndpointInput = z.object({
   source: z.literal('magpie').optional(),
   baseUrl: z.string(),
   apiKey: z.string().optional(),
+  protocol: endpointFields.protocol,
+  anthropicAuth: endpointFields.anthropicAuth,
 })
 const saveInput = z.object({
   activeId: z.string().nullable(),
   followServerModel: z.boolean().optional(),
-  providers: z.array(providerEndpoint.extend({
+  providers: z.array(providerEndpointInput.extend({
+    additionalEndpoints: endpointFields.additionalEndpoints,
     id: z.string(),
     name: z.string(),
     defaultModel: z.string(),
@@ -50,7 +68,9 @@ const saveInput = z.object({
   })),
 })
 const discoveryInput = z.strictObject({
-  source: providerEndpoint.shape.source,
+  source: providerEndpointInput.shape.source,
+  protocol: endpointFields.protocol,
+  anthropicAuth: endpointFields.anthropicAuth,
   baseUrl: z.string().trim().min(1).max(4096),
   apiKey: z.string().max(8192).regex(/^[^\r\n]*$/u).optional(),
   providerId: z.string().regex(providerIdPattern).optional(),
@@ -93,6 +113,21 @@ function normalizeBaseUrl(value: string): string {
   return url.toString().replace(/\/+$/u, '')
 }
 
+function normalizeEndpoints(input: ModelProviderEndpoints): ModelProviderEndpoints {
+  const protocol = input.protocol ?? 'responses'
+  const additionalEndpoints: ModelProviderEndpoints['additionalEndpoints'] = {}
+  for (const api of providerProtocolSchema.options) {
+    const additional = input.additionalEndpoints?.[api]
+    if (api !== protocol && additional) additionalEndpoints[api] = normalizeBaseUrl(additional)
+  }
+  return {
+    baseUrl: normalizeBaseUrl(input.baseUrl),
+    ...(protocol !== 'responses' && { protocol }),
+    ...(Object.keys(additionalEndpoints).length && { additionalEndpoints }),
+    ...(input.anthropicAuth && input.anthropicAuth !== 'bearer' && { anthropicAuth: input.anthropicAuth }),
+  }
+}
+
 // Older local catalogs allow hand-entered identifiers and names absent from /models.
 const storedModel = modelProviderModelSchema.extend({
   id: z.string().trim().min(1),
@@ -122,18 +157,19 @@ function normalizeProvider(value: unknown): ModelProviderConfig | null {
   if (typeof record.id !== 'string' || !providerIdPattern.test(record.id)) return null
   if (typeof record.name !== 'string' || !record.name.trim()) return null
   if (typeof record.baseUrl !== 'string') return null
-  let baseUrl: string
+  let endpoints: ModelProviderEndpoints
   try {
-    baseUrl = normalizeBaseUrl(record.baseUrl)
+    endpoints = normalizeEndpoints({ baseUrl: record.baseUrl, ...z.object(endpointFields).parse(record) })
   } catch {
     return null
   }
-  if (record.source === 'magpie' && (!isMagpieEndpoint(baseUrl) || record.apiKey || record.encryptedApiKey)) return null
+  if (record.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || endpoints.additionalEndpoints ||
+    record.apiKey || record.encryptedApiKey)) return null
   return {
     ...(record.source === 'magpie' ? { source: record.source } : {}),
     id: record.id,
     name: record.name.trim().slice(0, 120),
-    baseUrl,
+    ...endpoints,
     apiKey: typeof record.apiKey === 'string' ? record.apiKey : '',
     ...(typeof record.encryptedApiKey === 'string' ? { encryptedApiKey: record.encryptedApiKey } : {}),
     defaultModel: typeof record.defaultModel === 'string' ? record.defaultModel.trim() : '',
@@ -201,6 +237,9 @@ export function summarizeModelProviders(
       id: provider.id,
       name: provider.name,
       baseUrl: provider.baseUrl,
+      ...(provider.protocol && { protocol: provider.protocol }),
+      ...(provider.additionalEndpoints && { additionalEndpoints: provider.additionalEndpoints }),
+      ...(provider.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
       defaultModel: provider.defaultModel,
       apiKeyConfigured: Boolean(provider.apiKey || provider.encryptedApiKey),
       ...(provider.encryptedApiKey && !provider.encryptedApiKey.startsWith(localKeyPrefix) && { apiKeyNeedsReentry: true }),
@@ -226,17 +265,19 @@ export function applyModelProviderInput(
     seen.add(item.id)
     if (typeof item.name !== 'string' || !item.name.trim())
       throw new Error('Model provider name is required')
-    const baseUrl = normalizeBaseUrl(item.baseUrl)
+    const endpoints = normalizeEndpoints(item)
     const keep = item.apiKey === undefined ? previous.get(item.id) : undefined
-    if (item.source === 'magpie' && (!isMagpieEndpoint(baseUrl) || item.apiKey || keep?.apiKey || keep?.encryptedApiKey))
+    if (item.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || endpoints.additionalEndpoints ||
+      item.apiKey || keep?.apiKey || keep?.encryptedApiKey))
       throw new Error('Invalid local gateway')
-    if (keep && (keep.apiKey || keep.encryptedApiKey) && keep.baseUrl !== baseUrl)
+    if (keep && (keep.apiKey || keep.encryptedApiKey) &&
+      providerContext(keep) !== providerContext({ id: item.id, ...endpoints }))
       throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
     return {
       ...(item.source && { source: item.source }),
       id: item.id,
       name: item.name.trim().slice(0, 120),
-      baseUrl,
+      ...endpoints,
       apiKey: item.apiKey ?? keep?.apiKey ?? '',
       ...(keep?.encryptedApiKey ? { encryptedApiKey: keep.encryptedApiKey } : {}),
       defaultModel: typeof item.defaultModel === 'string' ? item.defaultModel.trim() : '',
@@ -262,6 +303,65 @@ export function activeModelProvider(
 ): ModelProviderConfig | null {
   if (!settings.activeId) return null
   return settings.providers.find((provider) => provider.id === settings.activeId) ?? null
+}
+
+function selectedProvider(settings: ModelProviderSettings, agent: AgentId, providerId?: string) {
+  if (providerId === '') return null
+  const provider = providerId === undefined ? activeModelProvider(settings)
+    : settings.providers.find(item => item.id === providerId) ?? null
+  if (provider && sharedEndpointFor(agent, provider)) return provider
+  if (providerId !== undefined) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  return null
+}
+
+export function validateSharedModelSelection(dataDir: string, agent: AgentId, providerId: string, modelId?: string): void {
+  if (!providerId && !modelId) return
+  const provider = selectedProvider(loadModelProviderSettings(dataDir), agent, providerId)
+  if (!provider || !modelId || ![provider.defaultModel, ...provider.models.map(model => model.id)].includes(modelId)) {
+    throw new Error('MODEL_PROVIDER_MODEL_MISSING')
+  }
+}
+
+export const sharedModelConfigSchema = z.strictObject({
+  providerId: z.string(),
+  name: z.string(),
+  protocol: providerProtocolSchema,
+  baseUrl: z.string(),
+  apiKey: z.string(),
+  anthropicAuth: anthropicAuthSchema.optional(),
+  defaultModel: z.string(),
+  models: z.array(modelProviderModelSchema),
+})
+export type SharedModelConfig = z.infer<typeof sharedModelConfigSchema>
+
+export async function resolveSharedModelConfig(dataDir: string, agent: AgentId, providerId?: string): Promise<SharedModelConfig | null> {
+  const provider = selectedProvider(loadModelProviderSettings(dataDir), agent, providerId)
+  if (!provider) return null
+  const endpoint = sharedEndpointFor(agent, provider)
+  if (!endpoint) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  let models = provider.models.slice()
+  let apiKey: string
+  if (provider.source === 'magpie') {
+    const available = await discoverModelProviderModels(dataDir, { source: 'magpie', baseUrl: provider.baseUrl })
+      .catch(() => { throw new Error('MAGPIE_UNAVAILABLE') })
+    const live = new Map(available.map(model => [model.id, model]))
+    models = models.flatMap(model => live.has(model.id) ? [{ ...model, ...live.get(model.id) }] : [])
+    if (!models.some(model => model.id === provider.defaultModel)) throw new Error('MAGPIE_MODEL_MISSING')
+    apiKey = magpieAppId
+  } else {
+    if (provider.defaultModel && !models.some(model => model.id === provider.defaultModel)) {
+      models.unshift({ id: provider.defaultModel, name: provider.defaultModel })
+    }
+    apiKey = await readProviderKey(provider, new DesktopCredentialStore(dataDir))
+  }
+  const defaultModel = provider.defaultModel || models[0]?.id
+  if (!defaultModel || !models.some(model => model.id === defaultModel) || /^-|[\x00-\x1f\x7f]/u.test(defaultModel))
+    throw new Error('MODEL_PROVIDER_MODEL_MISSING')
+  return {
+    providerId: provider.id, name: provider.name, ...endpoint, apiKey,
+    ...(provider.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
+    defaultModel, models,
+  }
 }
 
 function tomlString(value: string): string {
@@ -310,6 +410,7 @@ export const codexModelConfigSchema = z.strictObject({
   args: z.array(z.string()),
   apiKey: z.string().nullable(),
   relayToken: z.string().optional(),
+  providerId: z.string().optional(),
   catalog: z.array(z.union([
     modelProviderModelSchema.strict().extend({ id: z.string().min(1) }),
     codexModelReasoningCatalogEntrySchema.safeExtend({
@@ -328,6 +429,7 @@ const modelRequest = z.strictObject({
   agent: z.literal('codex'),
   task_id: z.string().min(1),
   request_id: z.string().min(1),
+  provider_id: z.string().optional(),
 })
 
 export async function resolveRuntimeModelRequest(
@@ -343,7 +445,23 @@ export async function resolveRuntimeModelRequest(
   return resolveCodexModelConfig(dataDir, {
     [modelRelayUrlEnvironmentKey]: relay?.url,
     [modelRelayTokenEnvironmentKey]: relay?.token,
-  }, serverModels, codexDirectory)
+  }, serverModels, codexDirectory, request.data.provider_id)
+}
+
+const sharedModelRequest = modelRequest.extend({
+  agent: z.enum(['claude', 'pi', 'dsh']),
+  model_id: z.string().min(1).max(512).optional(),
+})
+
+export async function resolveSharedRuntimeModelRequest(dataDir: string, id: string | number, params: unknown): Promise<SharedModelConfig | null> {
+  const request = sharedModelRequest.safeParse(params)
+  if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
+  const config = await resolveSharedModelConfig(dataDir, request.data.agent, request.data.provider_id)
+  if (config && request.data.model_id) {
+    if (!config.models.some(model => model.id === request.data.model_id)) throw new Error('MODEL_PROVIDER_MODEL_MISSING')
+    return { ...config, defaultModel: request.data.model_id }
+  }
+  return config
 }
 
 export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -361,10 +479,11 @@ export async function resolveCodexModelConfig(
   env: NodeJS.ProcessEnv = process.env,
   serverModels?: CodexModelConfig['catalog'],
   codexDirectory?: string,
+  providerId?: string,
 ): Promise<CodexModelConfig> {
   const settings = loadModelProviderSettings(dataDir)
-  const provider = activeModelProvider(settings)
-  const serverModel = settings.followServerModel
+  const provider = selectedProvider(settings, 'codex', providerId)
+  const serverModel = providerId === undefined && settings.followServerModel
     ? readServerModel(dataDir)?.model ?? null
     : null
   const relayUrl = env[modelRelayUrlEnvironmentKey]
@@ -409,15 +528,19 @@ export async function resolveCodexModelConfig(
     return {
       args: codexModelOverrides({ ...provider, apiKey: magpieAppId }, model),
       apiKey: magpieAppId,
+      providerId: provider.id,
       catalog,
     }
   }
   const apiKey = await readProviderKey(provider, new DesktopCredentialStore(dataDir))
+  const endpoint = sharedEndpointFor('codex', provider)
+  if (!endpoint) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
   const catalog = provider.models.slice()
   if (model && !catalog.some(item => item.id === model)) catalog.unshift({ id: model, name: model })
   return {
-    args: codexModelOverrides({ ...provider, apiKey }, model),
+    args: codexModelOverrides({ ...provider, baseUrl: endpoint.baseUrl, apiKey }, model),
     apiKey: apiKey || null,
+    providerId: provider.id,
     ...(catalog.length ? { catalog } : {}),
   }
 }
@@ -432,8 +555,20 @@ async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl:
   if (!input.providerId) return ''
   const saved = loadModelProviderSettings(dataDir).providers.find(p => p.id === input.providerId)
   if (!saved || (!saved.apiKey && !saved.encryptedApiKey)) return ''
-  if (saved.baseUrl !== input.baseUrl) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
+  if (providerEndpoint(saved, input.protocol ?? 'responses') !== input.baseUrl) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
   return readProviderKey(saved, credentials)
+}
+
+export function anthropicBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/v1$/u, '')
+}
+
+function providerHeaders(key: string, protocol: ProviderProtocol, auth?: 'bearer' | 'api-key'): Record<string, string> {
+  if (protocol === 'anthropic-messages') return {
+    'anthropic-version': '2023-06-01',
+    ...(key ? auth === 'api-key' ? { 'x-api-key': key } : { Authorization: `Bearer ${key}` } : {}),
+  }
+  return key ? { Authorization: `Bearer ${key}` } : {}
 }
 
 function isMagpieEndpoint(url: string) {
@@ -596,11 +731,13 @@ export async function discoverModelProviderModels(
     // Credential reads may finish after the user switches endpoints.
     if (signal.aborted) throw interrupted()
     try {
-      const response = await fetchImpl(`${baseUrl}/models`, {
+      const protocol = input.protocol ?? 'responses'
+      const url = protocol === 'anthropic-messages' ? `${anthropicBaseUrl(baseUrl)}/v1/models` : `${baseUrl}/models`
+      const response = await fetchImpl(url, {
         redirect: 'error',
         headers: {
           Accept: 'application/json',
-          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+          ...providerHeaders(key, protocol, input.anthropicAuth),
         },
         signal,
       })
@@ -644,6 +781,14 @@ const assistantMessage = z.object({
   type: z.literal('message'), role: z.literal('assistant'),
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
 })
+const chatProbe = z.object({ choices: z.array(z.object({
+  delta: z.object({ content: z.string().nullish() }).optional(),
+  finish_reason: z.string().nullish(),
+})) })
+const messageProbe = z.object({
+  type: z.string(),
+  delta: z.object({ type: z.string().optional(), text: z.string().optional() }).optional(),
+})
 
 function hasProbeText(item: unknown): boolean {
   const message = assistantMessage.safeParse(item)
@@ -652,7 +797,7 @@ function hasProbeText(item: unknown): boolean {
 
 /** Check the streaming Responses contract used by Codex, including its terminal event.
  * A successful HTTP status, a partial reply or a Chat Completions body is insufficient. */
-async function readProbeStream(response: Response, signal: AbortSignal): Promise<ModelProbeResult> {
+async function readProbeStream(response: Response, signal: AbortSignal, protocol: ProviderProtocol = 'responses'): Promise<ModelProbeResult> {
   if (!response.ok || response.redirected) {
     void response.body?.cancel().catch(() => undefined)
     return response.status === 401 || response.status === 403 ? 'unauthorized' : 'failed'
@@ -669,6 +814,7 @@ async function readProbeStream(response: Response, signal: AbortSignal): Promise
     let fields: string[] = []
     let bytes = 0
     let text = false
+    let finished = false
     while (!signal.aborted) {
       const part = await reader.read()
       if (part.done) return 'incompatible'
@@ -684,8 +830,26 @@ async function readProbeStream(response: Response, signal: AbortSignal): Promise
         if (line || !fields.length) continue
         const data = fields.join('\n')
         fields = []
+        if (protocol === 'chat-completions' && data === '[DONE]') return text && finished ? 'success' : 'incompatible'
         let value: unknown
         try { value = JSON.parse(data) } catch { return 'incompatible' }
+        if (protocol === 'chat-completions') {
+          const chunk = chatProbe.safeParse(value)
+          if (!chunk.success) return 'incompatible'
+          for (const choice of chunk.data.choices) {
+            text ||= !!choice.delta?.content?.trim()
+            finished ||= choice.finish_reason === 'stop' || choice.finish_reason === 'length'
+          }
+          continue
+        }
+        if (protocol === 'anthropic-messages') {
+          const chunk = messageProbe.safeParse(value)
+          if (!chunk.success || chunk.data.type === 'error') return 'incompatible'
+          if (chunk.data.type === 'content_block_delta' && chunk.data.delta?.type === 'text_delta')
+            text ||= !!chunk.data.delta.text?.trim()
+          if (chunk.data.type === 'message_stop') return text ? 'success' : 'incompatible'
+          continue
+        }
         const parsed = responseEvent.safeParse(value)
         if (!parsed.success) return 'incompatible'
         const event = parsed.data
@@ -740,22 +904,29 @@ export async function probeModelProvider(
     }
     // A delayed credential read must not start a request after timeout.
     signal.throwIfAborted()
-    const response = await fetchImpl(`${baseUrl}/responses`, {
+    const protocol = input.protocol ?? 'responses'
+    const url = protocol === 'anthropic-messages' ? `${anthropicBaseUrl(baseUrl)}/v1/messages`
+      : protocol === 'chat-completions' ? `${baseUrl}/chat/completions` : `${baseUrl}/responses`
+    const body = protocol === 'responses' ? {
+      model: input.model,
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Reply with OK.' }] }],
+      stream: true, store: false, max_output_tokens: 128,
+    } : {
+      model: input.model, messages: [{ role: 'user', content: 'Reply with OK.' }], stream: true,
+      max_tokens: 128,
+    }
+    const response = await fetchImpl(url, {
       method: 'POST',
       redirect: 'error',
       signal,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        ...providerHeaders(key, protocol, input.anthropicAuth),
       },
-      body: JSON.stringify({
-        model: input.model,
-        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Reply with OK.' }] }],
-        stream: true, store: false, max_output_tokens: 128,
-      }),
+      body: JSON.stringify(body),
     })
-    return readProbeStream(response, signal)
+    return readProbeStream(response, signal, protocol)
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<'timeout'>(resolve => {

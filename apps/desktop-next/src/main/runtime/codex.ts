@@ -140,6 +140,7 @@ export class CodexDriver implements NativeDriver {
     if (object(reply).error) {
       const failure = magpieFailureSchema.safeParse(object(reply).error)
       if (failure.success) throw new Error(failure.data)
+      if (object(reply).error === 'MODEL_PROVIDER_INCOMPATIBLE') throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
     }
     const resolved = codexModelConfigSchema.safeParse(reply)
     if (!resolved.success) throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
