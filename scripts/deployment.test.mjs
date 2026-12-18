@@ -2607,8 +2607,8 @@ test("deployment keeps development host storage but production uses managed exte
     );
   }
   assert.doesNotMatch(example, /^LINKSENSE_AI_HARNESS=/mu);
-  assert.match(compose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_AI_HARNESS:-\}$/mu);
-  assert.match(releaseCompose, /LINKSENSE_AI_HARNESS: \$\{LINKSENSE_INSTALLED_AI_HARNESS:-codex\}$/mu);
+  assert.doesNotMatch(compose, /LINKSENSE_(?:INSTALLED_)?AI_HARNESS/u);
+  assert.doesNotMatch(releaseCompose, /LINKSENSE_(?:INSTALLED_)?AI_HARNESS/u);
   const portableUserDataRoot = "${PWD}/.data/users";
   const portableUserDataRootExpression =
     "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}";

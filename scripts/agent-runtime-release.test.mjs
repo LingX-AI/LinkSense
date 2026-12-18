@@ -38,6 +38,15 @@ test("signs the exact verified Worker image, native versions and rollback-compat
   assert.equal(targets[0].tag, tag);
 });
 
+test("accepts a signed three-Agent predecessor without requiring Claude metadata", async () => {
+  const previous = JSON.parse(await createRuntimeManifest(image, notes));
+  previous.version = "0.3.0";
+  delete previous.components.adapters.claude;
+  delete previous.components.runtimes.claude;
+  const signed = signRuntimeManifest(JSON.stringify(previous), publicKey, signingKey);
+  assert.equal(await previousRuntimeImage("agent-runtime-v0.3.0", signed, publicKey), image);
+});
+
 test("rejects wrong keys, forged content, incompatible tags and unpinned Worker images", async () => {
   const manifest = await createRuntimeManifest(image, notes);
   const wrong = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
@@ -48,7 +57,8 @@ test("rejects wrong keys, forged content, incompatible tags and unpinned Worker 
   await assert.rejects(previousRuntimeImage(tag, signed, wrong));
   await assert.rejects(previousRuntimeImage(tag, { ...signed, manifest: Buffer.from(manifest + " ").toString("base64") }, publicKey));
   const incompatible = JSON.parse(manifest);
-  incompatible.compatibility.history_format++;
+  assert.equal(incompatible.compatibility.history_format, 2);
+  incompatible.compatibility.history_format = 1;
   const raw = Buffer.from(JSON.stringify(incompatible));
   assert.equal(await previousRuntimeImage(tag, {
     manifest: raw.toString("base64"),
@@ -63,7 +73,7 @@ test("runtime release checks product compatibility first and only builds the sha
   const { jobs } = parse(readFileSync(".github/workflows/release-agent-runtime.yml", "utf8"));
   const freeze = jobs.prepare.steps.find(step => step.id === "freeze").run;
   const merge = jobs.index.steps.find(step => step.id === "merge").run;
-  assert.ok(freeze.indexOf("RESOURCE_AI_HARNESS_FORMAT=1") < freeze.indexOf("pnpm "));
+  assert.doesNotMatch(freeze, /RESOURCE_AI_HARNESS_FORMAT/u);
   assert.match(freeze, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u);
   assert.ok(freeze.indexOf("pnpm --filter @linksense/shared install") > freeze.indexOf('if [ -n "$previous_tag" ]'));
   for (const run of [freeze, merge]) {
@@ -122,13 +132,10 @@ test("branch checks build native runtime candidates without publishing or obtain
   assert.match(JSON.stringify(job), /verify-agent-runtime-candidate\.sh/u);
   assert.doesNotMatch(JSON.stringify(job) + script, /secrets\.|docker push|--push|gh release|type=registry|SIGNING_KEY|--write/u);
   assert.match(script, /git merge-base --is-ancestor/u);
-  assert.match(script, /git archive "\$previous"[^|]*packages\/ai-adapter\/src\/dsh-bridge/u);
-  // The profile's native plugin names and bridge hooks change with DSH.
-  for (const file of ["dsh.ts", "dsh-session.ts"]) {
-    assert.ok(script.match(/git archive "\$previous"[^|]*/u)?.[0].includes(`packages/ai-adapter/src/${file}`));
-  }
-  assert.match(script, /git archive "\$previous"[^|]*tests\/dsh-runtime-smoke\.mjs/u);
-  assert.match(script, /git archive "\$previous"[^|]*tests\/fixtures\/core-mcp-fixture-server\.mjs/u);
+  assert.match(script, /^git archive "\$previous" \| tar -x -C "\$scratch"$/mu);
+  assert.doesNotMatch(script, /git archive "\$GITHUB_SHA"/u);
+  assert.match(script, /-f "\$scratch\/deploy\/docker\/Dockerfile\.runner" --target worker/u);
+  assert.match(script, /\(cd "\$source" && bash scripts\/stage-agent-packages\.sh/u);
   assert.match(script, /deploy\/baselines\/Dockerfile.runtime/u);
   assert.match(script, /deploy\/docker\/Dockerfile.runner/u);
   assert.match(script, /! command -v codex/u);

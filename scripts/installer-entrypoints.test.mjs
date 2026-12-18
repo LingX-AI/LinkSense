@@ -174,7 +174,7 @@ test("release entry scripts are self-contained and pinned to one mode and versio
       } else {
         assert.match(source, new RegExp(`^EDITION=${edition}$`, "mu"))
       }
-      assert.match(source, /^# RESOURCE_AI_HARNESS_FORMAT=1$/mu)
+      assert.doesNotMatch(source, /^# RESOURCE_(?:AI|CLAUDE|AI_SDK)_HARNESS/u)
       const expectedSelector = selector ?? "v0.1.0"
       assert.match(
         source,
@@ -192,7 +192,7 @@ test("release entry scripts are self-contained and pinned to one mode and versio
 })
 
 for (const edition of ["core", "full"]) {
-  test(`${edition} bootstrap refuses an older installer for an explicitly selected alternative harness`, async t => {
+  test(`${edition} bootstrap always ignores installation Agent environment overrides`, async t => {
     const directory = await mkdtemp(path.join(tmpdir(), "linksense-install-harness-"))
     t.after(() => rm(directory, { recursive: true, force: true }))
     const bin = path.join(directory, "bin")
@@ -204,17 +204,18 @@ while [ "$1" != -o ]; do shift; done
 cp "$MOCK_INSTALLER" "$2"
 `)
     const entry = path.join(entryDirectory, `install-${edition}.sh`)
-    for (const [hasSelection, requested, expected, diagnostic] of [
-      [false, "", "codex"], [false, "codex", "codex"],
-      [false, "pi", null], [false, "dsh", null],
-      [true, "pi", "pi"], [true, "dsh", "dsh"],
-      [false, "dsh", "--check-network", "--check-network"],
-      [false, "pi", "--diagnose", "--diagnose"],
+    for (const [requested, diagnostic = ""] of [
+      ["", ""], ["codex", ""], ["pi", ""], ["dsh", ""], ["claude", ""],
+      ["ai-sdk", ""], ["dsh", "--check-network"], ["pi", "--diagnose"],
     ]) {
-      const fixture = hasSelection
-        ? '# RESOURCE_AI_HARNESS_FORMAT=1\nprintf "%s\\n" "$LINKSENSE_AI_HARNESS" > "$MOCK_EXECUTED"\n'
-        : 'case "${1:-}" in\n  --check-network) printf "%s\\n" "$1" ;;\n  --diagnose) printf "%s\\n" "$1" ;;\n  *) printf "%s\\n" codex ;;\nesac > "$MOCK_EXECUTED"\n'
-      await writeFile(downloaded, `#!/bin/sh\n${fixture}`)
+      await writeFile(downloaded, `#!/bin/sh
+case "\${1:-}" in
+  --check-network) ;;
+  --diagnose) ;;
+esac
+printf '%s:%s\\n' "\${LINKSENSE_AI_HARNESS-unset}" "\${LINKSENSE_INSTALLED_AI_HARNESS-unset}" > "$MOCK_EXECUTED"
+printf '%s\\n' "\${1:-}" >> "$MOCK_EXECUTED"
+`)
       const result = spawnSync("/bin/sh", [entry, ...(diagnostic ? [diagnostic] : [])], {
         encoding: "utf8", timeout: 5000,
         env: {
@@ -222,19 +223,17 @@ cp "$MOCK_INSTALLER" "$2"
           LINKSENSE_RELEASE_BASE_URL: "https://downloads.example/v0.1.0",
           LINKSENSE_CLI_LANGUAGE: "en-US",
           LINKSENSE_AI_HARNESS: requested,
+          LINKSENSE_INSTALLED_AI_HARNESS: "pi",
           MOCK_INSTALLER: downloaded,
           MOCK_EXECUTED: executed,
         },
       })
-      if (expected === null) {
-        assert.equal(result.status, 64, result.stderr)
-        assert.match(result.stderr, /LINKSENSE_AI_HARNESS/u)
-        await assert.rejects(access(executed), { code: "ENOENT" })
-      } else {
-        assert.equal(result.status, 0, result.stderr)
-        assert.equal((await readFile(executed, "utf8")).trim(), expected)
-        await rm(executed)
-      }
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(
+        (await readFile(executed, "utf8")).trim(),
+        diagnostic ? `unset:unset\n${diagnostic}` : "unset:unset",
+      )
+      await rm(executed)
     }
   })
 }

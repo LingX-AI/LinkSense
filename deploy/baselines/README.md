@@ -9,8 +9,9 @@ It never creates a product Git tag or GitHub Release.
 The four runtime packages contain Node/pnpm, API document-conversion tools,
 Nginx, and the Worker environment respectively. The Worker baseline includes
 Python and Node libraries, Chromium, native build tools and fonts. The release
-Worker includes the AI Adapter. The Controller verifies the selected Codex, Pi
-or DeepSeek Harness package and mounts it read-only. The API and Worker share the same
+Worker includes the AI Adapter. The Controller verifies the selected Codex, Pi,
+DeepSeek Harness, or Claude Agent package and mounts it read-only; AI SDK runs
+from the Runner package. The API and Worker share the same
 LibreOffice and CJK font layer so a cold pull downloads these packages once.
 Maintenance builds Node, API and Worker together on each native runner and
 verifies the shared layer digest before accepting the indexes. The six vendor

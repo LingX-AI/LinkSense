@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
+import { AGENT_RUNTIME_VERSION, PACKAGED_AGENT_KINDS } from "@linksense/ai-adapter/versions";
 
 import { AgentPackages } from "./dist/controller/agent-packages.js";
 
@@ -12,7 +12,7 @@ const archiveRoot =
   process.env.LINKSENSE_AGENT_PACKAGE_ARCHIVE_ROOT ?? "/opt/linksense/agent-archives";
 const arch = process.arch === "x64" ? "amd64" : "arm64";
 const assets = {};
-for (const kind of ["codex", "pi", "dsh"]) {
+for (const kind of PACKAGED_AGENT_KINDS) {
   const bytes = await readFile(join(archiveRoot, `linksense-agent-${kind}-linux-${arch}.tar.gz`));
   assets[kind] = {
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -50,10 +50,10 @@ const root = await mkdtemp(join(tmpdir(), "linksense-agent-install-"));
 const packages = new AgentPackages(root, publicKey, request, process.arch, "packages.test");
 try {
   await packages.open(AGENT_RUNTIME_VERSION);
-  for (const kind of ["codex", "pi", "dsh"]) {
+  for (const kind of PACKAGED_AGENT_KINDS) {
     await packages.ensure(AGENT_RUNTIME_VERSION, kind);
   }
-  assert.deepEqual(await packages.installed(AGENT_RUNTIME_VERSION), ["codex", "pi", "dsh"]);
+  assert.deepEqual(await packages.installed(AGENT_RUNTIME_VERSION), [...PACKAGED_AGENT_KINDS]);
   console.log("Agent packages install smoke passed: signed manifest, download, verification and extraction.");
 } finally {
   await packages.close();

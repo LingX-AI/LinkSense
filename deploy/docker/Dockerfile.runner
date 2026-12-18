@@ -45,14 +45,20 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/runner deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
   && node /tmp/agent-packages.mjs split-pi /opt/linksense-runner /opt/linksense/agents/pi \
+  && node /tmp/agent-packages.mjs split-claude /opt/linksense-runner /opt/linksense/agents/claude \
   && /usr/local/bin/prune-production-deploy /opt/linksense-runner \
   && test -z "$(find /opt/linksense-runner/node_modules/.pnpm -maxdepth 1 \( -name '@ai-sdk+harness-pi@*' -o -name '@earendil-works+pi-*@*' \) -print -quit)" \
-  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk \
+  && test -z "$(find /opt/linksense-runner/node_modules -type f -name claude -print -quit)" \
+  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk /opt/linksense-runner/node_modules/@anthropic-ai \
+  && ln -s /opt/linksense/agents/claude "/opt/linksense-runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" \
+  && test -s /opt/linksense/agents/claude/LICENSE.md \
   && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
   && chmod -R u=rwX,go=rX /opt/linksense-runner \
   && cd /opt/linksense-runner \
   && setpriv --reuid=1001 --regid=1000 --clear-groups \
     env NODE_OPTIONS= node /tmp/runner-runtime-smoke.mjs /opt/linksense-runner
+
+RUN --network=none test "$(setpriv --reuid=1001 --regid=1000 --clear-groups env HOME=/tmp /opt/linksense/agents/claude/claude --version)" = "$(node --input-type=module -e 'import { AI_HARNESS_VERSIONS as versions } from "./packages/ai-adapter/dist/versions.js"; console.log(versions.runtimes.claude)') (Claude Code)"
 
 FROM build AS dsh-bootstrap
 RUN node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap("/opt/linksense/agents/dsh");'
@@ -94,6 +100,7 @@ RUN --network=none codex_listing="$(corepack pnpm list --global --json @openai/c
 FROM ${BASELINE_WORKER_IMAGE} AS packaged-agents
 ARG TARGETARCH
 COPY --from=build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --from=build /opt/linksense/agents/claude /opt/linksense/agents/claude
 COPY --from=build /opt/linksense/agents/pi /opt/linksense/agents/pi
 COPY --from=codex-runtime /opt/linksense/agents/codex /opt/linksense/agents/codex
 COPY --from=dsh-runtime /opt/linksense/agents/dsh /opt/linksense/agents/dsh
@@ -211,7 +218,7 @@ CMD ["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--keep-groups", "--inh
 FROM worker AS worker-dev
 ARG TARGETARCH
 RUN --network=none --mount=type=bind,from=packaged-agents,source=/artifacts,target=/artifacts \
-  set -eu; for agent in codex pi dsh; do \
+  set -eu; for agent in codex pi dsh claude; do \
     directory="/opt/linksense/agents/$agent"; \
     mkdir "$directory"; \
     tar -xzf "/artifacts/linksense-agent-$agent-linux-$TARGETARCH.tar.gz" -C "$directory"; \
@@ -221,3 +228,5 @@ RUN --network=none setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPT
 RUN --network=none setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
   node --input-type=module -e 'import { assertDshRuntime, createPi } from "@linksense/ai-adapter"; createPi(); await assertDshRuntime("/opt/linksense/agents/dsh");' \
   && setpriv --reuid=1001 --regid=1000 --clear-groups sh -eu -c 'test -x "$LINKSENSE_DSH_BOOTSTRAP_DIR/node_modules/.bin/dsh" && test ! -w "$LINKSENSE_DSH_BOOTSTRAP_DIR" && test ! -w "$LINKSENSE_DSH_BOOTSTRAP_DIR/workspace"'
+RUN --network=none setpriv --reuid=1001 --regid=1000 --clear-groups env NODE_OPTIONS= \
+  node --input-type=module -e 'import { probeHarnessStartup } from "./dist/harness/runtime.js"; await probeHarnessStartup({ harness: "claude", dshBootstrapDirectory: process.env.LINKSENSE_DSH_BOOTSTRAP_DIR });'

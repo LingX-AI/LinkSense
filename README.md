@@ -43,11 +43,11 @@ Help me install and start LinkSense Core by following https://linksense.org/raw/
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
-After installation, the first administrator [chooses Codex, Pi, or DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation) and tests a default chat model. The server downloads and verifies the selected Agent on demand. Upgrades keep the existing default.
+After installation, the first administrator [chooses Codex, Pi, DeepSeek Harness, Claude Agent, or AI SDK](./Install.md#choose-the-default-agent-after-installation) and tests a default chat model. The server downloads and verifies packaged Agents on demand; AI SDK is included with the Runner. Upgrades keep the existing default.
 
 ## Key features
 
-- 🤖 **Advanced AI capabilities** — Multi-Harness (Codex, Pi, and DeepSeek Harness), with cloud or self-hosted models. Runs code, processes files, analyzes data, generates images, and delivers documents, spreadsheets, presentations, and interactive apps; start from the web workspace, messaging channels, or schedules.
+- 🤖 **Advanced AI capabilities** — Multi-Harness (Codex, Pi, DeepSeek Harness, Claude Agent, and AI SDK), with cloud or self-hosted models. Runs code, processes files, analyzes data, generates images, and delivers documents, spreadsheets, presentations, and interactive apps; start from the web workspace, messaging channels, or schedules.
 
 - 🔗 **Organizational knowledge and business systems** — Search internal documents through Knowledge, extend tooling with Plugins and MCP, and connect documents, email, ERP, and CRM within granted permissions.
 

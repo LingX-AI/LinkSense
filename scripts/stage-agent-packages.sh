@@ -8,7 +8,7 @@ cache=$(mktemp -d "${RUNNER_TEMP:?}/linksense-agent-cache.XXXXXXXX")
 # that identity so the verifier can read it with every capability dropped.
 owner="$(id -u):$(id -g)"
 docker run --rm --pull never --network none --read-only --entrypoint sh "$image" -ec '
-  ! command -v codex && test ! -e /opt/linksense/agents/pi && test ! -e /opt/linksense/agents/dsh'
+  ! command -v codex && test ! -e /opt/linksense/agents/pi && test ! -e /opt/linksense/agents/dsh && test ! -e /opt/linksense/agents/claude'
 mode=published
 options=(--env LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY --env LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN)
 if [[ -n "$inputs" ]]; then
