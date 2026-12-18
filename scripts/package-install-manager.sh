@@ -20,7 +20,13 @@ for name in LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md NOTICE TRADEMARK.md THI
   install -m 0644 "$root/$name" "$payload/$name"
 done
 release="$root/deploy/release"
-pnpm --dir "$release" install --frozen-lockfile --ignore-workspace --ignore-scripts >/dev/null
+pnpm --dir "$release" install --frozen-lockfile --ignore-scripts >/dev/null
+for tool in tui scriptc; do
+  package="$release/node_modules/$tool"
+  node -p 'const p = require(process.argv[1]); `===== ${p.name} ${p.version} (${p.license}) =====\n`' "$package/package.json"
+  cat "$package/LICENSE"
+  printf '\n'
+done > "$payload/NATIVE-TOOL-NOTICES.txt"
 for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
   case "$platform" in
     darwin-amd64) target_triple=x86_64-macos; runtime=darwin-x64 ;;
@@ -32,12 +38,6 @@ for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
   (cd "$release" && SCRIPTC_RUNTIME_PACK="$release/node_modules/@scriptc/runtime-$runtime" SCRIPTC_TARGET="$target_triple" pnpm exec tsx scripts/build-manager.ts)
   require_file "$release/linksense-manager"
   install -m 0755 "$release/linksense-manager" "$payload/linksense-manager"
-  {
-    printf '%s\n\n' '===== tui 0.5.2 (Apache-2.0) ====='
-    cat "$release/node_modules/.pnpm/tui@0.5.2_scriptc@0.6.0/node_modules/tui/LICENSE"
-    printf '\n===== scriptc 0.6.0 (Apache-2.0) =====\n'
-    cat "$release/node_modules/.pnpm/scriptc@0.6.0/node_modules/scriptc/LICENSE"
-  } > "$payload/NATIVE-TOOL-NOTICES.txt"
   tar_version=$(tar --version)
   (
     cd "$payload"

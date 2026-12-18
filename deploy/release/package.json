@@ -20,7 +20,7 @@
     }
   },
   "dependencies": {
-    "tui": "0.5.2"
+    "tui": "0.5.3"
   },
   "devDependencies": {
     "@scriptc/runtime-darwin-arm64": "0.6.0",

@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       tui:
-        specifier: 0.5.2
-        version: 0.5.2(scriptc@0.6.0)
+        specifier: 0.5.3
+        version: 0.5.3
     devDependencies:
       '@scriptc/runtime-darwin-arm64':
         specifier: 0.6.0
@@ -326,15 +326,10 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
-  tui@0.5.2:
-    resolution: {integrity: sha512-/Mqiy/bgtAKP7KTbCQ9mm4Bkc0Ie+tkqiGf3rYvGacFM2YrZIAWINMQUeURaFuWLybhuaT6ZxCypf+Dq53rhRQ==}
+  tui@0.5.3:
+    resolution: {integrity: sha512-PKtvsnvWeIk9H6Rk3wU/yUGJQifrqGHcF/UKNWVR2vI3UW8LOIdouVl64XBlkT4lXMw8am45bMT9NbcGY4XibA==}
     engines: {node: '>=24'}
     hasBin: true
-    peerDependencies:
-      scriptc: '>=0.5.1 <0.6.0'
-    peerDependenciesMeta:
-      scriptc:
-        optional: true
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
@@ -556,8 +551,8 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  tui@0.5.2(scriptc@0.6.0):
-    optionalDependencies:
+  tui@0.5.3:
+    dependencies:
       scriptc: 0.6.0
 
   typescript@5.9.3: {}

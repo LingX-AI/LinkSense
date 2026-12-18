@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
           pnpm test
           pnpm typecheck
           pnpm build:native
