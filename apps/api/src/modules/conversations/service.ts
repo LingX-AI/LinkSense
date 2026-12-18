@@ -101,6 +101,7 @@ import {
   conversationPlanReviewStatusSchema,
   conversationUserInputQuestionSchema,
   conversationUserInputResponseSchema,
+  priorityCapabilityIdsSchema,
   knowledgeBaseIdsSchema,
   modelAutoCompactTokenLimitFor,
   reasoningEffortSchema,
@@ -3490,6 +3491,29 @@ export class ConversationService {
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        // Serialize retries with queue promotion, which takes the same row lock.
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
+        `;
+        const replay = await findPendingRequestReplay(
+          tx,
+          ownerId,
+          conversationId,
+          input,
+          inputText,
+        );
+        if (replay) return { pending: replay, event: null };
+        if (input.idempotencyKey) {
+          const materialized = await tx.conversationTurn.count({
+            where: {
+              conversationId,
+              idempotencyKey: input.idempotencyKey,
+            },
+          });
+          // The pending projection is gone after promotion. Never queue a second
+          // turn when the original create response was lost.
+          if (materialized > 0) throw new AppError("CONFLICT");
+        }
         const running = await tx.conversationTurn.findFirst({
           where: { conversationId, status: "running" },
         });
@@ -3593,7 +3617,24 @@ export class ConversationService {
           },
         });
         return { pending, event };
+      }).catch(async (error: unknown) => {
+        if (
+          input.idempotencyKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          const replay = await findPendingRequestReplay(
+            this.prisma,
+            ownerId,
+            conversationId,
+            input,
+            inputText,
+          );
+          if (replay) return { pending: replay, event: null };
+        }
+        throw error;
       });
+      if (!result.event) return projectPending(result.pending);
       await this.audit.write({
         ...context,
         actorId: ownerId,
@@ -8885,6 +8926,80 @@ function projectPending(
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
+}
+
+async function findPendingRequestReplay(
+  db: Pick<PrismaClient, "pendingRequest">,
+  ownerId: string,
+  conversationId: string,
+  input: PendingTurnSubmission,
+  inputText: string,
+): Promise<Parameters<typeof projectPending>[0] | null> {
+  if (!input.idempotencyKey) return null;
+  const replay = await db.pendingRequest.findFirst({
+    where: {
+      conversationId,
+      idempotencyKey: input.idempotencyKey,
+    },
+  });
+  if (!replay) return null;
+  assertPendingRequestReplay(replay, ownerId, input, inputText);
+  return replay;
+}
+
+function pendingInputTextMatches(
+  row: Parameters<typeof projectPending>[0],
+  input: PendingTurnSubmission,
+  inputText: string,
+): boolean {
+  const annotation = submissionOfficeAnnotation(input);
+  if (annotation?.kind === "task_references") {
+    const stored = inspectOfficeAnnotationPrompt(row.inputText);
+    return (
+      stored.suspected &&
+      stored.display?.kind === "task_references" &&
+      stored.display.request === annotation.request &&
+      JSON.stringify(stored.display.conversation_ids) ===
+        JSON.stringify(annotation.conversation_ids)
+    );
+  }
+  if (annotation?.kind === "conversation_reference") {
+    const stored = inspectOfficeAnnotationPrompt(row.inputText);
+    return (
+      stored.suspected &&
+      stored.display?.kind === "conversation_reference" &&
+      stored.display.reference_id === annotation.reference_id &&
+      stored.display.request === annotation.request
+    );
+  }
+  return row.inputText === inputText;
+}
+
+function assertPendingRequestReplay(
+  row: Parameters<typeof projectPending>[0],
+  ownerId: string,
+  input: PendingTurnSubmission,
+  inputText: string,
+) {
+  const priorityCapabilityIds = priorityCapabilityIdsSchema.safeParse(
+    row.priorityCapabilityIdsJson,
+  );
+  const knowledgeBaseIds = knowledgeBaseIdsSchema.safeParse(
+    row.knowledgeBaseIdsJson,
+  );
+  if (
+    row.submittedBy !== ownerId ||
+    !pendingInputTextMatches(row, input, inputText) ||
+    row.collaborationMode !== (input.collaborationMode ?? "default") ||
+    !priorityCapabilityIds.success ||
+    JSON.stringify(priorityCapabilityIds.data) !==
+      JSON.stringify(input.priorityCapabilityIds) ||
+    !knowledgeBaseIds.success ||
+    JSON.stringify(knowledgeBaseIds.data) !==
+      JSON.stringify(input.knowledgeBaseIds ?? [])
+  ) {
+    throw new AppError("CONFLICT");
+  }
 }
 
 function projectUserInputRequest(row: {

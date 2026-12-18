@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   operationAttemptId,
+  pendingOperationId,
   retireOperationId,
   stableOperationId,
   type OperationReference,
+  type PendingOperationFingerprint,
 } from "@/features/conversations/operation-id"
 
 afterEach(() => vi.unstubAllGlobals())
@@ -172,5 +174,90 @@ describe("operationAttemptId", () => {
 
     reference.current = null
     expect(operationAttemptId(reference)).not.toBe(first)
+  })
+})
+
+describe("pendingOperationId", () => {
+  const base = {
+    conversation_id: "conversation-1",
+    collaboration_mode: "default",
+    turn_input: { input_text: "" },
+    priority_capability_ids: [],
+    knowledge_base_ids: [],
+    attachment_ids: ["file-a"],
+  } satisfies PendingOperationFingerprint
+
+  it("separates independent attachment-only sends but keeps a genuine retry stable", async () => {
+    const storage = storageFixture()
+    const operation: OperationReference = { current: null }
+    const attempt = { current: null }
+    const first = await pendingOperationId(operation, attempt, base, storage)
+
+    expect(
+      await pendingOperationId(operation, attempt, base, storage)
+    ).toBe(first)
+
+    // The composer resets both references only after a successful send.
+    operation.current = null
+    attempt.current = null
+    const second = await pendingOperationId(operation, attempt, base, storage)
+    expect(second).not.toBe(first)
+
+    operation.current = null
+    attempt.current = null
+    const differentAttachment = await pendingOperationId(
+      operation,
+      attempt,
+      { ...base, attachment_ids: ["file-b"] },
+      storage
+    )
+    expect(differentAttachment).not.toBe(first)
+    expect(differentAttachment).not.toBe(second)
+  })
+
+  it.each([
+    ["text", { turn_input: { input_text: "changed" } }],
+    [
+      "structured references",
+      {
+        turn_input: {
+          message_display: {
+            kind: "task_references",
+            request: "Compare",
+            conversation_ids: ["task-b"],
+          },
+        },
+      },
+    ],
+    ["capability selections", { priority_capability_ids: ["capability-b"] }],
+    ["knowledge selections", { knowledge_base_ids: ["knowledge-b"] }],
+    ["attachment IDs", { attachment_ids: ["file-b"] }],
+  ])("includes %s in the pending fingerprint", async (_field, change) => {
+    const structuredBase = {
+      ...base,
+      turn_input: {
+        message_display: {
+          kind: "task_references",
+          request: "Compare",
+          conversation_ids: ["task-a"],
+        },
+      },
+      priority_capability_ids: ["capability-a"],
+      knowledge_base_ids: ["knowledge-a"],
+    }
+    const original = await pendingOperationId(
+      { current: null },
+      { current: "same-attempt" },
+      structuredBase,
+      storageFixture()
+    )
+    const changed = await pendingOperationId(
+      { current: null },
+      { current: "same-attempt" },
+      { ...structuredBase, ...change },
+      storageFixture()
+    )
+
+    expect(changed).not.toBe(original)
   })
 })

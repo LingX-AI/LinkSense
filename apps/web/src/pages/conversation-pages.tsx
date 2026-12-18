@@ -329,6 +329,7 @@ import {
 } from "@/features/conversations/conversation-refresh-policy"
 import {
   operationAttemptId,
+  pendingOperationId,
   retireOperationId,
   stableOperationId,
 } from "@/features/conversations/operation-id"
@@ -927,6 +928,7 @@ export function ConversationPage({
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
   const pendingOperationRef =
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
+  const pendingAttemptRef = useRef<string | null>(null)
   const planReviewOperationRef =
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
   const composerSubmissionInFlightRef = useRef(false)
@@ -5214,12 +5216,21 @@ export function ConversationPage({
       if (!conversationId) throw new Error("conversation id is required")
       pendingSubmissionConversationIdRef.current = conversationId
       const targetConversationId = conversationId
-      const idempotencyKey = await stableOperationId(pendingOperationRef, {
-        operation: "pending_create",
-        task_references: submission.taskReferences,
-        conversation_id: targetConversationId,
-        collaboration_mode: submission.collaborationMode,
-      })
+      const turnInput = sideChatTurnInput(submission)
+      const idempotencyKey = await pendingOperationId(
+        pendingOperationRef,
+        pendingAttemptRef,
+        {
+          conversation_id: targetConversationId,
+          collaboration_mode: submission.collaborationMode,
+          turn_input: turnInput,
+          priority_capability_ids: submission.capabilityIds,
+          knowledge_base_ids: submission.knowledgeBaseIds,
+          attachment_ids: submission.attachments.map(
+            (attachment) => attachment.id
+          ),
+        }
+      )
       if (user)
         writeLocalConversationDraft(
           window.localStorage,
@@ -5235,7 +5246,7 @@ export function ConversationPage({
         {
           method: "POST",
           body: {
-            ...sideChatTurnInput(submission),
+            ...turnInput,
             priority_capability_ids: submission.capabilityIds,
             knowledge_base_ids: submission.knowledgeBaseIds,
             collaboration_mode: submission.collaborationMode,
@@ -5259,11 +5270,13 @@ export function ConversationPage({
         )
       if (routeConversationIdRef.current !== result.id) {
         pendingOperationRef.current = null
+        pendingAttemptRef.current = null
         pendingSubmissionConversationIdRef.current = null
         await refreshConversationList()
         return
       }
       pendingOperationRef.current = null
+      pendingAttemptRef.current = null
       pendingSubmissionConversationIdRef.current = null
       await refreshConversationList()
     },
