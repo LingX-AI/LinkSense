@@ -63,6 +63,32 @@ export function operationAttemptId(reference: {
   return reference.current
 }
 
+export type PendingOperationFingerprint = {
+  conversation_id: string
+  collaboration_mode: string
+  turn_input: unknown
+  priority_capability_ids: readonly string[]
+  knowledge_base_ids: readonly string[]
+  attachment_ids: readonly string[]
+}
+
+export async function pendingOperationId(
+  reference: OperationReference,
+  attemptReference: { current: string | null },
+  submission: PendingOperationFingerprint,
+  storage: OperationStorage | undefined = operationStorage()
+): Promise<string> {
+  return stableOperationId(
+    reference,
+    {
+      operation: "pending_create",
+      submission_attempt_id: operationAttemptId(attemptReference),
+      ...submission,
+    },
+    storage
+  )
+}
+
 export async function stableOperationId(
   reference: OperationReference,
   payload: Record<string, unknown>,
