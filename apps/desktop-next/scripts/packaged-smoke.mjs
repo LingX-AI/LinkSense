@@ -19,7 +19,7 @@ const root = await mkdtemp(join(tmpdir(), 'linksense-installed-'))
 const directory = join(root, 'Profile')
 const projectPath = join(root, 'Project 测试')
 const env = {
-  ...process.env, LINKSENSE_DATA_DIR: directory,
+  ...process.env, LINKSENSE_DATA_DIR: directory, HOME: root, USERPROFILE: root,
   CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude'),
 }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_AGENT_TRANSPORT',
@@ -93,6 +93,14 @@ try {
   await once(server, 'listening')
   const page = await launch()
   console.log('Packaged window opened with an isolated profile')
+  await app.evaluate(() => {
+    const { existsSync } = process.getBuiltinModule('node:fs')
+    const { join } = process.getBuiltinModule('node:path')
+    for (const file of ['harness/runtime-worker.mjs', 'harness/node_modules/@ai-sdk/harness/package.json',
+      'dsh/node_modules/@deepseek-ai/dsh/lib/bin.js', process.platform === 'win32' ? 'dsh/node.exe' : 'dsh/bin/node']) {
+      if (!existsSync(join(process.resourcesPath, file))) throw new Error('Missing runtime resource ' + file)
+    }
+  })
   const resources = await app.evaluate(() => process.resourcesPath)
   const locales = windows ? join(dirname(executablePath), 'locales')
     : join(resources, '..', 'Frameworks', 'Electron Framework.framework', 'Resources')
@@ -152,8 +160,11 @@ try {
   if (windows) console.log('Windows native title bar verified at 800px and 1200px without a window-controls overlay')
   const inventory = tab => tab.evaluate(() => window.linksense.request('agent.list'))
   const empty = await inventory(page)
-  assert.equal(empty.length, 4)
-  assert.ok(empty.every(agent => !agent.available && agent.runtime.source === 'missing'))
+  assert.equal(empty.length, 5)
+  const builtIn = agents => agents.filter(agent => agent.runtime.source === 'builtin' && agent.available)
+    .map(agent => agent.id).sort()
+  assert.deepEqual(builtIn(empty), ['ai-sdk', 'dsh', 'pi'])
+  assert.ok(empty.filter(agent => agent.runtime.source !== 'builtin').every(agent => !agent.available && agent.runtime.source === 'missing'))
   await assert.rejects(page.evaluate(() => window.linksense.request('agent.configure_local_clis', { paths: {} })),
     /INVALID_REQUEST/)
   const input = page.locator('.composer-area .composer-command-input [role="textbox"]')
@@ -166,7 +177,7 @@ try {
   await page.keyboard.press('Escape')
   await setup.waitFor({ state: 'hidden' })
   assert.equal(await input.innerText(), 'Keep this draft')
-  assert.equal((await inventory(page)).some(agent => agent.available), false)
+  assert.equal((await inventory(page)).find(agent => agent.id === 'codex').available, false)
   await page.locator('.sidebar-settings-trigger').click()
   await page.locator('.settings-category-list').getByRole('button', { name: '设备与权限', exact: true }).click()
   const row = page.locator('.provider-row').filter({ hasText: 'Codex' })
@@ -179,7 +190,9 @@ try {
       throw new Error('Runtime installation: ' + await setup.getByRole('alert').innerText())
     }),
   ])
-  const active = (await inventory(page)).filter(agent => agent.available)
+  const installedAgents = await inventory(page)
+  assert.deepEqual(builtIn(installedAgents), ['ai-sdk', 'dsh', 'pi'])
+  const active = installedAgents.filter(agent => agent.available && agent.runtime.source !== 'builtin')
   assert.equal(active.length, 1)
   assert.equal(active[0].id, 'codex')
   assert.equal(active[0].runtime.source, 'managed')

@@ -16,14 +16,36 @@ files:
   - "!node_modules/mammoth/mammoth.browser*.js"
   - "!node_modules/**/*.{ts,cts,mts,map}"
   - "!node_modules/libphonenumber-js{,/**}"
-  - "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*{,/**}"
-  - "!node_modules/@anthropic-ai/claude-agent-sdk-linux-*{,/**}"
-  - "!node_modules/@anthropic-ai/claude-agent-sdk-win32-*{,/**}"
   - "!node_modules/@types{,/**}"
 
 asar: true
-asarUnpack:
-  - node_modules/@anthropic-ai/claude-agent-sdk/**
+# The worker runs under Electron's Node runtime. Harness and DSH load ESM and native assets from disk.
+extraResources:
+  - from: resources/harness
+    to: harness
+    filter:
+      - package.json
+      - dist/**/*
+      - runtime-worker.mjs
+  - from: resources/harness/node_modules
+    to: harness/node_modules
+    filter:
+      - "**/*"
+      - "!@anthropic-ai/claude-agent-sdk-*{,/**}"
+      - "!**/.bin{,/**}"
+      - "!**/*.{ts,cts,mts,map}"
+  - from: resources/dsh
+    to: dsh
+    filter:
+      - package.json
+      - '*.mjs'
+      - LICENSE
+  - from: resources/dsh/node_modules
+    to: dsh/node_modules
+    filter:
+      - "**/*"
+      - "!**/.bin{,/**}"
+      - "!**/*.{ts,cts,mts,map}"
 
 protocols:
   - name: LinkSense Desktop
@@ -45,6 +67,8 @@ mac:
     - target: dmg
     - target: zip
   extraResources:
+    - from: resources/dsh/bin/node
+      to: dsh/bin/node
     - from: core/target/release/linksense-core
       to: linksense-core
     - from: resources/permission-guide
@@ -70,6 +94,8 @@ win:
     - target: nsis
       arch: [x64]
   extraResources:
+    - from: resources/dsh/node.exe
+      to: dsh/node.exe
     - from: core/target/release/linksense-core.exe
       to: linksense-core.exe
     - from: resources/computer

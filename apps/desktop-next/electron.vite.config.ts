@@ -13,7 +13,6 @@ export default defineConfig(({ mode }) => {
   return {
     main: { define: { __AGENT_CDN__: agentCdn }, plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
       index: resolve('src/main/index.ts'),
-      'runtime-worker': resolve('src/main/runtime/worker.ts'),
     } } } },
     preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
       index: resolve('src/preload/index.ts'),
