@@ -1,5 +1,7 @@
+import { listMcpToolsBoundedV2 } from "@ai-sdk/harness/utils";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 import { jsonSchema, type Tool, type ToolResultOutput, type ToolSet } from "@ai-sdk/provider-utils";
+import type { Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -33,6 +35,16 @@ const mcpImageSchema = z.object({
   data: z.string().min(1),
 });
 const mcpTextSchema = z.object({ type: z.literal("text"), text: z.string() });
+
+export function listMcpTools(client: Client, serverName: string, signal: AbortSignal): Promise<McpTool[]> {
+  return listMcpToolsBoundedV2({
+    serverName, abortSignal: signal,
+    async listPage({ cursor }) {
+      const { tools, nextCursor } = await client.listTools(cursor ? { cursor } : undefined, { signal });
+      return { tools, nextCursor: nextCursor ?? null };
+    },
+  });
+}
 
 export async function connectCoreMcpTools(options: {
   sessionId: string;
@@ -86,9 +98,9 @@ export async function connectHarnessMcpTools(options: {
   try {
     await client.connect(transport, { signal, timeout: 10_000 });
     signal.throwIfAborted();
-    const listed = await client.listTools(undefined, { signal, timeout: 10_000 });
+    const listed = await listMcpTools(client, options.name, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
     const tools: ToolSet = {};
-    for (const definition of listed.tools) {
+    for (const definition of listed) {
       if (server.enabledTools && !server.enabledTools.includes(definition.name)) continue;
       if (server.disabledTools?.includes(definition.name)) continue;
       const toolName = `mcp__${options.name}__${definition.name}`;

@@ -7,6 +7,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./core-mcp-tools": {
+      "development": "./src/core-mcp-tools.ts",
+      "types": "./dist/core-mcp-tools.d.ts",
+      "import": "./dist/core-mcp-tools.js"
+    },
     "./pi-session": {
       "development": "./src/pi-session.ts",
       "types": "./dist/pi-session.d.ts",

@@ -19,7 +19,9 @@ test('a linked stdio MCP executes only an enabled tool after a matching one-shot
         case 'initialize':
           return send(id, { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } })
         case 'tools/list':
-          return send(id, { tools: ['hello', 'disabled'].map(name => ({ name, inputSchema: { type: 'object' } })) })
+          return send(id, params?.cursor === 'next'
+            ? { tools: [{ name: 'hello', inputSchema: { type: 'object' } }] }
+            : { tools: [{ name: 'disabled', inputSchema: { type: 'object' } }], nextCursor: 'next' })
         case 'tools/call':
           writeFileSync(process.argv[2], 'called')
           return send(id, { content: [{ type: 'text', text: 'confirmed MCP reply' }] })

@@ -94,6 +94,18 @@ describe("personal STDIO MCP runtime", () => {
     })
   })
 
+  it("counts all pages and rejects a repeated MCP cursor", async () => {
+    const fixture = fileURLToPath(new URL("./fixtures/personal-stdio-server.mjs", import.meta.url))
+    const probe = (mode: string) => probePersonalStdioMcp({
+      command: process.execPath, args: [fixture, mode],
+      environment: { LINKSENSE_TEST_VALUE: "expected" },
+      runtimeEnvironment: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      timeoutMs: 5_000,
+    })
+    await expect(probe("paged")).resolves.toMatchObject({ toolCount: 2 })
+    await expect(probe("cycle")).rejects.toThrow(/repeated pagination cursor/)
+  })
+
   it("rejects a probe timeout outside the HTTP contract before starting a client", async () => {
     const fixture = fileURLToPath(
       new URL("./fixtures/personal-stdio-server.mjs", import.meta.url)
