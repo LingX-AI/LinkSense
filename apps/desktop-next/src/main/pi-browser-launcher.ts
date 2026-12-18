@@ -33,7 +33,7 @@ async function main() {
           Authorization: 'Bearer ' + secret,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ taskId, cwd }),
+        body: JSON.stringify({ taskId }),
       })
       if (!response.ok) throw new Error('BrowserHost returned HTTP ' + response.status)
       const session = await response.json()

@@ -4,9 +4,9 @@ import { computerPermission, ComputerSession, DeviceAvailability } from '../src/
 import { BrowserHost } from '../src/main/browser-host.ts'
 import type { InAppBrowserAutomationHost } from '../src/main/in-app-browser-automation.ts'
 import type { WebContents } from 'electron'
-import { chromium } from 'playwright'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { CodexDriver } from '../src/main/runtime/codex.ts'
 
 const click = { name: 'desktop_click', arguments: { ref: 'one' } }
@@ -103,7 +103,7 @@ test('an operation interrupted by lock never delivers its late result after unlo
 })
 
 test('loopback MCP isolates task secrets and accepts only a fresh approval after unlock', async t => {
-  const host = new BrowserHost(fakeDesktop)
+  const host = new BrowserHost(() => null, fakeDesktop)
   await host.start()
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
@@ -113,7 +113,7 @@ test('loopback MCP isolates task secrets and accepts only a fresh approval after
   const { LINKSENSE_BROWSER_HOST: origin, LINKSENSE_BROWSER_SECRET: secret } = host.environment()
   const create = (bearer: string) => fetch(`${origin}/session`, {
     method: 'POST', headers: { Authorization: `Bearer ${bearer}` },
-    body: JSON.stringify({ taskId: 'task', cwd: process.cwd() }),
+    body: JSON.stringify({ taskId: 'task' }),
     signal: AbortSignal.timeout(5_000),
   })
   assert.equal((await create('incorrect')).status, 403)
@@ -139,51 +139,72 @@ test('loopback MCP isolates task secrets and accepts only a fresh approval after
   assert.equal((await fetch(computerUrl, { method: 'POST', signal: AbortSignal.timeout(5_000) })).status, 404)
 })
 
-test('listing Browser Use tools stays lazy and blocked or unsafe calls never start a native browser', async t => {
-  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('fixture does not open a window') })
-  let displayReads = 0
-  const host = new BrowserHost(undefined, () => {
-    displayReads++
-    return { x: -1024, y: 24, width: 1024, height: 600 }
+test('browser host quit waits for a computer child already being closed by task deletion', async t => {
+  const closingChild = Promise.withResolvers<void>()
+  const finishChild = Promise.withResolvers<void>()
+  const closeTransport = StdioClientTransport.prototype.close
+  t.mock.method(StdioClientTransport.prototype, 'close', async function(this: StdioClientTransport) {
+    closingChild.resolve()
+    await finishChild.promise
+    await closeTransport.call(this)
   })
-  await host.start()
+  const host = new BrowserHost(() => null, fakeDesktop)
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
+    finishChild.resolve()
     await client.close()
     await host.close()
   })
+  await host.start()
   const { LINKSENSE_BROWSER_HOST: origin, LINKSENSE_BROWSER_SECRET: secret } = host.environment()
   const response = await fetch(origin + '/session', {
     method: 'POST', headers: { Authorization: 'Bearer ' + secret },
-    body: JSON.stringify({ taskId: 'browser', cwd: process.cwd() }),
-    signal: AbortSignal.timeout(5000),
+    body: JSON.stringify({ taskId: 'forgetting' }), signal: AbortSignal.timeout(5000),
   })
-  const { url } = await response.json()
-  await client.connect(new StreamableHTTPClientTransport(new URL(url)))
-  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'browser_navigate'))
-  assert.equal(launch.mock.callCount(), 0)
-  host.device.block('lock')
-  assert.equal((await client.callTool({ name: 'browser_snapshot', arguments: {} })).isError, true)
-  host.device.unblock('lock')
-  for (const url of ['file:///private.txt', 'javascript:void(0)', 'https://user:password@example.com']) {
-    assert.equal((await client.callTool({ name: 'browser_navigate', arguments: { url } })).isError, true)
-    assert.equal((await client.callTool({ name: 'browser_tabs', arguments: { action: 'new', url } })).isError, true)
-  }
-  assert.equal(launch.mock.callCount(), 0)
-  assert.equal(displayReads, 0)
-
-  await client.callTool({ name: 'browser_snapshot', arguments: {} })
-  assert.equal(displayReads, 1)
-  assert.equal(launch.mock.callCount(), 1)
-  const [options] = launch.mock.calls[0].arguments
-  assert.deepEqual(options?.args, ['--window-size=912,513', '--window-position=-968,67'])
-  assert.equal(options?.headless, false)
+  const { computerUrl } = await response.json()
+  await client.connect(new StreamableHTTPClientTransport(new URL(computerUrl)))
+  await client.listTools()
+  const forgetting = host.forget('forgetting')
+  await closingChild.promise
+  let closed = false
+  const closing = host.close().then(() => { closed = true })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(closed, false, 'host finished before the forgotten task child was closed')
+  finishChild.resolve()
+  await Promise.all([forgetting, closing])
+  assert.equal(closed, true)
 })
 
-test('browser tools use the built-in browser instead of starting a native Browser Use window', async t => {
-  const launch = t.mock.method(chromium, 'launch', async () => { throw new Error('fixture does not open a window') })
+test('closing a computer session waits for a child already being revoked on quit', async t => {
+  const closingChild = Promise.withResolvers<void>()
+  const finishChild = Promise.withResolvers<void>()
+  const closeTransport = StdioClientTransport.prototype.close
+  t.mock.method(StdioClientTransport.prototype, 'close', async function(this: StdioClientTransport) {
+    closingChild.resolve()
+    await finishChild.promise
+    await closeTransport.call(this)
+  })
+  const device = new DeviceAvailability()
+  const computer = new ComputerSession(device, fakeDesktop())
+  t.after(async () => { finishChild.resolve(); await computer.close() })
+  await computer.list()
+  device.block('quit')
+  await closingChild.promise
+  let closed = false
+  const closing = computer.close().then(() => { closed = true })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(closed, false, 'session finished before its child transport closed')
+  finishChild.resolve()
+  await closing
+  assert.equal(closed, true)
+})
+
+test('browser tools expose only the built-in browser, validate commands and respect the device barrier', async t => {
   const opened: string[] = []
   let navigatedBack = 0
+  let available = false
+  const starting = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
   const fakeContents = {
     getURL: () => 'https://example.com/',
     getTitle: () => 'Example',
@@ -195,7 +216,10 @@ test('browser tools use the built-in browser instead of starting a native Browse
     ensureVisible: () => {},
     activeWebContents: () => fakeContents,
     openInApp: async url => { opened.push(url) },
-    navigate: async url => { opened.push(url) },
+    navigate: async url => {
+      opened.push(url)
+      if (url === 'https://example.com/pending') { starting.resolve(); await finish.promise }
+    },
     newTab: async url => { if (url) opened.push(url) },
     selectTab: async () => {},
     closeTab: async () => {},
@@ -203,30 +227,53 @@ test('browser tools use the built-in browser instead of starting a native Browse
     waitForIdle: async () => {},
   }
   const browserScopes: string[] = []
-  const host = new BrowserHost(undefined, undefined, taskId => {
+  const host = new BrowserHost(taskId => {
     browserScopes.push(taskId)
-    return bridge
+    return available ? bridge : null
   })
   await host.start()
   const client = new Client({ name: 'fixture', version: '1' })
   t.after(async () => {
+    finish.resolve()
     await client.close()
     await host.close()
   })
   const { LINKSENSE_BROWSER_HOST: origin, LINKSENSE_BROWSER_SECRET: secret } = host.environment()
-  const response = await fetch(origin + '/session', {
+  const create = (body: unknown) => fetch(origin + '/session', {
     method: 'POST', headers: { Authorization: 'Bearer ' + secret },
-    body: JSON.stringify({ taskId: 'open', cwd: process.cwd() }),
-    signal: AbortSignal.timeout(5000),
+    body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
   })
+  assert.equal((await create({ taskId: 'open', cwd: process.cwd() })).status, 400)
+  const response = await create({ taskId: 'open' })
   const { url } = await response.json()
   await client.connect(new StreamableHTTPClientTransport(new URL(url)))
 
   const tools = (await client.listTools()).tools
-  assert.ok(tools.some(tool => tool.name === 'open_in_app_browser'))
-  assert.ok(tools.some(tool => tool.name === 'browser_find'))
-  assert.equal(tools.some(tool => tool.name === 'browser_file_upload'), false)
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    'browser_click', 'browser_close', 'browser_evaluate', 'browser_fill_form', 'browser_find', 'browser_hover',
+    'browser_navigate', 'browser_navigate_back', 'browser_press_key', 'browser_select_option', 'browser_snapshot',
+    'browser_tabs', 'browser_take_screenshot', 'browser_type', 'browser_wait_for', 'open_in_app_browser',
+  ])
   assert.match(tools.find(tool => tool.name === 'browser_navigate')?.description ?? '', /built-in browser/i)
+  assert.deepEqual(Object.keys(tools.find(tool => tool.name === 'browser_snapshot')?.inputSchema.properties ?? {}).sort(), ['depth', 'target'])
+  assert.deepEqual(Object.keys(tools.find(tool => tool.name === 'browser_take_screenshot')?.inputSchema.properties ?? {}).sort(), ['element', 'target', 'type'])
+  assert.deepEqual(browserScopes, [])
+
+  const navigation = { name: 'browser_navigate', arguments: { url: 'https://example.com/' } }
+  const unavailable = await client.callTool(navigation)
+  assert.equal(unavailable.isError, true)
+  assert.match(JSON.stringify(unavailable), /Built-in browser is unavailable/)
+  available = true
+  host.device.block('lock')
+  assert.equal((await client.callTool(navigation)).isError, true)
+  assert.deepEqual(browserScopes, ['open'])
+  host.device.unblock('lock')
+  for (const url of ['file:///private.txt', 'javascript:void(0)', 'https://user:password@example.com']) {
+    assert.equal((await client.callTool({ name: 'browser_navigate', arguments: { url } })).isError, true)
+    assert.equal((await client.callTool({ name: 'browser_tabs', arguments: { action: 'new', url } })).isError, true)
+  }
+  assert.equal((await client.callTool({ name: 'browser_take_screenshot', arguments: { type: 'webp' } })).isError, true)
+  assert.deepEqual(opened, [])
 
   const open = await client.callTool({ name: 'open_in_app_browser', arguments: { url: 'https://example.com/' } })
   assert.notEqual(open.isError, true)
@@ -236,7 +283,6 @@ test('browser tools use the built-in browser instead of starting a native Browse
   const navigate = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://example.com/next' } })
   assert.notEqual(navigate.isError, true)
   assert.deepEqual(opened, ['https://example.com/', 'https://example.com/next'])
-  assert.equal(launch.mock.callCount(), 0)
 
   const back = await client.callTool({ name: 'browser_navigate_back', arguments: {} })
   assert.notEqual(back.isError, true)
@@ -248,7 +294,14 @@ test('browser tools use the built-in browser instead of starting a native Browse
 
   const unsupported = await client.callTool({ name: 'browser_file_upload', arguments: { paths: [] } })
   assert.equal(unsupported.isError, true)
-  assert.equal(launch.mock.callCount(), 0)
+
+  const pending = client.callTool({ name: 'browser_navigate', arguments: { url: 'https://example.com/pending' } })
+  await starting.promise
+  host.device.block('lock')
+  host.device.unblock('lock')
+  finish.resolve()
+  assert.equal((await pending).isError, true, 'the device barrier discards an in-flight browser result')
+  assert.notEqual((await client.callTool(navigation)).isError, true)
 })
 
 /** A local stdio fixture only. Never invoke the real desktop binary in tests. */

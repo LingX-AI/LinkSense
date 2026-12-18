@@ -13,6 +13,7 @@ test('Pi browser launcher keeps Pi configuration and injects the task-scoped bro
 
   assert.match(extension, /registerMcpServer\('linksense-browser'/)
   assert.match(launcher, /\/session/)
+  assert.match(launcher, /body: JSON\.stringify\(\{ taskId \}\)/)
   assert.match(launcher, /--extension/)
   if (process.platform !== 'win32') {
     assert.ok((await stat(command)).mode & 0o111, 'the Unix launcher must be executable')

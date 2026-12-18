@@ -1,39 +1,7 @@
-import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { WebContents } from 'electron'
 import { browserUrl } from './browser-control.ts'
-
-export const openInAppBrowserToolName = 'open_in_app_browser'
-
-export const openInAppBrowserTool: Tool = {
-  name: openInAppBrowserToolName,
-  description: 'Open an HTTP(S) website in the user\'s LinkSense built-in browser, visible beside the conversation. Use this whenever the user asks to open, visit, show, or display a website.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      url: { type: 'string', description: 'HTTP or HTTPS URL to open in LinkSense\'s built-in browser.' },
-    },
-    required: ['url'],
-    additionalProperties: false,
-  },
-}
-
-export const inAppBrowserAutomationToolNames = new Set([
-  'browser_navigate',
-  'browser_navigate_back',
-  'browser_snapshot',
-  'browser_find',
-  'browser_click',
-  'browser_type',
-  'browser_press_key',
-  'browser_fill_form',
-  'browser_tabs',
-  'browser_wait_for',
-  'browser_evaluate',
-  'browser_take_screenshot',
-  'browser_select_option',
-  'browser_hover',
-  'browser_close',
-])
+import { openInAppBrowserToolName, parseInAppBrowserToolArguments } from './in-app-browser-tools.ts'
 
 export interface InAppBrowserAutomationTab {
   id: string
@@ -233,9 +201,9 @@ export async function callInAppBrowserTool(
   rawArgs: ToolArgs | undefined,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
-  const args = rawArgs ?? {}
   try {
-    if (signal.aborted) throw new Error('Browser action was aborted')
+    signal.throwIfAborted()
+    const args = parseInAppBrowserToolArguments(name, rawArgs)
     host.ensureVisible()
     switch (name) {
       case openInAppBrowserToolName: {

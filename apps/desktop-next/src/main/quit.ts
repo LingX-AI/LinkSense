@@ -43,6 +43,7 @@ type QuitOptions = {
   isActive(): boolean
   confirm(): Promise<boolean>
   cleanup(): Array<() => void | Promise<void>>
+  closeBrowserHost(): Promise<void>
   exit(): void
 }
 
@@ -88,13 +89,16 @@ export function createQuitHandler(options: QuitOptions) {
       pending = false
       return
     }
-    // Never re-enter app.quit() from a prevented before-quit. A slow MCP
-    // transport should not strand an invisible application after Cmd+Q.
+    // The browser host owns computer tool processes with their own shutdown bounds.
+    // Its shutdown must finish even when the other disposers reach their deadline.
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await Promise.race([
-        Promise.allSettled(options.cleanup().map(async dispose => dispose())),
-        new Promise<void>(resolve => { timer = setTimeout(resolve, 3_000) }),
+      await Promise.allSettled([
+        (async () => options.closeBrowserHost())(),
+        (async () => Promise.race([
+          Promise.allSettled(options.cleanup().map(async dispose => dispose())),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, 3_000) }),
+        ]))(),
       ])
     } finally {
       clearTimeout(timer)

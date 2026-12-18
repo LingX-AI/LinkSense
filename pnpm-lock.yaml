@@ -618,18 +618,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(supports-color@8.1.1)(zod@4.6.7)
-      '@playwright/mcp':
-        specifier: 0.0.80
-        version: 0.0.80
       mammoth:
         specifier: 1.12.2
         version: 1.12.2
       pi-acp:
         specifier: 0.0.36
         version: 0.0.36
-      playwright:
-        specifier: 1.63.0-alpha-2026-08-31
-        version: 1.63.0-alpha-2026-08-31
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
@@ -715,6 +709,9 @@ importers:
       papaparse:
         specifier: 5.7.1
         version: 5.7.1
+      playwright:
+        specifier: 1.63.0-alpha-2026-08-31
+        version: 1.63.0-alpha-2026-08-31
       prism-react-renderer:
         specifier: 2.4.1
         version: 2.4.1(react@19.3.1)
@@ -4866,11 +4863,6 @@ packages:
   '@pkgjs/parseargs@0.11.0':
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
-
-  '@playwright/mcp@0.0.80':
-    resolution: {integrity: sha512-FOPXHm2SvFhAQylm10jMZ35B/SR2TaMLVkavAlwoG4N2qCb5RqbvhQYcu3zmXNyxR2DW0Ooxe+9XPVt5UjKRCQ==}
-    engines: {node: '>=18'}
-    hasBin: true
 
   '@playwright/test@1.66.0':
     resolution: {integrity: sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==}
@@ -19113,11 +19105,6 @@ snapshots:
 
   '@pkgjs/parseargs@0.11.0':
     optional: true
-
-  '@playwright/mcp@0.0.80':
-    dependencies:
-      playwright: 1.63.0-alpha-2026-08-31
-      playwright-core: 1.63.0-alpha-2026-08-31
 
   '@playwright/test@1.66.0':
     dependencies:

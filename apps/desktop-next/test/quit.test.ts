@@ -3,6 +3,7 @@ import test from 'node:test'
 import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from '../src/main/quit.ts'
 import { supportedLocales } from '../src/main/locale.ts'
 import { CoreClient } from '../src/main/core-client.ts'
+import { closeSmokeApp } from '../scripts/close-smoke-app.mjs'
 
 test('closing the desktop window hides it and a real quit allows the final close', () => {
   const events: string[] = []
@@ -20,6 +21,7 @@ test('idle quit prevents the native default and completes cleanup before exiting
   const quit = createQuitHandler({
     isActive: () => false,
     confirm: () => assert.fail('no pending tasks'),
+    closeBrowserHost: async () => {},
     cleanup: () => [() => { calls.push('closing') }, async () => { calls.push('closed') }],
     exit: () => { calls.push('exit') },
   })
@@ -32,10 +34,12 @@ test('a second quit never bypasses active-task consent, and cancel leaves resour
   const decision = Promise.withResolvers<boolean>()
   let asked = 0
   let closed = 0
+  let browserClosed = 0
   let exited = 0
   const quit = createQuitHandler({
     isActive: () => true,
     confirm: () => ++asked === 1 ? decision.promise : Promise.resolve(true),
+    closeBrowserHost: async () => { browserClosed++ },
     cleanup: () => [() => { closed++ }],
     exit: () => { exited++ },
   })
@@ -45,15 +49,16 @@ test('a second quit never bypasses active-task consent, and cancel leaves resour
   assert.equal(asked, 1)
   decision.resolve(false)
   await first
-  assert.deepEqual([closed, exited], [0, 0])
+  assert.deepEqual([closed, browserClosed, exited], [0, 0, 0])
   await quit(event)
-  assert.deepEqual([asked, closed, exited], [2, 1, 1])
+  assert.deepEqual([asked, closed, browserClosed, exited], [2, 1, 1, 1])
 })
 
 test('a failed confirmation leaves the app running', async () => {
   const quit = createQuitHandler({
     isActive: () => true,
     confirm: async () => { throw new Error() },
+    closeBrowserHost: () => assert.fail('closed without consent'),
     cleanup: () => assert.fail('cleaned up without consent'),
     exit: () => assert.fail('exited without consent'),
   })
@@ -72,6 +77,7 @@ test('quit allows pagehide to commit its draft and flushes pending storage befor
   const quit = createQuitHandler({
     isActive: () => false,
     confirm: () => assert.fail('unexpected confirmation'),
+    closeBrowserHost: async () => {},
     cleanup: () => [() => closeDraftWindow(window)],
     exit: () => { events.push('exit') },
   })
@@ -88,6 +94,7 @@ test('a throwing disposer or stalled MCP never prevents other cleanup or exit', 
   const quit = createQuitHandler({
     isActive: () => false,
     confirm: async () => true,
+    closeBrowserHost: async () => {},
     cleanup: () => [
       () => { throw new Error('already gone') },
       async () => { throw new Error('socket closed') },
@@ -104,6 +111,28 @@ test('a throwing disposer or stalled MCP never prevents other cleanup or exit', 
   assert.equal(exited, true)
 })
 
+test('quit waits for browser shutdown after the ordinary cleanup deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const browser = Promise.withResolvers<void>()
+  let closed = false
+  let exited = false
+  const quit = createQuitHandler({
+    isActive: () => false,
+    confirm: async () => true,
+    closeBrowserHost: () => browser.promise.then(() => { closed = true }),
+    cleanup: () => [() => new Promise<void>(() => {})],
+    exit: () => { exited = true },
+  })
+  const running = quit({ preventDefault: () => undefined })
+  t.mock.timers.tick(3_000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(exited, false)
+  browser.resolve()
+  await running
+  assert.equal(closed, true)
+  assert.equal(exited, true)
+})
+
 test('quit prompt covers each locale, keeping cancel distinct from destructive quit', () => {
   const copies = supportedLocales.map(quitPrompt)
   assert.equal(new Set(copies.map(copy => copy.message)).size, supportedLocales.length)
@@ -113,6 +142,44 @@ test('quit prompt covers each locale, keeping cancel distinct from destructive q
   }
   assert.deepEqual(quitPrompt('zh-Hans'), quitPrompt('zh-CN'))
   assert.deepEqual(quitPrompt('unknown'), quitPrompt('en-US'))
+})
+
+test('smoke shutdown accepts only the localized quit confirmation and requires a clean process exit', async () => {
+  type DialogOptions = { message: string; buttons: string[] }
+  const dialog = { showMessageBox: async (_options: DialogOptions) => ({ response: 0, checkboxChecked: false }) }
+  const child = { exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+    kill: () => assert.fail('a responsive application must not be killed') }
+  const application = {
+    process: () => child,
+    evaluate: async (install: (electron: { dialog: typeof dialog }, prompts: Array<ReturnType<typeof quitPrompt>>) => void,
+      prompts: Array<ReturnType<typeof quitPrompt>>) => install({ dialog }, prompts),
+    close: async () => {
+      for (const locale of supportedLocales) {
+        const prompt = quitPrompt(locale)
+        assert.equal((await dialog.showMessageBox({ message: prompt.message, buttons: [prompt.cancel, prompt.quit] })).response, 1)
+      }
+      assert.equal((await dialog.showMessageBox({ message: 'Unrelated permission', buttons: ['Cancel', 'Allow'] })).response, 0)
+      child.exitCode = 0
+    },
+  }
+  await closeSmokeApp(application)
+  child.exitCode = null
+  child.signalCode = 'SIGKILL'
+  await assert.rejects(closeSmokeApp(application), /terminated by a signal/)
+})
+
+test('smoke shutdown fails if forced termination is needed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const child = { exitCode: null, signalCode: null as NodeJS.Signals | null,
+    kill: (signal: NodeJS.Signals) => { child.signalCode = signal; return true } }
+  const closing = closeSmokeApp({
+    process: () => child,
+    evaluate: async () => {},
+    close: () => new Promise<void>(() => {}),
+  })
+  t.mock.timers.tick(15_000)
+  await assert.rejects(closing, /timed out during quit cleanup/)
+  assert.equal(child.signalCode, 'SIGKILL')
 })
 
 test('Core distinguishes pending and accepted turns before output and closes its child by EOF', async t => {

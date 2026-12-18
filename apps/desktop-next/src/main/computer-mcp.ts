@@ -55,6 +55,7 @@ export class ComputerSession {
   private launch: StdioServerParameters
   private unsubscribe: () => void
   private closed = false
+  private closing: Promise<void> = Promise.resolve()
   private permits: Array<{ call: ToolCall; expires: number }> = []
   private connection?: { client: Client; transport: StdioClientTransport; ready: Promise<void> }
 
@@ -120,14 +121,17 @@ export class ComputerSession {
     this.permits = []
     const previous = this.connection
     this.connection = undefined
-    if (!previous) return
-    // StdioClientTransport.close() allows two seconds of work before SIGTERM.
-    // Revoke at once, including a pending wait/screenshot operation.
-    const pid = previous.transport.pid
-    if (pid !== null) {
-      try { process.kill(pid, 'SIGTERM') } catch { /* Already exited. */ }
+    if (previous) {
+      // StdioClientTransport.close() allows two seconds of work before SIGTERM.
+      // Revoke at once, including a pending wait/screenshot operation.
+      const pid = previous.transport.pid
+      if (pid !== null) {
+        try { process.kill(pid, 'SIGTERM') } catch { /* Already exited. */ }
+      }
+      const closing = previous.client.close().catch(() => {})
+      this.closing = Promise.all([this.closing, closing]).then(() => {})
     }
-    await previous.client.close().catch(() => {})
+    await this.closing
   }
 
   async close(): Promise<void> {

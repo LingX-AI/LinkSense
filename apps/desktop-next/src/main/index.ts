@@ -10,7 +10,6 @@ import {
   Notification,
   powerMonitor,
   protocol,
-  screen,
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -184,10 +183,10 @@ let cloudStream: {
 let cloudStreamGeneration = 0
 const codexHost = new CodexHostClient()
 const computerHost = new ComputerHost()
-const browserHost = new BrowserHost(taskId => computerHost.mcpLaunch(taskId), () => {
-  const display = win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()
-  return display.workArea
-}, taskId => inAppBrowser?.automation(taskId) ?? null)
+const browserHost = new BrowserHost(
+  taskId => inAppBrowser?.automation(taskId) ?? null,
+  taskId => computerHost.mcpLaunch(taskId),
+)
 const computerGuide = new ComputerPermissionGuide(browserHost.device, () => computerHost.status(), (permission, locale) => {
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
   const helper = path.join(resources, 'permission-guide', 'bin', 'linksense-permission-guide')
@@ -2049,6 +2048,10 @@ app.on('before-quit', createQuitHandler({
     })
     return response === 1
   },
+  closeBrowserHost: async () => {
+    const closing = browserHost.close()
+    try { inAppBrowser?.reset() } finally { await closing }
+  },
   cleanup: () => [
     () => runtimes.cancel(),
     () => computerGuide.dismiss(),
@@ -2070,7 +2073,6 @@ app.on('before-quit', createQuitHandler({
       return current?.close()
     },
     () => codexHost.kill(),
-    () => browserHost.close(),
   ],
   exit: () => app.exit(0),
 }))

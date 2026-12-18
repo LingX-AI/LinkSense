@@ -109,7 +109,7 @@ lines.on('line', (line) => {
           const response = await fetch(`${host}/session`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${browserHostSecret}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ taskId: p.taskId, cwd: p.cwd }),
+            body: JSON.stringify({ taskId: p.taskId }),
             signal: AbortSignal.timeout(10_000),
           })
           if (!response.ok) throw new Error('Cannot connect the task browser host')

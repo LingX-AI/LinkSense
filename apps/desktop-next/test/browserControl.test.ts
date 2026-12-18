@@ -1,28 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DeviceAvailability } from '../src/main/computer-mcp.ts'
-import { BrowserControl, browserUrl, taskBrowserTarget, taskBrowserWindowArgs } from '../src/main/browser-control.ts'
-
-test('Windows uses the installed Edge channel unless the administrator chose a browser', () => {
-  const env = { 'PROGRAMFILES(X86)': 'C:\\Program Files (x86)' }
-  const installed = (path: string) => path === 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
-  assert.deepEqual(taskBrowserTarget('win32', env, installed), { channel: 'msedge' })
-  assert.deepEqual(taskBrowserTarget('win32', env, () => false), { channel: 'chrome' })
-  assert.deepEqual(taskBrowserTarget('darwin', env, installed), { channel: 'chrome' })
-  const executablePath = 'D:\\Managed Browser\\browser.exe'
-  assert.deepEqual(taskBrowserTarget('win32', { ...env, LINKSENSE_BROWSER_EXECUTABLE: executablePath }, installed),
-    { executablePath })
-})
-
-test('new task browser windows cap their 16:9 size and center within the available display', () => {
-  assert.deepEqual(taskBrowserWindowArgs(), ['--window-size=1120,630'])
-  assert.deepEqual(taskBrowserWindowArgs({ x: -1920, y: 24, width: 1920, height: 1044 }),
-    ['--window-size=1120,630', '--window-position=-1520,231'])
-  assert.deepEqual(taskBrowserWindowArgs({ x: 0, y: 0, width: 1024, height: 600 }),
-    ['--window-size=912,513', '--window-position=56,43'])
-  assert.deepEqual(taskBrowserWindowArgs({ x: 0, y: 34, width: 1920, height: 520 }),
-    ['--window-size=832,468', '--window-position=544,60'])
-})
+import { BrowserControl, browserUrl } from '../src/main/browser-control.ts'
+import { inAppBrowserTools, parseInAppBrowserToolArguments } from '../src/main/in-app-browser-tools.ts'
 
 test('browser actions run in order, skip a cancelled caller and recover after a failure', async t => {
   const gate = new BrowserControl(new DeviceAvailability())
@@ -68,6 +48,31 @@ test('lock drops late results and queued actions, and only new calls run after u
   assert.equal(await gate.run(async () => 'fresh', signal), 'fresh')
   gate.close()
   await assert.rejects(gate.run(async () => {}, signal), { name: 'AbortError' })
+})
+
+test('the built-in browser tool contracts accept the implemented commands', () => {
+  const inputs = {
+    open_in_app_browser: { url: 'https://example.com/' },
+    browser_close: {},
+    browser_evaluate: { target: 'e1', function: 'element => element.textContent' },
+    browser_find: { regex: '/ready/i' },
+    browser_fill_form: { fields: [{ target: 'e1', name: 'Email', type: 'textbox', value: 'fixture' }] },
+    browser_press_key: { key: 'Enter' },
+    browser_type: { target: 'e1', text: 'fixture', submit: true, slowly: false },
+    browser_navigate: { url: 'https://example.com/' },
+    browser_navigate_back: {},
+    browser_take_screenshot: { target: 'e1', type: 'jpeg' },
+    browser_snapshot: { target: 'e1', depth: 2 },
+    browser_click: { target: 'e1', element: 'Example', button: 'left', modifiers: ['ControlOrMeta'] },
+    browser_hover: { target: 'e1' },
+    browser_select_option: { target: 'e1', values: ['a', 'b'] },
+    browser_tabs: { action: 'select', index: 0 },
+    browser_wait_for: { text: 'ready', time: 1 },
+  }
+  assert.deepEqual(inAppBrowserTools.map(tool => tool.name).sort(), Object.keys(inputs).sort())
+  for (const [name, args] of Object.entries(inputs)) assert.deepEqual(parseInAppBrowserToolArguments(name, args), args)
+  assert.deepEqual(parseInAppBrowserToolArguments('browser_take_screenshot', { type: 'png', filename: 'old.png', scale: 'css' }), { type: 'png' })
+  assert.throws(() => parseInAppBrowserToolArguments('browser_click', { target: 1 }), /Invalid arguments/)
 })
 
 test('browser navigation refuses local files, custom protocols and embedded credentials', () => {
