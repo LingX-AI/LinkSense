@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -284,23 +284,6 @@ it("restricts Plan file reads to the workspace and named attachments", {
   timeout: 15_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-plan-"));
-  let restorePath = () => {};
-  if (process.platform === "darwin") {
-    const bin = join(root, "bin");
-    await mkdir(bin);
-    const shim = join(bin, "base64");
-    await writeFile(shim, `#!/bin/sh
-if [ "$#" -eq 0 ]; then exec /usr/bin/base64; fi
-exec /usr/bin/base64 < "$1"
-`, { mode: 0o755 });
-    await chmod(shim, 0o755);
-    const previous = process.env.PATH;
-    process.env.PATH = bin + ":" + (previous ?? "");
-    restorePath = () => {
-      if (previous === undefined) delete process.env.PATH;
-      else process.env.PATH = previous;
-    };
-  }
   const workspace = join(root, "workspace");
   const attachmentPath = join(root, "attachment.txt");
   const privateText = `private-${randomUUID()}`;
@@ -363,7 +346,6 @@ exec /usr/bin/base64 < "$1"
     expect(parts).not.toContainEqual(expect.objectContaining({ type: "tool-approval-request" }));
     await expect(readFile(join(workspace, "created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    restorePath();
     server.closeAllConnections();
     await Promise.all([
       session?.close(),

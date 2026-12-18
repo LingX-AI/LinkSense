@@ -2,6 +2,12 @@ diff --git a/dist/index.js b/dist/index.js
 index c36aed9e7723e91b28bfc4b103a50c17c6f0cb28..bbbeb67eecb59096774ef471cbc2004131f677dd 100644
 --- a/dist/index.js
 +++ b/dist/index.js
+@@ -1465 +1465 @@
+-	const sized = await session.run({ command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | wc -c` });
++	const sized = await session.run({ command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | wc -c` });
+@@ -1491 +1491 @@
+-		const result = await session.run({ command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
++		const result = await session.run({ command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
 @@ -2721,6 +2721,7 @@ function applyCustomProviders(options) {
  				provider: providerId,
  				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
@@ -22,3 +28,12 @@ index 44b88f363b44a3c9d8bb53bc8cee1908807b4ca4..dfed44ffb8af1168a666b95a30d130b2
          input: entry.input,
          cost: entry.cost,
          contextWindow: entry.contextWindow,
+diff --git a/src/pi-sandbox-operations.ts b/src/pi-sandbox-operations.ts
+--- a/src/pi-sandbox-operations.ts
++++ b/src/pi-sandbox-operations.ts
+@@ -94 +94 @@
+-    command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | wc -c`,
++    command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | wc -c`,
+@@ -122 +122 @@
+-      command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}`,
++      command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}`,

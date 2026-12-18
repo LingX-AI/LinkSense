@@ -6,7 +6,7 @@ export const name = "linksense-modes";
 export const inject = ["agents", "goals", "planMode", "tools", "fs", "workingDirectory"];
 
 export async function apply(ctx, config) {
-  const { plan, workspace, attachments, objective } = JSON.parse(Buffer.from(config.settings, "base64url").toString());
+  const { plan, workspace, attachments, objective, desktopApproval } = JSON.parse(Buffer.from(config.settings, "base64url").toString());
   if (plan) {
     const root = await ctx.fs.resolve(workspace);
     const selected = new Set(await Promise.all(attachments.map(async (path) => (await ctx.fs.resolve(path)).targetKey)));
@@ -18,6 +18,23 @@ export async function apply(ctx, config) {
         if (ctx.fs.contains(root, target) || selected.has(target.targetKey)) return next();
       }
       return { kind: "deny", reason: "Read denied outside the workspace and selected attachments." };
+    });
+  }
+
+  if (desktopApproval) {
+    ctx.on("tools/pre-execute", async (exec, next) => {
+      if (plan && exec.name === "read") return next();
+      if (!plan && exec.agent) {
+        const response = await fetch(desktopApproval.url, {
+          method: "POST",
+          headers: { authorization: `Bearer ${desktopApproval.token}`, "content-type": "application/json" },
+          body: JSON.stringify({ toolCallId: exec.callId, toolName: exec.name, input: exec.arguments ?? {} }),
+          signal: exec.signal,
+          redirect: "error",
+        }).catch(() => undefined);
+        if (response?.status === 204) return next();
+      }
+      return { kind: "deny", reason: "Tool use was declined." };
     });
   }
 

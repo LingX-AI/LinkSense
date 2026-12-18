@@ -47,7 +47,11 @@ export async function openAiSdkSession(
   // AI SDK resolves string models through the default provider in this single-turn child.
   const previousProvider = globalThis.AI_SDK_DEFAULT_PROVIDER;
   globalThis.AI_SDK_DEFAULT_PROVIDER = provider;
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), });
   return openHarnessV2Session({
     harnessId: "ai-sdk",
     configuration,
@@ -62,7 +66,8 @@ export async function openAiSdkSession(
       const builtinTools = createAiSdkBuiltinTools();
       const activeTools = planning
         ? ["readFile", ...Object.keys(mcpTools)]
-        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools)];
+        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools),
+          ...(input.host?.skills?.length ? ["loadSkill"] : [])];
       return new HarnessAgent<HarnessV2, ToolSet>({
         harness: createAiSdk({
           tools: {
@@ -73,11 +78,12 @@ export async function openAiSdkSession(
         }),
         getSandboxSession: async () => sandbox,
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

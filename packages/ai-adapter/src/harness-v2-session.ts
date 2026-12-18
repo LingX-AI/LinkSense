@@ -1,9 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
-import type { HarnessV2 } from "@ai-sdk/harness";
+import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
-import type { ToolSet } from "@ai-sdk/provider-utils";
+import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
 import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import { z } from "zod";
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import type { createWorkspaceSandbox } from "./workspace-sandbox.js";
+import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const absolutePath = z.string().refine(isAbsolute);
 const mcpServerSchema = z.strictObject({
@@ -37,7 +38,7 @@ export const sessionConfigurationSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
-  reasoningEffort: reasoningEffortSchema,
+  reasoningEffort: reasoningEffortSchema.optional(),
   mcpServers: mcpServerSchema.optional(),
 });
 
@@ -46,20 +47,34 @@ export type SessionInput = Omit<Configuration, "readableAttachmentPaths" | "mcpS
   readableAttachmentPaths?: readonly string[];
   mcpServers?: Record<string, unknown>;
   resumeFrom?: unknown;
+  host?: {
+    tools: ToolSet;
+    skills?: readonly HarnessV2Skill[];
+    policy?: BuiltinToolApprovalPolicy;
+    imageInput: boolean;
+    environment: Readonly<Record<string, string>>;
+    bashPath?: string;
+    approve: (tool: HarnessToolApproval, signal: AbortSignal) => Promise<boolean>;
+  };
   signal: AbortSignal;
 };
+
+export type HarnessPrompt = string | ModelMessage[];
+export type HarnessToolApproval = { toolCallId: string; toolName: string; input?: unknown };
 
 type V2Kind = Exclude<AiHarnessKind, "dsh">;
 export type HarnessTurnEvent =
   | { type: "stream-start" }
   | { type: "text-delta"; id: string; delta: string }
-  | { type: "tool-call"; toolCallId: string; toolName: string }
-  | { type: "tool-result"; toolCallId: string; toolName: string; isError: boolean }
+  | { type: "reasoning-delta"; id: string; delta: string }
+  | ({ type: "tool-call" } & HarnessToolApproval)
+  | { type: "tool-result"; toolCallId: string; toolName: string; isError: boolean; output?: unknown }
+  | { type: "usage"; inputTokens?: number; outputTokens?: number }
   | { type: "finish"; finishReason: FinishReason };
 
 export type HarnessTurn = {
   isResume: boolean;
-  stream(input: { prompt: string; abortSignal?: AbortSignal; emit(part: HarnessTurnEvent): void }): Promise<void>;
+  stream(input: { prompt: HarnessPrompt; abortSignal?: AbortSignal; emit(part: HarnessTurnEvent): void }): Promise<void>;
   steer?: (text: string) => Promise<void>;
   exportCheckpoint(): Promise<{
     type: "resume-session";
@@ -78,7 +93,8 @@ async function readableFilePathRules(
     readablePaths.add(path);
     readablePaths.add(await realpath(path));
   }
-  return Array.from(readablePaths, (path) => {
+  return Array.from(readablePaths, (nativePath) => {
+    const path = process.platform === "win32" ? toWindowsSandboxPath(nativePath) : nativePath;
     if (!path.startsWith("/") || path.includes("\0")) {
       throw new Error("Invalid planning readable path");
     }
@@ -151,7 +167,7 @@ export async function openHarnessV2Session(options: {
   };
   try {
     const resumeFrom = await readSessionHistory(input.resumeFrom, harnessId, nativeHistoryPath, transcriptDir);
-    const approval = options.approvalPolicy ?? (planning
+    const approval = input.host?.policy ?? options.approvalPolicy ?? (planning
       ? await planningBuiltinToolApprovalPolicy(readableAttachmentPaths)
       : readableAttachmentPaths?.length
         ? await attachedReadonlyBuiltinToolApprovalPolicy(readableAttachmentPaths)
@@ -162,7 +178,7 @@ export async function openHarnessV2Session(options: {
         server: mcpServers[coreMcpServerKey], signal: input.signal,
       });
     }
-    const agent = options.createAgent(mcp?.tools ?? {}, approval);
+    const agent = options.createAgent({ ...mcp?.tools, ...input.host?.tools }, approval);
     const session = await agent.createSession({
       sessionId, sandboxId: sessionId, sandboxSession: sandbox,
       ...(resumeFrom === undefined ? {} : { resumeFrom }),
@@ -191,41 +207,70 @@ export async function openHarnessV2Session(options: {
           state = "running";
           signal.addEventListener("abort", cancel, { once: true });
           try {
-            const result = await agent.stream({ session, prompt, abortSignal: signal });
+            let nextPrompt = prompt;
             emit({ type: "stream-start" });
-            let finishReason: FinishReason | undefined;
-            for await (const part of result.fullStream) {
-              signal.throwIfAborted();
-              switch (part.type) {
-                case "text-delta":
-                  if (part.text) emit({ type: "text-delta", id: part.id, delta: part.text });
-                  break;
-                case "tool-call":
-                  emit({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName });
-                  break;
-                case "tool-result":
-                case "tool-error":
-                case "tool-output-denied":
-                  emit({
-                    type: "tool-result", toolCallId: part.toolCallId,
-                    toolName: part.toolName, isError: part.type !== "tool-result",
-                  });
-                  break;
-                case "tool-approval-request":
-                  if (!part.isAutomatic) throw new Error("Interactive tool approval is unsupported");
-                  break;
-                case "error":
-                  throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
-                case "abort":
-                  throw new Error("Harness turn aborted");
-                case "finish":
-                  finishReason = part.finishReason;
-                  break;
+            for (;;) {
+              const result = await agent.stream({ session, prompt: nextPrompt, abortSignal: signal });
+              let finishReason: FinishReason | undefined;
+              const responses: ToolApprovalResponse[] = [];
+              for await (const part of result.fullStream) {
+                signal.throwIfAborted();
+                switch (part.type) {
+                  case "reasoning-delta":
+                    if (input.host && part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                    break;
+                  case "text-delta":
+                    if (part.text) emit({ type: part.type, id: part.id, delta: part.text });
+                    break;
+                  case "tool-call":
+                    emit({
+                      type: part.type, toolCallId: part.toolCallId, toolName: part.toolName,
+                      ...(input.host && { input: part.input }),
+                    });
+                    break;
+                  case "tool-result":
+                  case "tool-error":
+                  case "tool-output-denied":
+                    emit({
+                      type: "tool-result", toolCallId: part.toolCallId,
+                      toolName: part.toolName, isError: part.type !== "tool-result",
+                      ...(input.host && part.type === "tool-result" && { output: part.output }),
+                    });
+                    break;
+                  case "tool-approval-request":
+                    if (!part.isAutomatic) {
+                      if (!input.host) throw new Error("Interactive tool approval is unsupported");
+                      responses.push({
+                        type: "tool-approval-response", approvalId: part.approvalId,
+                        approved: await input.host.approve(part.toolCall, signal),
+                      });
+                    }
+                    break;
+                  case "error":
+                    throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
+                  case "abort":
+                    throw new Error("Harness turn aborted");
+                  case "finish-step":
+                    if (input.host) emit({
+                      type: "usage",
+                      ...(part.usage.inputTokens === undefined ? {} : { inputTokens: part.usage.inputTokens }),
+                      ...(part.usage.outputTokens === undefined ? {} : { outputTokens: part.usage.outputTokens }),
+                    });
+                    break;
+                  case "finish":
+                    finishReason = part.finishReason;
+                    break;
+                }
               }
+              signal.throwIfAborted();
+              if (!responses.length) {
+                if (!finishReason || finishReason === "error") throw new Error("Incomplete harness turn");
+                emit({ type: "finish", finishReason });
+                break;
+              }
+              // A trailing tool message continues the suspended V2 turn without replaying its prompt.
+              nextPrompt = [{ role: "tool", content: responses }];
             }
-            signal.throwIfAborted();
-            if (!finishReason || finishReason === "error") throw new Error("Incomplete harness turn");
-            emit({ type: "finish", finishReason });
             state = "finished";
           } finally {
             signal.removeEventListener("abort", cancel);

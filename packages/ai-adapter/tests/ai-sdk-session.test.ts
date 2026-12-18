@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -293,6 +293,58 @@ it("delivers steering after a running AI SDK tool call", async () => {
     expect(JSON.stringify(mockModel.doStreamCalls[1]?.prompt)).toContain("new input during inference");
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toContain("steered-answer");
+    await session.exportCheckpoint();
+  } finally {
+    await session?.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])("continues the same turn after a V2 tool decision (approved: %s)", async (approved) => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-approval-"));
+  const file = join(workspace, "approved.txt");
+  const token = randomBytes(32).toString("base64url");
+  const usage = {
+    inputTokens: { total: 6, noCache: 6, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 3, text: 3, reasoning: 0 },
+  };
+  const mockModel = new MockLanguageModelV4({
+    provider: "linksense",
+    modelId: model,
+    doStream: [{
+      stream: convertArrayToReadableStream([
+        { type: "stream-start", warnings: [] },
+        { type: "tool-call", toolCallId: "gate", toolName: "bash", input: '{"command":"touch approved.txt"}' },
+        { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage },
+      ]),
+    }, {
+      stream: convertArrayToReadableStream([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "text" },
+        { type: "text-delta", id: "text", delta: "done" },
+        { type: "text-end", id: "text" },
+        { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
+      ]),
+    }],
+  });
+  mockState.provider = new MockProviderV4({ languageModels: { [model]: mockModel } });
+  const approve = vi.fn().mockResolvedValue(approved);
+  let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
+  const emitted: HarnessTurnEvent[] = [];
+  try {
+    session = (await openAiSdkSession({
+      sessionId: randomUUID(), workspace, model,
+      signal: AbortSignal.timeout(15_000),
+      gatewayBaseUrl: "http://127.0.0.1:4321/v1", gatewayToken: token,
+      reasoningEffort: "low",
+      host: { tools: {}, policy: { status: "user-approval" }, imageInput: false, environment: { HOME: workspace }, approve },
+    })).session;
+    await session.stream({ prompt: "use the fixture tool", emit: part => emitted.push(part) });
+    expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ toolName: "bash", toolCallId: "gate" }), expect.any(AbortSignal));
+    if (approved) await expect(access(file)).resolves.toBeUndefined();
+    else await expect(access(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(emitted.at(-1)).toMatchObject({ type: "finish", finishReason: "stop" });
+    expect(JSON.stringify(mockModel.doStreamCalls[1]?.prompt).split("use the fixture tool")).toHaveLength(2);
     await session.exportCheckpoint();
   } finally {
     await session?.close();

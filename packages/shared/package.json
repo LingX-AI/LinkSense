@@ -7,6 +7,12 @@
   "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
+    "./ai-harness": {
+      "types": "./src/ai-harness.ts",
+      "development": "./src/ai-harness.ts",
+      "import": "./dist/ai-harness.js",
+      "require": "./dist/ai-harness.js"
+    },
     "./model-gateway": {
       "types": "./src/model-gateway/index.ts",
       "development": "./src/model-gateway/index.ts",

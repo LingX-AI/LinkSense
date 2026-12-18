@@ -12,6 +12,7 @@ import {
 import { constants } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 import type {
   HarnessV2NetworkSandboxSession,
@@ -40,6 +41,7 @@ type WorkspaceSandboxOptions = {
   processEnvironment?: Readonly<Record<string, string>>;
   /** Keep the host environment out of an in-process, multi-session caller. */
   inheritProcessEnvironment?: boolean;
+  bashPath?: string | undefined;
 };
 
 const maxCommandOutputBytes = 1024 * 1024;
@@ -96,6 +98,21 @@ export function createWorkspaceSandbox(
   options: WorkspaceSandboxOptions = {},
 ): WorkspaceSandboxSession {
   const root = resolve(workspace);
+  const windows = process.platform === "win32";
+  const shell = windows ? options.bashPath : "/bin/bash";
+  if (!shell || !isAbsolute(shell)) throw new Error("HARNESS_WINDOWS_BASH_REQUIRED");
+  const sandboxRoot = windows ? toWindowsSandboxPath(root) : root;
+  const native = (path: string) => windows ? fromWindowsSandboxPath(path) : path;
+  const processEnvironment = options.processEnvironment === undefined ? undefined : {
+    ...options.processEnvironment,
+    ...(windows && options.processEnvironment.HOME && {
+      HOME: toWindowsSandboxPath(options.processEnvironment.HOME),
+      USERPROFILE: options.processEnvironment.HOME,
+      // Git Bash otherwise converts loopback URLs and JSON-bearing arguments heuristically.
+      MSYS2_ARG_CONV_EXCL: "*",
+    }),
+  };
+  const running = new Set<() => Promise<void>>();
   const requestTransformations: HarnessV2RequestTransformation[] = [];
   const gateway = options.modelGatewayBaseUrl ? new URL(options.modelGatewayBaseUrl) : undefined;
   if (gateway && (gateway.protocol !== "http:" || gateway.hostname !== "127.0.0.1" ||
@@ -107,7 +124,8 @@ export function createWorkspaceSandbox(
 
   const resolvePath = (target: string): string => {
     if (target.includes("\0")) throw new Error("path contains a NUL byte");
-    return isAbsolute(target) ? resolve(target) : resolve(root, target);
+    const path = native(target);
+    return isAbsolute(path) ? resolve(path) : resolve(root, path);
   };
   const isMissing = (error: unknown): boolean =>
     (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -225,26 +243,32 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
-    const child = spawn("/bin/bash", ["-c", input.command], {
+    const child = spawn(shell, ["-c", input.command], {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
       env: {
         ...(options.inheritProcessEnvironment === false ? {} : process.env),
-        ...options.processEnvironment,
+        ...processEnvironment,
         ...options.toolEnvironment,
         ...(input.env ?? {}),
+        ...(windows && input.env?.CODEX_HOME && { CODEX_HOME: native(input.env.CODEX_HOME) }),
       },
-      detached: true,
+      windowsHide: true,
+      detached: !windows,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let closed = false;
-    const killGroup = (): void => {
+    let stopping: Promise<void> | undefined;
+    const killGroup = async (): Promise<void> => {
       if (closed || child.pid === undefined) return;
+      if (windows) return stopping ??= killWindowsProcessTree(child);
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
     };
+    const onAbort = () => { void killGroup().catch(() => undefined); };
+    running.add(killGroup);
     const exited = new Promise<{ exitCode: number }>((resolveExit, reject) => {
       child.once("exit", (code, signal) => {
         if (input.abortSignal?.aborted) {
@@ -258,27 +282,30 @@ export function createWorkspaceSandbox(
     });
     child.once("close", () => {
       closed = true;
-      input.abortSignal?.removeEventListener("abort", killGroup);
+      running.delete(killGroup);
+      input.abortSignal?.removeEventListener("abort", onAbort);
     });
     exited.catch(() => undefined);
-    input.abortSignal?.addEventListener("abort", killGroup, { once: true });
-    if (input.abortSignal?.aborted) killGroup();
+    input.abortSignal?.addEventListener("abort", onAbort, { once: true });
+    if (input.abortSignal?.aborted) onAbort();
     return {
       ...(child.pid === undefined ? {} : { pid: child.pid }),
       stdout: Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
       stderr: Readable.toWeb(child.stderr!) as ReadableStream<Uint8Array>,
       stdin: Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
       wait: () => exited,
-      kill: async () => {
-        killGroup();
-      },
+      kill: killGroup,
     };
   };
 
+  const stop = async () => {
+    await Promise.allSettled([...running].map(kill => kill()));
+    await closeLocalProxy();
+  };
   const sandbox: WorkspaceSandboxSession = {
     id,
     description,
-    defaultWorkingDirectory: root,
+    defaultWorkingDirectory: sandboxRoot,
     ports: [],
     async getPortEndpoint() {
       throw new Error("Local workspace sandbox does not expose ports");
@@ -286,8 +313,8 @@ export function createWorkspaceSandbox(
     async getPortUrl() {
       throw new Error("Local workspace sandbox does not expose ports");
     },
-    stop: closeLocalProxy,
-    destroy: closeLocalProxy,
+    stop,
+    destroy: stop,
     restricted: () => sandbox,
     async readFile(options) {
       options.abortSignal?.throwIfAborted();

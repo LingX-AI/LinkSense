@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf93b15cc46 100644
+index d45fca9..e1f1fed 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,5 +1,5 @@
@@ -57,13 +57,25 @@ index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf9
  }
  //#endregion
  //#region src/codex-builtin-tools.ts
-@@ -1170,3 +1166,3 @@
- 			["project_root_markers", []],
+@@ -1149,0 +1146,4 @@
++function nativeWindowsPath(path) {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
+@@ -1171,1 +1171,1 @@
 -			[`projects.${toToml(workDir)}.trust_level`, "untrusted"],
-+			["projects", { [workDir]: { trust_level: "untrusted" } }],
- 			["notify", []],
++			["projects", { [nativeWindowsPath(workDir)]: { trust_level: "untrusted" } }],
+@@ -1174,1 +1174,1 @@
+-			["log_dir", `${codexHome}/log`]
++			["log_dir", `${nativeWindowsPath(codexHome)}/log`]
+@@ -2093,1 +2093,1 @@
+-				cwds: [workDir],
++				cwds: [nativeWindowsPath(workDir)],
+@@ -3033,1 +3033,1 @@
+-			cwd: workDir,
++			cwd: nativeWindowsPath(workDir),
 diff --git a/src/codex-binary.ts b/src/codex-binary.ts
-index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28fb05334c 100644
+index a8cf43e..8de0971 100644
 --- a/src/codex-binary.ts
 +++ b/src/codex-binary.ts
 @@ -1,12 +1,10 @@
@@ -136,10 +148,61 @@ index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28
 +    : 'codex';
  }
 diff --git a/src/codex-command.ts b/src/codex-command.ts
+index d02ccda..fe1175a 100644
 --- a/src/codex-command.ts
 +++ b/src/codex-command.ts
-@@ -147,3 +147,3 @@
+@@ -73,6 +73,11 @@ type TomlValue =
+  * line, which tells the app-server of the session apart from other
+  * processes.
+  */
++export function nativeWindowsPath(path: string): string {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
++
+ export function getCodexCommand(options: {
+   /**
+    * Absolute path of the `codex` binary.
+@@ -145,10 +150,10 @@ export function getCodexCommand(options: {
+     ]),
+     ['features.default_mode_request_user_input', true],
      ['project_root_markers', []],
 -    [`projects.${toToml(workDir)}.trust_level`, 'untrusted'],
-+    ['projects', { [workDir]: { trust_level: 'untrusted' } }],
++    ['projects', { [nativeWindowsPath(workDir)]: { trust_level: 'untrusted' } }],
      ['notify', []],
+     ['project_doc_max_bytes', 0],
+-    ['log_dir', `${codexHome}/log`],
++    ['log_dir', `${nativeWindowsPath(codexHome)}/log`],
+   ];
+   return [
+     executablePath,
+diff --git a/src/codex-drive.ts b/src/codex-drive.ts
+index a6fbf1a..339096b 100644
+--- a/src/codex-drive.ts
++++ b/src/codex-drive.ts
+@@ -53,6 +53,7 @@ import {
+   APP_SERVER_TYPE,
+   getAppServerCommand,
+   getCodexCommand,
++  nativeWindowsPath,
+ } from './codex-command';
+ import {
+   createCodexDynamicTools,
+@@ -1459,7 +1460,7 @@ export class CodexDrive {
+     });
+     const params = {
+       model: getModel({ settings, provider }),
+-      cwd: workDir,
++      cwd: nativeWindowsPath(workDir),
+       approvalPolicy: 'untrusted',
+       sandbox: 'danger-full-access',
+       config,
+diff --git a/src/codex-skills.ts b/src/codex-skills.ts
+--- a/src/codex-skills.ts
++++ b/src/codex-skills.ts
+@@ -6,1 +6,1 @@
+-import { toToml } from './codex-command';
++import { nativeWindowsPath, toToml } from './codex-command';
+@@ -233,1 +233,1 @@
+-        params: { cwds: [workDir], forceReload: true },
++        params: { cwds: [nativeWindowsPath(workDir)], forceReload: true },

@@ -1,7 +1,7 @@
 {
   "name": "@linksense/desktop-next",
   "version": "0.1.0",
-  "description": "The LinkSense desktop app for local Codex and LinkSense Cloud tasks.",
+  "description": "LinkSense desktop app for local agents and LinkSense Cloud tasks.",
   "author": "LinkSense",
   "private": true,
   "license": "Apache-2.0",
@@ -13,14 +13,14 @@
     "prepare:fonts": "node scripts/prepare-desktop-font.mjs",
     "prepare:computer": "node scripts/prepare-computer-runtime.mjs",
     "prepare:permission-guide": "node scripts/prepare-permission-guide.mjs",
-    "dev": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite dev",
+    "dev": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && node scripts/prepare-harness.mjs && pnpm build:core && electron-vite dev",
     "build:shared": "pnpm --filter @linksense/ai-adapter... build",
     "build:core": "cargo build --release --manifest-path core/Cargo.toml",
     "build:core:win": "node scripts/build-core-win.mjs",
     "prepare:fonts:win": "node scripts/prepare-desktop-font.mjs win32",
     "prepare:computer:win": "node scripts/prepare-computer-runtime.mjs win32 x64",
-    "build": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && pnpm build:core && electron-vite build",
-    "build:win": "pnpm prepare:fonts:win && pnpm prepare:computer:win && pnpm build:shared && pnpm build:core:win && electron-vite build --mode win32",
+    "build": "pnpm prepare:fonts && pnpm prepare:computer && pnpm prepare:permission-guide && pnpm build:shared && node scripts/prepare-harness.mjs && pnpm build:core && electron-vite build",
+    "build:win": "pnpm prepare:fonts:win && pnpm prepare:computer:win && pnpm build:shared && node scripts/prepare-harness.mjs win32 && pnpm build:core:win && electron-vite build --mode win32",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "pnpm typecheck",
     "test": "node --test --experimental-strip-types test/*.test.ts",
@@ -30,10 +30,8 @@
     "cloud-acceptance": "node scripts/cloud-acceptance.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.352",
     "@modelcontextprotocol/sdk": "1.32.2",
     "mammoth": "1.12.2",
-    "pi-acp": "0.0.36",
     "smol-toml": "1.9.1",
     "tar": "8.1.7",
     "ufo": "^1.6.4"

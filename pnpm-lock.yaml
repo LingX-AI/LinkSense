@@ -233,9 +233,9 @@ overrides:
   exceljs>uuid: 11.1.1
 
 patchedDependencies:
-  '@ai-sdk/harness-claude-code@2.0.6': 315417e24034c7b947b8bcd7d646b01375355d5eb191a79ca2ac2748779d9714
-  '@ai-sdk/harness-codex@2.0.6': 06bfbbe2a3e3198983fad39810a311acc7907ec5fa73b72cfec065b947baea24
-  '@ai-sdk/harness-pi@2.0.6': 763fb4e18a0e9ba525d1001a8c4438ad276184a25df3264e7b818065dcd92862
+  '@ai-sdk/harness-claude-code@2.0.6': 198794555e5876e0611f4821c09e125bca1cd19a12dff33cee24af6a3ac850fd
+  '@ai-sdk/harness-codex@2.0.6': 0e5e965fee72815f36f6168badc72cb7554530a25e204898dd0d0900d679c97e
+  '@ai-sdk/harness-pi@2.0.6': 789559459ef8bf7de75b6e8c863e119f466696f73b088695dcf9e607f5987b13
   '@ai-sdk/harness@2.0.6': f3f34a2a5cc47dc55095948baf1a7ab373f4d29cd79abba184d40710e463e884
   '@easyops-cn/docusaurus-search-local@0.55.3': 800fea686fe5507bff31254efd248c4c0442952b5d653b404adcd24a9e65d8be
   '@extend-ai/react-xlsx@0.14.1': 9a8122e54fbc4b5a86920d5c8a680087ba7ba9a6abc4b3edd7a2b78e19d505d9
@@ -616,18 +616,12 @@ importers:
 
   apps/desktop-next:
     dependencies:
-      '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.352
-        version: 0.3.352(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.7)
       mammoth:
         specifier: 1.12.2
         version: 1.12.2
-      pi-acp:
-        specifier: 0.0.36
-        version: 0.0.36
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
@@ -1245,13 +1239,13 @@ importers:
         version: 1.0.6(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-claude-code':
         specifier: 2.0.6
-        version: 2.0.6(patch_hash=315417e24034c7b947b8bcd7d646b01375355d5eb191a79ca2ac2748779d9714)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.2)(zod@4.6.7)
+        version: 2.0.6(patch_hash=198794555e5876e0611f4821c09e125bca1cd19a12dff33cee24af6a3ac850fd)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-codex':
         specifier: 2.0.6
-        version: 2.0.6(patch_hash=06bfbbe2a3e3198983fad39810a311acc7907ec5fa73b72cfec065b947baea24)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
+        version: 2.0.6(patch_hash=0e5e965fee72815f36f6168badc72cb7554530a25e204898dd0d0900d679c97e)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-pi':
         specifier: 2.0.6
-        version: 2.0.6(patch_hash=763fb4e18a0e9ba525d1001a8c4438ad276184a25df3264e7b818065dcd92862)(@aws-sdk/credential-provider-web-identity@3.972.93)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@6.29.1)(ws@8.23.2)(zod@4.6.7)
+        version: 2.0.6(patch_hash=789559459ef8bf7de75b6e8c863e119f466696f73b088695dcf9e607f5987b13)(@aws-sdk/credential-provider-web-identity@3.972.93)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@6.29.1)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/openai':
         specifier: 4.0.140
         version: 4.0.140(zod@4.6.7)
@@ -1338,11 +1332,6 @@ packages:
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
-
-  '@agentclientprotocol/sdk@0.26.0':
-    resolution: {integrity: sha512-ialrcI+RzKOYe+fw+TfpyTdRmEoqIkXLlwbTi6XgaXXfdhNcdod7TmE1VsTnG3yTlox8TMTSMQgWbLLbz3r86Q==}
-    peerDependencies:
-      zod: ^3.25.0 || ^4.0.0
 
   '@ai-sdk/alibaba@2.0.103':
     resolution: {integrity: sha512-VLP+lRjGzxvS16RgJNPQJxpOcigvw2VgMTG9jvD9jxGf+OvhyV0zUsWfQTvGztdZsdWAZGLDgsPpcwGBgMVfzQ==}
@@ -11340,11 +11329,6 @@ packages:
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
 
-  pi-acp@0.0.36:
-    resolution: {integrity: sha512-/v+bzVxkHApmPWMbd1lVlN2DlgoWZ1mB/nYp3KqSvEkTpT0hT3ydv5c/5zsi6pCc5pjXKGN/nav/8hks6k8Dqg==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -14209,10 +14193,6 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@agentclientprotocol/sdk@0.26.0(zod@4.6.7)':
-    dependencies:
-      zod: 4.6.7
-
   '@ai-sdk/alibaba@2.0.103(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
@@ -14337,7 +14317,7 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@ai-sdk/harness-claude-code@2.0.6(patch_hash=315417e24034c7b947b8bcd7d646b01375355d5eb191a79ca2ac2748779d9714)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.2)(zod@4.6.7)':
+  '@ai-sdk/harness-claude-code@2.0.6(patch_hash=198794555e5876e0611f4821c09e125bca1cd19a12dff33cee24af6a3ac850fd)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.2)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/harness': 2.0.6(patch_hash=f3f34a2a5cc47dc55095948baf1a7ab373f4d29cd79abba184d40710e463e884)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/mcp': 2.0.119(zod@4.6.7)
@@ -14357,7 +14337,7 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@ai-sdk/harness-codex@2.0.6(patch_hash=06bfbbe2a3e3198983fad39810a311acc7907ec5fa73b72cfec065b947baea24)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)':
+  '@ai-sdk/harness-codex@2.0.6(patch_hash=0e5e965fee72815f36f6168badc72cb7554530a25e204898dd0d0900d679c97e)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/harness': 2.0.6(patch_hash=f3f34a2a5cc47dc55095948baf1a7ab373f4d29cd79abba184d40710e463e884)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/mcp': 2.0.119(zod@4.6.7)
@@ -14372,7 +14352,7 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@ai-sdk/harness-pi@2.0.6(patch_hash=763fb4e18a0e9ba525d1001a8c4438ad276184a25df3264e7b818065dcd92862)(@aws-sdk/credential-provider-web-identity@3.972.93)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@6.29.1)(ws@8.23.2)(zod@4.6.7)':
+  '@ai-sdk/harness-pi@2.0.6(patch_hash=789559459ef8bf7de75b6e8c863e119f466696f73b088695dcf9e607f5987b13)(@aws-sdk/credential-provider-web-identity@3.972.93)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@11.3.4(supports-color@8.1.1))(supports-color@8.1.1)(undici@6.29.1)(ws@8.23.2)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/harness': 2.0.6(patch_hash=f3f34a2a5cc47dc55095948baf1a7ab373f4d29cd79abba184d40710e463e884)(@aws-sdk/credential-provider-web-identity@3.972.93)(@opentelemetry/api@1.10.0)(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/provider': 4.0.43
@@ -26757,12 +26737,6 @@ snapshots:
   pgpass@1.0.5:
     dependencies:
       split2: 4.2.0
-
-  pi-acp@0.0.36:
-    dependencies:
-      '@agentclientprotocol/sdk': 0.26.0(zod@4.6.7)
-      cross-spawn: 7.1.2
-      zod: 4.6.7
 
   picocolors@1.1.1: {}
 
