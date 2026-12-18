@@ -12,10 +12,8 @@ directories:
 files:
   - out/**/*
   - package.json
-  # Use the Node DOCX converter and the browser client, without their Web builds or test runner.
+  # Use the Node DOCX converter without its Web build.
   - "!node_modules/mammoth/mammoth.browser*.js"
-  - "!node_modules/playwright/lib/{transform,matchers,runner,worker,loader}/**"
-  - "!node_modules/playwright-core/lib/vite/{dashboard,traceViewer,htmlReport}/**"
   - "!node_modules/**/*.{ts,cts,mts,map}"
   - "!node_modules/libphonenumber-js{,/**}"
   - "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*{,/**}"
@@ -41,8 +39,8 @@ mac:
   gatekeeperAssess: false
   extendInfo:
     NSAppleEventsUsageDescription: LinkSense uses Automation only when a task is allowed to operate another app.
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  entitlements: native/entitlements.mac.plist
+  entitlementsInherit: native/entitlements.mac.plist
   target:
     - target: dmg
     - target: zip
