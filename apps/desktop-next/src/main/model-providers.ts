@@ -563,7 +563,7 @@ export function anthropicBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/v1$/u, '')
 }
 
-function providerHeaders(key: string, protocol: ProviderProtocol, auth?: 'bearer' | 'api-key'): Record<string, string> {
+export function providerHeaders(key: string, protocol: ProviderProtocol, auth?: 'bearer' | 'api-key'): Record<string, string> {
   if (protocol === 'anthropic-messages') return {
     'anthropic-version': '2023-06-01',
     ...(key ? auth === 'api-key' ? { 'x-api-key': key } : { Authorization: `Bearer ${key}` } : {}),

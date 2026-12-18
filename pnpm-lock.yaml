@@ -697,6 +697,9 @@ importers:
       eslint-plugin-react-hooks:
         specifier: ^7.1.1
         version: 7.1.1(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
+      eventsource-parser:
+        specifier: 3.1.1
+        version: 3.1.1
       fast-xml-parser:
         specifier: 5.10.1
         version: 5.10.1
