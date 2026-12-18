@@ -112,7 +112,7 @@ try {
   await page.evaluate(async port => {
     localStorage.setItem('linksense.language', 'en-US')
     await window.linksense.saveModelProviders({
-      activeId: 'fixture', followServerModel: false, providers: [{
+      activeId: 'fixture', providers: [{
         id: 'fixture', name: 'Fixture', baseUrl: `http://127.0.0.1:${port}/v1`,
         defaultModel: 'gpt-5', models: [{ id: 'gpt-5', name: 'Fixture model' }],
       }],

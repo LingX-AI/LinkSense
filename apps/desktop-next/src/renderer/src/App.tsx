@@ -61,7 +61,7 @@ import type {
 import { runningMessageActionKey, runningMessageDelivery, type MessageDelivery } from './useComposer'
 import { titleFrom } from './format'
 import { ButtonTooltip } from './ButtonTooltip'
-import type { DraftState } from './providerForm'
+import { configuredModels, type DraftState } from './providerForm'
 import { Settings } from './Settings'
 import { SettingsNavigation, useSettingsSearch, type SettingsCategory } from './SettingsNavigation'
 import type { CloudResource } from './cloudResources'
@@ -296,7 +296,7 @@ export function App() {
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [modelProviders, setModelProviders] = useState<ModelProviderSettingsSummary | null>(null)
   const [modelSources, setModelSources] = useState<Record<string, string>>({})
-  const sourceSwitches = useRef(new Map<string, { providerId: string; modelId?: string; retried: boolean }>())
+  const sourceSwitches = useRef(new Map<string, { providerId: string; modelId: string; retried: boolean }>())
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
   const connectionRetries = useRef(new Set<string>())
@@ -848,8 +848,8 @@ export function App() {
           const pending = sourceSwitches.current.get(key)
           const model = c.options.find(option => option.type === 'select' && option.category === 'model')
           if (pending && pending.providerId === providerId &&
-              (!pending.modelId || (model?.type === 'select' &&
-                model.current_value === nativeSharedModelValue(c.agent, providerId, pending.modelId)))) {
+              model?.type === 'select' &&
+                model.current_value === nativeSharedModelValue(c.agent, providerId, pending.modelId)) {
             finishSourceSwitch(key)
           }
           return
@@ -887,9 +887,6 @@ export function App() {
         `Core exited (code ${exit.code ?? '-'}, signal ${exit.signal ?? '-'}). Restart LinkSense.`,
       )
     })
-    const offRestarted = window.linksense.onCoreRestarted(() => {
-      window.location.reload()
-    })
     return () => {
       listening = false
       if (scheduled !== null) cancelAnimationFrame(scheduled)
@@ -897,7 +894,6 @@ export function App() {
       offPermission()
       offElicitation()
       offExit()
-      offRestarted()
     }
   }, [applyCommandEvent, bumpTask, fail, finishSourceSwitch, markTaskWorking, refreshLocalQueue, setPermission, setElicitation])
 
@@ -975,7 +971,7 @@ export function App() {
 
   const [preparedTask, setPreparedTask] = useState<string | null>(null)
   useEffect(() => {
-    if (!taskId || !agent || taskId !== preparedTask) return
+    if (!taskId || !agent || taskId !== preparedTask || configRequests.current.has(pairKey(taskId, agent))) return
     request('agent.connect', { task_id: taskId, agent }).catch(fail)
   }, [taskId, agent, preparedTask, fail])
 
@@ -984,13 +980,13 @@ export function App() {
     if (!taskId || !agent || taskId !== preparedTask || cloudOpen) return
     const status = statuses[pairKey(taskId, agent)]
     if (status?.state === 'exited' && (magpieFailureSchema.safeParse(status.detail).success ||
-        status.detail?.startsWith('MODEL_PROVIDER_') || status.detail === 'CLI_MODEL_CONFIG_INVALID')) {
+        status.detail?.startsWith('MODEL_PROVIDER_'))) {
       request('agent.connect', { task_id: taskId, agent }).catch(fail)
     }
   })
   useEffect(() => {
     if (activeView === 'chat') reconnectGateway()
-  }, [activeView])
+  }, [activeView, modelProviders])
 
   const updateSidebarOpen = useCallback((open: boolean) => {
     setSidebarOpen(open)
@@ -1577,7 +1573,7 @@ export function App() {
       if (!taskId || taskRef.current !== taskId) return
       const key = pairKey(taskId, target)
       const option = configs[key]?.find(candidate => candidate.id === configId && candidate.type === 'select')
-      const preferenceCategory: AgentConfigCategory | null = option?.category === 'mode' || option?.category === 'model'
+      const preferenceCategory: AgentConfigCategory | null = option?.category === 'mode'
         ? option.category : null
       const pending = configRequests.current
       if (pending.has(key)) return
@@ -1591,7 +1587,7 @@ export function App() {
           config_id: configId,
           value,
         })
-        if (preferenceCategory && typeof value === 'string' && (preferenceCategory !== 'model' || !modelSources[key])) {
+        if (preferenceCategory && typeof value === 'string') {
           saveAgentConfigPreference(localStorage, target, preferenceCategory, value)
         }
       } catch (err) {
@@ -1601,12 +1597,13 @@ export function App() {
         setConfiguringSessions(new Set(pending))
       }
     },
-    [taskId, configs, fail, modelSources],
+    [taskId, configs, fail],
   )
 
-  const chooseModelSource = useCallback(async (target: AgentId, providerId: string, modelId?: string) => {
-    if (!taskId || !draft || taskRef.current !== taskId) return
+  const chooseModelSource = useCallback(async (target: AgentId, providerId: string, modelId: string) => {
+    if (!taskId || taskRef.current !== taskId) return
     const key = pairKey(taskId, target)
+    if (!draft && statuses[key]?.detail !== 'MODEL_PROVIDER_SELECTION_REQUIRED') return
     if (configRequests.current.has(key)) return
     configRequests.current.add(key)
     sourceSwitches.current.set(key, { providerId, modelId, retried: false })
@@ -1614,34 +1611,26 @@ export function App() {
     setError(null)
     try {
       await request('agent.select_model_source', {
-        task_id: taskId, agent: target, provider_id: providerId, ...(modelId ? { model_id: modelId } : {}),
+        task_id: taskId, agent: target, provider_id: providerId, model_id: modelId,
       })
       setPreparedTask(taskId)
     } catch (error) {
       finishSourceSwitch(key)
       if (taskRef.current === taskId) fail(error)
     }
-  }, [taskId, draft, fail, finishSourceSwitch])
+  }, [taskId, draft, statuses, fail, finishSourceSwitch])
 
   useEffect(() => {
     if (!taskId || !draft || !agent) return
     const key = pairKey(taskId, agent)
     if (configRequests.current.has(key)) return
-    for (const category of ['mode', 'model'] as const) {
-      if (category === 'model' && modelSources[key]) continue
-      const target = configPreferenceToApply(
-        configs[key],
-        category,
-        readAgentConfigPreference(localStorage, agent, category),
-      )
-      if (!target) continue
-      const syncKey = `${key}:${category}:${target.configId}:${target.value}`
-      if (configPreferenceSync.current.has(syncKey)) continue
-      configPreferenceSync.current.add(syncKey)
-      void setConfig(agent, target.configId, target.value)
-      return
-    }
-  }, [agent, configs, draft, modelSources, setConfig, taskId])
+    const target = configPreferenceToApply(configs[key], 'mode', readAgentConfigPreference(localStorage, agent, 'mode'))
+    if (!target) return
+    const syncKey = `${key}:mode:${target.configId}:${target.value}`
+    if (configPreferenceSync.current.has(syncKey)) return
+    configPreferenceSync.current.add(syncKey)
+    void setConfig(agent, target.configId, target.value)
+  }, [agent, configs, draft, setConfig, taskId])
 
   const resolvePermission = useCallback(
     (optionId: string | null) => {
@@ -1667,7 +1656,7 @@ export function App() {
     ? Object.fromEntries(available.map((a) => [a.id, configs[pairKey(taskId, a.id)] ?? null]))
     : {}
   const modelOption = agent ? optionsByAgent[agent]?.find(option => option.type === 'select' && option.category === 'model') : undefined
-  const sessionModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(agent, modelOption) : undefined
+  const sessionModel = agent && modelOption?.type === 'select' ? displayedCurrentModel(modelOption) : undefined
   const compactionOption = agent === 'claude' && taskId
     ? configs[pairKey(taskId, agent)]?.find(option => option.type === 'select' && option.id === 'auto_compact_window')
     : undefined
@@ -1909,14 +1898,6 @@ export function App() {
       case 'models':
         if (activeView === 'settings') changeSettings('models')
         else openDesktopSettings('models')
-        break
-      case 'config':
-        if (target === 'codex' || target === 'claude') {
-          void window.linksense.revealAgentModelConfig(target).catch(() => setError(t('settings.localProviders.configOpenFailed')))
-        }
-        break
-      case 'login-guide':
-        void browser.open(target === 'dsh' ? `${DSH_DESKTOP_GUIDE}#startup-onboarding` : PROVIDER_SETUP_URLS[target]).catch(fail)
         break
       case 'retry': {
         if (!taskId || taskRef.current !== taskId || agent !== target || cloudOpen || workingTasks.has(taskId)) return
@@ -2326,6 +2307,13 @@ export function App() {
                       draftAgent={draft ? draftAgent ?? undefined : undefined}
                       onChooseAgent={next => {
                         if (!draft || !taskId || taskRef.current !== taskId || !isAvailable(next)) return
+                        if (agent && next !== agent && modelOption?.type === 'select') {
+                          const providerId = modelSources[pairKey(taskId, agent)]
+                          const provider = modelProviders?.providers.find(item => item.id === providerId)
+                          const current = configuredModels(provider).find(candidate =>
+                            nativeSharedModelValue(agent, providerId, candidate.id) === modelOption.current_value)
+                          if (current) void chooseModelSource(next, providerId, current.id)
+                        }
                         chooseDefaultProvider(next)
                         setDraftAgent(next)
                         setPreparedTask(taskId)

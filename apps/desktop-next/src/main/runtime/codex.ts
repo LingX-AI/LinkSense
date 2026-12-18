@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module'
-import { z } from 'zod'
 import { contextCompactedEvent } from '../../shared/context-usage.ts'
 import { runtimeModelFailureSchema } from '../../shared/model-providers.ts'
 import { JsonRpcProcess } from './json-rpc.ts'
@@ -37,7 +36,6 @@ const browserApproval = {
   reason: 'The task requested an action in the built-in browser.',
 }
 
-const inputModalities = z.array(z.enum(['text', 'image', 'audio'])).nonempty()
 const sideChatOverrides = [
   'approval_policy="never"', 'sandbox_mode="read-only"', 'web_search="disabled"',
   'features.shell_tool=false', 'features.shell_snapshot=false', 'features.apply_patch_freeform=false',
@@ -54,15 +52,7 @@ const sideChatOverrides = [
 export function providerModelChoices(
   native: ObjectValue[],
   catalog: CodexModelConfig['catalog'],
-  nativeProvider = true,
 ): ObjectValue[] {
-  if (!catalog) return native.map(({ _meta, ...model }) => {
-    if (!nativeProvider) return model
-    const inputs = inputModalities.safeParse(model.inputModalities)
-    return inputs.success
-      ? { ...model, _meta: { supportsImageInput: inputs.data.includes('image') } }
-      : model
-  })
   const byId = new Map(native.map(model => [model.id, model]))
   return catalog.map(choice => {
     const { _meta, inputModalities: _inputs, ...defaults } = byId.get(choice.id) ?? {}
@@ -76,21 +66,14 @@ export function providerModelChoices(
       meta.supportsImageInput = choice.supportsImageInput
     }
     if (Object.keys(meta).length) model._meta = meta
-    if ('reasoning' in choice && choice.reasoning) {
+    if (choice.reasoning) {
       return {
         ...model,
         supportedReasoningEfforts: choice.reasoning.levels.map(reasoningEffort => ({ reasoningEffort })),
         defaultReasoningEffort: choice.reasoning.defaultLevel,
       }
     }
-    if (!('supported_reasoning_efforts' in choice)) return model
-    // LinkSense IDs need not occur in model/list. The relay defines their supported levels.
-    return {
-      ...model,
-      supportedReasoningEfforts: choice.supported_reasoning_efforts.map(reasoningEffort => ({ reasoningEffort })),
-      defaultReasoningEffort: choice.default_reasoning_effort,
-      selectedReasoningEffort: choice.selected_reasoning_effort,
-    }
+    return model
   })
 }
 
@@ -134,9 +117,7 @@ export class CodexDriver implements NativeDriver {
     this.values = { ...(p.sessionId ? {} : { mode: 'auto' }), ...p.config,
       ...(this.sideChatEnv ? { mode: 'read-only' } : {}) }
     const binary = env.LINKSENSE_CODEX_BIN
-    const reply = env.LINKSENSE_DATA_DIR
-      ? await this.sink.request('model-provider.resolve', {}, AbortSignal.timeout(60_000))
-      : { args: [], apiKey: null }
+    const reply = await this.sink.request('model-provider.resolve', {}, AbortSignal.timeout(60_000))
     const failure = runtimeModelFailureSchema.safeParse(object(reply).error)
     if (failure.success) throw new Error(failure.data)
     const resolved = codexModelConfigSchema.safeParse(reply)
@@ -179,20 +160,15 @@ export class CodexDriver implements NativeDriver {
     let cursor: unknown = undefined
     do {
       const models = await this.rpc.request('model/list', {
-        includeHidden: !modelConfig.catalog,
+        includeHidden: false,
         ...(cursor ? { cursor } : {}),
       })
       this.models.push(...array(models.data))
       cursor = models.nextCursor
     } while (cursor)
-    // Custom providers with no catalog still receive model/list, but those modalities
-    // describe the built-in endpoint, not the user's URL.
-    this.models = providerModelChoices(this.models, modelConfig.catalog,
-      !modelConfig.args.some(arg => arg.startsWith('model_provider=')))
-    if (this.values.model && !this.models.some(m => m.id === this.values.model || m.model === this.values.model)) {
-      delete this.values.model
-      delete this.values.thought_level
-    }
+    this.models = providerModelChoices(this.models, modelConfig.catalog)
+    if (this.values.model && this.values.model !== modelConfig.defaultModel) delete this.values.thought_level
+    this.values.model = modelConfig.defaultModel
     const servers = await this.linkedMcp?.() ?? {}
     const opened = await this.rpc.request(
       p.sessionId ? 'thread/resume' : 'thread/start',
@@ -245,18 +221,8 @@ export class CodexDriver implements NativeDriver {
       sandboxPolicy: opened.sandbox,
     }
     if (!this.threadId) throw new Error('Codex returned no thread ID')
-    this.values.model ??=
-      opened.model ??
-      this.models.find((m) => !m.hidden && m.isDefault)?.id ??
-      this.models.find((m) => !m.hidden)?.id
-    // A CLI default or resumed thread can use a hidden model. Keep its
-    // capabilities without offering unrelated hidden entries in the picker.
-    if (!modelConfig.catalog) {
-      const active = this.model()
-      this.models = this.models.filter(model => !model.hidden || model === active)
-    }
     this.explicitEffort = string(this.values.thought_level) || undefined
-    const useThreadEffort = !modelConfig.relayToken || (p.sessionId && opened.model === this.values.model)
+    const useThreadEffort = p.sessionId && opened.model === this.values.model
     this.values.thought_level = this.resolveEffort(useThreadEffort ? opened.reasoningEffort : undefined)
     this.emitConfig()
     if (!this.sideChatEnv) await this.loadSkills()
@@ -289,7 +255,7 @@ export class CodexDriver implements NativeDriver {
     const model = this.model()
     const levels = array(model.supportedReasoningEfforts)
     if (!levels.length) return threadEffort
-    return [this.explicitEffort, threadEffort, model.selectedReasoningEffort, model.defaultReasoningEffort]
+    return [this.explicitEffort, threadEffort, model.defaultReasoningEffort]
       .find(value => typeof value === 'string' && levels.some(level => level.reasoningEffort === value))
   }
   private threadOptions() {

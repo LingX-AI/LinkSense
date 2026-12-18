@@ -4,11 +4,6 @@ import type { PreviewData } from './spreadsheet'
 import type { AgentId, RuntimeProgress, RuntimeResult, RuntimeSummary } from './local-agents'
 
 export type { AgentId }
-export interface CliModelSummary {
-  model?: string
-  effort?: string
-  unreadable?: boolean
-}
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 export interface Agent {
@@ -16,8 +11,6 @@ export interface Agent {
   name: string
   available: boolean
   command: string
-  /** User-level defaults only. A connected thread reports its own effective options. */
-  cliModel?: CliModelSummary
   runtime?: RuntimeSummary
   /** Why the agent cannot be used right now, e.g. not signed in. */
   hint?: string
@@ -464,7 +457,6 @@ export interface LinkSenseApi {
   onPermissionRequest(cb: (req: PermissionRequest) => Promise<PermissionResponse | null>): () => void
   onElicitationRequest(cb: (req: ElicitationRequest) => Promise<ElicitationResponse | null>): () => void
   onCoreExited(cb: (exit: CoreExit) => void): () => void
-  onCoreRestarted(cb: () => void): () => void
   onOpenTask(cb: (taskId: string) => void): () => void
   pickDirectory(): Promise<string | null>
   /** Files and/or folders chosen in the OS dialog; empty when cancelled. */
@@ -521,7 +513,6 @@ export interface LinkSenseApi {
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
-  revealAgentModelConfig(agent: 'codex' | 'claude'): Promise<void>
   installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
   cancelLocalRuntime(agent: AgentId): Promise<void>
   onRuntimeProgress(handler: (progress: RuntimeProgress) => void): () => void

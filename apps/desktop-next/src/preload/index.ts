@@ -81,12 +81,6 @@ const api: LinkSenseApi = {
     return () => ipcRenderer.off('core:exited', listener)
   },
 
-  onCoreRestarted(cb) {
-    const listener = () => cb()
-    ipcRenderer.on('core:restarted', listener)
-    return () => ipcRenderer.off('core:restarted', listener)
-  },
-
   onOpenTask(cb) {
     const listener = (_e: Electron.IpcRendererEvent, taskId: string) => cb(taskId)
     ipcRenderer.on('notifications:open-task', listener)
@@ -233,7 +227,6 @@ const api: LinkSenseApi = {
   codexCapabilities(projectPath = null) {
     return ipcRenderer.invoke('codex:capabilities', projectPath)
   },
-  revealAgentModelConfig: agent => ipcRenderer.invoke('runtime:reveal-model-config', agent),
   installLocalRuntime: agent => ipcRenderer.invoke('runtime:install', agent),
   cancelLocalRuntime: agent => ipcRenderer.invoke('runtime:cancel', agent),
   onRuntimeProgress(handler) {

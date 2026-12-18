@@ -1212,11 +1212,40 @@ impl Store {
         Ok((provider, model))
     }
 
+    /// Empty IDs mark old account-based chats. Never send their history to a new default.
+    pub fn runtime_model_source(
+        &self,
+        task_id: &str,
+        agent: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let (provider, model) = self.model_source(task_id, agent)?;
+        if provider.as_deref().is_some_and(|id| !id.is_empty()) {
+            return Ok((provider, model));
+        }
+        if self
+            .get_task(task_id)?
+            .is_some_and(|task| task.message_count == 0)
+        {
+            return Ok((None, None));
+        }
+        if let Some(id) = provider.or(self.resolved_model_provider(task_id, agent)?) {
+            return Ok((Some(id), model));
+        }
+        // A first send can already have a pending assistant row before the worker opens.
+        let legacy = self.with(|c| c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND role = 'assistant' AND status != 'streaming')
+             OR EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3))",
+            params![task_id, agent, format!("{agent}:native-v1")], |row| row.get::<_, bool>(0)
+        ))?;
+        Ok((legacy.then(String::new), None))
+    }
+
     pub fn remember_model_provider(
         &self,
         task_id: &str,
         agent: &str,
         provider_id: &str,
+        model: Option<&str>,
     ) -> Result<()> {
         let value = Value::from(provider_id).to_string();
         self.with(|c| {
@@ -1237,6 +1266,13 @@ impl Store {
                  ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
                 params![task_id, agent, value],
             )?;
+            if let Some(model) = model {
+                tx.execute(
+                    "INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_resolved_model', ?3)
+                     ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
+                    params![task_id, agent, Value::from(model).to_string()],
+                )?;
+            }
             tx.commit()
         })?;
         Ok(())
@@ -1257,21 +1293,23 @@ impl Store {
         self.with(|c| {
             c.execute(
                 "INSERT OR IGNORE INTO agent_config (task_id, agent, config_id, value)
-                 SELECT task_id, agent, 'linksense_provider', value FROM agent_config
-                 WHERE task_id = ?1 AND agent = ?2 AND config_id = 'linksense_resolved_provider' AND value != '\"\"'",
+                 SELECT task_id, agent, CASE config_id WHEN 'linksense_resolved_provider' THEN 'linksense_provider'
+                     ELSE 'linksense_provider_model' END, value FROM agent_config
+                 WHERE task_id = ?1 AND agent = ?2 AND config_id IN ('linksense_resolved_provider', 'linksense_resolved_model') AND value != '\"\"'",
                 params![task_id, agent],
             )
         })?;
         Ok(())
     }
 
-    /// A provider switch opens a new native session. Only an unsent draft may do that.
-    pub fn select_draft_model_source(
+    /// A draft can switch providers. An idle pre-provider chat can choose one exactly once.
+    /// Keep all messages and use the standard handoff instead of resuming a personal session.
+    pub fn select_model_source(
         &self,
         task_id: &str,
         agent: &str,
         provider_id: &str,
-        model_id: Option<&str>,
+        model_id: &str,
     ) -> Result<bool> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
@@ -1279,25 +1317,34 @@ impl Store {
                 &format!("SELECT EXISTS (SELECT 1 FROM ({}) WHERE id = ?1)", Self::EMPTY_TASKS),
                 [task_id], |row| row.get(0),
             )?;
-            if !empty { return Ok(false); }
+            if provider_id.is_empty() || model_id.is_empty() { return Ok(false); }
+            if !empty {
+                let legacy: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND agent = ?2)
+                     AND NOT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND status = 'streaming')
+                     AND NOT EXISTS (SELECT 1 FROM queued_messages WHERE task_id = ?1)
+                     AND NOT EXISTS (SELECT 1 FROM agent_config WHERE task_id = ?1 AND agent = ?2
+                       AND config_id IN ('linksense_provider','linksense_resolved_provider') AND value != '\"\"')",
+                    params![task_id, agent], |row| row.get(0),
+                )?;
+                if !legacy { return Ok(false); }
+            }
             tx.execute(
-                "DELETE FROM agent_config WHERE task_id = ?1 AND agent = ?2 AND config_id IN ('model', 'thought_level', 'reasoning_effort', 'linksense_provider', 'linksense_provider_model', 'linksense_resolved_provider')",
+                "DELETE FROM agent_config WHERE task_id = ?1 AND agent = ?2 AND config_id IN ('model', 'thought_level', 'reasoning_effort', 'linksense_provider', 'linksense_provider_model', 'linksense_resolved_provider', 'linksense_resolved_model')",
                 params![task_id, agent],
             )?;
             tx.execute(
-                "DELETE FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3)",
-                params![task_id, agent, format!("{agent}:native-v1")],
+                "DELETE FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3, ?4)",
+                params![task_id, agent, format!("{agent}:native-v1"), format!("{agent}:private-v1")],
             )?;
             tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider', ?3)",
                 params![task_id, agent, Value::from(provider_id).to_string()])?;
-            if let Some(model) = model_id {
-                tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider_model', ?3)",
-                    params![task_id, agent, Value::from(model).to_string()])?;
-                if agent != "dsh" {
-                    let value = if agent == "pi" { format!("linksense-{provider_id}/{model}") } else { model.to_owned() };
-                    tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'model', ?3)",
-                        params![task_id, agent, Value::from(value).to_string()])?;
-                }
+            tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider_model', ?3)",
+                params![task_id, agent, Value::from(model_id).to_string()])?;
+            if agent != "dsh" {
+                let value = if agent == "pi" { format!("linksense-{provider_id}/{model_id}") } else { model_id.to_owned() };
+                tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'model', ?3)",
+                    params![task_id, agent, Value::from(value).to_string()])?;
             }
             tx.commit()?;
             Ok(true)
@@ -1802,7 +1849,7 @@ mod tests {
             .begin_session(&task.id, "claude:native-v1", "old", true)
             .unwrap();
         assert!(store
-            .select_draft_model_source(&task.id, "claude", "team", Some("model-a"))
+            .select_model_source(&task.id, "claude", "team", "model-a")
             .unwrap());
         assert_eq!(
             store.model_source(&task.id, "claude").unwrap(),
@@ -1813,13 +1860,13 @@ mod tests {
             .unwrap()
             .is_none());
         store
-            .remember_model_provider(&task.id, "claude", "other")
+            .remember_model_provider(&task.id, "claude", "other", None)
             .unwrap();
         store
             .insert_message(&task.id, "user", Some("claude"), &text("hello"), "done")
             .unwrap();
         assert!(!store
-            .select_draft_model_source(&task.id, "claude", "", None)
+            .select_model_source(&task.id, "claude", "", "")
             .unwrap());
         assert_eq!(
             store.model_source(&task.id, "claude").unwrap().0.as_deref(),
@@ -1838,7 +1885,7 @@ mod tests {
         ] {
             let task = store.create_task(None, "Draft").unwrap();
             assert!(store
-                .select_draft_model_source(&task.id, agent, "team", Some("initial"))
+                .select_model_source(&task.id, agent, "team", "initial")
                 .unwrap());
             store
                 .set_config_value(&task.id, agent, "model", &Value::from(value))
@@ -1855,22 +1902,34 @@ mod tests {
         let store = Store::in_memory().unwrap();
         for agent in ["pi", "dsh"] {
             let task = store.create_task(None, "Draft").unwrap();
-            store.begin_session(&task.id, agent, "native", true).unwrap();
-            store.remember_model_provider(&task.id, agent, "").unwrap();
+            store
+                .begin_session(&task.id, agent, "native", true)
+                .unwrap();
+            store
+                .remember_model_provider(&task.id, agent, "", None)
+                .unwrap();
             assert_eq!(
                 store.session_id(&task.id, agent).unwrap().as_deref(),
                 Some("native")
             );
-            store.remember_model_provider(&task.id, agent, "team").unwrap();
+            store
+                .remember_model_provider(&task.id, agent, "team", None)
+                .unwrap();
             assert!(store.session_id(&task.id, agent).unwrap().is_none());
-            store.begin_session(&task.id, agent, "shared", true).unwrap();
-            store.remember_model_provider(&task.id, agent, "").unwrap();
+            store
+                .begin_session(&task.id, agent, "shared", true)
+                .unwrap();
+            store
+                .remember_model_provider(&task.id, agent, "", None)
+                .unwrap();
             assert!(store.session_id(&task.id, agent).unwrap().is_none());
             store.begin_session(&task.id, agent, "started", true).unwrap();
             store
                 .insert_message(&task.id, "user", Some(agent), &text("hello"), "done")
                 .unwrap();
-            store.remember_model_provider(&task.id, agent, "team").unwrap();
+            store
+                .remember_model_provider(&task.id, agent, "team", None)
+                .unwrap();
             assert_eq!(
                 store.session_id(&task.id, agent).unwrap().as_deref(),
                 Some("started")
@@ -1883,19 +1942,19 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let task = store.create_task(None, "draft").unwrap();
         store
-            .remember_model_provider(&task.id, "claude", "first")
+            .remember_model_provider(&task.id, "claude", "first", None)
             .unwrap();
         assert_eq!(store.model_source(&task.id, "claude").unwrap(), (None, None));
         store
-            .remember_model_provider(&task.id, "claude", "second")
+            .remember_model_provider(&task.id, "claude", "second", Some("selected"))
             .unwrap();
         store.pin_model_provider(&task.id, "claude").unwrap();
         store
-            .remember_model_provider(&task.id, "claude", "third")
+            .remember_model_provider(&task.id, "claude", "third", None)
             .unwrap();
         assert_eq!(
             store.model_source(&task.id, "claude").unwrap(),
-            (Some("second".into()), None)
+            (Some("second".into()), Some("selected".into()))
         );
     }
 

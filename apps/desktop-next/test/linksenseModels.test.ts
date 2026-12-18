@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
-import { codexModelConfigSchema } from '../src/main/model-providers.ts'
+import { linkSenseProvider } from '../src/main/model-providers.ts'
 import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
 
 const model = (id: string, enabled = true) => ({
@@ -119,10 +119,12 @@ test('the desktop relay keeps server model limits beside reasoning levels and pr
       { ...model('legacy'), context_window: null },
     ],
   }))
-  const { models } = await client.preference()
-  const { catalog } = codexModelConfigSchema.parse({ args: [], apiKey: null, catalog: models })
-  assert.deepEqual(catalog, models)
-  assert.equal(models[0].selected_reasoning_effort, 'high')
+  const result = await client.preference()
+  const server = linkSenseProvider('account', result, { url: 'http://127.0.0.1:1/v1', token: 'test-only' })
+  assert.ok(server)
+  const { models } = server
+  assert.equal(models[0].reasoning?.defaultLevel, 'high')
+  assert.deepEqual(models[0].reasoning?.levels, result.models[0].supported_reasoning_efforts)
   assert.equal(models[0].contextWindow, 128000)
   assert.equal(models[0].supportsImageInput, false)
   assert.equal(models[1].supportsImageInput, true)

@@ -70,8 +70,22 @@ impl NativeClient {
     }
 }
 
+// Claude sessions now live under the app's private config directory. Its old session
+// identifier belongs to another home. A fresh session uses the normal transcript handoff.
+pub(super) fn session_key(agent: &str) -> String {
+    if agent == "claude" {
+        "claude:private-v1".into()
+    } else {
+        format!("{agent}:native-v1")
+    }
+}
+
 fn resumable_session(store: &Store, task_id: &str, key: &str) -> anyhow::Result<Option<String>> {
     let session = store.session_id(task_id, key)?;
+    // A first send can already be queued when a refresh reopens an empty Claude session.
+    if key == "claude:private-v1" && store.cursor(task_id, key)? < 0 {
+        return Ok(None);
+    }
     // The app server has no persisted rollout for an unsent Codex draft. A
     // failed provider refresh can leave only its prewarmed thread ID in Core.
     if session.is_some()
@@ -90,6 +104,7 @@ impl Connection {
         &self,
         spec: &RuntimeSpec,
         mut cli: Option<PathBuf>,
+        queued: &mut VecDeque<PromptWork>,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
     ) -> Result<(), String> {
@@ -97,13 +112,18 @@ impl Connection {
         loop {
             let worker = spec.worker_command(&self.agent, cli.as_deref())?;
             match self
-                .run_worker(worker, commands, cancels, refreshing)
+                .run_worker(worker, queued, commands, cancels, refreshing)
                 .await?
             {
                 WorkerExit::Closed => return Ok(()),
                 WorkerExit::RefreshDraft => {
                     cli = self.ctx.agents.admit(&self.agent)?;
-                    refreshing = true;
+                    refreshing = self
+                        .ctx
+                        .store
+                        .get_task(&self.task_id)
+                        .map_err(|e| e.to_string())?
+                        .is_some_and(|task| task.message_count == 0);
                     self.status("starting", None);
                 }
             }
@@ -113,6 +133,7 @@ impl Connection {
     async fn run_worker(
         &self,
         mut worker: tokio::process::Command,
+        queued: &mut VecDeque<PromptWork>,
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
         refreshing: bool,
@@ -183,10 +204,8 @@ impl Connection {
                             if let Some(provider) = provider {
                                 p["provider_id"] = json!(provider);
                             }
-                            if method == "shared-model-provider.resolve" {
-                                if let Some(model) = model {
-                                    p["model_id"] = json!(model);
-                                }
+                            if let Some(model) = model {
+                                p["model_id"] = json!(model);
                             }
                         }
                         updates.ctx.out.request(&key, method, p);
@@ -201,11 +220,16 @@ impl Connection {
                                 .await
                                 .unwrap_or(json!({"action":"cancel", "option_id":null}));
                             ctx.forget_elicitation(&key);
-                            if model_request {
+                            if model_request && result.get("error").is_none() {
                                 let provider = result["providerId"].as_str().unwrap_or("");
                                 if ctx
                                     .store
-                                    .remember_model_provider(&task_id, &agent, provider)
+                                    .remember_model_provider(
+                                        &task_id,
+                                        &agent,
+                                        provider,
+                                        result["defaultModel"].as_str(),
+                                    )
                                     .is_err()
                                 {
                                     result = json!({"error":"MODEL_PROVIDER_SAVE_FAILED"});
@@ -249,14 +273,10 @@ impl Connection {
             pending.lock().unwrap().clear();
         });
         let mut closed = closed;
-        let mut queued = VecDeque::new();
         let result = tokio::select! {
-            result = self.serve_native(&client, commands, cancels, &mut queued, refreshing) => result,
+            result = self.serve_native(&client, commands, cancels, queued, refreshing) => result,
             _ = closed.changed() => Err("native runtime exited".to_string()),
         };
-        for work in queued {
-            self.abandon_work(work, "native runtime exited before queued message could run");
-        }
         for (_, key) in requests.lock().unwrap().drain() {
             self.ctx.forget_elicitation(&key);
             self.ctx.out.notify(
@@ -286,7 +306,7 @@ impl Connection {
     ) -> Result<WorkerExit, String> {
         // ACP adapter IDs are not assumed to be native provider IDs. Migrating to a
         // native session replays the canonical Chat through the existing Handoff.
-        let key = format!("{}:native-v1", self.agent);
+        let key = session_key(&self.agent);
         // An empty prewarmed thread can still carry the previous endpoint's
         // default. Open a fresh worker before consuming the next queued prompt.
         let saved = if refreshing {
@@ -358,6 +378,7 @@ impl Connection {
                             continue;
                         }
                     };
+                    let mut refresh = false;
                     let mut live = Live::new(job.assistant_message_id.clone());
                     live.cursor_agent = Some(key.clone());
                     *self.live.lock().unwrap() = Some(live);
@@ -404,8 +425,7 @@ impl Connection {
                                         pending_settings.push_back(Box::pin(setting));
                                     }
                                 }
-                                // A prompt won the race with settings. Never interrupt or replay it.
-                                Some(Command::RefreshDraft) => {},
+                                Some(Command::RefreshDraft) => refresh = true,
                                 Some(Command::Announce) => { self.status("ready",None); self.emit_config(); },
                                 None => return Err("task closed".into()),
                             }
@@ -423,6 +443,9 @@ impl Connection {
                     // Commit settings in request order before starting a queued turn.
                     while let Some(setting) = pending_settings.pop_front() {
                         setting.await;
+                    }
+                    if refresh {
+                        return Ok(WorkerExit::RefreshDraft);
                     }
                 }
                 Command::Steer { reply, .. } => {
@@ -786,6 +809,25 @@ mod tests {
             .as_std()
             .get_envs()
             .any(|(key, val)| key == "LINKSENSE_CODEX_BIN" && val.unwrap() == "old"));
+    }
+
+    #[test]
+    fn claude_refresh_never_resumes_an_unpersisted_prewarm_after_send() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Draft").unwrap();
+        let key = session_key("claude");
+        store
+            .begin_session(&task.id, &key, "prewarmed", true)
+            .unwrap();
+        store.append_turn(&task.id, "claude", &[], None).unwrap();
+        assert_eq!(resumable_session(&store, &task.id, &key).unwrap(), None);
+        store.set_cursor(&task.id, &key, 1).unwrap();
+        assert_eq!(
+            resumable_session(&store, &task.id, &key)
+                .unwrap()
+                .as_deref(),
+            Some("prewarmed")
+        );
     }
 
     #[test]

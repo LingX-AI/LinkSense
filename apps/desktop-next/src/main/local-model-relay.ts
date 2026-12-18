@@ -8,8 +8,8 @@ const requestTimeoutMs = 15 * 60_000
 const modelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,239}$/u
 
 export interface LocalModelRelayAuth {
-  hasSession(): boolean
-  authorizedRequest(pathname: string, init?: RequestInit): Promise<Response>
+  accountScope(): string | null
+  authorizedRequest(pathname: string, init: RequestInit, scope: string): Promise<Response>
   requestWithBearer(
     pathname: string,
     bearer: string,
@@ -18,9 +18,9 @@ export interface LocalModelRelayAuth {
 }
 
 export interface LocalModelRelay {
-  /** Base URL for a Codex OpenAI-compatible provider. */
+  /** Private Responses endpoint used by the gateway. */
   url: string
-  /** Per-process bearer token passed to the Codex child environment. */
+  /** Per-process bearer token held by the main process. */
   token: string
   close(): Promise<void>
 }
@@ -73,6 +73,7 @@ async function readBody(request: IncomingMessage): Promise<Buffer | null> {
 async function grantToken(
   auth: LocalModelRelayAuth,
   model: string,
+  scope: string,
   signal: AbortSignal,
 ): Promise<GrantResult> {
   const response = await auth.authorizedRequest('/api/v1/desktop/local-model/grant', {
@@ -81,7 +82,7 @@ async function grantToken(
     body: JSON.stringify({ model }),
     redirect: 'error',
     signal,
-  })
+  }, scope)
   if (!response.ok) {
     let code = 'DESKTOP_CODEX_REQUEST_FAILED'
     try {
@@ -139,8 +140,8 @@ async function proxy(
     sendError(response, 404, 'NOT_FOUND')
     return
   }
-  const token = bearerToken(request)
-  if (token === null || !auth.hasSession()) {
+  const scope = auth.accountScope()
+  if (!scope) {
     sendError(response, 401, 'AUTH_REQUIRED')
     return
   }
@@ -174,7 +175,11 @@ async function proxy(
   request.once('aborted', abort)
   response.once('close', abort)
   try {
-    const grant = await grantToken(auth, model, controller.signal)
+    const grant = await grantToken(auth, model, scope, controller.signal)
+    if (scope !== auth.accountScope()) {
+      sendError(response, 401, 'AUTH_REQUIRED')
+      return
+    }
     if ('status' in grant) {
       sendError(response, grant.status, grant.code)
       return

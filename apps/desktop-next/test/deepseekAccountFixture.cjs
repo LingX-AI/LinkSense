@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// An API option is active on startup, with two account-only alternatives.
+// Personal options must never be used, even when no shared provider is advertised.
 const { createInterface } = require('node:readline')
 const { readFileSync, writeFileSync, appendFileSync, existsSync } = require('node:fs')
 const assert = require('node:assert/strict')
@@ -9,17 +9,24 @@ if (process.argv[2] === '--version') {
   console.log('0.2.2-rc.5')
   process.exit(0)
 }
-assert.deepEqual(process.argv.slice(2), ['--profile', 'acp'])
+assert.deepEqual(process.argv.slice(2, 5), ['--profile', 'acp', '--patch'])
+const patch = JSON.parse(readFileSync(process.argv[5], 'utf8'))
+const { provider, model: requested } = patch.find(entry => entry.id === 'acp').config
+assert.equal(provider, 'linksense-fixture')
+assert.ok(process.env.LINKSENSE_SHARED_MODEL_KEY)
+const wire = id => JSON.stringify([provider, id])
 const file = join(__dirname, 'picked')
 let model = 'billed'
 const sessionId = 'fixture-id'
 const options = () => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [
     { group: 'deepseek-official', name: 'API', options: [{ value: 'billed', name: 'Other' }] },
-    { group: 'deepseek-account', name: 'Account', options: [
-      { value: 'opaque-1', name: 'Account One' }, { value: 'opaque-2', name: 'Account Two' },
+    { group: 'deepseek-account', name: 'Personal', options: [{ value: 'personal', name: 'Personal' }] },
+    { group: provider, name: 'Fixture', options: [
+      { value: wire(requested), name: requested === 'one' ? 'Shared One' : 'Shared Two' },
+      { value: wire(requested === 'one' ? 'two' : 'one'), name: requested === 'one' ? 'Shared Two' : 'Shared One' },
     ] },
-  ].filter(group => group.group !== 'deepseek-account' || !existsSync(join(__dirname, 'signed-out'))) },
+  ].filter(group => group.group !== provider || !existsSync(join(__dirname, 'unavailable'))) },
   { id: 'reasoning_effort', name: 'Reasoning', category: 'thought_level', type: 'select', currentValue: '',
     options: [{ value: '', name: 'Provider default' }, { value: 'high', name: 'High' }] },
 ]
@@ -41,7 +48,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       return send({ id, result: { configOptions: options() } })
     case 'session/set_config_option':
       assert.equal(params.sessionId, sessionId)
-      assert.ok(['opaque-1', 'opaque-2'].includes(params.value))
+      assert.ok([wire('one'), wire('two')].includes(params.value))
       if (existsSync(join(__dirname, 'reject')))
         return send({ id, error: { code: -32000, message: 'private upstream diagnostics' } })
       model = params.value
@@ -49,9 +56,9 @@ createInterface({ input: process.stdin }).on('line', line => {
       return send({ id, result: { configOptions: options() } })
     case 'session/prompt':
       assert.equal(params.sessionId, sessionId)
-      assert.equal(model, 'opaque-2')
+      assert.equal(model, wire('two'))
       send({ method: 'session/update', params: { sessionId, update: {
-        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'account-reply' },
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'shared-reply' },
       } } })
       return send({ id, result: { stopReason: 'end_turn' } })
     default:

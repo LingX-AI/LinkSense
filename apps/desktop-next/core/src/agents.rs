@@ -170,7 +170,7 @@ enum Command {
     /// Re-send `agent.status` and `agent.config` for a session that is already up, so a
     /// renderer that (re)loaded after the session started still learns its options.
     Announce,
-    /// Reload provider configuration for a prewarmed, unsent local draft only.
+    /// Refresh a prewarmed draft or renew a revoked provider token.
     RefreshDraft,
 }
 
@@ -581,11 +581,22 @@ impl AgentPool {
         }
     }
 
-    pub fn refresh_model_drafts(&self, ctx: &Ctx, agent: &str) -> anyhow::Result<()> {
+    pub fn refresh_model_drafts(
+        &self,
+        ctx: &Ctx,
+        agent: &str,
+        revoked: &[String],
+    ) -> anyhow::Result<()> {
         let drafts = ctx.store.empty_task_ids()?;
         let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        for id in drafts {
-            if let Some(handle) = handles.get(&(id, agent.into())) {
+        for ((id, worker), handle) in handles.iter().filter(|((_, worker), _)| worker == agent) {
+            if drafts.contains(id)
+                || (!revoked.is_empty()
+                    && ctx
+                        .store
+                        .resolved_model_provider(id, worker)?
+                        .is_some_and(|provider| revoked.contains(&provider)))
+            {
                 let _ = handle.commands.send(Command::RefreshDraft);
             }
         }
@@ -600,13 +611,13 @@ impl AgentPool {
         cwd: &str,
         cli: Option<&Path>,
         provider_id: &str,
-        model_id: Option<&str>,
+        model_id: &str,
     ) -> anyhow::Result<()> {
         let refresh = {
             let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
             if !ctx
                 .store
-                .select_draft_model_source(task_id, agent, provider_id, model_id)?
+                .select_model_source(task_id, agent, provider_id, model_id)?
             {
                 anyhow::bail!("MODEL_PROVIDER_DRAFT_ONLY");
             }
@@ -689,8 +700,8 @@ const MODE_OPTION_ID: &str = "mode";
 struct Options {
     config: Vec<SessionConfigOption>,
     modes: Option<SessionModeState>,
-    // An ACP notification may revoke account access even when no command is in flight.
-    account_lost: Arc<tokio::sync::Notify>,
+    // An ACP notification may revoke provider access even when no command is in flight.
+    provider_lost: Arc<tokio::sync::Notify>,
     /// Values an agent advertised but then definitively rejected for this session.
     /// Keep these across config refreshes so the app cannot immediately retry them.
     unavailable: HashMap<String, HashMap<String, String>>,
@@ -907,7 +918,7 @@ impl Connection {
     fn new_live(&self, message_id: String) -> Live {
         let mut live = Live::new(message_id);
         if self.ctx.agents.runtimes.contains_key(&self.agent) {
-            live.cursor_agent = Some(format!("{}:native-v1", self.agent));
+            live.cursor_agent = Some(native::session_key(&self.agent));
         }
         live
     }
@@ -921,35 +932,12 @@ impl Connection {
     }
 
     fn runtime_model_source(&self) -> anyhow::Result<(Option<String>, Option<String>)> {
-        let store = &self.ctx.store;
-        let (mut provider, model) = store.model_source(&self.task_id, &self.agent)?;
-        // Before shared providers existed, Claude/Pi/DSH chats always used their native
-        // accounts. A configured Codex gateway must not silently reroute those chats.
-        if provider.is_none()
-            && self.agent != "codex"
-            && store
-                .get_task(&self.task_id)?
-                .is_some_and(|task| task.message_count > 0)
-        {
-            provider = store.resolved_model_provider(&self.task_id, &self.agent)?;
-            let key = if self.agent == "claude" {
-                "claude:native-v1"
-            } else {
-                &self.agent
-            };
-            if provider.is_none()
-                && (store.session_id(&self.task_id, key)?.is_some()
-                    || store.list_messages(&self.task_id)?.iter().any(|message| {
-                        message.role == "assistant" && message.status != "streaming"
-                    }))
-            {
-                provider = Some(String::new());
-            }
-        }
-        Ok((provider, model))
+        self.ctx
+            .store
+            .runtime_model_source(&self.task_id, &self.agent)
     }
 
-    async fn shared_acp_model(&self) -> Result<Option<Value>, String> {
+    async fn shared_acp_model(&self) -> Result<Value, String> {
         let (provider, model) = self
             .runtime_model_source()
             .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?;
@@ -971,24 +959,23 @@ impl Connection {
         let value = response
             .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?
             .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?;
-        if value.is_null() {
-            self.ctx
-                .store
-                .remember_model_provider(&self.task_id, &self.agent, "")
-                .map_err(|_| "MODEL_PROVIDER_SAVE_FAILED".to_string())?;
-            return Ok(None);
-        }
         if let Some(error) = value["error"].as_str() {
             return Err(error.to_owned());
         }
         let provider = value["providerId"]
             .as_str()
+            .filter(|id| !id.is_empty())
             .ok_or("MODEL_PROVIDER_INCOMPATIBLE")?;
         self.ctx
             .store
-            .remember_model_provider(&self.task_id, &self.agent, provider)
+            .remember_model_provider(
+                &self.task_id,
+                &self.agent,
+                provider,
+                value["defaultModel"].as_str(),
+            )
             .map_err(|_| "MODEL_PROVIDER_SAVE_FAILED".to_string())?;
-        Ok(Some(value))
+        Ok(value)
     }
 
     async fn run(
@@ -1002,7 +989,7 @@ impl Connection {
 
         let mut queued = VecDeque::new();
         let result = if let Some(runtime) = self.ctx.agents.runtimes.get(&self.agent) {
-            self.run_native(runtime, cli, &mut commands, &mut cancels)
+            self.run_native(runtime, cli, &mut queued, &mut commands, &mut cancels)
                 .await
         } else {
             match self.ctx.agents.adapter(&self.agent, cli.as_deref()) {
@@ -1013,11 +1000,11 @@ impl Connection {
                         .env("LINKSENSE_BROWSER_CWD", &self.cwd);
                     if cli.is_some() && (self.agent == PI_ID || self.agent == deepseek::ID) {
                         match self.shared_acp_model().await {
-                            Ok(Some(model)) if self.agent == PI_ID => {
+                            Ok(model) if self.agent == PI_ID => {
                                 launch =
                                     launch.env("LINKSENSE_SHARED_MODEL_CONFIG", model.to_string());
                             }
-                            Ok(Some(model)) => {
+                            Ok(model) => {
                                 let Some(patch) = model["patchPath"].as_str() else {
                                     break Err("MODEL_PROVIDER_INCOMPATIBLE".to_string());
                                 };
@@ -1030,7 +1017,6 @@ impl Connection {
                                         model["apiKey"].as_str().unwrap_or(""),
                                     );
                             }
-                            Ok(None) => {}
                             Err(error) => break Err(error),
                         }
                     }
@@ -1080,10 +1066,10 @@ impl Connection {
                             if self.agent != deepseek::ID {
                                 return serve.await;
                             }
-                            let lost = self.lock_options().account_lost.clone();
+                            let lost = self.lock_options().provider_lost.clone();
                             tokio::select! {
                                 result = serve => result,
-                                _ = lost.notified() => Err(agent_client_protocol::Error::new(-32000, self.dsh_source_error())),
+                                _ = lost.notified() => Err(agent_client_protocol::Error::new(-32000, deepseek::INCOMPATIBLE)),
                             }
                         })
                         .await;
@@ -1112,7 +1098,7 @@ impl Connection {
 
         let detail = result.err().map(|message| {
             if self.agent == deepseek::ID
-                && message != deepseek::SIGN_IN
+                && !message.starts_with("MAGPIE_")
                 && !message.starts_with("MODEL_PROVIDER_")
             {
                 deepseek::UNAVAILABLE.to_owned()
@@ -1153,9 +1139,7 @@ impl Connection {
             return PI_UNAVAILABLE.to_owned();
         }
         if self.agent == deepseek::ID {
-            return if error.message == deepseek::SIGN_IN
-                || error.message == "MODEL_PROVIDER_INCOMPATIBLE"
-            {
+            return if error.message == deepseek::INCOMPATIBLE {
                 error.message.clone()
             } else {
                 deepseek::UNAVAILABLE.to_owned()
@@ -1195,9 +1179,12 @@ impl Connection {
                 .session_capabilities
                 .resume
                 .is_some();
-            tokio::time::timeout(SET_CONFIG_TIMEOUT, self.open_account(&connection, resume))
-                .await
-                .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
+            tokio::time::timeout(
+                SET_CONFIG_TIMEOUT,
+                self.open_dsh_session(&connection, resume),
+            )
+            .await
+            .map_err(|_| agent_client_protocol::Error::new(-32000, deepseek::UNAVAILABLE))??
         } else if self.agent == PI_ID {
             tokio::time::timeout(
                 SET_CONFIG_TIMEOUT,
@@ -1250,15 +1237,12 @@ impl Connection {
             let Some(job) = self.start_work(work) else {
                 continue;
             };
-            self.prompt(
-                &connection,
-                &session_id,
-                job,
-                commands,
-                cancels,
-                queued,
-            )
-            .await?;
+            if self
+                .prompt(&connection, &session_id, job, commands, cancels, queued)
+                .await?
+            {
+                return Ok(WorkerExit::RefreshDraft);
+            }
         }
     }
 
@@ -1472,8 +1456,8 @@ impl Connection {
                     .await
                     .map_err(|e| self.adapter_error(&e))?;
                 if self.agent == deepseek::ID {
-                    self.set_account_options(resp.config_options)
-                        .map_err(|_| self.dsh_source_error().to_owned())?;
+                    self.set_dsh_options(resp.config_options)
+                        .map_err(|_| deepseek::INCOMPATIBLE.to_owned())?;
                 } else {
                     self.lock_options().config = resp.config_options;
                 }
@@ -1512,20 +1496,20 @@ impl Connection {
         commands: &mut mpsc::UnboundedReceiver<Command>,
         cancels: &mut mpsc::UnboundedReceiver<()>,
         queued: &mut VecDeque<PromptWork>,
-    ) -> AcpResult<()> {
+    ) -> AcpResult<bool> {
         while cancels.try_recv().is_ok() {}
         if self.agent == deepseek::ID && self.lock_options().config.is_empty() {
             self.finish(
                 Live::new(job.assistant_message_id),
-                Err(self.dsh_source_error().into()),
+                Err(deepseek::INCOMPATIBLE.into()),
             );
-            return Ok(());
+            return Ok(false);
         }
         let blocks = match self.build_prompt(&job) {
             Ok(blocks) => blocks,
             Err(e) => {
                 self.finish(Live::new(job.assistant_message_id), Err(e));
-                return Ok(());
+                return Ok(false);
             }
         };
         *self.live.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1535,6 +1519,7 @@ impl Connection {
             .send_request(PromptRequest::new(session_id.clone(), blocks))
             .block_task();
         tokio::pin!(request);
+        let mut refresh = false;
         let outcome = loop {
             tokio::select! {
                 r = &mut request => break r,
@@ -1550,7 +1535,8 @@ impl Connection {
                     Command::Invoke { reply, .. } => {
                         let _ = reply.send(Err("COMMAND_UNAVAILABLE_WHILE_RUNNING".into()));
                     }
-                    Command::Steer { .. } | Command::RefreshDraft => continue,
+                    Command::Steer { .. } => continue,
+                    Command::RefreshDraft => refresh = true,
                     Command::SetConfig { config_id, value, reply } => {
                         let _ = reply.send(
                             self.apply_config(connection, session_id, &config_id, &value).await,
@@ -1564,12 +1550,12 @@ impl Connection {
             }
         };
         let Some(live) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-            return Ok(());
+            return Ok(false);
         };
         match outcome {
             Ok(resp) => {
                 self.finish(live, Ok(resp));
-                Ok(())
+                Ok(refresh)
             }
             Err(e) => {
                 self.finish(live, Err(self.adapter_error(&e)));
@@ -1625,7 +1611,7 @@ impl Connection {
             return false;
         };
         let Some(source) = source.filter(|id| !id.is_empty()) else {
-            return true;
+            return self.ctx.agents.managed_clis.is_none();
         };
         let prefix = format!("linksense-{source}/");
         if let Some(selected) = selected {
@@ -1659,7 +1645,7 @@ impl Connection {
         match update {
             SessionUpdate::ConfigOptionUpdate(u) => {
                 if self.agent == deepseek::ID {
-                    if self.set_account_options(u.config_options).is_err() {
+                    if self.set_dsh_options(u.config_options).is_err() {
                         return;
                     }
                 } else {
@@ -2356,6 +2342,9 @@ mod tests {
             let task = ctx.store.create_task(None, "Draft").unwrap();
             if started {
                 ctx.store
+                    .remember_model_provider(&task.id, agent, "team", Some("chat"))
+                    .unwrap();
+                ctx.store
                     .insert_message(&task.id, "assistant", Some(agent), &[], "streaming")
                     .unwrap();
             }
@@ -2372,17 +2361,26 @@ mod tests {
             );
             receivers.push((rx, cancel_rx));
         }
-        ctx.agents.refresh_model_drafts(&ctx, "codex").unwrap();
+        ctx.agents.refresh_model_drafts(&ctx, "codex", &[]).unwrap();
         assert!(matches!(
             receivers[0].0.try_recv(),
             Ok(Command::RefreshDraft)
         ));
         assert!(receivers[2].0.try_recv().is_err());
-        ctx.agents.refresh_model_drafts(&ctx, "claude").unwrap();
+        ctx.agents
+            .refresh_model_drafts(&ctx, "claude", &[])
+            .unwrap();
         assert!(matches!(
             receivers[2].0.try_recv(),
             Ok(Command::RefreshDraft)
         ));
+        assert!(receivers[1].0.try_recv().is_err());
+        ctx.agents
+            .refresh_model_drafts(&ctx, "codex", &["team".into()])
+            .unwrap();
+        for (commands, _) in &mut receivers[..2] {
+            assert!(matches!(commands.try_recv(), Ok(Command::RefreshDraft)));
+        }
         for (mut commands, mut cancel) in receivers {
             assert!(commands.try_recv().is_err());
             assert!(cancel.try_recv().is_err());
@@ -2390,9 +2388,9 @@ mod tests {
     }
 
     #[test]
-    fn previously_native_chats_keep_their_source_after_a_shared_gateway_is_added() {
+    fn previously_native_chats_require_explicit_provider_selection_for_every_agent() {
         let (ctx, _out) = test_ctx();
-        for agent in ["claude", "pi", "dsh"] {
+        for agent in ["codex", "claude", "pi", "dsh"] {
             let task = ctx.store.create_task(None, "Draft").unwrap();
             let connection = Connection {
                 ctx: ctx.clone(),
@@ -2404,10 +2402,10 @@ mod tests {
                 loading: Arc::default(),
             };
             assert_eq!(connection.runtime_model_source().unwrap(), (None, None));
-            let session_key = if agent == "claude" {
-                "claude:native-v1"
-            } else {
-                agent
+            let session_key = match agent {
+                "claude" => "claude:native-v1",
+                "codex" => "codex:native-v1",
+                _ => agent,
             };
             ctx.store
                 .begin_session(&task.id, session_key, "pre-upgrade", true)
@@ -2419,6 +2417,19 @@ mod tests {
                 connection.runtime_model_source().unwrap(),
                 (Some(String::new()), None)
             );
+            assert!(ctx
+                .store
+                .select_model_source(&task.id, agent, "team", "custom")
+                .unwrap());
+            assert_eq!(
+                connection.runtime_model_source().unwrap(),
+                (Some("team".into()), Some("custom".into()))
+            );
+            assert_eq!(ctx.store.list_messages(&task.id).unwrap().len(), 1);
+            assert!(!ctx
+                .store
+                .select_model_source(&task.id, agent, "other", "custom")
+                .unwrap());
         }
     }
 

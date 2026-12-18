@@ -1,19 +1,18 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import {
-  codexModelReasoningCatalogEntrySchema, modelContextWindowSchema,
-  modelIdentifierSchema, reasoningEffortSchema,
-} from '@linksense/shared'
+import { modelContextWindowSchema, modelIdentifierSchema } from '@linksense/shared'
 import { z } from 'zod'
 import {
-  anthropicAuthSchema, modelProviderModelSchema, providerEffort, providerEndpoint,
-  providerEndpointsSchema, providerProtocolSchema, sharedEndpointFor,
-  type ModelProviderEndpoints, type ProviderProtocol,
+  anthropicAuthSchema, modelProviderModelSchema, providerEffort,
+  providerProtocolSchema,
+  type ModelGatewayRoute, type ModelProviderEndpoints, type ProviderProtocol,
 } from '../shared/model-providers.ts'
 import type { AgentId } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 import type {
   DiscoverModelsInput,
+  LinkSenseServerModel,
   ModelProbeResult,
   ModelProviderConfig,
   ModelProviderModel,
@@ -21,34 +20,34 @@ import type {
   ModelProviderSettingsSummary,
   SaveModelProvidersInput,
 } from '../shared/model-providers'
-import { readServerModel } from './server-model.ts'
-import { codexModelDefaults } from './cli-models.ts'
 import { DesktopCredentialStore, writePrivateFile } from './local-credentials.ts'
 
 export const modelApiKeyEnvironmentKey = 'LINKSENSE_MODEL_API_KEY'
-export const modelRelayTokenEnvironmentKey = 'LINKSENSE_MODEL_RELAY_TOKEN'
-export const modelRelayUrlEnvironmentKey = 'LINKSENSE_MODEL_RELAY_URL'
-
+const managedId = /^linksense-server-[a-f0-9]{64}$/u
 const providerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 const modelsFile = 'model-providers.json'
 const localKeyPrefix = 'linksense-local:'
 
 type ModelKeyReader = Pick<DesktopCredentialStore, 'open'>
 
-function providerContext(provider: ModelProviderEndpoints & { id: string }): string {
-  if ((!provider.protocol || provider.protocol === 'responses') &&
-      !providerEndpoint(provider, 'chat-completions') && !providerEndpoint(provider, 'anthropic-messages')) {
-    return JSON.stringify(['linksense-desktop-provider-v1', provider.id, provider.baseUrl])
+function sameProviderEndpoint(left: ModelProviderEndpoints, right: ModelProviderEndpoints): boolean {
+  return left.baseUrl === right.baseUrl && (left.protocol ?? 'responses') === (right.protocol ?? 'responses')
+}
+
+function providerContext(provider: ModelProviderConfig): string {
+  const { id, baseUrl, protocol = 'responses', additionalEndpoints } = provider
+  if (protocol === 'responses' && !additionalEndpoints?.['chat-completions'] && !additionalEndpoints?.['anthropic-messages']) {
+    return JSON.stringify(['linksense-desktop-provider-v1', id, baseUrl])
   }
-  return JSON.stringify(['linksense-desktop-provider-v2', provider.id,
-    providerProtocolSchema.options.map(protocol => [protocol, providerEndpoint(provider, protocol)])])
+  return JSON.stringify(['linksense-desktop-provider-v2', id,
+    providerProtocolSchema.options.map(api => [api, api === protocol ? baseUrl : additionalEndpoints?.[api]])])
 }
 
 const endpointFields = {
   protocol: providerProtocolSchema.optional(),
-  additionalEndpoints: providerEndpointsSchema.optional(),
   anthropicAuth: anthropicAuthSchema.optional(),
 }
+const legacyAdditionalEndpointsSchema = z.partialRecord(providerProtocolSchema, z.string())
 const providerEndpointInput = z.object({
   source: z.literal('magpie').optional(),
   baseUrl: z.string(),
@@ -58,9 +57,7 @@ const providerEndpointInput = z.object({
 })
 const saveInput = z.object({
   activeId: z.string().nullable(),
-  followServerModel: z.boolean().optional(),
   providers: z.array(providerEndpointInput.extend({
-    additionalEndpoints: endpointFields.additionalEndpoints,
     id: z.string(),
     name: z.string(),
     defaultModel: z.string(),
@@ -95,7 +92,7 @@ export function modelProvidersPath(dataDir: string): string {
 }
 
 function emptySettings(): ModelProviderSettings {
-  return { activeId: null, followServerModel: true, providers: [] }
+  return { activeId: null, providers: [] }
 }
 
 function normalizeBaseUrl(value: string): string {
@@ -115,15 +112,9 @@ function normalizeBaseUrl(value: string): string {
 
 function normalizeEndpoints(input: ModelProviderEndpoints): ModelProviderEndpoints {
   const protocol = input.protocol ?? 'responses'
-  const additionalEndpoints: ModelProviderEndpoints['additionalEndpoints'] = {}
-  for (const api of providerProtocolSchema.options) {
-    const additional = input.additionalEndpoints?.[api]
-    if (api !== protocol && additional) additionalEndpoints[api] = normalizeBaseUrl(additional)
-  }
   return {
     baseUrl: normalizeBaseUrl(input.baseUrl),
     ...(protocol !== 'responses' && { protocol }),
-    ...(Object.keys(additionalEndpoints).length && { additionalEndpoints }),
     ...(input.anthropicAuth && input.anthropicAuth !== 'bearer' && { anthropicAuth: input.anthropicAuth }),
   }
 }
@@ -154,7 +145,7 @@ function normalizeModels(
 function normalizeProvider(value: unknown): ModelProviderConfig | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (typeof record.id !== 'string' || !providerIdPattern.test(record.id)) return null
+  if (typeof record.id !== 'string' || !providerIdPattern.test(record.id) || managedId.test(record.id)) return null
   if (typeof record.name !== 'string' || !record.name.trim()) return null
   if (typeof record.baseUrl !== 'string') return null
   let endpoints: ModelProviderEndpoints
@@ -163,13 +154,30 @@ function normalizeProvider(value: unknown): ModelProviderConfig | null {
   } catch {
     return null
   }
-  if (record.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || endpoints.additionalEndpoints ||
+  let additionalEndpoints: ModelProviderConfig['additionalEndpoints']
+  if (record.additionalEndpoints !== undefined) {
+    const parsed = legacyAdditionalEndpointsSchema.safeParse(record.additionalEndpoints)
+    if (!parsed.success) return null
+    const normalized: Partial<Record<ProviderProtocol, string>> = {}
+    for (const protocol of providerProtocolSchema.options) {
+      const value = parsed.data[protocol]
+      if (!value || protocol === (endpoints.protocol ?? 'responses')) continue
+      try {
+        normalized[protocol] = normalizeBaseUrl(value)
+      } catch {
+        return null
+      }
+    }
+    if (Object.keys(normalized).length > 0) additionalEndpoints = normalized
+  }
+  if (record.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || additionalEndpoints ||
     record.apiKey || record.encryptedApiKey)) return null
   return {
     ...(record.source === 'magpie' ? { source: record.source } : {}),
     id: record.id,
     name: record.name.trim().slice(0, 120),
     ...endpoints,
+    ...(additionalEndpoints ? { additionalEndpoints } : {}),
     apiKey: typeof record.apiKey === 'string' ? record.apiKey : '',
     ...(typeof record.encryptedApiKey === 'string' ? { encryptedApiKey: record.encryptedApiKey } : {}),
     defaultModel: typeof record.defaultModel === 'string' ? record.defaultModel.trim() : '',
@@ -190,12 +198,11 @@ export function loadModelProviderSettings(dataDir: string): ModelProviderSetting
       return provider
     })
     const activeId =
-      typeof record.activeId === 'string' && providers.some((p) => p.id === record.activeId)
+      typeof record.activeId === 'string' && providerIdPattern.test(record.activeId)
         ? record.activeId
         : null
     return {
       activeId,
-      followServerModel: record.followServerModel !== false,
       providers,
     }
   } catch (error) {
@@ -210,6 +217,7 @@ export async function saveModelProviderSettings(
 ): Promise<void> {
   const credentials = new DesktopCredentialStore(dataDir)
   const providers = await Promise.all(settings.providers.map(async provider => {
+    if (provider.source === 'linksense' || managedId.test(provider.id)) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
     const { apiKey, ...entry } = provider
     if (!apiKey) return entry
     try {
@@ -220,7 +228,7 @@ export async function saveModelProviderSettings(
     }
   }))
   try {
-    await writePrivateFile(modelProvidersPath(dataDir), `${JSON.stringify({ ...settings, providers }, null, 2)}\n`)
+    await writePrivateFile(modelProvidersPath(dataDir), `${JSON.stringify({ activeId: settings.activeId, providers }, null, 2)}\n`)
   } catch {
     throw new Error('MODEL_PROVIDER_SAVE_FAILED')
   }
@@ -231,14 +239,12 @@ export function summarizeModelProviders(
 ): ModelProviderSettingsSummary {
   return {
     activeId: settings.activeId,
-    followServerModel: settings.followServerModel,
     providers: settings.providers.map((provider) => ({
       ...(provider.source && { source: provider.source }),
       id: provider.id,
       name: provider.name,
-      baseUrl: provider.baseUrl,
+      baseUrl: provider.source === 'linksense' ? '' : provider.baseUrl,
       ...(provider.protocol && { protocol: provider.protocol }),
-      ...(provider.additionalEndpoints && { additionalEndpoints: provider.additionalEndpoints }),
       ...(provider.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
       defaultModel: provider.defaultModel,
       apiKeyConfigured: Boolean(provider.apiKey || provider.encryptedApiKey),
@@ -259,7 +265,7 @@ export function applyModelProviderInput(
   const previous = new Map(existing.providers.map((provider) => [provider.id, provider]))
   const seen = new Set<string>()
   const providers = input.providers.map((item) => {
-    if (!item || typeof item.id !== 'string' || !providerIdPattern.test(item.id))
+    if (!item || typeof item.id !== 'string' || !providerIdPattern.test(item.id) || managedId.test(item.id))
       throw new Error('Invalid model provider id')
     if (seen.has(item.id)) throw new Error('Duplicate model provider id')
     seen.add(item.id)
@@ -267,64 +273,88 @@ export function applyModelProviderInput(
       throw new Error('Model provider name is required')
     const endpoints = normalizeEndpoints(item)
     const keep = item.apiKey === undefined ? previous.get(item.id) : undefined
-    if (item.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || endpoints.additionalEndpoints ||
+    const sameEndpoint = keep && sameProviderEndpoint(keep, endpoints)
+    if (item.source === 'magpie' && (!isMagpieEndpoint(endpoints.baseUrl) || endpoints.protocol || keep?.additionalEndpoints ||
       item.apiKey || keep?.apiKey || keep?.encryptedApiKey))
       throw new Error('Invalid local gateway')
-    if (keep && (keep.apiKey || keep.encryptedApiKey) &&
-      providerContext(keep) !== providerContext({ id: item.id, ...endpoints }))
+    if (keep && (keep.apiKey || keep.encryptedApiKey) && !sameEndpoint)
       throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
     return {
       ...(item.source && { source: item.source }),
       id: item.id,
       name: item.name.trim().slice(0, 120),
       ...endpoints,
+      ...(sameEndpoint && keep.additionalEndpoints && { additionalEndpoints: keep.additionalEndpoints }),
       apiKey: item.apiKey ?? keep?.apiKey ?? '',
       ...(keep?.encryptedApiKey ? { encryptedApiKey: keep.encryptedApiKey } : {}),
       defaultModel: typeof item.defaultModel === 'string' ? item.defaultModel.trim() : '',
       models: normalizeModels(item.models),
     }
   })
-  const activeId =
-    typeof input.activeId === 'string' && providers.some((p) => p.id === input.activeId)
-      ? input.activeId
-      : null
+  if (input.activeId && !managedId.test(input.activeId) && !seen.has(input.activeId))
+    throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  return { activeId: input.activeId || (providers.length === 1 ? providers[0].id : null), providers }
+}
+
+/** A server model is usable only with its signed-in account and a running relay. */
+export function linkSenseProvider(
+  scope: string, preference: Pick<LinkSenseServerModel, 'model' | 'models'>,
+  relay: { url: string; token: string } | null,
+): ModelProviderConfig | undefined {
+  const { model, models } = preference
+  if (!relay || !model || !models.some(item => item.id === model)) return
   return {
-    activeId,
-    followServerModel:
-      typeof input.followServerModel === 'boolean'
-        ? input.followServerModel
-        : existing.followServerModel,
-    providers,
+    id: 'linksense-server-' + createHash('sha256').update(scope).digest('hex'),
+    name: 'LinkSense', source: 'linksense', baseUrl: relay.url, apiKey: relay.token,
+    defaultModel: model,
+    models: models.map(({ id, name, contextWindow, supportsImageInput, supported_reasoning_efforts,
+      default_reasoning_effort, selected_reasoning_effort }) => ({
+      id, name, contextWindow, supportsImageInput,
+      reasoning: { levels: supported_reasoning_efforts, defaultLevel: selected_reasoning_effort ?? default_reasoning_effort },
+    })),
   }
 }
 
-export function activeModelProvider(
-  settings: ModelProviderSettings,
-): ModelProviderConfig | null {
-  if (!settings.activeId) return null
-  return settings.providers.find((provider) => provider.id === settings.activeId) ?? null
+export function modelProviderCatalog(dataDir: string, server?: ModelProviderConfig): ModelProviderSettings {
+  const settings = loadModelProviderSettings(dataDir)
+  if (server) settings.providers.push(server)
+  if (!settings.activeId && settings.providers.length === 1) settings.activeId = settings.providers[0].id
+  return settings
 }
 
-function selectedProvider(settings: ModelProviderSettings, agent: AgentId, providerId?: string) {
-  if (providerId === '') return null
-  const provider = providerId === undefined ? activeModelProvider(settings)
-    : settings.providers.find(item => item.id === providerId) ?? null
-  if (provider && sharedEndpointFor(agent, provider)) return provider
-  if (providerId !== undefined) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
-  return null
+function selectedProvider(dataDir: string, providerId?: string, server?: ModelProviderConfig): ModelProviderConfig {
+  if (providerId === '') throw new Error('MODEL_PROVIDER_SELECTION_REQUIRED')
+  const settings = modelProviderCatalog(dataDir, server)
+  const id = providerId ?? settings.activeId
+  if (!id) throw new Error('MODEL_PROVIDER_REQUIRED')
+  const provider = settings.providers.find(item => item.id === id)
+  if (!provider) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  return provider
 }
 
-export function validateSharedModelSelection(dataDir: string, agent: AgentId, providerId: string, modelId?: string): void {
-  if (!providerId && !modelId) return
-  const provider = selectedProvider(loadModelProviderSettings(dataDir), agent, providerId)
-  if (!provider || !modelId || ![provider.defaultModel, ...provider.models.map(model => model.id)].includes(modelId)) {
+export async function validateSharedModelSelection(
+  dataDir: string, providerId: string | undefined, modelId: string | undefined, server?: ModelProviderConfig,
+): Promise<void> {
+  const provider = selectedProvider(dataDir, providerId, server)
+  const selected = modelId ?? (provider.defaultModel || provider.models[0]?.id)
+  if (!selected || selected !== provider.defaultModel && !provider.models.some(item => item.id === selected))
     throw new Error('MODEL_PROVIDER_MODEL_MISSING')
-  }
+  if (provider.encryptedApiKey) await readProviderKey(provider, new DesktopCredentialStore(dataDir))
+}
+
+export function changedProviderIds(previous: ModelProviderSettings, next: ModelProviderSettings): string[] {
+  return previous.providers.filter(provider => {
+    const current = next.providers.find(item => item.id === provider.id)
+    return !current || !sameProviderEndpoint(provider, current) || current.source !== provider.source ||
+      current.anthropicAuth !== provider.anthropicAuth || current.apiKey !== provider.apiKey ||
+      current.encryptedApiKey !== provider.encryptedApiKey
+  }).map(provider => provider.id)
 }
 
 export const sharedModelConfigSchema = z.strictObject({
   providerId: z.string(),
   name: z.string(),
+  /** Protocol the agent speaks to the local gateway, not the provider's upstream protocol. */
   protocol: providerProtocolSchema,
   baseUrl: z.string(),
   apiKey: z.string(),
@@ -334,33 +364,49 @@ export const sharedModelConfigSchema = z.strictObject({
 })
 export type SharedModelConfig = z.infer<typeof sharedModelConfigSchema>
 
-export async function resolveSharedModelConfig(dataDir: string, agent: AgentId, providerId?: string): Promise<SharedModelConfig | null> {
-  const provider = selectedProvider(loadModelProviderSettings(dataDir), agent, providerId)
-  if (!provider) return null
-  const endpoint = sharedEndpointFor(agent, provider)
-  if (!endpoint) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+async function providerRoute(
+  dataDir: string,
+  provider: ModelProviderConfig,
+  gateway: ModelGatewayRoute | null,
+  modelId?: string,
+) {
+  if (!gateway) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  // A save that revokes this route while credentials are loading must not mint a new token for the old catalog.
+  const apiKey = gateway.issueToken(provider.id)
   let models = provider.models.slice()
-  let apiKey: string
   if (provider.source === 'magpie') {
+    // Refresh enabled models only when opening a session.
     const available = await discoverModelProviderModels(dataDir, { source: 'magpie', baseUrl: provider.baseUrl })
       .catch(() => { throw new Error('MAGPIE_UNAVAILABLE') })
     const live = new Map(available.map(model => [model.id, model]))
     models = models.flatMap(model => live.has(model.id) ? [{ ...model, ...live.get(model.id) }] : [])
     if (!models.some(model => model.id === provider.defaultModel)) throw new Error('MAGPIE_MODEL_MISSING')
-    apiKey = magpieAppId
   } else {
     if (provider.defaultModel && !models.some(model => model.id === provider.defaultModel)) {
       models.unshift({ id: provider.defaultModel, name: provider.defaultModel })
     }
-    apiKey = await readProviderKey(provider, new DesktopCredentialStore(dataDir))
+    await readProviderKey(provider, new DesktopCredentialStore(dataDir))
   }
-  const defaultModel = provider.defaultModel || models[0]?.id
+  const defaultModel = modelId || provider.defaultModel || models[0]?.id
   if (!defaultModel || !models.some(model => model.id === defaultModel) || /^-|[\x00-\x1f\x7f]/u.test(defaultModel))
     throw new Error('MODEL_PROVIDER_MODEL_MISSING')
+  return { baseUrl: gateway.url, apiKey, defaultModel, models }
+}
+
+export async function resolveSharedModelConfig(
+  dataDir: string,
+  agent: AgentId,
+  providerId: string | undefined,
+  gateway: ModelGatewayRoute | null,
+  server?: ModelProviderConfig,
+  modelId?: string,
+): Promise<SharedModelConfig> {
+  const provider = selectedProvider(dataDir, providerId, server)
   return {
-    providerId: provider.id, name: provider.name, ...endpoint, apiKey,
-    ...(provider.anthropicAuth && { anthropicAuth: provider.anthropicAuth }),
-    defaultModel, models,
+    providerId: provider.id,
+    name: provider.name,
+    protocol: agent === 'claude' ? 'anthropic-messages' : 'responses',
+    ...await providerRoute(dataDir, provider, gateway, modelId),
   }
 }
 
@@ -384,43 +430,17 @@ export function codexModelOverrides(
     `model_provider=${tomlString(provider.id)}`,
     `model_providers.${provider.id}={${entry}}`,
     ...(model ? [`model=${tomlString(model)}`] : []),
-  ]
-}
-
-/** Codex overrides that route a server-selected model through the local relay. */
-export function codexRelayOverrides(url: string, model: string): string[] {
-  const entry = [
-    'name="LinkSense"',
-    `base_url=${tomlString(url)}`,
-    'wire_api="responses"',
-    'requires_openai_auth=false',
-    `env_key="${modelRelayTokenEnvironmentKey}"`,
-  ].join(',')
-  return [
-    'model_provider="linksense_server"',
-    `model_providers.linksense_server={${entry}}`,
-    `model=${tomlString(model)}`,
-    // The LinkSense local relay only forwards tool calls; Codex's native
-    // provider-hosted web search is not available through the server model.
-    'web_search="disabled"',
+    ...(provider.source === 'linksense' || (provider.protocol ?? 'responses') !== 'responses' ? ['web_search="disabled"'] : []),
   ]
 }
 
 export const codexModelConfigSchema = z.strictObject({
-  args: z.array(z.string()),
-  apiKey: z.string().nullable(),
-  relayToken: z.string().optional(),
-  providerId: z.string().optional(),
-  catalog: z.array(z.union([
-    modelProviderModelSchema.strict().extend({ id: z.string().min(1) }),
-    codexModelReasoningCatalogEntrySchema.safeExtend({
-      name: z.string(),
-      contextWindow: modelProviderModelSchema.shape.contextWindow,
-      supportsImageInput: modelProviderModelSchema.shape.supportsImageInput,
-      selected_reasoning_effort: reasoningEffortSchema.optional(),
-    }),
-  ])).optional(),
-})
+  args: z.array(z.string()).min(1),
+  apiKey: z.string().min(1),
+  providerId: z.string().regex(providerIdPattern),
+  defaultModel: z.string().min(1),
+  catalog: z.array(modelProviderModelSchema.strict().extend({ id: z.string().min(1) })),
+}).refine(config => config.catalog.some(model => model.id === config.defaultModel))
 export type CodexModelConfig = z.infer<typeof codexModelConfigSchema>
 
 // The native Core stamps these fields itself. This response travels back only
@@ -430,118 +450,49 @@ const modelRequest = z.strictObject({
   task_id: z.string().min(1),
   request_id: z.string().min(1),
   provider_id: z.string().optional(),
-})
-
-export async function resolveRuntimeModelRequest(
-  dataDir: string,
-  id: string | number,
-  params: unknown,
-  relay: { url: string; token: string } | null,
-  serverModels?: CodexModelConfig['catalog'],
-  codexDirectory?: string,
-): Promise<CodexModelConfig> {
-  const request = modelRequest.safeParse(params)
-  if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
-  return resolveCodexModelConfig(dataDir, {
-    [modelRelayUrlEnvironmentKey]: relay?.url,
-    [modelRelayTokenEnvironmentKey]: relay?.token,
-  }, serverModels, codexDirectory, request.data.provider_id)
-}
-
-const sharedModelRequest = modelRequest.extend({
-  agent: z.enum(['claude', 'pi', 'dsh']),
   model_id: z.string().min(1).max(512).optional(),
 })
 
-export async function resolveSharedRuntimeModelRequest(dataDir: string, id: string | number, params: unknown): Promise<SharedModelConfig | null> {
+export async function resolveRuntimeModelRequest(
+  dataDir: string, id: string | number, params: unknown,
+  gateway: ModelGatewayRoute | null, server?: ModelProviderConfig,
+): Promise<CodexModelConfig> {
+  const request = modelRequest.safeParse(params)
+  if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
+  return resolveCodexModelConfig(dataDir, gateway, request.data.provider_id, server, request.data.model_id)
+}
+
+const sharedModelRequest = modelRequest.extend({ agent: z.enum(['claude', 'pi', 'dsh']) })
+
+export async function resolveSharedRuntimeModelRequest(
+  dataDir: string, id: string | number, params: unknown,
+  gateway: ModelGatewayRoute | null, server?: ModelProviderConfig,
+): Promise<SharedModelConfig> {
   const request = sharedModelRequest.safeParse(params)
   if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
-  const config = await resolveSharedModelConfig(dataDir, request.data.agent, request.data.provider_id)
-  if (config && request.data.model_id) {
-    if (!config.models.some(model => model.id === request.data.model_id)) throw new Error('MODEL_PROVIDER_MODEL_MISSING')
-    return { ...config, defaultModel: request.data.model_id }
-  }
-  return config
+  const { agent, provider_id, model_id } = request.data
+  return resolveSharedModelConfig(dataDir, agent, provider_id, gateway, server, model_id)
 }
 
 export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result = { ...env }
-  delete result[modelApiKeyEnvironmentKey]
-  delete result[modelRelayTokenEnvironmentKey]
-  if (config.apiKey) result[modelApiKeyEnvironmentKey] = config.apiKey
-  if (config.relayToken) result[modelRelayTokenEnvironmentKey] = config.relayToken
+  delete result.LINKSENSE_MODEL_RELAY_TOKEN
+  result[modelApiKeyEnvironmentKey] = config.apiKey
   return result
 }
 
-/** Read the active provider for a runtime worker. Safe to call per session. */
 export async function resolveCodexModelConfig(
-  dataDir: string,
-  env: NodeJS.ProcessEnv = process.env,
-  serverModels?: CodexModelConfig['catalog'],
-  codexDirectory?: string,
-  providerId?: string,
+  dataDir: string, gateway: ModelGatewayRoute | null, providerId?: string,
+  server?: ModelProviderConfig, modelId?: string,
 ): Promise<CodexModelConfig> {
-  const settings = loadModelProviderSettings(dataDir)
-  const provider = selectedProvider(settings, 'codex', providerId)
-  const serverModel = providerId === undefined && settings.followServerModel
-    ? readServerModel(dataDir)?.model ?? null
-    : null
-  const relayUrl = env[modelRelayUrlEnvironmentKey]
-  const relayToken = env[modelRelayTokenEnvironmentKey]
-  if (serverModel && relayUrl && relayToken) {
-    return {
-      args: codexRelayOverrides(relayUrl, serverModel),
-      catalog: serverModels?.some(item => item.id === serverModel)
-        ? serverModels : [{ id: serverModel, name: serverModel }],
-      apiKey: null,
-      relayToken,
-    }
-  }
-  const providerSupportsServerModel =
-    !provider ||
-    serverModel === null ||
-    provider.models.length === 0 ||
-    provider.models.some((model) => model.id === serverModel)
-  const model =
-    (providerSupportsServerModel ? serverModel : null) ??
-    provider?.defaultModel ??
-    ''
-  if (!provider) {
-    if (!model && codexDirectory) return codexModelDefaults(codexDirectory)
-    return {
-      args: model ? [`model=${tomlString(model)}`] : [],
-      apiKey: null,
-    }
-  }
-  if (provider.source === 'magpie') {
-    // Magpie's local catalog changes as accounts are enabled or disabled.
-    // Refresh at session open, never on every turn or keystroke.
-    const models = await discoverModelProviderModels(dataDir, {
-      source: 'magpie', baseUrl: provider.baseUrl,
-    }).catch(() => { throw new Error('MAGPIE_UNAVAILABLE') })
-    const live = new Map(models.map(item => [item.id, item]))
-    const catalog = provider.models.flatMap(saved => {
-      const current = live.get(saved.id)
-      return current ? [{ ...saved, ...current }] : []
-    })
-    if (!catalog.some(item => item.id === model)) throw new Error('MAGPIE_MODEL_MISSING')
-    return {
-      args: codexModelOverrides({ ...provider, apiKey: magpieAppId }, model),
-      apiKey: magpieAppId,
-      providerId: provider.id,
-      catalog,
-    }
-  }
-  const apiKey = await readProviderKey(provider, new DesktopCredentialStore(dataDir))
-  const endpoint = sharedEndpointFor('codex', provider)
-  if (!endpoint) throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
-  const catalog = provider.models.slice()
-  if (model && !catalog.some(item => item.id === model)) catalog.unshift({ id: model, name: model })
+  const provider = selectedProvider(dataDir, providerId, server)
+  const route = await providerRoute(dataDir, provider, gateway, modelId)
   return {
-    args: codexModelOverrides({ ...provider, baseUrl: endpoint.baseUrl, apiKey }, model),
-    apiKey: apiKey || null,
+    args: codexModelOverrides({ ...provider, ...route }),
+    apiKey: route.apiKey,
     providerId: provider.id,
-    ...(catalog.length ? { catalog } : {}),
+    defaultModel: route.defaultModel,
+    catalog: route.models,
   }
 }
 
@@ -555,8 +506,23 @@ async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl:
   if (!input.providerId) return ''
   const saved = loadModelProviderSettings(dataDir).providers.find(p => p.id === input.providerId)
   if (!saved || (!saved.apiKey && !saved.encryptedApiKey)) return ''
-  if (providerEndpoint(saved, input.protocol ?? 'responses') !== input.baseUrl) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
+  if (!sameProviderEndpoint(saved, input)) throw new Error('MODEL_PROVIDER_ENDPOINT_CHANGED')
   return readProviderKey(saved, credentials)
+}
+
+export async function resolveModelProviderForGateway(
+  dataDir: string,
+  providerId: string,
+  server?: ModelProviderConfig,
+): Promise<ModelProviderConfig | null> {
+  const provider = modelProviderCatalog(dataDir, server).providers.find(item => item.id === providerId)
+  if (!provider) return null
+  const apiKey = provider.source === 'magpie'
+    ? await magpieIdentity(provider.baseUrl, fetch)
+    : await readProviderKey(provider, new DesktopCredentialStore(dataDir))
+  const resolved = { ...provider, apiKey }
+  delete resolved.encryptedApiKey
+  return resolved
 }
 
 export function anthropicBaseUrl(baseUrl: string): string {

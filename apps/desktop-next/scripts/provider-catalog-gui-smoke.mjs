@@ -8,13 +8,16 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fixtureCodex } from './fixture-codex.mjs'
 import { _electron } from 'playwright'
 
 const root = join(import.meta.dirname, '..')
 const require = createRequire(import.meta.url)
 const executablePath = process.argv[2] || require('electron')
 const directory = await mkdtemp(join(tmpdir(), 'linksense-catalog-'))
-const env = { ...process.env, LINKSENSE_DATA_DIR: directory, XDG_CONFIG_HOME: directory }
+const env = { ...process.env, LINKSENSE_DATA_DIR: directory, XDG_CONFIG_HOME: directory,
+  HOME: directory, USERPROFILE: directory, CODEX_HOME: join(directory, 'codex'), CLAUDE_CONFIG_DIR: join(directory, 'claude'),
+  LINKSENSE_CODEX_BIN: fixtureCodex }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 delete env.LINKSENSE_CORE_BIN
@@ -65,7 +68,8 @@ try {
   const draft = page.locator('.composer-area .composer-command-input [role="textbox"]')
   await draft.fill('Keep this unsent draft')
   const trigger = page.locator('.pill-model')
-  await trigger.locator('.mp-level').waitFor({ state: 'attached' })
+  await page.locator('.composer-hint').filter({ hasText: '请添加或选择模型提供商' }).waitFor()
+  assert.ok(await page.locator('.composer-area .send').isDisabled())
   const openSettings = async () => {
     await page.locator('.sidebar-settings-trigger').click()
     await page.locator('.settings-category-list button').nth(1).click()
@@ -117,8 +121,6 @@ try {
   await slowRequest
   assert.equal(requests.at(-1)?.[1], '/slow/models')
   await setUrl('/v1')
-  await page.getByLabel('OpenAI Chat Completions 地址（可选）', { exact: true }).fill(origin + '/chat/v1')
-  await page.getByLabel('Anthropic Messages 地址（可选）', { exact: true }).fill(origin + '/anthropic')
   const rows = page.locator('.catalog-entry')
   const row = label => rows.filter({ hasText: label })
   await row('Vista').waitFor()
@@ -169,10 +171,6 @@ try {
   const saved = await page.evaluate(() => window.linksense.modelProviders())
   const provider = saved.providers[0]
   assert.equal(provider.defaultModel, 'text')
-  assert.deepEqual(provider.additionalEndpoints, {
-    'chat-completions': origin + '/chat/v1',
-    'anthropic-messages': origin + '/anthropic',
-  })
   assert.deepEqual(provider.models, [
     { id: 'vision', name: 'Vista', contextWindow: 128000, supportsImageInput: true, maxOutputTokens: 8192 },
     { id: 'text', name: 'Writer', supportsImageInput: false, contextWindow: 32768, maxOutputTokens: 4096 },
@@ -195,8 +193,8 @@ try {
   await trigger.click()
   const choices = page.locator('.mp-model-list button')
   await choices.first().waitFor()
-  assert.equal(await choices.count(), 4)
-  assert.equal(await choices.filter({ hasText: 'Agent 自带模型' }).count(), 1)
+  assert.equal(await choices.count(), 3)
+  assert.equal(await choices.filter({ hasText: 'Agent 自带模型' }).count(), 0)
   assert.match(await choices.filter({ hasText: 'Writer' }).textContent(), /32,768/)
   await choices.filter({ hasText: 'Vista' }).click()
   await trigger.filter({ hasText: 'Vista' }).waitFor()

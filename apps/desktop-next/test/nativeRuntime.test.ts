@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
 import { CodexDriver, providerModelChoices } from '../src/main/runtime/codex.ts'
-import { ClaudeDriver, claudeKeychainHome } from '../src/main/runtime/claude.ts'
+import { ClaudeDriver, claudeModelChoices, claudeProviderEnvironment } from '../src/main/runtime/claude.ts'
 import { childAgents } from '../src/renderer/src/runtimePresentation.ts'
 import { array, object, questionForm, type RuntimeSink } from '../src/main/runtime/protocol.ts'
 import type { Part } from '../src/shared/protocol.ts'
@@ -288,12 +288,49 @@ test('Claude changes model, effort and permission mode on the current streaming 
   assert.equal((await first).stopReason, 'end_turn')
 })
 
-test('Claude keeps the macOS login home for its own Keychain access', () => {
-  assert.deepEqual(claudeKeychainHome('/Users/example', 'darwin'), {
-    HOME: '/Users/example', USERPROFILE: '/Users/example',
-  })
-  assert.equal(claudeKeychainHome('/Users/example', 'win32'), undefined)
-  assert.equal(claudeKeychainHome(undefined, 'darwin'), undefined)
+test('Claude requires an injected provider even without a data directory or an existing login', async () => {
+  for (const source of [null, { error: 'MODEL_PROVIDER_MODEL_MISSING' }]) {
+    const h = harness()
+    h.sink.request = async () => source
+    const driver = new ClaudeDriver(h.sink, { LINKSENSE_CLAUDE_BIN: process.execPath })
+    try {
+      await assert.rejects(driver.open({ cwd: process.cwd() }), {
+        message: source?.error ?? 'MODEL_PROVIDER_INCOMPATIBLE',
+      })
+    } finally {
+      driver.close()
+    }
+  }
+})
+
+test('Claude only advertises injected models even when a CLI alias collides or omits a custom model', () => {
+  const models = claudeModelChoices([
+    { value: 'sonnet', resolvedModel: 'team', displayName: 'Native alias', description: '', supportedEffortLevels: ['high'] },
+    { value: 'native', displayName: 'Built in', description: '' },
+  ], [
+    { id: 'team', name: 'Team' }, { id: 'sonnet', name: 'Gateway Sonnet' }, { id: 'extra', name: 'Extra' },
+  ])
+  assert.deepEqual(models.map(model => [model.value, model.displayName, model.supportedEffortLevels]), [
+    ['team', 'Team', ['high']], ['sonnet', 'Gateway Sonnet', undefined], ['extra', 'Extra', undefined],
+  ])
+})
+
+test('Claude rejects a missing gateway token and keeps the application home', () => {
+  const provider = {
+    providerId: 'team', name: 'Team', protocol: 'anthropic-messages' as const, baseUrl: 'http://127.0.0.1:4321/v1',
+    apiKey: 'test-only', defaultModel: 'first', models: [{ id: 'first', name: 'First' }],
+  }
+  const home = { HOME: '/app/home', CLAUDE_CONFIG_DIR: '/app/home/.claude' }
+  const env = claudeProviderEnvironment(provider, 'first', home)
+  assert.equal(env.HOME, home.HOME)
+  assert.equal(env.CLAUDE_CONFIG_DIR, home.CLAUDE_CONFIG_DIR)
+  assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'first')
+  const aliases = claudeProviderEnvironment({
+    ...provider, models: [...provider.models, { id: 'sonnet', name: 'Gateway Sonnet' }],
+  }, 'first', home)
+  assert.equal(aliases.ANTHROPIC_DEFAULT_SONNET_MODEL, 'sonnet')
+  assert.equal(aliases.ANTHROPIC_DEFAULT_OPUS_MODEL, 'first')
+  assert.throws(() => claudeProviderEnvironment({ ...provider, apiKey: '' }, 'first', home), /MODEL_PROVIDER_INCOMPATIBLE/)
 })
 
 test('Claude exposes all model effort levels and overrides an inherited effort only for the session', async () => {
@@ -919,7 +956,7 @@ test('a provider catalog restricts native suggestions without inventing reasonin
     { id: 'relay', displayName: 'Team model' },
     { ...metadata, displayName: 'Shared' },
   ])
-  assert.deepEqual(providerModelChoices(native, undefined), native)
+  assert.deepEqual(providerModelChoices(native, []), [])
 })
 
 test('custom models keep explicit capabilities and native reasoning without inferring from matching model IDs', () => {
@@ -940,17 +977,8 @@ test('custom models keep explicit capabilities and native reasoning without infe
   assert.equal(legacy.inputModalities, undefined)
 })
 
-test('only an unmodified native entry with known nonempty input modalities advertises image support', () => {
-  const native = [
-    { id: 'text', inputModalities: ['text'] },
-    { id: 'image', inputModalities: ['text', 'image'] },
-    { id: 'unknown', inputModalities: [] },
-    { id: 'future', inputModalities: ['other'] },
-    { id: 'missing', _meta: { supportsImageInput: false, extra: true } },
-  ]
-  const choices = providerModelChoices(native, undefined)
-  assert.deepEqual(choices.map(model => model._meta), [
-    { supportsImageInput: false }, { supportsImageInput: true }, undefined, undefined, undefined,
-  ])
-  assert.ok(providerModelChoices(native, undefined, false).every(model => !model._meta))
+test('an empty provider catalog cannot expose built-in models or their image capabilities', () => {
+  const native = [{ id: 'image', inputModalities: ['text', 'image'] }, { id: 'text', inputModalities: ['text'] }]
+  assert.deepEqual(providerModelChoices(native, []), [])
+  assert.ok(providerModelChoices(native, [{ id: 'image', name: 'Team' }]).every(model => !model._meta))
 })

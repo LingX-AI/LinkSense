@@ -215,7 +215,7 @@ struct AgentModelSource {
     task_id: String,
     agent: String,
     provider_id: String,
-    model_id: Option<String>,
+    model_id: String,
 }
 #[derive(Deserialize)]
 struct PermissionRespond {
@@ -439,11 +439,14 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
         }
         "agent.refresh_model_drafts" => {
             let agent = match params.get("agent") {
-                None => "codex",
                 Some(Value::String(id)) if agents::is_known(id) => id.as_str(),
                 _ => return Err(RpcError::invalid_params("unknown agent")),
             };
-            ctx.agents.refresh_model_drafts(ctx, agent)?;
+            let revoked: Vec<String> = match params.get("revoked") {
+                Some(ids) => parse(ids.clone())?,
+                None => vec![],
+            };
+            ctx.agents.refresh_model_drafts(ctx, agent, &revoked)?;
             json!({})
         }
         "agent.disconnect" => {
@@ -477,17 +480,15 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 &cwd,
                 cli.as_deref(),
                 &p.provider_id,
-                p.model_id.as_deref(),
+                &p.model_id,
             )?;
             json!({})
         }
         "agent.model_source" => {
             let p: TaskAgent = parse(params)?;
             locate(ctx, &p.task_id, &p.agent)?;
-            let (selected, _) = ctx.store.model_source(&p.task_id, &p.agent)?;
-            let provider_id =
-                selected.or(ctx.store.resolved_model_provider(&p.task_id, &p.agent)?);
-            json!({ "provider_id": provider_id })
+            let (provider_id, model_id) = ctx.store.runtime_model_source(&p.task_id, &p.agent)?;
+            json!({ "provider_id": provider_id, "model_id": model_id })
         }
         "permission.respond" => {
             let p: PermissionRespond = parse(params)?;

@@ -129,7 +129,7 @@ GitHub Releases (Codex can also use the identical npm archive), or Claude Code
 from Anthropic. LinkSense verifies pinned SHA-256 digests before activating a
 private copy under the desktop data directory. Cancellation leaves the draft
 and existing installations intact. Use DeepSeek Harness Desktop to install
-its account command as described below. Cloud tasks need no local CLI.
+the `dsh` command as described below. Cloud tasks need no local CLI.
 
 Desktop download targets follow the [Agent Adapter runtime versions](../../packages/ai-adapter/src/versions.ts).
 Update the platform archive pins in [runtime-catalog.ts](src/main/runtime-catalog.ts)
@@ -142,63 +142,53 @@ try HTTPS `/linksense/agent-packages/desktop/<darwin-arm64|win32-x64>/<agent>/v<
 first. Missing files or connection failures fall back to the official sources.
 Size or digest mismatches stop installation. Desktop builds never upload CLI files.
 
-Enable Codex, Claude Code, DeepSeek Harness or Pi in **Settings → Device & permissions**.
-Choose the default agent and default shared model provider independently in
-**Settings → Models**. Configure a provider once with its API key, model
-catalog and supported API endpoints. The model picker in a new local draft
-offers shared models alongside the agent's own model source and explains
-protocol mismatches. A provider selection belongs to that conversation,
-including after a restart. Change providers in an unsent draft; an existing
-conversation can select another model advertised by its current provider.
-**Rescan providers** reloads local configuration and refreshes prepared
-drafts without sending messages.
+Enable Codex, Claude Code, DeepSeek Harness or Pi and choose the default agent
+in **Settings → Device & permissions**. Rescan detects executables and versions.
+The desktop runs agents with private runtime directories. It leaves personal CLI
+settings and credentials untouched. Project settings and explicitly linked tools
+remain available. Personal Claude and Pi profiles are not imported automatically.
 
-- Codex uses the LinkSense server model when enabled and available, followed
-  by the default shared provider with a Responses API endpoint. Selecting a
-  shared model in the draft overrides that default. Without a configured
-  source, the desktop reads
-  the user CLI's model, reasoning effort, catalog path and compatible endpoint
-  from `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`).
-  The selected app server lists visible models. Its private home stays separate
-  from CLI credentials, sessions, approvals, hooks and MCP configuration.
-- Claude Code can use a shared provider with an Anthropic Messages endpoint,
-  including its saved credential and model catalog. Its own model source
-  continues to use the CLI's `CLAUDE_CONFIG_DIR` (by default `~/.claude`).
-  The picker groups native aliases that resolve to the same model. An effort
-  chosen in LinkSense applies to that task, including after reopening it.
-- Pi is off by default. Choose a compatible local or downloaded CLI, then
-  enable Pi. Shared providers can use Responses, Chat Completions or
-  Anthropic Messages through Pi's provider registration. The bundled [pi-acp](https://github.com/svkozak/pi-acp)
-  adapter connects to that CLI for model selection and session resume. Pi can
-  run commands without asking for confirmation. Use it only in trusted projects.
+In **Settings → Models**, configure a provider once with a base URL, protocol,
+API key (when required) and model selection. The local gateway accepts agent
+requests and speaks OpenAI Responses, Chat Completions or Anthropic Messages
+to the upstream. It keeps provider credentials in the desktop main process.
+A signed-in instance with configured models appears as a read-only LinkSense
+provider for all four agents. It uses the existing account-scoped grant relay.
+
+Select a model in a draft. Changing agent keeps the selected provider and model.
+With no available provider, add one or sign in to a configured instance.
+The first message binds the conversation to its provider. Later model changes
+stay within that provider. Start a new chat to change providers. If a bound
+provider is unavailable, restore it or sign in to the matching account.
+
+Earlier personal-account chats keep their local history. Select a model once
+before continuing. The next prompt includes the prior conversation through
+the normal transcript handoff. Old multi-endpoint entries use their primary
+protocol and URL. To change either, edit the provider and re-enter its key.
+The old additional URLs are used only to open an existing encrypted key.
+
+- Pi uses the bundled [pi-acp](https://github.com/svkozak/pi-acp) adapter.
+  Pi can run commands without confirmation. Use it only in trusted projects.
 - [Local Magpie](https://usemagpie.ai/docs/integrate) in **Settings → Models**
   checks the loopback gateway and lists enabled chat models. Pick models and a
   default, then save. Each new session using Magpie checks the live catalog against that
   selection. If the default disappears, edit Magpie and choose a new one.
   LinkSense uses the public caller ID `magpie-linksense` and stores no Magpie key.
 - **DeepSeek API** in the same section uses an API key and the official
-  [model listing](https://api-docs.deepseek.com/api/list-models/) and Chat Completions
-  and Anthropic Messages endpoints. A Codex-compatible gateway needs a
-  Responses endpoint as well.
-- **DeepSeek account** uses the separate [DeepSeek Harness desktop command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md).
-  Sign in there and install the command through **Manage dsh Command…**.
-  Rescan and enable DeepSeek Harness in **Device & permissions**, then select
-  DeepSeek Harness as the agent and its own model source. LinkSense starts
-  `dsh --profile acp` and offers the models in the
-  [account catalog](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek-account/README.md).
-  Harness manages sign-in and quota. LinkSense never imports session cookies or
-  falls back to the paid API for account sessions. For a shared provider,
-  LinkSense creates a private task-specific Harness home and uses a native
-  ACP provider patch with the configured endpoint. Responses, Chat
-  Completions and Anthropic Messages with API-key authentication are supported.
-  Existing tasks require ACP session resume.
-  After a build, run `node scripts/deepseek-account-gui-smoke.mjs` on macOS
-  or Linux to exercise the picker and session lifecycle using an isolated fixture.
+  [model listing](https://api-docs.deepseek.com/api/list-models/) with a Chat
+  Completions upstream. The local provider gateway makes that provider available
+  to every local agent.
+- Install the [DeepSeek Harness command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
+  via **Manage dsh Command…**, rescan and enable the agent. LinkSense starts
+  `dsh --profile acp` with a per-task provider patch and private home.
 
-After building, run `node scripts/shared-provider-gui-smoke.mjs` using local
-Claude Code and Pi CLIs to exercise shared provider selection, streaming and
-tool calls against an isolated gateway fixture. Set `LINKSENSE_DSH_BIN` to a
-compatible DSH CLI to exercise that runtime as well.
+After a build, run `node scripts/model-picker-gui-smoke.mjs` for the empty
+state, catalog and effort controls, or `node scripts/deepseek-account-gui-smoke.mjs`
+for the isolated ACP fixture. Run `node scripts/shared-provider-gui-smoke.mjs`
+with local Claude Code and Pi binaries and set `LINKSENSE_DSH_BIN` to include
+DSH. This exercises selection, tool calls and legacy history using a loopback
+Chat Completions fixture. Set `LINKSENSE_FIXTURE_PROTOCOL` to `responses` or
+`anthropic-messages` to exercise the other two upstream protocols.
 
 ### Global skills and MCP
 
@@ -340,16 +330,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   See [macOS Computer Use permissions](#macos-computer-use-permissions).
 - Bootstrap capability gating for unavailable cloud tasks and required
   administrator harness selection.
-- A loopback OpenAI Responses relay in the main process, so a signed-in local
-  Codex session can use the model configured on the LinkSense server without
-  exposing the account access token or server provider credentials to the
-  renderer.
 - Privacy-safe native notifications for a pending approval and a completed
   local task. They are silent, never contain task content, and clicking one
   brings the app forward and opens the matching local task.
-- When a server model relay is in use, signing in, signing out, or switching
-  instances restarts the local core so a previous account's turn cannot keep
-  using the new account's server model. Pure-local tasks are not restarted.
+- Signing out or changing accounts revokes access to the previous managed
+  provider without restarting sessions that use custom providers.
 - **Help → Export Diagnostics…** writes a fixed, content-free JSON report
   (versions, platform, relay/model shape, Computer Use permissions, notification
   support, update source) with no URLs, IDs, paths, prompts, commands, output or

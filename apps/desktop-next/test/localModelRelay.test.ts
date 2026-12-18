@@ -8,7 +8,7 @@ import {
 
 function auth(overrides: Partial<LocalModelRelayAuth> = {}): LocalModelRelayAuth {
   return {
-    hasSession: () => true,
+    accountScope: () => 'account',
     authorizedRequest: async () =>
       new Response(JSON.stringify({ success: true, data: { token: 'grant-token' } }), {
         status: 200,
@@ -41,6 +41,29 @@ test('relay grants a server model and forwards the response', async () => {
   } finally {
     await relay.close()
   }
+})
+
+test('a grant for one account never forwards a transcript after changing accounts', async t => {
+  let scope = 'first'
+  let forwards = 0
+  const relay = await startLocalModelRelay(auth({
+    accountScope: () => scope,
+    authorizedRequest: async () => {
+      scope = 'second'
+      return Response.json({ success: true, data: { token: 'grant-token' } })
+    },
+    requestWithBearer: async () => {
+      forwards++
+      return Response.json({ ok: true })
+    },
+  }))
+  t.after(() => relay.close())
+  const response = await fetch(relay.url + '/responses', {
+    method: 'POST', headers: { authorization: 'Bearer ' + relay.token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'server-model', input: 'fixture' }),
+  })
+  assert.equal(forwards, 0)
+  assert.equal(response.status, 401)
 })
 
 test('relay forwards a streaming response without buffering it', async () => {
@@ -110,7 +133,7 @@ test('relay refuses a server model when the account is signed out', async () => 
   let called = false
   const relay = await startLocalModelRelay(
     auth({
-      hasSession: () => false,
+      accountScope: () => null,
       authorizedRequest: async () => {
         called = true
         return new Response('{}')

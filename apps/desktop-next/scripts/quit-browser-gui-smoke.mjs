@@ -54,7 +54,7 @@ try {
   const codex = agents.find(agent => agent.id === 'codex')
   assert.ok(codex?.available, `Fixture Codex is unavailable (${codex?.runtime?.source}, ${codex?.runtime?.version})`)
   await page.evaluate(async origin => window.linksense.saveModelProviders({
-    activeId: 'fixture', followServerModel: false, providers: [{
+    activeId: 'fixture', providers: [{
       id: 'fixture', name: 'Fixture', baseUrl: `${origin}/v1`, defaultModel: 'gpt-5',
       models: [{ id: 'gpt-5', name: 'Fixture model' }],
     }],

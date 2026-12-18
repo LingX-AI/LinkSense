@@ -1,45 +1,32 @@
 import { modelContextWindowSchema, type CodexModelReasoningCatalog, type ReasoningEffort } from '@linksense/shared'
 import { z } from 'zod'
-import type { AgentId } from './local-agents.ts'
 
 export const providerProtocolSchema = z.enum(['responses', 'chat-completions', 'anthropic-messages'])
 export type ProviderProtocol = z.infer<typeof providerProtocolSchema>
-export const providerEndpointsSchema = z.partialRecord(providerProtocolSchema, z.string())
 export const anthropicAuthSchema = z.enum(['bearer', 'api-key'])
 
 export interface ModelProviderEndpoints {
   baseUrl: string
   /** Older providers were configured for the Responses API. */
   protocol?: ProviderProtocol
-  additionalEndpoints?: z.infer<typeof providerEndpointsSchema>
   anthropicAuth?: z.infer<typeof anthropicAuthSchema>
 }
 
-export function providerEndpoint(provider: ModelProviderEndpoints, protocol: ProviderProtocol): string | undefined {
-  return (provider.protocol ?? 'responses') === protocol ? provider.baseUrl : provider.additionalEndpoints?.[protocol]
-}
-
-export function sharedEndpointFor(agent: AgentId, provider: ModelProviderEndpoints) {
-  const protocols: ProviderProtocol[] = agent === 'codex' ? ['responses']
-    : agent === 'claude' ? ['anthropic-messages']
-      : [provider.protocol ?? 'responses', ...providerProtocolSchema.options]
-  for (const protocol of protocols) {
-    const baseUrl = providerEndpoint(provider, protocol)
-    // DSH's native pi-ai adapter uses Anthropic's API-key header.
-    if (agent === 'dsh' && protocol === 'anthropic-messages' && provider.anthropicAuth !== 'api-key') continue
-    if (baseUrl) return { protocol, baseUrl }
-  }
+export interface ModelGatewayRoute {
+  readonly url: string
+  issueToken(providerId: string): string
 }
 
 export const sharedModelSelectionSchema = z.strictObject({
-  provider_id: z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,119})?$/u),
-  model_id: z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f-][^\x00-\x1f\x7f]*$/u).optional(),
+  provider_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/u),
+  model_id: z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f-][^\x00-\x1f\x7f]*$/u),
 })
 
 export const magpieFailureSchema = z.enum(['MAGPIE_UNAVAILABLE', 'MAGPIE_MODEL_MISSING'])
 export const runtimeModelFailureSchema = z.enum([
   ...magpieFailureSchema.options,
-  'CLI_MODEL_CONFIG_INVALID',
+  'MODEL_PROVIDER_REQUIRED',
+  'MODEL_PROVIDER_SELECTION_REQUIRED',
   'MODEL_PROVIDER_INCOMPATIBLE',
   'MODEL_PROVIDER_MODEL_MISSING',
   'MODEL_PROVIDER_SETTINGS_UNREADABLE',
@@ -66,25 +53,25 @@ export type ModelProviderModel = z.infer<typeof modelProviderModelSchema>
 
 /** Main process only. Legacy and newly entered keys are protected on save. */
 export interface ModelProviderConfig extends ModelProviderEndpoints {
-  source?: 'magpie'
+  source?: 'magpie' | 'linksense'
   id: string
   name: string
   apiKey: string
   encryptedApiKey?: string
+  /** Kept only to preserve the credential binding of providers saved before per-agent routing was removed. */
+  additionalEndpoints?: Partial<Record<ProviderProtocol, string>>
   defaultModel: string
   models: ModelProviderModel[]
 }
 
 export interface ModelProviderSettings {
   activeId: string | null
-  /** Prefer the signed-in server's selected model for local tasks. */
-  followServerModel: boolean
   providers: ModelProviderConfig[]
 }
 
 /** Renderer-facing provider without the API key. */
 export interface ModelProviderSummary extends ModelProviderEndpoints {
-  source?: 'magpie'
+  source?: 'magpie' | 'linksense'
   id: string
   name: string
   defaultModel: string
@@ -95,7 +82,6 @@ export interface ModelProviderSummary extends ModelProviderEndpoints {
 
 export interface ModelProviderSettingsSummary {
   activeId: string | null
-  followServerModel: boolean
   providers: ModelProviderSummary[]
 }
 
@@ -111,7 +97,6 @@ export interface SaveModelProviderItem extends ModelProviderEndpoints {
 
 export interface SaveModelProvidersInput {
   activeId: string | null
-  followServerModel?: boolean
   providers: SaveModelProviderItem[]
 }
 

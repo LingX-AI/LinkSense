@@ -48,12 +48,6 @@ import { LinkSenseAutomationsClient } from './linksense-automations'
 import { LinkSenseKnowledgeClient } from './linksense-knowledge'
 import { LinkSenseModelsClient, serverModelChoices } from './linksense-models'
 import {
-  clearServerModel,
-  readServerModel,
-  relayTransitionRequiresCoreRestart,
-  saveServerModel,
-} from './server-model'
-import {
   cloudFileMetadata,
   downloadCloudFile,
   inspectCloudFile,
@@ -94,13 +88,17 @@ import type { NotificationPreferences } from '../shared/notification-preferences
 import { resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
-import { cliModelConfigPath, localAgentList } from './cli-models'
+import { localAgentList } from './cli-models'
 import {
   applyModelProviderInput,
+  changedProviderIds,
+  linkSenseProvider,
+  modelProviderCatalog,
   discoverModelProviderModels,
   localMagpieUrl,
   loadModelProviderSettings,
   probeModelProvider,
+  resolveModelProviderForGateway,
   resolveRuntimeModelRequest,
   resolveSharedRuntimeModelRequest,
   resolveSharedModelConfig,
@@ -108,6 +106,10 @@ import {
   summarizeModelProviders,
   validateSharedModelSelection,
 } from './model-providers'
+import {
+  startLocalProviderGateway,
+  type LocalProviderGateway,
+} from './local-provider-gateway'
 import { prepareDshSharedModel } from './dsh-shared-model'
 import { checkForUpdate } from './updates'
 import {
@@ -174,8 +176,9 @@ let linkSenseSites: LinkSenseSitesClient | null = null
 let linkSenseAutomations: LinkSenseAutomationsClient | null = null
 let linkSenseKnowledge: LinkSenseKnowledgeClient | null = null
 let linkSenseModels: LinkSenseModelsClient | null = null
-let serverCatalog: { scope: string; models: LinkSenseServerModel['models'] } | null = null
+let serverCatalog: { scope: string; provider: ReturnType<typeof linkSenseProvider> } | undefined
 let localModelRelay: LocalModelRelay | null = null
+let localProviderGateway: LocalProviderGateway | null = null
 let powerLifecycle: PowerLifecycle | null = null
 const nodeRequire = createRequire(import.meta.url)
 let pendingLinkSenseUrl: string | null = null
@@ -204,7 +207,6 @@ if (process.platform === 'win32') app.setAppUserModelId('org.linksense.desktop')
 // Allows isolated desktop integration tests without touching the user's Chats.
 if (process.env.LINKSENSE_DATA_DIR) app.setPath('userData', path.resolve(process.env.LINKSENSE_DATA_DIR))
 const capabilityDirs = capabilityPaths(app.getPath('userData'), app.getPath('home'))
-const managedClis = process.env.LINKSENSE_AGENT_TRANSPORT !== 'acp'
 
 // Use the OS proxy without sending browser cookies. Electron fetch cancels
 // manual redirects, so expose GitHub's Location to the download allowlist first.
@@ -229,7 +231,8 @@ function runtimeRequest(url: URL, { signal, headers }: RequestInit): Promise<Res
 
 const runtimes = new LocalRuntimes({
   discover: async agent => discoverRuntime(agent, {
-    home: capabilityDirs.home, env: process.env, managedPaths: managedRuntimePaths(await realpath(capabilityDirs.dataDir), agent),
+    home: capabilityDirs.home, probeHome: runtimeHomePath(capabilityDirs.dataDir), env: process.env,
+    managedPaths: managedRuntimePaths(await realpath(capabilityDirs.dataDir), agent),
   }),
   downloadSize: runtimeDownloadSize,
   install: (agent, signal, progress) => installRuntime(capabilityDirs.dataDir, agent, signal, progress, runtimeRequest),
@@ -239,8 +242,7 @@ let binding: { client: CoreClient; scan: ReturnType<LocalRuntimes['snapshot']>; 
 
 // Ownership of the launch paths never crosses the renderer boundary. A new
 // binding affects the next launch only. The transcript store stays open.
-async function bindRuntimes(client: CoreClient, refresh = false): Promise<Map<AgentId, RuntimeSummary> | undefined> {
-  if (!managedClis) return
+async function bindRuntimes(client: CoreClient, refresh = false): Promise<Map<AgentId, RuntimeSummary>> {
   const scan = runtimes.snapshot(refresh)
   if (binding?.client !== client || binding.scan !== scan) {
     const ready = scan.then(async ({ paths }) => {
@@ -279,11 +281,33 @@ function linkSenseStatus() {
   }
 }
 
+function currentServerProvider() {
+  if (serverCatalog && serverCatalog.scope === linkSenseAccountScope(linkSenseStatus())) return serverCatalog.provider
+}
+
+function providerSummary() {
+  return summarizeModelProviders(modelProviderCatalog(capabilityDirs.dataDir, currentServerProvider()))
+}
+
+function setServerCatalog(scope: string | null, preference?: Pick<LinkSenseServerModel, 'model' | 'models'>): void {
+  const provider = scope && preference ? linkSenseProvider(scope, preference, localModelRelay) : undefined
+  const previous = serverCatalog?.provider
+  serverCatalog = scope ? { scope, provider } : undefined
+  if (isDeepStrictEqual(provider, previous)) return
+  const revoked = previous && previous.id !== provider?.id ? [previous.id] : []
+  void refreshProviderSessions(revoked)
+  try {
+    win?.webContents.send('core:notification', { method: 'model.providers.changed', params: providerSummary() })
+  } catch {
+    console.warn('[main] Unable to refresh local model providers')
+  }
+}
+
 function broadcastLinkSenseStatus(): void {
   const state = linkSenseStatus()
   win?.webContents.send('linksense:status', state)
   const scope = linkSenseAccountScope(state)
-  if (serverCatalog?.scope !== scope) serverCatalog = null
+  if (serverCatalog?.scope !== scope) setServerCatalog(null)
   linkSenseEditor?.accountChanged(scope)
   void desktopHandoff?.setAccount(scope).catch(() => {
     console.warn('[main] Failed to load device handoff authorization')
@@ -309,22 +333,15 @@ async function withLinkSenseSession<T>(operation: () => Promise<T>): Promise<T> 
 }
 
 async function refreshServerModel(): Promise<LinkSenseServerModel | null> {
-  const dataDir = app.getPath('userData')
   const scope = linkSenseAccountScope(linkSenseStatus())
   if (!linkSenseModels || !scope) {
-    serverCatalog = null
-    clearServerModel(dataDir)
+    setServerCatalog(null)
     return null
   }
   try {
     const preference = await linkSenseModels.preference()
     if (linkSenseAccountScope(linkSenseStatus()) !== scope) return null
-    serverCatalog = { scope, models: preference.models }
-    if (preference.configured && preference.model) {
-      saveServerModel(dataDir, preference.model)
-    } else {
-      clearServerModel(dataDir)
-    }
+    setServerCatalog(scope, preference.configured ? preference : undefined)
     return preference
   } catch (error) {
     console.error('[main] LinkSense server model refresh failed:', error)
@@ -494,11 +511,13 @@ function startCore(): CoreClient {
   mkdirSync(runtimeHome, { recursive: true })
   process.env.CODEX_HOME = codexHome
   const userGitConfig = path.join(app.getPath('home'), '.gitconfig')
+  const piHome = path.join(runtimeHome, '.pi', 'agent')
   const runtimeEnv = {
     ELECTRON_RUN_AS_NODE: '1',
     CODEX_HOME: codexHome,
     HOME: runtimeHome,
     USERPROFILE: runtimeHome,
+    CLAUDE_CONFIG_DIR: path.join(runtimeHome, '.claude'),
     LINKSENSE_DATA_DIR: dataDir,
     LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
     LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
@@ -516,7 +535,7 @@ function startCore(): CoreClient {
   }
   codexHost.setEnvironment(inventoryEnv)
   const args = [
-    ...(managedClis ? ['--managed-clis'] : []),
+    '--managed-clis',
     '--data-dir',
     dataDir,
     '--session-profiles',
@@ -526,20 +545,21 @@ function startCore(): CoreClient {
       pi: {
         command: process.execPath,
         args: [nodeRequire.resolve('pi-acp')],
-        env: { ELECTRON_RUN_AS_NODE: '1' },
+        env: {
+          ELECTRON_RUN_AS_NODE: '1', HOME: runtimeHome, USERPROFILE: runtimeHome,
+          PI_CODING_AGENT_DIR: piHome, PI_CODING_AGENT_SESSION_DIR: path.join(piHome, 'sessions'),
+        },
       },
     }),
     '--runtimes',
-    JSON.stringify(!managedClis ? {} : Object.fromEntries(
+    JSON.stringify(Object.fromEntries(
       ['codex', 'claude'].map(agent => [agent, {
         command: process.execPath,
         args: [path.join(__dirname, 'runtime-worker.js'), agent],
         env: {
           ...runtimeEnv,
           LINKSENSE_SOURCE_HOME: capabilityDirs.home,
-          ...(agent === 'codex'
-            ? { LINKSENSE_SOURCE_CODEX: capabilityDirs.codex }
-            : { CLAUDE_CONFIG_DIR: capabilityDirs.claude }),
+          ...(agent === 'codex' && { LINKSENSE_SOURCE_CODEX: capabilityDirs.codex }),
         },
       }]),
     )),
@@ -547,6 +567,7 @@ function startCore(): CoreClient {
   if (import.meta.env.DEV) console.log('[main] spawning core')
   const client = new CoreClient(binary, args, {
     ...browserHost.environment(),
+    HOME: runtimeHome, USERPROFILE: runtimeHome, CODEX_HOME: codexHome,
     LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
     LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
   })
@@ -590,7 +611,7 @@ function startCore(): CoreClient {
 
   client.on('request', (id: number | string, method: string, params: unknown) => {
     if (generation === coreGeneration && method === 'shared-model-provider.resolve') {
-      void resolveSharedRuntimeModelRequest(dataDir, id, params)
+      void resolveSharedRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
         .then(async result => {
           if (!result || (params as { agent?: string }).agent !== 'dsh') return result
           return prepareDshSharedModel(dataDir, (params as { task_id: string }).task_id, result)
@@ -604,9 +625,7 @@ function startCore(): CoreClient {
       return
     }
     if (generation === coreGeneration && method === 'model-provider.resolve') {
-      const catalog = serverCatalog?.scope === linkSenseAccountScope(linkSenseStatus())
-        ? serverCatalog.models : undefined
-      void resolveRuntimeModelRequest(dataDir, id, params, localModelRelay, catalog, capabilityDirs.codex)
+      void resolveRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
         .then(result => {
           if (generation === coreGeneration) client.respond(id, result)
         })
@@ -699,25 +718,6 @@ function startCore(): CoreClient {
   return client
 }
 
-/**
- * A local turn started with the previous account's server model must not keep
- * running after the account or instance changes. Local tasks that never used
- * the relay keep running; only a relay transition restarts the core.
- */
-function restartCoreForRelayChange(): void {
-  if (!core) return
-  const previous = core
-  core = null
-  createdLocalDrafts.clear()
-  desktopHandoff?.coreChanged()
-  previous.kill()
-  browserHost.revokeComputers()
-  powerLifecycle?.closeAll()
-  core = startCore()
-  desktopHandoff?.coreChanged()
-  win?.webContents.send('core:restarted')
-}
-
 async function collectDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot> {
   const dataDir = app.getPath('userData')
   const status = linkSenseStatus()
@@ -732,7 +732,7 @@ async function collectDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot> {
     linkSenseSignedIn: status.signedIn,
     cloudTasks: status.bootstrap?.desktopCloudTasks === true,
     relayActive: localModelRelay !== null,
-    serverModelConfigured: readServerModel(dataDir) !== null,
+    serverModelConfigured: !!currentServerProvider(),
     localProviderConfigured: loadModelProviderSettings(dataDir).activeId !== null,
     notificationSupported: Notification.isSupported(),
     computer: {
@@ -891,6 +891,8 @@ ipcMain.on('notifications:listen-open-task', (event) => {
   openRequestedTask()
 })
 
+const taskModelSource = z.object({ provider_id: z.string().nullable(), model_id: z.string().nullable() })
+
 ipcMain.handle('core:request', async (event, method: string, params: unknown) => {
   assertBrowserSender(event)
   if (typeof method !== 'string' || method === 'agent.configure_local_clis') throw new Error('INVALID_REQUEST')
@@ -903,14 +905,18 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
     if (method === 'agent.list') {
       const refresh = !!params && typeof params === 'object' && 'rescan' in params && params.rescan === true
       const summary = await bindRuntimes(client, refresh)
-      return localAgentList(await client.request('agent.list', {}), capabilityDirs, summary)
+      return localAgentList(await client.request('agent.list', {}), summary)
     }
-    if (method === 'agent.select_model_source') {
-      const selection = sharedModelSelectionSchema.extend({ task_id: z.string().min(1), agent: localAgentIdSchema }).parse(params)
-      validateSharedModelSelection(app.getPath('userData'), selection.agent, selection.provider_id, selection.model_id)
-    }
-    if (method === 'agent.connect' || method === 'agent.select_model_source' || method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
+    const startsTurn = method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry'
+    if (method === 'agent.connect' || method === 'agent.select_model_source' || startsTurn) {
       await bindRuntimes(client)
+    }
+    if (method === 'agent.select_model_source' || startsTurn) {
+      // Reject an unavailable source before an edit or retry can rewind the transcript.
+      const source = startsTurn
+        ? taskModelSource.parse(await client.request('agent.model_source', { task_id: taskId, agent: localAgentIdSchema.parse(input?.agent) }))
+        : sharedModelSelectionSchema.extend({ task_id: z.string().min(1), agent: localAgentIdSchema }).parse(params)
+      await validateSharedModelSelection(capabilityDirs.dataDir, source.provider_id ?? undefined, source.model_id ?? undefined, currentServerProvider())
     }
     if (method === 'chat.send' && taskId && createdLocalDrafts.has(taskId)) {
       const agent = localAgentIdSchema.parse(input?.agent)
@@ -929,7 +935,7 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
     }
     if (taskId) {
       if (method === 'chat.steer') desktopHandoff?.changed(taskId)
-      if (method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') {
+      if (startsTurn) {
         await desktopHandoff?.recordMessages(scope, taskId, result).catch(() => {
           console.warn('[main] Unable to record device handoff messages')
         })
@@ -992,7 +998,7 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
       if (!client) throw new Error('SIDE_CHAT_UNAVAILABLE')
       return await withLinkSenseSession(() => client.askSideChat(input, signal, report))
     }
-    if (!core || !managedClis) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    if (!core) throw new Error('SIDE_CHAT_UNAVAILABLE')
     const client = core
     const { paths } = await runtimes.snapshot()
     if (!paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
@@ -1002,17 +1008,15 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     if (client !== core) throw new Error('CORE_CHANGED')
     const cwd = path.join(runtimeHomePath(capabilityDirs.dataDir), 'side-chat')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
-    const env = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex, LINKSENSE_CLAUDE_BIN: paths.claude,
-      CLAUDE_CONFIG_DIR: capabilityDirs.claude }
-    const scope = linkSenseAccountScope(linkSenseStatus())
-    const catalog = serverCatalog?.scope === scope ? serverCatalog?.models : undefined
-    const source = z.object({ provider_id: z.string().nullable() }).parse(
+    const env = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex, LINKSENSE_CLAUDE_BIN: paths.claude }
+    const source = taskModelSource.parse(
       await client.request('agent.model_source', { task_id: input.taskId, agent: input.agent }))
     const resolveModel = () => resolveRuntimeModelRequest(capabilityDirs.dataDir, input.requestId, {
       agent: 'codex', task_id: input.taskId, request_id: input.requestId,
-      ...(source.provider_id !== null && { provider_id: source.provider_id }),
-    }, localModelRelay, catalog, capabilityDirs.codex)
-    const resolveSharedModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, 'claude', source.provider_id ?? '')
+      provider_id: source.provider_id ?? undefined, model_id: source.model_id ?? undefined,
+    }, localProviderGateway, currentServerProvider())
+    const resolveSharedModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, 'claude',
+      source.provider_id ?? undefined, localProviderGateway, currentServerProvider(), source.model_id ?? undefined)
     const { runLocalSideChat } = await import('./local-side-chat')
     localToolHost = new SideChatToolHost(text =>
       deliverSideChatToMain(event.sender, input.requestId, text, signal))
@@ -1134,22 +1138,9 @@ ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) 
   shell.showItemInFolder(file.path)
 })
 
-ipcMain.handle('runtime:reveal-model-config', async (event, id: unknown) => {
-  assertBrowserSender(event)
-  const agent = z.enum(['codex', 'claude']).parse(id)
-  const file = cliModelConfigPath(capabilityDirs[agent], agent)
-  if (existsSync(file)) {
-    shell.showItemInFolder(file)
-  } else {
-    const error = await shell.openPath(capabilityDirs[agent])
-    if (error) throw new Error('CLI_MODEL_CONFIG_UNAVAILABLE')
-  }
-})
-
 ipcMain.handle('runtime:install', async (event, id: unknown) => {
   assertBrowserSender(event)
   const agent = localAgentIdSchema.parse(id)
-  if (!managedClis) return { ok: false, reason: 'unsupported' }
   const result = await runtimes.install(agent, progress => win?.webContents.send('runtime:progress', progress))
   if (result.ok && core) await bindRuntimes(core)
   return result
@@ -1192,8 +1183,19 @@ ipcMain.handle('model-providers:magpie', event => {
 
 ipcMain.handle('model-providers:get', event => {
   assertBrowserSender(event)
-  return summarizeModelProviders(loadModelProviderSettings(app.getPath('userData')))
+  return providerSummary()
 })
+
+async function refreshProviderSessions(revoked: string[]): Promise<void> {
+  for (const id of revoked) localProviderGateway?.revokeProvider(id)
+  const client = core
+  if (!client) return
+  try {
+    await Promise.all(localAgentIdSchema.options.map(agent => client.request('agent.refresh_model_drafts', { agent, revoked })))
+  } catch {
+    console.warn('[main] Unable to refresh model choices')
+  }
+}
 
 let savingProviders = false
 ipcMain.handle('model-providers:save', async (event, input: unknown) => {
@@ -1204,14 +1206,13 @@ ipcMain.handle('model-providers:save', async (event, input: unknown) => {
     const dataDir = app.getPath('userData')
     const previous = loadModelProviderSettings(dataDir)
     const next = applyModelProviderInput(previous, input)
+    if (next.activeId && next.activeId !== previous.activeId &&
+        !next.providers.some(item => item.id === next.activeId) && next.activeId !== currentServerProvider()?.id)
+      throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+    const revoked = changedProviderIds(previous, next)
     await saveModelProviderSettings(dataDir, next)
-    if (core && !isDeepStrictEqual(previous, next)) {
-      const client = core
-      await Promise.all(localAgentIdSchema.options.map(agent => client.request('agent.refresh_model_drafts', { agent }))).catch(() => {
-        console.warn('[main] Unable to refresh draft model choices')
-      })
-    }
-    const summary = summarizeModelProviders(loadModelProviderSettings(dataDir))
+    if (!isDeepStrictEqual(previous, next)) await refreshProviderSessions(revoked)
+    const summary = providerSummary()
     if (win && !win.isDestroyed()) win.webContents.send('core:notification', { method: 'model.providers.changed', params: summary })
     return summary
   } finally {
@@ -1304,7 +1305,6 @@ ipcMain.handle('linksense:handoff:set-enabled', (event, enabled: unknown) => {
 ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
   if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')
   if (!linkSense) throw new Error('LinkSense client is not ready')
-  const hadServerModel = readServerModel(app.getPath('userData')) !== null
   linkSenseEditor?.close()
   await desktopHandoff?.setAccount(null)
   let state
@@ -1315,14 +1315,6 @@ ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
     throw error
   }
   await refreshServerModel()
-  if (
-    relayTransitionRequiresCoreRestart(
-      hadServerModel,
-      readServerModel(app.getPath('userData')) !== null,
-    )
-  ) {
-    restartCoreForRelayChange()
-  }
   broadcastLinkSenseStatus()
   return state
 })
@@ -1330,12 +1322,10 @@ ipcMain.handle('linksense:login', async (_event, origin: unknown) => {
 ipcMain.handle('linksense:logout', async () => {
   linkSenseEditor?.close()
   if (!linkSense) return
-  const hadServerModel = readServerModel(app.getPath('userData')) !== null
   stopLinkSenseCloudEvents()
   await desktopHandoff?.setAccount(null)
+  setServerCatalog(null)
   await linkSense.logout()
-  clearServerModel(app.getPath('userData'))
-  if (hadServerModel) restartCoreForRelayChange()
   broadcastLinkSenseStatus()
 })
 
@@ -1707,13 +1697,9 @@ ipcMain.handle('linksense:cloud:model-preference:set', async (event, input: unkn
   if (!models) throw new Error('LinkSense client is not ready')
   const scope = linkSenseAccountScope(linkSenseStatus())
   const result = await withLinkSenseSession(() => models.setCloudPreference(input))
-  // This PUT also changes the account default. Only future sessions read this cache.
+  // A cloud preference change updates the managed catalog without changing the local default provider.
   if (result.ok && result.preference.selected_model && scope && linkSenseAccountScope(linkSenseStatus()) === scope) {
-    serverCatalog = {
-      scope,
-      models: serverModelChoices(result.preference),
-    }
-    saveServerModel(app.getPath('userData'), result.preference.selected_model)
+    setServerCatalog(scope, { model: result.preference.selected_model, models: serverModelChoices(result.preference) })
   }
   return result
 })
@@ -1997,10 +1983,10 @@ app.whenReady().then(async () => {
   )
   try {
     localModelRelay = await startLocalModelRelay({
-      hasSession: () => linkSense?.status().origin !== null,
-      authorizedRequest: (pathname, init) => {
+      accountScope: () => linkSenseAccountScope(linkSenseStatus()),
+      authorizedRequest: (pathname, init, scope) => {
         if (!linkSense) throw new Error('LinkSense is not ready')
-        return linkSense.authorizedRequest(pathname, init)
+        return linkSense.authorizedRequest(pathname, init, scope)
       },
       requestWithBearer: (pathname, bearer, init) => {
         if (!linkSense) throw new Error('LinkSense is not ready')
@@ -2009,6 +1995,17 @@ app.whenReady().then(async () => {
     })
   } catch (error) {
     console.error('[main] local model relay failed to start:', error)
+  }
+  try {
+    localProviderGateway = await startLocalProviderGateway({
+      resolveProvider: providerId =>
+        resolveModelProviderForGateway(capabilityDirs.dataDir, providerId, currentServerProvider()),
+    })
+  } catch (error) {
+    console.error(
+      '[main] local provider gateway failed to start:',
+      error instanceof Error ? error.name : 'unknown',
+    )
   }
   powerLifecycle = createSystemPowerLifecycle()
   const shPath = await loginPath
@@ -2102,6 +2099,7 @@ app.on('before-quit', createQuitHandler({
       return closeDraftWindow(win)
     },
     () => localModelRelay?.close(),
+    () => localProviderGateway?.close(),
     () => {
       const current = core
       core = null

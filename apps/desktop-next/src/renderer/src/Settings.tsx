@@ -9,13 +9,13 @@ import type {
 } from '../../shared/protocol'
 import type { DraftState } from './providerForm'
 import { ModelProviderSettings } from './ModelProviderSettings'
-import { sharedEndpointFor, type ModelProviderSummary } from '../../shared/model-providers'
+import type { ModelProviderSummary } from '../../shared/model-providers'
 import { agentRecoveryLabels, agentSettingsIssue, type AgentRecoveryAction } from './localAgentPresentation'
 import { UpdateSettings } from './UpdateSettings'
 import { DesktopHandoffSettings } from './DesktopHandoffSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { ConnectionSettings } from './ConnectionSettings'
-import { SettingsSection } from './SettingsSection'
+import { SettingsSection, SettingsSelect } from './SettingsSection'
 import { ComputerAccessSettings } from './ComputerAccess'
 import { WindowsSandboxSettings } from './WindowsSandboxSettings'
 import { LocalCapabilitySettings } from './LocalCapabilitySettings'
@@ -152,9 +152,6 @@ export function Settings({
             <ModelProviderSettings
               signedIn={connection?.signedIn}
               onDraftStateChange={onDraftStateChange}
-              agents={agents.filter(agent => enabled[agent.id] && (agent.available || agent.id === localDefault))}
-              localDefault={localDefault}
-              onChooseDefault={onChooseDefault}
             />
           </div>
         )}
@@ -174,11 +171,23 @@ export function Settings({
             title={t('settings.localProviders.heading')}
           >
             <div className="settings-card">
+              <div className="settings-row">
+                <label className="settings-copy" htmlFor="settings-default-agent">{t('models.defaultAgent')}</label>
+                <SettingsSelect id="settings-default-agent" value={localDefault ?? ''}
+                  disabled={providerChangesLocked || !agents.some(item => enabled[item.id] && item.available)}
+                  onChange={event => {
+                    const agent = agents.find(item => item.id === event.currentTarget.value && item.available)
+                    if (agent && enabled[agent.id]) onChooseDefault(agent.id)
+                  }}>
+                  {!localDefault && <option value="" disabled>{t('models.noRuntime')}</option>}
+                  {agents.filter(item => enabled[item.id] || item.id === localDefault).map(item =>
+                    <option key={item.id} value={item.id} disabled={!item.available}>{item.name}</option>)}
+                </SettingsSelect>
+              </div>
               {agents.map(agent => {
                 const isEnabled = enabled[agent.id]
                 const status = statusByAgent[agent.id]
                 const issue = agentSettingsIssue(agent, isEnabled, status, defaultModelProvider)
-                const usesSharedDefault = defaultModelProvider && sharedEndpointFor(agent.id, defaultModelProvider)
                 const incompatible = agent.runtime?.source === 'incompatible'
                 const installed = agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
                 const issueText = issue && t(issue.messageKey)
@@ -194,8 +203,6 @@ export function Settings({
                         {t(agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
                           { version: agent.runtime.version })}
                       </span>}
-                      {agent.available && !usesSharedDefault && agent.cliModel?.model &&
-                        <span>{t('settings.localProviders.nativeModel', { model: agent.cliModel.model })}</span>}
                       {!agent.available && <span className={incompatible || installed ? 'provider-error' : undefined}>
                         {t(incompatible ? 'runtimeSetup.incompatible' : installed
                           ? 'settings.localProviders.runtimeUnavailable' : 'settings.localProviders.notInstalled')}

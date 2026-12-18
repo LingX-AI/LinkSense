@@ -77,7 +77,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
       </p>}
       <p>{available ? t('runtimeSetup.reuse') : canDownload ? t('runtimeSetup.private') :
         id === 'dsh' ? t('runtimeSetup.dsh') : t('settings.localProviders.install', { name: agent.name })}</p>
-      {id === 'pi' && <p>{t('models.piAccount')}</p>}
+      {id === 'pi' && <p>{t('models.piSafety')}</p>}
       {canDownload && <>
         <div className="runtime-meta">
           <bdi>{localRuntimeCdn && 'LinkSense CDN · '}{source}</bdi>

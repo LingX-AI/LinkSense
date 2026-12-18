@@ -9,6 +9,7 @@ import { readLocalConfig } from './local-config.ts'
 
 interface DiscoveryOptions {
   home: string
+  probeHome: string
   env: NodeJS.ProcessEnv
   managedPaths: readonly string[]
 }
@@ -182,9 +183,9 @@ function probe(agent: AgentId, file: string, env: NodeJS.ProcessEnv, timeout: nu
 }
 
 export async function discoverRuntime(agent: AgentId, options: DiscoveryOptions): Promise<RuntimeDiscovery> {
-  const { home, env, managedPaths } = options
+  const { probeHome, env, managedPaths } = options
   const managed = await Promise.all(managedPaths.map(executable))
-  const safeEnv: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, PATH: searchPath(env).join(path.delimiter), NO_COLOR: '1' }
+  const safeEnv: NodeJS.ProcessEnv = { HOME: probeHome, USERPROFILE: probeHome, PATH: searchPath(env).join(path.delimiter), NO_COLOR: '1' }
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LOCALAPPDATA', 'APPDATA']) {
     if (env[key]) safeEnv[key] = env[key]
   }

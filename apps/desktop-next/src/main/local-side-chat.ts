@@ -25,7 +25,7 @@ export async function runLocalSideChat(
   input: SideChatLocalRequest, messages: unknown, cwd: string, env: NodeJS.ProcessEnv,
   resolveModel: () => Promise<CodexModelConfig>, signal: AbortSignal, report: (text: string) => void,
   mainChatToolUrl?: string, references?: SideChatReference[],
-  resolveSharedModel?: () => Promise<SharedModelConfig | null>,
+  resolveSharedModel?: () => Promise<SharedModelConfig>,
 ): Promise<string> {
   const text = sideChatPrompt(messages, input, references)
   const parts = new Map<string, string>()
@@ -41,7 +41,8 @@ export async function runLocalSideChat(
         return config
       }
       if (method === 'shared-model-provider.resolve') {
-        const config = await resolveSharedModel?.() ?? null
+        if (!resolveSharedModel) throw new Error('MODEL_PROVIDER_REQUIRED')
+        const config = await resolveSharedModel()
         signal.throwIfAborted()
         return config
       }

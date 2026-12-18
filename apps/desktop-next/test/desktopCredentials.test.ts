@@ -10,7 +10,7 @@ import { linkSenseAccountScope } from '../src/main/linksense-auth.ts'
 import { LinkSenseSessionStore } from '../src/main/linksense-session-store.ts'
 import {
   applyModelProviderInput, discoverModelProviderModels, loadModelProviderSettings, modelProvidersPath,
-  resolveCodexModelConfig, saveModelProviderSettings, summarizeModelProviders,
+  resolveModelProviderForGateway, saveModelProviderSettings, summarizeModelProviders,
 } from '../src/main/model-providers.ts'
 
 const session = {
@@ -68,14 +68,14 @@ async function previousLogin(dataDir: string) {
 test('provider keys survive reload using private app storage and leave the existing login intact', async t => {
   const dataDir = await profile(t)
   const { key, envelope } = await previousLogin(dataDir)
-  const input = { activeId: provider.id, followServerModel: false, providers: [provider] }
+  const input = { activeId: provider.id, providers: [provider] }
   await saveModelProviderSettings(dataDir, input)
   const raw = await readFile(modelProvidersPath(dataDir), 'utf8')
   await saveModelProviderSettings(dataDir, input)
   const next = await readFile(modelProvidersPath(dataDir), 'utf8')
   assert.notEqual(raw, next, 'a fresh nonce is required for each save')
   assert.ok(!next.includes(provider.apiKey))
-  assert.equal((await resolveCodexModelConfig(dataDir, {})).apiKey, provider.apiKey)
+  assert.equal((await resolveModelProviderForGateway(dataDir, provider.id))?.apiKey, provider.apiKey)
   assert.deepEqual(await new LinkSenseSessionStore(dataDir).load(), session)
   assert.deepEqual(await readFile(join(dataDir, 'linksense', 'session.key')), key)
   assert.equal(await readFile(join(dataDir, 'linksense', 'session.json'), 'utf8'), envelope)
@@ -93,7 +93,7 @@ test('simultaneous first-time credential saves use one complete installation key
   await Promise.all([
     new LinkSenseSessionStore(dataDir).save(session),
     new HandoffAuthorizationStore(dataDir).save(scope, grant),
-    saveModelProviderSettings(dataDir, { activeId: providers[0].id, followServerModel: false, providers }),
+    saveModelProviderSettings(dataDir, { activeId: providers[0].id, providers }),
   ])
   assert.deepEqual(await new LinkSenseSessionStore(dataDir).load(), session)
   assert.deepEqual(await new HandoffAuthorizationStore(dataDir).load(scope), grant)
@@ -116,7 +116,7 @@ test('legacy OS-encrypted provider keys require re-entry without losing model se
   assert.equal(summary.providers[0]?.apiKeyNeedsReentry, true)
   assert.deepEqual(summary.providers[0]?.models, provider.models)
   assert.equal('encryptedApiKey' in summary.providers[0], false)
-  await assert.rejects(resolveCodexModelConfig(dataDir, {}), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+  await assert.rejects(resolveModelProviderForGateway(dataDir, provider.id), { message: 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
   let requested = false
   await assert.rejects(discoverModelProviderModels(dataDir, { baseUrl: provider.baseUrl, providerId: provider.id }, async () => {
     requested = true
@@ -130,7 +130,7 @@ test('legacy OS-encrypted provider keys require re-entry without losing model se
   assert.equal(kept.providers[0]?.encryptedApiKey, legacy.encryptedApiKey)
   const repaired = applyModelProviderInput(kept, { ...summary, providers: [provider] })
   await saveModelProviderSettings(dataDir, repaired)
-  assert.equal((await resolveCodexModelConfig(dataDir, {})).apiKey, provider.apiKey)
+  assert.equal((await resolveModelProviderForGateway(dataDir, provider.id))?.apiKey, provider.apiKey)
   assert.notEqual(summarizeModelProviders(loadModelProviderSettings(dataDir)).providers[0]?.apiKeyNeedsReentry, true)
 })
 

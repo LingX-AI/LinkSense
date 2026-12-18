@@ -18,7 +18,7 @@ const root = join(import.meta.dirname, '..')
 const directory = await mkdtemp(join(tmpdir(), 'linksense-live-settings-'))
 const env = {
   ...process.env,
-  LINKSENSE_DATA_DIR: directory,
+  LINKSENSE_DATA_DIR: directory, HOME: directory, USERPROFILE: directory,
   CODEX_HOME: join(directory, 'codex'),
   CLAUDE_CONFIG_DIR: join(directory, 'claude'),
   LINKSENSE_CODEX_BIN: process.env.LINKSENSE_TEST_CODEX_BIN || fixtureCodex,
@@ -104,7 +104,7 @@ try {
   await page.evaluate(async ({ models, port, apiKey, folder }) => {
     localStorage.setItem('linksense.language', 'en-US')
     await window.linksense.saveModelProviders({
-      activeId: 'fixture', followServerModel: false,
+      activeId: 'fixture',
       providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
         apiKey, defaultModel: models[0].id, models }],
     })
@@ -257,7 +257,7 @@ try {
   await input.fill('')
   await modelButton.click()
   await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
-  await controls.getByText('Fixture DeepSeek', { exact: true }).waitFor()
+  await controls.getByText('Fixture DeepSeek · Fixture', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await input.fill('Test the current turn @sam')
   const firstMentions = page.getByRole('listbox', { name: 'Workspace file mentions' })
@@ -285,7 +285,7 @@ try {
   await modelButton.click()
   await page.locator('.mp-model-list button').filter({ hasText: 'Fixture GPT' }).click()
   await modelButton.filter({ hasText: 'Fixture GPT' }).waitFor()
-  await controls.getByText('Fixture GPT', { exact: true }).waitFor()
+  await controls.getByText('Fixture GPT · Fixture', { exact: true }).waitFor()
   await page.keyboard.press('ControlOrMeta+Shift+e')
   const effortMenu = page.getByRole('menu', { name: 'Reasoning effort', exact: true })
   await effortMenu.getByRole('menuitemradio', { name: /^High\b/ }).click()

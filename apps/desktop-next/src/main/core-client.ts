@@ -51,10 +51,15 @@ export class CoreClient extends EventEmitter {
 
   constructor(binary: string, args: string[], environment?: NodeJS.ProcessEnv) {
     super()
-    const env = { ...process.env, ...environment }
-    if (args.includes('--managed-clis')) {
-      for (const name of ['CODEX', 'CLAUDE', 'PI', 'DSH']) delete env[`LINKSENSE_${name}_BIN`]
+    // Worker processes receive explicit provider credentials through their private RPC only.
+    const env: NodeJS.ProcessEnv = args.includes('--managed-clis') ? {} : { ...process.env }
+    for (const key of ['PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
+      'SystemRoot', 'WINDIR', 'PATHEXT', 'ComSpec', 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)',
+      'USERNAME', 'USER', 'LOGNAME', 'SSH_AUTH_SOCK', 'GIT_CONFIG_GLOBAL', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
+      'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) {
+      if (process.env[key]) env[key] = process.env[key]
     }
+    Object.assign(env, environment)
     this.child = spawn(binary, args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // A simultaneous exit can close the pipe before stdin.end() is flushed.
     this.child.stdin?.on('error', () => this.kill())

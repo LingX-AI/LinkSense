@@ -25,8 +25,8 @@ test('normal worker exits, absent sessions and successful sessions are not agent
 })
 
 test('a genuine connection failure identifies a recovery action without displaying a raw upstream error', () => {
-  assert.deepEqual(agentConnectionIssue(status(dsh, 'exited', 'DSH_ACCOUNT_REQUIRED')), {
-    scope: 'conversation', messageKey: 'models.dshLogin', actions: ['login-guide', 'retry'],
+  assert.deepEqual(agentConnectionIssue(status(dsh, 'exited', 'MODEL_PROVIDER_SELECTION_REQUIRED')), {
+    scope: 'conversation', messageKey: 'models.selectForHistory', actions: ['models'],
   })
   assert.deepEqual(agentConnectionIssue(status(dsh, 'exited', 'MODEL_PROVIDER_INCOMPATIBLE')), {
     scope: 'conversation', messageKey: 'models.sharedIncompatible', actions: ['models'],
@@ -34,8 +34,8 @@ test('a genuine connection failure identifies a recovery action without displayi
   assert.deepEqual(agentConnectionIssue(status(dsh, 'exited', 'MODEL_PROVIDER_SETTINGS_UNREADABLE')), {
     scope: 'conversation', messageKey: 'models.unreadable', actions: ['models'],
   })
-  assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'CLI_MODEL_CONFIG_INVALID')), {
-    scope: 'conversation', messageKey: 'settings.localProviders.configInvalid', actions: ['config', 'retry'],
+  assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'MODEL_PROVIDER_REQUIRED')), {
+    scope: 'conversation', messageKey: 'models.required', actions: ['models'],
   })
   assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'native runtime startup timed out')), {
     scope: 'conversation', messageKey: 'settings.localProviders.connectionTimeout', actions: ['retry'],
@@ -45,19 +45,17 @@ test('a genuine connection failure identifies a recovery action without displayi
   })
 })
 
-test('native configuration warnings appear only when the agent relies on its own model configuration', () => {
+test('agent settings only inspect the shared provider and runtime status', () => {
   const invalid = { ...codex, cliModel: { unreadable: true } }
-  assert.deepEqual(agentSettingsIssue(invalid, true, null, null), {
-    scope: 'device', messageKey: 'settings.localProviders.configInvalid', actions: ['config'],
-  })
+  assert.equal(agentSettingsIssue(invalid, true, null, null), null)
   assert.equal(agentSettingsIssue(invalid, true, null, undefined), null, 'wait for the shared provider catalog')
   assert.equal(agentSettingsIssue(invalid, true, null, shared), null)
   assert.deepEqual(agentSettingsIssue(invalid, true, null, { ...shared, apiKeyNeedsReentry: true }), {
     scope: 'device', messageKey: 'models.keyUnavailable', actions: ['models'],
   })
   const chatOnly = { ...shared, protocol: 'chat-completions' as const }
-  assert.equal(agentSettingsIssue(invalid, true, null, chatOnly)?.actions[0], 'config')
+  assert.equal(agentSettingsIssue(invalid, true, null, chatOnly), null)
   assert.equal(agentSettingsIssue(invalid, false, null, null), null)
   assert.equal(agentSettingsIssue({ ...invalid, available: false }, true, null, null), null)
-  assert.equal(agentSettingsIssue(invalid, true, status(codex, 'exited', 'CLI_MODEL_CONFIG_INVALID'), shared)?.actions[0], 'config')
+  assert.equal(agentSettingsIssue(invalid, true, status(codex, 'exited', 'MODEL_PROVIDER_REQUIRED'), shared)?.actions[0], 'models')
 })

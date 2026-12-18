@@ -4,7 +4,6 @@ import type { AgentConfigOption } from '../src/shared/protocol.ts'
 import {
   blocksImageInput,
   displayedCurrentModel,
-  displayedModelChoices,
   filterModels,
   visibleModelChoices,
   selectableEfforts,
@@ -15,7 +14,8 @@ type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 
 test('local runtime failures use translated hints', () => {
   const t = (key: string) => 'translated/' + key
-  assert.equal(localRuntimeError('DSH_ACCOUNT_REQUIRED', t), 'translated/models.dshLogin')
+  assert.equal(localRuntimeError('MODEL_PROVIDER_REQUIRED', t), 'translated/models.required')
+  assert.equal(localRuntimeError('MODEL_PROVIDER_SELECTION_REQUIRED', t), 'translated/models.selectForHistory')
   assert.equal(localRuntimeError('DSH_UNAVAILABLE', t), 'translated/models.dshFailed')
   assert.equal(localRuntimeError('MAGPIE_UNAVAILABLE', t), 'translated/models.magpieOffline')
   assert.equal(localRuntimeError('MAGPIE_MODEL_MISSING', t), 'translated/models.magpieMissing')
@@ -38,40 +38,15 @@ const claudeModels: SelectOption = {
   ],
 }
 
-test('Claude model choices omit the redundant provider-default alias', () => {
-  assert.deepEqual(
-    displayedModelChoices('claude', claudeModels).map((choice) => choice.value),
-    ['opus[1m]', 'sonnet'],
-  )
-  assert.equal(displayedCurrentModel('claude', claudeModels)?.value, 'opus[1m]')
-})
-
-test('Claude defaults match the resolved choice, never the first unrelated model', () => {
+test('an explicit provider model named default is never replaced by a matching description', () => {
   const [fallback, opus, sonnet] = claudeModels.options
-  const reordered = { ...claudeModels, options: [fallback, sonnet, opus] }
-  assert.equal(displayedCurrentModel('claude', reordered)?.value, opus.value)
-  const unknown = { ...reordered, options: [fallback, sonnet] }
-  assert.equal(displayedCurrentModel('claude', unknown)?.value, 'default')
-  assert.deepEqual(displayedModelChoices('claude', unknown), unknown.options)
-})
-
-test('other providers retain their advertised default choice', () => {
-  assert.deepEqual(
-    displayedModelChoices('codex', claudeModels).map((choice) => choice.value),
-    ['default', 'opus[1m]', 'sonnet'],
-  )
-  assert.equal(displayedCurrentModel('codex', claudeModels)?.value, 'default')
-})
-
-test('a custom Claude model named Default Research remains an explicit choice', () => {
-  const custom = { value: 'team/research', name: 'Default Research', description: 'Sonnet' }
-  const option = { ...claudeModels, current_value: custom.value, options: [custom, claudeModels.options[2]] }
-  assert.deepEqual(displayedModelChoices('claude', option), option.options)
-  assert.equal(displayedCurrentModel('claude', option)?.value, custom.value)
+  assert.equal(displayedCurrentModel(claudeModels), fallback)
+  assert.equal(displayedCurrentModel({ ...claudeModels, options: [fallback, sonnet, opus] }), fallback)
+  assert.equal(displayedCurrentModel({ ...claudeModels, options: [sonnet, opus] }), undefined)
 })
 
 test('model search matches vendor identifiers and labels without reordering choices', () => {
-  const models = displayedModelChoices('claude', claudeModels)
+  const models = claudeModels.options.slice(1)
   assert.deepEqual(filterModels(models, ' OPUS[1M] '), [models[0]])
   assert.deepEqual(filterModels(models, 'context'), [models[0]])
   assert.deepEqual(filterModels(models, '   '), models)
@@ -102,7 +77,7 @@ test('an unknown or no longer permitted effort keeps the enabled alternatives se
   assert.deepEqual(selectableEfforts({ ...claudeModels, options: [light], current_value: 'missing' }), [light])
 })
 
-test('only an explicit no-image capability on the selected local Codex model blocks an image draft', () => {
+test('only an explicit no-image capability on the selected local model blocks an image draft', () => {
   const selections: SelectOption = {
     ...claudeModels, current_value: 'text',
     options: [
@@ -111,12 +86,11 @@ test('only an explicit no-image capability on the selected local Codex model blo
       { value: 'unknown', name: 'Unknown' },
     ],
   }
-  assert.equal(blocksImageInput('codex', selections, [{ type: 'file' }, { type: 'image' }]), true)
-  assert.equal(blocksImageInput('codex', selections, [{ type: 'file' }]), false)
-  assert.equal(blocksImageInput('codex', undefined, [{ type: 'image' }]), false)
-  assert.equal(blocksImageInput('claude', selections, [{ type: 'image' }]), false)
+  assert.equal(blocksImageInput(selections, [{ type: 'file' }, { type: 'image' }]), true)
+  assert.equal(blocksImageInput(selections, [{ type: 'file' }]), false)
+  assert.equal(blocksImageInput(undefined, [{ type: 'image' }]), false)
   for (const current_value of ['image', 'unknown', 'missing']) {
-    assert.equal(blocksImageInput('codex', { ...selections, current_value }, [{ type: 'image' }]), false)
+    assert.equal(blocksImageInput({ ...selections, current_value }, [{ type: 'image' }]), false)
   }
 })
 

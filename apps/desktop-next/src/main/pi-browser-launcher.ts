@@ -2,28 +2,21 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const extensionSource = `export default function (pi) {
-  const shared = process.env.LINKSENSE_SHARED_MODEL_CONFIG
-  if (shared) {
-    const config = JSON.parse(shared)
-    process.env.LINKSENSE_SHARED_PROVIDER_KEY = config.apiKey || 'linksense-local'
-    delete process.env.LINKSENSE_SHARED_MODEL_CONFIG
-    const api = config.protocol === 'responses' ? 'openai-responses'
-      : config.protocol === 'chat-completions' ? 'openai-completions' : 'anthropic-messages'
-    pi.registerProvider('linksense-' + config.providerId, {
-      name: config.name,
-      baseUrl: api === 'anthropic-messages' ? config.baseUrl.replace(/\\/v1$/, '') : config.baseUrl,
-      apiKey: '$LINKSENSE_SHARED_PROVIDER_KEY',
-      api,
-      ...(api === 'anthropic-messages' && config.anthropicAuth !== 'api-key' ? { authHeader: true } : {}),
-      models: config.models.map(model => ({
-        id: model.id, name: model.name, reasoning: !!model.reasoning,
-        input: model.supportsImageInput ? ['text', 'image'] : ['text'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: model.contextWindow ?? 128000,
-        maxTokens: model.maxOutputTokens ?? 16384,
-      })),
-    })
-  }
+  const config = JSON.parse(process.env.LINKSENSE_SHARED_MODEL_CONFIG)
+  delete process.env.LINKSENSE_SHARED_MODEL_CONFIG
+  pi.registerProvider('linksense-' + config.providerId, {
+    name: config.name,
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    api: 'openai-responses',
+    models: config.models.map(model => ({
+      id: model.id, name: model.name, reasoning: !!model.reasoning,
+      input: model.supportsImageInput ? ['text', 'image'] : ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: model.contextWindow ?? 128000,
+      maxTokens: model.maxOutputTokens ?? 16384,
+    })),
+  })
   const url = process.env.LINKSENSE_BROWSER_MCP_URL
   const secret = process.env.LINKSENSE_BROWSER_SECRET
   if (!url || !secret) return
@@ -45,9 +38,23 @@ async function main() {
   const taskId = env.LINKSENSE_BROWSER_TASK_ID
   const cwd = env.LINKSENSE_BROWSER_CWD || process.cwd()
   const extension = env.LINKSENSE_PI_BROWSER_EXTENSION
+  const command = env.LINKSENSE_PI_REAL_COMMAND
+  let config
+  try {
+    config = JSON.parse(env.LINKSENSE_SHARED_MODEL_CONFIG)
+  } catch {
+    throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  }
+  // Gateway tokens are base64url. Pi treats other key forms as commands or environment references.
+  if (!command || !extension || !config?.providerId || config.protocol !== 'responses' ||
+      typeof config.apiKey !== 'string' || !/^[A-Za-z0-9_-]+$/.test(config.apiKey) ||
+      !config.baseUrl || !config.defaultModel || !Array.isArray(config.models) ||
+      !config.models.some(model => model?.id === config.defaultModel)) {
+    throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
+  }
   let browserReady = false
 
-  if (host && secret && taskId && extension) {
+  if (host && secret && taskId) {
     try {
       const response = await fetch(host + '/session', {
         method: 'POST',
@@ -67,16 +74,9 @@ async function main() {
     }
   }
 
-  const command = env.LINKSENSE_PI_REAL_COMMAND || 'pi'
   const args = process.argv.slice(2)
-  if ((browserReady || env.LINKSENSE_SHARED_MODEL_CONFIG) && extension) {
-    args.push('--extension', extension)
-  }
-  if (env.LINKSENSE_SHARED_MODEL_CONFIG) {
-    const config = JSON.parse(env.LINKSENSE_SHARED_MODEL_CONFIG)
-    args.push('--provider', 'linksense-' + config.providerId, '--model', config.defaultModel)
-  }
-  if (browserReady && extension) {
+  args.push('--extension', extension, '--provider', 'linksense-' + config.providerId, '--model', config.defaultModel)
+  if (browserReady) {
     args.push('--append-system-prompt', 'When browser interaction is requested, use the LinkSense in-app browser MCP tools. Do not install or run agent-browser, Playwright, Chrome, or another host browser.')
   }
   const child = spawn(command, args, { cwd, env, stdio: 'inherit' })

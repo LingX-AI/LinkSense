@@ -1,14 +1,11 @@
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { agentConnectionIssue } from './localAgentPresentation'
 import type { Agent, AgentConfigOption, AgentConfigSelectOption, AgentId, AgentStatus } from '../../shared/protocol'
-import { sharedEndpointFor, type ModelProviderSummary } from '../../shared/model-providers'
+import type { ModelProviderSummary } from '../../shared/model-providers'
 import { configuredModels } from './providerForm'
 import { ReasoningModelPicker } from './ReasoningModelPicker'
 import {
   displayedCurrentModel,
-  displayedModelChoices,
-  isDefaultModelChoice,
   nativeSharedModelValue,
   selectableEfforts,
 } from './modelPresentation'
@@ -24,7 +21,7 @@ interface Props {
   draft: boolean
   sharedProviders: ModelProviderSummary[]
   sharedProviderId?: string
-  onChooseModelSource: (agent: AgentId, providerId: string, modelId?: string) => void
+  onChooseModelSource: (agent: AgentId, providerId: string, modelId: string) => void
   /** Session options per agent for this chat; null while a session is starting. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
@@ -66,56 +63,36 @@ export function ModelPicker({
   const { t } = useTranslation()
   const options = agent ? optionsByAgent[agent] ?? null : null
   const model = findSelect(options, 'model')
-  const nativeChoices = useMemo(() => {
-    if (!agent || !model) return []
-    return displayedModelChoices(agent, model).map(choice => {
-      if (isDefaultModelChoice(choice)) return { ...choice, name: t('chat.model.defaultModel') }
-      if (agent !== 'dsh' && choice.value.includes('/') && choice.name !== choice.value && !choice.description)
-        return { ...choice, description: choice.value }
-      return choice
-    })
-  }, [agent, model, t])
   if (!agent || !agents.some(a => a.available)) return null
+  const connection = statusByAgent[agent]
+  const issue = agentConnectionIssue(connection)
+  const canChooseSource = draft || connection?.detail === 'MODEL_PROVIDER_SELECTION_REQUIRED'
   const provider = sharedProviders.find(item => item.id === sharedProviderId)
-  const sharedKey = (providerId: string, modelId: string) => JSON.stringify(['shared', providerId, modelId])
-  const nativeKey = JSON.stringify(['native'])
-  const sources = new Map<string, { provider: string; model?: string }>()
-  const sourceNative = sharedProviderId && agent === 'pi'
-    ? nativeChoices.filter(choice => choice.value.startsWith(`linksense-${sharedProviderId}/`)) : nativeChoices
-  const choices: AgentConfigSelectOption[] = provider && draft && configuredModels(provider).length ? [] : sourceNative.map(choice => ({
-    ...choice, ...(provider && { description: [provider.name, choice.description].filter(Boolean).join(' · ') }),
-  }))
-  if (provider && draft) {
-    sources.set(nativeKey, { provider: '' })
-    choices.push({ value: nativeKey, name: t('models.nativeSource') })
-  }
+  const current = model && displayedCurrentModel(model)
+  const choices: AgentConfigSelectOption[] = []
+  const sources = new Map<string, { provider: string; model: string }>()
+  let selected: string | undefined
   for (const item of sharedProviders) {
-    const compatible = !!sharedEndpointFor(agent, item)
+    const active = item.id === sharedProviderId
     for (const candidate of configuredModels(item)) {
-      const native = item.id === sharedProviderId ? sourceNative.find(choice =>
-        choice.value === nativeSharedModelValue(agent, item.id, candidate.id)) : undefined
-      if (!draft && native) continue
-      const value = sharedKey(item.id, candidate.id)
-      sources.set(value, { provider: item.id, model: candidate.id })
-      const reason = !compatible ? t('models.sharedIncompatible')
-        : item.apiKeyNeedsReentry ? t('models.keyUnavailable')
-          : native?.disabled ? native.disabled_reason
-            : !draft ? t('models.sharedDraftOnly') : undefined
+      const wireId = nativeSharedModelValue(agent, item.id, candidate.id)
+      const advertised = active ? model?.options.find(choice => choice.value === wireId) : undefined
+      const value = canChooseSource || !active ? JSON.stringify([item.id, candidate.id]) : wireId
+      if (canChooseSource) sources.set(value, { provider: item.id, model: candidate.id })
+      if (active && current?.value === wireId) selected = value
+      const reason = item.apiKeyNeedsReentry ? t('models.keyUnavailable')
+        : !canChooseSource && !active ? t('models.sharedDraftOnly')
+          : advertised?.disabled ? advertised.disabled_reason ?? t('models.sharedMissing')
+            : !canChooseSource && !advertised ? t('models.sharedMissing') : undefined
       choices.push({
-        ...candidate, value, name: candidate.name, description: item.name,
-        ...((reason || native?.disabled) && { disabled: true, disabled_reason: [item.name, reason].filter(Boolean).join(' · ') }),
+        ...candidate, value, description: item.name,
+        ...(reason && { disabled: true, disabled_reason: [item.name, reason].join(' · ') }),
       })
     }
   }
   const name = agents.find(a => a.id === agent)?.name ?? agent
-  const current = model && displayedCurrentModel(agent, model)
-  const currentShared = provider && draft && configuredModels(provider).find(candidate =>
-    nativeSharedModelValue(agent, provider.id, candidate.id) === current?.value)
-  const selected = currentShared && provider ? sharedKey(provider.id, currentShared.id) : current?.value
   const effort = findSelect(options, 'thought_level')
   const fast = options?.find(isFastOption)
-  const connection = statusByAgent[agent]
-  const issue = agentConnectionIssue(connection)
   const status = !hasChat ? t('chat.model.addProject')
     : issue ? t(issue.messageKey)
     : connection?.state === 'exited' ? t('settings.localProviders.connectionIdle')
@@ -124,7 +101,7 @@ export function ModelPicker({
 
   return (
     <ReasoningModelPicker
-      label={current?.name || model?.current_value || t('chat.model.pick')}
+      label={selected && current && provider ? [current.name, provider.name].join(' · ') : t('chat.model.pick')}
       selected={selected}
       choices={choices}
       disabled={busy}

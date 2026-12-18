@@ -18,37 +18,16 @@ export function nativeSharedModelValue(agent: AgentId, provider: string, model: 
   return model
 }
 
-export function isDefaultModelChoice(choice: Choice): boolean {
-  return choice.value === 'default'
-}
-
-function aliasTarget(option: SelectOption, alias: Choice) {
-  return option.options.find(choice => !isDefaultModelChoice(choice) &&
-    !!alias.description && (alias.description === choice.name || alias.description === choice.value))
-}
-
-/** Older sessions can identify the default by description instead of resolvedModel. */
-export function displayedModelChoices(agent: AgentId, option: SelectOption): Choice[] {
-  if (agent !== 'claude') return option.options
-  return option.options.filter(choice => !isDefaultModelChoice(choice) || !aliasTarget(option, choice))
-}
-
-/** Resolve Claude's provider-default alias to the explicit model shown in the UI. */
-export function displayedCurrentModel(agent: AgentId, option: SelectOption): Choice | undefined {
-  const current = option.options.find((choice) => choice.value === option.current_value)
-  if (agent === 'claude' && current && isDefaultModelChoice(current)) {
-    return aliasTarget(option, current) ?? current
-  }
-  return current
+export function displayedCurrentModel(option: SelectOption): Choice | undefined {
+  return option.options.find(choice => choice.value === option.current_value)
 }
 
 export function blocksImageInput(
-  agent: AgentId | null,
   model: SelectOption | undefined,
   attachments: readonly Pick<Attachment, 'type'>[],
 ): boolean {
-  return agent === 'codex' && !!model && attachments.some(file => file.type === 'image') &&
-    displayedCurrentModel(agent, model)?.supportsImageInput === false
+  return !!model && attachments.some(file => file.type === 'image') &&
+    displayedCurrentModel(model)?.supportsImageInput === false
 }
 
 export function filterModels<T extends Pick<Choice, 'name' | 'value' | 'description'>>(models: T[], query: string): T[] {

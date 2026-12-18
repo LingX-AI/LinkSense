@@ -34,8 +34,8 @@ test('local Magpie survives edits and unrelated saves without reusing a key or a
   const local = { ...provider, source: 'magpie' as const, baseUrl: 'http://127.0.0.1:3425/v1', apiKeyConfigured: false }
   const draft = draftForProvider(local)
   assert.deepEqual(endpointFor(draft), { baseUrl: local.baseUrl, source: 'magpie' })
-  assert.equal(saveProviderDraft({ providers: [local], activeId: null, followServerModel: true }, draft).providers[0].source, 'magpie')
-  assert.equal(saveProviderDraft({ providers: [local], activeId: null, followServerModel: true }, draftForProvider()).providers[0].source, 'magpie')
+  assert.equal(saveProviderDraft({ providers: [local], activeId: null }, draft).providers[0].source, 'magpie')
+  assert.equal(saveProviderDraft({ providers: [local], activeId: null }, draftForProvider()).providers[0].source, 'magpie')
 })
 
 test('editing or refreshing a provider without changing its values is clean and retains its stored key', () => {
@@ -61,12 +61,18 @@ test('changing an endpoint drops the typed key and old catalog, and requires exp
   assert.equal(credentialRequired({ ...draft, clearKey: true }), false)
   assert.deepEqual(endpointFor({ ...draft, clearKey: true }), { baseUrl: draft.baseUrl, apiKey: '' })
   assert.equal(credentialRequired(updateProviderUrl(draftForProvider({ ...provider, apiKeyConfigured: false }), draft.baseUrl)), false)
-  const settings = { activeId: provider.id, followServerModel: true, providers: [{ ...provider, apiKey: 'placeholder' }] }
+  const settings = { activeId: provider.id, providers: [{ ...provider, apiKey: 'placeholder' }] }
   const update = (clearKey: boolean) => applyModelProviderInput(settings, {
     activeId: provider.id, providers: [providerItem({ ...draft, clearKey })],
   })
   assert.throws(() => update(false), /MODEL_PROVIDER_ENDPOINT_CHANGED/u)
   assert.equal(update(true).providers[0]?.apiKey, '')
+})
+
+test('changing the upstream protocol requires the stored key to be entered again', () => {
+  const draft = draftForProvider({ ...provider, protocol: 'responses' })
+  assert.equal(credentialRequired({ ...draft, protocol: 'chat-completions' }), true)
+  assert.equal(credentialRequired({ ...draft, protocol: 'chat-completions', apiKey: 'replacement' }), false)
 })
 
 test('errors map to localized actions and never relay provider payloads or IPC messages', () => {
@@ -90,12 +96,12 @@ test('instance failures expose localized recovery information, never untrusted r
   assert.deepEqual(instanceFailure(new Error('Unexpected endpoint response')), { key: 'providerForm.checkFailed' })
 })
 
-test('editing a provider does not select it when the user chose the Codex default, or reorder existing entries', () => {
+test('editing a provider does not select it when the user has no default, or reorder existing entries', () => {
   const other = { ...provider, id: 'other', name: 'Other' }
   const settings = { providers: [provider, other], activeId: null, followServerModel: false }
   const edit = saveProviderDraft(settings, { ...draftForProvider(provider), name: 'Updated' })
   assert.equal(edit.activeId, null)
-  assert.equal(edit.followServerModel, false)
+  assert.equal('followServerModel' in edit, false)
   assert.deepEqual(edit.providers.map(item => item.name), ['Updated', 'Other'])
   assert.equal(Object.hasOwn(edit.providers[0], 'apiKey'), false)
   assert.equal(Object.hasOwn(edit.providers[1], 'apiKey'), false)
@@ -151,4 +157,11 @@ test('provider label falls back to a valid host and never derives from path or c
   assert.equal(providerNameFor({ ...draftForProvider(), baseUrl: 'https://example.org/v1' }), 'example.org')
   assert.equal(providerNameFor({ ...draftForProvider(), baseUrl: 'https://name@example.org/v1' }), '')
   assert.equal(providerNameFor({ ...draftForProvider(provider), name: '  Partner  ' }), 'Partner')
+})
+
+test('saving custom providers never serializes the managed LinkSense entry', () => {
+  const server = { ...provider, id: 'managed', name: 'LinkSense', source: 'linksense' as const }
+  const saved = saveProviderDraft({ activeId: server.id, providers: [server, provider] }, draftForProvider(provider))
+  assert.equal(saved.activeId, server.id)
+  assert.deepEqual(saved.providers.map(item => item.id), [provider.id])
 })

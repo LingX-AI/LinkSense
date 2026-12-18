@@ -2,7 +2,7 @@
 /* global window, localStorage, document */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fixtureCodex } from './fixture-codex.mjs'
@@ -14,7 +14,7 @@ const root = join(import.meta.dirname, '..')
 async function exercise(count) {
   const dataDir = await mkdtemp(join(tmpdir(), 'linksense-model-picker-'))
   const cli = join(dataDir, 'cli')
-  const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir, CODEX_HOME: cli, CLAUDE_CONFIG_DIR: join(dataDir, 'claude') }
+  const env = { ...process.env, LINKSENSE_DATA_DIR: dataDir, HOME: dataDir, USERPROFILE: dataDir, CODEX_HOME: cli, CLAUDE_CONFIG_DIR: join(dataDir, 'claude') }
   env.LINKSENSE_CODEX_BIN = fixtureCodex
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
@@ -22,6 +22,9 @@ async function exercise(count) {
   let app
   try {
     await mkdir(cli)
+    const personal = join(cli, 'config.toml')
+    const original = 'model="team/personal"\n'
+    await writeFile(personal, original)
     app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
     const page = await app.firstWindow()
     page.setDefaultTimeout(15000)
@@ -32,22 +35,38 @@ async function exercise(count) {
     const models = Array.from({ length: count }, (_, i) => ({
       id: 'fixture-' + i, name: i === 2 ? 'Extended-'.repeat(8) + i : 'Workspace ' + i,
     }))
-    if (count) {
-      await page.evaluate(async choices => {
-        await window.linksense.saveModelProviders({
-          activeId: 'fixture', followServerModel: false,
-          providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:1/v1',
-            defaultModel: choices[0].id, models: choices }],
-        })
-      }, models)
-    }
+    const save = choices => page.evaluate(models => window.linksense.saveModelProviders({
+      activeId: 'fixture',
+      providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:1/v1',
+        defaultModel: models[0].id, models }],
+    }), choices)
+    if (count) await save(models)
     await page.evaluate(() => localStorage.setItem('linksense.language', 'en-US'))
     await page.reload()
     const draft = page.locator('.composer-area .composer-command-input [role="textbox"]')
     await draft.fill('Keep this unsent draft')
     const trigger = page.locator('.pill-model')
     if (count) await trigger.filter({ hasText: models[0].name }).waitFor()
-    else await trigger.locator('.mp-level').waitFor({ state: 'attached' })
+    else {
+      await page.locator('.composer-hint').filter({ hasText: 'Add or select a model provider' }).waitFor()
+      assert.ok(await page.locator('.composer-area .send').isDisabled())
+      await trigger.click()
+      await page.locator('.mp').waitFor()
+      assert.equal(await page.locator('.mp-model-list button').count(), 0)
+      const draftId = await page.evaluate(async () =>
+        (await window.linksense.request('task.list', { project_id: null })).find(task => !task.message_count).id)
+      await assert.rejects(page.evaluate(task_id =>
+        window.linksense.request('chat.send', { task_id, agent: 'codex', text: 'No provider' }), draftId),
+      /MODEL_PROVIDER_REQUIRED/)
+      assert.deepEqual(await page.evaluate(task_id => window.linksense.request('chat.history', { task_id }), draftId), [])
+      await page.locator('.mp-manage').click()
+      await page.locator('#settings-panel-models').waitFor()
+      assert.doesNotMatch(await page.locator('#settings-panel-models').innerText(), /team\/personal/)
+      await save([{ id: 'workspace', name: 'Team model', reasoning: { levels: ['low', 'high'], defaultLevel: 'low' } }])
+      await page.locator('.sidebar-back-to-app').click()
+      await trigger.filter({ hasText: 'Team model' }).waitFor()
+      await trigger.locator('.mp-level').waitFor({ state: 'attached' })
+    }
     const selection = await trigger.getAttribute('aria-label')
     const triggerSize = () => trigger.evaluate(button => {
       const style = getComputedStyle(button)
@@ -71,7 +90,7 @@ async function exercise(count) {
     assert.deepEqual(await triggerSize(), restingSize, 'Opening the model picker keeps its compact size')
     assert.equal(await trigger.getAttribute('aria-label'), selection, 'opening the picker preserves the active model and effort')
     assert.equal(await rows.filter({ has: page.locator('.popover-item-check') }).count(), 1)
-    if (count) assert.equal(await rows.count(), count + 1)
+    assert.equal(await rows.count(), count || 1)
     const search = panel.getByRole('searchbox')
     if (count === 1) {
       assert.equal(await search.count(), 0)
@@ -181,50 +200,12 @@ async function exercise(count) {
       await effortMenu.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
-      const configure = model => writeFile(join(cli, 'config.toml'),
-        'openai_base_url="http://127.0.0.1:1/v1"\nmodel=' + JSON.stringify(model) + '\n')
-      await configure('team/initial')
-      await page.locator('.sidebar-settings-trigger').click()
-      const nav = page.locator('.settings-category-list')
-      await nav.getByRole('button', { name: 'Models', exact: true }).click()
-      await page.locator('.settings-provider-current').filter({ hasText: 'team/initial' }).waitFor()
-      await configure('team/changed')
-      await nav.getByRole('button', { name: 'Device & permissions', exact: true }).click()
-      await page.locator('.provider-row').filter({ hasText: 'team/changed' }).waitFor()
-      await page.locator('.settings-rescan').click()
-      await page.locator('.sidebar-back-to-app').click()
-      await trigger.filter({ hasText: 'team/changed' }).waitFor()
-      await trigger.click()
-      await rows.filter({ hasText: 'team/changed' }).waitFor()
-      assert.equal(await rows.count(), 1, 'A private endpoint must not list unrelated built-in models')
-      await page.keyboard.press('Escape')
-      await panel.waitFor({ state: 'hidden' })
-
-      await writeFile(join(cli, 'config.toml'), 'broken = [')
-      await page.locator('.sidebar-settings-trigger').click()
-      await nav.getByRole('button', { name: 'Device & permissions', exact: true }).click()
-      const codex = page.locator('.provider-row').filter({ hasText: 'Codex' })
-      await codex.getByRole('alert').filter({ hasText: 'The local model configuration could not be read.' }).waitFor()
-      await app.evaluate(({ shell }) => {
-        shell.showItemInFolder = file => { globalThis.revealedModelConfig = file }
-      })
-      await codex.getByRole('button', { name: 'Show config file for Codex', exact: true }).click()
-      assert.equal(await app.evaluate(() => globalThis.revealedModelConfig), join(cli, 'config.toml'))
-      await page.locator('.settings-rescan').click()
-      await page.locator('.settings-rescan[aria-busy=false]').waitFor()
-      await page.locator('.sidebar-back-to-app').click()
-      const issue = page.locator('.composer-hint[role=alert]').filter({ hasText: 'The local model configuration could not be read.' })
-      await issue.waitFor()
-      assert.ok(await page.locator('.composer-area .send').isDisabled())
-      await issue.getByRole('button', { name: 'Show config file', exact: true }).waitFor()
-      await configure('team/repaired')
-      await issue.getByRole('button', { name: 'Reconnect', exact: true }).click()
-      await trigger.filter({ hasText: 'team/repaired' }).waitFor()
-      await issue.waitFor({ state: 'hidden' })
+      assert.equal(await readFile(personal, 'utf8'), original)
+      assert.doesNotMatch(await trigger.innerText(), /personal/)
     }
     assert.equal(await draft.innerText(), 'Keep this unsent draft')
     assert.deepEqual(errors, [])
-    console.log('Model menu passed', count || 'native')
+    console.log('Model menu passed', count || 'no provider, then add and change effort')
   } finally {
     await app?.close()
     await rm(dataDir, { recursive: true, force: true })

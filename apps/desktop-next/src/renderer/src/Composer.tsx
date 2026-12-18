@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { magpieFailureSchema, type ModelProviderSummary } from '../../shared/model-providers'
+import type { ModelProviderSummary } from '../../shared/model-providers'
 import type {
   Agent,
   AgentConfigOption,
@@ -160,7 +160,7 @@ interface Props {
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   sharedProviders: ModelProviderSummary[]
   sharedProviderId?: string
-  onChooseModelSource: (agent: AgentId, providerId: string, modelId?: string) => void
+  onChooseModelSource: (agent: AgentId, providerId: string, modelId: string) => void
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
   configuring: boolean
   onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
@@ -307,13 +307,10 @@ export function Composer({
     hasPermissions: !!modeOption,
     hasContext: !!contextIndicator,
   }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
-  const imageBlocked = blocksImageInput(agent, model, [...attachments, ...annotationAttachments])
-  const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !model)
+  const imageBlocked = blocksImageInput(model, [...attachments, ...annotationAttachments])
+  const modelPending = !sharedProviderId || !model || status?.state !== 'ready'
   const connectionIssue = agentConnectionIssue(status)
-  const gatewayError = status?.state === 'exited' && status.detail &&
-    (magpieFailureSchema.safeParse(status.detail).success || status.detail.startsWith('MODEL_PROVIDER_') ||
-      status.detail === 'CLI_MODEL_CONFIG_INVALID') ? status.detail : null
-  const unavailable = noAgent || accountPending || !!gatewayError || needsChat || configuring || imageBlocked || cancelling
+  const unavailable = noAgent || modelPending || needsChat || configuring || imageBlocked || cancelling
   const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
     (!!text.trim() || quotes.length > 0)
   const delivery = runningMessageDelivery(streaming, runningMessageAction, steerAvailable)
@@ -479,15 +476,16 @@ export function Composer({
   })
 
   const missingPiModel = agent === 'pi' && status?.state === 'ready' && !model
-  const idleSession = status?.state === 'exited' && !connectionIssue && (accountPending || !draft && options === null)
+  const idleSession = status?.state === 'exited' && !connectionIssue
   const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
     : connectionIssue ? t(connectionIssue.messageKey)
+    : !sharedProviders.length ? t('models.required')
     : missingPiModel ? t('models.piFailed')
     : idleSession ? t('settings.localProviders.connectionIdle')
     : !draft && agentInfo && options === null && status?.state !== 'exited'
       ? t('chat.composer.startingAgent', { name: agentInfo.name }) : null
   const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
-    (idleSession ? ['retry'] : missingPiModel ? ['models'] : [])
+    (!sharedProviders.length || missingPiModel ? ['models'] : idleSession ? ['retry'] : [])
 
   const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const modeKind = currentMode?.kind ?? currentMode?.value
@@ -673,6 +671,7 @@ export function Composer({
         {modeOpt && (
           <Menu
             className="permission-menu"
+            align="end"
             ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
             triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
             trigger={<>{modeIcon(modeKind)}<span className="pill-label">{modeName}</span></>}

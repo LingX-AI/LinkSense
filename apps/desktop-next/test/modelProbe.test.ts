@@ -25,7 +25,7 @@ async function savedProvider(t: TestContext) {
   const apiKey = randomBytes(18).toString('hex')
   const providerId = 'selected'
   await saveModelProviderSettings(dataDir, {
-    activeId: null, followServerModel: true,
+    activeId: null,
     providers: [{ id: providerId, name: 'Provider', baseUrl: 'https://provider.example/v1',
       defaultModel: 'saved-model', models: [], apiKey }],
   })

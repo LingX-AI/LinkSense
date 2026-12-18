@@ -10,8 +10,8 @@ import test from 'node:test'
 import { startLocalModelRelay } from '../src/main/local-model-relay.ts'
 import { CodexDriver } from '../src/main/runtime/codex.ts'
 import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
-import { resolveCodexModelConfig } from '../src/main/model-providers.ts'
-import { saveServerModel } from '../src/main/server-model.ts'
+import { linkSenseProvider, resolveCodexModelConfig } from '../src/main/model-providers.ts'
+import { startLocalProviderGateway } from '../src/main/local-provider-gateway.ts'
 import { object, array } from '../src/main/runtime/protocol.ts'
 
 import { sseResponse } from './responsesFixture.ts'
@@ -28,7 +28,7 @@ test('the local relay completes a real Codex turn with a server model', async (t
   }
 
   const relay = await startLocalModelRelay({
-    hasSession: () => true,
+    accountScope: () => 'account',
     authorizedRequest: async () =>
       new Response(JSON.stringify({ success: true, data: { token: 'grant-token' } }), {
         status: 200,
@@ -173,10 +173,9 @@ test('choosing a LinkSense-only model sends the selected effort through the real
     } }),
   })
   const { models } = await client.preference()
-  saveServerModel(dir, 'fixed')
   const sent: unknown[] = []
   const relay = await startLocalModelRelay({
-    hasSession: () => true,
+    accountScope: () => 'account',
     authorizedRequest: async () => Response.json({ success: true, data: { token: 'test-only' } }),
     requestWithBearer: async (_path, _token, init) => {
       const body = object(await new Response(init?.body).json())
@@ -184,16 +183,16 @@ test('choosing a LinkSense-only model sends the selected effort through the real
       return new Response(sseResponse('ok'), { headers: { 'content-type': 'text/event-stream' } })
     },
   })
+  const server = linkSenseProvider('account', { models, model: 'fixed' }, relay)
+  assert.ok(server)
+  const gateway = await startLocalProviderGateway({ resolveProvider: async id => id === server.id ? server : null })
   let options: unknown[] = []
   const effort = () => object(options.find(o => object(o).id === 'thought_level'))
   const driver = new CodexDriver({
     part() {}, event() {}, config: next => { options = next },
     request: async method => {
       assert.equal(method, 'model-provider.resolve')
-      return resolveCodexModelConfig(dir, {
-        LINKSENSE_MODEL_RELAY_URL: relay.url,
-        LINKSENSE_MODEL_RELAY_TOKEN: relay.token,
-      }, models)
+      return resolveCodexModelConfig(dir, gateway, server.id, server)
     },
   })
   try {
@@ -213,6 +212,7 @@ test('choosing a LinkSense-only model sends the selected effort through the real
     assert.equal(effort().currentValue, 'high', 'a fixed-level model must not erase the explicit choice')
   } finally {
     driver.close()
+    await gateway.close()
     await relay.close()
   }
 })

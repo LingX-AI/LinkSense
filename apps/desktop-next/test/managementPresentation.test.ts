@@ -81,10 +81,10 @@ test('search and native pickers retain their accessible names and selected value
   assert.ok(search.includes(`aria-label="${enUS.sites.searchAria}"`))
   assert.match(search, /type="search".*value="report"/)
   const select = render(createElement(SettingsSelect, {
-    id: 'provider', 'aria-label': enUS.models.activeProvider, value: 'two', onChange: () => {},
+    id: 'provider', 'aria-label': enUS.models.sharedDefault, value: 'two', onChange: () => {},
   }, createElement('option', { value: 'one' }, 'One'), createElement('option', { value: 'two' }, 'Two')))
   assert.match(select, /<select/)
-  assert.ok(select.includes(`aria-label="${enUS.models.activeProvider}"`))
+  assert.ok(select.includes(`aria-label="${enUS.models.sharedDefault}"`))
   assert.match(select, /value="two" selected=""/)
 })
 

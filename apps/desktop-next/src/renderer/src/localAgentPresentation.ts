@@ -1,10 +1,8 @@
-import { sharedEndpointFor, type ModelProviderSummary } from '../../shared/model-providers.ts'
+import type { ModelProviderSummary } from '../../shared/model-providers.ts'
 import type { Agent, AgentStatus } from '../../shared/protocol.ts'
 
 export const agentRecoveryLabels = {
-  config: 'settings.localProviders.viewConfig',
   models: 'chat.model.manage',
-  'login-guide': 'settings.localProviders.loginGuide',
   retry: 'settings.localProviders.retryConnection',
 } as const
 export type AgentRecoveryAction = keyof typeof agentRecoveryLabels
@@ -18,12 +16,11 @@ interface AgentIssue extends Recovery {
   scope: 'device' | 'conversation'
 }
 
-const nativeConfigRecovery: Recovery = { messageKey: 'settings.localProviders.configInvalid', actions: ['config'] }
 const providerKeyRecovery: Recovery = { messageKey: 'models.keyUnavailable', actions: ['models'] }
 
 const knownFailures = new Map<string, Recovery>([
-  ['CLI_MODEL_CONFIG_INVALID', { ...nativeConfigRecovery, actions: ['config', 'retry'] }],
-  ['DSH_ACCOUNT_REQUIRED', { messageKey: 'models.dshLogin', actions: ['login-guide', 'retry'] }],
+  ['MODEL_PROVIDER_REQUIRED', { messageKey: 'models.required', actions: ['models'] }],
+  ['MODEL_PROVIDER_SELECTION_REQUIRED', { messageKey: 'models.selectForHistory', actions: ['models'] }],
   ['DSH_UNAVAILABLE', { messageKey: 'models.dshFailed', actions: ['retry'] }],
   ['PI_UNAVAILABLE', { messageKey: 'models.piFailed', actions: ['retry'] }],
   ['MAGPIE_UNAVAILABLE', { messageKey: 'models.magpieOffline', actions: ['retry'] }],
@@ -41,7 +38,7 @@ const knownFailures = new Map<string, Recovery>([
 export function knownAgentFailure(message: string): Recovery | undefined {
   const exact = knownFailures.get(message.trim())
   if (exact) return exact
-  const code = message.match(/\b(?:MODEL_PROVIDER_[A-Z_]+|CLI_MODEL_CONFIG_INVALID)\b/u)?.[0]
+  const code = message.match(/\bMODEL_PROVIDER_[A-Z_]+\b/u)?.[0]
   return code ? knownFailures.get(code) : undefined
 }
 
@@ -63,14 +60,5 @@ export function agentSettingsIssue(
   if (!agent.available || !enabled) return null
   const connection = agentConnectionIssue(status)
   if (connection) return connection
-  if (defaultProvider === undefined) return null
-  if (defaultProvider && sharedEndpointFor(agent.id, defaultProvider)) {
-    return defaultProvider.apiKeyNeedsReentry
-      ? { scope: 'device', ...providerKeyRecovery }
-      : null
-  }
-  if (agent.cliModel?.unreadable) {
-    return { scope: 'device', ...nativeConfigRecovery }
-  }
-  return null
+  return defaultProvider?.apiKeyNeedsReentry ? { scope: 'device', ...providerKeyRecovery } : null
 }
