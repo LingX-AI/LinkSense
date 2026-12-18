@@ -41,7 +41,7 @@ function responseText(text) {
 function responseTool(step, name, args) {
   const item = {
     type: 'function_call', id: `item-${step}`, call_id: `call-${step}`, status: 'completed',
-    namespace: 'mcp__linksense_browser', name, arguments: JSON.stringify(args),
+    name: 'mcp_linksense_browser__' + name, arguments: JSON.stringify(args),
   }
   return encodeEvents([
     ['response.created', { response: { id: `resp-${step}`, status: 'in_progress' } }],
@@ -73,7 +73,7 @@ const server = createServer((request, response) => {
   }
   if (request.method === 'GET' && request.url === '/result') {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end('<!doctype html><title>Result</title><p>花生十三415 result page</p>')
+    response.end('<!doctype html><title>Result</title><p>花生十三415 result page</p><span data-label="&lt;/script&gt; 花生%">matched</span>')
     return
   }
   if (request.method !== 'POST' || request.url !== '/v1/responses') {
@@ -88,6 +88,9 @@ const server = createServer((request, response) => {
   else if (step === 3) response.end(responseTool(3, 'browser_type', { target: 'e1', text: '花生十三415', submit: true }))
   else if (step === 4) response.end(responseTool(4, 'browser_snapshot', {}))
   else if (step === 5) response.end(responseTool(5, 'browser_click', { target: 'e1' }))
+  else if (step === 6) response.end(responseTool(6, 'browser_evaluate', {
+    target: '[data-label="</script> 花生%"]', function: 'element => element.textContent',
+  }))
   else response.end(responseText('automation-complete'))
 })
 
@@ -145,9 +148,10 @@ try {
   assert.ok(history && JSON.stringify(history.at(-1)?.parts).includes('automation-complete'), 'Codex turn did not complete')
   const calls = history.flatMap(row => row.parts ?? []).filter(part => part.type === 'tool_call')
   assert.deepEqual(calls.map(part => part.title), [
-    'open_in_app_browser', 'browser_find', 'browser_type', 'browser_snapshot', 'browser_click',
-  ])
-  for (const call of calls) assert.notEqual(call.raw_input?.result?.isError, true, `${call.title} failed`)
+    'open_in_app_browser', 'browser_find', 'browser_type', 'browser_snapshot', 'browser_click', 'browser_evaluate',
+  ].map(name => 'mcp__linksense_browser__' + name))
+  for (const call of calls) assert.equal(call.status, 'completed', `${call.title} failed`)
+  assert.match(calls.at(-1).output, /matched/)
   await page.locator('.workbench-panel .browser-panel').waitFor()
   const finalPage = await app.evaluate(async ({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0]
@@ -161,7 +165,7 @@ try {
   assert.match(finalPage.body, /花生十三415 result page/)
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
   assert.deepEqual(errors, [])
-  console.log('Passed built-in Browser Use open, find, type/submit, snapshot and click without launching host Chrome')
+  console.log('Passed built-in Browser Use open, find, type/submit, snapshot, click and evaluation without launching host Chrome')
 } finally {
   try { await closeSmokeApp(app) } finally {
     server.closeAllConnections()

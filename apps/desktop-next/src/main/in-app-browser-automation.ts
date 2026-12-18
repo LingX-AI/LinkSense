@@ -379,7 +379,7 @@ export async function callInAppBrowserTool(
         const target = fieldString(args, 'target')
         const page = await currentPage(host)
         const prefix = target
-          ? `const target = ${JSON.stringify(target)}; const match = /^@?(e\\d+)$/.exec(target); let element = match ? document.querySelector('[data-lsa-automation-ref="' + match[1] + '"]') : null; if (!element) { try { element = document.querySelector(target); } catch {} } if (!element) throw new Error('Element not found');`
+          ? `const target = decodeURIComponent("${encodeURIComponent(target)}"); const match = /^@?(e\\d+)$/.exec(target); let element = match ? document.querySelector('[data-lsa-automation-ref="' + match[1] + '"]') : null; if (!element) { try { element = document.querySelector(target); } catch {} } if (!element) throw new Error('Element not found');`
           : ''
         const call = target ? `return await (${fn})(element);` : `return await (${fn})();`
         const value: unknown = await page.contents.executeJavaScript(`(async () => { ${prefix} ${call} })()`, true)

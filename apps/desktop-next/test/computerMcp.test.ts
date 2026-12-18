@@ -226,11 +226,12 @@ test('browser tools expose only the built-in browser, validate commands and resp
   let available = false
   const starting = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
+  let pageScript = ''
   const fakeContents = {
     getURL: () => 'https://example.com/',
     getTitle: () => 'Example',
     isDestroyed: () => false,
-    executeJavaScript: async () => 'Example',
+    executeJavaScript: async (source: string) => { pageScript = source; return 'Example' },
   } as unknown as WebContents
   const bridge: InAppBrowserAutomationHost = {
     tabs: () => [],
@@ -304,6 +305,13 @@ test('browser tools expose only the built-in browser, validate commands and resp
   const navigate = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://example.com/next' } })
   assert.notEqual(navigate.isError, true)
   assert.deepEqual(opened, ['https://example.com/', 'https://example.com/next'])
+
+  const evaluated = await client.callTool({
+    name: 'browser_evaluate',
+    arguments: { target: '[data-label="</script> 花生%"]', function: 'element => element.textContent' },
+  })
+  assert.deepEqual(evaluated.content, [{ type: 'text', text: '"Example"' }])
+  assert.doesNotMatch(pageScript, /<\/script>/i)
 
   const back = await client.callTool({ name: 'browser_navigate_back', arguments: {} })
   assert.notEqual(back.isError, true)
