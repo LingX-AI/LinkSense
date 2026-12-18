@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron } from 'playwright'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const directory = await mkdtemp(join(tmpdir(), 'linksense-browser-ui-'))
@@ -57,6 +58,5 @@ try {
   assert.deepEqual(await page.evaluate(() => Object.keys(window.linksense).filter(key => /^(on)?browser/i.test(key))), [])
   assert.deepEqual(errors, [])
 } finally {
-  await app?.close()
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  try { await closeSmokeApp(app) } finally { await rm(directory, { recursive: true, force: true, maxRetries: 5 }) }
 }

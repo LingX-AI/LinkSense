@@ -1,6 +1,7 @@
 // Run after building the desktop. The isolated gateway never contacts a model provider.
 /* global localStorage, window */
 import assert from 'node:assert/strict'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -659,9 +660,7 @@ try {
   if (held && !held.writableEnded) held.end(sseResponse('Fixture ended'))
   server.closeAllConnections()
   server.close()
-  const timeout = app && setTimeout(() => app.process().kill('SIGKILL'), 9000)
-  try { await app?.close() } finally {
-    clearTimeout(timeout)
+  try { await closeSmokeApp(app) } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
   }
 }

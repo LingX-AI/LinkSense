@@ -23,6 +23,13 @@ pnpm desktop-next:test
 pnpm desktop-next:build
 ```
 
+The isolated native quit regression holds a local Browser Use turn while
+checking cancellation and normal exit. Run it after building.
+
+```bash
+pnpm --filter @linksense/desktop-next exec node scripts/quit-browser-gui-smoke.mjs
+```
+
 ### Windows x64
 
 `pnpm desktop-next:package:win` builds the per-user NSIS installer. It can run
@@ -300,7 +307,7 @@ after building to exercise this flow with an isolated home and local MCP fixture
   an optional note and a cropped screenshot. Annotation drafts appear as
   removable cards above the active local or cloud composer; sending includes
   the notes, element metadata and screenshots with the message.
-- Local Codex and Claude sessions use the Browser Use tool set against the
+- Local Codex, Claude and Pi sessions use the Browser Use tool set against the
   docked built-in browser, including `open_in_app_browser`, navigation,
   snapshots, find, clicks, typing, form filling and tabs. The desktop client
   does not open a separate host Chrome or Edge automation window for Browser
@@ -329,8 +336,8 @@ after building to exercise this flow with an isolated home and local MCP fixture
   screen or suspending the machine cancels pending browser actions, revokes
   computer approvals and closes the task's computer tool process.
   Quitting while local tasks are running requires confirmation.
-- Packaged macOS ARM64 and Windows x64 applications with the LinkSense core,
-  Browser Use dependencies, and Computer Use runtime bundled.
+- Packaged macOS ARM64 and Windows x64 applications with the LinkSense core
+  and Computer Use runtime bundled. Browser Use runs in Electron's Chromium.
 
 Local tasks use this computer's Codex home and Core database. To continue them
 from Web, connect to a LinkSense server, then open **Settings → Device &

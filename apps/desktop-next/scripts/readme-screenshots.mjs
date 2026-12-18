@@ -6,6 +6,7 @@ import { cp, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 
 const require = createRequire(import.meta.url)
 const directory = await mkdtemp(join(tmpdir(), 'linksense-readme-'))
@@ -103,5 +104,5 @@ try {
   clearInterval(progress)
   await writeFile(join(directory, 'capture-result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result))
-  await app?.close()
+  await closeSmokeApp(app)
 }

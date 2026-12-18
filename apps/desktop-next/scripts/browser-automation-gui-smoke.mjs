@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 import { fixtureCodex } from './fixture-codex.mjs'
 
 const require = createRequire(import.meta.url)
@@ -96,7 +97,8 @@ try {
   await once(server, 'listening')
   const port = server.address().port
   base = `http://127.0.0.1:${port}`
-  const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CODEX_BIN: fixtureCodex }
+  const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CODEX_BIN: fixtureCodex,
+    CODEX_HOME: join(directory, 'codex'), CLAUDE_CONFIG_DIR: join(directory, 'claude') }
   for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_CORE_BIN', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
   for (const provider of ['CLAUDE', 'PI', 'DSH']) env[`LINKSENSE_${provider}_BIN`] = join(directory, 'missing')
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
@@ -105,6 +107,8 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.locator('.task-welcome').waitFor()
+  const agents = await page.evaluate(() => window.linksense.request('agent.list', { rescan: true }))
+  assert.ok(agents.find(agent => agent.id === 'codex')?.available, 'Fixture Codex is unavailable')
   await page.evaluate(async port => {
     localStorage.setItem('linksense.language', 'en-US')
     await window.linksense.saveModelProviders({
@@ -159,7 +163,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('Passed built-in Browser Use open, find, type/submit, snapshot and click without launching host Chrome')
 } finally {
-  try { await app?.close() } finally {
+  try { await closeSmokeApp(app) } finally {
     server.closeAllConnections()
     server.close()
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })

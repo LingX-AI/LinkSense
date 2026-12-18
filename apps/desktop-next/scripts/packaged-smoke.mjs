@@ -1,5 +1,6 @@
 // Exercise the actual packaged app and native worker. Only the model response is a fixture.
 import assert from 'node:assert/strict'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -106,6 +107,7 @@ try {
     const { existsSync } = process.getBuiltinModule('node:fs')
     const { join } = process.getBuiltinModule('node:path')
     return ['react', 'mermaid', 'd3', 'react-i18next', 'react-markdown', '@openai/codex',
+      'playwright', 'playwright-core', '@playwright/mcp',
       '@openai/codex-' + process.platform + '-' + process.arch,
       '@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch]
       .filter(name => existsSync(join(process.resourcesPath, 'app.asar', 'node_modules', name, 'package.json')))
@@ -233,7 +235,7 @@ try {
   for (let attempt = 0; attempt < 100 && !browserAgent; attempt++) await delay(50)
   assert.match(browserAgent, /Electron\//, 'Codex must open the fixture in the built-in browser')
   console.log('Downloaded Codex opened the fixture in the built-in browser and completed the first turn')
-  await app.close()
+  await closeSmokeApp(app)
   app = null
   const reopened = await launch()
   assert.equal((await inventory(reopened)).find(item => item.id === 'codex').runtime.source, 'managed')
@@ -241,11 +243,9 @@ try {
   assert.deepEqual(errors, [])
   console.log('Restored the same task after restart and completed the follow-up')
 } finally {
-  if (app) {
-    const timeout = setTimeout(() => app.process().kill('SIGKILL'), 10_000)
-    try { await app.close() } finally { clearTimeout(timeout) }
+  try { await closeSmokeApp(app) } finally {
+    server.closeAllConnections()
+    server.close()
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 })
   }
-  server.closeAllConnections()
-  server.close()
-  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 })
 }

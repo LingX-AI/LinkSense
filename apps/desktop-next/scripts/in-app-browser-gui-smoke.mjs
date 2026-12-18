@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron } from 'playwright'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 import { fixtureCodex } from './fixture-codex.mjs'
 
 const require = createRequire(import.meta.url)
@@ -373,5 +374,5 @@ try {
 } finally {
   server.closeAllConnections()
   server.close()
-  try { await app?.close() } finally { await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }) }
+  try { await closeSmokeApp(app) } finally { await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }) }
 }

@@ -9,6 +9,7 @@ import { fileURLToPath, URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
 import assert from 'node:assert/strict'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 
 const require = createRequire(import.meta.url)
 const { _electron } = require(
@@ -121,5 +122,5 @@ try {
   process.exitCode = 1
   console.error(`Isolated diagnostic data: ${directory}`)
 } finally {
-  if (app) await app.close()
+  await closeSmokeApp(app)
 }

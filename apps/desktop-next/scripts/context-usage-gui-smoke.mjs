@@ -2,6 +2,7 @@
 // Uses an isolated Claude Code config and a local fake Anthropic endpoint.
 /* global window, document, localStorage */
 import assert from 'node:assert/strict'
+import { closeSmokeApp } from './close-smoke-app.mjs'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -284,7 +285,7 @@ try {
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(errors.length, 0, errors.join('\n'))
 
-  await app.close()
+  await closeSmokeApp(app)
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
   page = await app.firstWindow()
   page.setDefaultTimeout(20_000)
@@ -347,9 +348,7 @@ try {
 } finally {
   server.closeAllConnections()
   server.close()
-  const timeout = app && setTimeout(() => app.process().kill('SIGKILL'), 9000)
-  try { await app?.close() } finally {
-    clearTimeout(timeout)
+  try { await closeSmokeApp(app) } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
   }
 }
