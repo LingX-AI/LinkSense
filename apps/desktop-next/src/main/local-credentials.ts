@@ -18,8 +18,10 @@ export function isMissingFile(error: unknown): boolean {
 }
 
 /** The caller supplies a path inside the application's data directory. */
-export async function writePrivateFile(file: string, contents: string | Buffer): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+export async function writePrivateFile(
+  file: string, contents: string | Buffer, { createParent = true }: { createParent?: boolean } = {},
+): Promise<void> {
+  if (createParent) await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
   const temporary = `${file}.${randomUUID()}.tmp`
   try {
     await writeFile(temporary, contents, { flag: 'wx', mode: 0o600 })

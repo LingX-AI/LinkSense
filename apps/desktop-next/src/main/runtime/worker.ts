@@ -1,21 +1,25 @@
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import { CodexDriver } from './codex'
-import { ClaudeDriver } from './claude'
-import { resolveClaudeBinary } from '../claude-binary'
+import { aiHarnessKindSchema } from '@linksense/shared'
+import { HarnessDriver } from './harness-driver'
 import { mcpConfigForSession } from '../local-mcp'
 import {
   array,
   object,
   string,
-  type NativeDriver,
   type RuntimeSink,
   type OpenParams,
 } from './protocol'
 
-const provider = process.argv[2]
-if (provider !== 'codex' && provider !== 'claude')
-  throw new Error('Unknown native runtime')
+const provider = aiHarnessKindSchema.parse(process.argv[2])
+const sideChat = process.argv[3] === '--side-chat'
+const bashPath = process.env.LINKSENSE_HARNESS_BASH_BIN
+if (process.platform === 'win32') {
+  for (const key of ['LINKSENSE_CODEX_BIN', 'LINKSENSE_CLAUDE_BIN'] as const) {
+    if (process.env[key]) process.env[key] = process.env[key].replaceAll('\\', '/')
+  }
+}
+if (provider === 'codex' && process.env.LINKSENSE_CODEX_BIN) process.env.CODEX_BIN = process.env.LINKSENSE_CODEX_BIN
 const epoch = randomUUID()
 // Never pass the host-wide registration secret into agent subprocesses/tools.
 const browserHostOrigin = process.env.LINKSENSE_BROWSER_HOST
@@ -27,12 +31,15 @@ delete process.env.LINKSENSE_COMPUTER_HOME
 const { LINKSENSE_SOURCE_HOME: home, LINKSENSE_SOURCE_CODEX: codex, LINKSENSE_DATA_DIR: dataDir } = process.env
 delete process.env.LINKSENSE_SOURCE_HOME
 delete process.env.LINKSENSE_SOURCE_CODEX
-if (provider === 'claude' && home && !process.env.LINKSENSE_CLAUDE_BIN) {
-  const binary = resolveClaudeBinary({ home })
-  if (binary) process.env.LINKSENSE_CLAUDE_BIN = binary
-  else delete process.env.LINKSENSE_CLAUDE_BIN
-}
-const linkedMcp = home && codex && dataDir ? () => mcpConfigForSession({ home, codex, dataDir }) : undefined
+if (!dataDir) throw new Error('HARNESS_DATA_DIR_REQUIRED')
+const linked = home && codex && !sideChat ? () => mcpConfigForSession({ home, codex, dataDir }) : undefined
+const environment = Object.fromEntries(
+  ['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'PATHEXT']
+    .flatMap(key => {
+      const value = process.env[key]
+      return value === undefined ? [] : [[key, value]]
+    }),
+)
 let sequence = 0
 const pending = new Map<
   string,
@@ -78,8 +85,12 @@ const sink: RuntimeSink = {
       send({ id, method, params })
     }),
 }
-const driver: NativeDriver =
-  provider === 'codex' ? new CodexDriver(sink, linkedMcp) : new ClaudeDriver(sink)
+const driver = new HarnessDriver(provider, sink, {
+  dataDir, environment, sideChat, bashPath,
+  bootstrapDir: process.env.LINKSENSE_DSH_BOOTSTRAP_DIR,
+  mcp: { linked, sideChatUrl: sideChat ? process.env.LINKSENSE_SIDE_CHAT_MCP_URL : undefined },
+})
+delete process.env.LINKSENSE_SIDE_CHAT_MCP_URL
 let configuration = Promise.resolve()
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
@@ -103,7 +114,7 @@ lines.on('line', (line) => {
     switch (m.method) {
       case 'session.open': {
         const host = browserHostOrigin
-        if (host && p.taskId) {
+        if (!sideChat && host && p.taskId) {
           const response = await fetch(`${host}/session`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${browserHostSecret}`, 'Content-Type': 'application/json' },
@@ -120,6 +131,12 @@ lines.on('line', (line) => {
         }
         return driver.open(p as unknown as OpenParams)
       }
+      case 'session.commit': {
+        const update = configuration.then(() => driver.commit(string(p.checkpointId)))
+        configuration = update.catch(() => undefined)
+        await update
+        return {}
+      }
       case 'session.configure': {
         // Keep settings in RPC order while the current prompt can keep streaming.
         const update = configuration.then(() => driver.configure(string(p.id), p.value))
@@ -132,11 +149,9 @@ lines.on('line', (line) => {
         return driver.prompt(array(p.input))
       case 'turn.command':
         await configuration
-        if (!driver.command) throw new Error('COMMAND_UNAVAILABLE')
-        return driver.command(string(p.command), string(p.arguments))
+        throw new Error('COMMAND_UNAVAILABLE')
       case 'turn.steer':
         await configuration
-        if (!driver.steer) throw new Error('STEER_UNAVAILABLE')
         await driver.steer(string(p.text))
         return { accepted: true }
       case 'turn.cancel':

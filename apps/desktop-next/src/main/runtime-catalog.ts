@@ -1,4 +1,4 @@
-import { agentCdnDomain, localRuntimeCdn, localRuntimeVersions, type AgentId } from '../shared/local-agents.ts'
+import { agentCdnDomain, localRuntimeCdn, localRuntimeVersions, requiresCli, type CliAgent, type AgentId } from '../shared/local-agents.ts'
 
 export interface RuntimeAsset {
   directory: string
@@ -16,9 +16,21 @@ type DesktopPins = Record<'darwin-arm64' | 'win32-x64', Pick<RuntimeAsset, 'byte
 // Pins are keyed by release so a change to the Adapter target requires matching archive metadata.
 // Older verified releases remain valid cache candidates; downloads always use the Adapter target.
 const desktopPins: {
-  [A in Exclude<AgentId, 'dsh'>]: Record<(typeof localRuntimeVersions)[A], DesktopPins> & Record<string, DesktopPins>
+  [A in CliAgent]: Record<(typeof localRuntimeVersions)[A], DesktopPins> & Record<string, DesktopPins>
 } = {
   codex: {
+    '0.179.0': {
+      'darwin-arm64': {
+        bytes: 146070789,
+        sha256: '0877c27c872a62c2eddf45f7d55653fea678608c65bf58393450a11d54eaf93f',
+        tree: 'fcec10e3aee126190f6b9c5f83b15c2b4e336376f8f167a1d60ef9b0e3ca8810',
+      },
+      'win32-x64': {
+        bytes: 171569812,
+        sha256: 'af7baa2ba1106e278cb26da29cb6e3f9b7fc8d358e6ed5363aa3a50313889799',
+        tree: '485ff2f33610b74135cf5152b87ef29eb3a13aeb16180b2f1668f68724dd7a1c',
+      },
+    },
     '0.178.0': {
       'darwin-arm64': {
         bytes: 144187423,
@@ -44,21 +56,17 @@ const desktopPins: {
       },
     },
   },
-  pi: {
-    '1.10.0': {
+  claude: {
+    '2.1.352': {
       'darwin-arm64': {
-        bytes: 48220918,
-        sha256: 'f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f',
-        tree: 'a93e45140e782acceea1a90582f9434b1af6dc4c0f89090a944cf0114e9c24f0',
+        bytes: 332306800,
+        sha256: '366bea1a9845844a54b928f99fb746a1c1924c3eaceac684b9f601e7a65d5148',
       },
       'win32-x64': {
-        bytes: 62081072,
-        sha256: 'ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb',
-        tree: '6cda6f8f91aea38e682a3319b352bea1aa2c256cd79f8ea5982bec421a221256',
+        bytes: 321807008,
+        sha256: '4302cbd6697cfa9e0d91c268092968c0b1b0b4e4a3865000d87e0d8c8381a7e7',
       },
     },
-  },
-  claude: {
     '2.1.257': {
       'darwin-arm64': {
         bytes: 199011264,
@@ -73,7 +81,7 @@ const desktopPins: {
 }
 
 export function runtimeCacheVersions(agent: AgentId): string[] {
-  if (agent === 'dsh') return []
+  if (!requiresCli(agent)) return []
   const current = localRuntimeVersions[agent]
   return [current, ...Object.keys(desktopPins[agent]).filter(version => version !== current)]
 }
@@ -86,8 +94,7 @@ export function runtimeAsset(
 ): RuntimeAsset | null {
   const target = platform + '-' + arch
   if (target !== 'darwin-arm64' && target !== 'win32-x64') return null
-  // DeepSeek Harness publishes Node packages, not a standalone desktop executable.
-  if (agent === 'dsh') return null
+  if (!requiresCli(agent)) return null
   const mac = platform === 'darwin'
   const version = localRuntimeVersions[agent]
   const pin = desktopPins[agent][version]?.[target]
@@ -109,15 +116,6 @@ export function runtimeAsset(
           `https://github.com/openai/codex/releases/download/rust-v${version}/${filename}`,
           `https://registry.npmjs.org/@openai/codex/-/codex-${version}-${target}.tgz`,
         ],
-        ...pin,
-      }
-    }
-    case 'pi': {
-      const filename = mac ? 'pi-darwin-arm64.tar.gz' : 'pi-windows-x64.zip'
-      return {
-        directory, format: mac ? 'tar' : 'zip', executable: mac ? 'pi/pi' : 'pi.exe',
-        mirror: mirror(filename),
-        urls: [`https://github.com/earendil-works/pi/releases/download/v${version}/${filename}`],
         ...pin,
       }
     }

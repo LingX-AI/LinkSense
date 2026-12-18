@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import test from 'node:test'
 
 import {
@@ -101,6 +102,65 @@ test('relay forwards a streaming response without buffering it', async () => {
   } finally {
     await relay.close()
   }
+})
+
+test('disconnecting after a streamed delta aborts inference and cancels the upstream body', { timeout: 5_000 }, async (t) => {
+  const started = Promise.withResolvers<AbortSignal>()
+  const upstreamEvents = new EventTarget()
+  const relay = await startLocalModelRelay(auth({
+    requestWithBearer: async (_pathname, _bearer, init) => {
+      assert.ok(init?.signal)
+      started.resolve(init.signal)
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"delta":"hi"}\n\n'))
+        },
+        cancel() {
+          upstreamEvents.dispatchEvent(new Event('cancel'))
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } })
+    },
+  }))
+  t.after(() => relay.close())
+  const client = new AbortController()
+  const response = await fetch(`${relay.url}/responses`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${relay.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'server-model', stream: true }),
+    signal: AbortSignal.any([client.signal, AbortSignal.timeout(4_000)]),
+  })
+  assert.equal(response.status, 200)
+  const reader = response.body?.getReader()
+  assert.ok(reader)
+  try {
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"delta":"hi"/u)
+    const signal = AbortSignal.timeout(2_000)
+    const aborted = once(await started.promise, 'abort', { signal })
+    const cancelled = once(upstreamEvents, 'cancel', { signal })
+    client.abort()
+    await Promise.all([aborted, cancelled])
+  } finally {
+    client.abort()
+    reader.releaseLock()
+  }
+})
+
+test('a provider stream that fails before its first chunk returns a redacted error', async (t) => {
+  const relay = await startLocalModelRelay(auth({
+    requestWithBearer: async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('private upstream details')) },
+    }), { headers: { 'content-type': 'text/event-stream' } }),
+  }))
+  t.after(() => relay.close())
+  const response = await fetch(`${relay.url}/responses`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${relay.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'server-model', stream: true }),
+  })
+  assert.equal(response.status, 502)
+  assert.deepEqual(await response.json(), {
+    error: { code: 'NETWORK_UNAVAILABLE', message: 'NETWORK_UNAVAILABLE' },
+  })
 })
 
 test('relay rejects an unknown local bearer before contacting LinkSense', async () => {

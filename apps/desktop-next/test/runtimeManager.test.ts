@@ -10,8 +10,8 @@ function harness() {
   const tools = {
     discover: async (id: AgentId) => {
       scans++
-      return ready && id === 'pi'
-        ? { source: 'managed' as const, path: '/private/pi', version: '1.10.0' }
+      return ready && id === 'claude'
+        ? { source: 'managed' as const, path: '/private/claude', version: '2.1.352' }
         : { source: 'missing' as const, path: null, version: null }
     },
     downloadSize: (id: AgentId) => id === 'dsh' ? null : 100,
@@ -21,7 +21,7 @@ function harness() {
       await new Promise(resolve => setImmediate(resolve))
       signal.throwIfAborted()
       ready = true
-      return '/private/pi'
+      return '/private/claude'
     },
   }
   return { tools, counts: () => [scans, installs] }
@@ -32,33 +32,37 @@ test('scans are shared and read-only, installation refreshes the binding without
   const registry = new LocalRuntimes(tools)
   const [before, same] = await Promise.all([registry.snapshot(), registry.snapshot()])
   assert.equal(before, same)
-  assert.deepEqual(counts(), [4, 0])
+  assert.deepEqual(counts(), [2, 0])
   assert.deepEqual(before.paths, {})
-  assert.deepEqual(await registry.install('dsh', () => {}), { ok: false, reason: 'unsupported' })
+  for (const id of ['pi', 'dsh', 'ai-sdk'] as const) {
+    assert.equal(before.summary.get(id)?.source, 'builtin')
+    assert.equal(before.summary.get(id)?.downloadBytes, null)
+    assert.deepEqual(await registry.install(id, () => {}), { ok: false, reason: 'unsupported' })
+  }
   const values: number[] = []
-  const first = registry.install('pi', progress => values.push(progress.received))
-  assert.deepEqual(await registry.install('pi', () => {}), { ok: false, reason: 'busy' })
+  const first = registry.install('claude', progress => values.push(progress.received))
+  assert.deepEqual(await registry.install('claude', () => {}), { ok: false, reason: 'busy' })
   assert.deepEqual(await first, { ok: true })
   assert.deepEqual(values, [20])
   const current = await registry.snapshot()
-  assert.deepEqual(current.paths, { pi: '/private/pi' })
-  assert.deepEqual(current.summary.get('pi'), { source: 'managed', version: '1.10.0', downloadBytes: 100 })
-  assert.deepEqual(await registry.install('pi', () => {}), { ok: true })
+  assert.deepEqual(current.paths, { claude: '/private/claude' })
+  assert.deepEqual(current.summary.get('claude'), { source: 'managed', version: '2.1.352', downloadBytes: 100 })
+  assert.deepEqual(await registry.install('claude', () => {}), { ok: true })
   assert.equal(counts()[1], 1)
 })
 
 test('cancel leaves the previous registry intact and permits retry', async () => {
   const { tools } = harness()
   const registry = new LocalRuntimes(tools)
-  const pending = registry.install('pi', () => registry.cancel('pi'))
+  const pending = registry.install('claude', () => registry.cancel('claude'))
   assert.deepEqual(await pending, { ok: false, reason: 'cancelled' })
   assert.deepEqual((await registry.snapshot()).paths, {})
-  assert.deepEqual(await registry.install('pi', () => {}), { ok: true })
+  assert.deepEqual(await registry.install('claude', () => {}), { ok: true })
 })
 
 test('failed downloads never return error detail or overwrite a binding', async () => {
   const { tools } = harness()
   const registry = new LocalRuntimes({ ...tools, install: async () => { throw new Error('RUNTIME_INTEGRITY') } })
-  assert.deepEqual(await registry.install('pi', () => {}), { ok: false, reason: 'integrity' })
+  assert.deepEqual(await registry.install('claude', () => {}), { ok: false, reason: 'integrity' })
   assert.deepEqual((await registry.snapshot()).paths, {})
 })

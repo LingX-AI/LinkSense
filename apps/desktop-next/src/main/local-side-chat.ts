@@ -6,11 +6,9 @@ import {
   type SideChatReference,
 } from '../shared/side-chat.ts'
 import { sideChatPrompt } from '../shared/side-chat-context.ts'
-import type { CodexModelConfig, SharedModelConfig } from './model-providers.ts'
-import { CodexDriver } from './runtime/codex.ts'
-import { ClaudeDriver } from './runtime/claude.ts'
-import type { ObjectValue, RuntimeSink } from './runtime/protocol.ts'
-import { sideChatMainToolName, sideChatMcpServerName } from './side-chat-tool-host.ts'
+import type { SharedModelConfig } from './model-providers.ts'
+import { JsonRpcProcess } from './runtime/json-rpc.ts'
+import { object, string, type ObjectValue } from './runtime/protocol.ts'
 
 export function sideChatPromptBlocks(text: string, attachments: SideChatAttachment[]): ObjectValue[] {
   return [
@@ -23,70 +21,55 @@ export function sideChatPromptBlocks(text: string, attachments: SideChatAttachme
 
 export async function runLocalSideChat(
   input: SideChatLocalRequest, messages: unknown, cwd: string, env: NodeJS.ProcessEnv,
-  resolveModel: () => Promise<CodexModelConfig>, signal: AbortSignal, report: (text: string) => void,
+  resolveModel: () => Promise<SharedModelConfig>, signal: AbortSignal, report: (text: string) => void,
   mainChatToolUrl?: string, references?: SideChatReference[],
-  resolveSharedModel?: () => Promise<SharedModelConfig>,
 ): Promise<string> {
+  signal.throwIfAborted()
+  if (!env.LINKSENSE_HARNESS_WORKER) throw new Error('HARNESS_WORKER_UNAVAILABLE')
+  if (input.agent !== 'codex' && input.agent !== 'claude') throw new Error('SIDE_CHAT_AGENT_UNAVAILABLE')
   const text = sideChatPrompt(messages, input, references)
   const parts = new Map<string, string>()
-  let result = ''
   let reportTimer: ReturnType<typeof setTimeout> | undefined
-  const sink: RuntimeSink = {
-    config: () => {},
-    event: () => {},
-    request: async method => {
-      if (method === 'model-provider.resolve') {
-        const config = await resolveModel()
-        signal.throwIfAborted()
-        return config
+  const reply = () => [...parts.values()].join('\n\n').slice(0, sideChatReplyLimit)
+  const opened = new JsonRpcProcess(
+    process.execPath, [env.LINKSENSE_HARNESS_WORKER, input.agent, '--side-chat'], message => {
+      const params = object(message.params)
+      if (message.method === 'shared-model-provider.resolve') {
+        void resolveModel().then(result => {
+          if (!signal.aborted) opened.send({ id: message.id, result })
+        }).catch(error => {
+          if (!signal.aborted) opened.send({ id: message.id, result: { error: error instanceof Error ? error.message : 'MODEL_PROVIDER_KEY_UNAVAILABLE' } })
+        })
+      } else if (message.method === 'permission.request' || message.method === 'elicitation.request') {
+        opened.send({ id: message.id, result: { action: 'cancel', option_id: null } })
+      } else if (message.method === 'runtime.part') {
+        const part = object(params.part)
+        if (part.type !== 'text' || signal.aborted) return
+        parts.set(string(params.key), string(part.text).slice(0, sideChatReplyLimit))
+        reportTimer ??= setTimeout(() => {
+          reportTimer = undefined
+          if (!signal.aborted) report(reply())
+        }, 40)
       }
-      if (method === 'shared-model-provider.resolve') {
-        if (!resolveSharedModel) throw new Error('MODEL_PROVIDER_REQUIRED')
-        const config = await resolveSharedModel()
-        signal.throwIfAborted()
-        return config
-      }
-      return method === 'permission.request' ? { option_id: 'deny' } : { action: 'cancel' }
+    }, () => {}, {
+      ...env,
+      ...(mainChatToolUrl && { LINKSENSE_SIDE_CHAT_MCP_URL: mainChatToolUrl }),
     },
-    part: (key, part) => {
-      if (part.type !== 'text' || signal.aborted) return
-      parts.set(key, part.text.slice(0, sideChatReplyLimit))
-      if (reportTimer) return
-      reportTimer = setTimeout(() => {
-        reportTimer = undefined
-        result = [...parts.values()].join('\n\n').slice(0, sideChatReplyLimit)
-        if (!signal.aborted) report(result)
-      }, 40)
-    },
-  }
-  const linkedMcp = mainChatToolUrl
-    ? () => Promise.resolve({
-        [`mcp_servers.${sideChatMcpServerName}`]: {
-          url: mainChatToolUrl,
-          enabled_tools: [sideChatMainToolName],
-          default_tools_approval_mode: 'approve',
-          tools: { [sideChatMainToolName]: { approval_mode: 'approve' } },
-          required: false,
-        },
-      })
-    : undefined
-  const driver = input.agent === 'codex'
-    ? new CodexDriver(sink, linkedMcp, env)
-    : new ClaudeDriver(sink, env, mainChatToolUrl)
-  const abort = () => driver.close()
-  signal.throwIfAborted()
+  )
+  const abort = () => opened.close()
   signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
   try {
-    await driver.open({ cwd, config: { model: input.model, thought_level: input.effort } })
+    await opened.request('session.open', { cwd, config: { model: input.model, thought_level: input.effort } })
     signal.throwIfAborted()
-    await driver.prompt(sideChatPromptBlocks(text, input.attachments ?? []))
+    await opened.request('turn.start', { input: sideChatPromptBlocks(text, input.attachments ?? []) }, 300_000)
     signal.throwIfAborted()
-    result = [...parts.values()].join('\n\n').trim().slice(0, sideChatReplyLimit)
+    const result = reply().trim()
     if (!result) throw new Error('SIDE_CHAT_EMPTY_REPLY')
     return result
   } finally {
     clearTimeout(reportTimer)
     signal.removeEventListener('abort', abort)
-    driver.close()
+    opened.close()
   }
 }

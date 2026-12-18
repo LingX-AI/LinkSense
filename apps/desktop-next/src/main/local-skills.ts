@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readlink, realpath, symlink, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { parse } from 'smol-toml'
 import { z } from 'zod'
 import type { CapabilitySource, CodexSkillSummary } from '../shared/protocol'
 import type { CodexHostClient } from './codex-host.ts'
 import { codexHomePath, type CapabilityPaths } from './desktop-paths.ts'
+import { readLocalConfig } from './local-config.ts'
 
 const manifest = 'SKILL.md'
 const skillSchema = z.object({
@@ -16,8 +18,9 @@ const responseSchema = z.object({
   data: z.array(z.object({ skills: z.array(skillSchema), errors: z.array(z.unknown()).optional() })),
 })
 const identity = (folder: string) => createHash('sha256').update(folder).digest('hex')
-const skillRoot = (paths: CapabilityPaths) => path.join(codexHomePath(paths.dataDir), 'skills')
-const linkFile = (paths: CapabilityPaths, target: string) => path.join(skillRoot(paths), 'linksense-' + identity(target))
+type SkillPaths = Pick<CapabilityPaths, 'dataDir'>
+const skillRoot = (paths: SkillPaths) => path.join(codexHomePath(paths.dataDir), 'skills')
+const linkFile = (paths: SkillPaths, target: string) => path.join(skillRoot(paths), 'linksense-' + identity(target))
 
 async function folders(root: string) {
   try {
@@ -64,7 +67,7 @@ async function findSources({ home, codex, claude }: CapabilityPaths) {
   return { sources, incomplete }
 }
 
-async function ownedLinks(paths: CapabilityPaths): Promise<Map<string, string>> {
+async function ownedLinks(paths: SkillPaths): Promise<Map<string, string>> {
   const root = skillRoot(paths)
   const links = new Map<string, string>()
   for (const file of await folders(root)) {
@@ -74,6 +77,40 @@ async function ownedLinks(paths: CapabilityPaths): Promise<Map<string, string>> 
     if (path.isAbsolute(target) && linkFile(paths, target) === link) links.set(target, link)
   }
   return links
+}
+
+const skillConfigSchema = z.object({
+  skills: z.object({
+    config: z.array(z.object({ path: z.string(), enabled: z.boolean() })).optional(),
+  }).optional(),
+})
+
+/** Open only explicit LinkSense-owned links, with the same native enable/disable state as Settings. */
+export async function enabledLinkedSkillFolders(dataDir: string): Promise<string[]> {
+  try {
+    const links = await ownedLinks({ dataDir })
+    if (!links.size) return []
+    const config = await readLocalConfig(path.join(codexHomePath(dataDir), 'config.toml'))
+    const settings = skillConfigSchema.parse(config ? parse(config) : {})
+    const disabled = new Set(await Promise.all(
+      (settings.skills?.config ?? []).filter(entry => !entry.enabled)
+        .filter(entry => path.isAbsolute(entry.path))
+        .map(entry => realpath(entry.path).catch(() => entry.path)),
+    ))
+    const enabled = await Promise.all([...links.keys()].sort().map(async folder => {
+      try {
+        const file = path.join(folder, manifest)
+        if (disabled.has(file) || await realpath(folder) !== folder || !(await lstat(file)).isFile()) return null
+        return folder
+      } catch {
+        return null
+      }
+    }))
+    return enabled.filter(folder => folder !== null)
+  } catch {
+    // Ambiguous local settings must not reactivate a disabled skill.
+    return []
+  }
 }
 
 export interface SkillEntry {

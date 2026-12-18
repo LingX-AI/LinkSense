@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import type { AddressInfo } from 'node:net'
 
 const maxRequestBody = 16 * 1024 * 1024
@@ -171,7 +172,9 @@ async function proxy(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), requestTimeoutMs)
   timer.unref?.()
-  const abort = () => controller.abort()
+  const abort = () => {
+    if (!response.writableFinished) controller.abort()
+  }
   request.once('aborted', abort)
   response.once('close', abort)
   try {
@@ -203,13 +206,18 @@ async function proxy(
       response.end()
       return
     }
-    const stream = Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream)
+    const stream = Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream, {
+      signal: controller.signal,
+    })
     stream.once('error', () => {
-      if (!response.headersSent) sendError(response, 502, 'NETWORK_UNAVAILABLE')
+      if (response.destroyed || response.writableEnded) return
+      if (!response.headersSent) sendError(response, controller.signal.aborted ? 504 : 502, 'NETWORK_UNAVAILABLE')
       else response.destroy()
     })
     stream.pipe(response)
+    await finished(response, { cleanup: true })
   } catch (error) {
+    if (response.destroyed || response.writableEnded) return
     if (controller.signal.aborted) {
       if (!response.headersSent) sendError(response, 504, 'NETWORK_UNAVAILABLE')
       else response.destroy()

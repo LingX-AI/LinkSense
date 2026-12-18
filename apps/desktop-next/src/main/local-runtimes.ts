@@ -1,11 +1,11 @@
 import {
-  localAgentIdSchema, type AgentId, type RuntimeProgress, type RuntimeResult, type RuntimeSummary,
+  localAgentIdSchema, localRuntimeVersions, requiresCli, type CliAgent, type AgentId, type RuntimeProgress, type RuntimeResult, type RuntimeSummary,
 } from '../shared/local-agents.ts'
 
 interface RuntimeTools {
-  discover(id: AgentId): Promise<Omit<RuntimeSummary, 'downloadBytes'> & { path: string | null }>
-  downloadSize(id: AgentId): number | null
-  install(id: AgentId, signal: AbortSignal, progress: (received: number, total: number) => void): Promise<string>
+  discover(id: CliAgent): Promise<Omit<RuntimeSummary, 'downloadBytes'> & { path: string | null }>
+  downloadSize(id: CliAgent): number | null
+  install(id: CliAgent, signal: AbortSignal, progress: (received: number, total: number) => void): Promise<string>
 }
 
 interface Snapshot {
@@ -30,6 +30,10 @@ export class LocalRuntimes {
     const summary = new Map<AgentId, RuntimeSummary>()
     const paths: Snapshot['paths'] = {}
     await Promise.all(localAgentIdSchema.options.map(async agent => {
+      if (!requiresCli(agent)) {
+        summary.set(agent, { source: 'builtin', version: localRuntimeVersions[agent], downloadBytes: null })
+        return
+      }
       const { path, version, source } = await this.tools.discover(agent)
       if (path && (source === 'system' || source === 'managed')) paths[agent] = path
       summary.set(agent, { source, version, downloadBytes: this.tools.downloadSize(agent) })
@@ -38,7 +42,7 @@ export class LocalRuntimes {
   }
 
   async install(agent: AgentId, report: (progress: RuntimeProgress) => void): Promise<RuntimeResult> {
-    if (!this.tools.downloadSize(agent)) return { ok: false, reason: 'unsupported' }
+    if (!requiresCli(agent) || !this.tools.downloadSize(agent)) return { ok: false, reason: 'unsupported' }
     if (this.transfers.has(agent)) return { ok: false, reason: 'busy' }
     const controller = new AbortController()
     this.transfers.set(agent, controller)

@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { discoverRuntime, windowsClaudeBinary, windowsShimVersion } from '../src/main/runtime-discovery.ts'
-import { localAgentIdSchema, localRuntimeVersions } from '../src/shared/local-agents.ts'
+import { discoverRuntime, windowsClaudeBinary, windowsGitBash } from '../src/main/runtime-discovery.ts'
+import { localRuntimeVersions } from '../src/shared/local-agents.ts'
 
 const windows = process.platform === 'win32'
 const binary = (name: string) => windows ? name + '.exe' : name
@@ -42,7 +42,7 @@ async function fixture(t: TestContext) {
 
 test('every Adapter target version satisfies the local CLI compatibility policy', async t => {
   const { home, env, install } = await fixture(t)
-  for (const agent of localAgentIdSchema.options) {
+  for (const agent of ['codex', 'claude'] as const) {
     const version = localRuntimeVersions[agent]
     const text = agent === 'codex' ? 'codex-cli ' + version : agent === 'claude' ? version + ' (Claude Code)' : version
     const cli = await install(path.join(home, 'bin', binary(agent)), text)
@@ -55,17 +55,17 @@ test('every Adapter target version satisfies the local CLI compatibility policy'
 
 test('a compatible CLI takes precedence even when a private symlink is first on PATH', async t => {
   const { home, env, probes, install } = await fixture(t)
-  const managedPath = await install(path.join(home, 'private', binary('pi')), '1.10.0')
+  const managedPath = await install(path.join(home, 'private', binary('claude')), '2.1.350')
   const alias = path.join(home, 'earlier')
   await symlink(path.dirname(managedPath), alias, windows ? 'junction' : 'dir')
-  const cli = await install(path.join(home, 'bin', binary('pi')), '1.11.3')
+  const cli = await install(path.join(home, 'bin', binary('claude')), '2.1.351')
   env.PATH = [alias, path.dirname(cli)].join(path.delimiter)
-  assert.deepEqual(await discoverRuntime('pi', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] }), {
-    source: 'system', path: cli, version: '1.11.3',
+  assert.deepEqual(await discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] }), {
+    source: 'system', path: cli, version: '2.1.351',
   })
   assert.deepEqual(probes, [cli])
   env.PATH = [path.dirname(managedPath), path.dirname(cli)].join(path.delimiter)
-  assert.equal((await discoverRuntime('pi', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] })).path, cli)
+  assert.equal((await discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] })).path, cli)
   assert.deepEqual(probes, [cli, cli])
 })
 
@@ -116,22 +116,6 @@ test('old versions and unrecognized output do not expose a runnable path or raw 
   assert.deepEqual(await lookup(), { source: 'system', path: cli, version: '2.1.347' })
 })
 
-test('DSH release candidates compare numerically and an approved private install can replace an older CLI', async t => {
-  const { home, env, install } = await fixture(t)
-  const cli = await install(path.join(home, 'bin', binary('dsh')), '0.2.2-rc.4')
-  env.LINKSENSE_DSH_BIN = cli
-  const managedPath = await install(path.join(home, 'private', binary('dsh')), '0.2.2-rc.5')
-  assert.deepEqual(await discoverRuntime('dsh', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] }), {
-    source: 'managed', path: managedPath, version: '0.2.2-rc.5',
-  })
-  for (const version of ['0.2.2-rc.10', '0.3.0-rc.2']) {
-    await install(cli, version)
-    assert.deepEqual(await discoverRuntime('dsh', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] }), {
-      source: 'system', path: cli, version,
-    })
-  }
-})
-
 test('a symlink replacing a managed runtime directory cannot redirect a version probe', async t => {
   const { home, env, install, probes } = await fixture(t)
   env.LINKSENSE_CODEX_BIN = path.join(home, 'not-installed')
@@ -151,64 +135,6 @@ test('relative and missing overrides, directories, and non-native Codex wrappers
     env.LINKSENSE_CODEX_BIN = override
     assert.equal((await discoverRuntime('codex', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [] })).path, null)
   }
-  assert.deepEqual(probes, [])
-})
-
-test('Windows npm and managed Pi shims use their package version without running commands', async t => {
-  const { home, install, probes } = await fixture(t)
-  const shim = await install(path.join(home, 'bin', 'pi.cmd'), 'do not execute')
-  const release = path.join(home, 'install', 'releases', '1.10.0')
-  const metadata = async (root: string, name: string, version: string, bin: string) => {
-    const dir = path.join(root, 'node_modules', name)
-    await mkdir(dir, { recursive: true })
-    await writeFile(path.join(dir, 'index.js'), '')
-    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name, version, bin }))
-  }
-  await metadata(path.dirname(shim), '@earendil-works/pi-coding-agent', '1.11.0', 'index.js')
-  assert.equal(await windowsShimVersion('pi', shim), '1.11.0')
-  await metadata(release, '@earendil-works/pi-coding-agent', '1.10.0', 'index.js')
-  await writeFile(path.join(home, 'install', 'current-version'), '1.10.0\n')
-  assert.equal(await windowsShimVersion('pi', shim), '1.10.0')
-  const dsh = await install(path.join(home, 'bin', 'dsh.cmd'), 'do not execute')
-  await metadata(path.dirname(dsh), '@deepseek-ai/dsh', '0.2.2-rc.5', '../outside.js')
-  assert.equal(await windowsShimVersion('dsh', dsh), null)
-  await metadata(path.dirname(dsh), '@deepseek-ai/dsh', '0.2.2-rc.5', 'index.js')
-  assert.equal(await windowsShimVersion('dsh', dsh), '0.2.2-rc.5')
-  assert.deepEqual(probes, [])
-})
-
-test('Windows DeepSeek Harness reads matching host and CLI manifests inside app.asar without executing dsh.cmd', async t => {
-  const { home, env, install, probes } = await fixture(t)
-  const resources = path.join(home, 'resources')
-  const shim = await install(path.join(resources, 'runtime', 'cli', 'bin', 'dsh.cmd'), 'do not execute')
-  const modules = path.join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai')
-  const host = path.join(modules, 'dsh-desktop-host')
-  const cli = path.join(modules, 'dsh')
-  const version = '0.2.2-rc.10'
-  const inspect = () => windowsShimVersion('dsh', shim)
-  const exe = await install(path.join(home, 'DeepSeek Harness.exe'), 'do not execute', Buffer.from('4d5a0000', 'hex'))
-  await install(path.join(host, 'lib', 'cli.js'), 'do not execute')
-  await writeFile(path.join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version }))
-  assert.equal(await inspect(), null)
-  await install(path.join(cli, 'lib', 'bin.js'), 'do not execute')
-  const manifest = path.join(cli, 'package.json')
-  await writeFile(manifest, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
-  assert.equal(await inspect(), null)
-  await writeFile(manifest, JSON.stringify({ name: 'other', version }))
-  assert.equal(await inspect(), null)
-  await writeFile(manifest, JSON.stringify({ name: '@deepseek-ai/dsh', version }))
-  assert.equal(await inspect(), version)
-  if (windows) {
-    env.LINKSENSE_DSH_BIN = shim
-    assert.deepEqual(await discoverRuntime('dsh', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [] }), {
-      source: 'system', path: shim, version,
-    })
-  }
-  await rm(path.join(host, 'lib', 'cli.js'))
-  assert.equal(await inspect(), null)
-  await install(path.join(host, 'lib', 'cli.js'), 'do not execute')
-  await rm(exe)
-  assert.equal(await inspect(), null)
   assert.deepEqual(probes, [])
 })
 
@@ -236,4 +162,17 @@ test('Windows Claude Code npm shims resolve only the native executable, rejectin
     name: '@anthropic-ai/claude-code', bin: { claude: '../unexpected.cmd' }, version: '2.1.347',
   }))
   assert.equal(await windowsClaudeBinary(shim), null)
+})
+
+test('Windows Harness uses a native Git Bash and never resolves bash from the workspace or WSL', async t => {
+  const { env, home, install } = await fixture(t)
+  const pe = Buffer.from('4d5a0000', 'hex')
+  await install(path.join(home, 'bin', 'bash.exe'), '', pe)
+  env.ProgramFiles = home
+  env.LINKSENSE_HARNESS_BASH_BIN = './bin/bash.exe'
+  await install(path.join(home, 'Git', 'bin', 'bash.exe'), '', Buffer.from('fake'))
+  assert.equal(await windowsGitBash(env), null)
+  env.LOCALAPPDATA = home
+  const userGit = await install(path.join(home, 'Programs', 'Git', 'bin', 'bash.exe'), '', pe)
+  assert.equal(await windowsGitBash(env), userGit)
 })

@@ -7,14 +7,11 @@ import test from 'node:test'
 import type { ModelProviderConfig, ModelGatewayRoute } from '../src/shared/model-providers.ts'
 import {
   applyModelProviderInput, discoverModelProviderModels, loadModelProviderSettings,
-  modelProvidersPath, probeModelProvider, resolveCodexModelConfig,
+  modelProvidersPath, probeModelProvider,
   resolveModelProviderForGateway, resolveSharedModelConfig, resolveSharedRuntimeModelRequest, saveModelProviderSettings,
   summarizeModelProviders,
 } from '../src/main/model-providers.ts'
 import { DesktopCredentialStore } from '../src/main/local-credentials.ts'
-import { claudeProviderEnvironment } from '../src/main/runtime/claude.ts'
-import { prepareDshSharedModel } from '../src/main/dsh-shared-model.ts'
-
 const gateway: ModelProviderConfig = {
   id: 'custom',
   name: 'Custom gateway',
@@ -38,7 +35,7 @@ test('every local agent uses the same provider through the local gateway regardl
     providers: [gateway],
   })
 
-  for (const agent of ['claude', 'pi', 'dsh'] as const) {
+  for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk'] as const) {
     const config = await resolveSharedModelConfig(dataDir, agent, gateway.id, route)
     assert.equal(config?.providerId, gateway.id)
     assert.equal(config?.baseUrl, route.url)
@@ -48,17 +45,6 @@ test('every local agent uses the same provider through the local gateway regardl
     assert.equal(JSON.stringify(config).includes(gateway.apiKey), false)
   }
   await assert.rejects(resolveSharedModelConfig(dataDir, 'claude', '', route), /MODEL_PROVIDER_SELECTION_REQUIRED/)
-
-  const codex = await resolveCodexModelConfig(
-    dataDir,
-    route,
-    gateway.id,
-  )
-  assert.equal(codex.apiKey, 'gateway-token-custom')
-  assert.match(codex.args.join('\n'), /base_url="http:\/\/127\.0\.0\.1:4321\/v1"/)
-  assert.match(codex.args.join('\n'), /env_key="LINKSENSE_MODEL_API_KEY"/)
-  assert.ok(codex.args.includes('web_search="disabled"'))
-  assert.equal(codex.args.join(' ').includes(gateway.apiKey), false)
 
   const upstream = await resolveModelProviderForGateway(dataDir, gateway.id)
   assert.equal(upstream?.apiKey, gateway.apiKey)
@@ -71,10 +57,7 @@ test('an unavailable gateway never exposes an upstream key or activates a person
   await saveModelProviderSettings(dir, {
     activeId: gateway.id, providers: [{ ...gateway, protocol: 'responses' }],
   })
-  await assert.rejects(resolveCodexModelConfig(dir, null), /MODEL_PROVIDER_INCOMPATIBLE/)
-  await assert.rejects(resolveCodexModelConfig(dir, null, gateway.id), /MODEL_PROVIDER_INCOMPATIBLE/)
-  await assert.rejects(resolveCodexModelConfig(dir, null, ''), /MODEL_PROVIDER_SELECTION_REQUIRED/)
-  for (const agent of ['claude', 'pi', 'dsh']) {
+  for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk']) {
     const request = { request_id: 'req', task_id: 'task', agent }
     await assert.rejects(resolveSharedRuntimeModelRequest(dir, 'req', request, null), /MODEL_PROVIDER_INCOMPATIBLE/)
     await assert.rejects(resolveSharedRuntimeModelRequest(dir, 'req', { ...request, provider_id: '' }, null), /MODEL_PROVIDER_SELECTION_REQUIRED/)
@@ -88,9 +71,9 @@ test('a cached server preference cannot select an unconfigured model on an older
     activeId: gateway.id, providers: [{ ...gateway, models: [] }],
   })
   await writeFile(join(dir, 'server-model.json'), JSON.stringify({ model: 'unconfigured' }))
-  const codex = await resolveCodexModelConfig(dir, route)
-  assert.ok(codex.args.includes('model="test-model"'))
-  assert.deepEqual(codex.catalog, [{ id: gateway.defaultModel, name: gateway.defaultModel }])
+  const codex = await resolveSharedModelConfig(dir, 'codex', undefined, route)
+  assert.equal(codex.defaultModel, 'test-model')
+  assert.deepEqual(codex.models, [{ id: gateway.defaultModel, name: gateway.defaultModel }])
 })
 
 test('a saved Magpie port must still identify as Magpie before forwarding a task', async t => {
@@ -122,9 +105,9 @@ test('all upstream protocols are valid for Codex and Claude without per-agent en
       activeId: current.id,
       providers: [current],
     })
-    const codex = await resolveCodexModelConfig(dataDir, route, current.id)
+    const codex = await resolveSharedModelConfig(dataDir, 'codex', current.id, route)
     assert.equal(codex.apiKey, `gateway-token-${protocol}`)
-    assert.match(codex.args.join('\n'), /base_url="http:\/\/127\.0\.0\.1:4321\/v1"/)
+    assert.equal(codex.baseUrl, route.url)
     const claude = await resolveSharedModelConfig(dataDir, 'claude', current.id, route)
     assert.equal(claude?.protocol, 'anthropic-messages')
     assert.equal(claude?.baseUrl, route.url)
@@ -140,36 +123,8 @@ test('Claude receives the gateway token and the selected model context window', 
   })
   const claude = await resolveSharedModelConfig(dataDir, 'claude', gateway.id, route)
   assert.ok(claude)
-  const env = claudeProviderEnvironment(claude, claude.defaultModel, {
-    ANTHROPIC_API_KEY: 'native-secret',
-    ANTHROPIC_BASE_URL: 'https://different.example',
-    ANTHROPIC_AUTH_TOKEN: 'native-token',
-    CLAUDE_CODE_USE_BEDROCK: '1',
-    CLAUDE_CODE_MAX_CONTEXT_TOKENS: '999999',
-  })
-  assert.equal(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, '1')
-  assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:4321')
-  assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'gateway-token-custom')
-  assert.equal(env.ANTHROPIC_API_KEY, '')
-  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, '')
-  assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '64000')
-})
-
-test('DSH receives a Responses gateway route and never stores the upstream key', async t => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-shared-dsh-'))
-  t.after(() => rm(dataDir, { recursive: true, force: true }))
-  await saveModelProviderSettings(dataDir, {
-    activeId: gateway.id,
-    providers: [gateway],
-  })
-  const dsh = await resolveSharedModelConfig(dataDir, 'dsh', gateway.id, route)
-  assert.ok(dsh)
-  const launch = await prepareDshSharedModel(dataDir, 'isolated-task', dsh)
-  const patch = await readFile(launch.patchPath, 'utf8')
-  assert.ok(!patch.includes(gateway.apiKey))
-  assert.match(patch, /LINKSENSE_SHARED_MODEL_KEY/)
-  assert.match(patch, /"api":"openai-responses"/)
-  assert.match(patch, /"baseURL":"http:\/\/127\.0\.0\.1:4321\/v1"/)
+  assert.equal(claude.models[0].contextWindow, 64_000)
+  assert.equal(claude.apiKey, route.issueToken(gateway.id))
 })
 
 test('legacy per-protocol endpoints stay hidden but preserve existing encrypted credentials', async t => {
@@ -280,11 +235,11 @@ test('changing a saved provider endpoint or protocol cannot reuse its stored key
 test('four agents require a provider and never fall back to personal models, including a legacy native chat', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'linksense-provider-required-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  for (const agent of ['codex', 'claude', 'pi', 'dsh'] as const) {
+  for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk'] as const) {
     await assert.rejects(resolveSharedModelConfig(dir, agent, undefined, route), /MODEL_PROVIDER_REQUIRED/)
   }
   await saveModelProviderSettings(dir, { activeId: null, providers: [gateway] })
-  for (const agent of ['codex', 'claude', 'pi', 'dsh'] as const) {
+  for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk'] as const) {
     assert.equal((await resolveSharedModelConfig(dir, agent, undefined, route)).providerId, gateway.id)
     await assert.rejects(resolveSharedModelConfig(dir, agent, '', route), /MODEL_PROVIDER_SELECTION_REQUIRED/)
     await assert.rejects(resolveSharedModelConfig(dir, agent, 'deleted', route), /MODEL_PROVIDER_INCOMPATIBLE/)

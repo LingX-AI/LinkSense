@@ -4,7 +4,7 @@ import { access, open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { compareAgentRuntimeVersions } from '@linksense/shared'
 import { z } from 'zod'
-import type { AgentId } from '../shared/local-agents.ts'
+import type { CliAgent } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 
 interface DiscoveryOptions {
@@ -23,8 +23,8 @@ const missing: RuntimeDiscovery = { source: 'missing', path: null, version: null
 
 // Keep the tested compatibility floor independent of the managed download target.
 const minimumRuntimeVersions = {
-  codex: '0.172.0', pi: '1.10.0', dsh: '0.2.2-rc.5', claude: '2.1.257',
-} as const satisfies Record<AgentId, string>
+  codex: '0.172.0', claude: '2.1.257',
+} as const satisfies Record<CliAgent, string>
 
 function absolute(value: string): boolean {
   return (windows ? /^[a-z]:[\\/]/iu.test(value) : path.isAbsolute(value)) && !value.includes('\0')
@@ -38,12 +38,11 @@ function searchPath(env: NodeJS.ProcessEnv): string[] {
       !dir.endsWith(path.join('node_modules', '.bin')))
 }
 
-function candidates(agent: AgentId, { home, env }: DiscoveryOptions): string[] {
+function candidates(agent: CliAgent, { home, env }: DiscoveryOptions): string[] {
   const explicit = env[`LINKSENSE_${agent.toUpperCase()}_BIN`]
   if (explicit !== undefined) return absolute(explicit) ? [explicit] : []
   const dirs = new Set(searchPath(env))
   for (const name of ['.local', '.npm-global', '.bun']) dirs.add(path.join(home, name, 'bin'))
-  if (agent === 'pi') dirs.add(path.join(home, '.pi', 'agent', 'bin'))
   if (agent === 'claude') dirs.add(path.join(home, '.claude', 'local'))
   if (agent === 'codex') {
     dirs.add(path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin'))
@@ -86,6 +85,18 @@ async function nativeBinary(file: string, platform: NodeJS.Platform = process.pl
   } finally { await handle.close() }
 }
 
+// Avoid WSL launchers and workspace-relative executables on PATH.
+export async function windowsGitBash(env: NodeJS.ProcessEnv): Promise<string | null> {
+  const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')]
+  const paths = roots.flatMap(root => root ? [path.join(root, 'Git', 'bin', 'bash.exe')] : [])
+  if (env.LINKSENSE_HARNESS_BASH_BIN) paths.unshift(env.LINKSENSE_HARNESS_BASH_BIN)
+  for (const candidate of paths) {
+    const file = await executable(candidate)
+    if (file && path.basename(file).toLowerCase() === 'bash.exe' && await nativeBinary(file, 'win32').catch(() => false)) return file
+  }
+  return null
+}
+
 // The inventory process has neither Node nor a user shell. Follow the same
 // platform-package layout as @openai/codex/bin/codex.js, without running a shim.
 async function nativeCodex(file: string): Promise<string | null> {
@@ -118,56 +129,7 @@ export async function windowsClaudeBinary(file: string): Promise<string | null> 
   return cli && await nativeBinary(cli, 'win32') ? cli : null
 }
 
-// DeepSeek Harness installs resources/runtime/cli/bin/dsh.cmd. Electron's
-// regular fs APIs can inspect its app.asar directly. The desktop host imports
-// the CLI entry point and the publisher binds both packages to one release.
-async function dshDesktopVersion(resources: string): Promise<string | null> {
-  const exe = await executable(path.join(resources, '..', 'DeepSeek Harness.exe'))
-  if (!exe || !await nativeBinary(exe, 'win32')) return null
-  async function readVersion(name: string, entry: string): Promise<string | null> {
-    const root = path.join(resources, 'app.asar', 'dsh', 'node_modules', name)
-    const raw = await readLocalConfig(path.join(root, 'package.json'))
-    if (!raw || !(await stat(path.join(root, 'lib', entry)).catch(() => null))?.isFile()) return null
-    const manifest = z.object({ name: z.literal(name), version: versionText }).safeParse(JSON.parse(raw))
-    return manifest.success ? manifest.data.version : null
-  }
-  const host = await readVersion('@deepseek-ai/dsh-desktop-host', 'cli.js')
-  return host && host === await readVersion('@deepseek-ai/dsh', 'bin.js') ? host : null
-}
-
-// Windows npm shims require a command interpreter. Probe their installed
-// package metadata instead, including the current release of Pi's own launcher.
-export async function windowsShimVersion(agent: AgentId, file: string): Promise<string | null> {
-  if (agent !== 'pi' && agent !== 'dsh') return null
-  const name = agent === 'pi' ? '@earendil-works/pi-coding-agent' : '@deepseek-ai/dsh'
-  const dir = path.dirname(file)
-  if (agent === 'dsh' && file.toLowerCase().endsWith(path.join(path.sep, 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'))) {
-    return dshDesktopVersion(path.join(dir, '..', '..', '..'))
-  }
-  const roots = [dir]
-  if (agent === 'pi') {
-    const install = path.join(dir, '..', 'install')
-    const current = await readLocalConfig(path.join(install, 'current-version'))
-    const release = versionText.safeParse(current)
-    if (release.success) roots.unshift(path.join(install, 'releases', release.data))
-  }
-  for (const root of roots) {
-    const folder = path.join(root, 'node_modules', name)
-    const raw = await readLocalConfig(path.join(folder, 'package.json'))
-    if (!raw) continue
-    const manifest = z.object({
-      name: z.literal(name), version: versionText,
-      bin: z.union([z.string(), z.record(z.string(), z.string())]),
-    }).parse(JSON.parse(raw))
-    const entry = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin[agent]
-    if (entry && !absolute(entry) && !entry.split(/[\\/]/u).includes('..') &&
-        (await stat(path.join(folder, entry))).isFile()) return manifest.version
-  }
-  return null
-}
-
-function probe(agent: AgentId, file: string, env: NodeJS.ProcessEnv, timeout: number): Promise<string | null> {
-  if (windows && /\.cmd$/iu.test(file)) return windowsShimVersion(agent, file)
+function probe(agent: CliAgent, file: string, env: NodeJS.ProcessEnv, timeout: number): Promise<string | null> {
   return new Promise(resolve => {
     childProcess.execFile(file, ['--version'], {
       env, cwd: path.dirname(file), timeout, maxBuffer: 8192, windowsHide: true, killSignal: 'SIGKILL',
@@ -175,14 +137,14 @@ function probe(agent: AgentId, file: string, env: NodeJS.ProcessEnv, timeout: nu
       if (error) return resolve(null)
       const output = stdout.trim()
       const text = agent === 'codex' ? output.replace(/^codex-cli /u, '')
-        : agent === 'claude' ? output.replace(/ \(Claude Code\)$/u, '') : output
+        : output.replace(/ \(Claude Code\)$/u, '')
       const version = versionText.safeParse(text)
       resolve(version.success ? version.data : null)
     })
   })
 }
 
-export async function discoverRuntime(agent: AgentId, options: DiscoveryOptions): Promise<RuntimeDiscovery> {
+export async function discoverRuntime(agent: CliAgent, options: DiscoveryOptions): Promise<RuntimeDiscovery> {
   const { probeHome, env, managedPaths } = options
   const managed = await Promise.all(managedPaths.map(executable))
   const safeEnv: NodeJS.ProcessEnv = { HOME: probeHome, USERPROFILE: probeHome, PATH: searchPath(env).join(path.delimiter), NO_COLOR: '1' }

@@ -8,7 +8,7 @@ import {
   providerProtocolSchema,
   type ModelGatewayRoute, type ModelProviderEndpoints, type ProviderProtocol,
 } from '../shared/model-providers.ts'
-import type { AgentId } from '../shared/local-agents.ts'
+import { localAgentIdSchema, type AgentId } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 import type {
   DiscoverModelsInput,
@@ -22,7 +22,6 @@ import type {
 } from '../shared/model-providers'
 import { DesktopCredentialStore, writePrivateFile } from './local-credentials.ts'
 
-export const modelApiKeyEnvironmentKey = 'LINKSENSE_MODEL_API_KEY'
 const managedId = /^linksense-server-[a-f0-9]{64}$/u
 const providerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 const modelsFile = 'model-providers.json'
@@ -352,16 +351,14 @@ export function changedProviderIds(previous: ModelProviderSettings, next: ModelP
 }
 
 export const sharedModelConfigSchema = z.strictObject({
-  providerId: z.string(),
+  providerId: z.string().regex(providerIdPattern),
   name: z.string(),
-  /** Protocol the agent speaks to the local gateway, not the provider's upstream protocol. */
-  protocol: providerProtocolSchema,
-  baseUrl: z.string(),
-  apiKey: z.string(),
-  anthropicAuth: anthropicAuthSchema.optional(),
-  defaultModel: z.string(),
-  models: z.array(modelProviderModelSchema),
-})
+  protocol: z.enum(['responses', 'anthropic-messages']),
+  baseUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u).refine(value => URL.canParse(value)),
+  apiKey: z.string().regex(/^[\w-]{43}$/u),
+  defaultModel: modelIdentifierSchema,
+  models: z.array(modelProviderModelSchema.strict().extend({ id: z.string().min(1) })),
+}).refine(config => config.models.some(model => model.id === config.defaultModel))
 export type SharedModelConfig = z.infer<typeof sharedModelConfigSchema>
 
 async function providerRoute(
@@ -410,59 +407,15 @@ export async function resolveSharedModelConfig(
   }
 }
 
-function tomlString(value: string): string {
-  return JSON.stringify(value)
-}
-
-/** Codex `-c` overrides that make a session use the active provider and model. */
-export function codexModelOverrides(
-  provider: ModelProviderConfig,
-  model = provider.defaultModel,
-): string[] {
-  const entry = [
-    `name=${tomlString(provider.name)}`,
-    `base_url=${tomlString(provider.baseUrl)}`,
-    'wire_api="responses"',
-    'requires_openai_auth=false',
-    ...(provider.apiKey ? [`env_key="${modelApiKeyEnvironmentKey}"`] : []),
-  ].join(',')
-  return [
-    `model_provider=${tomlString(provider.id)}`,
-    `model_providers.${provider.id}={${entry}}`,
-    ...(model ? [`model=${tomlString(model)}`] : []),
-    ...(provider.source === 'linksense' || (provider.protocol ?? 'responses') !== 'responses' ? ['web_search="disabled"'] : []),
-  ]
-}
-
-export const codexModelConfigSchema = z.strictObject({
-  args: z.array(z.string()).min(1),
-  apiKey: z.string().min(1),
-  providerId: z.string().regex(providerIdPattern),
-  defaultModel: z.string().min(1),
-  catalog: z.array(modelProviderModelSchema.strict().extend({ id: z.string().min(1) })),
-}).refine(config => config.catalog.some(model => model.id === config.defaultModel))
-export type CodexModelConfig = z.infer<typeof codexModelConfigSchema>
-
 // The native Core stamps these fields itself. This response travels back only
 // over Core's private worker pipe, never over a renderer IPC channel.
-const modelRequest = z.strictObject({
-  agent: z.literal('codex'),
+const sharedModelRequest = z.strictObject({
+  agent: localAgentIdSchema,
   task_id: z.string().min(1),
   request_id: z.string().min(1),
   provider_id: z.string().optional(),
   model_id: z.string().min(1).max(512).optional(),
 })
-
-export async function resolveRuntimeModelRequest(
-  dataDir: string, id: string | number, params: unknown,
-  gateway: ModelGatewayRoute | null, server?: ModelProviderConfig,
-): Promise<CodexModelConfig> {
-  const request = modelRequest.safeParse(params)
-  if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
-  return resolveCodexModelConfig(dataDir, gateway, request.data.provider_id, server, request.data.model_id)
-}
-
-const sharedModelRequest = modelRequest.extend({ agent: z.enum(['claude', 'pi', 'dsh']) })
 
 export async function resolveSharedRuntimeModelRequest(
   dataDir: string, id: string | number, params: unknown,
@@ -472,28 +425,6 @@ export async function resolveSharedRuntimeModelRequest(
   if (!request.success || request.data.request_id !== id) throw new Error('Invalid model configuration request')
   const { agent, provider_id, model_id } = request.data
   return resolveSharedModelConfig(dataDir, agent, provider_id, gateway, server, model_id)
-}
-
-export function codexModelEnvironment(config: CodexModelConfig, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result = { ...env }
-  delete result.LINKSENSE_MODEL_RELAY_TOKEN
-  result[modelApiKeyEnvironmentKey] = config.apiKey
-  return result
-}
-
-export async function resolveCodexModelConfig(
-  dataDir: string, gateway: ModelGatewayRoute | null, providerId?: string,
-  server?: ModelProviderConfig, modelId?: string,
-): Promise<CodexModelConfig> {
-  const provider = selectedProvider(dataDir, providerId, server)
-  const route = await providerRoute(dataDir, provider, gateway, modelId)
-  return {
-    args: codexModelOverrides({ ...provider, ...route }),
-    apiKey: route.apiKey,
-    providerId: provider.id,
-    defaultModel: route.defaultModel,
-    catalog: route.models,
-  }
 }
 
 async function apiKeyFor(input: DiscoverModelsInput, dataDir: string, fetchImpl: typeof fetch,

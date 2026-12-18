@@ -7,7 +7,10 @@ import type { WebContents } from 'electron'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { CodexDriver } from '../src/main/runtime/codex.ts'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { HarnessDriver } from '../src/main/runtime/harness-driver.ts'
 
 const click = { name: 'desktop_click', arguments: { ref: 'one' } }
 const permission = (server: string | undefined, name: string) => ({
@@ -22,28 +25,46 @@ test('only explicit Codex and Claude desktop requests map to an exact method and
   assert.equal(computerPermission({ details: null }), null)
 })
 
-test('native Codex elicitation supplies the exact grant for the task transport', async t => {
+test('a Harness approval supplies the exact grant for the active task transport', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-computer-harness-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
   const device = new DeviceAvailability()
   const session = new ComputerSession(device, fakeDesktop())
   t.after(() => session.close())
-  const driver = new CodexDriver({
+  const driver = new HarnessDriver('codex', {
     part: () => {}, event: () => {}, config: () => {},
     request: async (method, payload) => {
+      if (method === 'shared-model-provider.resolve') return {
+        providerId: 'local', name: 'Local', protocol: 'responses',
+        baseUrl: 'http://127.0.0.1:1234/v1', apiKey: 'a'.repeat(43),
+        defaultModel: 'fixture', models: [{ id: 'fixture', name: 'Fixture' }],
+      }
       assert.equal(method, 'permission.request')
       const action = computerPermission(payload)
       assert.ok(action && session.allowOnce(action))
       return { option_id: 'allow' }
     },
-  })
-  await driver['request']({
-    id: 'permission', method: 'mcpServer/elicitation/request',
-    params: {
-      serverName: 'linksense_computer',
-      _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: click.name, tool_params: click.arguments },
+  }, { dataDir, mcp: {}, environment: {} }, async (_agent, options, callbacks) => ({
+    async stream({ emit }) {
+      assert.equal(await callbacks.approve({
+        toolCallId: 'desktop-one',
+        toolName: 'mcp__linksense_computer__desktop_click',
+        input: click.arguments,
+      }, options.signal), true)
+      assert.equal((await session.call(click)).isError, false)
+      assert.equal((await session.call(click)).isError, true)
+      emit({ type: 'finish', finishReason: 'stop' })
     },
-  })
-  assert.equal((await session.call(click)).isError, false)
-  assert.equal((await session.call(click)).isError, true)
+    async exportCheckpoint() {
+      assert.ok(options.nativeHistoryPath)
+      await writeFile(options.nativeHistoryPath, 'fixture')
+      return { fixture: true }
+    },
+    async close() {},
+  }))
+  await driver.open({ cwd: dataDir, taskId: 'fixture' })
+  assert.equal((await driver.prompt([{ type: 'text', text: 'fixture' }])).stopReason, 'end_turn')
+  driver.close()
 })
 
 test('a layered system lock/suspend barrier clears old approvals and refuses stale requests on wake', async () => {

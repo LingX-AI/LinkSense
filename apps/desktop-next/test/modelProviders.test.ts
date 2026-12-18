@@ -8,15 +8,12 @@ import test, { type TestContext } from 'node:test'
 import {
   applyModelProviderInput,
   changedProviderIds, linkSenseProvider, modelProviderCatalog, resolveSharedModelConfig,
-  codexModelOverrides,
-  codexModelConfigSchema,
-  codexModelEnvironment,
-  resolveRuntimeModelRequest,
+  sharedModelConfigSchema,
+  resolveSharedRuntimeModelRequest,
   discoverModelProviderModels,
   localMagpieUrl,
   loadModelProviderSettings,
   modelProvidersPath,
-  resolveCodexModelConfig,
   resolveModelProviderForGateway,
   saveModelProviderSettings,
   summarizeModelProviders,
@@ -38,8 +35,8 @@ async function isolatedSettings(t: TestContext): Promise<string> {
   return directory
 }
 
-const gateway = { url: 'http://127.0.0.1:4321/v1', issueToken: () => 'local-token' }
-const localConfig = (dataDir: string) => resolveCodexModelConfig(dataDir, gateway)
+const gateway = { url: 'http://127.0.0.1:4321/v1', issueToken: () => 't'.repeat(43) }
+const localConfig = (dataDir: string) => resolveSharedModelConfig(dataDir, 'codex', undefined, gateway)
 
 test('model discovery and saved providers never reuse an omitted key for a different endpoint', async t => {
   const dataDir = await isolatedSettings(t)
@@ -86,8 +83,8 @@ test('legacy keys stay usable and a normal save protects them with the provider 
   const config = await localConfig(dataDir)
   assert.equal(config.apiKey, gateway.issueToken())
   assert.equal((await resolveModelProviderForGateway(dataDir, provider.id))?.apiKey, provider.apiKey)
-  assert.ok(!config.args.join(' ').includes(provider.apiKey))
-  assert.ok(config.args.join(' ').includes('LINKSENSE_MODEL_API_KEY'))
+  assert.equal(JSON.stringify(config).includes(provider.apiKey), false)
+  assert.equal(config.baseUrl, gateway.url)
   const normalizedUrl = provider.baseUrl + '/'
   const models = await discoverModelProviderModels(dataDir, { providerId: provider.id, baseUrl: normalizedUrl }, async (url, options) => {
     assert.equal(url, provider.baseUrl + '/models')
@@ -120,24 +117,22 @@ test('missing or invalid app keys cannot erase the last usable settings or send 
   await assert.rejects(stat(keyFile), { code: 'ENOENT' })
 })
 
-test('Core only resolves credentials for a matching Codex worker and the worker isolates its child environment', async t => {
+test('Core only resolves credentials for a matching Harness request', async t => {
   const dataDir = await isolatedSettings(t)
   await saveModelProviderSettings(dataDir, {
     activeId: provider.id, providers: [provider],
   })
   const request = { agent: 'codex', task_id: 'task', request_id: 'message' }
   for (const params of [
-    { ...request, agent: 'claude' }, { ...request, task_id: '' },
+    { ...request, agent: 'unknown' }, { ...request, task_id: '' },
     { ...request, request_id: 'other' }, { ...request, baseUrl: 'https://different.example' },
   ]) {
-    await assert.rejects(resolveRuntimeModelRequest(dataDir, 'message', params, null), /Invalid model/)
+    await assert.rejects(resolveSharedRuntimeModelRequest(dataDir, 'message', params, null), /Invalid model/)
   }
-  const env = { LINKSENSE_MODEL_RELAY_TOKEN: 'old', LINKSENSE_MODEL_API_KEY: 'old' }
-  const local = await resolveRuntimeModelRequest(dataDir, 'message', request, gateway)
-  assert.deepEqual(local.catalog, provider.models)
-  assert.deepEqual(codexModelEnvironment(local, env), { LINKSENSE_MODEL_API_KEY: gateway.issueToken() })
-  assert.equal(env.LINKSENSE_MODEL_API_KEY, 'old')
-  await assert.rejects(resolveRuntimeModelRequest(dataDir, 'message', { ...request, model_id: 'other' }, gateway), /MODEL_PROVIDER_MODEL_MISSING/)
+  const local = await resolveSharedRuntimeModelRequest(dataDir, 'message', request, gateway)
+  assert.deepEqual(local.models, provider.models)
+  assert.equal(local.apiKey, gateway.issueToken())
+  await assert.rejects(resolveSharedRuntimeModelRequest(dataDir, 'message', { ...request, model_id: 'other' }, gateway), /MODEL_PROVIDER_MODEL_MISSING/)
 })
 
 test('unreadable provider settings cannot be silently replaced by empty settings', async t => {
@@ -146,20 +141,6 @@ test('unreadable provider settings cannot be silently replaced by empty settings
   await writeFile(file, '{')
   assert.throws(() => loadModelProviderSettings(dataDir), /MODEL_PROVIDER_SETTINGS_UNREADABLE/)
   assert.equal(await readFile(file, 'utf8'), '{')
-})
-
-test('codexModelOverrides selects the provider, model and env key', () => {
-  assert.deepEqual(codexModelOverrides(provider), [
-    'model_provider="magpie"',
-    'model_providers.magpie={name="Magpie",base_url="http://10.0.0.1:3425/v1",wire_api="responses",requires_openai_auth=false,env_key="LINKSENSE_MODEL_API_KEY"}',
-    'model="workbuddy-ai/deepseek-v4.1-flash"',
-  ])
-})
-
-test('codexModelOverrides omits the env key and model when unset', () => {
-  const args = codexModelOverrides({ ...provider, apiKey: '', defaultModel: '' })
-  assert.ok(!args.join('\n').includes('env_key'))
-  assert.ok(!args.some((arg) => arg.startsWith('model=')))
 })
 
 test('summarizeModelProviders never exposes the API key', () => {
@@ -249,12 +230,11 @@ test('LinkSense is a read-only account-scoped provider for all agents and never 
   assert.throws(() => applyModelProviderInput({ activeId: null, providers: [] }, { activeId: server.id, providers: [{ ...provider, id: server.id }] }))
   await assert.rejects(saveModelProviderSettings(dir, { activeId: server.id, providers: [server] }))
   await saveModelProviderSettings(dir, { activeId: server.id, providers: [provider] })
-  const config = await resolveCodexModelConfig(dir, gateway, undefined, server)
+  const config = await resolveSharedModelConfig(dir, 'codex', undefined, gateway, server)
   assert.equal(config.defaultModel, 'team')
   assert.equal(config.apiKey, gateway.issueToken())
-  assert.ok(!config.args.join(' ').includes(relay.token))
-  assert.ok(config.args.includes('web_search="disabled"'))
-  for (const agent of ['claude', 'pi', 'dsh'] as const) {
+  assert.equal(JSON.stringify(config).includes(relay.token), false)
+  for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk'] as const) {
     const shared = await resolveSharedModelConfig(dir, agent, server.id, gateway, server)
     assert.equal(shared.apiKey, gateway.issueToken())
     assert.equal(shared.defaultModel, 'team')
@@ -263,8 +243,8 @@ test('LinkSense is a read-only account-scoped provider for all agents and never 
   }
   assert.equal((await resolveModelProviderForGateway(dir, server.id, server))?.apiKey, relay.token)
   assert.equal(await resolveModelProviderForGateway(dir, server.id, other), null)
-  await assert.rejects(resolveCodexModelConfig(dir, gateway, undefined, other), /MODEL_PROVIDER_INCOMPATIBLE/)
-  assert.equal((await resolveCodexModelConfig(dir, gateway, provider.id, other)).providerId, provider.id)
+  await assert.rejects(resolveSharedModelConfig(dir, 'codex', undefined, gateway, other), /MODEL_PROVIDER_INCOMPATIBLE/)
+  assert.equal((await resolveSharedModelConfig(dir, 'codex', provider.id, gateway, other)).providerId, provider.id)
 })
 
 test('credential, protocol and endpoint changes revoke the corresponding route without affecting a rename', () => {
@@ -480,7 +460,7 @@ test('reopening Magpie refreshes selected models, excludes disabled choices and 
     return Response.json({ data })
   })
   const config = await localConfig(dataDir)
-  assert.deepEqual(config.catalog, [{ id: 'chosen', name: 'New', contextWindow: 128000 }])
+  assert.deepEqual(config.models, [{ id: 'chosen', name: 'New', contextWindow: 128000 }])
   assert.equal(config.apiKey, gateway.issueToken())
   assert.equal((await resolveModelProviderForGateway(dataDir, input.id))?.apiKey, 'magpie-linksense')
   data.shift()
@@ -541,7 +521,7 @@ test('discovery maps explicit capability metadata while omitting unknown or malf
   ])
 })
 
-test('provider metadata survives discovery, save, restart, IPC summary and the worker catalog without changing args', async t => {
+test('provider metadata survives discovery, save, restart, IPC summary and the worker catalog without exposing credentials', async t => {
   const dataDir = await isolatedSettings(t)
   const model = { id: 'custom/chat', name: 'Custom', contextWindow: 64_000, supportsImageInput: false, maxOutputTokens: 4_096 }
   const discovered = await discoverModelProviderModels(dataDir, discoveryEndpoint, async () => Response.json({
@@ -557,22 +537,22 @@ test('provider metadata survives discovery, save, restart, IPC summary and the w
   const summary = summarizeModelProviders(loaded)
   assert.deepEqual(summary.providers[0]?.models, stored.models)
   assert.ok(!JSON.stringify(summary).includes(provider.apiKey))
-  const runtime = codexModelConfigSchema.parse(await localConfig(dataDir))
-  assert.deepEqual(runtime.catalog, stored.models)
-  assert.deepEqual(runtime.args, codexModelOverrides({ ...stored, baseUrl: gateway.url, apiKey: gateway.issueToken() }))
+  const runtime = sharedModelConfigSchema.parse(await localConfig(dataDir))
+  assert.deepEqual(runtime.models, stored.models)
+  assert.equal(runtime.baseUrl, gateway.url)
   await saveModelProviderSettings(dataDir, applyModelProviderInput(loaded, {
     ...summary, providers: [{ ...summary.providers[0], defaultModel: 'manual' }],
   }))
-  const manual = codexModelConfigSchema.parse(await localConfig(dataDir))
-  assert.deepEqual(manual.catalog, [{ id: 'manual', name: 'manual' }, ...stored.models])
+  const manual = sharedModelConfigSchema.parse(await localConfig(dataDir))
+  assert.deepEqual(manual.models, [{ id: 'manual', name: 'manual' }, ...stored.models])
 })
 
 test('workers reject a missing gateway route or a default outside the selected catalog', () => {
-  const route = { args: ['model_provider="team"'], apiKey: 'fixture-token', providerId: 'team',
-    defaultModel: 'chat', catalog: [{ id: 'chat', name: 'Chat' }] }
-  assert.ok(codexModelConfigSchema.safeParse(route).success)
-  for (const patch of [{ args: [] }, { apiKey: null }, { providerId: undefined }, { defaultModel: 'other' }, { catalog: [] }]) {
-    assert.equal(codexModelConfigSchema.safeParse({ ...route, ...patch }).success, false)
+  const route = { baseUrl: gateway.url, name: 'Test', protocol: 'responses', apiKey: gateway.issueToken(), providerId: 'team',
+    defaultModel: 'chat', models: [{ id: 'chat', name: 'Chat' }] }
+  assert.ok(sharedModelConfigSchema.safeParse(route).success)
+  for (const patch of [{ baseUrl: provider.baseUrl }, { apiKey: 'wrong' }, { apiKey: null }, { providerId: undefined }, { defaultModel: 'other' }, { models: [] }]) {
+    assert.equal(sharedModelConfigSchema.safeParse({ ...route, ...patch }).success, false)
   }
 })
 
@@ -582,8 +562,8 @@ test('invalid capability values are refused on save and at the worker boundary',
     assert.throws(() => applyModelProviderInput({ activeId: null, providers: [] }, {
       activeId: provider.id, providers: [{ ...provider, models }],
     }), /Invalid model provider settings/u)
-    assert.equal(codexModelConfigSchema.safeParse({
-      args: ['model_provider="team"'], apiKey: 'fixture-token', providerId: 'team', defaultModel: 'chat', catalog: models,
+    assert.equal(sharedModelConfigSchema.safeParse({
+      baseUrl: gateway.url, name: 'Test', protocol: 'responses', apiKey: gateway.issueToken(), providerId: 'team', defaultModel: 'chat', models: models,
     }).success, false)
   }
 })

@@ -20,14 +20,13 @@ import { hostname } from 'node:os'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
 import { realpath, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
 import { sideChatActionSchema, sideChatActionResultSchema, sideChatRequestSchema } from '../shared/side-chat'
 import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
-import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents'
+import { localAgentIdSchema, requiresCli, type AgentId, type RuntimeSummary } from '../shared/local-agents'
 import { LocalRuntimes } from './local-runtimes'
-import { discoverRuntime } from './runtime-discovery'
+import { discoverRuntime, windowsGitBash } from './runtime-discovery'
 import { managedRuntimePaths, runtimeDownloadSize, installRuntime } from './runtime-download'
 import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from './quit'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
@@ -63,11 +62,9 @@ import {
 } from './local-model-relay'
 import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
-import { agentHostProfiles } from './agent-host-profiles'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
 import { InAppBrowsers } from './in-app-browser'
-import { ensurePiBrowserLauncher, piBrowserExtensionPath } from './pi-browser-launcher'
 import { desktopBrowserName, localDesktopBrowserScope } from '../shared/in-app-browser'
 import { resolveLocale } from './locale'
 import { ComputerHost } from './computer-host'
@@ -88,6 +85,7 @@ import type { NotificationPreferences } from '../shared/notification-preferences
 import { resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
+import { forgetHarnessCheckpoints } from './harness-checkpoints'
 import { localAgentList } from './cli-models'
 import {
   applyModelProviderInput,
@@ -99,7 +97,6 @@ import {
   loadModelProviderSettings,
   probeModelProvider,
   resolveModelProviderForGateway,
-  resolveRuntimeModelRequest,
   resolveSharedRuntimeModelRequest,
   resolveSharedModelConfig,
   saveModelProviderSettings,
@@ -110,7 +107,6 @@ import {
   startLocalProviderGateway,
   type LocalProviderGateway,
 } from './local-provider-gateway'
-import { prepareDshSharedModel } from './dsh-shared-model'
 import { checkForUpdate } from './updates'
 import {
   diagnosticsMenuLabel,
@@ -180,7 +176,6 @@ let serverCatalog: { scope: string; provider: ReturnType<typeof linkSenseProvide
 let localModelRelay: LocalModelRelay | null = null
 let localProviderGateway: LocalProviderGateway | null = null
 let powerLifecycle: PowerLifecycle | null = null
-const nodeRequire = createRequire(import.meta.url)
 let pendingLinkSenseUrl: string | null = null
 let cloudStream: {
   conversationId: string
@@ -499,19 +494,19 @@ async function shellPath(): Promise<string | null> {
   }
 }
 
-function startCore(): CoreClient {
+let missingBash = false
+function startCore(bash: string | null): CoreClient {
   const generation = ++coreGeneration
   const binary = resolveCoreBinary()
   const dataDir = app.getPath('userData')
-  const piBrowserLauncher = ensurePiBrowserLauncher(dataDir, process.execPath)
-  const piBrowserExtension = piBrowserExtensionPath(dataDir)
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
+  const worker = path.join(resources, 'harness', 'runtime-worker.mjs')
   const codexHome = codexHomePath(dataDir)
   const runtimeHome = runtimeHomePath(dataDir)
   mkdirSync(codexHome, { recursive: true })
   mkdirSync(runtimeHome, { recursive: true })
   process.env.CODEX_HOME = codexHome
   const userGitConfig = path.join(app.getPath('home'), '.gitconfig')
-  const piHome = path.join(runtimeHome, '.pi', 'agent')
   const runtimeEnv = {
     ELECTRON_RUN_AS_NODE: '1',
     CODEX_HOME: codexHome,
@@ -519,8 +514,10 @@ function startCore(): CoreClient {
     USERPROFILE: runtimeHome,
     CLAUDE_CONFIG_DIR: path.join(runtimeHome, '.claude'),
     LINKSENSE_DATA_DIR: dataDir,
-    LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
-    LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
+    LINKSENSE_HARNESS_WORKER: worker,
+    ...(bash && { LINKSENSE_HARNESS_BASH_BIN: bash }),
+    LINKSENSE_DSH_BOOTSTRAP_DIR: path.join(resources, 'dsh'),
+    PI_CODING_AGENT_DIR: path.join(runtimeHome, '.pi', 'agent'),
     ...(existsSync(userGitConfig) ? { GIT_CONFIG_GLOBAL: userGitConfig } : {}),
     ...browserHost.environment(),
   }
@@ -538,28 +535,17 @@ function startCore(): CoreClient {
     '--managed-clis',
     '--data-dir',
     dataDir,
-    '--session-profiles',
-    JSON.stringify(agentHostProfiles()),
-    '--adapters',
-    JSON.stringify({
-      pi: {
-        command: process.execPath,
-        args: [nodeRequire.resolve('pi-acp')],
-        env: {
-          ELECTRON_RUN_AS_NODE: '1', HOME: runtimeHome, USERPROFILE: runtimeHome,
-          PI_CODING_AGENT_DIR: piHome, PI_CODING_AGENT_SESSION_DIR: path.join(piHome, 'sessions'),
-        },
-      },
-    }),
     '--runtimes',
     JSON.stringify(Object.fromEntries(
-      ['codex', 'claude'].map(agent => [agent, {
-        command: process.execPath,
-        args: [path.join(__dirname, 'runtime-worker.js'), agent],
+      localAgentIdSchema.options.map(agent => [agent, {
+        command: agent === 'dsh'
+          ? path.join(resources, 'dsh', process.platform === 'win32' ? 'node.exe' : 'bin/node')
+          : process.execPath,
+        args: [worker, agent],
         env: {
           ...runtimeEnv,
           LINKSENSE_SOURCE_HOME: capabilityDirs.home,
-          ...(agent === 'codex' && { LINKSENSE_SOURCE_CODEX: capabilityDirs.codex }),
+          LINKSENSE_SOURCE_CODEX: capabilityDirs.codex,
         },
       }]),
     )),
@@ -568,8 +554,6 @@ function startCore(): CoreClient {
   const client = new CoreClient(binary, args, {
     ...browserHost.environment(),
     HOME: runtimeHome, USERPROFILE: runtimeHome, CODEX_HOME: codexHome,
-    LINKSENSE_PI_BROWSER_WRAPPER: piBrowserLauncher,
-    LINKSENSE_PI_BROWSER_EXTENSION: piBrowserExtension,
   })
   void bindRuntimes(client).catch(() => console.warn('[main] Local runtime detection did not complete'))
   const pendingRequests = new Map<string, () => void>()
@@ -612,27 +596,9 @@ function startCore(): CoreClient {
   client.on('request', (id: number | string, method: string, params: unknown) => {
     if (generation === coreGeneration && method === 'shared-model-provider.resolve') {
       void resolveSharedRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
-        .then(async result => {
-          if (!result || (params as { agent?: string }).agent !== 'dsh') return result
-          return prepareDshSharedModel(dataDir, (params as { task_id: string }).task_id, result)
-        })
         .then(result => { if (generation === coreGeneration) client.respond(id, result) })
         .catch(error => {
           if (generation !== coreGeneration) return
-          const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
-          client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
-        })
-      return
-    }
-    if (generation === coreGeneration && method === 'model-provider.resolve') {
-      void resolveRuntimeModelRequest(dataDir, id, params, localProviderGateway, currentServerProvider())
-        .then(result => {
-          if (generation === coreGeneration) client.respond(id, result)
-        })
-        .catch(error => {
-          if (generation !== coreGeneration) return
-          // Core maps an RPC error to cancellation. Keep actionable local failures
-          // as an explicit, redacted result for the private worker.
           const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
           client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
         })
@@ -905,10 +871,11 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
     if (method === 'agent.list') {
       const refresh = !!params && typeof params === 'object' && 'rescan' in params && params.rescan === true
       const summary = await bindRuntimes(client, refresh)
-      return localAgentList(await client.request('agent.list', {}), summary)
+      return localAgentList(await client.request('agent.list', {}), summary, missingBash)
     }
     const startsTurn = method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry'
     if (method === 'agent.connect' || method === 'agent.select_model_source' || startsTurn) {
+      if (missingBash) throw new Error('HARNESS_WINDOWS_BASH_REQUIRED')
       await bindRuntimes(client)
     }
     if (method === 'agent.select_model_source' || startsTurn) {
@@ -954,6 +921,9 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       })
     }
     if (deleted.length) await Promise.all(deleted.map(async id => {
+      await forgetHarnessCheckpoints(capabilityDirs.dataDir, id).catch(() => {
+        console.warn('[main] Unable to remove task checkpoints')
+      })
       await browserHost.forget(id)
       await inAppBrowser?.forget(localDesktopBrowserScope(id))
     }))
@@ -1001,7 +971,7 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     if (!core) throw new Error('SIDE_CHAT_UNAVAILABLE')
     const client = core
     const { paths } = await runtimes.snapshot()
-    if (!paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
+    if (requiresCli(input.agent) && !paths[input.agent]) throw new Error('SIDE_CHAT_UNAVAILABLE')
     const history = await client.request('chat.history', { task_id: input.taskId })
     const references = await sideChatReferences(input, (method, params) => client.request(method, params))
     signal.throwIfAborted()
@@ -1011,17 +981,13 @@ ipcMain.handle('side-chat:ask', async (event, value: unknown) => {
     const env = { ...inventoryEnv, LINKSENSE_CODEX_BIN: paths.codex, LINKSENSE_CLAUDE_BIN: paths.claude }
     const source = taskModelSource.parse(
       await client.request('agent.model_source', { task_id: input.taskId, agent: input.agent }))
-    const resolveModel = () => resolveRuntimeModelRequest(capabilityDirs.dataDir, input.requestId, {
-      agent: 'codex', task_id: input.taskId, request_id: input.requestId,
-      provider_id: source.provider_id ?? undefined, model_id: source.model_id ?? undefined,
-    }, localProviderGateway, currentServerProvider())
-    const resolveSharedModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, 'claude',
+    const resolveModel = () => resolveSharedModelConfig(capabilityDirs.dataDir, input.agent,
       source.provider_id ?? undefined, localProviderGateway, currentServerProvider(), source.model_id ?? undefined)
     const { runLocalSideChat } = await import('./local-side-chat')
     localToolHost = new SideChatToolHost(text =>
       deliverSideChatToMain(event.sender, input.requestId, text, signal))
     await localToolHost.start()
-    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references, resolveSharedModel)
+    return await runLocalSideChat(input, history, cwd, env, resolveModel, signal, report, localToolHost.url(), references)
   } finally {
     await localToolHost?.close()
     sideChatRuns.delete(input.requestId)
@@ -2010,7 +1976,9 @@ app.whenReady().then(async () => {
   powerLifecycle = createSystemPowerLifecycle()
   const shPath = await loginPath
   if (shPath) process.env.PATH = shPath
-  core = startCore()
+  const bash = process.platform === 'win32' ? await windowsGitBash(process.env) : null
+  missingBash = process.platform === 'win32' && !bash
+  core = startCore(bash)
   desktopHandoff = new DesktopHandoff({
     auth: linkSense,
     store: new HandoffAuthorizationStore(app.getPath('userData')),

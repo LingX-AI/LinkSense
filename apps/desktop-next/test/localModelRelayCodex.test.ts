@@ -8,9 +8,9 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 
 import { startLocalModelRelay } from '../src/main/local-model-relay.ts'
-import { CodexDriver } from '../src/main/runtime/codex.ts'
+import { HarnessDriver } from '../src/main/runtime/harness-driver.ts'
 import { LinkSenseModelsClient } from '../src/main/linksense-models.ts'
-import { linkSenseProvider, resolveCodexModelConfig } from '../src/main/model-providers.ts'
+import { linkSenseProvider, resolveSharedModelConfig } from '../src/main/model-providers.ts'
 import { startLocalProviderGateway } from '../src/main/local-provider-gateway.ts'
 import { object, array } from '../src/main/runtime/protocol.ts'
 
@@ -153,7 +153,8 @@ test('choosing a LinkSense-only model sends the selected effort through the real
   const dir = await mkdtemp(path.join(tmpdir(), 'linksense-effort-'))
   const env = process.env
   process.env = { ...env, HOME: dir, USERPROFILE: dir, CODEX_HOME: dir, LINKSENSE_DATA_DIR: dir, RUST_LOG: 'error' }
-  delete process.env.LINKSENSE_CODEX_BIN
+  const { fixtureCodex } = await import('../scripts/fixture-codex.mjs')
+  process.env.CODEX_BIN = fixtureCodex
   t.after(async () => {
     process.env = env
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
@@ -188,27 +189,31 @@ test('choosing a LinkSense-only model sends the selected effort through the real
   const gateway = await startLocalProviderGateway({ resolveProvider: async id => id === server.id ? server : null })
   let options: unknown[] = []
   const effort = () => object(options.find(o => object(o).id === 'thought_level'))
-  const driver = new CodexDriver({
+  let selected = 'fixed'
+  const driver = new HarnessDriver('codex', {
     part() {}, event() {}, config: next => { options = next },
     request: async method => {
-      assert.equal(method, 'model-provider.resolve')
-      return resolveCodexModelConfig(dir, gateway, server.id, server)
+      assert.equal(method, 'shared-model-provider.resolve')
+      return resolveSharedModelConfig(dir, 'codex', server.id, gateway, server, selected)
     },
-  })
+  }, { dataDir: dir, mcp: {}, environment: { HOME: dir, PATH: process.env.PATH ?? '/bin' } })
   try {
-    await driver.open({ cwd: dir })
+    await driver.open({ cwd: dir, taskId: 'task' })
     assert.equal(effort().currentValue, 'low')
-    await driver.configure('model', serverModel.id)
+    selected = serverModel.id
+    await driver.configure('model', selected)
     assert.deepEqual(array(effort().options).map(choice => choice.value), ['low', 'medium', 'high'])
     assert.equal(effort().currentValue, 'medium')
-    await assert.rejects(driver.configure('thought_level', 'ultra'), /Unsupported reasoning effort/)
+    await assert.rejects(driver.configure('thought_level', 'ultra'), /HARNESS_REASONING_UNAVAILABLE/)
     await driver.configure('thought_level', 'high')
     assert.equal(effort().currentValue, 'high')
     await driver.prompt([{ type: 'text', text: 'return ok' }])
     assert.deepEqual(sent, [{ model: serverModel.id, effort: 'high' }])
-    await driver.configure('model', 'fixed')
+    selected = 'fixed'
+    await driver.configure('model', selected)
     assert.equal(effort().currentValue, 'low')
-    await driver.configure('model', serverModel.id)
+    selected = serverModel.id
+    await driver.configure('model', selected)
     assert.equal(effort().currentValue, 'high', 'a fixed-level model must not erase the explicit choice')
   } finally {
     driver.close()

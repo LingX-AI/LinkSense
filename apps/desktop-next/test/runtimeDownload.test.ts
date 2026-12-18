@@ -59,7 +59,7 @@ test('desktop target versions follow the Agent Adapter runtime versions', () => 
 })
 
 test('catalog pins native packages by OS and architecture without a cross-platform fallback', async () => {
-  for (const agent of ['codex', 'pi', 'claude'] as const) {
+  for (const agent of ['codex', 'claude'] as const) {
     for (const [platform, arch] of [['darwin', 'arm64'], ['win32', 'x64']] as const) {
       const item = runtimeAsset(agent, platform, arch)
       assert.ok(item)
@@ -115,14 +115,14 @@ test('only follows GitHub release redirects, reports progress and validates the 
 
 test('desktop mirrors separate platforms and versions and fall back to the same pinned official bytes', async t => {
   const domain = 'assets.example.org'
-  const mac = runtimeAsset('pi', 'darwin', 'arm64', domain)
-  const win = runtimeAsset('pi', 'win32', 'x64', domain)
+  const mac = runtimeAsset('claude', 'darwin', 'arm64', domain)
+  const win = runtimeAsset('claude', 'win32', 'x64', domain)
   const cdn = 'https://' + domain + '/linksense/agent-packages/desktop/'
-  assert.equal(mac?.mirror, cdn + 'darwin-arm64/pi/v' + localRuntimeVersions.pi + '/pi-darwin-arm64.tar.gz')
-  assert.equal(win?.mirror, cdn + 'win32-x64/pi/v' + localRuntimeVersions.pi + '/pi-windows-x64.zip')
-  assert.equal(runtimeAsset('pi', 'win32', 'x64', '')?.mirror, undefined)
+  assert.equal(mac?.mirror, cdn + 'darwin-arm64/claude/v' + localRuntimeVersions.claude + '/claude')
+  assert.equal(win?.mirror, cdn + 'win32-x64/claude/v' + localRuntimeVersions.claude + '/claude.exe')
+  assert.equal(runtimeAsset('claude', 'win32', 'x64', '')?.mirror, undefined)
   for (const bad of ['https://assets.example.org', 'localhost', '127.0.0.1', 'user@assets.example.org', 'assets.example.org/go']) {
-    assert.throws(() => runtimeAsset('pi', 'darwin', 'arm64', bad))
+    assert.throws(() => runtimeAsset('claude', 'darwin', 'arm64', bad))
   }
   const { root } = await fixture(t)
   const seen: string[] = []
