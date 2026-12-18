@@ -162,11 +162,6 @@ export function ConversationTaskOverviewPanel({
       )}
     </Button>
   ) : null
-  const compactHint = harness === "pi" && compactButton && (
-    <p className="text-xs leading-relaxed text-(--app-task-overview-muted)">
-      {t("conversation.taskOverview.piCompactionHint")}
-    </p>
-  )
   const contextRowLabels: Record<ConversationContextRow["key"], string> = {
     input: t("conversation.taskOverview.tokenInput"),
     cached: t("conversation.taskOverview.tokenCachedInput"),
@@ -353,15 +348,12 @@ export function ConversationTaskOverviewPanel({
                       {compactButton}
                     </div>
                   ) : (
-                    <>
-                      {compactHint}
-                      {compactButton}
-                    </>
+                    compactButton
                   )}
                 </>
               )}
             </section>
-          ) : compactHint ? (
+          ) : compactButton ? (
             <section
               aria-label={t("conversation.taskOverview.context")}
               className="flex flex-col gap-1.5"
@@ -372,7 +364,6 @@ export function ConversationTaskOverviewPanel({
                 </h3>
                 {compactButton}
               </div>
-              {compactHint}
             </section>
           ) : null}
 

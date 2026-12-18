@@ -411,9 +411,11 @@ function ReleaseChanges({
       to.runtimes[kind],
     ]),
     ["Vercel Harness", from.specification, to.specification],
+    ["@ai-sdk/harness-ai-sdk", from.adapters["ai-sdk"], to.adapters["ai-sdk"]],
     ["@ai-sdk/harness-codex", from.adapters.codex, to.adapters.codex],
     ["@ai-sdk/harness-pi", from.adapters.pi, to.adapters.pi],
     ["@ai-sdk/harness-acp", from.adapters.dsh, to.adapters.dsh],
+    ["@ai-sdk/harness-claude-code", from.adapters.claude, to.adapters.claude],
     ["AG-UI", from.agUi, to.agUi],
   ].filter(([, before, after]) => before !== after)
   return (
@@ -470,9 +472,9 @@ function ReleaseChanges({
                     {name}
                   </TableHead>
                   <TableCell className="text-muted-foreground">
-                    {before}
+                    {before ?? "—"}
                   </TableCell>
-                  <TableCell>{after}</TableCell>
+                  <TableCell>{after ?? "—"}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -233,11 +233,14 @@ export const admin = {
     currentChoice: "C’est l’agent par défaut actuel.",
     choose: "Choisir un agent",
     fullFeatures: "Prend en charge les tâches textuelles, les fichiers, les outils, les plans et les objectifs.",
+    claudeTasks:
+      "Prend en charge les plans, les objectifs, les fichiers de l’espace de travail, les bases de connaissances et les outils LinkSense.",
+    claudeModel:
+      "Configurez un modèle Claude pour Claude Agent. Avec une passerelle, Anthropic prend uniquement en charge les modèles Claude.",
     textTasks:
       "Prend en charge les plans, les objectifs, les fichiers, les bases de connaissances, les outils LinkSense et les commandes de l’espace de travail.",
     unavailable: "Indisponible dans l’environnement d’exécution actuel.",
     noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
-    environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
     selectionRequired: "Choisissez un agent par défaut avant de commencer à utiliser LinkSense.",
     waitingForAdministrator:
       "Vous pourrez créer des tâches dès qu’un administrateur aura choisi un agent par défaut.",

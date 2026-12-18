@@ -1676,7 +1676,6 @@ function installApiMock(options?: {
             selected: options?.inheritedAgent ? null : options?.aiHarness ?? "codex",
             available: ["codex", "pi", "dsh"],
             selection_required: false,
-            environment_override: false,
           },
         })
       }

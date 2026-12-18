@@ -16,17 +16,17 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
         <div className="absolute size-36 rounded-full border border-primary/10 bg-primary/4" />
       </div>
       <ul
-        className="grid w-full max-w-[27rem] grid-cols-3 text-center text-xs leading-4 font-medium text-balance sm:text-sm"
+        className="grid w-full max-w-[36rem] grid-cols-5 gap-2 text-center text-xs leading-4 font-medium text-balance sm:text-sm"
         translate="no"
       >
         {AI_HARNESS_KINDS.map((kind) => (
-          <li key={kind} className="flex min-w-0 flex-col items-center gap-3">
+          <li key={kind} className="flex min-w-0 flex-col items-center gap-3 wrap-anywhere">
             <span
               className={cn(
-                "relative grid size-15 place-items-center rounded-2xl bg-background shadow-lg ring-1 shadow-primary/10 ring-border sm:size-18 sm:rounded-[1.25rem]",
+                "relative grid size-11 place-items-center rounded-xl bg-background shadow-lg ring-1 shadow-primary/10 ring-border sm:size-18 sm:rounded-[1.25rem]",
                 kind === "codex" && "-rotate-6",
-                kind === "dsh" && "rotate-6",
-                kind === "pi" && "-translate-y-2",
+                kind === "claude" && "rotate-6",
+                (kind === "pi" || kind === "dsh") && "-translate-y-2",
                 current === kind && "ring-2 ring-primary"
               )}
             >
@@ -36,7 +36,7 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
                 width={40}
                 height={40}
                 className={cn(
-                  "size-9 object-contain sm:size-11",
+                  "size-7 object-contain sm:size-11",
                   agentIdentity[kind].invertInDark && "dark:invert"
                 )}
               />

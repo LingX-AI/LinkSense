@@ -29,10 +29,7 @@ import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
 import { ApplicationTestHistory } from "@/features/applications/application-test-history"
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
-import {
-  readLocalConversationDraft,
-  writeLocalConversationDraft,
-} from "@/features/conversations/conversation-local-draft"
+import { writeLocalConversationDraft } from "@/features/conversations/conversation-local-draft"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
 import { webSiteKeys } from "@/features/web-sites/api"
 import i18n from "@/i18n"
@@ -499,6 +496,8 @@ describe("archived conversation pagination", () => {
     ["codex", "Codex", "pi", "Pi"],
     ["pi", "Pi", "dsh", "DeepSeek Harness"],
     ["dsh", "DeepSeek Harness", "codex", "Codex"],
+    ["claude", "Claude Agent", "pi", "Pi"],
+    ["codex", "Codex", "claude", "Claude Agent"],
   ] as const)(
     "switches the header icon from the %s default to the saved task's Agent",
     async (initial, initialName, saved, savedName) => {
@@ -525,8 +524,8 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
-    "shows the effective effort for a new %s task and retains ultra in an existing Codex task",
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
+    "shows the effective effort for a new %s task and filters unsupported ultra in an existing Codex task",
     async (harness) => {
       const preference = modelPreference()
       preference.selected_reasoning_effort = "ultra"
@@ -542,12 +541,34 @@ describe("archived conversation pagination", () => {
       expect(alternativePicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
       await user.keyboard("{Escape}")
       await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
-      await screen.findByText("极致")
+      await screen.findByRole("heading", { name: "已有任务" })
+      expect(screen.getByRole("button", { name: "选择模型与推理强度" })).toHaveTextContent("中")
       await openPicker()
       const codexPicker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
-      expect(codexPicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(3)
+      expect(codexPicker.querySelectorAll("[data-reasoning-effort-point]")).toHaveLength(2)
     }
   )
+
+  it("updates the effort when navigating from Pi to Claude with a saved minimal preference", async () => {
+    const preference = modelPreference()
+    preference.selected_reasoning_effort = "minimal"
+    preference.models = preference.models.map((model) => ({
+      ...model,
+      supported_reasoning_efforts: ["minimal", "medium", "high"],
+    }))
+    renderPrewarmPage("pi", "claude", false, preference)
+    const user = userEvent.setup()
+    const openPicker = async () => {
+      await user.click(await screen.findByRole("button", { name: "选择模型与推理强度" }))
+      const picker = await screen.findByRole("dialog", { name: "选择模型与推理强度" })
+      return picker.querySelectorAll("[data-reasoning-effort-point]")
+    }
+    expect(await openPicker()).toHaveLength(3)
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    await screen.findByRole("heading", { name: "已有任务" })
+    expect(await openPicker()).toHaveLength(2)
+  })
 
   it("filters efforts using the persisted Agent when the system default is Codex", async () => {
     const preference = modelPreference()
@@ -555,7 +576,7 @@ describe("archived conversation pagination", () => {
     preference.models[0]!.supported_reasoning_efforts = ["medium", "high", "ultra"]
     renderPrewarmPage("codex", "dsh", false, preference)
     const user = userEvent.setup()
-    await screen.findByText("极致")
+    expect(await screen.findByRole("button", { name: "选择模型与推理强度" })).toHaveTextContent("中")
     await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
     const picker = await screen.findByRole("button", { name: "选择模型与推理强度" })
     expect(picker).toHaveTextContent("中")
@@ -597,19 +618,25 @@ describe("archived conversation pagination", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "发送" })).toBeEnabled())
   })
 
-  it("explains that the Agent has no compatible model when every model only offers ultra", async () => {
-    const preference = modelPreference()
-    preference.selected_reasoning_effort = "ultra"
-    preference.models[0]!.supported_reasoning_efforts = ["ultra"]
-    preference.models[0]!.default_reasoning_effort = "ultra"
-    renderPrewarmPage("dsh", "codex", false, preference)
-    const user = userEvent.setup()
-    await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
-    expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
-  })
+  it.each([["dsh", "ultra"], ["claude", "minimal"]] as const)(
+    "disables sending when %s has no compatible model and every model only offers %s",
+    async (harness, effort) => {
+      const preference = modelPreference()
+      preference.selected_reasoning_effort = effort
+      preference.models = preference.models.map((model) => ({
+        ...model,
+        supported_reasoning_efforts: [effort],
+        default_reasoning_effort: effort,
+      }))
+      renderPrewarmPage(harness, "codex", false, preference)
+      const user = userEvent.setup()
+      await user.type(await screen.findByRole("textbox", { name: "任务输入框" }), "Question")
+      expect(await screen.findByRole("button", { name: "当前 Agent 没有可用模型" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "发送" })).toBeDisabled()
+    }
+  )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
     "fills and focuses the composer from a starter prompt for %s",
     async (harness) => {
       renderPrewarmPage(harness)
@@ -628,7 +655,7 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
+  it.each(["pi", "dsh", "claude"] as const)(
     "starts a new %s task in Plan mode without Codex prewarm or personal capabilities",
     async (harness) => {
       seedLocalDraft("new", {
@@ -667,8 +694,8 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh"] as const)(
-    "keeps unavailable native commands out of a new %s turn and strips Codex-only draft context",
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
+    "sends /compact as an ordinary new %s prompt and strips Codex-only draft context",
     async (harness) => {
       seedLocalDraft("new", {
         input: "/compact",
@@ -691,18 +718,11 @@ describe("archived conversation pagination", () => {
       expect(screen.queryByRole("listbox")).toBeNull()
       await interaction.click(input)
       await interaction.keyboard("{Enter}")
-      if (harness === "pi") {
-        expect(input).toHaveValue("/compact")
-        expect(fixture.createdBodies).toEqual([])
-        expect(fixture.turnStartBodies).toEqual([])
-        await interaction.clear(input)
-        await interaction.type(input, "/custom-command{Enter}")
-      }
 
       await waitFor(() =>
         expect(fixture.turnStartBodies).toEqual([
           {
-            input_text: harness === "pi" ? "/custom-command" : "/compact",
+            input_text: "/compact",
             priority_capability_ids: [],
             // The draft's knowledge base is not in the available list, so it
             // is filtered out; capability ids never reach a non-Codex turn.
@@ -1346,56 +1366,16 @@ describe("existing task actions", () => {
     )
   })
 
-  it("retains unsent text in the composer and in the saved draft after overview compaction", async () => {
-    const draft = "Review the next section"
-    seedLocalDraft(id, { input: draft })
-    const { queryClient, compact } = renderExistingTask()
-    const composer = await screen.findByRole("textbox", { name: "任务输入框" })
-    await waitFor(() => expect(composer).toHaveValue(draft))
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: i18n.t("conversation.taskOverview.compactSession"),
-      })
-    )
-    await waitFor(() => expect(compact).toHaveBeenCalledOnce())
-    await waitFor(() => expect(queryClient.isMutating()).toBe(0))
-    expect(composer).toHaveValue(draft)
-    expect(readLocalConversationDraft(window.localStorage, "user-1", id).input)
-      .toBe(draft)
-  })
-
-  it("clears the submitted compaction command after acceptance", async () => {
-    seedLocalDraft(id, { input: "/compact" })
-    const { queryClient, compact } = renderExistingTask()
-    const composer = await screen.findByRole("textbox", { name: "任务输入框" })
-    await waitFor(() => expect(composer).toHaveValue("/compact"))
-    await userEvent.click(composer)
-    await userEvent.keyboard("{Enter}")
-    await waitFor(() => expect(compact).toHaveBeenCalledOnce())
-    await waitFor(() => expect(queryClient.isMutating()).toBe(0))
-    expect(composer).toHaveValue("")
-    expect(readLocalConversationDraft(window.localStorage, "user-1", id).input)
-      .toBe("")
-  })
-
-  it.each(["/compact", "/压缩", "/"] as const)(
-    "offers only native compaction in the Pi slash menu and runs %s without a message turn",
-    async (command) => {
-      const { compact, queryClient } = renderExistingTask({ harness: "pi" })
-      const interaction = userEvent.setup()
-      const composer = await screen.findByRole("textbox", {
-        name: "任务输入框",
-      })
-      await interaction.type(composer, command)
-      const options = await screen.findAllByRole("option")
-      expect(options).toHaveLength(1)
-      expect(options[0]).toHaveTextContent(
-        i18n.t("conversation.slashCommands.compact")
-      )
-      await interaction.keyboard("{Enter}")
-      await waitFor(() => expect(compact).toHaveBeenCalledOnce())
-      await waitFor(() => expect(queryClient.isMutating()).toBe(0))
-      expect(composer).toHaveValue("")
+  it("sends /compact as an ordinary Pi prompt without exposing a compact command", async () => {
+    const { compact } = renderExistingTask({ harness: "pi" })
+    const interaction = userEvent.setup()
+    const composer = await screen.findByRole("textbox", {
+      name: "任务输入框",
+    })
+    await interaction.type(composer, "/compact")
+    expect(screen.queryByRole("listbox")).toBeNull()
+    await interaction.keyboard("{Enter}")
+    await waitFor(() =>
       expect(
         vi
           .mocked(fetch)
@@ -1403,45 +1383,13 @@ describe("existing task actions", () => {
             ([url, init]) =>
               String(url).endsWith("/turns") && init?.method === "POST"
           )
-      ).toBe(false)
-    }
-  )
+      ).toBe(true)
+    )
+    expect(compact).not.toHaveBeenCalled()
+  })
 
-  it.each([
-    { status: "failed" },
-    { status: "interrupted" },
-    { mode: "plan" },
-    { pausedGoal: true },
-    { taskKind: "compact" },
-    { running: true },
-  ] as const)(
-    "does not submit /compact as a Pi prompt while unavailable %o",
-    async (state) => {
-      const { compact } = renderExistingTask({ harness: "pi", ...state })
-      const composer = await screen.findByRole("textbox", {
-        name: "任务输入框",
-      })
-      const interaction = userEvent.setup()
-      await interaction.type(composer, "/compact{Enter}")
-      expect(compact).not.toHaveBeenCalled()
-      expect(composer).toHaveValue("/compact")
-      expect(composer).toHaveAccessibleDescription(
-        i18n.t("conversation.compactRequiresSession")
-      )
-      expect(
-        vi
-          .mocked(fetch)
-          .mock.calls.some(
-            ([url, init]) =>
-              /\/(turns|pending-requests|steer)$/.test(String(url)) &&
-              init?.method === "POST"
-          )
-      ).toBe(false)
-    }
-  )
-
-  it("hides manual compaction in the DeepSeek Harness overview", async () => {
-    renderExistingTask({ harness: "dsh" })
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)("hides manual compaction in the %s overview", async (harness) => {
+    renderExistingTask({ harness })
     const overview = await screen.findByRole("region", {
       name: i18n.t("conversation.taskOverview.title"),
     })
@@ -1450,51 +1398,16 @@ describe("existing task actions", () => {
         name: i18n.t("conversation.taskOverview.compactSession"),
       })
     ).not.toBeInTheDocument()
-    expect(within(overview).queryByText(/自动压缩/)).not.toBeInTheDocument()
-  })
-
-  it.each([false, true])(
-    "can compact Pi after leaving Plan without needing Codex usage events (usage %s)",
-    async (usageAvailable) => {
-      const draft = "复核结果"
-      seedLocalDraft(id, { input: draft })
-      const { compact, queryClient } = renderExistingTask({
-        harness: "pi",
-        previousMode: "plan",
-        usageAvailable,
-      })
-      const overview = await screen.findByRole("region", {
-        name: i18n.t("conversation.taskOverview.title"),
-      })
+    if (harness !== "codex") {
       expect(within(overview).queryByText(/自动压缩/)).not.toBeInTheDocument()
-      expect(
-        within(overview).getByText(/Pi 会保留最近的消息/)
-      ).toBeVisible()
-      const composer = await screen.findByRole("textbox", {
-        name: "任务输入框",
-      })
-      await waitFor(() => expect(composer).toHaveValue(draft))
-      await userEvent.click(
-        within(overview).getByRole("button", {
-          name: i18n.t("conversation.taskOverview.compactSession"),
-        })
-      )
-      await waitFor(() => expect(compact).toHaveBeenCalledOnce())
-      await waitFor(() => expect(queryClient.isMutating()).toBe(0))
-      expect(composer).toHaveValue(draft)
     }
-  )
+  })
 
   it("uses the model catalog window for the overview when the usage window is missing", async () => {
     renderExistingTask({ windowSize: null })
     const overview = await screen.findByRole("region", {
       name: i18n.t("conversation.taskOverview.title"),
     })
-    expect(
-      await within(overview).findByRole("button", {
-        name: i18n.t("conversation.taskOverview.compactSession"),
-      })
-    ).toBeEnabled()
     expect(within(overview).getByText("8% 已用")).toBeVisible()
   })
 
@@ -2393,19 +2306,18 @@ describe("conversation knowledge base snapshots", () => {
     ).toBeVisible()
   })
 
-  it("offers Branch for terminal cloud tasks", async () => {
+  it("does not offer Branch or edit for terminal cloud tasks", async () => {
     renderTerminalTask()
     const reply = await screen.findByRole("article", { name: "助手回复" })
     expect(within(reply).getByRole("button", { name: "复制消息" })).toBeVisible()
     expect(
-      within(reply).getByRole("button", { name: "分支到新聊天" })
-    ).toBeVisible()
+      within(reply).queryByRole("button", { name: "分支到新聊天" })
+    ).not.toBeInTheDocument()
     expect(
-      within(screen.getByRole("article", { name: "用户消息" })).getByRole(
-        "button",
-        { name: "编辑消息" }
-      )
-    ).toBeVisible()
+      within(
+        screen.getByRole("article", { name: "用户消息" })
+      ).queryByRole("button", { name: "编辑消息" })
+    ).not.toBeInTheDocument()
   })
 
   it("consumes submitted Skills and attachments immediately, keeps them hidden across stale refetches, and restores them only after failure", async () => {

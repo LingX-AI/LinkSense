@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import type { AiHarnessKind } from "@linksense/shared"
+import { selectAiHarnessSchema, type AiHarnessKind } from "@linksense/shared"
 import { beginLoginSession } from "@/api/session"
 import i18n from "@/i18n"
 import {
@@ -43,16 +43,17 @@ function installSetupApi(
     return json({ success: true, data: { completed: true } })
   })
   const save = vi.fn(async (body: unknown) => {
-    expect(body).toEqual({ harness: "pi" })
-    selected = "pi"
+    selected = selectAiHarnessSchema.parse(body).harness
     return settings()
   })
   const settings = () => {
     const available =
-      options.download && !selected ? [...downloaded] : ["codex", "pi", "dsh"]
+      options.download && !selected
+        ? [...downloaded, "ai-sdk"]
+        : ["codex", "pi", "dsh", "claude", "ai-sdk"]
     const downloadable =
       options.download && !selected
-        ? (["codex", "pi", "dsh"] as AiHarnessKind[]).filter(
+        ? (["codex", "pi", "dsh", "claude"] as AiHarnessKind[]).filter(
             (harness) => !downloaded.has(harness)
           )
         : []
@@ -64,7 +65,6 @@ function installSetupApi(
         selection_required: !selected,
         available,
         ...(downloadable.length > 0 ? { downloadable } : {}),
-        environment_override: false,
       },
     })
   }
@@ -171,6 +171,25 @@ describe("first administrator setup", () => {
     await user.click(next)
     await complete()
     expect(save).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
+  })
+
+  it("verifies the Claude package before saving and requires a configured chat model", async () => {
+    const { prepare, save, verify } = installSetupApi({ download: true, noModel: true })
+    const user = userEvent.setup()
+    renderApp("/initial-setup")
+    const claude = await screen.findByRole("radio", { name: "Claude Agent" })
+    expect(claude).toHaveAccessibleDescription(i18n.t("admin.aiHarness.claudeTasks"))
+    await user.click(claude)
+    const guidance = i18n.t("admin.aiHarness.claudeModel")
+    expect(screen.getByText(guidance)).toBeVisible()
+    await user.click(downloadAgent())
+    await waitFor(() => expect(screen.queryByRole("button", { name: "下载 Agent" })).toBeNull())
+    await user.click(await agentStep())
+    expect(await screen.findByRole("button", { name: "测试连接并完成设置" })).toBeDisabled()
+    expect(screen.getByText(guidance)).toBeVisible()
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({ harness: "claude", start: true })
+    expect(save).toHaveBeenCalledExactlyOnceWith({ harness: "claude" })
+    expect(verify).not.toHaveBeenCalled()
   })
 
   it("polls an in-progress download without starting it twice", async () => {

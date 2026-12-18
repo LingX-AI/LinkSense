@@ -229,6 +229,9 @@ function ModelSetup({
       )}
       {settings && !saved.isError && (
         <>
+          {harness === "claude" && (
+            <StatusBanner>{t("admin.aiHarness.claudeModel")}</StatusBanner>
+          )}
           {settings.management_enabled === false && (
             <StatusBanner variant={hasDefault ? "info" : "warning"}>
               {t(

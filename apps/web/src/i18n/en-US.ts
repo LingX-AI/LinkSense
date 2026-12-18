@@ -2676,8 +2676,6 @@ export const enUS = {
       untilAutoCompact: "{{tokens}} until auto-compact",
       readyToCompact: "Ready to auto-compact",
       compactSession: "Compact session",
-      piCompactionHint:
-        "Pi keeps recent messages. Short conversations may have nothing to compact.",
       compacting: "Compacting…",
       changes: "Changes",
       changedFiles_one: "{{count}} file changed",
@@ -4789,11 +4787,14 @@ export const enUS = {
       currentChoice: "This is the current default Agent.",
       choose: "Choose an Agent",
       fullFeatures: "Supports text tasks, files, tools, plans, and goals.",
+      claudeTasks:
+        "Supports plans, goals, workspace files, knowledge bases, and LinkSense tools.",
+      claudeModel:
+        "Configure a Claude model for Claude Agent. Anthropic supports only Claude models when using a gateway.",
       textTasks:
         "Supports plans, goals, files, knowledge bases, LinkSense tools, and workspace commands.",
       unavailable: "Unavailable in the current runtime environment.",
       noneAvailable: "No Agents are available. Check the execution service and reload this page.",
-      environmentOverride: "An environment variable sets the default Agent. You can’t change it here.",
       selectionRequired: "Choose a default Agent before you start using LinkSense.",
       waitingForAdministrator:
         "An administrator must choose a default Agent before you can create tasks.",
