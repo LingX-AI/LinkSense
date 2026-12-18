@@ -1,7 +1,7 @@
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import { z } from "zod";
 import { createLogger } from "../lib/logger.js";
-import { publicKnowledgeRunnerInputSchema } from "@linksense/shared";
+import { linksenseRuntimeIdentity, publicKnowledgeRunnerInputSchema } from "@linksense/shared";
 import type { RunnerConfig } from "../config.js";
 import { PublicKnowledgeRuntime } from "./runtime.js";
 import type { RunnerEventSink } from "../event-sink.js";
@@ -15,11 +15,11 @@ export function registerPublicKnowledgeRuntime(
 ): PublicKnowledgeRuntime {
   const runtime = new PublicKnowledgeRuntime({
     root: config.LINKSENSE_USER_DATA_ROOT,
-    command: config.CODEX_BIN,
     logger: createLogger("public-knowledge"),
+    codexBin: config.CODEX_BIN,
     ...(config.LINKSENSE_RUNNER_MODE === "worker" &&
-    config.LINKSENSE_WORKER_PROVIDER !== "local-process"
-      ? { processIdentity: { uid: 1001, gid: 1000 } }
+    config.LINKSENSE_WORKER_PROVIDER === "docker"
+      ? { processIdentity: { uid: linksenseRuntimeIdentity.taskUid, gid: linksenseRuntimeIdentity.sharedGid } }
       : {}),
   });
   const scope: preHandlerAsyncHookHandler = async (request, reply) => {
@@ -37,7 +37,9 @@ export function registerPublicKnowledgeRuntime(
     "/public-knowledge/turn",
     { preHandler: scope },
     async (request, reply) => {
-      const input = publicKnowledgeRunnerInputSchema.parse(request.body);
+      const parsed = publicKnowledgeRunnerInputSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error_code: "VALIDATION_ERROR" });
+      const input = parsed.data;
       if (
         owner(request.headers["x-linksense-owner-id"]) !== input.applicationId
       )
@@ -80,6 +82,6 @@ export function registerPublicKnowledgeRuntime(
       return reply.code(204).send();
     },
   );
-  app.addHook("onClose", async () => runtime.close());
+  app.addHook("preClose", async () => runtime.close());
   return runtime;
 }

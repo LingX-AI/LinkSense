@@ -199,10 +199,12 @@ describe("LocalProcessWorkerProvider", () => {
           LINKSENSE_WORKER_CONTROL_ROOT: paths.control,
           LINKSENSE_RUNTIME_TOOL_BIN: runtimeToolBin,
           LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
-          LINKSENSE_AI_HARNESS: "codex",
           CODEX_HOME: path.join(paths.control, "supervisor-codex"),
         }),
       }),
+    )
+    expect(spawnWorker.mock.calls[0]?.[2].env).not.toHaveProperty(
+      "LINKSENSE_AI_HARNESS",
     )
     expect(spawnWorker.mock.calls[0]?.[2].env).not.toHaveProperty(
       "DATABASE_URL",

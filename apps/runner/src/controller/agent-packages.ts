@@ -5,9 +5,10 @@ import { access, chmod, lstat, mkdir, mkdtemp, open, realpath, rename, rm, write
 import path from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
 import {
-  AI_HARNESS_KINDS, agentRuntimeSemverSchema, agentRuntimeVersionSchema, signedAgentRuntimeSchema,
+  agentRuntimeSemverSchema, agentRuntimeVersionSchema, signedAgentRuntimeSchema,
   type AgentRuntimeVersion, type AiHarnessKind,
 } from "@linksense/shared"
+import { PACKAGED_AGENT_KINDS } from "@linksense/ai-adapter/versions"
 import { z } from "zod"
 import { readPrivateRegularFile } from "../workspace/filesystem.js"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
@@ -19,16 +20,29 @@ const asset = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   bytes: z.number().int().positive().max(512 * 1024 * 1024),
 })
-const platform = z.strictObject({ codex: asset, pi: asset, dsh: asset })
+const platform = z.strictObject({ codex: asset, pi: asset, dsh: asset, claude: asset.optional() })
 const packageManifest = agentRuntimeVersionSchema.extend({
   format: z.literal(1),
   files: z.strictObject({ amd64: platform, arm64: platform }),
-})
+}).refine(({ files, components }) => [files.amd64, files.arm64].every(
+  assets => (assets.claude === undefined) === (components.runtimes.claude === undefined),
+))
 const entries = {
   codex: "bin/codex",
   pi: "node_modules/@ai-sdk/harness-pi/dist/index.js",
   dsh: "node_modules/.bin/dsh",
+  claude: "claude",
+} satisfies Record<(typeof PACKAGED_AGENT_KINDS)[number], string>
+export type PackagedAiHarness = (typeof PACKAGED_AGENT_KINDS)[number]
+// Older signed releases have no Claude binary. Retain their exact component
+// lists for startup, rollback and package verification.
+export function runtimeHarnesses(runtime: AgentRuntimeVersion): PackagedAiHarness[] {
+  return PACKAGED_AGENT_KINDS.filter(
+    (kind): kind is PackagedAiHarness =>
+      runtime.components.runtimes[kind] !== undefined,
+  )
 }
+
 const extract = promisify(execFile)
 type Request = (url: URL, options: RequestInit) => Promise<Response>
 export type AgentPackageDownloadProgress = {
@@ -103,7 +117,7 @@ async function readAsset(
   }
 }
 
-async function assertEntry(directory: string, kind: AiHarnessKind): Promise<void> {
+async function assertEntry(directory: string, kind: PackagedAiHarness): Promise<void> {
   const entry = await realpath(path.join(directory, entries[kind]))
   if (!entry.startsWith(await realpath(directory) + path.sep) || !(await lstat(entry)).isFile()) {
     throw new Error("Agent package entry is invalid")
@@ -146,7 +160,7 @@ export class AgentPackages {
     return manifest.files[packageArchitecture(this.arch)]
   }
 
-  private async present(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<boolean> {
+  private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness): Promise<boolean> {
     const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
     const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
     if (!record) return false
@@ -156,7 +170,7 @@ export class AgentPackages {
   }
 
   async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
-    const results = await Promise.all(AI_HARNESS_KINDS.map(async kind =>
+    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind =>
       await this.present(runtime, kind) ? kind : undefined,
     ))
     return results.filter(kind => kind !== undefined)
@@ -168,7 +182,7 @@ export class AgentPackages {
     onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<void> {
     // Resolve to a known directory name even for callers outside the HTTP schema.
-    const kind = AI_HARNESS_KINDS.find(name => name === requested)
+    const kind = runtimeHarnesses(runtime).find(name => name === requested)
     if (!kind) return Promise.reject(new Error("Unknown Agent package"))
     const id = runtime.version + "/" + kind
     const active = this.pending.get(id)
@@ -184,7 +198,7 @@ export class AgentPackages {
   }
 
   private async download(
-    runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, base: URL, signal: AbortSignal,
+    runtime: AgentRuntimeVersion, kind: PackagedAiHarness, archive: string, base: URL, signal: AbortSignal,
     idleTimer?: NodeJS.Timeout,
     onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<string> {
@@ -194,6 +208,7 @@ export class AgentPackages {
     })
     const text = Buffer.concat(chunks).toString("utf8")
     const expected = this.verifyManifest(runtime, text)[kind]
+    if (!expected) throw new IncompatibleRuntime("Missing Agent package")
     const digest = createHash("sha256")
     const output = await open(archive, "wx", 0o600).catch(cacheFailure)
     const startedAt = Date.now()
@@ -231,7 +246,7 @@ export class AgentPackages {
   }
 
   private async downloadVerified(
-    runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, signal: AbortSignal,
+    runtime: AgentRuntimeVersion, kind: PackagedAiHarness, archive: string, signal: AbortSignal,
     onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<string> {
     if (this.cdnDomain) {
@@ -257,7 +272,7 @@ export class AgentPackages {
 
   private async install(
     runtime: AgentRuntimeVersion,
-    kind: AiHarnessKind,
+    kind: PackagedAiHarness,
     onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<void> {
     this.shutdown.signal.throwIfAborted()

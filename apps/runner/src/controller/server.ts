@@ -6,7 +6,7 @@ import { createLoggerOptions, RunnerLogController } from "../lib/logger.js"
 import { z } from "zod"
 import { agentRuntimeActionSchema, prepareAgentPackageSchema } from "@linksense/shared"
 import { bundledAgentRuntime, type AgentRuntimeUpdater } from "./agent-runtime-updater.js"
-import { aiHarnessKindSchema, runnerHarnessStatusInputSchema, RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeAiHarnessHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
+import { aiHarnessKindSchema, DEFAULT_AI_HARNESS, runnerHarnessStatusInputSchema, RUNNER_HARNESS_MISMATCH, runnerRequestIdHeader, runtimeAiHarnessHeader, runtimeWorkspaceHeader, runtimeServiceSessionHeader, runtimeCleanupEnvironmentHeader, userWorkspacePathSchema } from "@linksense/shared"
 
 import type { RunnerConfig } from "../config.js"
 import { fetchImageGeneration, imageGenerationInternalPath, type ImageGenerationResponse } from "../image-generation-http.js"
@@ -432,14 +432,14 @@ export function buildControllerServer(
       if (start.ownerId !== ownerId) {
         return reply.code(403).send({ error_code: "RUNNER_OWNER_MISMATCH" })
       }
-      if ((start.harness ?? "codex") !== (harness ?? config.LINKSENSE_AI_HARNESS)) {
+      if (start.harness !== (harness ?? DEFAULT_AI_HARNESS)) {
         return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH })
       }
       body = start
     } else if (request.method === "POST" && /\/harness\/status(?:\?|$)/u.test(request.url)) {
       const status = runnerHarnessStatusInputSchema.safeParse(body)
       if (!status.success) return reply.code(400).send({ error_code: "RUNNER_RECOVERY_INVALID" })
-      if (status.data.harness !== (harness ?? config.LINKSENSE_AI_HARNESS)) {
+      if (status.data.harness !== (harness ?? DEFAULT_AI_HARNESS)) {
         return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH })
       }
       body = status.data

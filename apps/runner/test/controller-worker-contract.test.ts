@@ -16,10 +16,8 @@ import { ownerWorkerSecret } from "../src/controller/storage-key.js";
 import { FetchWorkerTransport } from "../src/controller/worker-http-client.js";
 import type { WorkerManager } from "../src/controller/worker-manager.js";
 import { HttpRunnerEventSink } from "../src/event-sink.js";
-import type {
-  AppServerProcessPool,
-  StartTurnInput,
-} from "../src/process-pool.js";
+import type { HarnessRuntime } from "../src/harness/runtime.js";
+import type { AppServerProcessPool } from "../src/process-pool.js";
 import { buildRunnerServer } from "../src/server.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
 
@@ -209,19 +207,7 @@ describe("controller and dynamic worker HTTP contracts", () => {
     expect(timeoutSpy).toHaveBeenCalledWith(110_000);
   });
 
-  it("preserves capability metadata, the memory route and privacy masking over Fetch", async () => {
-    const memoryExtraction = {
-      model: "memory-model",
-      reasoningEffort: "low",
-      baseUrl: "https://memory.example.test/v1",
-      protocolMode: "chat_completions_bridge",
-      apiKey: "test-memory-key",
-      pricing: {
-        input_price_per_million: "0.2",
-        cached_input_price_per_million: "0.02",
-        output_price_per_million: "0.5",
-      },
-    };
+  it("preserves capability metadata and privacy masking over Fetch", async () => {
     const privacyMasking = {
       revision: 3,
       secrets: true,
@@ -249,7 +235,9 @@ describe("controller and dynamic worker HTTP contracts", () => {
       LINKSENSE_API_INTERNAL_URL: "http://127.0.0.1:1",
     });
 
-    let workerInput: StartTurnInput | undefined;
+    let workerInput:
+      | Parameters<HarnessRuntime["beginStartOperation"]>[0]
+      | undefined;
     let workerHeaders:
       | {
           authorization: string | undefined;
@@ -257,10 +245,10 @@ describe("controller and dynamic worker HTTP contracts", () => {
           contentType: string | undefined;
         }
       | undefined;
-    const pool = {
-      runningCount: 0,
-      size: 0,
-      beginStartOperation: vi.fn(async (input: StartTurnInput) => {
+    const codexRuntime = {
+      beginStartOperation: vi.fn(async (
+        input: Parameters<HarnessRuntime["beginStartOperation"]>[0],
+      ) => {
         workerInput = input;
         const now = new Date().toISOString();
         return {
@@ -272,7 +260,8 @@ describe("controller and dynamic worker HTTP contracts", () => {
           updatedAt: now,
         };
       }),
-    } as unknown as AppServerProcessPool;
+    } as unknown as HarnessRuntime;
+    const pool = {} as unknown as AppServerProcessPool;
     const workspaceManager = {
       bindOwner: vi.fn(),
     } as unknown as WorkspaceManager;
@@ -280,6 +269,11 @@ describe("controller and dynamic worker HTTP contracts", () => {
       workerConfig,
       pool,
       workspaceManager,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { codex: codexRuntime },
     );
     workerServer.addHook("onRequest", async (request) => {
       if (!request.url.endsWith("/turns/start")) return;
@@ -346,7 +340,6 @@ describe("controller and dynamic worker HTTP contracts", () => {
               baseUrl: "https://models.example.test/v1",
               protocolMode: "native_responses",
               apiKey: "test-provider-key",
-              memoryExtraction,
               privacyMasking,
             },
             expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
@@ -378,7 +371,6 @@ describe("controller and dynamic worker HTTP contracts", () => {
         });
 
         expect(response.statusCode).toBe(202);
-        expect(response.body).not.toContain(memoryExtraction.apiKey);
         expect(workerHeaders).toEqual({
           authorization: `Bearer ${scopedSecret}`,
           ownerId,
@@ -394,30 +386,21 @@ describe("controller and dynamic worker HTTP contracts", () => {
           conversationId,
           projectionTurnId,
           expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-          capabilityGeneration: "a".repeat(64),
-          codexThreadId: null,
-          environment: {},
-          modelProvider: { memoryExtraction, privacyMasking },
-          context: {
-            requireFinalResponse: true,
-            selectedKnowledgeBases: [{ id: "10000000-0000-4000-8000-000000000001", name: "Knowledge base" }],
-            priorityPlugins: [
-              {
-                id: capabilityId,
-                name: "pdf",
-                description: null,
-              },
-            ],
-          },
-          capabilities: [
+          appServerProcessLimit: 20,
+          model: "test-model",
+          reasoningEffort: "medium",
+          modelProvider: { privacyMasking },
+          text: "Use the selected PDF plugin.",
+          requireFinalResponse: true,
+          selectedKnowledgeBases: [
             {
-              id: capabilityId,
-              name: "pdf",
-              type: "plugin",
-              revision: "2026-07-19T00:00:00.000Z",
+              id: "10000000-0000-4000-8000-000000000001",
+              name: "Knowledge base",
             },
           ],
         });
+        expect(workerInput).not.toHaveProperty("capabilities");
+        expect(workerInput).not.toHaveProperty("environment");
         expect(forwardedBody).not.toHaveProperty("capabilities.0.sourcePath");
       } finally {
         await controllerServer.close();

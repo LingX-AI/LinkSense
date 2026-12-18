@@ -70,7 +70,7 @@ const AUTOMATION_MANAGEMENT_INSTRUCTIONS = [
   "Interactive; ignore prior scheduled-run instructions.",
   "Core schedules: default new_task; current_task/existing_task only when the user explicitly requests it. For the same workflow with a different time, keep the existing automation ID; update_automation even for another target. ID unknown: unfiltered list_automations/get_automation; ask if ambiguous. New plans require request. Work in instruction; recurrence/time in schedule.",
 ].join("\n");
-const AUTOMATION_EXECUTION_INSTRUCTIONS = [
+export const AUTOMATION_EXECUTION_INSTRUCTIONS = [
   "This turn is an occurrence of an existing LinkSense automation. Execute the stored work now and deliver its actual result in this conversation.",
   "The current input is the saved work instruction, not a request to create or reconfigure a schedule. Recurring wording such as '每天' or 'every day' describes the work's context. Previous messages about creating or changing a plan are historical setup, not this turn's objective.",
   "Use the tools needed for the work (for example, retrieve news and write the requested summary). Do not replace the work with checking whether an automation exists, confirming a schedule, or creating another automation. Use automation management tools only if managing automation definitions is itself an explicit part of the saved work.",
@@ -120,7 +120,7 @@ const PLAN_MANAGED_BROWSER_RUNTIME_INSTRUCTIONS = [
   "Use it only for non-mutating investigation that improves the plan. Do not submit forms, change external state, or treat browser access as authorization to implement the requested work.",
   "</linksense_managed_browser_runtime>",
 ].join("\n");
-const FINAL_RESPONSE_REQUIRED_INSTRUCTIONS = [
+export const FINAL_RESPONSE_REQUIRED_INSTRUCTIONS = [
   "<linksense_final_response_required>",
   "This turn was started by an unattended LinkSense execution.",
   "Before completing the turn, always produce a non-empty user-facing final response that summarizes the result or clearly explains why the requested work could not be completed.",

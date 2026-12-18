@@ -969,6 +969,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
       ? {
           turnId: managed.activeProjectionTurnId,
           nativeTurnId: managed.activeTurnId,
+          runtimeGeneration: managed.runtimeGeneration,
           collaborationMode: managed.activeCollaborationMode ?? "default",
         }
       : null;
@@ -2945,19 +2946,14 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     token: string,
     input: { name: string; payload: unknown },
   ): Promise<unknown> {
-    const managed = this.processes.get(conversationId);
-    if (
-      !managed?.activeTurnId ||
-      !managed.codexThreadId ||
-      managed.closing ||
-      !safeTokenEqual(token, managed.interactiveFormToken) ||
-      !this.options.eventSink.emitInteractiveApplicationEvent
-    ) {
+    const turn = this.authorizeCoreToolRequest(conversationId, "interactiveForm", token);
+    if (!turn || turn.collaborationMode !== "default" || !this.options.eventSink.emitInteractiveApplicationEvent) {
       throw new Error("interactive application event unavailable");
     }
     return this.options.eventSink.emitInteractiveApplicationEvent({
       conversationId,
-      codexTurnId: managed.activeTurnId,
+      projectionTurnId: turn.turnId,
+      runtimeGeneration: turn.runtimeGeneration,
       name: input.name,
       payload: input.payload,
     });
@@ -4170,10 +4166,7 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
     });
   }
 
-  async refreshOwnerPersonalization(
-    ownerId: string,
-    memoriesEnabled: boolean,
-  ): Promise<void> {
+  async refreshOwnerPersonalization(ownerId: string): Promise<void> {
     this.assertAcceptingOperations();
     const conversationIds = [...this.processes.values()]
       .filter((managed) => managed.ownerId === ownerId)
@@ -4186,27 +4179,6 @@ export class AppServerProcessPool implements CoreToolTurnAuthorizer {
             return;
           }
           managed.runtimeFingerprint = null;
-          if (managed.client.isHealthy && managed.codexThreadId) {
-            await managed.client
-              .request("thread/memoryMode/set", {
-                threadId: managed.codexThreadId,
-                mode:
-                  managed.activeCollaborationMode === "plan"
-                    ? "disabled"
-                    : memoriesEnabled
-                      ? "enabled"
-                      : "disabled",
-              })
-              .catch((error: unknown) =>
-                this.options.logger.warn(
-                  {
-                    conversationId,
-                    errorClass: error instanceof Error ? error.name : "unknown",
-                  },
-                  "failed to update native thread memory mode",
-                ),
-              );
-          }
           if (
             !managed.starting &&
             !managed.activeTurnId &&

@@ -30,6 +30,7 @@ export type CoreToolTokens = Record<CoreToolService, string>;
 export type AuthorizedCoreToolTurn = {
   /** The LinkSense turn that owns every tool result. */
   readonly turnId: string;
+  readonly runtimeGeneration: string;
   /**
    * The harness-native turn id, when the runtime has one. Codex identifies
    * its turns this way; Pi and DSH have no native turn id.

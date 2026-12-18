@@ -14,11 +14,10 @@ import { isDeepStrictEqual } from "node:util"
 import type { Logger } from "pino"
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
-import type { AgentPackages } from "./agent-packages.js"
+import { runtimeHarnesses, type AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
 import {
-  AI_HARNESS_KINDS,
   agentRuntimeVersionSchema,
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
@@ -95,7 +94,6 @@ const RETRYABLE_DIRECTORY_REMOVAL_CODES = new Set([
 const ownerIdSchema = z.uuid()
 const workerStateSchema = z
   .object({
-    ai_harness: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
     turn_start_contract_version: z.literal(TURN_START_CONTRACT_VERSION),
     status: z.enum(["available", "unavailable"]),
@@ -208,7 +206,7 @@ export class WorkerManager {
     if (!this.provider.configureRuntimeImages) throw new Error("Runtime updates require a Docker worker")
     this.verifiedRuntime = undefined
     const packages = this.options.packages
-    const required = packages ? await packages.installed(this.activeRuntime) : AI_HARNESS_KINDS
+    const required = packages ? await packages.installed(this.activeRuntime) : runtimeHarnesses(expected)
     if (packages) {
       await packages.open(expected)
       for (const kind of required) await packages.ensure(expected, kind)
@@ -439,8 +437,8 @@ export class WorkerManager {
     // than the current default. Never fetch packages for a status or file read.
     if (this.options.packages && method === "POST") {
       if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
-        await this.prepareHarness(harness ?? this.config.LINKSENSE_AI_HARNESS)
-      } else if (/\/(?:runtime\/prewarm|fork|reconcile|public-knowledge\/turn)(?:\?|$)/u.test(requestPath)) {
+        await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
+      } else if (/\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
         await this.prepareHarness(DEFAULT_AI_HARNESS)
       }
     }
@@ -843,8 +841,7 @@ export class WorkerManager {
           worker.ownerId === STARTUP_PROBE_OWNER_ID ||
           (this.runtimeRevision && worker.imageRevision !== this.runtimeRevision)
         )) return true
-        return health?.status === "available" &&
-          health.ai_harness === this.config.LINKSENSE_AI_HARNESS
+        return health?.status === "available"
       })
     const component = (name: "workspace" | "codex_home") => ({
       status: available ? "available" : "unavailable",
@@ -857,10 +854,9 @@ export class WorkerManager {
     })
     const body = {
       status: available ? "available" : "unavailable",
-      ai_harness: this.config.LINKSENSE_AI_HARNESS,
       available_ai_harnesses: available ? this.availableHarnesses : [],
       ...(available && this.options.packages ? {
-        downloadable_ai_harnesses: AI_HARNESS_KINDS.filter(kind => !this.availableHarnesses.includes(kind)),
+        downloadable_ai_harnesses: runtimeHarnesses(this.activeRuntime).filter(kind => !this.availableHarnesses.includes(kind)),
       } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
@@ -939,7 +935,6 @@ export class WorkerManager {
     }
     if (
       health.status !== "available" ||
-      health.ai_harness !== this.config.LINKSENSE_AI_HARNESS ||
       health.user_processes !== 0 ||
       health.running_turns !== 0 ||
       health.app_server_processes !== 0
@@ -1387,16 +1382,10 @@ export class WorkerManager {
           )
           if (response.statusCode === 200) {
             const health = parseWorkerState(response)
-            if (health.ai_harness !== this.config.LINKSENSE_AI_HARNESS) {
-              throw new WorkerHarnessMismatchError()
-            }
             return health
           }
         } catch (error) {
-          if (
-            error instanceof WorkerContractVersionMismatchError ||
-            error instanceof WorkerHarnessMismatchError
-          ) throw error
+          if (error instanceof WorkerContractVersionMismatchError) throw error
           // Provider networking and app startup become available asynchronously.
         }
         remainingMs = Math.ceil(deadline - performance.now())
@@ -1436,7 +1425,7 @@ function acquireWorkerRequest(worker: ManagedWorker): ManagedWorker {
 }
 
 function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion,
-  required: readonly AiHarnessKind[] = AI_HARNESS_KINDS): asserts health is WorkerHealth {
+  required: readonly AiHarnessKind[] = runtimeHarnesses(expected)): asserts health is WorkerHealth {
   const version = agentRuntimeVersionSchema.safeParse(health?.runtime_version)
   if (
     !health || health.status !== "available" || health.workspace.status !== "available" ||
@@ -1540,13 +1529,6 @@ class WorkerReadinessTimeoutError extends Error {
   constructor() {
     super("worker readiness timed out")
     this.name = "WorkerReadinessTimeoutError"
-  }
-}
-
-class WorkerHarnessMismatchError extends Error {
-  constructor() {
-    super("worker AI harness mismatch")
-    this.name = "WorkerHarnessMismatchError"
   }
 }
 

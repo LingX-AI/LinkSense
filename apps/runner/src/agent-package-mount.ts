@@ -10,6 +10,7 @@ export const agentMount = "/opt/linksense/agents";
 export function createAgentPackageProbe(codexBin: string): (kind: AiHarnessKind) => Promise<boolean> {
   const checks = new Map<AiHarnessKind, { until: number; result: Promise<boolean> }>();
   return (kind) => {
+    if (kind === "ai-sdk") return Promise.resolve(true);
     const cached = checks.get(kind);
     const now = Date.now();
     if (cached && cached.until > now) return cached.result;
