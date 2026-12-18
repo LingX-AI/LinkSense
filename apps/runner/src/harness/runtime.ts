@@ -760,10 +760,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer, coreToolEnvironmentFor } = this.options;
       const environment = run.coreToolTokens && coreToolEnvironmentFor?.(conversationId, run.coreToolTokens, run.collaborationMode);
+      // Codex snapshots tools at thread creation. Catalog credentials are never admitted as turn tokens.
+      const catalogEnvironment = coreMcpServer && environment && planning && harness === "codex"
+        ? coreToolEnvironmentFor?.(conversationId, issueCoreToolTokens(), "default")
+        : undefined;
       const coreMcpConfiguration = coreMcpServer && environment
         ? {
             ...coreMcpServer,
             env: {
+              ...(catalogEnvironment && { ...catalogEnvironment, LINKSENSE_CORE_TOOL_CATALOG: "default" }),
               ...(planning ? harnessPlanEnvironment(environment) : environment),
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(

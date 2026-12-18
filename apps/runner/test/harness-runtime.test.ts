@@ -850,13 +850,13 @@ const planMarkdown = [
   "# Project", "## Scope", "Report", "## Steps", "1. Inspect", "## Acceptance", "Verify", "## Limits", "Local",
 ].join("\n");
 
-it.each(["pi", "dsh", "claude"] as const)("runs %s planning with restricted tools and hands only the approved Markdown to implementation", async (harness) => {
+it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restricted tools and hands only the approved Markdown to implementation", async (harness) => {
   let issuedWriteToken = "";
   const { input, runtime, children, modelGateway, outbox } = await fixture({
     harness,
     coreMcpServer: { command: process.execPath, args: [] },
     coreToolEnvironmentFor: (_, tokens, mode) => {
-      issuedWriteToken = tokens.fileService;
+      if (mode === "plan") issuedWriteToken = tokens.fileService;
       return {
         LINKSENSE_COLLABORATION_MODE: mode,
         LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
@@ -875,8 +875,15 @@ it.each(["pi", "dsh", "claude"] as const)("runs %s planning with restricted tool
   expect(modelGateway.issueLease).toHaveBeenCalledWith(expect.objectContaining({ toolPolicy: "harness-plan" }));
   const env = open.coreMcpServer.env;
   expect(env.LINKSENSE_COLLABORATION_MODE).toBe("plan");
-  expect(env).not.toHaveProperty("LINKSENSE_FILE_SERVICE_TOKEN");
-  expect(env).not.toHaveProperty("LINKSENSE_SKILL_CREATOR_TOKEN");
+  if (harness === "codex") {
+    expect(env.LINKSENSE_CORE_TOOL_CATALOG).toBe("default");
+    expect(env.LINKSENSE_FILE_SERVICE_TOKEN).toEqual(expect.any(String));
+    expect(env.LINKSENSE_FILE_SERVICE_TOKEN).not.toBe(issuedWriteToken);
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", env.LINKSENSE_FILE_SERVICE_TOKEN ?? "")).toBeNull();
+  } else {
+    expect(env).not.toHaveProperty("LINKSENSE_FILE_SERVICE_TOKEN");
+    expect(env).not.toHaveProperty("LINKSENSE_SKILL_CREATOR_TOKEN");
+  }
   const token = env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN ?? "";
   expect(runtime.authorizeCoreToolTurn(input.conversationId, "knowledge", token))
     .toMatchObject({ collaborationMode: "plan", turnId: input.projectionTurnId });
