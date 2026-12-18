@@ -78,16 +78,18 @@ test('catalog pins native packages by OS and architecture without a cross-platfo
   await assert.rejects(installRuntime('.', 'dsh', signal, () => {}), /RUNTIME_UNSUPPORTED/)
 })
 
-test('a Codex target upgrade prefers the current private directory and keeps the previously installed release discoverable', () => {
-  const asset = runtimeAsset('codex')
-  const paths = managedRuntimePaths('.', 'codex')
-  if (asset) {
-    assert.equal(paths[0], join(process.cwd(), 'agent-runtimes', asset.directory, asset.executable))
-    assert.ok(paths.includes(join(process.cwd(), 'agent-runtimes',
-      `codex-0.177.4-${process.platform}-${process.arch}`, asset.executable)))
-    assert.equal(new Set(paths).size, paths.length)
-  } else assert.deepEqual(paths, [])
-})
+for (const [agent, previous] of [['codex', '0.177.4'], ['claude', '2.1.352']] as const) {
+  test(`${agent} prefers the current runtime and keeps the previous release discoverable`, () => {
+    const asset = runtimeAsset(agent)
+    const paths = managedRuntimePaths('.', agent)
+    if (asset) {
+      assert.equal(paths[0], join(process.cwd(), 'agent-runtimes', asset.directory, asset.executable))
+      assert.ok(paths.includes(join(process.cwd(), 'agent-runtimes',
+        `${agent}-${previous}-${process.platform}-${process.arch}`, asset.executable)))
+      assert.equal(new Set(paths).size, paths.length)
+    } else assert.deepEqual(paths, [])
+  })
+}
 
 test('only follows GitHub release redirects, reports progress and validates the cache before reuse', async t => {
   const { root, cache } = await fixture(t)

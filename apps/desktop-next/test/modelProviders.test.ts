@@ -234,12 +234,21 @@ test('LinkSense is a read-only account-scoped provider for all agents and never 
   assert.equal(config.defaultModel, 'team')
   assert.equal(config.apiKey, gateway.issueToken())
   assert.equal(JSON.stringify(config).includes(relay.token), false)
+  const scoped = { ...gateway, issueToken: (id: string) => id === server.id ? 's'.repeat(43) : gateway.issueToken() }
   for (const agent of ['codex', 'claude', 'pi', 'dsh', 'ai-sdk'] as const) {
-    const shared = await resolveSharedModelConfig(dir, agent, server.id, gateway, server)
-    assert.equal(shared.apiKey, gateway.issueToken())
-    assert.equal(shared.defaultModel, 'team')
+    const [local, shared] = await Promise.all([provider.id, server.id].map(id =>
+      resolveSharedModelConfig(dir, agent, id, scoped, server)))
+    for (const [route, source] of [[local, provider], [shared, server]] as const) {
+      assert.equal(route.providerId, source.id)
+      assert.equal(route.apiKey, scoped.issueToken(source.id))
+      assert.equal(route.baseUrl, gateway.url)
+      assert.equal(route.protocol, agent === 'claude' ? 'anthropic-messages' : 'responses')
+      assert.equal(route.defaultModel, source.defaultModel)
+    }
     assert.equal(shared.models[0].reasoning?.defaultLevel, 'high')
-    assert.equal(shared.baseUrl, gateway.url)
+    for (const account of [other, undefined]) {
+      await assert.rejects(resolveSharedModelConfig(dir, agent, server.id, scoped, account), /MODEL_PROVIDER_INCOMPATIBLE/)
+    }
   }
   assert.equal((await resolveModelProviderForGateway(dir, server.id, server))?.apiKey, relay.token)
   assert.equal(await resolveModelProviderForGateway(dir, server.id, other), null)

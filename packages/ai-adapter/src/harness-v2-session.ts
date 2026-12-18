@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { HarnessV2, HarnessV2Skill } from "@ai-sdk/harness";
 import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
 import type { ModelMessage, ToolApprovalResponse, ToolSet } from "@ai-sdk/provider-utils";
-import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
+import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
@@ -63,12 +63,24 @@ export type HarnessPrompt = string | ModelMessage[];
 export type HarnessToolApproval = { toolCallId: string; toolName: string; input?: unknown };
 
 type V2Kind = Exclude<AiHarnessKind, "dsh">;
+
+// Canonical metadata may contain paths, command lines and URLs. Only project its kind.
+const builtinMetadata = z.object({
+  providerExecuted: z.literal(true),
+  toolMetadata: z.object({ canonicalTool: z.object({ kind: z.string() }) }),
+});
+
+function toolIdentity(part: { toolCallId: string; toolName: string }) {
+  const kind = builtinMetadata.safeParse(part).data?.toolMetadata.canonicalTool.kind;
+  return { toolCallId: part.toolCallId, toolName: part.toolName, ...(kind && { canonicalKind: kind }) };
+}
+
 export type HarnessTurnEvent =
   | { type: "stream-start" }
   | { type: "text-delta"; id: string; delta: string }
   | { type: "reasoning-delta"; id: string; delta: string }
-  | ({ type: "tool-call" } & HarnessToolApproval)
-  | { type: "tool-result"; toolCallId: string; toolName: string; isError: boolean; output?: unknown }
+  | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
+  | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; isError: boolean; output?: unknown }
   | { type: "usage"; inputTokens?: number; outputTokens?: number }
   | { type: "finish"; finishReason: FinishReason };
 
@@ -151,20 +163,13 @@ export async function openHarnessV2Session(options: {
   transcriptDir?: string | undefined;
   approvalPolicy?: BuiltinToolApprovalPolicy;
   createAgent(tools: ToolSet, approval: BuiltinToolApprovalPolicy): HarnessAgent<HarnessV2, ToolSet>;
-  onClose?: () => void;
 }): Promise<{ session: HarnessTurn; model: string }> {
   const { harnessId, configuration, input, sandbox, transcriptDir } = options;
   const { sessionId, model, nativeHistoryPath, readableAttachmentPaths, mcpServers } = configuration;
   const planning = configuration.collaborationMode === "plan";
   let mcp: Awaited<ReturnType<typeof connectCoreMcpTools>> | undefined;
   let cleanup: Promise<void> | undefined;
-  const close = () => {
-    cleanup ??= (async () => {
-      options.onClose?.();
-      await Promise.all([mcp?.close(), sandbox.stop()]);
-    })();
-    return cleanup;
-  };
+  const close = () => cleanup ??= Promise.all([mcp?.close(), sandbox.stop()]).then(() => undefined);
   try {
     const resumeFrom = await readSessionHistory(input.resumeFrom, harnessId, nativeHistoryPath, transcriptDir);
     const approval = input.host?.policy ?? options.approvalPolicy ?? (planning
@@ -194,9 +199,9 @@ export async function openHarnessV2Session(options: {
       model,
       session: {
         isResume: resumeFrom !== undefined,
-        ...(!planning && !configuration.goal && harnessId !== "claude" ? {
+        ...(!planning && !configuration.goal && aiHarnessCapabilities(harnessId).steer === "native" ? {
           async steer(text: string) {
-            if (state !== "running") throw new Error("No active turn");
+            if (state !== "running" || cancellation) throw new Error("No active turn");
             await agent.steer({ session, prompt: text });
           },
         } : {}),
@@ -215,6 +220,9 @@ export async function openHarnessV2Session(options: {
               const responses: ToolApprovalResponse[] = [];
               for await (const part of result.fullStream) {
                 signal.throwIfAborted();
+                // The SDK represents compaction as a synthetic tool pair containing the private summary.
+                if ((part.type === "tool-call" || part.type === "tool-result") &&
+                    part.providerExecuted && part.toolName === "compaction") continue;
                 switch (part.type) {
                   case "reasoning-delta":
                     if (input.host && part.text) emit({ type: part.type, id: part.id, delta: part.text });
@@ -224,7 +232,7 @@ export async function openHarnessV2Session(options: {
                     break;
                   case "tool-call":
                     emit({
-                      type: part.type, toolCallId: part.toolCallId, toolName: part.toolName,
+                      type: part.type, ...toolIdentity(part),
                       ...(input.host && { input: part.input }),
                     });
                     break;
@@ -232,8 +240,7 @@ export async function openHarnessV2Session(options: {
                   case "tool-error":
                   case "tool-output-denied":
                     emit({
-                      type: "tool-result", toolCallId: part.toolCallId,
-                      toolName: part.toolName, isError: part.type !== "tool-result",
+                      type: "tool-result", ...toolIdentity(part), isError: part.type !== "tool-result",
                       ...(input.host && part.type === "tool-result" && { output: part.output }),
                     });
                     break;
@@ -274,6 +281,7 @@ export async function openHarnessV2Session(options: {
             state = "finished";
           } finally {
             signal.removeEventListener("abort", cancel);
+            if (state === "running") await cancel();
           }
         },
         async exportCheckpoint() {

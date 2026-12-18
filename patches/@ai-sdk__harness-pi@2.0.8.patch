@@ -8,7 +8,7 @@ index c36aed9e7723e91b28bfc4b103a50c17c6f0cb28..bbbeb67eecb59096774ef471cbc20041
 @@ -1491 +1491 @@
 -		const result = await session.run({ command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
 +		const result = await session.run({ command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
-@@ -2721,6 +2721,7 @@ function applyCustomProviders(options) {
+@@ -2722,6 +2722,7 @@ function applyCustomProviders(options) {
  				provider: providerId,
  				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
  				reasoning: entry.reasoning,

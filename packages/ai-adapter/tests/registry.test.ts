@@ -71,7 +71,7 @@ describe("@linksense/ai-adapter", () => {
     const sdk = findPackageJSON("@anthropic-ai/claude-agent-sdk", import.meta.url);
     if (!sdk) throw new Error("Missing Claude Agent SDK");
     expect(JSON.parse(readFileSync(sdk, "utf8"))).toMatchObject({
-      version: "0.3.352",
+      version: "0.3.353",
       claudeCodeVersion: AI_HARNESS_VERSIONS.runtimes.claude,
     });
     expect(JSON.parse(readFileSync(

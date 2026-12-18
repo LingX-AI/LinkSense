@@ -57,6 +57,16 @@ const desktopPins: {
     },
   },
   claude: {
+    '2.1.353': {
+      'darwin-arm64': {
+        bytes: 337297328,
+        sha256: 'c4b5965ddbc5a048f030e4a4ffc7afe572c85de113ecaf26f1ed1dbe2b125de5',
+      },
+      'win32-x64': {
+        bytes: 326468768,
+        sha256: '133e0a0bcd1da2ce0184474e050d8976e76b8697e499b46b537adb4af905c9db',
+      },
+    },
     '2.1.352': {
       'darwin-arm64': {
         bytes: 332306800,

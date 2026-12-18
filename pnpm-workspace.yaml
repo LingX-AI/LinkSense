@@ -15,21 +15,7 @@ allowBuilds:
   protobufjs: true
 
 minimumReleaseAgeExclude:
-  - "@ai-sdk/assemblyai@3.0.90"
-  - "@ai-sdk/deepgram@3.1.59"
-  - "@ai-sdk/gateway@4.0.159 || 4.0.165 || 4.0.166 || 4.0.169 || 4.0.175"
-  - ai@7.0.186 || 7.1.3 || 7.1.4 || 7.1.7 || 7.1.14
   - html2canvas-pro@2.6.6
-  - "@ai-sdk/harness-acp@1.0.145 || 1.0.146 || 1.0.148 || 1.0.151 || 1.0.158"
-  - "@ai-sdk/harness-ai-sdk@1.0.6"
-  - "@ai-sdk/harness-claude-code@2.0.6"
-  - "@ai-sdk/harness-codex@1.0.207 || 1.0.208 || 1.0.210 || 1.0.213 || 2.0.6"
-  - "@ai-sdk/harness-pi@1.0.208 || 1.0.209 || 1.0.211 || 1.0.214 || 2.0.6"
-  - "@ai-sdk/harness@1.0.205 || 1.0.206 || 1.0.208 || 1.0.211 || 2.0.6"
-  - "@ai-sdk/mcp@2.0.119"
-  - "@ai-sdk/openai@4.0.140"
-  - "@ai-sdk/provider-utils@5.0.90 || 5.0.91 || 5.0.93 || 5.0.96"
-  - "@ai-sdk/tool-bash@2.0.14"
   - "@earendil-works/pi-agent-core@1.9.0 || 1.9.1"
   - "@earendil-works/pi-ai@1.9.0 || 1.9.1"
   - "@earendil-works/pi-codemode@1.9.0 || 1.9.1"
@@ -38,26 +24,52 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.9.0 || 1.9.1"
   - "@earendil-works/pi-telemetry@1.9.0 || 1.9.1"
   - "@earendil-works/pi-tui@1.9.0 || 1.9.1"
-  - "@ai-sdk/provider@4.0.41 || 4.0.43"
-  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.352"
-  - "@anthropic-ai/claude-agent-sdk@0.3.352"
+  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.353"
+  - "@anthropic-ai/claude-agent-sdk@0.3.353"
   - "@openai/codex@0.179.0-darwin-arm64 || 0.179.0-darwin-x64 || 0.179.0-linux-arm64 || 0.179.0-linux-x64 || 0.179.0-win32-arm64 || 0.179.0-win32-x64 || 0.179.0"
+  - "@vercel/oidc@6.0.4"
+  - "@ai-sdk/alibaba@2.0.108"
+  - "@ai-sdk/anthropic@4.0.125"
+  - "@ai-sdk/assemblyai@3.0.100"
+  - "@ai-sdk/azure@4.0.149"
+  - "@ai-sdk/deepgram@3.1.70"
+  - "@ai-sdk/deepseek@3.0.102"
+  - "@ai-sdk/elevenlabs@3.0.101"
+  - "@ai-sdk/fal@3.0.99"
+  - "@ai-sdk/gateway@4.0.176"
+  - "@ai-sdk/gladia@3.0.97"
+  - "@ai-sdk/google-vertex@5.0.169"
+  - "@ai-sdk/google@4.0.146"
+  - "@ai-sdk/groq@4.0.99"
+  - "@ai-sdk/harness-acp@1.0.160"
+  - "@ai-sdk/harness-ai-sdk@1.0.8"
+  - "@ai-sdk/harness-claude-code@2.0.8"
+  - "@ai-sdk/harness-codex@2.0.8"
+  - "@ai-sdk/harness-pi@2.0.8"
+  - "@ai-sdk/harness@2.0.8"
+  - "@ai-sdk/mcp@2.0.119"
+  - "@ai-sdk/openai-compatible@3.0.109"
+  - "@ai-sdk/openai@4.0.141"
+  - "@ai-sdk/provider-utils@5.0.96"
+  - "@ai-sdk/revai@3.0.96"
+  - "@ai-sdk/tool-bash@2.0.15"
+  - ai@7.1.15
 
 overrides:
   "pi-acp@0.0.36>zod": "4.6.7"
-  "@ai-sdk/harness-claude-code>@anthropic-ai/claude-agent-sdk": "0.3.352"
+  "@ai-sdk/harness-claude-code>@anthropic-ai/claude-agent-sdk": "0.3.353"
   "@ai-sdk/harness-pi>@earendil-works/pi-coding-agent": "1.10.0"
   "@electron/rebuild@4.2.1>node-gyp": "13.2.0"
   "app-builder-lib@26.18.1>tar": "8.1.7"
   "@azure/msal-node@>=5.0.0 <7.1.0": "7.1.0"
-  "@modelcontextprotocol/sdk@>=1.12.0 <1.32.0": "1.32.0"
+  "@modelcontextprotocol/sdk@>=1.12.0 <1.32.3": "1.32.3"
   "follow-redirects@>=1.16.0 <1.16.2": "1.16.2"
   "@plust/search-sdk@1.3.0>fastmcp": "-"
   "@hono/node-server@<1.19.17": "1.19.17"
@@ -102,13 +114,14 @@ overrides:
   "exceljs>uuid": "11.1.1"
 
 patchedDependencies:
-  "@ai-sdk/harness@2.0.6": patches/@ai-sdk__harness@2.0.6.patch
+  "@ai-sdk/harness-ai-sdk@1.0.8": patches/@ai-sdk__harness-ai-sdk@1.0.8.patch
+  "@ai-sdk/harness@2.0.8": patches/@ai-sdk__harness@2.0.8.patch
   "@extend-ai/react-xlsx@0.14.1": "patches/@extend-ai__react-xlsx@0.14.1.patch"
   "pptx-react-viewer@1.17.0": "patches/pptx-react-viewer@1.17.0.patch"
   "@easyops-cn/docusaurus-search-local@0.55.3": "patches/@easyops-cn__docusaurus-search-local@0.55.3.patch"
   "query-string@7.1.3": "patches/query-string@7.1.3.patch"
   "@plust/search-sdk@1.3.0": "patches/@plust__search-sdk@1.3.0.patch"
   "@file-viewer/renderer-spreadsheet@3.3.7": patches/@file-viewer__renderer-spreadsheet@3.3.7.patch
-  "@ai-sdk/harness-codex@2.0.6": patches/@ai-sdk__harness-codex@2.0.6.patch
-  "@ai-sdk/harness-claude-code@2.0.6": patches/@ai-sdk__harness-claude-code@2.0.6.patch
-  "@ai-sdk/harness-pi@2.0.6": patches/@ai-sdk__harness-pi@2.0.6.patch
+  "@ai-sdk/harness-codex@2.0.8": patches/@ai-sdk__harness-codex@2.0.8.patch
+  "@ai-sdk/harness-claude-code@2.0.8": patches/@ai-sdk__harness-claude-code@2.0.8.patch
+  "@ai-sdk/harness-pi@2.0.8": patches/@ai-sdk__harness-pi@2.0.8.patch

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { HarnessTurnEvent } from "../src/harness-v2-session.js";
 import { coreMcpServerKey } from "@linksense/shared";
 import { MockLanguageModelV4, MockProviderV4, convertArrayToReadableStream } from "ai/test";
@@ -27,16 +28,38 @@ vi.mock("@ai-sdk/openai", () => ({
   },
 }));
 
-const previousProviders: unknown[] = [];
 beforeEach(() => {
-  const providerGlobal = globalThis as { AI_SDK_DEFAULT_PROVIDER?: unknown };
-  previousProviders.push(providerGlobal.AI_SDK_DEFAULT_PROVIDER);
   mockState.provider = undefined;
   mockState.calls.length = 0;
-  return () => {
-    providerGlobal.AI_SDK_DEFAULT_PROVIDER = previousProviders.pop();
-  };
 });
+
+function mockSteps(...steps: (string | Extract<LanguageModelV4StreamPart, { type: "tool-call" }>)[]) {
+  const mockModel = new MockLanguageModelV4({
+    provider: "linksense", modelId: model,
+    doStream: steps.map(step => ({
+      stream: convertArrayToReadableStream<LanguageModelV4StreamPart>([
+        { type: "stream-start", warnings: [] },
+        ...(typeof step === "string" ? [
+          { type: "text-start" as const, id: "text" },
+          { type: "text-delta" as const, id: "text", delta: step },
+          { type: "text-end" as const, id: "text" },
+        ] : [step]),
+        {
+          type: "finish",
+          finishReason: typeof step === "string"
+            ? { unified: "stop", raw: "stop" }
+            : { unified: "tool-calls", raw: "tool_calls" },
+          usage: {
+            inputTokens: { total: 6, noCache: 6, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 3, text: 3, reasoning: 0 },
+          },
+        },
+      ]),
+    })),
+  });
+  mockState.provider = new MockProviderV4({ languageModels: { [model]: mockModel } });
+  return mockModel;
+}
 
 it("rejects invalid AI SDK configuration and unsupported operations", async () => {
   const base = {
@@ -66,61 +89,15 @@ it("rejects invalid AI SDK configuration and unsupported operations", async () =
   }
 });
 
-it("runs the AI SDK harness with core MCP tools and restores the global provider", async () => {
+it("runs the AI SDK harness with core MCP tools and leaves the global provider untouched", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-"));
   const token = randomBytes(32).toString("base64url");
   const marker = `core-${randomUUID()}`;
   const toolName = `mcp__${coreMcpServerKey}__fixture_core_tool`;
-  const usage = {
-    inputTokens: {
-      total: 6,
-      noCache: 6,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    outputTokens: { total: 3, text: 3, reasoning: 0 },
-  };
-  const mockModel = new MockLanguageModelV4({
-    provider: "linksense",
-    modelId: model,
-    doStream: [
-      {
-        stream: convertArrayToReadableStream([
-          { type: "stream-start", warnings: [] },
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName,
-            input: JSON.stringify({ query: "hello" }),
-          },
-          {
-            type: "finish",
-            finishReason: { unified: "tool-calls", raw: "tool_calls" },
-            usage,
-          },
-        ]),
-      },
-      {
-        stream: convertArrayToReadableStream([
-          { type: "stream-start", warnings: [] },
-          { type: "text-start", id: "text-1" },
-          { type: "text-delta", id: "text-1", delta: "final-answer" },
-          { type: "text-end", id: "text-1" },
-          {
-            type: "finish",
-            finishReason: { unified: "stop", raw: "stop" },
-            usage,
-          },
-        ]),
-      },
-    ],
-  });
-  mockState.provider = new MockProviderV4({
-    languageModels: { [model]: mockModel },
-  });
-  const providerGlobal = globalThis as { AI_SDK_DEFAULT_PROVIDER?: unknown };
-  const sentinel = { sentinel: true };
-  providerGlobal.AI_SDK_DEFAULT_PROVIDER = sentinel;
+  const mockModel = mockSteps({
+    type: "tool-call", toolCallId: "call-1", toolName, input: JSON.stringify({ query: "hello" }),
+  }, "final-answer");
+  const previous = globalThis.AI_SDK_DEFAULT_PROVIDER;
   const parts: HarnessTurnEvent[] = [];
   let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
   try {
@@ -145,7 +122,7 @@ it("runs the AI SDK harness with core MCP tools and restores the global provider
       baseURL: "http://127.0.0.1:4321/v1",
       apiKey: token,
     }]);
-    expect(providerGlobal.AI_SDK_DEFAULT_PROVIDER).toBe(mockState.provider);
+    expect(globalThis.AI_SDK_DEFAULT_PROVIDER).toBe(previous);
     await session.stream({
       prompt: "use the core tool",
       emit: (part) => { parts.push(part); },
@@ -167,40 +144,16 @@ it("runs the AI SDK harness with core MCP tools and restores the global provider
       finishReason: "stop",
     });
     await session.exportCheckpoint();
-    expect(providerGlobal.AI_SDK_DEFAULT_PROVIDER).toBe(sentinel);
+    expect(globalThis.AI_SDK_DEFAULT_PROVIDER).toBe(previous);
   } finally {
     await session?.close();
-    providerGlobal.AI_SDK_DEFAULT_PROVIDER = sentinel;
     await rm(workspace, { recursive: true, force: true });
   }
 });
 
 it("restricts planning turns to read-only AI SDK tools", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-plan-"));
-  const usage = {
-    inputTokens: { total: 6, noCache: 6, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 3, text: 3, reasoning: 0 },
-  };
-  const mockModel = new MockLanguageModelV4({
-    provider: "linksense",
-    modelId: model,
-    doStream: [{
-      stream: convertArrayToReadableStream([
-        { type: "stream-start", warnings: [] },
-        { type: "text-start", id: "text-1" },
-        { type: "text-delta", id: "text-1", delta: "plan" },
-        { type: "text-end", id: "text-1" },
-        {
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage,
-        },
-      ]),
-    }],
-  });
-  mockState.provider = new MockProviderV4({
-    languageModels: { [model]: mockModel },
-  });
+  const mockModel = mockSteps("plan");
   let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
   try {
     session = (await openAiSdkSession({
@@ -228,45 +181,9 @@ it("restricts planning turns to read-only AI SDK tools", async () => {
 
 it("delivers steering after a running AI SDK tool call", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-steer-"));
-  const usage = {
-    inputTokens: { total: 6, noCache: 6, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 3, text: 3, reasoning: 0 },
-  };
-  const mockModel = new MockLanguageModelV4({
-    provider: "linksense",
-    modelId: model,
-    doStream: [{
-      stream: convertArrayToReadableStream([
-        { type: "stream-start", warnings: [] },
-        {
-          type: "tool-call",
-          toolCallId: "call-steer",
-          toolName: "bash",
-          input: JSON.stringify({ command: "sleep 0.5" }),
-        },
-        {
-          type: "finish",
-          finishReason: { unified: "tool-calls", raw: "tool_calls" },
-          usage,
-        },
-      ]),
-    }, {
-      stream: convertArrayToReadableStream([
-        { type: "stream-start", warnings: [] },
-        { type: "text-start", id: "text-2" },
-        { type: "text-delta", id: "text-2", delta: "steered-answer" },
-        { type: "text-end", id: "text-2" },
-        {
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage,
-        },
-      ]),
-    }],
-  });
-  mockState.provider = new MockProviderV4({
-    languageModels: { [model]: mockModel },
-  });
+  const mockModel = mockSteps({
+    type: "tool-call", toolCallId: "call-steer", toolName: "bash", input: JSON.stringify({ command: "sleep 0.5" }),
+  }, "steered-answer");
   const parts: HarnessTurnEvent[] = [];
   let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
   try {
@@ -287,6 +204,7 @@ it("delivers steering after a running AI SDK tool call", async () => {
     await vi.waitFor(() => expect(parts).toContainEqual(expect.objectContaining({
       type: "tool-call",
       toolName: "bash",
+      canonicalKind: "shell",
     })));
     await session.steer("new input during inference");
     await turn;
@@ -304,30 +222,9 @@ it.each([false, true])("continues the same turn after a V2 tool decision (approv
   const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-approval-"));
   const file = join(workspace, "approved.txt");
   const token = randomBytes(32).toString("base64url");
-  const usage = {
-    inputTokens: { total: 6, noCache: 6, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 3, text: 3, reasoning: 0 },
-  };
-  const mockModel = new MockLanguageModelV4({
-    provider: "linksense",
-    modelId: model,
-    doStream: [{
-      stream: convertArrayToReadableStream([
-        { type: "stream-start", warnings: [] },
-        { type: "tool-call", toolCallId: "gate", toolName: "bash", input: '{"command":"touch approved.txt"}' },
-        { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage },
-      ]),
-    }, {
-      stream: convertArrayToReadableStream([
-        { type: "stream-start", warnings: [] },
-        { type: "text-start", id: "text" },
-        { type: "text-delta", id: "text", delta: "done" },
-        { type: "text-end", id: "text" },
-        { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
-      ]),
-    }],
-  });
-  mockState.provider = new MockProviderV4({ languageModels: { [model]: mockModel } });
+  const mockModel = mockSteps({
+    type: "tool-call", toolCallId: "gate", toolName: "bash", input: '{"command":"touch approved.txt"}',
+  }, "done");
   const approve = vi.fn().mockResolvedValue(approved);
   let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
   const emitted: HarnessTurnEvent[] = [];
@@ -347,6 +244,69 @@ it.each([false, true])("continues the same turn after a V2 tool decision (approv
     expect(JSON.stringify(mockModel.doStreamCalls[1]?.prompt).split("use the fixture tool")).toHaveLength(2);
     await session.exportCheckpoint();
   } finally {
+    await session?.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("compacts old history on the session model, hides the summary, and resumes without replaying it", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-compact-"));
+  const options = {
+    sessionId: randomUUID(), workspace, model, signal: AbortSignal.timeout(10_000),
+    gatewayBaseUrl: "http://127.0.0.1:4321/v1", gatewayToken: randomBytes(32).toString("base64url"),
+    host: { tools: {}, imageInput: false, environment: { HOME: workspace }, approve: async () => false },
+  };
+  const parts: HarnessTurnEvent[] = [];
+  const emit = (part: HarnessTurnEvent) => parts.push(part);
+  const mockModel = mockSteps("old-answer", "private-summary", "new-answer", "resumed");
+  const unexpectedRoutes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    unexpectedRoutes.push(String(url));
+    return new Response(null, { status: 403 });
+  });
+  let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
+  try {
+    session = (await openAiSdkSession(options)).session;
+    await session.stream({ prompt: "old-detail" + "a".repeat(8_000), emit });
+    const previous = await session.exportCheckpoint();
+    expect(mockModel.doStreamCalls).toHaveLength(1);
+    const resume = { ...options, contextWindow: 4096, resumeFrom: previous };
+    const prompt = "new-detail" + "b".repeat(14_000);
+    const stop = new AbortController();
+    session = (await openAiSdkSession(resume)).session;
+    const summarize = vi.spyOn(mockModel, "doStream").mockImplementationOnce(async () => {
+      stop.abort();
+      throw stop.signal.reason;
+    });
+    await expect(session.stream({ prompt, emit, abortSignal: stop.signal })).rejects.toThrow();
+    expect(summarize).toHaveBeenCalledOnce();
+    expect(JSON.stringify(summarize.mock.calls[0]?.[0].prompt)).toContain("old-detail");
+    await expect(session.exportCheckpoint()).rejects.toThrow("No completed harness turn");
+    await expect(session.steer?.("late")).rejects.toThrow("No active turn");
+    await session.close();
+    summarize.mockRestore();
+    session = (await openAiSdkSession(resume)).session;
+    try {
+      await session.stream({ prompt, emit });
+    } finally {
+      expect(unexpectedRoutes).toEqual([]);
+    }
+    expect(mockModel.doStreamCalls).toHaveLength(3);
+    expect(JSON.stringify(mockModel.doStreamCalls[1]?.prompt)).toContain("old-detail");
+    const after = JSON.stringify(mockModel.doStreamCalls[2]?.prompt);
+    expect(after).toContain("private-summary");
+    expect(after).toContain("new-detail");
+    expect(after).not.toContain("old-detail");
+    const compacted = await session.exportCheckpoint();
+    expect(JSON.stringify(compacted)).not.toContain(options.gatewayToken);
+    session = (await openAiSdkSession({ ...options, contextWindow: 128_000, resumeFrom: compacted })).session;
+    await session.stream({ prompt: "continue", emit });
+    expect(mockModel.doStreamCalls).toHaveLength(4);
+    expect(JSON.stringify(mockModel.doStreamCalls[3]?.prompt)).toContain("private-summary");
+    expect(JSON.stringify(parts)).not.toContain("private-summary");
+    await session.exportCheckpoint();
+  } finally {
+    vi.unstubAllGlobals();
     await session?.close();
     await rm(workspace, { recursive: true, force: true });
   }

@@ -18,6 +18,7 @@ const requestSchema = z.object({
   model: z.literal(model),
   stream: z.literal(true),
   input: z.array(z.json()),
+  reasoning: z.object({ effort: z.string() }).optional(),
   tools: z.array(z.object({ name: z.string() })).optional(),
 });
 
@@ -126,6 +127,7 @@ it("streams, resumes, steers, and aborts a Vercel Pi session", {
     expect(fixtureError).toBeUndefined();
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("reply-1");
+    expect(requests[0]?.reasoning?.effort).toBe("max");
     expect(requests[0]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "read",
       "write",
