@@ -47,7 +47,7 @@ After installation, the first administrator [chooses Codex, Pi, DeepSeek Harness
 
 ## Key features
 
-- 🤖 **Advanced AI capabilities** — Multi-Harness (Codex, Pi, DeepSeek Harness, Claude Agent, and AI SDK), with cloud or self-hosted models. Runs code, processes files, analyzes data, generates images, and delivers documents, spreadsheets, presentations, and interactive apps; start from the web workspace, messaging channels, or schedules.
+- 🤖 **Advanced AI capabilities** — The five agents available through Multi-Harness are Codex, Pi, DeepSeek Harness (DSH), Claude Agent (Claude Code), and AI SDK. Connect a cloud or self-hosted model to run code, process files, analyze data, generate images, and create documents, spreadsheets, presentations, and interactive apps. Start tasks from the web workspace, through messaging channels, or on a schedule.
 
 - 🔗 **Organizational knowledge and business systems** — Search internal documents through Knowledge, extend tooling with Plugins and MCP, and connect documents, email, ERP, and CRM within granted permissions.
 
