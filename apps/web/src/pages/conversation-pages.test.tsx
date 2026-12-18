@@ -511,8 +511,8 @@ describe("archived conversation pagination", () => {
         const badge = banner.getByRole("img", { name: `会话 Agent · ${name}` })
         expect(banner.getAllByRole("img", { name: /会话 Agent/ })).toHaveLength(1)
         expect(badge).toHaveAttribute("src", `/provider-logos/${kind}.svg`)
-        expect(badge).toHaveAttribute("width", "12")
-        expect(badge).toHaveAttribute("height", "12")
+        expect(badge).toHaveAttribute("width", "20")
+        expect(badge).toHaveAttribute("height", "20")
         expect(
           badge.compareDocumentPosition(banner.getByRole("heading")) &
             Node.DOCUMENT_POSITION_FOLLOWING

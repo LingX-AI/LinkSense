@@ -272,7 +272,7 @@ it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cance
       role, typeof content === "string" ? content : content.map(({ text }) => text).join(""),
     ]))
       .toEqual([
-        ["user", expect.stringMatching(/^First turn \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
+        ["user", expect.stringMatching(/^Organization memory: [\s\S]*\n\nFirst turn \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
         ["assistant", expect.stringMatching(/^Pi reply \{\{TERM_[0-9a-f]{16,32}\}\}$/u)],
         ["user", expect.stringContaining(applicationInstructions)],
       ]);

@@ -5,12 +5,13 @@ import type { CoreMcpModuleDefinition } from "../mcp/core-service-module.js";
 import { conversationReferenceCoreMcpModule } from "../mcp/core-services/conversation-reference-service.js";
 import { currentUserCoreMcpModule } from "../mcp/core-services/current-user-service.js";
 import { knowledgeCoreMcpModule } from "../mcp/core-services/knowledge-service.js";
+import { organizationMemoryReadCoreMcpModule } from "../mcp/core-services/organization-memory-service.js";
 import { webSearchCoreMcpModule } from "../mcp/core-services/web-search-service.js";
 
 // These modules have no write actions. Do not instantiate other services (some
 // require write credentials even during initialization) in the planning child.
 export const harnessPlanModules: readonly CoreMcpModuleDefinition[] = [
-  conversationReferenceCoreMcpModule, currentUserCoreMcpModule, knowledgeCoreMcpModule, webSearchCoreMcpModule,
+  conversationReferenceCoreMcpModule, currentUserCoreMcpModule, knowledgeCoreMcpModule, webSearchCoreMcpModule, organizationMemoryReadCoreMcpModule,
 ];
 
 export const harnessPlanServices: ReadonlySet<CoreToolService> = new Set(["currentUser", "knowledge", "webSearch"]);

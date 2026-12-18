@@ -35,7 +35,10 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
                 src={agentIdentity[kind].logo}
                 width={40}
                 height={40}
-                className="size-7 object-contain sm:size-11"
+                className={cn(
+                  "size-7 object-contain sm:size-11",
+                  agentIdentity[kind].invertInDark && "dark:invert"
+                )}
               />
               {current === kind && (
                 <span className="absolute -right-1.5 -bottom-1.5 grid size-5 place-items-center rounded-full bg-primary-action text-primary-foreground ring-2 ring-background sm:size-6">

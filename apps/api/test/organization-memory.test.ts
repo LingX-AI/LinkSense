@@ -86,7 +86,7 @@ describe("organization memory", () => {
     expect(db.$queryRaw).not.toHaveBeenCalled();
     expect(db.organizationMemoryRevision.create).not.toHaveBeenCalled();
 
-    db.organizationMemoryRevision.findMany.mockResolvedValueOnce([{ entryId }]);
+    db.$queryRaw.mockResolvedValueOnce([entry]).mockResolvedValueOnce([{ id: entryId }]);
     expect(await service.adminSnapshot()).toEqual({ enabled: false, entries: [{ ...entry, published_at: timestamp.toISOString() }], deletable_entry_ids: [entryId] });
     db.organizationMemoryRevision.findMany.mockResolvedValue([revision()]);
     expect((await service.listOwnProposals(memberId)).proposals[0]).toMatchObject({ submitted_by: memberId, status: "pending" });
@@ -99,15 +99,14 @@ describe("organization memory", () => {
     }));
   });
 
-  it("unpublishes only administrator-created memory and audits deletion without rewriting history", async () => {
+  it("unpublishes only administrator-deletable memory and audits deletion without rewriting history", async () => {
     const { db, service } = fixture(false);
+    db.$queryRaw.mockResolvedValueOnce([{ id: entryId }]).mockResolvedValueOnce([]);
     await expect(service.deleteEntry(adminId, entryId, {})).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(db.organizationMemoryEntry.updateMany).not.toHaveBeenCalled();
-    db.organizationMemoryRevision.findMany.mockResolvedValue([{ entryId }]);
+    db.$queryRaw.mockResolvedValueOnce([{ id: entryId }]).mockResolvedValueOnce([{ id: entryId }]);
     await service.deleteEntry(adminId, entryId, {});
-    expect(db.organizationMemoryRevision.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { entryId: { in: [entryId] }, source: "admin", status: "approved", baseRevisionId: null },
-    }));
+    expect(db.$queryRaw.mock.calls[2]?.[0].join("")).toContain("FOR UPDATE");
     expect(db.organizationMemoryEntry.updateMany).toHaveBeenCalledWith({
       where: { id: entryId, unpublishedAt: null }, data: { unpublishedAt: expect.any(Date) },
     });

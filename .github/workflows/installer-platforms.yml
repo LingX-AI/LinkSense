@@ -90,7 +90,7 @@ jobs:
       - name: Test the native installer manager
         if: ${{ !cancelled() }}
         working-directory: deploy/release
-        run: pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts && pnpm test && pnpm typecheck
+        run: pnpm install --frozen-lockfile --ignore-scripts && pnpm test && pnpm typecheck
       - name: Build and verify all four native manager archives
         if: matrix.runner == 'macos-15'
         shell: bash

@@ -8,6 +8,7 @@ test("native manager packaging uses scriptc targets and keeps the archive contra
   assert.match(source, /SCRIPTC_TARGET=/u)
   assert.match(source, /linksense-manager-\$platform\.tar\.gz/u)
   assert.match(source, /SHA256SUMS/u)
+  assert.doesNotMatch(source, /node_modules\/\.pnpm\//u)
   assert.doesNotMatch(source, /go build|go mod|GO-NOTICES/u)
 })
 

@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
 import { agentIdentity } from "@/lib/agent-identity"
+import { cn } from "@/lib/utils"
 import { normalizeLanguage } from "@/i18n"
 import { formatFileSize } from "@/i18n/date"
 import {
@@ -341,7 +342,11 @@ export function DefaultAgentSettings({
                             alt=""
                             width={24}
                             height={24}
-                            className="size-6 object-contain"
+                            className={cn(
+                              "size-6 object-contain",
+                              agentIdentity[harness].invertInDark &&
+                                "dark:invert"
+                            )}
                           />
                         </span>
                         <RadioGroupItem

@@ -25,6 +25,7 @@ import { z } from "zod";
 import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-isolation.js";
 import { serializePromptLink } from "../codex/prompt.js";
 import { buildKnowledgeSelectionContext } from "../knowledge-selection-context.js";
+import { organizationMemoryGroundingInstructions } from "../organization-memory-tool.js";
 import {
   coreToolTokenMatches,
   issueCoreToolTokens,
@@ -129,6 +130,7 @@ function prepareHarnessPrompt(
       "Use the LinkSense knowledge tools (search_knowledge_base, list_knowledge_documents, get_knowledge_document_markdown) for document content and factual claims about documents. Copy each returned citation_marker immediately after the claim it supports. If the tools return no useful evidence, say so explicitly.",
     ].join("\n"));
   }
+  sections.push(organizationMemoryGroundingInstructions);
   // Codex receives an empty user item with the attachments as separate native
   // context. Alternative harnesses have only this prompt, so an attachment-only turn
   // states that the user gave no written request.

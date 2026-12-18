@@ -25,3 +25,4 @@ minimumReleaseAgeExclude:
   - '@scriptc/runtime-linux-x64-musl@0.6.0'
   - '@scriptc/runtime-win32-x64-msvc@0.6.0'
   - scriptc@0.6.0
+  - tui@0.5.3

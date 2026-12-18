@@ -162,6 +162,44 @@ try {
   }, {});
   await assert.rejects(service.deleteEntry(adminId, editedMemberEntry.id, {}), { code: "FORBIDDEN" });
 
+  const originalProposal = await service.submit(authorId, { title: "Shared guidance", body: "First version" }, {});
+  const originalPublished = await service.review(adminId, originalProposal.id, { decision: "approve" }, {});
+  assert.ok(originalPublished.entry_id);
+  const administratorVersion = await service.publish(adminId, {
+    title: originalPublished.title, body: "Administrator version", entry_id: originalPublished.entry_id, base_revision_id: originalProposal.id,
+  }, {});
+  const originalWithdrawal = await service.withdraw(authorId, originalProposal.id, {});
+  assert.equal((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id), false);
+  await assert.rejects(service.deleteEntry(adminId, administratorVersion.id, {}), { code: "FORBIDDEN" });
+  await service.reviewWithdrawal(adminId, originalProposal.id, originalWithdrawal.id, { decision: "reject" }, {});
+  assert.equal((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id), false);
+  await assert.rejects(service.deleteEntry(adminId, administratorVersion.id, {}), { code: "FORBIDDEN" });
+
+  const approvedWithdrawal = await service.withdraw(authorId, originalProposal.id, {});
+  await service.reviewWithdrawal(adminId, originalProposal.id, approvedWithdrawal.id, { decision: "approve" }, {});
+  assert.deepEqual(await service.taskEntry(reader, administratorVersion.id), administratorVersion);
+  assert.ok((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id), "Administrator can delete the active version after withdrawal of the originating proposal");
+  await service.deleteProposal(authorId, originalProposal.id, {}, "member");
+  assert.ok((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id));
+
+  const laterMemberVersion = await service.submit(readerId, {
+    title: administratorVersion.title, body: "Member version", entry_id: administratorVersion.id, base_revision_id: administratorVersion.revision_id,
+  }, {});
+  await service.review(adminId, laterMemberVersion.id, { decision: "approve" }, {});
+  assert.equal((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id), false);
+  await assert.rejects(service.deleteEntry(adminId, administratorVersion.id, {}), { code: "FORBIDDEN" });
+  const laterWithdrawal = await service.withdraw(readerId, laterMemberVersion.id, {});
+  await service.reviewWithdrawal(adminId, laterMemberVersion.id, laterWithdrawal.id, { decision: "approve" }, {});
+  assert.deepEqual(await service.taskEntry(reader, administratorVersion.id), administratorVersion);
+  assert.ok((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id));
+
+  await service.deleteEntry(adminId, administratorVersion.id, {});
+  await assert.rejects(service.taskEntry(reader, administratorVersion.id), { code: "NOT_FOUND" });
+  assert.equal((await service.adminSnapshot()).entries.some(({ id }) => id === administratorVersion.id), false);
+  assert.equal((await service.adminSnapshot()).deletable_entry_ids.includes(administratorVersion.id), false);
+  assert.equal(await prisma.organizationMemoryRevision.count({ where: { entryId: administratorVersion.id } }), 3);
+  assert.equal((await prisma.organizationMemoryWithdrawal.findUniqueOrThrow({ where: { id: approvedWithdrawal.id } })).status, "approved");
+
   const secondEdit = await service.submit(authorId, {
     title: second.title, body: "Dear families", entry_id: second.id, base_revision_id: second.revision_id,
   }, {});

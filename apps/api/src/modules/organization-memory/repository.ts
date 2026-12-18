@@ -95,14 +95,25 @@ export class OrganizationMemoryStore {
     return this.tx.organizationMemoryEntry.findUnique({ where: { id: entryId, unpublishedAt: null }, select: { currentRevisionId: true } });
   }
 
-  async adminCreatedEntryIds(entryIds: string[]): Promise<string[]> {
+  async adminDeletableEntryIds(entryIds: string[]): Promise<string[]> {
     if (!entryIds.length) return [];
-    const origins = await this.tx.organizationMemoryRevision.findMany({
-      where: { entryId: { in: entryIds }, source: "admin", status: "approved", baseRevisionId: null },
-      select: { entryId: true },
-      distinct: ["entryId"],
-    });
-    return origins.flatMap(({ entryId }) => entryId === null ? [] : [entryId]);
+    const entries = await this.tx.$queryRaw<Array<{ id: string }>>`
+      SELECT entry.id FROM organization_memory_entries AS entry
+      JOIN organization_memory_revisions AS active_revision
+        ON active_revision.id = entry.current_revision_id AND active_revision.entry_id = entry.id
+      WHERE entry.id = ANY(${entryIds}::uuid[]) AND entry.unpublished_at IS NULL AND active_revision.status = 'approved'
+        AND EXISTS (
+          SELECT 1 FROM organization_memory_revisions AS origin
+          WHERE origin.entry_id = entry.id AND origin.base_revision_id IS NULL AND origin.status = 'approved' AND (
+            origin.source = 'admin' OR (
+              active_revision.source = 'admin' AND EXISTS (
+                SELECT 1 FROM organization_memory_withdrawals WHERE revision_id = origin.id AND status = 'approved'
+              )
+            )
+          )
+        )
+    `;
+    return entries.map(({ id }) => id);
   }
 
   async unpublishEntry(entryId: string): Promise<boolean> {

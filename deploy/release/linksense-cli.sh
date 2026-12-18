@@ -1234,54 +1234,74 @@ manager_upgrade_check() (
 )
 
 manager_fetch_release() {
-  target_file=$1
-  target_url=$2
-  shift 2
-  "$@" -o "$target_file" "$target_url" && return 0
+  target_base=$1
+  target_file=$2
+  target_url=$target_base/${target_file##*/}
+  if [ "$target_base" = "$release_proxy" ]; then
+    set -- --connect-timeout 3 --max-time 5 --max-redirs 0
+    deadline=6
+  else
+    set -- --connect-timeout 8 --max-time 18
+    deadline=19
+  fi
+  set -- curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --max-filesize 131072 -fsSL "$@" -o "$target_file"
+  if [ -n "$HOST_TRANSFER_ACTIVE_FILE" ]; then set -- host_bounded "$deadline" "$@"; fi
+  "$@" "$target_url" && return 0
   case "$?" in
-    5|6|7|16|18|28|35|52|55|56|92) "$@" --http1.1 -o "$target_file" "$target_url" ;;
+    5|6|7|16|18|28|35|52|55|56|92) [ "$target_base" != "$release_proxy" ] && "$@" --http1.1 "$target_url" ;;
     *) return 1 ;;
   esac
 }
 
+manager_release_tag_valid() {
+  [ "${#1}" -le 64 ] && validate_version "$1" || return 1
+  case "$1" in v0[0-9]*|*.0[0-9]*) return 1 ;; esac
+}
+
 # The welcome screen can verify the same release before an installation exists.
 manager_release_check() (
-  base=$1
   current=$2
   installed_digest=$3
+  [ -z "$current" ] || manager_release_tag_valid "$current" || exit 1
+  HOST_TRANSFER_ACTIVE_FILE=${LINKSENSE_MANAGER_LOOKUP_FILE:-}
+  release_proxy=
+  set -- "$1"
+  if [ -z "${LINKSENSE_RELEASE_BASE_URL:-}" ]; then
+    release_proxy=https://linksense.org/releases/latest/download
+    set -- "$release_proxy" "$1"
+  fi
   work=$(mktemp -d)
   trap 'rm -r "$work"' EXIT
   manifest=$work/release-manifest.env
-  set -- curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 8 --max-time 18 --max-filesize 131072 -fsSL
-  if [ -n "${LINKSENSE_MANAGER_LOOKUP_FILE:-}" ]; then
-    HOST_TRANSFER_ACTIVE_FILE=$LINKSENSE_MANAGER_LOOKUP_FILE
-    set -- host_bounded 19 "$@"
-  fi
-  manager_fetch_release "$manifest" "$base/release-manifest.env" "$@"
-  latest=$(read_key "$manifest" RELEASE_VERSION)
-  validate_version "$latest" || exit 1
-  for tag in "$current" "$latest"; do
-    [ "${#tag}" -le 64 ] || exit 1
-    case "$tag" in v0[0-9]*|*.0[0-9]*) exit 1 ;; esac
+  for source do
+    host_transfer_cancelled && exit 130
+    # Never combine a cached manifest with a checksum fetched from another source.
+    rm -f "$manifest" "$manifest.sha256"
+    manager_fetch_release "$source" "$manifest" || continue
+    latest=$(read_key "$manifest" RELEASE_VERSION) || continue
+    manager_release_tag_valid "$latest" || continue
+    [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
+      [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
+      [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || continue
+    manager_fetch_release "$source" "$manifest.sha256" || continue
+    digest=$(host_sha256 "$manifest") || continue
+    checksum=$(cat "$manifest.sha256") || continue
+    case "$checksum" in
+      "$digest"|"$digest  release-manifest.env") ;;
+      *) continue ;;
+    esac
+    if [ -n "$current" ] && host_version_ge "$current" "$latest"; then exit 0; fi
+    [ "$digest" != "$installed_digest" ] || continue
+    if [ -z "$current" ]; then
+      printf 'release %s %s\n' "$latest" "$digest"
+    else
+      printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
+        "$EDITION" "$current" "$latest" "$digest"
+    fi
+    exit 0
   done
-  if [ -n "$current" ] && host_version_ge "$current" "$latest"; then exit 0; fi
-  [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
-    [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
-    [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || exit 1
-  manager_fetch_release "$work/checksum" "$base/release-manifest.env.sha256" "$@"
-  digest=$(host_sha256 "$manifest")
-  [ "$digest" != "$installed_digest" ] || exit 1
-  case "$(cat "$work/checksum")" in
-    "$digest"|"$digest  release-manifest.env") ;;
-    *) exit 1 ;;
-  esac
-  if [ -z "$current" ]; then
-    printf 'release %s %s\n' "$latest" "$digest"
-  else
-    printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
-      "$EDITION" "$current" "$latest" "$digest"
-  fi
+  exit 1
 )
 
 command_upgrade() {

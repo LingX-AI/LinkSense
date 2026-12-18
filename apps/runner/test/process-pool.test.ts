@@ -7767,12 +7767,24 @@ trust_level = "trusted"
         input: [
           { type: "text", text: `[@pdf](plugin://${pluginId}) ${context.userInput}`, text_elements: [] },
         ],
+        additionalContext: expect.objectContaining({
+          "linksense.organization-memory": {
+            kind: "application",
+            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+          },
+        }),
       }),
       expect.objectContaining({
         threadId: first.codexThreadId,
         input: [
           { type: "text", text: `[@pdf](plugin://${pluginId}) ${context.userInput}`, text_elements: [] },
         ],
+        additionalContext: expect.objectContaining({
+          "linksense.organization-memory": {
+            kind: "application",
+            value: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+          },
+        }),
       }),
     ]);
     await pool.closeAll();

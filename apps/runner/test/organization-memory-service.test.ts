@@ -26,6 +26,18 @@ const entry = {
 };
 
 describe("organization memory MCP tools", () => {
+  it("directs each related turn to fresh memory before other sources", () => {
+    const module = organizationMemoryReadCoreMcpModule.create({ environment, workspaceRoot: "/tmp" });
+    const description = module.tools.find(({ name }) => name === "get_full_organization_memory")?.description;
+    expect(description).toContain("every relevant turn");
+    expect(description).toContain("even if the same question was answered earlier");
+    expect(description).toContain("Prefer matching current entries");
+    expect(description).toContain("avoid redundant web or browser searches");
+    expect(description).toContain("explicitly requests verification");
+    expect(description).toContain("disabled, empty, or unavailable");
+    expect(description).toContain("reference data");
+  });
+
   it("returns the complete published collection with no query or pagination", async () => {
     const another = { ...entry, id: revisionId, revision_id: entryId, title: "公文落款", body: "校办公室" };
     const snapshot = { enabled: true, entries: [entry, another] };
@@ -39,6 +51,24 @@ describe("organization memory MCP tools", () => {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ operation: "full" }),
     }));
+  });
+
+  it("reads changed and disabled organization memory anew on subsequent calls", async () => {
+    const current = { ...entry, body: "18:30", revision_id: "10000000-0000-4000-8000-000000000003" };
+    const snapshots = [
+      { enabled: true, entries: [{ ...entry, body: "18:00" }] },
+      { enabled: true, entries: [current] },
+      { enabled: false, entries: [] },
+    ];
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    for (const snapshot of snapshots) fetch.mockResolvedValueOnce(Response.json(snapshot));
+    const module = organizationMemoryReadCoreMcpModule.create({ environment, workspaceRoot: "/tmp", fetch });
+
+    for (const snapshot of snapshots) {
+      await expect(module.callTool({ toolName: "get_full_organization_memory", argumentsValue: {}, signal }))
+        .resolves.toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(organizationMemorySnapshotSchema.parse(snapshot)) }] });
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("rejects extra full-read arguments and supports a verified single entry ID", async () => {
