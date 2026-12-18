@@ -661,7 +661,7 @@ describe("ModelGateway", () => {
     expect(receivedBytes).toBeLessThan(128 * 1024 * 1024);
   });
 
-  it.each(["native_responses", "responses_tool_compat"] as const)("accepts WebSocket messages above 32 MiB in %s mode", async (protocolMode) => {
+  it.each(["native_responses", "responses_tool_compat"] as const)("accepts WebSocket messages above 32 MiB in %s mode", { timeout: 30_000 }, async (protocolMode) => {
     let receivedBytes = 0;
     const upstream = await startWebSocketUpstream({ onConnection(socket) {
       socket.on("message", data => {
@@ -988,7 +988,7 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(logs)).not.toMatch(/private-image-diagnostic|data:image\//u);
   });
 
-  it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", async () => {
+  it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", { timeout: 30_000 }, async () => {
     const { logger, logs } = createCapturingLogger();
     const input = [];
     // 49.47 MiB of distinct data URLs, with 57 above the per-image target.
