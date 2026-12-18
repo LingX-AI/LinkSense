@@ -203,7 +203,7 @@ describe("createWorkspaceSandbox", () => {
         `}).then(async (response) => console.log(await response.text()))`,
       ].join(" ");
       const result = await sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+        command: `node -e ${JSON.stringify(script)}`,
         env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}` },
       });
       expect(result).toEqual({ exitCode: 0, stdout: "proxied\n", stderr: "" });
@@ -211,7 +211,7 @@ describe("createWorkspaceSandbox", () => {
       expect(receivedAuthorization).toBe("Bearer actual-secret");
       const beforeBlocked = requests;
       const blocked = await sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify([
+        command: `node -e ${JSON.stringify([
           `const http = require("node:http");`,
           `const target = new URL(process.env.ANTHROPIC_BASE_URL);`,
           `const request = http.request({`,
@@ -264,7 +264,7 @@ describe("createWorkspaceSandbox", () => {
       }]);
       const script = `fetch(${JSON.stringify(`${baseUrl}/responses`)}, { headers: { authorization: "Bearer placeholder" } }).then(async (response) => console.log(await response.text()))`;
       await expect(sandbox.run({
-        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+        command: `node -e ${JSON.stringify(script)}`,
       })).resolves.toEqual({
         exitCode: 0,
         stdout: "proxied\n",

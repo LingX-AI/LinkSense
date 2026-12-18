@@ -342,7 +342,7 @@ try {
       console.log('Model preparation trace:', JSON.stringify(await page.evaluate(() => window.modelTrace)))
     }
     assert.equal(history?.at(-1)?.status, 'done', JSON.stringify(history))
-    assert.match(JSON.stringify(history.at(-1)?.parts), new RegExp('shared-complete-' + agent))
+    assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-complete-' + agent))
     assert.ok(calls.has(agent), 'Selected gateway, credential, model and tool request for ' + agent)
     assert.equal(calls.get(agent), expectedRoute,
       'Upstream protocol selected through the shared gateway for ' + agent)
@@ -413,7 +413,7 @@ try {
       const history = await reopened.evaluate(task_id => window.linksense.request('chat.history', { task_id }), task_id)
       assert.equal(history.length, 6)
       assert.equal(history.at(-1)?.status, 'done')
-      assert.match(JSON.stringify(history.at(-1)?.parts), new RegExp('shared-resumed-' + agent))
+      assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-resumed-' + agent))
       console.log('Pinned provider survived restart and a new default for', agent)
     }
     if (signedIn) {
