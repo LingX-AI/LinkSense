@@ -198,6 +198,10 @@ test("installer platform jobs distinguish native scripts, distribution container
   const [buildManager] = packaging
   assert.equal(buildManager.if, "matrix.runner == 'macos-15'")
   assert.equal(buildManager["continue-on-error"], undefined)
+  const downloadSeconds = Number(buildManager.run.match(/--max-time (\d+)/u)?.[1])
+  const retrySeconds = Number(buildManager.run.match(/--retry-max-time (\d+)/u)?.[1])
+  assert.ok(downloadSeconds >= 360, "Allow the 46 MB Zig download to finish at 128 KiB/s")
+  assert.ok(retrySeconds + downloadSeconds <= 720, "Leave time for manager builds in the 20-minute job")
   assert.match(buildManager.run, /[a-f0-9]{64}.+shasum -a 256 -c -/u)
   assert.ok(buildManager.run.indexOf("shasum") < buildManager.run.indexOf("tar -xf"))
   assert.match(buildManager.run, /node scripts\/prepare-manager-bootstrap\.mjs/u)
