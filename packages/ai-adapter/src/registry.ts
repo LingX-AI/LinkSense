@@ -3,51 +3,50 @@ import {
   type CodexHarnessSettings,
 } from "@ai-sdk/harness-codex";
 import {
+  createAiSdk as createVercelAiSdk,
+  type AiSdkHarnessSettings,
+} from "@ai-sdk/harness-ai-sdk";
+import {
   createPi as createVercelPi,
   type PiHarnessSettings,
 } from "@ai-sdk/harness-pi";
 import type { AiHarnessKind } from "@linksense/shared";
 
+import { createClaude, type ClaudeHarnessSettings } from "./claude-session.js";
 import { createDsh, type DshHarnessSettings } from "./dsh.js";
-import { AI_HARNESS_VERSIONS } from "./versions.js";
 
 type CodexHarness = ReturnType<typeof createVercelCodex>;
+type AiSdkHarness = ReturnType<typeof createVercelAiSdk>;
 type PiHarness = ReturnType<typeof createVercelPi>;
 type DshHarness = ReturnType<typeof createDsh>;
 
-export type AiHarness = CodexHarness | PiHarness | DshHarness;
+export type AiHarnessByKind = {
+  codex: CodexHarness;
+  "ai-sdk": AiSdkHarness;
+  pi: PiHarness;
+  dsh: DshHarness;
+  claude: ReturnType<typeof createClaude>;
+};
+export type AiHarness = AiHarnessByKind[AiHarnessKind];
 
 export type AiHarnessSettings = {
   codex: CodexHarnessSettings;
+  "ai-sdk": AiSdkHarnessSettings;
   pi: PiHarnessSettings;
   dsh: DshHarnessSettings;
+  claude: ClaudeHarnessSettings;
 };
 
 export function createCodex(
   settings: CodexHarnessSettings = {},
 ): CodexHarness {
-  const harness = createVercelCodex(settings);
-  return {
-    ...harness,
-    async getBootstrap(options) {
-      const recipe = await harness.getBootstrap?.(options);
-      if (!recipe) throw new Error("Codex bootstrap is missing");
-      const version = AI_HARNESS_VERSIONS.runtimes.codex;
-      const versions = [version, ...[
-        "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64",
-      ].map((platform) => `${version}-${platform}`)];
-      return {
-        ...recipe,
-        files: [...recipe.files, {
-          path: `${recipe.bootstrapDir}/pnpm-workspace.yaml`,
-          // The fresh sandbox does not inherit the project's pnpm policy.
-          content: JSON.stringify({
-            minimumReleaseAgeExclude: [`@openai/codex@${versions.join(" || ")}`],
-          }),
-        }],
-      };
-    },
-  };
+  return createVercelCodex(settings);
+}
+
+export function createAiSdk(
+  settings: AiSdkHarnessSettings = {},
+): AiSdkHarness {
+  return createVercelAiSdk(settings);
 }
 
 export function createPi(settings: PiHarnessSettings = {}): PiHarness {
@@ -57,13 +56,17 @@ export function createPi(settings: PiHarnessSettings = {}): PiHarness {
 export function createHarness<K extends AiHarnessKind>(
   kind: K,
   settings: AiHarnessSettings[K] = {} as AiHarnessSettings[K],
-): AiHarness {
+): AiHarnessByKind[K] {
   switch (kind) {
     case "codex":
-      return createCodex(settings as CodexHarnessSettings);
+      return createCodex(settings as CodexHarnessSettings) as AiHarnessByKind[K];
+    case "ai-sdk":
+      return createAiSdk(settings as AiSdkHarnessSettings) as AiHarnessByKind[K];
     case "pi":
-      return createPi(settings as PiHarnessSettings);
+      return createPi(settings as PiHarnessSettings) as AiHarnessByKind[K];
+    case "claude":
+      return createClaude(settings as ClaudeHarnessSettings) as AiHarnessByKind[K];
     case "dsh":
-      return createDsh(settings as DshHarnessSettings);
+      return createDsh(settings as DshHarnessSettings) as AiHarnessByKind[K];
   }
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { alternativeAiHarnessSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
+import { aiHarnessKindSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -505,9 +505,9 @@ export const legacyRunnerConversationEventSchema = z.discriminatedUnion(
 
 export const AI_HARNESS_TURN_FAILED = "AI_HARNESS_TURN_FAILED";
 
-// Non-Codex runs are correlated by the LinkSense turn, never a native thread ID.
+// Harness-runtime runs are correlated by the LinkSense turn, never native IDs.
 const runnerHarnessTurnEventBaseSchema = z.strictObject({
-  harness: alternativeAiHarnessSchema,
+  harness: aiHarnessKindSchema,
   turnId: z.uuid(),
   runtimeGeneration: z.uuid(),
 });
@@ -1892,7 +1892,12 @@ const interactiveApplicationCustomConversationEventSchema = z.strictObject({
     schema_version: z.literal(1),
     source: z.literal("linksense_runner"),
     method: z.literal("linksense/application/custom-event"),
-    params: runnerInteractiveApplicationCustomEventParamsSchema,
+    params: z.union([
+      runnerInteractiveApplicationCustomEventParamsSchema,
+      runnerInteractiveApplicationCustomEventParamsSchema.omit({ threadId: true, turnId: true }).extend({
+        projectionTurnId: uuidSchema,
+      }),
+    ]),
     local: nativeConversationEventLocalSchema.optional(),
   }),
 });

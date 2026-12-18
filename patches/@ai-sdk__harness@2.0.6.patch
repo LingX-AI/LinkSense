@@ -1,0 +1,16 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -2531,3 +2531,3 @@
+    */
+-  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT>;
++  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT> | undefined;
+   /**
+diff --git a/dist/agent/index.d.ts b/dist/agent/index.d.ts
+--- a/dist/agent/index.d.ts
++++ b/dist/agent/index.d.ts
+@@ -2083,3 +2083,3 @@
+    */
+-  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT>;
++  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT> | undefined;
+   /**
