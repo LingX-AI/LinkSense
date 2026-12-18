@@ -7,6 +7,8 @@ on:
       - 'apps/desktop-next/**'
       - 'apps/web/src/styles/linksense-tokens.css'
       - 'packages/shared/**'
+      - 'packages/ai-adapter/src/versions.ts'
+      - 'packages/ai-adapter/package.json'
       - '.github/workflows/desktop-windows.yml'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

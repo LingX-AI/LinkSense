@@ -131,6 +131,12 @@ private copy under the desktop data directory. Cancellation leaves the draft
 and existing installations intact. Use DeepSeek Harness Desktop to install
 its account command as described below. Cloud tasks need no local CLI.
 
+Desktop download targets follow the [Agent Adapter runtime versions](../../packages/ai-adapter/src/versions.ts).
+Update the platform archive pins in [runtime-catalog.ts](src/main/runtime-catalog.ts)
+when a download target changes. The local CLI compatibility minimums are
+independent of these targets and previously installed compatible CLIs can be reused.
+The pinned Codex development dependency exercises the minimum supported app-server.
+
 Set `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` to a bare host name at build time to
 try HTTPS `/linksense/agent-packages/desktop/<darwin-arm64|win32-x64>/<agent>/v<version>/<upstream-filename>`
 first. Missing files or connection failures fall back to the official sources.

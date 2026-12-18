@@ -4,16 +4,19 @@ import { access, chmod, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, wr
 import { dirname, join, resolve, sep } from 'node:path'
 import { Writable } from 'node:stream'
 import type { AgentId } from '../shared/local-agents.ts'
-import { runtimeAsset, type RuntimeAsset } from './runtime-catalog.ts'
+import { runtimeAsset, runtimeCacheVersions, type RuntimeAsset } from './runtime-catalog.ts'
 
 type Progress = (received: number, total: number) => void
 type Request = (url: URL, init: RequestInit) => Promise<Response>
 
 const cachePath = (dataDir: string) => resolve(dataDir, 'agent-runtimes')
 
-export function managedRuntimePath(dataDir: string, agent: AgentId): string | null {
+export function managedRuntimePaths(dataDir: string, agent: AgentId): string[] {
   const asset = runtimeAsset(agent)
-  return asset ? join(cachePath(dataDir), asset.directory, asset.executable) : null
+  if (!asset) return []
+  const target = process.platform + '-' + process.arch
+  return runtimeCacheVersions(agent).map(version =>
+    join(cachePath(dataDir), [agent, version, target].join('-'), asset.executable))
 }
 
 export function runtimeDownloadSize(agent: AgentId): number | null {

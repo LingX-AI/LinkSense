@@ -7,9 +7,10 @@ import test, { type TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js'
 import { Header } from 'tar'
+import { AI_HARNESS_VERSIONS } from '@linksense/ai-adapter/versions'
 import { localRuntimeVersions } from '../src/shared/local-agents.ts'
 import { runtimeAsset, type RuntimeAsset } from '../src/main/runtime-catalog.ts'
-import { installRuntime, installRuntimeAsset, managedRuntimePath, runtimeDownloadSize } from '../src/main/runtime-download.ts'
+import { installRuntime, installRuntimeAsset, managedRuntimePaths, runtimeDownloadSize } from '../src/main/runtime-download.ts'
 
 const signal = new AbortController().signal
 const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
@@ -53,6 +54,10 @@ function archive(format: 'tar' | 'zip', payload: Buffer): RuntimeAsset {
   }
 }
 
+test('desktop target versions follow the Agent Adapter runtime versions', () => {
+  assert.deepEqual(localRuntimeVersions, AI_HARNESS_VERSIONS.runtimes)
+})
+
 test('catalog pins native packages by OS and architecture without a cross-platform fallback', async () => {
   for (const agent of ['codex', 'pi', 'claude'] as const) {
     for (const [platform, arch] of [['darwin', 'arm64'], ['win32', 'x64']] as const) {
@@ -68,9 +73,20 @@ test('catalog pins native packages by OS and architecture without a cross-platfo
     assert.equal(runtimeAsset(agent, 'darwin', 'x64'), null)
     assert.equal(runtimeAsset(agent, 'linux', 'arm64'), null)
   }
-  assert.equal(managedRuntimePath('.', 'dsh'), null)
+  assert.deepEqual(managedRuntimePaths('.', 'dsh'), [])
   assert.equal(runtimeDownloadSize('dsh'), null)
   await assert.rejects(installRuntime('.', 'dsh', signal, () => {}), /RUNTIME_UNSUPPORTED/)
+})
+
+test('a Codex target upgrade prefers the current private directory and keeps the previously installed release discoverable', () => {
+  const asset = runtimeAsset('codex')
+  const paths = managedRuntimePaths('.', 'codex')
+  if (asset) {
+    assert.equal(paths[0], join(process.cwd(), 'agent-runtimes', asset.directory, asset.executable))
+    assert.ok(paths.includes(join(process.cwd(), 'agent-runtimes',
+      `codex-0.177.4-${process.platform}-${process.arch}`, asset.executable)))
+    assert.equal(new Set(paths).size, paths.length)
+  } else assert.deepEqual(paths, [])
 })
 
 test('only follows GitHub release redirects, reports progress and validates the cache before reuse', async t => {

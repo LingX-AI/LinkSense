@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { discoverRuntime, windowsClaudeBinary, windowsShimVersion } from '../src/main/runtime-discovery.ts'
+import { localAgentIdSchema, localRuntimeVersions } from '../src/shared/local-agents.ts'
 
 const windows = process.platform === 'win32'
 const binary = (name: string) => windows ? name + '.exe' : name
@@ -37,6 +38,19 @@ async function fixture(t: TestContext) {
   return { home, env, probes, install }
 }
 
+test('every Adapter target version satisfies the local CLI compatibility policy', async t => {
+  const { home, env, install } = await fixture(t)
+  for (const agent of localAgentIdSchema.options) {
+    const version = localRuntimeVersions[agent]
+    const text = agent === 'codex' ? 'codex-cli ' + version : agent === 'claude' ? version + ' (Claude Code)' : version
+    const cli = await install(path.join(home, 'bin', binary(agent)), text)
+    env[`LINKSENSE_${agent.toUpperCase()}_BIN`] = cli
+    assert.deepEqual(await discoverRuntime(agent, { home, env, managedPaths: [] }), {
+      source: 'system', path: cli, version,
+    })
+  }
+})
+
 test('a compatible CLI takes precedence even when a private symlink is first on PATH', async t => {
   const { home, env, probes, install } = await fixture(t)
   const managedPath = await install(path.join(home, 'private', binary('pi')), '1.10.0')
@@ -44,12 +58,12 @@ test('a compatible CLI takes precedence even when a private symlink is first on 
   await symlink(path.dirname(managedPath), alias, windows ? 'junction' : 'dir')
   const cli = await install(path.join(home, 'bin', binary('pi')), '1.11.3')
   env.PATH = [alias, path.dirname(cli)].join(path.delimiter)
-  assert.deepEqual(await discoverRuntime('pi', { home, env, managedPath }), {
+  assert.deepEqual(await discoverRuntime('pi', { home, env, managedPaths: [managedPath] }), {
     source: 'system', path: cli, version: '1.11.3',
   })
   assert.deepEqual(probes, [cli])
   env.PATH = [path.dirname(managedPath), path.dirname(cli)].join(path.delimiter)
-  assert.equal((await discoverRuntime('pi', { home, env, managedPath })).path, cli)
+  assert.equal((await discoverRuntime('pi', { home, env, managedPaths: [managedPath] })).path, cli)
   assert.deepEqual(probes, [cli, cli])
 })
 
@@ -63,17 +77,33 @@ test('Codex npm shims resolve to their native executable and never run a Node sc
     'vendor', arch + '-' + target, 'bin', binary('codex')), 'codex-cli 0.172.0')
   env.LINKSENSE_CODEX_BIN = windows
     ? await install(path.join(home, 'codex.cmd'), 'codex-cli 0.177.4', Buffer.from('@echo off')) : shim
-  assert.deepEqual(await discoverRuntime('codex', { home, env, managedPath: null }), {
+  assert.deepEqual(await discoverRuntime('codex', { home, env, managedPaths: [] }), {
     source: 'system', path: cli, version: '0.172.0',
   })
   assert.deepEqual(probes, [cli])
+})
+
+test('a compatible system Codex and previously managed Codex remain usable after the target changes', async t => {
+  const { home, env, install } = await fixture(t)
+  const current = path.join(home, 'codex-0.178.0', binary('codex'))
+  const previous = await install(path.join(home, 'codex-0.177.4', binary('codex')), 'codex-cli 0.177.4')
+  const cli = path.join(home, 'bin', binary('codex'))
+  env.LINKSENSE_CODEX_BIN = cli
+  const lookup = () => discoverRuntime('codex', { home, env, managedPaths: [current, previous] })
+  assert.deepEqual(await lookup(), { source: 'managed', path: previous, version: '0.177.4' })
+  await install(current, 'codex-cli 0.178.0')
+  assert.deepEqual(await lookup(), { source: 'managed', path: current, version: '0.178.0' })
+  await install(cli, 'codex-cli 0.172.0')
+  assert.deepEqual(await lookup(), { source: 'system', path: cli, version: '0.172.0' })
+  await install(cli, 'codex-cli 0.171.0')
+  assert.deepEqual(await lookup(), { source: 'managed', path: current, version: '0.178.0' })
 })
 
 test('old versions and unrecognized output do not expose a runnable path or raw text', async t => {
   const { home, env, install } = await fixture(t)
   const cli = path.join(home, 'bin', binary('claude'))
   env.LINKSENSE_CLAUDE_BIN = cli
-  const lookup = () => discoverRuntime('claude', { home, env, managedPath: null })
+  const lookup = () => discoverRuntime('claude', { home, env, managedPaths: [] })
   for (const version of ['2.1.256', '3.0.0']) {
     await install(cli, version + ' (Claude Code)')
     assert.deepEqual(await lookup(), { source: 'incompatible', path: null, version })
@@ -89,13 +119,15 @@ test('DSH release candidates compare numerically and an approved private install
   const cli = await install(path.join(home, 'bin', binary('dsh')), '0.2.2-rc.4')
   env.LINKSENSE_DSH_BIN = cli
   const managedPath = await install(path.join(home, 'private', binary('dsh')), '0.2.2-rc.5')
-  assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPath }), {
+  assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPaths: [managedPath] }), {
     source: 'managed', path: managedPath, version: '0.2.2-rc.5',
   })
-  await install(cli, '0.2.2-rc.10')
-  assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPath }), {
-    source: 'system', path: cli, version: '0.2.2-rc.10',
-  })
+  for (const version of ['0.2.2-rc.10', '0.3.0-rc.2']) {
+    await install(cli, version)
+    assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPaths: [managedPath] }), {
+      source: 'system', path: cli, version,
+    })
+  }
 })
 
 test('a symlink replacing a managed runtime directory cannot redirect a version probe', async t => {
@@ -105,7 +137,7 @@ test('a symlink replacing a managed runtime directory cannot redirect a version 
   const dir = path.join(home, 'runtime')
   await symlink(path.dirname(other), dir, windows ? 'junction' : 'dir')
   const managedPath = path.join(dir, binary('codex'))
-  assert.equal((await discoverRuntime('codex', { home, env, managedPath })).path, null)
+  assert.equal((await discoverRuntime('codex', { home, env, managedPaths: [managedPath] })).path, null)
   assert.deepEqual(probes, [])
 })
 
@@ -115,7 +147,7 @@ test('relative and missing overrides, directories, and non-native Codex wrappers
   const wrapper = await install(path.join(home, binary('codex')), 'codex-cli 0.177.4', Buffer.from('#!/bin/sh'))
   for (const override of ['codex', path.join(home, 'missing'), home, wrapper]) {
     env.LINKSENSE_CODEX_BIN = override
-    assert.equal((await discoverRuntime('codex', { home, env, managedPath: null })).path, null)
+    assert.equal((await discoverRuntime('codex', { home, env, managedPaths: [] })).path, null)
   }
   assert.deepEqual(probes, [])
 })
@@ -166,7 +198,7 @@ test('Windows DeepSeek Harness reads matching host and CLI manifests inside app.
   assert.equal(await inspect(), version)
   if (windows) {
     env.LINKSENSE_DSH_BIN = shim
-    assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPath: null }), {
+    assert.deepEqual(await discoverRuntime('dsh', { home, env, managedPaths: [] }), {
       source: 'system', path: shim, version,
     })
   }
@@ -193,7 +225,7 @@ test('Windows Claude Code npm shims resolve only the native executable, rejectin
   assert.deepEqual(probes, [])
   if (windows) {
     env.PATH = home
-    assert.deepEqual(await discoverRuntime('claude', { home, env, managedPath: null }), {
+    assert.deepEqual(await discoverRuntime('claude', { home, env, managedPaths: [] }), {
       source: 'system', path: cli, version: '2.1.349',
     })
     assert.deepEqual(probes, [cli])

@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { AI_HARNESS_VERSIONS } from '@linksense/ai-adapter/versions'
 import { supportedLocales } from '@linksense/shared'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
@@ -107,6 +108,7 @@ try {
     const { existsSync } = process.getBuiltinModule('node:fs')
     const { join } = process.getBuiltinModule('node:path')
     return ['react', 'mermaid', 'd3', 'react-i18next', 'react-markdown', '@openai/codex',
+      '@linksense/ai-adapter', '@ai-sdk/harness',
       'playwright', 'playwright-core', '@playwright/mcp',
       '@openai/codex-' + process.platform + '-' + process.arch,
       '@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch]
@@ -181,6 +183,7 @@ try {
   assert.equal(active.length, 1)
   assert.equal(active[0].id, 'codex')
   assert.equal(active[0].runtime.source, 'managed')
+  assert.equal(active[0].runtime.version, AI_HARNESS_VERSIONS.runtimes.codex)
   console.log('Clean install, cancellation and private Codex download passed')
   if (windows) {
     const status = await page.evaluate(() => window.linksense.computerStatus())

@@ -28,7 +28,7 @@ import { pastedImageExtension, pastedImageLimit } from '../shared/linksense'
 import { localAgentIdSchema, type AgentId, type RuntimeSummary } from '../shared/local-agents'
 import { LocalRuntimes } from './local-runtimes'
 import { discoverRuntime } from './runtime-discovery'
-import { managedRuntimePath, runtimeDownloadSize, installRuntime } from './runtime-download'
+import { managedRuntimePaths, runtimeDownloadSize, installRuntime } from './runtime-download'
 import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from './quit'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
 import { LocalCapabilities } from './local-capabilities'
@@ -229,7 +229,7 @@ function runtimeRequest(url: URL, { signal, headers }: RequestInit): Promise<Res
 
 const runtimes = new LocalRuntimes({
   discover: async agent => discoverRuntime(agent, {
-    home: capabilityDirs.home, env: process.env, managedPath: managedRuntimePath(await realpath(capabilityDirs.dataDir), agent),
+    home: capabilityDirs.home, env: process.env, managedPaths: managedRuntimePaths(await realpath(capabilityDirs.dataDir), agent),
   }),
   downloadSize: runtimeDownloadSize,
   install: (agent, signal, progress) => installRuntime(capabilityDirs.dataDir, agent, signal, progress, runtimeRequest),

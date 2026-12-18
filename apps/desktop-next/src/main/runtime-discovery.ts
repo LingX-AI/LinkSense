@@ -4,13 +4,13 @@ import { access, open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { compareAgentRuntimeVersions } from '@linksense/shared'
 import { z } from 'zod'
-import { localRuntimeVersions, type AgentId } from '../shared/local-agents.ts'
+import type { AgentId } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 
 interface DiscoveryOptions {
   home: string
   env: NodeJS.ProcessEnv
-  managedPath: string | null
+  managedPaths: readonly string[]
 }
 
 export type RuntimeDiscovery =
@@ -19,6 +19,11 @@ export type RuntimeDiscovery =
 
 const windows = process.platform === 'win32'
 const missing: RuntimeDiscovery = { source: 'missing', path: null, version: null }
+
+// Keep the tested compatibility floor independent of the managed download target.
+const minimumRuntimeVersions = {
+  codex: '0.172.0', pi: '1.10.0', dsh: '0.2.2-rc.5', claude: '2.1.257',
+} as const satisfies Record<AgentId, string>
 
 function absolute(value: string): boolean {
   return (windows ? /^[a-z]:[\\/]/iu.test(value) : path.isAbsolute(value)) && !value.includes('\0')
@@ -177,8 +182,8 @@ function probe(agent: AgentId, file: string, env: NodeJS.ProcessEnv, timeout: nu
 }
 
 export async function discoverRuntime(agent: AgentId, options: DiscoveryOptions): Promise<RuntimeDiscovery> {
-  const { home, env, managedPath } = options
-  const managed = managedPath && await executable(managedPath)
+  const { home, env, managedPaths } = options
+  const managed = await Promise.all(managedPaths.map(executable))
   const safeEnv: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, PATH: searchPath(env).join(path.delimiter), NO_COLOR: '1' }
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LOCALAPPDATA', 'APPDATA']) {
     if (env[key]) safeEnv[key] = env[key]
@@ -187,27 +192,26 @@ export async function discoverRuntime(agent: AgentId, options: DiscoveryOptions)
   const deadline = performance.now() + 3000
   let result = missing
   const installs = candidates(agent, options)
-  for (const [index, candidate] of [...installs, managedPath].entries()) {
-    if (!candidate) continue
-    const isManaged = index === installs.length
+  for (const [index, candidate] of [...installs, ...managedPaths].entries()) {
+    const isManaged = index >= installs.length
     try {
       const resolved = await executable(candidate)
       if (!resolved) continue
       // A managed release has a fixed executable location under a canonical
       // data directory. Reject swapped links and scripts before probing it.
-      if (isManaged && (resolved !== managed || path.relative(candidate, resolved) !== '' ||
+      if (isManaged && (resolved !== managed[index - installs.length] || path.relative(candidate, resolved) !== '' ||
           !await nativeBinary(resolved))) continue
       let file: string | null = resolved
       if (!isManaged && agent === 'codex') file = await nativeCodex(resolved)
       if (!isManaged && windows && agent === 'claude' && /\.cmd$/iu.test(resolved)) {
         file = await windowsClaudeBinary(resolved)
       }
-      if (!file || seen.has(file) || (!isManaged && (file === managed || path.dirname(file) === process.cwd()))) continue
+      if (!file || seen.has(file) || (!isManaged && (managed.includes(file) || path.dirname(file) === process.cwd()))) continue
       seen.add(file)
       const timeout = isManaged ? 2000 : Math.ceil(deadline - performance.now())
       if (timeout < 1) continue
       const version = await probe(agent, file, safeEnv, Math.min(timeout, 2000))
-      const minimum = agent === 'codex' ? '0.172.0' : localRuntimeVersions[agent]
+      const minimum = minimumRuntimeVersions[agent]
       if (version && version.split('.')[0] === minimum.split('.')[0] &&
           compareAgentRuntimeVersions(version, minimum) >= 0) {
         return { source: isManaged ? 'managed' : 'system', path: file, version }
