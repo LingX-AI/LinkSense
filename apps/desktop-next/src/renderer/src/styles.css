@@ -489,9 +489,6 @@ body.sidebar-resize-active * {
   cursor: text;
   user-select: text;
 }
-.nav-label.is-renameable:hover {
-  background: color-mix(in srgb, var(--ls-text) 7%, transparent);
-}
 .nav-item.is-editing {
   cursor: text;
 }
@@ -578,11 +575,8 @@ body.sidebar-resize-active * {
   justify-content: center;
   color: var(--brand);
   transform: translateY(-50%);
-  transition: opacity 0.12s ease;
-}
-.nav-working:has(> .nav-working-spinner) {
-  right: 6px;
   pointer-events: none;
+  transition: opacity 0.12s ease;
 }
 .nav-working-spinner {
   width: 10px;
@@ -591,11 +585,6 @@ body.sidebar-resize-active * {
   border-top-color: currentColor;
   border-radius: 50%;
   animation: nav-working-spin 1.4s linear infinite;
-}
-.nav-task-row:has(.nav-working-spinner) > .nav-actions { right: 2px; }
-.nav-task-row:has(.nav-working-spinner):is(:hover, :focus-within) > .nav-working,
-.nav-task-row:has(.nav-working-spinner):has(.nav-more.pill-open) > .nav-working {
-  opacity: 0;
 }
 .nav-more.recent-filter-active { color: var(--brand); background: var(--bg-selected); }
 .recent-empty { margin: 4px 10px 8px; color: var(--text-secondary); font-size: 12px; }
@@ -1301,26 +1290,8 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .recent-task .nav-item[data-location='cloud'] svg {
   color: var(--brand);
 }
-.task-inbox {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-top: 6px;
-}
-.task-inbox button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border-radius: 8px;
-  padding: 5px 8px;
-  color: var(--brand);
-  background: var(--brand-soft);
-  font-size: 12px;
-}
-.task-inbox button:hover { background: var(--bg-hover); }
-.task-inbox strong { font-variant-numeric: tabular-nums; }
 .nav-task-row:has(.nav-attention) > .nav-item {
-  padding-right: 78px;
+  padding-right: 114px;
 }
 .nav-attention, .nav-unread {
   position: absolute;
@@ -1333,17 +1304,30 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   color: var(--accent);
   font-size: 11px;
   font-weight: 600;
+  transition: opacity 0.12s ease;
+}
+.nav-attention {
+  height: 18px;
+  max-width: 96px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: #6e56cf;
+  color: #fff;
+  line-height: 18px;
 }
 .nav-unread {
+  right: 19px;
   width: 6px;
   height: 6px;
   background: var(--brand);
   border-radius: 50%;
 }
-.nav-task-row:has(.nav-actions) > .nav-unread { right: 39px; }
-.nav-task-row:has(.nav-actions):has(.nav-unread) > .nav-item { padding-right: 51px; }
-.nav-task-row:has(.nav-actions) > .nav-attention { right: 39px; }
-.nav-task-row:has(.nav-actions):has(.nav-attention) > .nav-item { padding-right: 109px; }
+/* The row menu is the highest-priority occupant of the right-hand slot: it
+   appears in place of any status indicator while hovered, focused or open. */
+.nav-task-row:has(.nav-actions):is(:hover, :focus-within) > :is(.nav-attention, .nav-working, .nav-unread),
+.nav-task-row:has(.nav-actions):has(.nav-more.pill-open) > :is(.nav-attention, .nav-working, .nav-unread) {
+  opacity: 0;
+}
 :is(.task-search, .settings-search) {
   display: flex;
   align-items: center;

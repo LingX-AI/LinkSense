@@ -25,7 +25,7 @@ import {
   Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
 } from 'lucide-react'
 import type { Project, Task } from '../../shared/protocol'
-import { mergeRecentTasks, tasksNeedingInput } from './taskStart'
+import { mergeRecentTasks } from './taskStart'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
@@ -478,7 +478,6 @@ export function Sidebar({
     () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
     [tasksByProject, cloudHistory.items, sort],
   )
-  const waiting = tasksNeedingInput(recents, waitingTaskIds)
   const filteredRecents = activeOnly ? recents.filter(row => row.location === 'local'
     ? workingTaskIds.has(row.task.id) || waitingTaskIds.has(row.task.id)
     : row.task.needs_attention || row.task.execution_status === 'running' || row.task.execution_status === 'pending') : recents
@@ -815,14 +814,6 @@ export function Sidebar({
                   ))}
                 </nav>
               )}
-              {waiting.length > 0 && (
-                <div className="task-inbox">
-                  <button type="button" onClick={() => goTo(waiting[0])}>
-                    {t('start.needsInput')} <strong>{waiting.length}</strong>
-                  </button>
-                </div>
-              )}
-
               {(recents.length > 0 || cloudHistory.failed || cloudHistory.hasMore) && (
                 <SidebarSection label={t('nav.recents')} className="recent-tasks"
                   expanded={recentsExpanded} onToggle={() => toggleSection('recents')}

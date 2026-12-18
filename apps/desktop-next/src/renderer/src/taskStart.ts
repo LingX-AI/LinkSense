@@ -70,13 +70,6 @@ export function canSteerLocal(input: {
     && !input.blocked && input.attachmentCount === 0
 }
 
-export function tasksNeedingInput(
-  items: readonly RecentTask[],
-  waitingIds: ReadonlySet<string>,
-): RecentTask[] {
-  return items.filter(item => item.location === 'local' ? waitingIds.has(item.task.id) : item.task.needs_attention)
-}
-
 export function preserveManualCloudTitle<T extends Pick<LinkSenseCloudConversation, 'title' | 'title_source'>>(
   incoming: T,
   previous: { title: string | null; title_source?: LinkSenseCloudConversation['title_source'] } | undefined,

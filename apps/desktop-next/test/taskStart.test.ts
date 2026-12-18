@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCloudPage, tasksNeedingInput, mergeRecentTasks, appendSuggestion, canSteerLocal, greetingPeriod, localTaskAgent } from '../src/renderer/src/taskStart.ts'
+import { mergeCloudPage, mergeRecentTasks, appendSuggestion, canSteerLocal, greetingPeriod, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
 import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspaceShortcuts.ts'
 
@@ -126,13 +126,14 @@ test('switching execution location preserves prior text, including edits and int
   assert.equal(combineDraftText('', ''), '')
 })
 
-test('the needs-input shortcut includes pending local and cloud tasks without counting completed results', () => {
+test('recent rows retain their own unread or attention state after merging', () => {
   const entries = mergeRecentTasks({ team: [local] }, [
     { ...cloud, has_unread_completion: true },
     { ...cloud, id: 'approval', needs_attention: true },
   ], '', 'recent')
-  assert.deepEqual(tasksNeedingInput(entries, new Set([local.id])).map(row => row.key), ['cloud:approval', 'local:same'])
-  assert.deepEqual(tasksNeedingInput(entries, new Set()).map(row => row.key), ['cloud:approval'])
+  assert.deepEqual(entries.filter(row => row.location === 'cloud' && row.task.needs_attention)
+    .map(row => row.key), ['cloud:approval'])
+  assert.equal(entries.some(row => row.location === 'cloud' && row.task.has_unread_completion), true)
 })
 
 test('new cloud results do not displace history after loading more and returning focus', () => {
