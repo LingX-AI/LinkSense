@@ -36,8 +36,12 @@ const responseProvider = z.object({
   env_http_headers: z.never().optional(),
 })
 
+export function cliModelConfigPath(directory: string, agent: 'codex' | 'claude'): string {
+  return path.join(directory, agent === 'codex' ? 'config.toml' : 'settings.json')
+}
+
 async function readCodex(directory: string): Promise<{ summary: CliModelSummary; args: string[]; customModel?: string }> {
-  const text = await readLocalConfig(path.join(directory, 'config.toml'))
+  const text = await readLocalConfig(cliModelConfigPath(directory, 'codex'))
   if (text === null) return { summary: {}, args: [] }
   const config = codexSettings.parse(parse(text))
   const { model, model_reasoning_effort: effort, model_provider: provider } = config
@@ -85,7 +89,7 @@ const claudeSettings = z.object({
 })
 
 async function readClaude(directory: string, env: NodeJS.ProcessEnv): Promise<CliModelSummary> {
-  const text = await readLocalConfig(path.join(directory, 'settings.json'))
+  const text = await readLocalConfig(cliModelConfigPath(directory, 'claude'))
   const settings = claudeSettings.parse(text === null ? {} : JSON.parse(text))
   const field = (name: string) => env[name] ?? settings.env?.[name]
   const id = claudeId.nullish().parse(field('ANTHROPIC_MODEL') ?? settings.model)

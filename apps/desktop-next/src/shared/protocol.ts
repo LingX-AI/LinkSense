@@ -521,6 +521,7 @@ export interface LinkSenseApi {
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
+  revealAgentModelConfig(agent: 'codex' | 'claude'): Promise<void>
   installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
   cancelLocalRuntime(agent: AgentId): Promise<void>
   onRuntimeProgress(handler: (progress: RuntimeProgress) => void): () => void

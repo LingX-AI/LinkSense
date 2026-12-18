@@ -9,7 +9,8 @@ import type {
 } from '../../shared/protocol'
 import type { DraftState } from './providerForm'
 import { ModelProviderSettings } from './ModelProviderSettings'
-import { localRuntimeError } from './modelPresentation'
+import { sharedEndpointFor, type ModelProviderSummary } from '../../shared/model-providers'
+import { agentRecoveryLabels, agentSettingsIssue, type AgentRecoveryAction } from './localAgentPresentation'
 import { UpdateSettings } from './UpdateSettings'
 import { DesktopHandoffSettings } from './DesktopHandoffSettings'
 import { AppearanceSettings } from './AppearanceSettings'
@@ -33,6 +34,8 @@ interface Props {
   onChooseDefault: (id: AgentId) => void
   enabled: Record<AgentId, boolean>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
+  defaultModelProvider?: ModelProviderSummary | null
+  onRecoverAgent: (agent: AgentId, action: AgentRecoveryAction) => void
   scanning: boolean
   providerChangesLocked: boolean
   theme: ThemePreference
@@ -55,6 +58,8 @@ export function Settings({
   onChooseDefault,
   enabled,
   statusByAgent,
+  defaultModelProvider,
+  onRecoverAgent,
   scanning,
   providerChangesLocked,
   theme,
@@ -69,27 +74,6 @@ export function Settings({
   onDraftStateChange,
 }: Props) {
   const { t } = useTranslation()
-  const providerDescription = (agent: Agent) =>
-    agent.id === 'pi' ? t(agent.available ? 'models.piAccount' : 'models.piSetup') :
-    agent.id === 'dsh' ? t(agent.available ? 'models.dshAccount' : 'models.dshSetup') :
-    agent.available
-      ? t('settings.localProviders.uses', { name: agent.name })
-      : t('settings.localProviders.install', { name: agent.name })
-  const providerStatus = (
-    agent: Agent,
-    isEnabled: boolean,
-    status: AgentStatus | null | undefined,
-  ) => {
-    if (agent.runtime?.source === 'incompatible') return t('runtimeSetup.incompatible')
-    if (!agent.available) return t('settings.localProviders.notInstalled')
-    if (!isEnabled) return t('settings.localProviders.disabled')
-    if (status?.state === 'starting') return t('settings.localProviders.starting')
-    if (status?.state === 'exited') {
-      return t('settings.localProviders.needsAttention')
-    }
-    if (status?.state === 'ready') return t('settings.localProviders.ready')
-    return t('settings.localProviders.installed')
-  }
   const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -190,67 +174,70 @@ export function Settings({
             title={t('settings.localProviders.heading')}
           >
             <div className="settings-card">
-              {agents.map((agent) => {
+              {agents.map(agent => {
                 const isEnabled = enabled[agent.id]
                 const status = statusByAgent[agent.id]
-                const statusLabel = providerStatus(agent, isEnabled, status)
+                const issue = agentSettingsIssue(agent, isEnabled, status, defaultModelProvider)
+                const usesSharedDefault = defaultModelProvider && sharedEndpointFor(agent.id, defaultModelProvider)
+                const incompatible = agent.runtime?.source === 'incompatible'
+                const installed = agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
+                const issueText = issue && t(issue.messageKey)
                 return (
                   <div className="settings-row provider-row" key={agent.id}>
                     <div className="settings-copy">
-                      <strong>{agent.name}</strong>
-                      <span>{agent.available && agent.cliModel?.unreadable
-                        ? t('models.cliUnreadable', { name: agent.name })
-                        : agent.available && agent.cliModel?.model
-                          ? t('models.cliDefault', { model: agent.cliModel.model })
-                          : providerDescription(agent)}</span>
+                      <span className="settings-provider-name">
+                        <strong>{agent.name}</strong>
+                        {isEnabled && agent.available && localDefault === agent.id &&
+                          <span className="settings-badge">{t('models.defaultAgent')}</span>}
+                      </span>
                       {agent.runtime?.version && <span>
                         {t(agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
                           { version: agent.runtime.version })}
                       </span>}
-                      {isEnabled && agent.available && localDefault === agent.id && <span>{t('models.selectedRuntime')}</span>}
-                      {status?.state === 'exited' && status.detail && (
-                        <span className="provider-error">{agent.id === 'dsh'
-                          ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
-                          : localRuntimeError(status.detail, t)}</span>
-                      )}
+                      {agent.available && !usesSharedDefault && agent.cliModel?.model &&
+                        <span>{t('settings.localProviders.nativeModel', { model: agent.cliModel.model })}</span>}
+                      {!agent.available && <span className={incompatible || installed ? 'provider-error' : undefined}>
+                        {t(incompatible ? 'runtimeSetup.incompatible' : installed
+                          ? 'settings.localProviders.runtimeUnavailable' : 'settings.localProviders.notInstalled')}
+                      </span>}
+                      {agent.available && isEnabled && status?.state === 'starting' &&
+                        <span role="status">{t('settings.localProviders.starting')}</span>}
+                      {issue && <div className="provider-diagnostic">
+                        <span className="provider-error" role="alert">
+                          {issue.scope === 'conversation' ? t('settings.localProviders.conversationIssue', { reason: issueText }) : issueText}
+                        </span>
+                        <div className="provider-recovery-actions">
+                          {issue.actions.map(action => (
+                            <button key={action} type="button" className="settings-action"
+                              disabled={action === 'retry' && (scanning || providerChangesLocked)}
+                              aria-label={t('settings.localProviders.agentAction', { name: agent.name, action: t(agentRecoveryLabels[action]) })}
+                              onClick={() => onRecoverAgent(agent.id, action)}>
+                              {t(agentRecoveryLabels[action])}
+                            </button>
+                          ))}
+                        </div>
+                      </div>}
                     </div>
-                    <div className="provider-control">
-                      <span
-                        className={`provider-status${status?.state === 'exited' ? ' is-error' : ''}`}
+                    {agent.available ? (
+                      <button type="button" role="switch"
+                        className={`settings-switch${isEnabled ? ' is-on' : ''}`}
+                        aria-label={t(isEnabled ? 'settings.localProviders.disableProvider' : 'settings.localProviders.enableProvider',
+                          { name: agent.name })}
+                        aria-checked={isEnabled}
+                        disabled={providerChangesLocked}
+                        onClick={() => onEnabledChange(agent.id, !isEnabled)}
                       >
-                        {statusLabel}
-                      </span>
-                      {agent.available ? (
-                        <button
-                          type="button"
-                          role="switch"
-                          className={`settings-switch${isEnabled ? ' is-on' : ''}`}
-                          aria-label={
-                            isEnabled
-                              ? t('settings.localProviders.disableProvider', {
-                                  name: agent.name,
-                                })
-                              : t('settings.localProviders.enableProvider', {
-                                  name: agent.name,
-                                })
-                          }
-                          aria-checked={isEnabled}
-                          disabled={providerChangesLocked}
-                          onClick={() => onEnabledChange(agent.id, !isEnabled)}
-                        >
-                          <span className="settings-switch-knob" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="settings-action"
-                          data-tooltip-ignore="true"
-                          onClick={() => onOpenSetup(agent.id)}
-                        >
-                          {t(agent.runtime?.downloadBytes ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide')}
-                        </button>
-                      )}
-                    </div>
+                        <span className="settings-switch-knob" />
+                      </button>
+                    ) : (
+                      <button type="button" className="settings-action"
+                        data-tooltip-ignore="true"
+                        disabled={installed && scanning}
+                        onClick={() => installed ? onRescan() : onOpenSetup(agent.id)}>
+                        {t(installed ? 'settings.localProviders.rescan' : agent.runtime?.downloadBytes
+                          ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide')}
+                      </button>
+                    )}
                   </div>
                 )
               })}

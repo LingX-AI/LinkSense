@@ -233,6 +233,7 @@ const api: LinkSenseApi = {
   codexCapabilities(projectPath = null) {
     return ipcRenderer.invoke('codex:capabilities', projectPath)
   },
+  revealAgentModelConfig: agent => ipcRenderer.invoke('runtime:reveal-model-config', agent),
   installLocalRuntime: agent => ipcRenderer.invoke('runtime:install', agent),
   cancelLocalRuntime: agent => ipcRenderer.invoke('runtime:cancel', agent),
   onRuntimeProgress(handler) {

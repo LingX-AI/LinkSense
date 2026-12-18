@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { cliModelSummaries, codexModelDefaults, localAgentList } from '../src/main/cli-models.ts'
+import { cliModelConfigPath, cliModelSummaries, codexModelDefaults, localAgentList } from '../src/main/cli-models.ts'
 import { resolveCodexModelConfig, saveModelProviderSettings } from '../src/main/model-providers.ts'
 import { saveServerModel } from '../src/main/server-model.ts'
 import { claudeModelChoices } from '../src/main/runtime/claude.ts'
@@ -18,6 +18,12 @@ async function fixture(t: TestContext) {
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
   return { codex: home, claude: home, dataDir: join(home, 'app'), home }
 }
+
+test('the recovery action reveals the same native configuration file that is scanned', async t => {
+  const dirs = await fixture(t)
+  assert.equal(cliModelConfigPath(dirs.codex, 'codex'), join(dirs.codex, 'config.toml'))
+  assert.equal(cliModelConfigPath(dirs.claude, 'claude'), join(dirs.claude, 'settings.json'))
+})
 
 test('a stale core inventory cannot advertise an incompatible or unscanned CLI', async t => {
   const paths = await fixture(t)
@@ -132,6 +138,21 @@ test('invalid endpoint credentials cannot enter arguments or fall through to a d
   await writeFile(join(dirs.codex, 'config.toml'), 'model="private"\nopenai_base_url="https://bad.example/?token=private"')
   await assert.rejects(codexModelDefaults(dirs.codex), /CLI_MODEL_CONFIG_INVALID/)
   assert.deepEqual((await cliModelSummaries(dirs, {})).codex, { unreadable: true })
+})
+
+test('Codex preserves native and shared configuration failures', async t => {
+  const dirs = await fixture(t)
+  for (const code of ['CLI_MODEL_CONFIG_INVALID', 'MODEL_PROVIDER_SETTINGS_UNREADABLE']) {
+    const driver = new CodexDriver({
+      part() {}, event() {}, config() {},
+      request: async () => ({ error: code }),
+    }, undefined, { LINKSENSE_DATA_DIR: dirs.dataDir })
+    try {
+      await assert.rejects(driver.open({ cwd: dirs.home }), { message: code })
+    } finally {
+      driver.close()
+    }
+  }
 })
 
 test('a named gateway uses only its selected entry, never LinkSense internal environment keys', async t => {

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { z } from 'zod'
 import { contextCompactedEvent } from '../../shared/context-usage.ts'
-import { magpieFailureSchema } from '../../shared/model-providers.ts'
+import { runtimeModelFailureSchema } from '../../shared/model-providers.ts'
 import { JsonRpcProcess } from './json-rpc.ts'
 import { outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
 import { codexApproval } from './approval.ts'
@@ -137,11 +137,8 @@ export class CodexDriver implements NativeDriver {
     const reply = env.LINKSENSE_DATA_DIR
       ? await this.sink.request('model-provider.resolve', {}, AbortSignal.timeout(60_000))
       : { args: [], apiKey: null }
-    if (object(reply).error) {
-      const failure = magpieFailureSchema.safeParse(object(reply).error)
-      if (failure.success) throw new Error(failure.data)
-      if (object(reply).error === 'MODEL_PROVIDER_INCOMPATIBLE') throw new Error('MODEL_PROVIDER_INCOMPATIBLE')
-    }
+    const failure = runtimeModelFailureSchema.safeParse(object(reply).error)
+    if (failure.success) throw new Error(failure.data)
     const resolved = codexModelConfigSchema.safeParse(reply)
     if (!resolved.success) throw new Error('MODEL_PROVIDER_KEY_UNAVAILABLE')
     const modelConfig = resolved.data

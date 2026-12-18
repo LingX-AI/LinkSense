@@ -2,6 +2,7 @@ import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
 import { displayedCurrentModel, localRuntimeError, nativeSharedModelValue } from './modelPresentation'
+import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -153,10 +154,11 @@ const PROJECTLESS_TASKS = '__projectless'
 const SIDEBAR_KEY = 'linksense.sidebar'
 const PROVIDERS_ENABLED_KEY = 'linksense.providers.enabled'
 const DEFAULT_PROVIDER_KEY = 'linksense.providers.default'
+const DSH_DESKTOP_GUIDE = 'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md'
 const PROVIDER_SETUP_URLS: Record<AgentId, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
-  dsh: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command',
+  dsh: `${DSH_DESKTOP_GUIDE}#terminal-command`,
   pi: 'https://pi.dev/',
 }
 
@@ -297,6 +299,7 @@ export function App() {
   const sourceSwitches = useRef(new Map<string, { providerId: string; modelId?: string; retried: boolean }>())
   const [commands, setCommands] = useState<Record<string, AvailableCommand[]>>({})
   const configRequests = useRef(new Set<string>())
+  const connectionRetries = useRef(new Set<string>())
   const configPreferenceSync = useRef(new Set<string>())
   const [compactingSessions, setCompactingSessions] = useState<ReadonlyMap<string, number>>(new Map())
   const [configuringSessions, setConfiguringSessions] = useState<ReadonlySet<string>>(new Set())
@@ -981,7 +984,7 @@ export function App() {
     if (!taskId || !agent || taskId !== preparedTask || cloudOpen) return
     const status = statuses[pairKey(taskId, agent)]
     if (status?.state === 'exited' && (magpieFailureSchema.safeParse(status.detail).success ||
-        status.detail?.startsWith('MODEL_PROVIDER_'))) {
+        status.detail?.startsWith('MODEL_PROVIDER_') || status.detail === 'CLI_MODEL_CONFIG_INVALID')) {
       request('agent.connect', { task_id: taskId, agent }).catch(fail)
     }
   })
@@ -1671,9 +1674,12 @@ export function App() {
   const statusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId
     ? Object.fromEntries(available.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
     : {}
-  const providerStatusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId
-    ? Object.fromEntries(agents.map((a) => [a.id, statuses[pairKey(taskId, a.id)] ?? null]))
+  const providerStatusByAgent: Partial<Record<AgentId, AgentStatus | null>> = taskId && agent && !cloudOpen
+    ? { [agent]: statuses[pairKey(taskId, agent)] ?? null }
     : {}
+  const defaultModelProvider = modelProviders
+    ? modelProviders.providers.find(item => item.id === modelProviders.activeId) ?? null
+    : undefined
   const activeResponse = messages.findLast(message => message.status === 'streaming')
   const streaming = !!activeResponse || (!!taskId && workingTasks.has(taskId))
   useEffect(() => {
@@ -1897,6 +1903,33 @@ export function App() {
     setSettingsCategory(category)
     if (!fromHistory) recordNavigation({ kind: 'settings' })
     setActiveView('settings')
+  }
+  const recoverAgent = (target: AgentId, action: AgentRecoveryAction) => {
+    switch (action) {
+      case 'models':
+        if (activeView === 'settings') changeSettings('models')
+        else openDesktopSettings('models')
+        break
+      case 'config':
+        if (target === 'codex' || target === 'claude') {
+          void window.linksense.revealAgentModelConfig(target).catch(() => setError(t('settings.localProviders.configOpenFailed')))
+        }
+        break
+      case 'login-guide':
+        void browser.open(target === 'dsh' ? `${DSH_DESKTOP_GUIDE}#startup-onboarding` : PROVIDER_SETUP_URLS[target]).catch(fail)
+        break
+      case 'retry': {
+        if (!taskId || taskRef.current !== taskId || agent !== target || cloudOpen || workingTasks.has(taskId)) return
+        const key = pairKey(taskId, target)
+        if (statuses[key]?.state === 'starting' || connectionRetries.current.has(key) || configuringSessions.has(key)) return
+        connectionRetries.current.add(key)
+        setError(null)
+        void request('agent.connect', { task_id: taskId, agent: target })
+          .catch(fail)
+          .finally(() => connectionRetries.current.delete(key))
+        break
+      }
+    }
   }
   const openPage = (view: AppHistoryPage) => {
     setEditingMessage(null)
@@ -2157,6 +2190,8 @@ export function App() {
               )}
               onConnect={() => setSettingsCategory('connection')}
               statusByAgent={providerStatusByAgent}
+              defaultModelProvider={defaultModelProvider}
+              onRecoverAgent={recoverAgent}
               scanning={scanningProviders}
               providerChangesLocked={workingTasks.size > 0}
               theme={theme}
@@ -2260,6 +2295,7 @@ export function App() {
                       onBrowseKnowledge={browseKnowledge}
                       onManageModels={() => openDesktopSettings('models')}
                       onManageAgents={() => openDesktopSettings('device')}
+                      onRecoverAgent={recoverAgent}
                       onSetupAgent={id => showSetup(id, draft && taskId ? taskId : undefined)}
                       onPrepare={() => setPreparedTask(taskId)}
                       canSteer={canSteerLocal({

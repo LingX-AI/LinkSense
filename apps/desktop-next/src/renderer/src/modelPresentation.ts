@@ -1,19 +1,12 @@
 import type { AgentConfigOption, AgentId, Attachment } from '../../shared/protocol'
+import { knownAgentFailure } from './localAgentPresentation.ts'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 type Choice = SelectOption['options'][number]
 
 export function localRuntimeError(message: string, t: (key: string) => string): string {
-  if (message === 'PI_UNAVAILABLE') return t('models.piFailed')
-  if (message === 'MAGPIE_UNAVAILABLE') return t('models.magpieOffline')
-  if (message === 'MAGPIE_MODEL_MISSING') return t('models.magpieMissing')
-  if (message === 'DSH_ACCOUNT_REQUIRED') return t('models.dshLogin')
-  if (message === 'DSH_UNAVAILABLE') return t('models.dshFailed')
-  if (message.includes('MODEL_PROVIDER_INCOMPATIBLE')) return t('models.sharedIncompatible')
-  if (message.includes('MODEL_PROVIDER_MODEL_MISSING')) return t('models.sharedMissing')
-  if (message.includes('MODEL_PROVIDER_DRAFT_ONLY')) return t('models.sharedDraftOnly')
-  if (message.includes('MODEL_PROVIDER_KEY_UNAVAILABLE')) return t('models.keyUnavailable')
-  if (message.includes('MODEL_PROVIDER_SAVE_FAILED')) return t('providerForm.saveFailed')
+  const failure = knownAgentFailure(message)
+  if (failure) return t(failure.messageKey)
   if (message === 'CLAUDE_EFFORT_NOT_APPLIED') return t('chat.model.save')
   if (message === 'CONTEXT_COMPACTION_UNAVAILABLE') return t('contextUsage.updateFailed')
   return message

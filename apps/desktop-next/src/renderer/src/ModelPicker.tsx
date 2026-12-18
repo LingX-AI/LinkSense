@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { agentConnectionIssue } from './localAgentPresentation'
 import type { Agent, AgentConfigOption, AgentConfigSelectOption, AgentId, AgentStatus } from '../../shared/protocol'
 import { sharedEndpointFor, type ModelProviderSummary } from '../../shared/model-providers'
 import { configuredModels } from './providerForm'
@@ -113,8 +114,11 @@ export function ModelPicker({
   const selected = currentShared && provider ? sharedKey(provider.id, currentShared.id) : current?.value
   const effort = findSelect(options, 'thought_level')
   const fast = options?.find(isFastOption)
+  const connection = statusByAgent[agent]
+  const issue = agentConnectionIssue(connection)
   const status = !hasChat ? t('chat.model.addProject')
-    : statusByAgent[agent]?.state === 'exited' ? t('chat.model.unavailableAgent', { name })
+    : issue ? t(issue.messageKey)
+    : connection?.state === 'exited' ? t('settings.localProviders.connectionIdle')
     : !options ? t('chat.model.startingAgent', { name })
     : !choices.length ? t('chat.model.notAvailable') : undefined
 

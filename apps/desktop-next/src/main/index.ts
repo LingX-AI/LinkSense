@@ -94,7 +94,7 @@ import type { NotificationPreferences } from '../shared/notification-preferences
 import { resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
-import { localAgentList } from './cli-models'
+import { cliModelConfigPath, localAgentList } from './cli-models'
 import {
   applyModelProviderInput,
   discoverModelProviderModels,
@@ -119,7 +119,7 @@ import {
   createSystemPowerLifecycle,
   type PowerLifecycle,
 } from './power'
-import { magpieFailureSchema, sharedModelSelectionSchema, type LinkSenseServerModel } from '../shared/model-providers'
+import { runtimeModelFailureSchema, sharedModelSelectionSchema, type LinkSenseServerModel } from '../shared/model-providers'
 import type {
   LinkSenseCapabilityListInput,
   LinkSenseMarketplaceListInput,
@@ -598,10 +598,8 @@ function startCore(): CoreClient {
         .then(result => { if (generation === coreGeneration) client.respond(id, result) })
         .catch(error => {
           if (generation !== coreGeneration) return
-          const code = error instanceof Error ? error.message : ''
-          client.respond(id, { error: magpieFailureSchema.safeParse(code).success ||
-            ['MODEL_PROVIDER_INCOMPATIBLE', 'MODEL_PROVIDER_MODEL_MISSING'].includes(code)
-            ? code : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
+          const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
+          client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
         })
       return
     }
@@ -616,12 +614,8 @@ function startCore(): CoreClient {
           if (generation !== coreGeneration) return
           // Core maps an RPC error to cancellation. Keep actionable local failures
           // as an explicit, redacted result for the private worker.
-          const code = error instanceof Error ? error.message : ''
-          if (magpieFailureSchema.safeParse(code).success || code === 'MODEL_PROVIDER_INCOMPATIBLE') {
-            client.respond(id, { error: code })
-          } else {
-            client.respondError(id, -32000, code === 'CLI_MODEL_CONFIG_INVALID' ? code : 'MODEL_PROVIDER_KEY_UNAVAILABLE')
-          }
+          const failure = runtimeModelFailureSchema.safeParse(error instanceof Error ? error.message : '')
+          client.respond(id, { error: failure.success ? failure.data : 'MODEL_PROVIDER_KEY_UNAVAILABLE' })
         })
       return
     }
@@ -1138,6 +1132,18 @@ ipcMain.handle('file:reveal', async (_event, task: unknown, reference: unknown) 
   const file = await resolveProjectFile(await fileRoot(task), reference)
   if (!file) throw new Error('File is not available in the active project')
   shell.showItemInFolder(file.path)
+})
+
+ipcMain.handle('runtime:reveal-model-config', async (event, id: unknown) => {
+  assertBrowserSender(event)
+  const agent = z.enum(['codex', 'claude']).parse(id)
+  const file = cliModelConfigPath(capabilityDirs[agent], agent)
+  if (existsSync(file)) {
+    shell.showItemInFolder(file)
+  } else {
+    const error = await shell.openPath(capabilityDirs[agent])
+    if (error) throw new Error('CLI_MODEL_CONFIG_UNAVAILABLE')
+  }
 })
 
 ipcMain.handle('runtime:install', async (event, id: unknown) => {

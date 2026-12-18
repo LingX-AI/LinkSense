@@ -1622,8 +1622,23 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .desktop-settings .settings-copy .provider-error {
   max-width: 100%;
-  white-space: normal;
   color: var(--danger);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.desktop-settings .provider-row .settings-copy {
+  overflow-wrap: anywhere;
+}
+.desktop-settings .provider-diagnostic {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+.desktop-settings .provider-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .desktop-settings .settings-action,
 .instance-editor .settings-action,
@@ -2030,20 +2045,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .settings-theme-option input:checked + .settings-theme-choice .settings-theme-radio {
   border: 5px solid var(--ls-primary);
 }
-.desktop-settings .provider-control {
-  min-width: 0;
-  max-width: 100%;
-  width: auto;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: 8px;
-}
-.desktop-settings .provider-status {
-  min-width: 0;
-  max-width: 100%;
-  font-size: 13px;
-  white-space: normal;
-}
 .settings-capability-summary {
   display: flex;
   flex-wrap: wrap;
@@ -2097,9 +2098,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   }
   .settings-theme-preview {
     aspect-ratio: 2.3;
-  }
-  .desktop-settings .provider-control {
-    justify-content: start;
   }
   .settings-runtime-actions {
     margin-inline-start: 0;
@@ -2321,27 +2319,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   margin-top: 2px;
   color: var(--text-secondary);
   font-size: 13.5px;
-}
-.settings-copy .provider-error {
-  max-width: 680px;
-  overflow: hidden;
-  color: var(--danger);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.provider-control {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-}
-.provider-status {
-  color: var(--text-tertiary);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.provider-status.is-error {
-  color: var(--danger);
 }
 .settings-switch {
   position: relative;

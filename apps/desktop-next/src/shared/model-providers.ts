@@ -37,6 +37,14 @@ export const sharedModelSelectionSchema = z.strictObject({
 })
 
 export const magpieFailureSchema = z.enum(['MAGPIE_UNAVAILABLE', 'MAGPIE_MODEL_MISSING'])
+export const runtimeModelFailureSchema = z.enum([
+  ...magpieFailureSchema.options,
+  'CLI_MODEL_CONFIG_INVALID',
+  'MODEL_PROVIDER_INCOMPATIBLE',
+  'MODEL_PROVIDER_MODEL_MISSING',
+  'MODEL_PROVIDER_SETTINGS_UNREADABLE',
+  'MODEL_PROVIDER_KEY_UNAVAILABLE',
+])
 
 // Native Codex accepts provider-advertised effort identifiers, including
 // "none" and "persistent", outside the LinkSense server's own preference enum.

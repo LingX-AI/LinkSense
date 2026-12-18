@@ -26,7 +26,8 @@ import {
 } from './ComposerInput'
 import { Menu, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
-import { blocksImageInput, localRuntimeError, selectableEfforts } from './modelPresentation'
+import { blocksImageInput, selectableEfforts } from './modelPresentation'
+import { agentConnectionIssue, agentRecoveryLabels, type AgentRecoveryAction } from './localAgentPresentation'
 import { TaskSuggestions } from './TaskWelcome'
 import { TaskLocationPicker } from './ExecutionModeSwitch'
 import { TaskAgentPicker } from './TaskAgentPicker'
@@ -141,6 +142,7 @@ interface Props {
   onBrowseKnowledge: () => void
   onManageModels: () => void
   onManageAgents: () => void
+  onRecoverAgent: (id: AgentId, action: AgentRecoveryAction) => void
   onSetupAgent: (id: AgentId) => void
   onChooseCloud: (text: string) => void
   canSteer: boolean
@@ -180,6 +182,7 @@ export function Composer({
   onBrowseKnowledge,
   onManageModels,
   onManageAgents,
+  onRecoverAgent,
   onSetupAgent,
   canSteer,
   runningMessageAction,
@@ -306,8 +309,10 @@ export function Composer({
   }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
   const imageBlocked = blocksImageInput(agent, model, [...attachments, ...annotationAttachments])
   const accountPending = (agent === 'dsh' || agent === 'pi') && (status?.state !== 'ready' || !model)
+  const connectionIssue = agentConnectionIssue(status)
   const gatewayError = status?.state === 'exited' && status.detail &&
-    (magpieFailureSchema.safeParse(status.detail).success || status.detail.startsWith('MODEL_PROVIDER_')) ? status.detail : null
+    (magpieFailureSchema.safeParse(status.detail).success || status.detail.startsWith('MODEL_PROVIDER_') ||
+      status.detail === 'CLI_MODEL_CONFIG_INVALID') ? status.detail : null
   const unavailable = noAgent || accountPending || !!gatewayError || needsChat || configuring || imageBlocked || cancelling
   const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
     (!!text.trim() || quotes.length > 0)
@@ -473,21 +478,16 @@ export function Composer({
     return []
   })
 
-  const hint =
-    gatewayError ? localRuntimeError(gatewayError, t) :
-    noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName }) :
-    agent === 'pi' && (status?.state === 'exited' || (status?.state === 'ready' && !select('model')))
-      ? t('models.piFailed') :
-    accountPending && status?.state === 'exited'
-      ? t(status.detail === 'DSH_ACCOUNT_REQUIRED' ? 'models.dshLogin' : 'models.dshFailed')
-      : !draft && agentInfo && options === null
-      ? status?.state === 'exited'
-        ? t('chat.composer.agentExited', {
-            name: agentInfo.name,
-            detail: status.detail ? `: ${status.detail}` : '',
-          })
-        : t('chat.composer.startingAgent', { name: agentInfo.name })
-      : null
+  const missingPiModel = agent === 'pi' && status?.state === 'ready' && !model
+  const idleSession = status?.state === 'exited' && !connectionIssue && (accountPending || !draft && options === null)
+  const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
+    : connectionIssue ? t(connectionIssue.messageKey)
+    : missingPiModel ? t('models.piFailed')
+    : idleSession ? t('settings.localProviders.connectionIdle')
+    : !draft && agentInfo && options === null && status?.state !== 'exited'
+      ? t('chat.composer.startingAgent', { name: agentInfo.name }) : null
+  const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
+    (idleSession ? ['retry'] : missingPiModel ? ['models'] : [])
 
   const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const modeKind = currentMode?.kind ?? currentMode?.value
@@ -537,13 +537,20 @@ export function Composer({
         )}
         {hint && (
           <p
-            className={`composer-hint${status?.state === 'exited' ? ' is-error' : ''}`}
-            role={status?.state === 'exited' ? 'alert' : 'status'}
+            className={`composer-hint${connectionIssue || missingPiModel ? ' is-error' : ''}`}
+            role={connectionIssue || missingPiModel ? 'alert' : 'status'}
           >
             {hint}
             {noAgent && <button className="runtime-link" type="button" onClick={onManageAgents}>
               {t('start.manageAgents')}
             </button>}
+            {agent && hintActions.map(action => (
+              <button key={action} className="runtime-link" type="button"
+                disabled={action === 'retry' && (configuring || submitting || streaming || cancelling)}
+                onClick={() => onRecoverAgent(agent, action)}>
+                {t(agentRecoveryLabels[action])}
+              </button>
+            ))}
           </p>
         )}
 
