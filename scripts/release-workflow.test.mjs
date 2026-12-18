@@ -12,6 +12,66 @@ const root = path.resolve(import.meta.dirname, "..")
 const workflow = readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8")
 const { parse } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml")
 
+test("PR and release runner budgets leave room for main and macOS", () => {
+  const readWorkflow = name => parse(readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8"))
+  const ci = readWorkflow("ci")
+  const security = readWorkflow("security")
+  const platforms = readWorkflow("installer-platforms")
+  const dependencies = readWorkflow("dependency-actions-smoke")
+  const requirePrQueue = (job, group) => {
+    assert.equal(job.concurrency.queue, "max")
+    assert.match(job.concurrency.group, /github\.event_name == 'pull_request'/u)
+    assert.ok(job.concurrency.group.includes("'" + group + "'"), job.concurrency.group)
+    assert.match(job.concurrency.group, /github\.run_id/u)
+  }
+  for (const source of [ci, security, platforms, dependencies]) {
+    assert.equal(source.concurrency["cancel-in-progress"], true)
+  }
+  requirePrQueue(ci.jobs.static, "linksense-pr-static")
+  requirePrQueue(ci.jobs.backend_unit, "linksense-pr-backend")
+  requirePrQueue(ci.jobs.verify, "linksense-pr-static")
+  assert.deepEqual(ci.jobs.web_pr_unit.concurrency, { group: "linksense-pr-web-control", queue: "max" })
+  assert.deepEqual(ci.jobs.web_pr_shards.concurrency, {
+    group: "${{ contains(fromJSON('[0,3]'), strategy.job-index) && 'linksense-pr-web-control'\n    || format('linksense-pr-web-{0}', contains(fromJSON('[1,4]'), strategy.job-index)) }}",
+    queue: "max",
+  })
+  assert.equal(ci.jobs.web_pr_shards.strategy["max-parallel"], 3)
+  assert.equal(ci.jobs.web_unit.strategy["max-parallel"], 3)
+  assert.equal(ci.jobs.integration.strategy["max-parallel"], 2)
+
+  for (const id of ["secret-scan", "production-audit", "dependency-review"]) {
+    requirePrQueue(security.jobs[id], "linksense-pr-audit")
+  }
+  requirePrQueue(security.jobs.codeql, "linksense-pr-codeql")
+  for (const job of [
+    platforms.jobs["gateway-routing"], platforms.jobs["native-scripts"], platforms.jobs["distribution-scripts"],
+    dependencies.jobs.build, dependencies.jobs.download,
+  ]) {
+    requirePrQueue(job, "linksense-pr-platform")
+  }
+  const native = platforms.jobs["native-scripts"]
+  assert.match(native.concurrency.group, /startsWith\(matrix\.runner, 'macos-'\) && format\('linksense-installer-\{0\}-\{1\}', github\.event_name == 'pull_request' && 'pr' \|\| 'main', matrix\.runner\)/u)
+  assert.deepEqual(native.strategy.matrix.runner.slice(0, 2), ["macos-15", "macos-15-intel"])
+  assert.equal(native.strategy["max-parallel"], 3)
+  assert.equal(platforms.jobs["distribution-scripts"].strategy["max-parallel"], 2)
+
+  for (const [file, limits] of [
+    ["release", { images: 3, "installation-smoke": 4 }],
+    ["release-agent-runtime", {}],
+    ["release-agent-packages", {}],
+    ["maintain-baselines", { build: 4 }],
+    ["verify-application-images", { build: 4 }],
+    ["image-preflight", {}],
+    ["installer-smoke", { ubuntu: 4 }],
+  ]) {
+    const source = readWorkflow(file)
+    assert.deepEqual(source.concurrency, { group: "linksense-release", queue: "max", "cancel-in-progress": false }, file)
+    for (const [job, limit] of Object.entries(limits)) {
+      assert.equal(source.jobs[job].strategy["max-parallel"], limit, file + "/" + job)
+    }
+  }
+})
+
 test("release jobs check out one immutable approved source instead of a moving main branch", () => {
   const release = parse(workflow)
   assert.deepEqual(release.on.workflow_dispatch.inputs.source_sha, {
@@ -102,35 +162,49 @@ test("installer platform suites exercise the manager event channel on native and
 })
 
 function checkManagerToolchain(steps, command) {
-  const setup = steps.find(step => step.uses?.startsWith("actions/setup-go@"))
-  assert.ok(setup, "Do not rely on a preinstalled Go toolchain on the host")
-  assert.match(setup.uses, /^actions\/setup-go@[a-f0-9]{40}$/u)
+  const setup = steps.find(step => step.uses?.startsWith("pnpm/action-setup@"))
+  assert.ok(setup, "Do not rely on a preinstalled pnpm toolchain on the host")
+  assert.match(setup.uses, /^pnpm\/action-setup@[a-f0-9]{40}$/u)
   assert.equal(setup.if, command.if)
   assert.ok(steps.indexOf(setup) < steps.indexOf(command))
-  assert.equal(setup.with["go-version"], "1.26.12")
-  assert.equal(setup.with.cache, false)
-  assert.equal(command.env.GOTOOLCHAIN, "local")
-  assert.equal(command.env.CGO_ENABLED, "0")
+  assert.equal(setup.with.version, "12.25.1")
+  assert.equal(setup.with.run_install, false)
 }
 
 test("installer platform jobs distinguish native scripts, distribution containers and real lifecycle checks without publishing", () => {
   const platforms = parse(readFileSync(path.join(root, ".github/workflows/installer-platforms.yml"), "utf8"))
   assert.deepEqual(platforms.permissions, { contents: "read" })
-  assert.deepEqual(platforms.jobs["native-scripts"].strategy.matrix.runner, ["ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"])
+  assert.deepEqual(platforms.on.pull_request.paths, platforms.on.push.paths)
+  assert.ok(platforms.on.pull_request.paths.includes("deploy/release/**"))
+  assert.deepEqual(platforms.jobs["native-scripts"].strategy.matrix.runner, ["macos-15", "macos-15-intel", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm"])
   assert.equal(platforms.jobs["distribution-scripts"].strategy.matrix.include.length, 6)
   for (const job of [platforms.jobs["native-scripts"], platforms.jobs["distribution-scripts"]]) {
     assert.equal(job.strategy["fail-fast"], false)
+    assert.equal(job.if, undefined)
     assert.equal(job["continue-on-error"], undefined)
     assert.equal(job.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).if, "always()")
   }
   const native = platforms.jobs["native-scripts"].steps
   const upload = native.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"))
-  const manager = native.slice(upload + 1).find(step => step.run === "go test -mod=readonly ./...")
-  assert.ok(manager, "Run native Go tests after saving the shell reports")
+  const manager = native.slice(upload + 1).find(step => step.run?.includes("pnpm test"))
+  assert.ok(manager, "Run native manager tests after saving the shell reports")
+  assert.match(manager.run, /pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts/u)
   assert.equal(manager["working-directory"], "deploy/release")
   assert.equal(manager["continue-on-error"], undefined)
   assert.equal(manager.if, "${{ !cancelled() }}")
   checkManagerToolchain(native.slice(upload + 1), manager)
+  const packaging = native.filter(step => step.run?.includes("scripts/package-install-manager.sh"))
+  assert.equal(packaging.length, 1)
+  const [buildManager] = packaging
+  assert.equal(buildManager.if, "matrix.runner == 'macos-15'")
+  assert.equal(buildManager["continue-on-error"], undefined)
+  assert.match(buildManager.run, /[a-f0-9]{64}.+shasum -a 256 -c -/u)
+  assert.ok(buildManager.run.indexOf("shasum") < buildManager.run.indexOf("tar -xf"))
+  assert.match(buildManager.run, /node scripts\/prepare-manager-bootstrap\.mjs/u)
+  assert.match(buildManager.run, /linksense-manager-darwin-arm64" --simulate --json/u)
+  for (const file of ["deploy/install/manager.sh.in", "scripts/prepare-manager-bootstrap.mjs"]) {
+    assert.ok(platforms.on.push.paths.includes(file))
+  }
   const distribution = platforms.jobs["distribution-scripts"].steps.find(step => step.run?.includes("docker run"))
   assert.match(distribution.run, /LINKSENSE_TEST_SCOPE=container-script-compatibility/u)
   assert.match(distribution.run, /RepoDigests/u)
@@ -139,6 +213,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.equal(ownership.if, "always()")
   assert.match(ownership.run, /chown -R/u)
   const routing = platforms.jobs["gateway-routing"]
+  assert.equal(routing.if, undefined)
   assert.equal(routing["continue-on-error"], undefined)
   assert.match(routing.steps.at(-1).run, /node scripts\/installer-gateway-smoke\.mjs/u)
   const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
@@ -152,7 +227,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   ])
   assert.equal(ubuntu.strategy["fail-fast"], false)
   assert.match(ubuntu.steps.find(step => step.env?.MACHINE).run, /test "\$\(uname -m\)" = "\$MACHINE"/u)
-  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}")
+  assert.equal(ubuntu.steps.at(-1).with.name, "installer-${{ matrix.platform.runner }}-${{ matrix.edition }}${{ matrix.suite == 'upgrade' && '-upgrade' || '' }}")
   assert.equal(lifecycle.on.workflow_dispatch.inputs.source_images.default, false)
   const baseline = lifecycle.jobs.assets.steps.find(step => step.id === "docling")
   assert.equal(baseline.if, "inputs.source_images")
@@ -172,13 +247,12 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(build.run, /Dockerfile\.web/u)
   assert.doesNotMatch(build.run, /--push|--load|registry\.insecure|type=registry|push=true/u)
   const check = ubuntu.steps.find(step => step.run?.includes("installer-candidate-smoke.mjs"))
-  const managerBuild = ubuntu.steps.find(step => step.run?.includes("go build"))
+  const managerBuild = ubuntu.steps.find(step => step.run?.includes("pnpm build:native"))
   assert.equal(managerBuild.if, "inputs.manager")
   checkManagerToolchain(ubuntu.steps, managerBuild)
   assert.equal(managerBuild["working-directory"], "deploy/release")
   assert.ok(ubuntu.steps.indexOf(build) < ubuntu.steps.indexOf(managerBuild) && ubuntu.steps.indexOf(managerBuild) < ubuntu.steps.indexOf(check))
-  assert.match(managerBuild.run, /-o [.]\/linksense-manager [.]$/mu)
-  assert.match(managerBuild.run, /-buildvcs=false/u)
+  assert.match(managerBuild.run, /pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts/u)
   assert.ok(lifecycle.jobs.assets.steps.at(-1).with.path.split("\n").includes("published-assets/"))
   assert.match(check.run, /elif \[ "\$MANAGER" = true \]; then\s+args\[0\]=published-assets/u)
   assert.equal(check.env.MANAGER, "${{ inputs.manager }}")
@@ -196,7 +270,7 @@ test("installer platform jobs distinguish native scripts, distribution container
   assert.match(footprint.run, /\.allocatedKiB <= \.reserveMiB \* 1024/u)
   assert.doesNotMatch(footprint.run, /docker (?:pull|create|run|rm|system)|prune/u)
   for (const job of [lifecycle.jobs.ubuntu, lifecycle.jobs.centos]) {
-    assert.deepEqual(job.strategy.matrix.edition, ["core", "full"])
+    assert.deepEqual(job.strategy.matrix.edition.toSorted(), ["core", "full"])
     assert.equal(job["continue-on-error"], undefined)
   }
   assert.match(JSON.stringify(lifecycle.jobs.assets), /prepare-installer-test-assets\.mjs/u)
@@ -260,6 +334,50 @@ test("root-run installation reports return to the runner user before upload, eve
     assert.match(handoff.run, /sudo chown -hR "\$\(id -u\):\$\(id -g\)" installation-reports/u)
     assert.doesNotMatch(handoff.run, /\bchmod\b/u)
   }
+})
+
+test("published Full lifecycle verifies both suites on each native runner and keeps source-image tests combined", () => {
+  const lifecycle = parse(readFileSync(path.join(root, ".github/workflows/installer-smoke.yml"), "utf8"))
+  const { ubuntu } = lifecycle.jobs
+  const { matrix } = ubuntu.strategy
+  assert.equal(matrix.suite, "${{ fromJSON(inputs.source_images && '[\"all\"]' || '[\"fresh\",\"upgrade\"]') }}")
+  assert.deepEqual(matrix.exclude, [{ edition: "core", suite: "upgrade" }])
+  const assets = ubuntu.steps.find(step => step.with?.name === "installer-lifecycle-assets")
+  const prep = ubuntu.steps.find(step => step.run?.includes("scripts/prepare-installation-host.sh"))
+  const smoke = ubuntu.steps.find(step => step.run?.includes("scripts/release-installation-smoke.mjs"))
+  assert.ok(assets && prep && smoke && ubuntu.steps.indexOf(assets) < ubuntu.steps.indexOf(prep))
+  assert.equal(prep.env.SMOKE_SUITE, "${{ matrix.edition == 'full' && matrix.suite || 'all' }}")
+  assert.equal(smoke.env.SMOKE_SUITE, prep.env.SMOKE_SUITE)
+  assert.match(smoke.run, /"LINKSENSE_SMOKE_SUITE=\$SMOKE_SUITE"/u)
+  assert.match(smoke.run, /if \[ "\$SMOKE_SUITE" != fresh \]; then args\+=\(previous-release-assets\); fi/u)
+  assert.equal(ubuntu.steps.find(step => step.name === "Measure installed image footprints").if, undefined)
+})
+
+test("release host preparation uses the frozen manifests and also runs for older approved source revisions", t => {
+  const gate = parse(workflow).jobs["installation-smoke"]
+  const prep = gate.steps.find(step => step.name === "Prepare the disposable host")
+  const previous = gate.steps.find(step => step.with?.name === "previous-release-assets")
+  assert.ok(gate.steps.indexOf(previous) < gate.steps.indexOf(prep))
+  assert.equal(prep.env.PREVIOUS_VERSION, "${{ needs.prepare.outputs.previous_version }}")
+  assert.doesNotMatch(prep.run, /\b(?:gh|git|curl)\b|TOKEN/u)
+
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-release-host-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(path.join(directory, "installation-reports"))
+  const run = (version, runner = "github-hosted") => {
+    const result = spawnSync("bash", ["-c", `sudo() { echo "$*"; }\ndf() { echo 'disk stats'; }\n${prep.run}`], {
+      cwd: directory, encoding: "utf8", env: { ...process.env, EDITION: "full", PREVIOUS_VERSION: version, RUNNER_ENVIRONMENT: runner },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim().split("\n")
+  }
+  assert.deepEqual(run("v0.3.16"), ["rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup", "sysctl -w vm.max_map_count=262144"])
+  assert.deepEqual(run("v0.3.16", "self-hosted"), ["sysctl -w vm.max_map_count=262144"])
+  mkdirSync(path.join(directory, "scripts"))
+  writeFileSync(path.join(directory, "scripts/prepare-installation-host.sh"), "printf '%s\\n' \"$@\"\n")
+  const current = ["full", "installation-reports", "release-assets/release-manifest.env"]
+  assert.deepEqual(run(""), current)
+  assert.deepEqual(run("v0.3.16"), [...current, "previous-release-assets/release-manifest.env"])
 })
 
 test("CodeQL initialization and analysis use the same pinned release", () => {
@@ -393,14 +511,24 @@ test("Migrate runs the local Prisma and tsx scripts in order without invoking pn
 test("native application verification builds every thin image without publishing images or product Releases", () => {
   const verification = parse(readFileSync(path.join(root, ".github/workflows/verify-application-images.yml"), "utf8"))
   assert.deepEqual(Object.keys(verification.on), ["workflow_dispatch"])
-  assert.equal(verification.jobs.build.strategy.matrix.application.length, 5)
+  const { application } = verification.jobs.build.strategy.matrix
+  assert.deepEqual(application.map(entry => entry.name), ["api", "web", "migrate", "runner-worker"])
+  const bake = verification.jobs.build.steps.find(step => step.uses?.startsWith("docker/bake-action@"))
+  assert.equal(bake.if, "matrix.application.name == 'runner-worker'")
+  assert.equal(bake.with.files, "deploy/docker/runner-bake.hcl")
+  assert.equal(bake.with.targets, "runner,worker")
+  assert.equal(bake.with.push, false)
+  assert.equal(bake.with.load, true)
+  assert.equal(bake.env.ARCHITECTURE, "${{ matrix.platform.architecture }}")
   assert.deepEqual(verification.jobs.build.strategy.matrix.platform.map(p => p.runner), ["ubuntu-24.04", "ubuntu-24.04-arm"])
   const build = verification.jobs.build.steps.find(step => step.uses?.startsWith("docker/build-push-action@"))
+  assert.equal(build.if, "matrix.application.name != 'runner-worker'")
   assert.equal(build.with.push, false)
   assert.equal(build.with.load, true)
   assert.deepEqual(verification.jobs.build.permissions, { contents: "read", packages: "read" })
   assert.equal(verification.jobs.identities.needs, "build")
   const smoke = verification.jobs.build.steps.find(step => step.name?.startsWith("Check inherited tools"))
+  assert.match(smoke.run, /runner-worker\)[\s\S]+linksense-preflight-runner:local --version[\s\S]+IMAGE=linksense-preflight-worker:local[\s\S]+worker-isolation-smoke\.mjs/u)
   for (const [run, candidate] of [
     [smoke.run, '"$IMAGE"'],
     [parse(workflow).jobs.images.steps.find(step => step.name?.startsWith("Smoke-test")).run, '"$image"'],
@@ -615,7 +743,10 @@ test("publication requires all four agent runtimes in Core and Full on both nati
   const gate = jobs["installation-smoke"]
   assert.deepEqual(gate.needs, ["prepare", "assets"])
   assert.deepEqual(gate.strategy.matrix.edition, ["core", "full"])
-  assert.deepEqual(gate.strategy.matrix.platform.map(value => value.architecture), ["amd64", "arm64"])
+  assert.deepEqual(gate.strategy.matrix.platform, [
+    { architecture: "amd64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}" },
+    { architecture: "arm64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}" },
+  ])
   assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh", "claude"])
   assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
   assert.deepEqual(gate.strategy.matrix.exclude, [
@@ -670,6 +801,78 @@ for (const [version, apiStatus, accepted, expected = version] of [
     else assert.equal(existsSync(output), false, "Discovery failures must not silently skip upgrade verification")
   })
 }
+
+test("all installation runners consume one frozen previous version and skip it only on the first release", t => {
+  const { jobs } = parse(workflow)
+  const steps = jobs.prepare.steps
+  const fetch = steps.find(step => step.run?.includes("gh release download"))
+  const artifact = step => step.with?.name === "previous-release-assets"
+  assert.equal(fetch.if, "steps.upgrade.outputs.version != ''")
+  assert.equal(steps.find(artifact).if, fetch.if)
+  assert.equal(steps.find(artifact).with.path, "previous-release-assets/")
+  const gate = jobs["installation-smoke"]
+  assert.equal(gate.steps.find(artifact).if, "needs.prepare.outputs.previous_version != ''")
+  assert.equal(gate.steps.find(artifact).with.path, "previous-release-assets")
+  assert.doesNotMatch(JSON.stringify(gate), /gh release download/u)
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-release-prior-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(path.join(directory, "previous-release-assets"))
+  const version = "RELEASE_VERSION=v0.3.16\n"
+  for (const manifest of [version, "", version.repeat(2), "RELEASE_VERSION=v0.3.15\n"]) {
+    writeFileSync(path.join(directory, "previous-release-assets/release-manifest.env"), manifest)
+    const result = spawnSync("bash", ["-ec", 'gh() { test "$*" = "release download v0.3.16 --repo example/repo --dir previous-release-assets"; }\n' + fetch.run], {
+      cwd: directory, env: { PATH: process.env.PATH, PREVIOUS_VERSION: "v0.3.16", GITHUB_REPOSITORY: "example/repo" },
+    })
+    assert.equal(result.status === 0, manifest === version)
+  }
+})
+
+test("both candidate index batches reject missing, foreign, failed and single-architecture images", t => {
+  const product = parse(workflow).jobs["image-indexes"]
+  const baseline = parse(readFileSync(".github/workflows/maintain-baselines.yml", "utf8")).jobs.assemble
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-index-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  for (const name of ["scripts", "image-platform-references", "image-references"]) mkdirSync(path.join(directory, name))
+  writeFileSync(path.join(directory, "scripts/resolve-release-image.sh"), readFileSync("scripts/resolve-release-image.sh"))
+  writeFileSync(path.join(directory, "docker"), `#!/bin/bash
+set -eu
+if [[ $3 == create ]]; then
+  [[ $4 == --tag && $5 == "$EXPECTED" && $6 == "$AMD64" && $7 == "$ARM64" && $FAIL != create ]]
+else
+  [[ $3 == inspect && $4 == --raw && $5 == "$EXPECTED" ]]
+  printf %s "$INDEX"
+fi`, { mode: 0o755 })
+  const helper = path.resolve("scripts/merge-release-index.sh")
+  for (const [job, name, tag] of [[product, "api", "candidate-1-1"], [baseline, "runtime-node", "baseline-1-1"]]) {
+    assert.match(JSON.stringify(job), /xargs -n 1 -P 3 bash .*merge-release-index\.sh/u)
+    const repository = "ghcr.io/lingx-ai/linksense-" + name
+    const AMD64 = repository + "@sha256:" + "a".repeat(64)
+    const ARM64 = repository + "@sha256:" + "b".repeat(64)
+    for (const FAIL of ["missing", "foreign", "create", "architecture", ""]) {
+      const INDEX = JSON.stringify({ manifests: (FAIL === "architecture" ? ["amd64"] : ["amd64", "arm64"])
+        .map(architecture => ({ platform: { os: "linux", architecture } })) })
+      writeFileSync(path.join(directory, "image-platform-references", name + "-amd64"), AMD64)
+      if (FAIL !== "missing") writeFileSync(path.join(directory, "image-platform-references", name + "-arm64"),
+        FAIL === "foreign" ? ARM64.replace(name, "other") : ARM64)
+      const result = spawnSync("bash", [helper, tag, name], {
+        cwd: directory, timeout: 5_000, encoding: "utf8",
+        env: { PATH: directory + ":" + process.env.PATH, FAIL, INDEX, EXPECTED: repository + ":" + tag, AMD64, ARM64 },
+      })
+      assert.equal(result.status === 0, !FAIL, result.stderr)
+      if (!FAIL) assert.equal(readFileSync(path.join(directory, "image-references", name), "utf8").trim(),
+        repository + "@sha256:" + createHash("sha256").update(INDEX).digest("hex"))
+    }
+  }
+})
+
+test("storage upgrades use only frozen inputs and still block publication", () => {
+  const { jobs } = parse(workflow)
+  const storage = jobs["storage-upgrade"]
+  assert.equal(storage.needs, "prepare")
+  assert.deepEqual(storage.steps.filter(step => step.uses?.startsWith("actions/download-artifact@")).map(step => step.with.name), ["release-inputs"])
+  assert.match(storage.steps.at(-1).run, /sha256sum -c SHA256SUMS[\s\S]+storage-image-upgrade-smoke\.mjs/u)
+  assert.ok(jobs.release.needs.includes("storage-upgrade"))
+})
 
 test("formal image tags and GitHub Release publication require every architecture security scan", () => {
   const { jobs } = parse(workflow)
@@ -758,8 +961,10 @@ if (request.includes("/actions/workflows/")) {
     env: {
       PATH: `${directory}:${process.env.PATH}`,
       GITHUB_REPOSITORY: "example/linksense",
+      GITHUB_REF: "refs/heads/main",
       GITHUB_REF_NAME: "main",
       GITHUB_ACTOR: "release-owner",
+      GITHUB_TRIGGERING_ACTOR: "release-owner",
       RELEASE_ACTOR: "release-owner",
       GITHUB_SHA: "b".repeat(40),
       SOURCE_SHA: "a".repeat(40),
@@ -796,7 +1001,9 @@ for (const conclusion of ["skipped", "failure", "missing"]) {
 
 for (const [name, overrides, message] of [
   ["unsupported visibility", { FAKE_VISIBILITY: "internal" }, /Unsupported repository visibility/u],
-  ["another branch", { GITHUB_REF_NAME: "develop" }, /must be dispatched from main/u],
+  ["another branch", { GITHUB_REF: "refs/heads/develop", GITHUB_REF_NAME: "develop" }, /must be dispatched from main/u],
+  ["a tag named main", { GITHUB_REF: "refs/tags/main" }, /must be dispatched from main/u],
+  ["another rerun actor", { GITHUB_TRIGGERING_ACTOR: "other-user" }, /Only LINKSENSE_RELEASE_ACTOR/u],
   ["another actor", { GITHUB_ACTOR: "other-user" }, /Only LINKSENSE_RELEASE_ACTOR/u],
   ["missing release actor", { RELEASE_ACTOR: "" }, /LINKSENSE_RELEASE_ACTOR is required/u],
   ["missing CI", { FAKE_MISSING_CI: "1" }, /CI must pass/u],
@@ -811,6 +1018,58 @@ for (const [name, overrides, message] of [
 
 test("a GitHub API failure blocks preparation", (t) => {
   assert.notEqual(check(t, { FAKE_API_FAILURE: "1" }).status, 0)
+})
+
+const authorized = {
+  GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main", RELEASE_ACTOR: "owner",
+  GITHUB_ACTOR: "owner", GITHUB_TRIGGERING_ACTOR: "owner",
+}
+
+test("baseline maintenance fails before the first API call for an unset or mismatched release identity", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/maintain-baselines.yml", "utf8"))
+  const step = jobs.prepare.steps.find(step => step.id === "identity")
+  const run = overrides => spawnSync("bash", ["-c", 'gh() { echo contacted >&2; return 1; }\n' + step.run], {
+    encoding: "utf8", env: { ...authorized, GITHUB_SHA: "abc", GITHUB_REPOSITORY: "example/repo", ...overrides },
+  })
+  assert.match(run({}).stderr, /contacted/u)
+  for (const overrides of [{ RELEASE_ACTOR: "" }, { GITHUB_ACTOR: "other" },
+    { GITHUB_TRIGGERING_ACTOR: "other" }, { GITHUB_REF: "refs/tags/main" }]) {
+    const result = run(overrides)
+    assert.notEqual(result.status, 0)
+    assert.doesNotMatch(result.stderr, /contacted/u)
+  }
+})
+
+test("failed-job reruns must reauthorize before registry writes, signing, production mirroring or baseline acceptance", () => {
+  for (const file of ["maintain-baselines", "release", "release-agent-runtime", "release-agent-packages"]) {
+    const { jobs } = parse(readFileSync(`.github/workflows/${file}.yml`, "utf8"))
+    for (const [name, job] of Object.entries(jobs)) {
+      if (!Object.values(job.permissions ?? {}).includes("write") && !job.environment && name !== "verified") continue
+      const gate = job.steps[0]
+      assert.equal(gate.env?.RELEASE_ACTOR, "${{ vars.LINKSENSE_RELEASE_ACTOR }}", `${file} / ${name}`)
+      assert.equal(gate.if, undefined)
+      assert.equal(gate["continue-on-error"], undefined)
+      const run = overrides => spawnSync("bash", ["-ec", gate.run], { env: { ...authorized, ...overrides } }).status
+      assert.equal(run({}), 0)
+      for (const invalid of [{ RELEASE_ACTOR: "" }, { GITHUB_ACTOR: "other" }, { GITHUB_TRIGGERING_ACTOR: "other" }]) {
+        assert.notEqual(run(invalid), 0)
+      }
+    }
+  }
+})
+
+test("installation runners must match the native architecture before doing privileged host setup", () => {
+  const { jobs } = parse(workflow)
+  const gate = jobs["installation-smoke"].steps[0]
+  assert.equal(gate.env?.ARCHITECTURE, "${{ matrix.platform.architecture }}")
+  for (const [arch, machine] of [["amd64", "x86_64"], ["arm64", "aarch64"]]) {
+    for (const cpu of ["x86_64", "aarch64", "other"]) {
+      const result = spawnSync("bash", ["-ec", 'uname() { echo "$CPU"; }\n' + gate.run], {
+        env: { ARCHITECTURE: arch, CPU: cpu },
+      })
+      assert.equal(result.status === 0, cpu === machine)
+    }
+  }
 })
 
 test("release publication does not wait for the manual ACR mirror", () => {

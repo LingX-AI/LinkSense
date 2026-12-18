@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 
 import {
   generatedImagePayloadSchema,
@@ -12,10 +13,10 @@ import {
   imageGenerationProviderSchema,
   imageGenerationRequestSchema,
   imageGenerationSettingsSchema,
+  imageGenerationTimeouts,
   modelProviderBaseUrlSchema,
   pricingCurrency,
   updateImageGenerationSettingsSchema,
-  type JsonValue,
   type ImageGenerationInternalResult,
   type ImageGenerationProvider,
   type ImageGenerationProviderOptions,
@@ -29,12 +30,13 @@ import type { AppConfig } from "../../config.js"
 import type { PrismaClient } from "../../generated/prisma/client.js"
 import { decryptJson, encryptJson } from "../../lib/crypto.js"
 import { AppError } from "../../lib/errors.js"
-import { readResponseWithLimit } from "../../lib/safe-http-fetch.js"
 import { detectSafeRasterImage } from "../../lib/safe-raster-image.js"
+import { fetchWithUndici } from "../../lib/undici-fetch.js"
 import type { AuditContext } from "../audit/service.js"
 import type { ModelUsageRecorder } from "../usage/model-usage.js"
-import { inputImageDataUrl, validateImageEditingRequest } from "./image-editing.js"
+import { prepareImageInput, type ImageReferenceFields, type PreparedImageInput } from "./image-editing.js"
 import { discoverImageGenerationModels } from "./image-generation-model-discovery.js"
+import { ImageProviderHttp, MAX_PROVIDER_ERROR_BYTES, readProviderResponse } from "./image-provider-http.js"
 import {
   ImageTransparencyValidationError,
   prepareGeneratedImage,
@@ -48,7 +50,6 @@ const ENCRYPTION_CONTEXT = "linksense:image-generation-settings:v1"
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 const MAX_IMAGE_BASE64_CHARACTERS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4
 const MAX_PROVIDER_IMAGE_REFS = 10
-const MAX_PROVIDER_ERROR_BYTES = 64 * 1024
 const MAX_PROVIDER_JSON_BYTES = MAX_IMAGE_BASE64_CHARACTERS * MAX_PROVIDER_IMAGE_REFS + MAX_PROVIDER_ERROR_BYTES
 const ALIBABA_BAILIAN_MAX_SEED = 2_147_483_647
 const STABILITY_MAX_SEED = 4_294_967_294
@@ -132,6 +133,7 @@ type ResolvedImageGenerationRuntime = {
 }
 
 type ImageGenerationFetch = typeof fetch
+type ProviderRequest = Omit<ImageGenerationRequest, "input_images" | "mask">
 
 type ProviderImage = {
   bytes: Buffer
@@ -145,7 +147,7 @@ export class ImageGenerationSettingsService {
     private readonly prisma: PrismaClient,
     private readonly config: AppConfig,
     private readonly usageRecorder: ModelUsageRecorder,
-    fetchImpl: ImageGenerationFetch = fetch,
+    fetchImpl: ImageGenerationFetch = fetchWithUndici,
     private readonly now: () => Date = () => new Date(),
   ) {
     this.fetchImpl = (...args) => fetchImpl(...args).catch((error: unknown) => {
@@ -284,27 +286,32 @@ export class ImageGenerationSettingsService {
       }),
     ])
     if (!turn) throw new AppError("IMAGE_GENERATION_TURN_INACTIVE")
-    await validateImageEditingRequest(runtime.provider, runtime.model, request)
-
-    const maxImages = providerMaxImages(runtime.provider, runtime.model)
-    const count = Math.min(request.count, maxImages)
+    const { input_images, mask, ...options } = request
+    const count = Math.min(options.count, providerMaxOutputs(runtime.provider, runtime.model))
     const transparencyStrategy = resolveTransparencyStrategy(runtime, request)
-    const providerRequest = prepareProviderRequest(
-      { ...request, count },
-      transparencyStrategy,
-    )
-    const images = await generateWithProvider(
-      runtime,
-      providerRequest,
-      transparencyStrategy,
-      this.fetchImpl,
-      input.signal,
-    )
+    const deadline = AbortSignal.timeout(imageGenerationTimeouts.inferenceMs)
+    const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline
+    let images: ProviderImage[]
+    try {
+      signal.throwIfAborted()
+      const imageInput = await prepareImageInput(runtime.provider, runtime.model, { input_images, mask }, signal)
+      const providerRequest = prepareProviderRequest({ ...options, count }, transparencyStrategy)
+      images = await generateWithProvider(
+        runtime,
+        providerRequest,
+        imageInput,
+        transparencyStrategy,
+        new ImageProviderHttp(this.fetchImpl, signal, runtime.apiKey, options),
+      )
+      signal.throwIfAborted()
+    } catch (error) {
+      if (signal.aborted) throw new AppError("IMAGE_GENERATION_UNAVAILABLE")
+      throw error
+    }
     if (images.length === 0) {
       throw new AppError("IMAGE_GENERATION_OUTPUT_INVALID")
     }
-    const selectedImages = images.slice(0, count)
-    const imageCount = selectedImages.length
+    const imageCount = images.length
     const unitPrice = runtime.pricePerImage
     const totalCost = multiplyPrice(unitPrice, imageCount)
     try {
@@ -339,7 +346,7 @@ export class ImageGenerationSettingsService {
     let preparedImages
     try {
       preparedImages = await Promise.all(
-        selectedImages.map((image) =>
+        images.map((image) =>
           prepareGeneratedImage(image, transparencyStrategy),
         ),
       )
@@ -541,9 +548,9 @@ function supportsNativeTransparency(
 }
 
 function prepareProviderRequest(
-  request: ImageGenerationRequest,
+  request: ProviderRequest,
   strategy: ImageTransparencyStrategy,
-): ImageGenerationRequest {
+): ProviderRequest {
   if (strategy.kind !== "chroma_key") return request
   const keyHex = strategy.chromaKey === "magenta" ? "#ff00ff" : "#00ff00"
   const keyName = strategy.chromaKey === "magenta" ? "magenta" : "green"
@@ -573,43 +580,41 @@ function projectTransparencyResult(strategy: ImageTransparencyStrategy): {
 
 async function generateWithProvider(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
+  request: ProviderRequest,
+  input: PreparedImageInput,
   transparencyStrategy: ImageTransparencyStrategy,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
-  switch (runtime.provider) {
+  switch (input.provider) {
     case "alibaba_bailian":
-      return generateWithAlibaba(runtime, request, fetchImpl, signal)
+      return generateWithAlibaba(runtime, request, input.content, client)
     case "openai":
     case "openai_compatible":
       return generateWithOpenAI(
         runtime,
         request,
+        input.edit,
         transparencyStrategy,
-        fetchImpl,
-        signal,
+        client,
       )
     case "together":
-      return generateWithTogether(runtime, request, fetchImpl, signal)
+      return generateWithTogether(runtime, request, input.fields, client)
     case "google_gemini":
-      return generateWithGoogle(runtime, request, fetchImpl, signal)
+      return generateWithGoogle(runtime, request, input.parts, client)
     case "stability":
-      return generateWithStability(runtime, request, fetchImpl, signal)
+      return generateWithStability(runtime, request, client)
     case "fal":
-      return generateWithFal(runtime, request, fetchImpl, signal)
+      return generateWithFal(runtime, request, input.fields, client)
     case "replicate":
-      return generateWithReplicate(runtime, request, fetchImpl, signal)
-    default:
-      throw new AppError("IMAGE_GENERATION_UNAVAILABLE")
+      return generateWithReplicate(runtime, request, input.fields, client)
   }
 }
 
 async function generateWithAlibaba(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  content: Extract<PreparedImageInput, { provider: "alibaba_bailian" }>["content"],
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   if (
     request.seed !== undefined &&
@@ -620,54 +625,47 @@ async function generateWithAlibaba(
       max: ALIBABA_BAILIAN_MAX_SEED,
     })
   }
-  const response = await fetchImpl(
+  const response = await client.fetch(
     runtime.baseUrl,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: runtime.model,
-          input: {
-            messages: [
-              {
-                role: "user",
-                content: [
-                  ...(request.input_images ?? []).map((image) => ({ image: inputImageDataUrl(image) })),
-                  { text: request.prompt },
-                ],
-              },
-            ],
-          },
-          parameters: {
-            prompt_extend: true,
-            n: request.count,
-            ...(request.size ? { size: request.size.replace("x", "*") } : {}),
-            ...(request.negative_prompt
-              ? { negative_prompt: request.negative_prompt }
-              : {}),
-            ...(request.seed === undefined ? {} : { seed: request.seed }),
-          },
-        }),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runtime.apiKey}`,
+        "content-type": "application/json",
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        model: runtime.model,
+        input: {
+          messages: [
+            {
+              role: "user",
+              content: [...content, { text: request.prompt }],
+            },
+          ],
+        },
+        parameters: {
+          prompt_extend: true,
+          n: request.count,
+          ...(request.size ? { size: request.size.replace("x", "*") } : {}),
+          ...(request.negative_prompt
+            ? { negative_prompt: request.negative_prompt }
+            : {}),
+          ...(request.seed === undefined ? {} : { seed: request.seed }),
+        },
+      }),
+    },
   )
-  return imagesFromJsonResponse(response, fetchImpl, signal)
+  return imagesFromJsonResponse(response, client, request.count)
 }
 
 async function generateWithOpenAI(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
+  request: ProviderRequest,
+  form: FormData | null,
   transparencyStrategy: ImageTransparencyStrategy,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
-  if (request.input_images?.length) {
-    const form = new FormData()
+  if (form) {
     form.set("model", runtime.model)
     form.set("prompt", request.prompt)
     form.set("n", String(request.count))
@@ -676,96 +674,84 @@ async function generateWithOpenAI(
       if (request.seed !== undefined) form.set("seed", String(request.seed))
       if (request.negative_prompt) form.set("negative_prompt", request.negative_prompt)
     }
-    for (const [index, image] of request.input_images.entries()) {
-      form.append("image[]", new Blob([Buffer.from(image.data_base64, "base64")], { type: image.mime_type }), `input-${index}.${image.mime_type.split("/")[1]}`)
-    }
-    if (request.mask) form.set("mask", new Blob([Buffer.from(request.mask.data_base64, "base64")], { type: request.mask.mime_type }), "mask.png")
     if (transparencyStrategy.kind === "native") {
       form.set("background", "transparent")
       form.set("output_format", "png")
     }
-    const response = await fetchImpl(`${runtime.baseUrl}/images/edits`, withAbortSignal({
+    const response = await client.fetch(`${runtime.baseUrl}/images/edits`, {
       method: "POST", headers: { authorization: `Bearer ${runtime.apiKey}` }, body: form,
-    }, signal))
-    return imagesFromJsonResponse(response, fetchImpl, signal)
+    })
+    return imagesFromJsonResponse(response, client, request.count)
   }
-  const response = await fetchImpl(
+  const response = await client.fetch(
     `${runtime.baseUrl}/images/generations`,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: runtime.model,
-          prompt: request.prompt,
-          n: request.count,
-          ...(request.size ? { size: request.size } : {}),
-          ...(runtime.provider === "openai_compatible" && request.negative_prompt
-            ? { negative_prompt: request.negative_prompt }
-            : {}),
-          ...(runtime.provider === "openai_compatible" && request.seed !== undefined
-            ? { seed: request.seed }
-            : {}),
-          ...(openAiUsesImplicitBase64(runtime.model)
-            ? {}
-            : { response_format: "b64_json" }),
-          ...(transparencyStrategy.kind === "native"
-            ? { background: "transparent", output_format: "png" }
-            : {}),
-        }),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runtime.apiKey}`,
+        "content-type": "application/json",
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        model: runtime.model,
+        prompt: request.prompt,
+        n: request.count,
+        ...(request.size ? { size: request.size } : {}),
+        ...(runtime.provider === "openai_compatible" && request.negative_prompt
+          ? { negative_prompt: request.negative_prompt }
+          : {}),
+        ...(runtime.provider === "openai_compatible" && request.seed !== undefined
+          ? { seed: request.seed }
+          : {}),
+        ...(openAiUsesImplicitBase64(runtime.model)
+          ? {}
+          : { response_format: "b64_json" }),
+        ...(transparencyStrategy.kind === "native"
+          ? { background: "transparent", output_format: "png" }
+          : {}),
+      }),
+    },
   )
-  return imagesFromJsonResponse(response, fetchImpl, signal)
+  return imagesFromJsonResponse(response, client, request.count)
 }
 
 async function generateWithTogether(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  fields: ImageReferenceFields,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   const dimensions = parseImageDimensions(request.size)
-  const response = await fetchImpl(
+  const response = await client.fetch(
     `${runtime.baseUrl}/images/generations`,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: runtime.model,
-          prompt: request.prompt,
-          n: request.count,
-          response_format: "base64",
-          output_format: "png",
-          ...(request.input_images?.length ? /^black-forest-labs\/FLUX\.2-/u.test(runtime.model)
-            ? { reference_images: request.input_images.map(inputImageDataUrl) }
-            : { image_url: inputImageDataUrl(request.input_images[0]!) } : {}),
-          ...(dimensions ?? {}),
-          ...(request.negative_prompt
-            ? { negative_prompt: request.negative_prompt }
-            : {}),
-          ...(request.seed === undefined ? {} : { seed: request.seed }),
-        }),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runtime.apiKey}`,
+        "content-type": "application/json",
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        model: runtime.model,
+        prompt: request.prompt,
+        n: request.count,
+        response_format: "base64",
+        output_format: "png",
+        ...fields,
+        ...(dimensions ?? {}),
+        ...(request.negative_prompt
+          ? { negative_prompt: request.negative_prompt }
+          : {}),
+        ...(request.seed === undefined ? {} : { seed: request.seed }),
+      }),
+    },
   )
-  return imagesFromJsonResponse(response, fetchImpl, signal)
+  return imagesFromJsonResponse(response, client, request.count)
 }
 
 async function generateWithGoogle(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  parts: Extract<PreparedImageInput, { provider: "google_gemini" }>["parts"],
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   const endpoint = new URL(
     `${runtime.baseUrl}/v1/models/${encodeURIComponent(runtime.model)}:generateContent`,
@@ -775,47 +761,40 @@ async function generateWithGoogle(
     googleImageAspectRatios(runtime.model),
   )
   const imageSize = googleImageSize(runtime.model, request.size)
-  const response = await fetchImpl(
+  const response = await client.fetch(
     endpoint,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": runtime.apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [
-            ...(request.input_images ?? []).map((image) => ({ inlineData: { mimeType: image.mime_type, data: image.data_base64 } })),
-            { text: request.prompt },
-          ] }],
-          generationConfig: {
-            responseModalities: ["IMAGE"],
-            ...(aspectRatio || imageSize
-              ? {
-                  responseFormat: {
-                    image: {
-                      ...(aspectRatio ? { aspectRatio } : {}),
-                      ...(imageSize ? { imageSize } : {}),
-                    },
-                  },
-                }
-              : {}),
-            ...(request.seed === undefined ? {} : { seed: request.seed }),
-          },
-        }),
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": runtime.apiKey,
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [...parts, { text: request.prompt }] }],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          ...(aspectRatio || imageSize
+            ? {
+                responseFormat: {
+                  image: {
+                    ...(aspectRatio ? { aspectRatio } : {}),
+                    ...(imageSize ? { imageSize } : {}),
+                  },
+                },
+              }
+            : {}),
+          ...(request.seed === undefined ? {} : { seed: request.seed }),
+        },
+      }),
+    },
   )
-  return imagesFromGoogleResponse(response, fetchImpl, signal)
+  return imagesFromGoogleResponse(response, client, request.count)
 }
 
 async function generateWithStability(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   if (request.seed !== undefined && request.seed > STABILITY_MAX_SEED) {
     throw new AppError("VALIDATION_ERROR", {
@@ -836,195 +815,155 @@ async function generateWithStability(
   const target = stabilityGenerationTarget(runtime.model)
   if (target.model) form.set("model", target.model)
   const endpoint = `${runtime.baseUrl}/v2beta/stable-image/generate/${target.path}`
-  const response = await fetchImpl(
+  const response = await client.fetch(
     endpoint,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.apiKey}`,
-          accept: "image/*",
-        },
-        body: form,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runtime.apiKey}`,
+        accept: "image/*",
       },
-      signal,
-    ),
+      body: form,
+    },
   )
-  if (!response.ok) throw await providerErrorFromResponse(response)
+  if (!response.ok) throw await client.httpError(response)
   return [await imageFromBinaryResponse(response)]
 }
 
 async function generateWithFal(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  fields: ImageReferenceFields,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   const dimensions = parseImageDimensions(request.size)
-  const response = await fetchImpl(
+  const response = await client.fetch(
     `${runtime.baseUrl}/${runtime.model}`,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Key ${runtime.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          prompt: request.prompt,
-          num_images: request.count,
-          output_format: "png",
-          ...(request.input_images?.length ? runtime.model.includes("flux-2/") || runtime.model.endsWith("/multi")
-            ? { image_urls: request.input_images.map(inputImageDataUrl) }
-            : { image_url: inputImageDataUrl(request.input_images[0]!) } : {}),
-          ...(dimensions ? { image_size: dimensions } : {}),
-          ...(request.seed === undefined ? {} : { seed: request.seed }),
-        }),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Key ${runtime.apiKey}`,
+        "content-type": "application/json",
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        prompt: request.prompt,
+        num_images: request.count,
+        output_format: "png",
+        ...fields,
+        ...(dimensions ? { image_size: dimensions } : {}),
+        ...(request.seed === undefined ? {} : { seed: request.seed }),
+      }),
+    },
   )
-  return imagesFromJsonResponse(response, fetchImpl, signal)
+  return imagesFromJsonResponse(response, client, request.count)
 }
 
 async function generateWithReplicate(
   runtime: ResolvedImageGenerationRuntime,
-  request: ImageGenerationRequest,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  request: ProviderRequest,
+  fields: ImageReferenceFields,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage[]> {
   const aspectRatio = closestAspectRatio(
     request.size,
     REPLICATE_IMAGE_ASPECT_RATIOS,
   )
-  const response = await fetchImpl(
+  const response = await client.fetch(
     `${runtime.baseUrl}/models/${runtime.model}/predictions`,
-    withAbortSignal(
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.apiKey}`,
-          "content-type": "application/json",
-          prefer: "wait=60",
-        },
-        body: JSON.stringify({
-          input: {
-            prompt: request.prompt,
-            num_outputs: request.count,
-            output_format: "png",
-            ...(request.input_images?.[0] ? { input_image: inputImageDataUrl(request.input_images[0]) } : {}),
-            ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
-            ...(request.seed === undefined ? {} : { seed: request.seed }),
-          },
-        }),
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runtime.apiKey}`,
+        "content-type": "application/json",
+        prefer: "wait=60",
       },
-      signal,
-    ),
+      body: JSON.stringify({
+        input: {
+          prompt: request.prompt,
+          num_outputs: request.count,
+          output_format: "png",
+          ...fields,
+          ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
+          ...(request.seed === undefined ? {} : { seed: request.seed }),
+        },
+      }),
+    },
   )
-  const prediction = await jsonResponse(response)
+  const prediction = await client.json(response, MAX_PROVIDER_JSON_BYTES, "prediction")
   const completed = await pollReplicatePrediction(
     prediction,
     runtime.apiKey,
-    fetchImpl,
-    signal,
+    client,
   )
   return imagesFromRefs(
     extractReplicateOutputRefs(completed),
-    fetchImpl,
-    signal,
+    client,
+    request.count,
   )
 }
 
 async function pollReplicatePrediction(
   initial: unknown,
   apiKey: string,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
 ): Promise<unknown> {
   let prediction = initial
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  while (!client.signal.aborted) {
     const status = objectValue(prediction, "status")
     if (status === "succeeded") return prediction
     if (status === "failed" || status === "canceled") {
-      const providerMessage = firstSanitizedString(
-        1_000,
-        objectValue(prediction, "error"),
-      )
-      const providerRequestId = firstSanitizedString(
-        240,
-        objectValue(prediction, "id"),
-      )
-      throw new AppError("IMAGE_GENERATION_PROVIDER_REJECTED", {
-        provider_code: `replicate_${String(status)}`,
-        ...(providerMessage ? { provider_message: providerMessage } : {}),
-        ...(providerRequestId
-          ? { provider_request_id: providerRequestId }
-          : {}),
+      throw client.rejection({
+        code: `replicate_${status}`,
+        error: objectValue(prediction, "error"),
+        id: objectValue(prediction, "id"),
       })
     }
     const getUrl = objectValue(objectValue(prediction, "urls"), "get")
     if (typeof getUrl !== "string") break
-    await delay(1_000, signal)
-    const response = await fetchImpl(
+    await delay(1_000, undefined, { signal: client.signal, ref: false })
+    const response = await client.fetch(
       getUrl,
-      withAbortSignal(
-        { headers: { authorization: `Bearer ${apiKey}` } },
-        signal,
-      ),
+      { headers: { authorization: `Bearer ${apiKey}` } },
     )
-    prediction = await jsonResponse(response)
+    prediction = await client.json(response, MAX_PROVIDER_JSON_BYTES, "prediction")
   }
   throw new AppError("IMAGE_GENERATION_UNAVAILABLE")
 }
 
 async function imagesFromJsonResponse(
   response: Response,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
+  outputLimit: number,
 ): Promise<ProviderImage[]> {
-  return imagesFromRefs(extractImageRefs(await jsonResponse(response)), fetchImpl, signal)
+  return imagesFromRefs(extractImageRefs(await client.json(response, MAX_PROVIDER_JSON_BYTES)), client, outputLimit)
 }
 
 async function imagesFromGoogleResponse(
   response: Response,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
+  outputLimit: number,
 ): Promise<ProviderImage[]> {
   return imagesFromRefs(
-    extractGoogleImageRefs(await jsonResponse(response)),
-    fetchImpl,
-    signal,
+    extractGoogleImageRefs(await client.json(response, MAX_PROVIDER_JSON_BYTES)),
+    client,
+    outputLimit,
   )
 }
 
 async function imagesFromRefs(
   refs: ImageRef[],
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
+  outputLimit: number,
 ): Promise<ProviderImage[]> {
   const images = await Promise.all(
-    refs.map((ref) => imageFromRef(ref, fetchImpl, signal)),
+    refs.slice(0, outputLimit).map((ref) => imageFromRef(ref, client)),
   )
   return images.filter((image): image is ProviderImage => image !== null)
 }
 
-async function jsonResponse(response: Response): Promise<unknown> {
-  let body: unknown
-  try {
-    const bytes = await readProviderResponse(response, response.ok ? MAX_PROVIDER_JSON_BYTES : MAX_PROVIDER_ERROR_BYTES)
-    body = JSON.parse(new TextDecoder().decode(bytes))
-  } catch {
-    if (response.ok) throw new AppError("IMAGE_GENERATION_OUTPUT_INVALID")
-    throw providerResponseError(response, null)
-  }
-  if (!response.ok) throw providerResponseError(response, body)
-  return body
-}
-
 async function imageFromRef(
   ref: ImageRef,
-  fetchImpl: ImageGenerationFetch,
-  signal?: AbortSignal,
+  client: ImageProviderHttp,
 ): Promise<ProviderImage | null> {
   if (ref.base64) {
     const match = /^data:([^;]+);base64,(.+)$/u.exec(ref.base64)
@@ -1036,7 +975,7 @@ async function imageFromRef(
     return providerImageFromBytes(bytes)
   }
   if (!ref.url) return null
-  const response = await fetchImpl(ref.url, withAbortSignal({}, signal))
+  const response = await client.fetch(ref.url)
   if (!response.ok) throw new AppError("IMAGE_GENERATION_OUTPUT_INVALID")
   return imageFromBinaryResponse(response)
 }
@@ -1044,15 +983,6 @@ async function imageFromRef(
 async function imageFromBinaryResponse(response: Response): Promise<ProviderImage> {
   const bytes = await readProviderResponse(response, MAX_IMAGE_BYTES)
   return providerImageFromBytes(bytes)
-}
-
-async function readProviderResponse(response: Response, byteLimit: number): Promise<Buffer> {
-  if (!response.body) throw new AppError("IMAGE_GENERATION_OUTPUT_INVALID")
-  if (Number(response.headers.get("content-length")) > byteLimit) {
-    await response.body.cancel().catch(() => {})
-    throw new AppError("IMAGE_GENERATION_OUTPUT_INVALID")
-  }
-  return readResponseWithLimit(response.body, byteLimit, "IMAGE_GENERATION_OUTPUT_INVALID")
 }
 
 function providerImageFromBytes(bytes: Buffer): ProviderImage {
@@ -1175,7 +1105,11 @@ function visitImageRefs(
   if (isLikelyImageRecord(record)) {
     appendImageRefCandidate(record.url, refs, seen)
   }
-  for (const item of Object.values(record)) visitImageRefs(item, refs, seen)
+  // A gateway can echo the full request alongside its result. Only traverse
+  // output containers so originals and masks can never become billable images.
+  for (const key of ["data", "images", "output", "results", "result", "artifacts", "choices", "message", "content", "parts"]) {
+    if (key in record) visitImageRefs(record[key], refs, seen)
+  }
 }
 
 function appendImageRefCandidate(
@@ -1207,13 +1141,9 @@ function appendImageRef(
 
 function isLikelyImageRecord(record: Record<string, unknown>): boolean {
   if (typeof record.url !== "string") return false
-  const contentType = firstSanitizedString(
-    120,
-    record.content_type,
-    record.mime_type,
-    record.mimeType,
-  )
-  if (contentType?.toLowerCase().startsWith("image/")) return true
+  if ([record.content_type, record.mime_type, record.mimeType].some(
+    (value) => typeof value === "string" && value.toLowerCase().startsWith("image/"),
+  )) return true
   if (
     typeof record.width === "number" ||
     typeof record.height === "number" ||
@@ -1230,120 +1160,6 @@ function objectValue(value: unknown, key: string): unknown {
     : undefined
 }
 
-async function providerErrorFromResponse(
-  response: Response,
-): Promise<AppError> {
-  try {
-    const contentType = response.headers.get("content-type") ?? ""
-    const text = new TextDecoder().decode(await readProviderResponse(response, MAX_PROVIDER_ERROR_BYTES))
-    const body: unknown = contentType.toLowerCase().includes("json")
-      ? JSON.parse(text)
-      : text
-    return providerResponseError(response, body)
-  } catch {
-    return providerResponseError(response, null)
-  }
-}
-
-function providerResponseError(response: Response, body: unknown): AppError {
-  const retryable =
-    response.status === 408 ||
-    response.status === 425 ||
-    response.status === 429 ||
-    response.status >= 500
-  return new AppError(
-    retryable
-      ? "IMAGE_GENERATION_UNAVAILABLE"
-      : "IMAGE_GENERATION_PROVIDER_REJECTED",
-    providerRejectedParams(response, body),
-  )
-}
-
-function providerRejectedParams(
-  response: Response,
-  body: unknown,
-): Record<string, JsonValue> | undefined {
-  const record = asObject(body)
-  const nestedError = asObject(record.error)
-  const providerCode = firstSanitizedString(
-    240,
-    record.code,
-    record.Code,
-    record.error_code,
-    record.name,
-    nestedError.code,
-    nestedError.type,
-  )
-  const providerMessage = firstSanitizedString(
-    1_000,
-    record.message,
-    record.Message,
-    nestedError.message,
-    providerErrorDetail(record.errors),
-    providerErrorDetail(record.detail),
-    providerErrorDetail(record.error),
-    typeof body === "string" ? body : undefined,
-    response.statusText,
-  )
-  const providerRequestId = firstSanitizedString(
-    240,
-    record.request_id,
-    record.requestId,
-    record.RequestId,
-    record.id,
-    response.headers.get("x-request-id"),
-    response.headers.get("x-acs-request-id"),
-  )
-  const params: Record<string, JsonValue> = {}
-  if (providerCode) params.provider_code = providerCode
-  if (providerMessage) params.provider_message = providerMessage
-  if (providerRequestId) params.provider_request_id = providerRequestId
-  return Object.keys(params).length > 0 ? params : undefined
-}
-
-function providerErrorDetail(value: unknown): string | null {
-  if (typeof value === "string") return value
-  if (Array.isArray(value)) {
-    const messages = value
-      .map((item) => providerErrorDetail(item))
-      .filter((item): item is string => item !== null)
-    return messages.length > 0 ? messages.join("; ") : null
-  }
-  if (!value || typeof value !== "object") return null
-  const record = value as Record<string, unknown>
-  return firstSanitizedString(
-    1_000,
-    record.message,
-    record.msg,
-    record.detail,
-    record.reason,
-    record.title,
-  )
-}
-
-function firstSanitizedString(
-  maxLength: number,
-  ...values: unknown[]
-): string | null {
-  for (const value of values) {
-    if (typeof value !== "string") continue
-    const normalized = value
-      .split("")
-      .map((character) => (isControlCharacter(character) ? " " : character))
-      .join("")
-      .replace(/\s+/gu, " ")
-      .trim()
-      .slice(0, maxLength)
-    if (normalized) return normalized
-  }
-  return null
-}
-
-function isControlCharacter(value: string): boolean {
-  const code = value.charCodeAt(0)
-  return code <= 31 || code === 127
-}
-
 function generatedImageName(
   imageName: string,
   index: number,
@@ -1356,7 +1172,7 @@ function generatedImageName(
   return `${name}${count > 1 ? `-${index + 1}` : ""}.${extension}`
 }
 
-function providerMaxImages(
+function providerMaxOutputs(
   provider: ImageGenerationProvider,
   model: string,
 ): number {
@@ -1466,26 +1282,6 @@ function microsToPrice(value: bigint): string {
   const fraction = (value % 1_000_000n).toString().padStart(6, "0")
   const trimmed = fraction.replace(/0+$/u, "")
   return trimmed ? `${whole}.${trimmed}` : whole.toString()
-}
-
-function withAbortSignal(init: RequestInit, signal?: AbortSignal): RequestInit {
-  return signal ? { ...init, signal } : init
-}
-
-async function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) throw new AppError("IMAGE_GENERATION_UNAVAILABLE")
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    timer.unref()
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer)
-        reject(new AppError("IMAGE_GENERATION_UNAVAILABLE"))
-      },
-      { once: true },
-    )
-  })
 }
 
 function asObject(value: unknown): Record<string, unknown> {

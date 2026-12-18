@@ -28,7 +28,7 @@ await cp(path.join(path.dirname(require.resolve("lucide/package.json")), "LICENS
 await cp(path.join(path.dirname(require.resolve("tailwindcss/package.json")), "LICENSE"), `${outdir}/TAILWIND-LICENSE`);
 const webRoot = path.resolve(root, "../web");
 await mkdir(`${outdir}/icons`, { recursive: true });
-const mark = await readFile(`${webRoot}/public/linksense-appicon.svg`);
+const mark = await readFile(`${webRoot}/public/brand/linksense-icon.png`);
 for (const size of [16, 32, 48, 128]) {
   await sharp(mark).resize(size, size).png().toFile(`${outdir}/icons/icon-${size}.png`);
 }

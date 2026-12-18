@@ -4780,7 +4780,11 @@ export const enUS = {
     },
     aiHarness: {
       downloadNotice:
-        "LinkSense downloads the selected Agent on first use and reuses it for future tasks.",
+        "This Agent isn't installed yet. Download it before saving it as the default.",
+      notInstalled: "Not installed",
+      download: "Download Agent",
+      downloading: "Downloading {{harness}}…",
+      verifying: "Verifying {{harness}}…",
       title: "Default Agent",
       description:
         "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",
@@ -5911,6 +5915,7 @@ export const enUS = {
         "This user or group already has access to the application.",
       packageInvalid:
         "The interactive application package is invalid. Check manifest.json, index.html, and the file structure.",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "en-US"),
       runtimeBusy: errorCatalog.APPLICATION_RUNTIME_BUSY.messages["en-US"],
       centerUnavailable:
         errorCatalog.APPLICATION_CENTER_UNAVAILABLE.messages["en-US"],

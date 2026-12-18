@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -12,6 +13,7 @@ import { apiUploadRequest } from "@/api/client"
 import { setAccessToken } from "@/api/session"
 import { ThemeProvider } from "@/app/theme-context"
 import { downloadBlob } from "@/lib/download-blob"
+import { pendingResponse } from "@/test/pending-response"
 import i18n from "@/i18n"
 import { SkillUpdateDialog } from "./skill-update-dialog"
 import { skillEditQueryKey } from "./skill-update-api"
@@ -353,6 +355,26 @@ describe("SkillUpdateDialog", () => {
     await user.click(screen.getByRole("button", { name: "返回" }))
     expect(screen.getByText("已选择：reports.zip")).toBeVisible()
     expect(screen.getByRole("button", { name: "查看变更与风险" })).toBeEnabled()
+  })
+
+  it("keeps skill edits while the current revision is revalidated in the background", async () => {
+    const client = new QueryClient()
+    const user = userEvent.setup()
+    setup(client)
+    const content = await screen.findByLabelText(/^技能正文\s*\*?$/)
+    await user.click(content)
+    await user.paste("Draft")
+    const pending = pendingResponse()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const refresh = client.refetchQueries({ queryKey: skillEditQueryKey(ID) })
+    await user.click(content)
+    expect(content).toHaveFocus()
+    await act(async () => {
+      pending.resolve(envelope(detail))
+      await refresh
+    })
+    expect(content).toBeVisible()
+    expect(content).toHaveValue(detail.content + "Draft")
   })
 
   it("shows loading instead of cached fields and supports retry after loading fails", async () => {

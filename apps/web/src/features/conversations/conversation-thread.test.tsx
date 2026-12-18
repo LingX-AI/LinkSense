@@ -11,13 +11,15 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
-import type {
-  CapabilitySummary,
-  Conversation,
-  ConversationEvent,
-  ConversationFile,
-  NativeCodexItem,
+import {
+  conversationDetailSchema,
+  type CapabilitySummary,
+  type Conversation,
+  type ConversationEvent,
+  type ConversationFile,
+  type NativeCodexItem,
 } from "@/api/contracts"
+import { mapLegacyConversationActivity } from "@/features/conversations/legacy-conversation-activity"
 import { downloadApiFile } from "@/api/client"
 import {
   AssistantMarkdown,
@@ -4555,6 +4557,48 @@ describe("conversation turn responses", () => {
       within(summary).getByRole("button", { name: "收起中间过程" })
     ).toHaveAttribute("aria-expanded", "true")
   })
+
+  it.each(["live", "history"])(
+    "shows a single completed harness tool in the %s view when both events carry the same action",
+    async (source) => {
+      const payload = {
+        item_id: "harness-tool:call-1",
+        action: "using_platform_tool",
+      }
+      const events = [
+        "conversation.tool.started",
+        "conversation.tool.completed",
+      ].map((type, index) => ({
+        id: type,
+        type,
+        turn_id: "turn-1",
+        sequence_no: index + 1,
+        created_at: "2026-07-11T08:00:01.000Z",
+      }))
+      const activities =
+        source === "live"
+          ? events.map((event) =>
+              mapLegacyConversationActivity({ ...event, payload }, event.id)
+            )
+          : conversationDetailSchema.parse({
+              conversation: completedConversation,
+              activities: events.map((event) => ({ ...event, ...payload })),
+            }).activities
+      expect(activities?.[0]?.type).toBe("using_platform_tool")
+      render(
+        <ConversationThread
+          conversation={{ ...completedConversation, activities }}
+          onDownload={vi.fn()}
+        />
+      )
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "展开中间过程" })
+      )
+      expect(screen.queryByText("正在使用平台工具")).toBeNull()
+      expect(screen.getByText("工具调用已完成")).toBeVisible()
+    }
+  )
 
   it("keeps legacy tool progress visible for historical and compatibility events", async () => {
     const interaction = userEvent.setup()

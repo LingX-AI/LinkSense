@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:f21fbcb46729364e30517cdbfb7dbb97c6504b43fd8fd8a3432d0911ff08e826
-ARG BASELINE_API_IMAGE=ghcr.io/lingx-ai/linksense-runtime-api@sha256:e7493bbd5a3413fd4002640e6a6eaa11ec70cd52b9424bb9fcb790496806fb33
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:89118ed44b1628fa87c1dd324abbd0c457585bb963cee95968720483499211f9
+ARG BASELINE_API_IMAGE=ghcr.io/lingx-ai/linksense-runtime-api@sha256:63707eba1824c9d1ac6734bb3d3dff5a68813622b359e85a61cb011ccc51e69d
 ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
 ARG PRISMA_ENGINES_MIRROR=https://binaries.prisma.sh
 
@@ -41,7 +41,7 @@ COPY LICENSE LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE ./
 ARG PRISMA_ENGINES_MIRROR
 ENV PRISMA_ENGINES_MIRROR=${PRISMA_ENGINES_MIRROR}
 COPY apps/api apps/api
-COPY apps/web/public/linksense-appicon.svg apps/web/public/linksense-appicon.svg
+COPY apps/web/public/brand/linksense-icon.png apps/web/public/brand/linksense-icon.png
 COPY apps/web/src/index.css apps/web/src/index.css
 COPY apps/docs/docs apps/docs/docs
 COPY apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current

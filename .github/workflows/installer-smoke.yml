@@ -12,7 +12,7 @@ on:
         default: false
         type: boolean
       manager:
-        description: Test the Go manager on disposable native Ubuntu runners
+        description: Test the native tui manager on disposable native Ubuntu runners
         default: false
         type: boolean
       centos_vm:
@@ -22,6 +22,11 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: linksense-release
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   assets:
@@ -94,18 +99,23 @@ jobs:
 
   ubuntu:
     needs: assets
-    name: Full lifecycle (${{ matrix.platform.runner }}, ${{ matrix.edition }})
+    name: Full lifecycle (${{ matrix.platform.runner }}, ${{ matrix.edition }}${{ matrix.suite == 'upgrade' && ', upgrade' || '' }})
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        edition: [core, full]
+        edition: [full, core]
+        suite: ${{ fromJSON(inputs.source_images && '["all"]' || '["fresh","upgrade"]') }}
         platform:
           - runner: ubuntu-22.04
             machine: x86_64
           - runner: ubuntu-24.04-arm
             machine: aarch64
+        exclude:
+          - edition: core
+            suite: upgrade
     steps:
       - name: Require the native runner architecture
         env:
@@ -119,9 +129,19 @@ jobs:
         with:
           name: installer-lifecycle-assets
       - name: Prepare the disposable host
+        env:
+          EDITION: ${{ matrix.edition }}
+          SOURCE_IMAGES: ${{ inputs.source_images }}
+          SMOKE_SUITE: ${{ matrix.edition == 'full' && matrix.suite || 'all' }}
+        shell: bash
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          sudo sysctl -w vm.max_map_count=262144
+          set -euo pipefail
+          manifests=()
+          if [ "$SOURCE_IMAGES" != true ]; then
+            manifests+=(release-assets/release-manifest.env)
+            if [ "$SMOKE_SUITE" != fresh ]; then manifests+=(previous-release-assets/release-manifest.env); fi
+          fi
+          bash scripts/prepare-installation-host.sh "$EDITION" installation-reports "${manifests[@]}"
       - name: Build native OCI layouts without preloading the installation daemon
         if: inputs.source_images
         env:
@@ -149,40 +169,42 @@ jobs:
               --label "com.linksense.baseline.recipe=$recipe" \
               --label "org.linksense.upstream.reference=$upstream"
           fi
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: inputs.manager
         with:
-          go-version: "1.26.12"
-          cache: false
+          version: 12.25.1
+          run_install: false
       - name: Verify and build the native manager
         if: inputs.manager
         working-directory: deploy/release
-        env:
-          GOTOOLCHAIN: local
-          CGO_ENABLED: "0"
         shell: bash
         run: |
           set -euo pipefail
-          go test -mod=readonly ./...
-          go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ./linksense-manager .
+          pnpm install --frozen-lockfile --ignore-workspace --ignore-scripts
+          pnpm test
+          pnpm typecheck
+          pnpm build:native
       - name: Verify install, repair and persisted-data upgrade on a disposable host
         env:
           EDITION: ${{ matrix.edition }}
           SOURCE_IMAGES: ${{ inputs.source_images }}
           MANAGER: ${{ inputs.manager }}
+          SMOKE_SUITE: ${{ matrix.edition == 'full' && matrix.suite || 'all' }}
           DOCLING_PLAN: ${{ needs.assets.outputs.docling }}
         shell: bash
         run: |
           set -euo pipefail
           smoke=scripts/release-installation-smoke.mjs
-          args=(release-assets "$EDITION" installation-reports previous-release-assets)
+          args=(release-assets "$EDITION" installation-reports)
+          if [ "$SMOKE_SUITE" != fresh ]; then args+=(previous-release-assets); fi
           if [ "$SOURCE_IMAGES" = true ]; then
             smoke=scripts/installer-candidate-smoke.mjs
             args+=("$RUNNER_TEMP/oci")
           elif [ "$MANAGER" = true ]; then
             args[0]=published-assets
           fi
-          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" "LINKSENSE_SMOKE_MANAGER=$MANAGER" \
+          sudo env "PATH=$PATH" "GITHUB_SHA=$GITHUB_SHA" "DOCLING_PLAN=$DOCLING_PLAN" "ImageOS=$ImageOS" "ImageVersion=$ImageVersion" \
+            "LINKSENSE_SMOKE_MANAGER=$MANAGER" "LINKSENSE_SMOKE_SUITE=$SMOKE_SUITE" \
             node "$smoke" "${args[@]}"
       - name: Verify the installed Docling candidate offline
         if: inputs.source_images && matrix.edition == 'full'
@@ -237,7 +259,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: installer-${{ matrix.platform.runner }}-${{ matrix.edition }}
+          name: installer-${{ matrix.platform.runner }}-${{ matrix.edition }}${{ matrix.suite == 'upgrade' && '-upgrade' || '' }}
           path: installation-reports/
           if-no-files-found: error
           retention-days: 14

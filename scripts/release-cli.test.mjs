@@ -268,6 +268,54 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  cliTest("Docker readiness only checks a local engine and never installs or starts services", async () => {
+    const fixture = await createFixture({ hostOs: "Darwin", mockUid: "501" })
+    try {
+      const probe = environment => runCli(fixture, ["status", "--docker-ready"], {
+        environment: { LINKSENSE_INSTALL_DIR: path.join(fixture.directory, "fresh"), LINKSENSE_MANAGER_EVENTS: "1", ...environment },
+      })
+      assert.notEqual((await probe({ DOCKER_CONTEXT: "remote" })).status, 0)
+      assert.notEqual((await probe({ MOCK_OVERVIEW: "offline" })).status, 0)
+      const ready = await probe({})
+      assert.equal(ready.status, 0, ready.stderr)
+      assert.equal(ready.stdout, "")
+      assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+      const commands = (await readFile(fixture.dockerLog, "utf8")).trim().split("\n")
+      assert.deepEqual(commands.filter(command => !command.startsWith("context inspect")), ["info", "info"])
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("fresh menu reads a verified latest release without creating an installation", async () => {
+    const fixture = await createFixture()
+    try {
+      const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+      const digest = createHash("sha256").update(manifest).digest("hex")
+      const fresh = path.join(fixture.directory, "fresh")
+      const latest = sha => runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: sha },
+      })
+      assert.equal((await latest(digest)).stdout, `release v0.10.0 ${digest}\n`)
+      assert.notEqual((await latest("0".repeat(64))).status, 0)
+      const retry = await runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest,
+          MOCK_UPDATE_SHA: digest, MOCK_HTTP2_ERROR: "true" },
+      })
+      assert.equal(retry.stdout, `release v0.10.0 ${digest}\n`)
+      assert.equal((await readFile(path.join(fixture.directory, "requests"), "utf8")).trim().split("\n").length, 8)
+      const cancel = await runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_LOOKUP_FILE: path.join(fixture.directory, "cancelled"),
+          MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest },
+      })
+      assert.notEqual(cancel.status, 0)
+      assert.equal(cancel.stdout, "")
+      assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest("manager upgrade --check only offers verified newer releases and never changes the installation", async () => {
     const fixture = await createFixture({ manifestSha256: "a".repeat(64) })
     try {
@@ -1153,15 +1201,16 @@ describe("release management CLI", { concurrency: 4 }, () => {
         ["starting", { MOCK_SERVICE_STATE: "starting" }],
         ["stopped", { MOCK_OVERVIEW: "stopped" }],
         ["retained", { MOCK_OVERVIEW: "empty" }],
-        ["unknown", { MOCK_FOREIGN_PROJECT: "true" }],
-        ["unknown", { DOCKER_CONTEXT: "remote" }],
-        ["unknown", { MOCK_OVERVIEW: "offline" }],
-        ["unknown", { MOCK_OVERVIEW: "config" }],
-        ["unknown", { MOCK_OVERVIEW: "ps-failed" }],
-        ["unknown", { MOCK_OVERVIEW: "inspect-failed" }],
-        ["unknown", { MOCK_OVERVIEW: "partial" }],
-        ["unknown", { MOCK_OVERVIEW: "foreign" }],
-        ["unknown", { MOCK_SERVICE_STATE: "malformed" }],
+        ["project-conflict", { MOCK_FOREIGN_PROJECT: "true" }],
+        ["docker-context", { DOCKER_CONTEXT: "remote" }],
+        ["docker-unavailable", { MOCK_OVERVIEW: "offline" }],
+        ["compose-unavailable", { MOCK_OVERVIEW: "compose-missing" }],
+        ["invalid-runtime", { MOCK_OVERVIEW: "config" }],
+        ["inventory-unavailable", { MOCK_OVERVIEW: "ps-failed" }],
+        ["inventory-unavailable", { MOCK_OVERVIEW: "inspect-failed" }],
+        ["inventory-unavailable", { MOCK_OVERVIEW: "partial" }],
+        ["inventory-unavailable", { MOCK_OVERVIEW: "foreign" }],
+        ["inventory-unavailable", { MOCK_SERVICE_STATE: "malformed" }],
       ]) {
         const result = await overview(fixture, environment)
         assert.equal(result.status, 0, result.stderr)
@@ -1174,7 +1223,42 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.equal(await readFile(fixture.commandLog, "utf8"), "")
       assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /\b(up|start|stop|restart|rm|run|pull|down)\b/u)
       await rm(path.join(fixture.installDir, "compose.full.yml"))
-      assert.equal(JSON.parse((await overview(fixture, { MOCK_OVERVIEW: "empty" })).stdout).state, "unknown")
+      assert.equal(JSON.parse((await overview(fixture, { MOCK_OVERVIEW: "empty" })).stdout).state, "invalid-runtime")
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("a project name shared by dev and release reports only owned service activity", async () => {
+    const fixture = await createFixture()
+    try {
+      const scenarios = [
+        ["stopped", "project-conflict-stopped"],
+        ["running", "project-conflict-running"],
+        ["uncertain", "project-conflict"],
+        ["failed", "inventory-unavailable"],
+      ]
+      for (const [inventory, expected] of scenarios) {
+        const result = await overview(fixture, { MOCK_CONFLICT_INVENTORY: inventory })
+        assert.equal(result.status, 0, result.stderr)
+        assert.deepEqual(JSON.parse(result.stdout), {
+          state: expected, edition: "full", version: "v0.2.1", http_port: 18081,
+          public_base_url: "http://127.0.0.1:18081",
+        })
+        assert.doesNotMatch(result.stdout + result.stderr, /foreign-project-dir|dev-gateway/u)
+      }
+      const environment = { LINKSENSE_MANAGER_EVENTS: "1", MOCK_CONFLICT_INVENTORY: "stopped" }
+      const status = await runCli(fixture, ["status", "--json"], { environment })
+      assert.equal(status.status, 0, status.stderr)
+      assert.equal(JSON.parse(status.stdout).ready, false)
+      const doctor = await runCli(fixture, ["doctor"], { environment })
+      assert.notEqual(doctor.status, 0)
+      for (const action of ["start", "restart", "stop"]) {
+        const result = await runCli(fixture, [action], { environment })
+        assert.notEqual(result.status, 0, action)
+      }
+      assert.doesNotMatch(await readFile(fixture.dockerLog, "utf8"), /^compose (?!version)|\b(up|start|stop|restart|rm|run|pull|down)\b/mu)
+      assert.equal(await readFile(fixture.commandLog, "utf8"), "")
     } finally {
       await fixture.cleanup()
     }
@@ -1187,7 +1271,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.deepEqual(JSON.parse((await overview(fixture, { LINKSENSE_INSTALL_DIR: fresh })).stdout), { state: "fresh" })
       await symlink(fixture.installDir, fresh)
       assert.notEqual((await overview(fixture, { LINKSENSE_INSTALL_DIR: fresh })).status, 0)
-      assert.equal(JSON.parse((await overview(fixture)).stdout).state, "unknown")
+      assert.equal(JSON.parse((await overview(fixture)).stdout).state, "invalid-runtime")
       const upgrade = path.join(fixture.installDir, "upgrade.pending")
       await writeFile(upgrade, "UPGRADE_EDITION=full\nUPGRADE_MIGRATION_STARTED=true\n", { mode: 0o600 })
       const pending = JSON.parse((await overview(fixture)).stdout)
@@ -2737,11 +2821,20 @@ exec /bin/sh -c "$2"
     `#!/bin/sh
 url=
 target=/dev/stdout
+http1=false
 while [ "$#" -gt 0 ]; do
-  case "$1" in -o) target=$2; shift 2 ;; *) url=$1; shift ;; esac
+  case "$1" in
+    --http1.1) http1=true; shift ;;
+    --max-time)
+      if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ] && [ "$2" -lt 10 ]; then exit 28; fi
+      shift 2 ;;
+    -o) target=$2; shift 2 ;;
+    *) url=$1; shift ;;
+  esac
 done
 if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   printf '%s\\n' "$url" >> "$HOME/requests"
+  [ "\${MOCK_HTTP2_ERROR:-false}" != true ] || [ "$http1" = true ] || exit 92
   [ "\${MOCK_NETWORK_OK:-true}" = true ] || exit 28
   case "$url" in
     */release-manifest.env) printf '%s' "$MOCK_UPDATE_MANIFEST" > "$target" ;;
@@ -2816,6 +2909,7 @@ case "$1:$2" in
     case "$3" in '{{.MemoryLimit}}'|'{{.PidsLimit}}'|'{{.CPUCfsQuota}}'|'{{.CPUCfsPeriod}}') printf true ;; esac
     exit 0 ;;
   compose:version)
+    [ "$MOCK_OVERVIEW" != compose-missing ] || exit 1
     printf '2.40.3\\n'
     [ -z "\${MOCK_DIAGNOSTIC_MARKER:-}" ] || printf 'https://files.example/pkg?signature=%s\\n' "$MOCK_DIAGNOSTIC_MARKER"
     exit 0 ;;
@@ -2862,6 +2956,26 @@ case "$1:$2" in
         label=com.linksense.runner.managed=true) [ "$MOCK_WORKER_LEFT" != true ] || echo leftover-worker ;;
         label=com.docker.compose.project=linksense) [ "$MOCK_PROJECT_LEFT" != true ] || echo leftover-service ;;
       esac
+    fi
+    if [ "$2:$4:$5" = '--all:label=com.docker.compose.project=linksense:--filter' ]; then
+      [ "$6" = "label=com.docker.compose.project.working_dir=$LINKSENSE_INSTALL_DIR" ] || exit 1
+      case "$MOCK_CONFLICT_INVENTORY" in
+        stopped) printf '%s:exited\\n%s:exited\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_INSTALL_DIR" ;;
+        running) printf '%s:running\\n%s:exited\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_INSTALL_DIR" ;;
+        uncertain) printf '/foreign-project-dir:running\\n' ;;
+      esac
+      exit 0
+    fi
+    if [ "$2:$4" = '--all:label=com.docker.compose.project=linksense' ] &&
+      [ -n "\${MOCK_CONFLICT_INVENTORY:-}" ]; then
+      printf 'foreign-id:/foreign-project-dir\\nrelease-gateway-id:%s\\nrelease-init-id:%s\\n' "$LINKSENSE_INSTALL_DIR" "$LINKSENSE_INSTALL_DIR"
+      [ "$MOCK_CONFLICT_INVENTORY" != failed ] || exit 1
+      exit 0
+    fi
+    if [ "$2:$4" = '--all:label=com.docker.compose.project=linksense' ] &&
+      { test -f "$HOME/project" || test "\${MOCK_FOREIGN_PROJECT:-}" = true; }; then
+      printf 'foreign-id:/foreign-project-dir\\n'
+      exit 0
     fi
     if [ "$4" = 'label=com.docker.compose.project=linksense' ] &&
       { test -f "$HOME/project" || test "\${MOCK_FOREIGN_PROJECT:-}" = true; }; then

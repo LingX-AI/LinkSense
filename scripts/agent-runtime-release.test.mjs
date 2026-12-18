@@ -68,6 +68,19 @@ test("rejects wrong keys, forged content, incompatible tags and unpinned Worker 
   await assert.rejects(createRuntimeManifest(image, "x".repeat(4001)));
 });
 
+test("runtime release checks product compatibility first and only builds the shared schemas", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/release-agent-runtime.yml", "utf8"));
+  const freeze = jobs.prepare.steps.find(step => step.id === "freeze").run;
+  const merge = jobs.index.steps.find(step => step.id === "merge").run;
+  assert.ok(freeze.indexOf("RESOURCE_AI_HARNESS_FORMAT=1") < freeze.indexOf("pnpm "));
+  assert.match(freeze, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u);
+  assert.ok(freeze.indexOf("pnpm --filter @linksense/shared install") > freeze.indexOf('if [ -n "$previous_tag" ]'));
+  for (const run of [freeze, merge]) {
+    assert.match(run, /pnpm --filter @linksense\/shared install --frozen-lockfile --ignore-scripts/u);
+    assert.doesNotMatch(run, /pnpm install|pnpm --filter .*ai-adapter/u);
+  }
+});
+
 test("production signing is restricted to the gated main dispatch and its isolated signing step", () => {
   const { jobs } = parse(readFileSync(".github/workflows/release-agent-runtime.yml", "utf8"));
   assert.equal(jobs.publish.environment, "agent-runtime-production");

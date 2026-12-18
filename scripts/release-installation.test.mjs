@@ -1336,7 +1336,7 @@ test("release installation uses native hosted runners by default without requiri
   assert.doesNotMatch(workflow, /must name a disposable native runner|test -n "\$\{!runner_variable\}"/u)
   assert.match(workflow, /runner: \$\{\{ vars\.LINKSENSE_INSTALLATION_RUNNER_AMD64 \|\| 'ubuntu-24\.04' \}\}/u)
   assert.match(workflow, /runner: \$\{\{ vars\.LINKSENSE_INSTALLATION_RUNNER_ARM64 \|\| 'ubuntu-24\.04-arm' \}\}/u)
-  const step = workflow.match(/      - name: Check memory and free space on the disposable hosted runner\n([\s\S]*?)(?=\n      -)/u)?.[1]
+  const step = workflow.match(/      - name: Check memory on the disposable runner\n([\s\S]*?)(?=\n      -)/u)?.[1]
   assert.ok(step)
   const script = step.split("        run: |\n")[1]?.replace(/^          /gmu, "")
   assert.ok(script)
@@ -1344,7 +1344,7 @@ test("release installation uses native hosted runners by default without requiri
     for (const memory of [minimum * 1024 ** 3 - 1, minimum * 1024 ** 3]) {
       const directory = await mkdtemp(path.join(tmpdir(), "linksense-runner-memory-"))
       try {
-        const result = spawnSync("bash", ["-c", `set -euo pipefail\ndocker() { echo "$MEMORY_BYTES"; }\nsudo() { :; }\ndf() { :; }\n${script}`], {
+        const result = spawnSync("bash", ["-c", `set -euo pipefail\ndocker() { echo "$MEMORY_BYTES"; }\n${script}`], {
           cwd: directory,
           encoding: "utf8",
           env: { ...process.env, EDITION: edition, MEMORY_BYTES: String(memory), RUNNER_ENVIRONMENT: "github-hosted" },
@@ -1355,6 +1355,71 @@ test("release installation uses native hosted runners by default without requiri
         await rm(directory, { recursive: true, force: true })
       }
     }
+  }
+})
+
+test("hosted installation runners keep SDKs only with verified disk and inode headroom", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "linksense-runner-disk-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const candidate = path.join(directory, "candidate.env")
+  const previous = path.join(directory, "previous.env")
+  for (const [file, digest] of [[candidate, "a"], [previous, "b"]]) {
+    await writeFile(file, `IMAGE_BUSYBOX=example.org/busybox@sha256:${"c".repeat(64)}\nIMAGE_LINKSENSE_API=example.org/api@sha256:${digest.repeat(64)}\n`)
+  }
+  const neededKiB = (2048 + 8 + 2 * 2048) * 1024
+  const neededInodes = 10000 + 256 + 2 * 70000
+  await writeFile(path.join(directory, "docker"), `#!/bin/sh
+    case "$*" in
+      'info --format {{.DockerRootDir}}') echo /docker-store ;;
+      'info --format {{.Driver}}') echo "$DRIVER" ;;
+      *) exit 100 ;;
+    esac
+  `, { mode: 0o700 })
+  const script = `
+    sudo() {
+      case "$1" in
+        test) [[ "$*" == 'test -d /docker-store' || "$*" == 'test -d /containerd-store' ]] ;;
+        containerd) echo 'root = "/containerd-store"' ;;
+        env) shift 2; "$@" ;;
+        rm) echo "SDK cleanup: $*" ;;
+        sysctl) echo "sysctl: $*" ;;
+        *) return 100 ;;
+      esac
+    }
+    df() {
+      case "$*" in
+        '-Pk -- /docker-store') printf 'header\\ndev 99999999 1 %s 1%% /docker-store\\n' "$FREE_KIB"; test "$PROBE" != failed ;;
+        '-Pi -- /docker-store'|'-Pi -- /containerd-store') printf 'header\\ndev 999999 1 %s 1%% %s\\n' "$FREE_INODES" "$3" ;;
+        '-Pk -- /containerd-store') printf 'header\\ndev 99999999 1 %s 1%% /containerd-store\\n' "$CONTAINERD_KIB" ;;
+        '-h /') echo 'root disk' ;;
+        *) return 100 ;;
+      esac
+    }
+    . "$SCRIPT" full "$REPORT" "$CANDIDATE" "$PREVIOUS"
+  `
+  const scenarios = [
+    { name: "enough space and inodes on both stores", DRIVER: "overlayfs", cleanup: false },
+    { name: "Docker root short on blocks", FREE_KIB: neededKiB - 1, cleanup: true },
+    { name: "Docker root short on inodes", FREE_INODES: neededInodes - 1, cleanup: true },
+    { name: "non-overlay2 driver has a separate low containerd root", DRIVER: "overlayfs", CONTAINERD_KIB: neededKiB - 1, cleanup: true },
+    { name: "a failed probe prints misleading data", PROBE: "failed", cleanup: true },
+    { name: "self-hosted with low disk", RUNNER_ENVIRONMENT: "self-hosted", FREE_KIB: 0, cleanup: false },
+  ]
+  for (const { name, cleanup, ...fixture } of scenarios) {
+    const result = spawnSync("bash", ["-c", script], {
+      cwd: root, encoding: "utf8",
+      env: {
+        ...process.env, PATH: `${directory}:${process.env.PATH}`, RUNNER_ENVIRONMENT: "github-hosted", PROBE: "ok", DRIVER: "overlay2",
+        FREE_KIB: String(neededKiB), FREE_INODES: String(neededInodes), CONTAINERD_KIB: String(neededKiB),
+        SCRIPT: path.join(root, "scripts/prepare-installation-host.sh"), REPORT: directory,
+        CANDIDATE: candidate, PREVIOUS: previous, ...fixture,
+      },
+    })
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`)
+    assert.equal(result.stdout.includes("SDK cleanup: rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup"), cleanup, `${name}: ${result.stdout}`)
+    assert.match(result.stdout, /sysctl: sysctl -w vm.max_map_count=262144/u, name)
+    assert.match(await readFile(path.join(directory, "disk.txt"), "utf8"), /\/docker-store/u, name)
+    if (fixture.DRIVER === "overlayfs") assert.match(result.stdout, /\/containerd-store/u, name)
   }
 })
 
@@ -1392,7 +1457,7 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /\.conclusion == "success"/u)
   assert.match(workflow, /require_successful_workflow ci\.yml CI push/u)
   assert.match(workflow, /require_successful_workflow security\.yml Security push,public,workflow_dispatch,schedule/u)
-  assert.match(workflow, /env\.WORKFLOW_EVENTS \| split\(","\) \| index\(\$event\)/u)
+  assert.match(workflow, /\.event \| IN\(env\.WORKFLOW_EVENTS \| split\(","\)\[\]\)/u)
   assert.match(workflow, /\.name == "codeql" and \.conclusion == "success"/u)
   assert.match(workflow, /-f head_sha="\$SOURCE_SHA"/u)
   assert.match(workflow, /-f status=completed/u)
@@ -1436,7 +1501,8 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.match(workflow, /pnpm --dir deploy\/baselines\/tools install --prod --frozen-lockfile --ignore-workspace/u)
   assert.match(workflow, /installation-smoke:/u)
   assert.doesNotMatch(workflow, /self-hosted|linksense-full-release/u)
-  assert.match(workflow, /docker buildx imagetools create/u)
+  assert.match(workflow, /git show "\$GITHUB_SHA:scripts\/merge-release-index\.sh"/u)
+  assert.match(await readFile(path.join(root, "scripts/merge-release-index.sh"), "utf8"), /docker buildx imagetools create/u)
   assert.match(workflow, /node scripts\/publish-release\.mjs release-assets/u)
   assert.doesNotMatch(workflow, /gh release (?:create|upload|edit)/u)
   const assetsJob = workflow.split("\n  assets:")[1].split("\n  installation-smoke:")[0]
@@ -1447,34 +1513,25 @@ test("the release workflow reuses verified main checks before promotion", async 
   assert.doesNotMatch(workflow, /uses: [^\n]+@(v|main|master)\b/u)
 })
 
-test("private CI scans secrets and enables GitHub security gates only when public", async () => {
+test("CI scans secrets and keeps public-repository security gates on pull requests", async () => {
   const workflows = await Promise.all(
     ["ci.yml", "release.yml", "security.yml"].map((filename) =>
       readFile(path.join(root, ".github/workflows", filename), "utf8"),
     ),
   )
   const combined = workflows.join("\n")
-  const securityTriggers = workflows[2].split("\npermissions:")[0]
-  assert.match(securityTriggers, /^  public:$/mu)
-  assert.match(securityTriggers, /^  workflow_dispatch:$/mu)
-  assert.match(
-    combined,
-    /pnpm audit --registry=https:\/\/registry\.npmjs\.org --prod --audit-level high/u,
-  )
-  assert.match(combined, /github\/codeql-action\/analyze@[0-9a-f]{40}/u)
-  assert.match(
-    combined,
-    /actions\/dependency-review-action@[0-9a-f]{40}/u,
-  )
-  assert.match(combined, /scripts\/run-gitleaks\.sh/u)
-  assert.match(
-    combined,
-    /dependency-review:\n\s+if: github\.event_name == 'pull_request' && github\.event\.repository\.visibility == 'public'/u,
-  )
-  assert.match(
-    combined,
-    /codeql:\n\s+if: github\.event\.repository\.visibility == 'public'/u,
-  )
+  const security = parseYaml(workflows[2])
+  for (const event of ["public", "workflow_dispatch", "pull_request", "schedule", "push"]) {
+    assert.ok(Object.hasOwn(security.on, event))
+  }
+  assert.deepEqual(security.on.push.branches, ["main"])
+  const { codeql, "dependency-review": review, "secret-scan": scan } = security.jobs
+  assert.equal(scan.if, undefined)
+  assert.ok(scan.steps.some(step => step.run === "scripts/run-gitleaks.sh" && !step.if))
+  assert.equal(review.if, "github.event_name == 'pull_request' && github.event.repository.visibility == 'public'")
+  assert.ok(review.steps.some(step => /^actions\/dependency-review-action@[0-9a-f]{40}$/u.test(step.uses)))
+  assert.equal(codeql.if, "github.event.repository.visibility == 'public'")
+  assert.ok(codeql.steps.some(step => /^github\/codeql-action\/analyze@[0-9a-f]{40}$/u.test(step.uses)))
   assert.doesNotMatch(combined, /uses: [^\n]+@(v|main|master)\b/u)
 })
 
@@ -1823,9 +1880,186 @@ test("hosted workflows install the Redis runtime required by API tests", async (
   const installPosition = source.indexOf(
     "sudo apt-get install --yes --no-install-recommends redis-server",
   )
-  const testPosition = source.indexOf("pnpm --filter @linksense/api test")
+  const testPosition = source.indexOf("pnpm --parallel --filter @linksense/shared")
   assert.ok(installPosition >= 0)
   assert.ok(testPosition > installPosition)
+})
+
+test("dependency-only PRs select full Vitest runs and ordinary changes keep the base SHA", async t => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const getStep = job => job.steps.find(step => step.name === "Select PR test scope")
+  const scope = getStep(jobs.web_pr_unit)
+  assert.ok(scope)
+  assert.deepEqual(getStep(jobs.backend_unit), scope)
+  assert.deepEqual(getStep(jobs.web_pr_shards), scope)
+  const cwd = await mkdtemp(path.join(tmpdir(), "linksense-ci-test-scope-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const git = (...args) => execFileSync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.test", ...args], { cwd, encoding: "utf8" }).trim()
+  const commit = () => git("commit", "--no-gpg-sign", "--no-verify", "-qm", "Fixture change")
+  git("init", "-q")
+  git("commit", "--allow-empty", "--no-gpg-sign", "--no-verify", "-qm", "Fixture base")
+  const envFile = path.join(cwd, "selection.env")
+  const select = async (base, expected) => {
+    await writeFile(envFile, "")
+    const env = { ...process.env, VITEST_BASE_SHA: base, GITHUB_ENV: envFile }
+    const result = spawnSync("bash", ["-euc", scope.run], { cwd, env, encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(await readFile(envFile, "utf8"), `VITEST_CHANGED_SINCE=${expected}\n`)
+  }
+  for (const [file, full] of [
+    ["apps/web/src/ordinary.ts", false], ["examples/pnpm-workspace.yaml", false], ["patches/README.md", false],
+    ["pnpm-lock.yaml", true], ["pnpm-workspace.yaml", true], [".npmrc", true],
+    [".pnpmfile.cjs", true], [".pnpmfile.mjs", true], ["patches/fixture.patch", true],
+    ["patches/nested/quoted [name]\n.patch", true],
+    ["packages/ai-adapter/src/dsh-bridge/package.json", true],
+    ["packages/ai-adapter/src/dsh-bridge/pnpm-lockfile.yaml", true],
+    ["packages/ai-adapter/src/dsh-bridge/pnpm-workspace.yaml", true],
+    ["packages/ai-adapter/src/dsh-bridge/dependency.patch", true],
+    ["packages/ai-adapter/src/dsh-bridge/linksense-modes.mjs", false],
+  ]) {
+    const base = git("rev-parse", "HEAD")
+    await mkdir(path.dirname(path.join(cwd, file)), { recursive: true })
+    await writeFile(path.join(cwd, file), "Fixture change\n")
+    git("add", "--", file)
+    commit()
+    await select(base, full ? "" : base)
+  }
+  const beforeDeletion = git("rev-parse", "HEAD")
+  git("rm", "-q", "--", "patches/fixture.patch")
+  commit()
+  await select(beforeDeletion, "")
+  const beforeRename = git("rev-parse", "HEAD")
+  git("mv", "--", "patches/nested/quoted [name]\n.patch", "relocated.txt")
+  commit()
+  await select(beforeRename, "")
+  const unrelated = git("commit-tree", git("write-tree"), "--no-gpg-sign", "-m", "Unrelated fixture")
+  for (const base of ["missing-base", unrelated]) {
+    const failed = spawnSync("bash", ["-euc", scope.run], {
+      cwd, env: { ...process.env, VITEST_BASE_SHA: base, GITHUB_ENV: envFile },
+    })
+    assert.equal(failed.status, 1)
+  }
+})
+
+test("pull requests run affected package tests while main keeps the full suite", async () => {
+  const source = await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8")
+  const { on, jobs } = parseYaml(source)
+  assert.deepEqual(on.push.branches, ["main"])
+  assert.ok(Object.hasOwn(on, "pull_request"))
+  assert.match(source, /pnpm typecheck & pids\+=\("\$!"\)/u)
+  assert.match(source, /pnpm lint & pids\+=\("\$!"\)/u)
+
+  const base = "${{ github.event.pull_request.base.sha }}"
+  const backend = jobs.backend_unit
+  const select = backend.steps.find(step => step.name === "Select PR test scope")
+  const affected = backend.steps.find(step => step.name === "Run affected package tests in parallel")
+  const runnerSuite = backend.steps.find(step => step.name === "Run full Runner tests")
+  const packageSuites = backend.steps.find(step => step.name === "Run the remaining full package tests in parallel")
+  assert.equal(runnerSuite.if, "github.event_name != 'pull_request'")
+  assert.equal(runnerSuite.id, "full_runner")
+  assert.equal(packageSuites.if, "${{ !cancelled() && steps.full_runner.outcome != 'skipped' }}")
+  assert.equal(runnerSuite.run, "pnpm --filter @linksense/runner test")
+  assert.ok(backend.steps.indexOf(runnerSuite) < backend.steps.indexOf(packageSuites))
+  assert.doesNotMatch(packageSuites.run, /@linksense\/runner/u)
+  const changed = '${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}'
+  assert.equal(select.if, "github.event_name == 'pull_request'")
+  assert.equal(select.env.VITEST_BASE_SHA, base)
+  assert.equal(affected.if, select.if)
+  assert.equal(backend.steps[0].with["fetch-depth"], 0)
+  for (const pkg of ["packages/shared", "packages/ai-adapter", "apps/api", "apps/runner"]) {
+    const { name, scripts } = JSON.parse(await readFile(path.join(root, pkg, "package.json"), "utf8"))
+    assert.ok(affected.run.split("\n").includes(`pnpm --filter ${name} exec ${scripts.test} ${changed} & pids+=("$!")`), pkg)
+    assert.ok([runnerSuite, packageSuites].some(step => step.run.includes(`--filter ${name}`)), pkg)
+  }
+  assert.ok(affected.run.includes("pnpm --filter @linksense/docs test"))
+  assert.match(packageSuites.run, /--filter @linksense\/docs test$/u)
+  assert.doesNotMatch([runnerSuite, packageSuites].map(step => step.run).join("\n"), /--changed/u)
+
+  const { web_unit: web, web_pr_unit: pr, web_pr_shards: shards } = jobs
+  assert.equal(web.if, "github.event_name != 'pull_request'")
+  assert.deepEqual(web.strategy.matrix.include.map(({ suite, shard }) => [suite, shard]), [
+    ["application", "1/2"], ["application", "2/2"],
+    ["components", "1/4"], ["components", "2/4"], ["components", "3/4"], ["components", "4/4"],
+  ])
+  assert.equal(pr.if, "github.event_name == 'pull_request'")
+  assert.equal(pr.strategy, undefined)
+  assert.equal(pr.steps[0].with["fetch-depth"], 0)
+  const plan = pr.steps.find(step => step.id === "plan")
+  assert.ok(plan.run.includes(`vitest list --filesOnly ${changed}`))
+  assert.match(plan.run, /node apps\/web\/ci-shards\.mjs/u)
+  assert.equal(pr.outputs.shards, "${{ steps.plan.outputs.shards }}")
+  assert.equal(shards.needs, "web_pr_unit")
+  assert.equal(shards.if, "github.event_name == 'pull_request' && needs.web_pr_unit.outputs.shards != '[]'")
+  assert.equal(shards.strategy["fail-fast"], false)
+  assert.equal(shards.strategy.matrix.include, "${{ fromJSON(needs.web_pr_unit.outputs.shards) }}")
+  assert.equal(shards.steps[0].with["fetch-depth"], 0)
+  assert.equal(shards.env.SHARD, "${{ matrix.shard }}")
+  assert.equal(shards.env.LINKSENSE_BALANCED_WEB_SHARDS, "1")
+  const webPackage = JSON.parse(await readFile(path.join(root, "apps/web/package.json"), "utf8"))
+  const commands = webPackage.scripts["test:unit"].split(" && ").map(cmd => "pnpm --filter @linksense/web exec " + cmd)
+  const vitest = job => job.steps.filter(step => step.run?.includes("vitest run"))
+  assert.deepEqual(vitest(pr).map(step => step.run), commands.map(cmd => `${cmd} ${changed}`))
+  assert.deepEqual(vitest(pr).map(step => step.if), commands.map(() => "steps.plan.outputs.shards == '[]'"))
+  assert.deepEqual(vitest(shards).map(step => step.run), commands.map(cmd => `${cmd} ${changed} --shard="$SHARD"`))
+  assert.deepEqual(vitest(shards).map(step => step.if), vitest(web).map(step => step.if))
+  assert.deepEqual(vitest(web).map(step => step.run), commands.map(cmd => cmd + " --shard=${{ matrix.shard }}"))
+  assert.deepEqual(vitest(web).map(step => step.if), ["matrix.suite == 'application'", "matrix.suite == 'components'"])
+  for (const job of [jobs.deployment, jobs.integration, jobs.build]) {
+    assert.equal(job.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+  }
+})
+
+test("CI builds shared only once via the adapter dependency graph", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const adapter = JSON.parse(await readFile(path.join(root, "packages/ai-adapter/package.json"), "utf8"))
+  assert.ok(adapter.dependencies["@linksense/shared"])
+  for (const job of [jobs.static, jobs.backend_unit, jobs.deployment, jobs.integration]) {
+    const builds = job.steps.flatMap(step => step.run?.split("\n").filter(line => line.includes(" build")) ?? [])
+    assert.deepEqual(builds, ["pnpm --filter '@linksense/ai-adapter...' build"])
+  }
+})
+
+test("CI smoke tests the frozen native DSH runtime after building the adapter on PRs and main", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const { steps } = jobs.backend_unit
+  const build = steps.findIndex(step => step.run?.includes("pnpm --filter '@linksense/ai-adapter...' build"))
+  const smoke = steps.find(step => step.run?.includes("dsh-runtime-smoke.mjs"))
+  assert.ok(build >= 0 && steps.indexOf(smoke) > build)
+  assert.equal(jobs.backend_unit.if, undefined)
+  assert.equal(smoke.if, undefined)
+  assert.equal(smoke["continue-on-error"], undefined)
+  assert.match(smoke.run, /writeDshBootstrap[\s\S]+install --prod --frozen-lockfile[\s\S]+node packages\/ai-adapter\/tests\/dsh-runtime-smoke\.mjs "\$dsh_runtime"/u)
+})
+
+test("verify rejects failures, cancellations and unexpected skips on both PRs and main", async () => {
+  const { jobs } = parseYaml(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"))
+  const { verify } = jobs
+  assert.equal(verify.if, "always()")
+  assert.deepEqual(verify.needs.toSorted(), Object.keys(jobs).filter(name => name !== "verify").sort())
+  for (const [event, plan, skipped] of [
+    ["pull_request", "[]", ["web_unit", "web_pr_shards", "deployment", "integration", "build"]],
+    ["pull_request", '[{"suite":"application","shard":"1/2"},{"suite":"application","shard":"2/2"}]', ["web_unit", "deployment", "integration", "build"]],
+    ["push", "", ["web_pr_unit", "web_pr_shards"]],
+  ]) {
+    const results = Object.fromEntries(verify.needs.map(job => [job, skipped.includes(job) ? "skipped" : "success"]))
+    const check = (overrides, shards = plan) => {
+      const values = { ...results, ...overrides }
+      const [step] = verify.steps
+      const env = { GITHUB_EVENT_NAME: event }
+      for (const [key, expression] of Object.entries(step.env)) {
+        env[key] = expression.replace(/\$\{\{ needs\.(\w+)\.result \}\}/gu, (_, job) => values[job])
+          .replace("${{ needs.web_pr_unit.outputs.shards }}", shards)
+      }
+      return spawnSync("bash", ["-ec", step.run], { env }).status
+    }
+    assert.equal(check({}), 0, event)
+    for (const job of verify.needs) {
+      assert.notEqual(check({ [job]: "failure" }), 0, job)
+      assert.notEqual(check({ [job]: "cancelled" }), 0, job)
+      assert.notEqual(check({ [job]: skipped.includes(job) ? "success" : "skipped" }), 0, job)
+    }
+    if (event === "pull_request") assert.notEqual(check({}, ""), 0)
+  }
 })
 
 test("hosted workflows execute the privileged runner filesystem test as root", async () => {
@@ -1863,17 +2097,18 @@ test("dependency auditing is not duplicated across CI and branch security runs",
   const auditCommand =
     "pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high"
 
-  assert.match(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
-  assert.match(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
-  assert.match(
-    securityWorkflow,
-    /production-audit:\n(?:\s+#.*\n)*\s+if: github\.event_name == 'schedule'/u,
-  )
-  assert.match(
-    securityWorkflow,
-    new RegExp(auditCommand.replaceAll(".", "\\."), "u"),
-  )
-  assert.match(securityWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
+  assert.doesNotMatch(ciWorkflow, new RegExp(auditCommand.replaceAll(".", "\\."), "u"))
+  assert.doesNotMatch(ciWorkflow, /run: sh scripts\/audit-dsh-dependencies\.sh/u)
+  const audit = parseYaml(securityWorkflow).jobs["production-audit"]
+  assert.equal(audit.if, undefined)
+  assert.equal(audit["continue-on-error"], undefined)
+  assert.deepEqual(audit.steps.filter(step => step.run?.startsWith("pnpm install")), [
+    { run: "pnpm install --frozen-lockfile --lockfile-only --ignore-scripts" },
+  ])
+  for (const command of [auditCommand, "sh scripts/audit-dsh-dependencies.sh"]) {
+    const step = audit.steps.find(item => item.run === command)
+    assert.ok(step && !step.if && !step["continue-on-error"], command)
+  }
 })
 
 test("the DSH production audit checks the Worker lockfile and propagates a failing audit", async (t) => {

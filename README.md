@@ -1,4 +1,4 @@
-<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./apps/web/src/assets/brand/linksense-lockup-on-dark.svg"> <img src="./apps/web/public/attribution/linksense-mark.svg" alt="LinkSense" width="180"> </picture> </p>
+<p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
 <h2 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h2>
 
@@ -14,7 +14,7 @@
 
 LinkSense is an open-source AI workspace for organizations, empowering teams with advanced AI agent capabilities while maintaining control over their technology, data, security, and governance.
 
-https://github.com/user-attachments/assets/5de21bc9-9bb7-4773-a67f-6421036a5720
+https://github.com/user-attachments/assets/a9f5f817-146f-4272-9b5f-4d7bc3b5ad6f
 
 > [!TIP]
 > **Try LinkSense without installing it.** [Register for the hosted demo](https://explore.linksense.org/register) and use it as a regular member. Demo accounts have no administrator permissions; to explore the administrator experience, [deploy your own instance](#quick-start).
@@ -127,7 +127,10 @@ Thanks to all the developers who contribute to LinkSense.
     <td align="center"><a href="https://github.com/Metrolive"><img src="https://avatars.githubusercontent.com/u/44701445?s=128" width="64" height="64" alt="" /><br />@Metrolive</a></td>
     <td align="center"><a href="https://github.com/Bo-infocare"><img src="https://avatars.githubusercontent.com/u/146154905?s=128" width="64" height="64" alt="" /><br />@Bo-infocare</a></td>
     <td align="center"><a href="https://github.com/hoffmannlin"><img src="https://avatars.githubusercontent.com/u/12077388?s=128" width="64" height="64" alt="" /><br />@hoffmannlin</a></td>
+    <td align="center"><a href="https://github.com/VitoCoooper"><img src="https://avatars.githubusercontent.com/u/17846776?s=128" width="64" height="64" alt="" /><br />@VitoCoooper</a></td>
     <td align="center"><a href="https://github.com/liuj23CD"><img src="https://avatars.githubusercontent.com/u/132553256?s=128" width="64" height="64" alt="" /><br />@liuj23CD</a></td>
+  </tr>
+  <tr>
     <td align="center"><a href="https://github.com/codezzzsleep"><img src="https://avatars.githubusercontent.com/u/98871471?s=128" width="64" height="64" alt="" /><br />@codezzzsleep</a></td>
   </tr>
 </table>

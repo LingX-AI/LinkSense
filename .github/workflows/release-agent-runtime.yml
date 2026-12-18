@@ -14,6 +14,7 @@ permissions:
 concurrency:
   group: linksense-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
@@ -62,11 +63,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+          cache: pnpm
       - name: Freeze the verified baseline and published history inputs
         id: freeze
         env:
           GH_TOKEN: ${{ github.token }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
+          LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
           RUNTIME_NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
@@ -79,12 +82,6 @@ jobs:
             echo "$tag already exists." >&2
             exit 1
           fi
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @linksense/shared build
-          node scripts/baseline-adoption.mjs --check
-          tool=deploy/baselines/tools/baseline-images.mjs
-          node "$tool" verify-proof deploy/baselines/images.lock.json
-          node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
           # Validate continuity against both the currently shipped product
           # and the preceding compatible runtime if installations may use it.
           product=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
@@ -95,11 +92,19 @@ jobs:
           grep -Fxq 'RESOURCE_AI_HARNESS_FORMAT=1' release-manifest.env
           image=$(sed -n 's/^IMAGE_LINKSENSE_WORKER=//p' release-manifest.env)
           [[ "$image" =~ ^ghcr\.io/lingx-ai/linksense-worker@sha256:[a-f0-9]{64}$ ]]
+          node scripts/agent-package-release.mjs --verify-mirror
+          pnpm --dir deploy/baselines/tools install --prod --frozen-lockfile --ignore-workspace --registry=https://registry.npmjs.org/
+          node scripts/baseline-adoption.mjs --check
+          tool=deploy/baselines/tools/baseline-images.mjs
+          node "$tool" verify-proof deploy/baselines/images.lock.json
+          node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
           previous_tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^agent-runtime-v[0-9]+[.][0-9]+[.][0-9]+$"))' | sort -V | tail -1)
           if [ -n "$previous_tag" ]; then
             test "$(printf '%s\n' "$previous_tag" "$tag" | sort -V | tail -1)" = "$tag"
             gh release download "$previous_tag" -p agent-runtime.json
+            pnpm --filter @linksense/shared install --frozen-lockfile --ignore-scripts
+            pnpm --filter @linksense/shared build
           fi
           previous=$(node scripts/agent-runtime-release.mjs previous "$previous_tag")
           {
@@ -122,6 +127,16 @@ jobs:
           - { architecture: amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, runner: ubuntu-24.04-arm }
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -192,6 +207,7 @@ jobs:
     outputs:
       image: ${{ steps.merge.outputs.image }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -199,6 +215,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+          cache: pnpm
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -222,8 +239,8 @@ jobs:
           docker logout ghcr.io
           image=$(scripts/resolve-release-image.sh "$candidate" linux/amd64 linux/arm64)
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          pnpm --filter '@linksense/ai-adapter...' install --frozen-lockfile --ignore-scripts
-          pnpm --filter '@linksense/ai-adapter...' build
+          pnpm --filter @linksense/shared install --frozen-lockfile --ignore-scripts
+          pnpm --filter @linksense/shared build
           RUNTIME_IMAGE="$image" node scripts/agent-runtime-release.mjs generate "$TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -283,6 +300,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       RUNTIME_IMAGE: ${{ needs.index.outputs.image }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -310,12 +328,7 @@ jobs:
         run: |
           set -euo pipefail
           ref="ghcr.io/lingx-ai/linksense-worker:$TAG"
-          if docker buildx imagetools inspect "$ref" >/dev/null 2>lookup.log; then
-            test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
-          else
-            grep -Eqi '(manifest unknown|: not found$|404 Not Found)' lookup.log || { cat lookup.log >&2; exit 1; }
-            docker buildx imagetools create --tag "$ref" "$RUNTIME_IMAGE"
-          fi
+          bash scripts/promote-release-image.sh "$ref" "$RUNTIME_IMAGE"
           docker logout ghcr.io
           test "$(scripts/resolve-release-image.sh "$ref" linux/amd64 linux/arm64)" = "$RUNTIME_IMAGE"
           gh release create "$TAG" agent-runtime.json agent-runtime-mirror.env --target "$GITHUB_SHA" \

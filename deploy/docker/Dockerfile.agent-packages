@@ -1,0 +1,142 @@
+# syntax=docker/dockerfile:1.7
+
+ARG BASELINE_NODE_IMAGE=ghcr.io/lingx-ai/linksense-runtime-node@sha256:89118ed44b1628fa87c1dd324abbd0c457585bb963cee95968720483499211f9
+ARG BASELINE_WORKER_IMAGE=ghcr.io/lingx-ai/linksense-runtime-worker@sha256:0646d2e5c18bc6239793a77fc3f9b0481c0b0d954340da6d8403f63c802fe45f
+ARG PNPM_VERSION=12.25.1
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL=https://registry.npmjs.org/
+
+FROM ${BASELINE_NODE_IMAGE} AS toolchain
+ARG PNPM_VERSION
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ENV PNPM_HOME=/pnpm
+ENV COREPACK_HOME=/pnpm/corepack
+ENV PATH=${PNPM_HOME}:${PATH}
+ENV NPM_CONFIG_REGISTRY=${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}
+RUN corepack_registry="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL%/}" \
+  && corepack enable pnpm \
+  && COREPACK_NPM_REGISTRY="${corepack_registry}" corepack prepare pnpm@${PNPM_VERSION} --activate
+WORKDIR /workspace
+
+FROM toolchain AS dependencies
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches patches
+COPY apps/runner/package.json apps/runner/package.json
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/ai-adapter/package.json packages/ai-adapter/package.json
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy
+
+FROM dependencies AS adapter-build
+COPY packages/shared packages/shared
+COPY packages/ai-adapter packages/ai-adapter
+RUN pnpm --filter '@linksense/ai-adapter...' build
+
+FROM adapter-build AS package-build
+COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
+  pnpm --filter @linksense/ai-adapter deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-adapter \
+  && node /tmp/agent-packages.mjs split-pi /opt/linksense-adapter /opt/linksense/agents/pi \
+  && node /tmp/agent-packages.mjs split-claude /opt/linksense-adapter /opt/linksense/agents/claude \
+  && test -s /opt/linksense/agents/claude/LICENSE.md \
+  && mkdir -p /opt/linksense-adapter/node_modules/@ai-sdk \
+  && rm -f /opt/linksense-adapter/node_modules/@ai-sdk/harness-pi \
+  && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-adapter/node_modules/@ai-sdk/harness-pi \
+  && chmod -R u=rwX,go=rX /opt/linksense-adapter /opt/linksense/agents
+
+FROM adapter-build AS dsh-bootstrap
+RUN node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap("/opt/linksense/agents/dsh");'
+
+FROM ${BASELINE_WORKER_IMAGE} AS dsh-runtime
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /opt/linksense/agents/dsh
+COPY --from=dsh-bootstrap /opt/linksense/agents/dsh ./
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+  pnpm install --prod --frozen-lockfile --prefer-offline --store-dir=/pnpm/store --package-import-method=copy \
+  && install -d -m 0755 workspace \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents/dsh
+
+FROM ${BASELINE_WORKER_IMAGE} AS codex-runtime
+ARG LINKSENSE_NODE_PACKAGE_REGISTRY_URL
+ARG TARGETARCH
+ARG TARGETVARIANT
+COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --chmod=0444 apps/runner/src/codex/runtime-version.json /opt/linksense/codex-runtime-version.json
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  codex_version="$(node -e 'const { version } = require("/opt/linksense/codex-runtime-version.json"); if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid pinned Codex version"); process.stdout.write(version)')" \
+  && if ! codex --version >/dev/null 2>&1; then \
+    NPM_CONFIG_REGISTRY="${LINKSENSE_NODE_PACKAGE_REGISTRY_URL}" \
+      corepack pnpm add --global "@openai/codex@${codex_version}" --config.enable-global-virtual-store=false --store-dir=/pnpm/store --package-import-method=copy; \
+  fi \
+  && test "$(codex --version)" = "codex-cli ${codex_version}"
+RUN --network=none codex_listing="$(corepack pnpm list --global --json @openai/codex)" \
+  && codex_root="$(printf '%s' "$codex_listing" | jq -er '.[0].dependencies["@openai/codex"].path | strings | select(startswith("/"))')" \
+  && node /tmp/agent-packages.mjs copy-codex "$codex_root" /opt/linksense/agents/codex \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents/codex \
+  && test "$(setpriv --reuid=1001 --regid=1000 --clear-groups /opt/linksense/agents/codex/bin/codex --version)" = "codex-cli $(node -p 'require("/opt/linksense/codex-runtime-version.json").version')"
+
+FROM ${BASELINE_WORKER_IMAGE} AS packaged-agents
+ARG TARGETARCH
+COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --from=package-build /opt/linksense/agents/pi /opt/linksense/agents/pi
+COPY --from=package-build /opt/linksense/agents/claude /opt/linksense/agents/claude
+COPY --from=codex-runtime /opt/linksense/agents/codex /opt/linksense/agents/codex
+COPY --from=dsh-runtime /opt/linksense/agents/dsh /opt/linksense/agents/dsh
+RUN --network=none rm -rf /artifacts \
+  && mkdir -p /artifacts \
+  && chmod -R u=rwX,go=rX /opt/linksense/agents \
+  && node /tmp/agent-packages.mjs archive /opt/linksense/agents /artifacts "$TARGETARCH"
+
+FROM scratch AS agent-packages
+COPY --from=packaged-agents /artifacts/ /
+
+# The release smoke consumes the current Runner package installer. The
+# downloadable artifact targets above do not build or copy the product Runner.
+FROM adapter-build AS runner-build
+COPY apps/runner apps/runner
+COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
+COPY --chmod=0755 deploy/docker/prune-production-deploy.sh /usr/local/bin/prune-production-deploy
+RUN pnpm --filter @linksense/runner build
+RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
+  --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
+  pnpm --filter @linksense/runner deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
+  && node /tmp/agent-packages.mjs split-claude /opt/linksense-runner /opt/linksense/agents/claude \
+  && /usr/local/bin/prune-production-deploy /opt/linksense-runner \
+  && test -z "$(find /opt/linksense-runner/node_modules -type f -name claude -print -quit)" \
+  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk /opt/linksense-runner/node_modules/@anthropic-ai \
+  && ln -sfn /opt/linksense/agents/claude "/opt/linksense-runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" \
+  && ln -sfn /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
+  && chmod -R u=rwX,go=rX /opt/linksense-runner
+
+FROM ${BASELINE_WORKER_IMAGE} AS smoke
+ARG TARGETARCH
+RUN --network=none install -d -o root -g root -m 0755 /opt/linksense/agents
+RUN --network=none --mount=type=bind,from=packaged-agents,source=/artifacts,target=/artifacts \
+  set -eu; for agent in codex pi dsh claude; do \
+    directory="/opt/linksense/agents/$agent"; \
+    mkdir "$directory"; \
+    tar -xzf "/artifacts/linksense-agent-$agent-linux-$TARGETARCH.tar.gz" -C "$directory"; \
+  done; \
+  chmod -R u=rwX,go=rX /opt/linksense/agents
+COPY --from=packaged-agents /artifacts /opt/linksense/agent-archives
+COPY --from=runner-build /opt/linksense-runner /opt/linksense-runner
+COPY --chmod=0444 apps/runner/src/codex/runtime-version.json /opt/linksense/codex-runtime-version.json
+COPY --chmod=0444 deploy/agent-packages/smoke.mjs /opt/linksense-runner/agent-packages-smoke.mjs
+COPY --chmod=0444 deploy/agent-packages/install-smoke.mjs /opt/linksense-runner/agent-packages-install-smoke.mjs
+COPY --from=package-build /workspace/packages/ai-adapter/tests/dsh-runtime-smoke.mjs /opt/linksense-runner/dsh-runtime-smoke.mjs
+COPY --from=package-build /workspace/packages/ai-adapter/tests/fixtures/core-mcp-fixture-server.mjs /opt/linksense-runner/fixtures/core-mcp-fixture-server.mjs
+RUN chmod 0555 /opt/linksense-runner/fixtures \
+  && install -d -o linksense-task -g node -m 0770 /home/linksense/.codex
+ENV NODE_OPTIONS=
+ENV HOME=/home/linksense
+ENV CODEX_HOME=/home/linksense/.codex
+ENV LINKSENSE_DSH_BOOTSTRAP_DIR=/opt/linksense/agents/dsh
+ENV PATH=/opt/linksense/agents/codex/bin:${PATH}
+WORKDIR /opt/linksense-runner
+USER 1001:1000
+CMD ["sh", "-ec", "node agent-packages-install-smoke.mjs && node agent-packages-smoke.mjs && node dsh-runtime-smoke.mjs /opt/linksense/agents/dsh"]

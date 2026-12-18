@@ -32,14 +32,20 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 - GitHub 原生私有仓库 artifact attestations
 - 私有仓库 CodeQL 和 Dependency Review
 
-发布流程仍生成 BuildKit SBOM 和最小 provenance，并要求待发布提交已通过 CI 和 Security。CI 执行生产依赖审计和部署测试，Security 执行 Gitleaks 历史扫描。发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
+发布流程生成 BuildKit SBOM 和最小 provenance，并要求待发布提交通过 CI 和 Security。CI 在 PR 和 `main` 上验证 DSH 原生续聊。PR 使用 Vitest 的 `--changed <base.sha>` 选择受影响的测试。工作区锁文件、依赖配置、补丁或 DSH 嵌入依赖变化时运行全量测试。少量 Web 测试复用当前 Runner，大范围变更按历史文件耗时分配至多 2 个应用分片和 4 个组件及 Node 分片。`main` 保留六个 Web 分片、全量单元测试、部署测试、集成检查和生产构建。Security 每次运行都会扫描 Git 历史中的密钥，并审计工作区和 DSH 的生产依赖。
+
+发布还独立扫描全部最终镜像，两个架构均通过后才创建正式镜像标签和发布 Release。Node、API 转换工具、Nginx、Worker 环境以及六个厂商衍生镜像由独立的 `Maintain image baselines` 工作流维护；日常发布只复用已验证的固定摘要，不重新安装基础环境或构建厂商镜像。安装清单与扫描使用相同的最终摘要。仓库公开时，`public` 事件自动触发 Security 并运行 CodeQL；公开仓库的 PR 还会运行 Dependency Review。Security 也支持在 Actions 页面手动运行。
 
 公开仓库发版时，会进一步确认选中的 Security 运行中 `codeql` job 已成功。私有阶段跳过 CodeQL 的成功记录不能用于公开发版；须等待公开后的 Security 通过，或在 `main` 上手动运行 Security。CI 必须来自同一提交的成功 `push` 运行；Security 可以来自同一提交、`main` 分支的 `push`、`public`、`workflow_dispatch` 或 `schedule` 运行，不接受 PR 检查替代。
+
+PR 作业使用仓库内共享队列。多个 PR 合计最多同时运行三个 Vitest 分片，其中一条队列也供 Web 测试规划使用。常规 CI、Security、安装平台和 Actions 依赖检查合计最多占 10 个作业，包括两种 macOS 各一个。同一 PR 的新提交仍会取消旧运行。`main` 的全量 Web 和集成矩阵分别限制为 3 和 2 个同时运行的作业，macOS 原生检查使用单独的队列。
+
+产品、Agent Runtime、Agent 分包、基线维护、镜像预检和独立安装验收共用 `linksense-release` 队列。一次只运行一条流程，后续派发排队。正式发布的 21 个安装组合分批执行，每批最多 4 个。发布与这些 PR 检查重叠时，本仓库最多使用 17 个槽位，余量供 `main` 和其他作业使用。GitHub Free 的容量由组织共享，macOS 还受对应标签的供给影响。
 
 ## 一次性 GitHub 配置
 
 1. 在 `LingX-AI/linksense` 仓库启用 Issues 和 Discussions。仓库公开与否由维护者单独设置，发布工作流不执行此操作。
-2. 创建仓库变量 `LINKSENSE_RELEASE_ACTOR`，值为唯一允许手动发版的 GitHub 用户名。发布工作流只接受该用户从 `main` 分支发起的 `workflow_dispatch`。
+2. 创建仓库变量 `LINKSENSE_RELEASE_ACTOR`，值为唯一允许手动发版的 GitHub 用户名。发布工作流只接受该用户从 `main` 分支发起的 `workflow_dispatch`。即使只重跑失败任务，写入镜像、签名、同步分包和接受基线前也会重新核对发起人和重跑人。
 3. 在 Actions 设置中允许仓库工作流运行，并允许 `GITHUB_TOKEN` 创建 Release 和写入 Packages。无需保存长期 Personal Access Token 到仓库 Secrets。
 4. 将 Actions artifact 最大保留期设为至少 30 天；工作流将发布输入和构建中间产物单独设为 3 天，镜像扫描报告设为 30 天。建议为 Actions 设置预算和告警，并禁止意外超额计费。
 5. 镜像构建和安装验收默认使用 `ubuntu-24.04` 和 `ubuntu-24.04-arm` 原生托管 Runner，无需另行配置专用 Runner。
@@ -76,7 +82,7 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 4. 提交清单和机械生成的 Docker 默认参数，运行相关测试后合入 main。清单是权威来源，部署测试会拒绝未同步的 Docker 默认值。直接 Docker/Compose 构建、开发启动和发布使用同一基线；无需在本地环境文件重复维护摘要。
 5. 业务代码修改与版本号更新复用已有基线。环境配方变化却未维护基线时，发布和开发启动会在构建前明确失败，不隐藏地回退或重建。定期主动维护安全更新；固定摘要不意味着可以永久不升级。
 
-首次接入或调整基线后，可手动运行 `Verify application images`，在两种原生架构上构建全部五个应用镜像并检查关键命令、Codex pin 与 Web/API 共同构建标识。这个验证工作流不会推送镜像、创建标签或发布 Release；它不替代正式发版时的 SBOM/provenance 和最终镜像安全扫描。
+首次接入或调整基线后，可手动运行 `Verify application images`，在两种原生架构上构建全部五个应用镜像。同架构的 Runner 和 Worker 共用一次 Bake，分别执行冒烟测试。工作流检查关键命令、Codex pin 与 Web/API 共同构建标识。这个验证工作流不会推送镜像、创建标签或发布 Release；它不替代正式发版时的 SBOM/provenance 和最终镜像安全扫描。
 
 基线采用 `baseline-RUN_ID-ATTEMPT` 标签，与 `vMAJOR.MINOR.PATCH` 产品标签分离。基线扫描不代替产品发布时对最终 13 个镜像角色的重新扫描。详细边界见 [基线说明](../deploy/baselines/README.md)。
 
@@ -95,11 +101,13 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
 
-1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥验证下载、只读挂载和 Worker 隔离，再扫描六个归档。
-2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
-3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先将六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 上传到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。分包与产品共用发布队列，可以独立派发。
 
-如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。只有同步验证通过后再继续发布产品或运行时。
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi、DeepSeek Harness 和 Claude Agent，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出八个归档并扫描。
+2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
+3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先并行上传八个 `linksense-agent-{codex,pi,dsh,claude}-linux-{amd64,arm64}.tar.gz` 到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+
+如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及所有归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
 
 Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
 
@@ -111,10 +119,10 @@ Controller 优先访问 CDN，网络、超时、版本、签名或文件校验�
 
 分支验证可手动运行 `Verify application images`。它在临时目录使用一次性密钥，无需发布。源码开发与 UAT 使用 `worker-dev`，直接解压同一套构建产物。
 
-合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。填写 `previous_runtime_source`（祖先提交的完整 SHA）还会用旧依赖和当前 Runner 验证三个 Agent 升级和回退后的历史续聊。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
+合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。填写 `previous_runtime_source`（祖先提交的完整 SHA）还会用旧依赖和当前 Runner 验证已有 Agent 升级和回退后的历史续聊。如果旧版本尚未提供 Claude，则在新版本中验证 Claude 首次执行和冷启动续聊。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
 
 1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
-2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。
+2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Agent 续聊和回退测试，并依照应用镜像策略扫描两个架构。
 3. 发布的 `agent-runtime-vX.Y.Z` 含签名清单 `agent-runtime.json`。清单固定多架构 `linksense-worker` 的 SHA256，GitHub 最新产品入口继续指向 `vX.Y.Z`。国内 ACR 复用[现有镜像同步脚本](../docs/development/acr-image-mirror.md)，传入同一版本资产 `agent-runtime-mirror.env` 作为 `--manifest`，按原始摘要复制 Worker。
 
 ## 首次导入时准备干净快照
@@ -145,22 +153,24 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 4. 从 GitHub Actions 的 `main` 手动运行 `Publish release`。默认发布触发时的提交；需要排除后续并行改动时，在 `source_sha` 输入已合入 `main` 的完整 40 位提交 SHA。工作流会验证该提交属于触发时 `main` 的历史，并将检查结果、全部构建与验收源码、安装资产及版本标签统一固定到它；后续推送不会改变本次发布源，也不会回退 `main`。工作流仍拒绝非 `main`、非 Private/Public 仓库、未授权发版人、已存在版本或非 CPAL-1.0 的输入。目标提交的检查尚未结束或失败时，发布会在准备阶段快速停止，不会创建标签、镜像正式版本或 Release。
 5. `prepare` 在构建前检查基线配方指纹、已成功的维护任务及固定镜像索引的两种架构，下载固定提交的 tokenizer，生成并检查安装入口脚本。基线清单、运行环境/服务摘要、资源内容、版本、源码提交和生成时间保存为带校验和的 `release-inputs` artifact；失败时不会启动后续镜像构建，不重新解析厂商标签。
 6. GitHub 托管 Runner 分别构建 `api`、`web`、`migrate`、`runner`、`worker` 的两种架构。所有镜像先发布为本次运行唯一的候选标签，生成 SBOM 和最小 provenance，并验证镜像内基础命令或 Nginx 配置可以运行。此检查不是完整业务或安装验收。
-7. `image-indexes` 合并已验证架构镜像；`assets` 使用保存的发布输入和镜像摘要生成清单、许可证和资产校验和，不再重新解析上游标签或下载 tokenizer。`installation-smoke` 使用这套确切产物执行双架构 Core / Full 安装验收；`image-security` 使用冻结摘要执行双架构漏洞扫描。任一验收失败、HIGH / CRITICAL 漏洞或扫描失败都会阻止正式镜像标签和 Release 发布。
+7. `storage-upgrade` 在准备完成后与镜像构建并行验证旧数据和权限。`image-indexes` 每次最多并行合并三组已验证架构镜像。`assets` 使用保存的发布输入和镜像摘要生成清单、许可证和资产校验和，不再重新解析上游标签或下载 tokenizer。`installation-smoke` 使用这套确切产物执行双架构 Core / Full 安装验收；`image-security` 使用冻结摘要执行双架构漏洞扫描。任一验收失败、HIGH / CRITICAL 漏洞或扫描失败都会阻止正式镜像标签和 Release 发布。
 8. 首次发布时检查所有引用包均为公开；如果最终 job 已失败，只重新运行失败 job。
-9. 最终 job 匿名验证全部安装镜像后，只为五个应用镜像按已验证摘要创建正式 `vMAJOR.MINOR.PATCH` 标签；服务镜像继续使用独立基线摘要，不重复打产品版本标签。已存在的正式标签若指向不同摘要，流程会拒绝覆盖。
+9. 最终 job 匿名验证全部安装镜像后，只为五个应用镜像按已验证摘要创建正式 `vMAJOR.MINOR.PATCH` 标签；服务镜像继续使用独立基线摘要，不重复打产品版本标签。仅当注册表明确返回标签不存在时才创建，创建后再次核对双架构摘要。已有标签指向其他摘要、平台缺失或查询异常都会阻断发布。
 10. 创建 GitHub Release 草稿并上传资产，下载全部资产逐字节核对后才发布 Release。仓库可见性保持不变：Private 仓库仅授权用户可访问；Public 仓库发布后允许匿名下载。维护者仍应使用自己的模型服务和业务数据完成业务验收，再对外宣布该版本可用于生产。
 
 不要删除或替换已发布标签，也不要复用版本号。错误版本应通过新版本修正。
 
 ## 安装、修复和升级门禁
 
-`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 安装。Codex 从两种 CPU 模式分别安装；Pi 和 DSH 从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留；旧版没有运行时选择时，升级仍使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
+`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 和 Claude 安装。Codex 从两种 CPU 模式分别安装，Pi、DSH、Claude 从 strict 安装，并在同版本升级时验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留。旧版没有运行时选择或不支持本次选择的 Agent 时，升级测试使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
 
 验收包括：全新安装、管理员初始化和登录、未授权访问拒绝、重复安装、停止服务后的修复、损坏 tokenizer 权限后的修复、同版本升级不重启，以及上一已发布版本的数据升级。Full 还执行真实中英文 OCR、Hybrid Chunker、Elasticsearch 关键词和向量检索。修复及升级前后核对管理员身份、MinIO 对象、Redis 数据、用户文件、数据卷身份和密钥；升级产生的 PostgreSQL 备份必须可被 `pg_restore --list` 读取。
 
 全新安装支持运行时选择的候选版本后，通过公开 API 完成首轮，再用已安装的 `linksense restart` 替换 Worker。重启后核对旧回复和数据卷，验证生成中收到正文、停止后上游模型连接关闭，以及在原会话继续追问。跨版本验收在上一正式版本完成首轮，执行真实升级后检查旧回复，再在同一会话追问。两项验收都要求追问在新的 Worker 上运行，核对其镜像摘要和运行时，并验证追问仍携带首轮的输入与回复；Codex 还必须沿用原生线程 ID。推理由隔离的测试模型提供，不使用外部模型凭据；这项检查不替代正式模型服务的业务验收。
 
-准备阶段固定上一正式版本。升级夹具使用该版本未经修改的镜像、配置、数据库迁移和状态写入函数，建立管理员与持久化测试数据，再通过本次真实 `upgrade.sh` 升级。夹具初始化不执行旧版有缺陷的 Full readiness / OCR 判断，因此它用于验证既有状态的升级，不代表旧版一键安装通过。目标版本的全新安装、升级和修复始终执行全部原生检查。首次发布没有上一正式版本时仅无升级夹具，其他检查照常执行。
+准备阶段只下载一次上一正式版本的附件。各安装任务使用同一份运行制品，分别核对主机架构、版本和附件校验和。升级夹具使用该版本未经修改的镜像、配置、数据库迁移和状态写入函数，建立管理员与持久化测试数据，再通过本次真实 `upgrade.sh` 升级。夹具初始化不执行旧版有缺陷的 Full readiness / OCR 判断，因此它用于验证既有状态的升级，不代表旧版一键安装通过。目标版本的全新安装、升级和修复始终执行全部原生检查。首次发布没有上一正式版本时仅无升级夹具，其他检查照常执行。
+
+正式安装验收保留 17 个组合。托管 Runner 有足够的 Docker 存储空间和 inode 时，直接执行验收。容量不足或无法测量时，清理预装的 SDK。安装器仍执行自己的资源和制品检查。
 
 Full 的 Docling 基线使用 Serve 1.40.0、Core 2.108.0 和 Jobkit 3.10.0，文档契约固定为 DoclingDocument 1.12.0。Core 2.108.0 保留表格切分时计足标题 token 的修复，并包含后续的标题上下文保留修复；Full 安装验收会用一份带标题的长表格检查片段是否超限。基线镜像与后端契约必须一起更新。既有已索引文档保留原有索引与切块来源，解析器摘要变化后重试或重新处理会从原文件重新解析。索引重建沿用文档自身已保存的来源信息。
 
@@ -204,6 +214,7 @@ Worker 保留本地编译所需的 `linux-libc-dev`，而非删除编译能力�
 `Installer platforms` 在安装器、相关测试和工作流变更的 PR/main 上运行，也可手动触发：
 
 - 原生脚本：Ubuntu 22.04、24.04 amd64/arm64、macOS 15 Intel/Apple Silicon，运行真实系统 shell、权限与工具分支；Docker 交互使用测试替身，不声称 Docker Desktop 安装成功。
+- 原生管理器在五台原生主机上执行单测和类型检查。Apple Silicon 主机还会核验 Zig 校验和，编译并检查 macOS 与 Linux 的 AMD64 和 ARM64 归档，生成安装入口并执行原生模拟安装。
 - 发行版容器：Debian 12/13、CentOS Stream 9/10、Rocky 9、AlmaLinux 9。拉取后固定实际 digest，使用发行版工具执行同一套测试；不挂载 Docker socket，不声称目标系统内核或 Docker 服务已验证。
 - 每个脚本矩阵任务上传 `platform.json` 和 TAP 结果，记录实际 OS、架构、Runner image、Node 和容器 digest，失败保持失败状态。脚本检查不安装整个工作区依赖。
 - 网关回归在 Ubuntu 上使用固定摘要的真实 Nginx/BusyBox 容器：替换 Web 并占用旧 IP，先复现静态 DNS 导致的 502，再验证当前安装器的服务激活逻辑刷新网关后能够访问新 Web。失败会阻止该流程通过。
@@ -211,6 +222,8 @@ Worker 保留本地编译所需的 `linux-libc-dev`，而非删除编译能力�
 `Installer lifecycle` 仅手动触发，默认使用最新稳定 Release，也可输入 `vX.Y.Z`。它冻结该版本及前一稳定版附件，用当前提交的安装器/CLI 和共享 Compose 模型替换测试目录中的对应文件并重新计算校验和；保持发布的镜像、版本专用 Compose、tokenizer、运行时版本和运行时源 SHA 不变，不修改 GitHub Release。`installer-test.json` 将 `source-installer-with-published-runtime`、安装器提交和运行时提交分别记录。因此该流程验证当前脚本与已发布运行时的组合；正式发布仍由 `installation-smoke` 验证全部候选制品。
 
 独立生命周期覆盖 Ubuntu 22.04 的 Core/Full，以及可选的 CentOS Stream 9 Core/Full VM 试点。它复用安装、重复安装、修复、同版本升级、冻结上一版数据升级和备份可读性断言。CentOS 使用官方日期固定且校验 SHA-256 的 cloud image、自己的内核、SELinux 和 Docker daemon；不使用特权发行版容器冒充真实宿主。VM 内只传测试源码和制品，不传 GitHub Token。测试要求空白可销毁 daemon，不能在日常或生产主机执行。
+
+使用已发布镜像时，Full 的全新安装和旧数据升级在两台干净的同架构 Runner 上并行运行。两条路径均核对镜像占用。升级报告的 artifact 名称以 `-upgrade` 结尾。使用本地构建镜像或 CentOS VM 时，继续在同一宿主执行完整生命周期。
 
 CentOS 嵌套 VM 依赖托管 Runner 的 KVM，GitHub 不保证嵌套虚拟化的稳定性；试点失败会使独立流程失败，目前不新增正式发布门禁。macOS 完整 Docker Desktop 生命周期不在本轮自动化覆盖范围，不能从脚本测试推断成功。运行结束后查看对应 `installer-*` artifact；环境/网络准备失败与应用验收失败应分别定位，不能放宽资源、安全或数据保护断言。
 
@@ -221,7 +234,7 @@ gh workflow run installer-smoke.yml --repo LingX-AI/linksense --ref main -f cent
 
 - CI 和 Security 在目标 `main` 提交上通过一次即可，发布不重复执行完整测试、检查和源码构建。
 - 镜像矩阵不因单个任务失败而取消其他架构或镜像任务，已经成功的构建结果留给续跑复用。
-- 镜像缓存使用 GitHub Actions `mode=min` 缓存，不向公开 GHCR 推送中间构建层。仓库公开后不要将缓存视为私有存储，也不要向其中放入凭据。API 额外读取同架构 migration 的共享依赖缓存。缓存导出最多等待 2 分钟；导出失败不使已成功构建的镜像失败。编译、测试、安全扫描、镜像推送和资产校验仍是必须通过的步骤。
+- 镜像缓存使用 GitHub Actions `mode=min` 缓存，不向公开 GHCR 推送中间构建层。仓库公开后不要将缓存视为私有存储，也不要向其中放入凭据。API 额外读取同架构 migration 的缓存，两者分别使用自己的依赖安装阶段。缓存导出最多等待 2 分钟；导出失败不使已成功构建的镜像失败。编译、测试、安全扫描、镜像推送和资产校验仍是必须通过的步骤。
 - 只对上游镜像查询和 tokenizer 下载设置有界重试，不重试或忽略测试失败。
 - 发布输入和中间 artifact 保留 3 天。期间发生网络或上传中断，在原工作流选择 **Re-run failed jobs**；不要重新 dispatch，也不要选择 Re-run all jobs，否则会重复构建。
 

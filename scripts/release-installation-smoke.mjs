@@ -96,7 +96,7 @@ export async function runManager(run, binary, action, edition, env) {
   if (!["plan", "status", "check-convert"].includes(action)) args.push("--yes")
   args.push(action)
   if (["install", "plan", "convert", "check-convert"].includes(action)) args.push(edition)
-  const output = await run(binary, args, { cwd: root, env, timeout: 1800000 })
+  const output = await run(binary, args, { cwd: root, env, timeout: 1800000, quiet: action === "diagnose" })
   const events = output.split(/\r?\n/u).map(line => {
     // Do not include untrusted output in assertion messages or JSON reports.
     let event
@@ -106,6 +106,9 @@ export async function runManager(run, binary, action, edition, env) {
   })
   assert.ok(events[0].type === "start" && events.at(-1).type === "finish" && events.at(-1).exit_code === 0, "Manager did not finish successfully")
   assert.ok(!events.slice(1, -1).some(event => ["failure", "start", "finish"].includes(event.type)), "Interrupted manager operation")
+  if (action === "diagnose") {
+    assert.ok(events.filter(event => event.type === "archive").length === 1, "Expected exactly one diagnostics archive")
+  }
   if (action === "network") {
     const checks = events.filter(event => event.type === "network")
     const required = ["terminal", "docker", "credentials", "pull"]
@@ -403,8 +406,10 @@ async function availablePort() {
   return port
 }
 
-export async function runInstallationSmoke({ assetDirectory, edition, reportDirectory, previousAssetDirectory }) {
+export async function runInstallationSmoke({ assetDirectory, edition, reportDirectory, previousAssetDirectory, suite = "all" }) {
   assert.ok(["core", "full"].includes(edition), "Edition must be core or full")
+  assert.ok(["all", "fresh", "upgrade"].includes(suite), "Invalid installation smoke suite")
+  assert.ok(suite !== "upgrade" || previousAssetDirectory, "Upgrade-only acceptance requires previous release assets")
   const { LINKSENSE_AI_HARNESS: selectedHarness = "codex" } = process.env
   assert.ok(harnessKinds.includes(selectedHarness), "Invalid agent runtime for installation smoke")
   const installOverrides = selectedHarness === "codex" ? {} : { LINKSENSE_AI_HARNESS: selectedHarness }
@@ -421,12 +426,12 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   const certificate = path.join(directory, "certificate.pem")
   const privateKey = path.join(directory, "private-key.pem")
   const caBundle = path.join(directory, "ca-bundle.pem")
-  const secrets = new Set()
+  const secrets = new Set([installDirectory])
   const assetServers = []
   let ownsInstallation = false
   let phase = "preflight"
   const report = {
-    edition, aiHarness: selectedHarness, architecture: process.arch, phases: [], success: false,
+    edition, suite, aiHarness: selectedHarness, architecture: process.arch, phases: [], success: false,
     host: { platform: process.platform, kernel: release(), version: version(), runnerImage: process.env.ImageOS, runnerImageVersion: process.env.ImageVersion },
     sourceSha: process.env.GITHUB_SHA ?? process.env.SOURCE_SHA,
   }
@@ -690,6 +695,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     try { report.installerTest = JSON.parse(await readFile(path.join(assetDirectory, "installer-test.json"), "utf8")) } catch (error) { if (error.code !== "ENOENT") throw error }
     report.host.distribution = (await readFile("/etc/os-release", "utf8")).trim()
     report.host.docker = JSON.parse(await docker(["version", "--format", "{{json .}}" ]))
+    if (suite === "upgrade") {
+      assert.equal(report.host.docker.Server?.Os, "linux", "Upgrade fixture requires a Linux Docker daemon")
+      assert.equal(report.host.docker.Server?.Arch, process.arch === "x64" ? "amd64" : process.arch, "Upgrade fixture requires a native Docker daemon")
+    }
     report.host.compose = await docker(["compose", "version", "--short"])
     await checkDaemon()
     const manifest = await verifyAssets(assetDirectory, { version: process.env.RELEASE_VERSION, sourceSha: process.env.SOURCE_SHA, workflowUrl: process.env.RELEASE_WORKFLOW_ID })
@@ -728,152 +737,154 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       }
       return output
     }
-    await step("fresh installation", async () => {
-      ownsInstallation = true
-      const storage = await docker(["info", "--format", "{{.DockerRootDir}}"])
-      const samples = [sampleResources(storage)]
-      // Sample the disposable host through first readiness. These are observed
-      // deltas including the engine, not the sum of container memory limits.
-      let samplingError
-      const timer = setInterval(() => {
-        try { samples.push(sampleResources(storage)) } catch (error) { samplingError = error; clearInterval(timer) }
-      }, 1000)
-      // Include bootstrap and final state publication. A missed target must never interrupt a migration.
-      try {
-        const started = performance.now()
-        if (manager) {
-          const imageList = async () => (await docker(["image", "ls", "--all", "--digests", "--no-trunc", "--format", "{{.ID}} {{.Repository}} {{.Digest}}"])).split("\n").sort()
-          const before = await imageList()
-          const plan = await managed("plan", { ...environment, ...installOverrides })
-          assert.ok(plan.some(event => event.type === "release" && event.version === report.version), "Plan changed release")
-          assert.ok(plan.some(event => event.type === "port" && event.port === httpPort), "Plan changed port")
-          for (const type of ["memory", "startup", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
-          assert.ok(!plan.some(event => ["image", "pull", "layer"].includes(event.type)), "Plan touched image transfers")
-          await assert.rejects(lstat(installDirectory), { code: "ENOENT" })
-          await checkDaemon()
-          assert.deepEqual(await imageList(), before, "Plan changed the local image store")
+    if (suite !== "upgrade") {
+      await step("fresh installation", async () => {
+        ownsInstallation = true
+        const storage = await docker(["info", "--format", "{{.DockerRootDir}}"])
+        const samples = [sampleResources(storage)]
+        // Sample the disposable host through first readiness. These are observed
+        // deltas including the engine, not the sum of container memory limits.
+        let samplingError
+        const timer = setInterval(() => {
+          try { samples.push(sampleResources(storage)) } catch (error) { samplingError = error; clearInterval(timer) }
+        }, 1000)
+        // Include bootstrap and final state publication. A missed target must never interrupt a migration.
+        try {
+          const started = performance.now()
+          if (manager) {
+            const imageList = async () => (await docker(["image", "ls", "--all", "--digests", "--no-trunc", "--format", "{{.ID}} {{.Repository}} {{.Digest}}"])).split("\n").sort()
+            const before = await imageList()
+            const plan = await managed("plan", { ...environment, ...installOverrides })
+            assert.ok(plan.some(event => event.type === "release" && event.version === report.version), "Plan changed release")
+            assert.ok(plan.some(event => event.type === "port" && event.port === httpPort), "Plan changed port")
+            for (const type of ["memory", "startup", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
+            assert.ok(!plan.some(event => ["image", "pull", "layer"].includes(event.type)), "Plan touched image transfers")
+            await assert.rejects(lstat(installDirectory), { code: "ENOENT" })
+            await checkDaemon()
+            assert.deepEqual(await imageList(), before, "Plan changed the local image store")
+          }
+          const output = await entry("install", installOverrides)
+          report.freshInstall = installationBudget(edition, performance.now() - started)
+          if (samplingError) throw samplingError
+          samples.push(sampleResources(storage))
+          if (manager) verifyManagerInstall(output, edition, report.images)
+          else if (edition === "full") assert.match(output, /Full release probe passed\./u)
+        } finally {
+          clearInterval(timer)
+          report.resourcePeaks = resourcePeaks(samples)
         }
-        const output = await entry("install", installOverrides)
-        report.freshInstall = installationBudget(edition, performance.now() - started)
-        if (samplingError) throw samplingError
-        samples.push(sampleResources(storage))
-        if (manager) verifyManagerInstall(output, edition, report.images)
-        else if (edition === "full") assert.match(output, /Full release probe passed\./u)
-      } finally {
-        clearInterval(timer)
-        report.resourcePeaks = resourcePeaks(samples)
-      }
-      await verifyInstallation(manifest)
-      await collectTimings("install")
-      const { passed, elapsedMs, limitMs } = report.freshInstall
-      assert.ok(passed, `${edition} installation took ${elapsedMs} ms, exceeding ${limitMs} ms`)
-    })
-    const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
-    if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
-      await step("continue the installed agent runtime after restart", () => verifyHarnessExecution(manifest, fixture, selectedHarness))
-    }
-    const before = await snapshot()
-    await step("idempotent installation", async () => {
-      await entry("install")
-      await verifyInstalledReadiness(request, manifest, selectedHarness)
-      assertPreserved(before, await snapshot())
-      await runtimeProbe(fixture, "verify")
-    })
-    await step("repair stopped services and tokenizer permissions", async () => {
-      await compose(["stop", "api"])
-      if (edition === "full") await docker(["run", "--rm", "--network", "none", "-v", "linksense-tokenizer:/tokenizer", manifest.IMAGE_BUSYBOX, "sh", "-ec", "find /tokenizer -type f -exec chmod 0400 {} +"])
-      await appendFile(path.join(installDirectory, `compose.${edition}.yml`), "\n# installation verification: repair must restore this file\n")
-      const output = await entry("repair")
-      if (manager) assert.ok(output.some(event => event.type === "image" && event.source === "cache"), "Repair did not reuse verified images")
-      assert.ok((await readFile(path.join(installDirectory, `compose.${edition}.yml`))).equals(await readFile(path.join(assetDirectory, `compose.${edition}.yml`))), "Repair did not restore the release configuration")
-      await verifyInstallation(manifest)
-      await collectTimings("repair")
-      assertPreserved(before, await snapshot())
-      await verifyAccount(fixture)
-      await runtimeProbe(fixture, "verify")
-    })
-    await step("same-version upgrade", async () => {
-      const ids = await compose(["ps", "--quiet"])
-      await entry("upgrade")
-      assert.equal(await compose(["ps", "--quiet"]), ids, "Same-version upgrade restarted services")
-      await verifyInstalledReadiness(request, manifest, selectedHarness)
-      assertPreserved(before, await snapshot())
-    })
-    if (manifest.RESOURCE_HOST_ADAPTATION_FORMAT === "1") {
-      const initialMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict"
-      for (const mode of [initialMode === "strict" ? "compatible" : "strict", initialMode]) {
-        await step(`same-version CPU mode upgrade to ${mode}`, async () => {
-          const modeBefore = await snapshot()
-          delete modeBefore.resources.LINKSENSE_CPU_QUOTA_MODE
-          delete modeBefore.resources.LINKSENSE_DOCLING_API_CPUS
-          delete modeBefore.resources.LINKSENSE_DOCLING_WORKER_CPUS
-          await entry("upgrade", { LINKSENSE_CPU_QUOTA_MODE: mode })
-          await collectTimings("upgrade")
-          await verifyInstallation(manifest, { cpuMode: mode })
-          assertPreserved(modeBefore, await snapshot())
-          await verifyAccount(fixture)
-          await runtimeProbe(fixture, "verify")
-        })
-      }
-    }
-    if (manager) {
-      // The network probe performs real pulls. Keep it outside the cold-install measurement.
-      await step("check manager HTTPS access and Docker pulls", async () => {
-        await managed("network")
-        assertPreserved(before, await snapshot())
-      })
-      await step("diagnose and restart after a data-preserving uninstall", async () => {
-        const diagnostics = await managed("diagnose")
-        const archive = diagnostics.find(event => event.type === "archive")?.archive
-        assert.ok(archive && path.dirname(archive) === path.join(installDirectory, "diagnostics"), "Unexpected manager diagnostics path")
-        const info = await lstat(archive)
-        assert.ok(info.isFile() && info.size > 0 && (info.mode & 0o777) === 0o600, "Expected a private diagnostics archive")
-        await managed("uninstall")
-        assert.equal(await compose(["ps", "--all", "--quiet"]), "", "Uninstall left service containers behind")
-        assertPreserved(before, await snapshot())
-        await managed("start")
         await verifyInstallation(manifest)
-        verifyManagerReady(await managed("status"), edition, report.version, httpPort)
+        await collectTimings("install")
+        const { passed, elapsedMs, limitMs } = report.freshInstall
+        assert.ok(passed, `${edition} installation took ${elapsedMs} ms, exceeding ${limitMs} ms`)
+      })
+      const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
+      if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
+        await step("continue the installed agent runtime after restart", () => verifyHarnessExecution(manifest, fixture, selectedHarness))
+      }
+      const before = await snapshot()
+      await step("idempotent installation", async () => {
+        await entry("install")
+        await verifyInstalledReadiness(request, manifest, selectedHarness)
+        assertPreserved(before, await snapshot())
+        await runtimeProbe(fixture, "verify")
+      })
+      await step("repair stopped services and tokenizer permissions", async () => {
+        await compose(["stop", "api"])
+        if (edition === "full") await docker(["run", "--rm", "--network", "none", "-v", "linksense-tokenizer:/tokenizer", manifest.IMAGE_BUSYBOX, "sh", "-ec", "find /tokenizer -type f -exec chmod 0400 {} +"])
+        await appendFile(path.join(installDirectory, `compose.${edition}.yml`), "\n# installation verification: repair must restore this file\n")
+        const output = await entry("repair")
+        if (manager) assert.ok(output.some(event => event.type === "image" && event.source === "cache"), "Repair did not reuse verified images")
+        assert.ok((await readFile(path.join(installDirectory, `compose.${edition}.yml`))).equals(await readFile(path.join(assetDirectory, `compose.${edition}.yml`))), "Repair did not restore the release configuration")
+        await verifyInstallation(manifest)
+        await collectTimings("repair")
         assertPreserved(before, await snapshot())
         await verifyAccount(fixture)
         await runtimeProbe(fixture, "verify")
       })
-      if (edition === "full") {
-        await step("manager preserves data across Full to Core and back", async () => {
-          for (const target of ["core", "full"]) {
-            await managed("check-convert", environment, target)
-            assertPreserved(before, await snapshot())
-            const events = await managed("convert", environment, target)
-            if (target === "full") assert.ok(events.some(event => event.type === "probe" && event.code === "full"))
-            const status = await managed("status")
-            assert.ok(status.some(event => event.type === "status" && event.edition === target && event.code === "ready"))
-            assertPreserved(before, await snapshot())
+      await step("same-version upgrade", async () => {
+        const ids = await compose(["ps", "--quiet"])
+        await entry("upgrade")
+        assert.equal(await compose(["ps", "--quiet"]), ids, "Same-version upgrade restarted services")
+        await verifyInstalledReadiness(request, manifest, selectedHarness)
+        assertPreserved(before, await snapshot())
+      })
+      if (manifest.RESOURCE_HOST_ADAPTATION_FORMAT === "1") {
+        const initialMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict"
+        for (const mode of [initialMode === "strict" ? "compatible" : "strict", initialMode]) {
+          await step(`same-version CPU mode upgrade to ${mode}`, async () => {
+            const modeBefore = await snapshot()
+            delete modeBefore.resources.LINKSENSE_CPU_QUOTA_MODE
+            delete modeBefore.resources.LINKSENSE_DOCLING_API_CPUS
+            delete modeBefore.resources.LINKSENSE_DOCLING_WORKER_CPUS
+            await entry("upgrade", { LINKSENSE_CPU_QUOTA_MODE: mode })
+            await collectTimings("upgrade")
+            await verifyInstallation(manifest, { cpuMode: mode })
+            assertPreserved(modeBefore, await snapshot())
             await verifyAccount(fixture)
-          }
+            await runtimeProbe(fixture, "verify")
+          })
+        }
+      }
+      if (manager) {
+        // The network probe performs real pulls. Keep it outside the cold-install measurement.
+        await step("check manager HTTPS access and Docker pulls", async () => {
+          await managed("network")
+          assertPreserved(before, await snapshot())
+        })
+        await step("diagnose and restart after a data-preserving uninstall", async () => {
+          const diagnostics = await managed("diagnose")
+          const archive = diagnostics.find(event => event.type === "archive")?.archive
+          assert.ok(archive && path.dirname(archive) === path.join(installDirectory, "diagnostics"), "Unexpected manager diagnostics path")
+          const info = await lstat(archive)
+          assert.ok(info.isFile() && info.size > 0 && (info.mode & 0o777) === 0o600, "Expected a private diagnostics archive")
+          await managed("uninstall")
+          assert.equal(await compose(["ps", "--all", "--quiet"]), "", "Uninstall left service containers behind")
+          assertPreserved(before, await snapshot())
+          await managed("start")
           await verifyInstallation(manifest)
+          verifyManagerReady(await managed("status"), edition, report.version, httpPort)
+          assertPreserved(before, await snapshot())
+          await verifyAccount(fixture)
           await runtimeProbe(fixture, "verify")
         })
+        if (edition === "full") {
+          await step("manager preserves data across Full to Core and back", async () => {
+            for (const target of ["core", "full"]) {
+              await managed("check-convert", environment, target)
+              assertPreserved(before, await snapshot())
+              const events = await managed("convert", environment, target)
+              if (target === "full") assert.ok(events.some(event => event.type === "probe" && event.code === "full"))
+              const status = await managed("status")
+              assert.ok(status.some(event => event.type === "status" && event.edition === target && event.code === "ready"))
+              assertPreserved(before, await snapshot())
+              await verifyAccount(fixture)
+            }
+            await verifyInstallation(manifest)
+            await runtimeProbe(fixture, "verify")
+          })
+        }
+      }
+      await cleanupInstallation()
+      if (manager && edition === "core") {
+        await step("manager interrupts after image verification and resumes from the pinned checkpoint", async () => {
+          await checkDaemon()
+          ownsInstallation = true
+          const interrupted = await runSmokeCommand(manager, ["--json", "--yes", "install", edition], {
+            cwd: root, env: { ...environment, ...installOverrides }, interruptAfterImage: true, timeout: 300000,
+          })
+          assert.equal(interrupted.code, 130, "Manager did not acknowledge the interruption")
+          assert.equal((await readInstalled("install.pending")).STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
+          await assert.rejects(lstat(installDirectory + ".install-lock"), { code: "ENOENT" })
+          const events = await managed("resume", { ...environment, LINKSENSE_VERSION: "" })
+          assert.ok(events.some(event => event.type === "image" && event.source === "cache"))
+          await verifyInstallation(manifest)
+          await assert.rejects(lstat(path.join(installDirectory, "install.pending")), { code: "ENOENT" })
+        })
+        await cleanupInstallation()
       }
     }
-    await cleanupInstallation()
-    if (manager && edition === "core") {
-      await step("manager interrupts after image verification and resumes from the pinned checkpoint", async () => {
-        await checkDaemon()
-        ownsInstallation = true
-        const interrupted = await runSmokeCommand(manager, ["--json", "--yes", "install", edition], {
-          cwd: root, env: { ...environment, ...installOverrides }, interruptAfterImage: true, timeout: 300000,
-        })
-        assert.equal(interrupted.code, 130, "Manager did not acknowledge the interruption")
-        assert.equal((await readInstalled("install.pending")).STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
-        await assert.rejects(lstat(installDirectory + ".install-lock"), { code: "ENOENT" })
-        const events = await managed("resume", { ...environment, LINKSENSE_VERSION: "" })
-        assert.ok(events.some(event => event.type === "image" && event.source === "cache"))
-        await verifyInstallation(manifest)
-        await assert.rejects(lstat(path.join(installDirectory, "install.pending")), { code: "ENOENT" })
-      })
-      await cleanupInstallation()
-    }
-    if (previousAssetDirectory) {
+    if (suite !== "fresh" && previousAssetDirectory) {
       const previous = await verifyAssets(previousAssetDirectory)
       assert.notEqual(previous.RELEASE_VERSION, manifest.RELEASE_VERSION, "Upgrade baseline must be an earlier published release")
       // Exercise the actual legacy default when the previous release could not install this Agent.
@@ -972,5 +983,8 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [assetDirectory, edition, reportDirectory, previousAssetDirectory] = process.argv.slice(2)
   assert.ok(assetDirectory && edition && reportDirectory, "usage: release-installation-smoke.mjs <assets> <core|full> <reports> [previous-assets]")
-  runInstallationSmoke({ assetDirectory: path.resolve(assetDirectory), edition, reportDirectory: path.resolve(reportDirectory), ...(previousAssetDirectory ? { previousAssetDirectory: path.resolve(previousAssetDirectory) } : {}) }).catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1 })
+  runInstallationSmoke({
+    assetDirectory: path.resolve(assetDirectory), edition, reportDirectory: path.resolve(reportDirectory),
+    previousAssetDirectory: previousAssetDirectory && path.resolve(previousAssetDirectory), suite: process.env.LINKSENSE_SMOKE_SUITE,
+  }).catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1 })
 }

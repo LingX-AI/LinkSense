@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
+import type CiTestSequencer from "./ci-test-sequencer.ts"
 import { sharedDomTests } from "./src/test/shared-dom-files.ts"
 import { applicationBuildId } from "../../scripts/application-build.mjs"
 // Config is bundled before Vite applies development export conditions; Docker
@@ -17,6 +18,13 @@ const applicationTests = ["src/App.test.tsx", "src/test/application/*.test.tsx"]
 const ciDomHookTimeout = process.env.CI ? 30_000 : 10_000
 const ciApplicationTestTimeout = process.env.CI ? 30_000 : 10_000
 const ciComponentTestTimeout = process.env.CI ? 30_000 : 5_000
+// Load the sequencer through Node so development and build can load this config on its own.
+const ciSequencer: typeof CiTestSequencer | undefined =
+  process.env.VITEST === "true" &&
+  process.env.LINKSENSE_BALANCED_WEB_SHARDS === "1"
+    ? (await import(new URL("./ci-test-sequencer.ts", import.meta.url).href))
+        .default
+    : undefined
 const nodeTests = globSync("src/**/*.test.ts", {
   cwd: import.meta.dirname,
 }).filter((file) =>
@@ -256,6 +264,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    sequence: { sequencer: ciSequencer },
     // Keep the vitest 4 default; vitest 5 clears mocks inside concurrent suites.
     clearMocks: false,
     pool: "threads",

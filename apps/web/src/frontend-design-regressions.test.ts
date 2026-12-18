@@ -75,8 +75,8 @@ describe("frontend design regressions", () => {
   })
 
   it("reserves product logo space and prioritizes its loading", () => {
-    expect(productLogoSource).toContain('width="348"')
-    expect(productLogoSource).toContain('height="94"')
+    expect(productLogoSource).toContain('width="960"')
+    expect(productLogoSource).toContain('height="180"')
     expect(productLogoSource).toContain('fetchPriority="high"')
   })
 

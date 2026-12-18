@@ -533,6 +533,28 @@ export type ConversationPlanReviewActionResult = z.infer<
   typeof conversationPlanReviewActionResultSchema
 >
 
+export function getConversationActivityType(
+  type: string,
+  action?: string
+): string {
+  // Detail assembly parses activities twice. Keep completion ahead of the in-progress action.
+  if (type.endsWith(".tool.completed") || type === "tool_completed") {
+    return "tool_completed"
+  }
+  if (action !== undefined) return action
+  if (type === "conversation.capability.attached") return "capability_attached"
+  if (type === "conversation.system_capability.used")
+    return "system_capability_used"
+  if (type.includes(".tool.")) return "tool_started"
+  if (type.includes(".step.")) {
+    return type.endsWith(".completed") ? "step_completed" : "step_started"
+  }
+  if (type.includes(".capability.")) return "capability_use"
+  if (type === "conversation.reconnect") return "reconnecting"
+  if (type === "conversation.error") return "error"
+  return type
+}
+
 export const conversationActivitySchema = z
   .object({
     id: z.string(),
@@ -550,27 +572,7 @@ export const conversationActivitySchema = z
   .passthrough()
   .transform((value) => ({
     ...value,
-    type:
-      value.action ??
-      (value.type === "conversation.capability.attached"
-        ? "capability_attached"
-        : value.type === "conversation.system_capability.used"
-          ? "system_capability_used"
-          : value.type.includes(".tool.")
-            ? value.type.endsWith(".completed")
-              ? "tool_completed"
-              : "tool_started"
-            : value.type.includes(".step.")
-              ? value.type.endsWith(".completed")
-                ? "step_completed"
-                : "step_started"
-              : value.type.includes(".capability.")
-                ? "capability_use"
-                : value.type === "conversation.reconnect"
-                  ? "reconnecting"
-                  : value.type === "conversation.error"
-                    ? "error"
-                    : value.type),
+    type: getConversationActivityType(value.type, value.action),
   }))
 
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>

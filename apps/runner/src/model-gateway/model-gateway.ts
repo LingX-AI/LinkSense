@@ -62,6 +62,7 @@ import {
 import {
   ModelRequestBodyTooLargeError,
   ModelRequestImageError,
+  ModelRequestImageTimeoutError,
   prepareModelRequestImages,
 } from "./image-input.js";
 import {
@@ -1209,7 +1210,8 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         source,
         preparationAbort.signal,
-        authorizedLease.supportsImageInput,
+        authorizedLease,
+        context,
       );
     } catch (error) {
       if (!(error instanceof GatewayHttpError)) throw error;
@@ -1551,7 +1553,8 @@ export class ModelGateway implements ModelGatewayRuntime {
       await this.prepareRequestImages(
         body,
         upstreamAbort.controller.signal,
-        authorizedLease.supportsImageInput,
+        authorizedLease,
+        context,
       );
       if (masker) {
         this.reportPrivacyMasking(maskingHits, authorizedLease, context);
@@ -2205,26 +2208,39 @@ export class ModelGateway implements ModelGatewayRuntime {
   private async prepareRequestImages(
     body: JsonObject,
     signal: AbortSignal,
-    supportsImageInput: boolean | undefined,
+    lease: Pick<StoredLease, "ownerId" | "supportsImageInput">,
+    context: ModelGatewayRequestContext,
   ): Promise<void> {
     // Never serialize images into text for a text-only model: upstreams count
     // base64 as ordinary tokens, which can consume the whole context window.
-    if (supportsImageInput === false) {
+    if (lease.supportsImageInput === false) {
       omitUnsupportedModelImages(body);
       return;
     }
     try {
-      await prepareModelRequestImages(
-        body, this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT, signal,
+      const prepared = await prepareModelRequestImages(
+        body, this.options.requestBodyLimit ?? DEFAULT_REQUEST_BODY_LIMIT, signal, lease.ownerId,
       );
+      if (prepared?.timedOutImages) {
+        this.options.logger.warn(
+          { ...requestLogFields(context), timedOutImages: prepared.timedOutImages },
+          "image compression timed out, continuing with validated images",
+        );
+      }
     } catch (error) {
       if (error instanceof ModelRequestBodyTooLargeError) {
         throw new GatewayHttpError(413, "request_body_too_large");
       }
-      if (error instanceof ModelRequestImageError) {
-        throw new GatewayHttpError(400, "model_provider_invalid_request");
-      }
-      throw error;
+      const timeout = error instanceof ModelRequestImageTimeoutError;
+      if (!timeout && !(error instanceof ModelRequestImageError)) throw error;
+      const failure = timeout
+        ? new GatewayHttpError(error.bodyTooLarge ? 413 : 422, "model_request_image_timeout")
+        : new GatewayHttpError(400, "model_request_image_invalid");
+      this.options.logger.warn(
+        { ...requestLogFields(context), failureCode: failure.code },
+        "model request image preparation failed",
+      );
+      throw failure;
     }
   }
 
@@ -3012,8 +3028,6 @@ function publicErrorMessage(code: string): string {
   if (code === "invalid_gateway_token") return "Invalid gateway credentials.";
   if (code === "model_not_authorized") return "The model is not authorized.";
   if (code === "text_harness_tool_input_not_allowed") return "The text runtime does not accept tool input.";
-  if (code === "request_body_too_large")
-    return "The request body is too large.";
   if (code === "invalid_json") return "The request body is invalid.";
   if (code === "unsupported_media_type") {
     return "The request content type is unsupported.";

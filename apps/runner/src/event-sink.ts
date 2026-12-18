@@ -13,6 +13,7 @@ import {
   runnerStartSettledReceiptSchema,
   sensitiveDataRelayResultSchema,
   userWorkspacePathSchema,
+  imageGenerationTimeouts,
   imagePreviewRegistrationSchema,
   imagePreviewRegistrationResultSchema,
   knowledgeDocumentDownloadTicketSchema,
@@ -42,6 +43,7 @@ import type {
 import { fileServiceErrorFromApi } from "./file-service-error.js";
 import { ImagePreviewRequestError } from "./image-preview-error.js";
 import { imageGenerationErrorFromApi, imageGenerationErrorFromTransport } from "./image-generation-error.js";
+import { fetchImageGeneration, imageGenerationInternalPath, readImageGenerationResponse } from "./image-generation-http.js";
 import { knowledgeSearchErrorFromApi } from "./knowledge-search-error.js";
 import { knowledgeServiceErrorFromApi } from "./knowledge-service-error.js";
 import { knowledgeDownloadInternalPath, knowledgeDownloadIssueInternalPath } from "./knowledge-download-relay.js";
@@ -764,13 +766,12 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     ownerId: string,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const response = await this.request(
-      "/internal/image-generation/generate",
-      body,
-      ownerId,
-      signal,
+    const response = await fetchImageGeneration(
+      new URL(imageGenerationInternalPath, this.apiUrl),
+      this.requestOptions(imageGenerationInternalPath, body, ownerId, signal),
+      this.options.fetch,
     ).catch((error: unknown) => { throw imageGenerationErrorFromTransport(error); });
-    const responseBody = await parseResponseBody(response);
+    const responseBody = await readImageGenerationResponse(response);
     if (!response.ok) {
       throw imageGenerationErrorFromApi(response.status, responseBody);
     }
@@ -1024,6 +1025,19 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     callerSignal?: AbortSignal,
     timeoutOverrideMs?: number,
   ): Promise<Response> {
+    return (this.options.fetch ?? globalThis.fetch)(
+      new URL(pathname, this.apiUrl),
+      this.requestOptions(pathname, body, ownerId, callerSignal, timeoutOverrideMs),
+    );
+  }
+
+  private requestOptions(
+    pathname: string,
+    body: unknown,
+    ownerId: string,
+    callerSignal?: AbortSignal,
+    timeoutOverrideMs?: number,
+  ) {
     const timeoutMs = timeoutOverrideMs ?? (pathname === "/internal/runner/heartbeat" || pathname === "/internal/runner/start-settled" ||
       pathname === "/internal/runner/attachments-ready"
       ? 5_000
@@ -1033,8 +1047,8 @@ export class HttpRunnerEventSink implements RunnerEventSink {
             DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS,
         ).workerRelayMs
       : pathname.startsWith("/internal/web-search/") ? 75_000
-      : pathname.startsWith("/internal/image-generation/")
-        ? 180_000
+      : pathname === imageGenerationInternalPath
+        ? imageGenerationTimeouts.workerRelayMs
       : pathname === "/internal/application-builder" || pathname === "/internal/web-sites" || pathname.startsWith("/internal/web-sites/") || pathname.startsWith("/internal/connections/") || pathname === "/internal/browser-use/execute" || pathname.startsWith("/internal/automations/") || pathname.startsWith("/internal/skills/") ? 60_000
       : pathname === "/internal/runner/process-exit"
         ? (this.options.processExitTimeoutMs ?? 150_000)
@@ -1045,22 +1059,19 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       this.stopController.signal,
       ...(callerSignal ? [callerSignal] : []),
     ]);
-    return (this.options.fetch ?? globalThis.fetch)(
-      new URL(pathname, this.apiUrl),
-      {
-        method: "POST",
-        ...(pathname === knowledgeDownloadInternalPath ? { redirect: "error" } : {}),
-        headers: {
-          authorization: `Bearer ${this.sharedSecret}`,
-          "content-type": "application/json",
-          ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
-          "x-linksense-owner-id": ownerId,
-          ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
-        },
-        body: JSON.stringify(body),
-        signal,
+    return {
+      method: "POST" as const,
+      ...(pathname === knowledgeDownloadInternalPath ? { redirect: "error" as const } : {}),
+      headers: {
+        authorization: `Bearer ${this.sharedSecret}`,
+        "content-type": "application/json",
+        ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
+        "x-linksense-owner-id": ownerId,
+        ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
       },
-    );
+      body: JSON.stringify(body),
+      signal,
+    };
   }
 }
 

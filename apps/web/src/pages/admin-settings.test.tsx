@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -19,6 +21,7 @@ import {
 import { beginLoginSession, setAccessToken } from "@/api/session"
 import { bootstrapSchema } from "@/api/contracts"
 import { BootstrapContext, bootstrapQueryKey } from "@/app/bootstrap-state"
+import { installQueryFocusTracking } from "@/app/query-focus"
 import { ThemeProvider } from "@/app/theme-context"
 import { notify } from "@/components/feedback/notification"
 import { NotificationCenter } from "@/components/feedback/notification-toast"
@@ -27,6 +30,7 @@ import { DefaultAgentSettingsPage } from "@/features/admin/default-agent-setting
 import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
 import { samlSettingsFixture } from "@/features/saml/test-fixture"
 import { AdminPages } from "@/pages/admin-pages"
+import { pendingResponse } from "@/test/pending-response"
 import {
   expectRequiredLabel,
   formLabelPattern,
@@ -2056,6 +2060,215 @@ describe("administrator authentication settings", () => {
     expect(
       await screen.findByDisplayValue("https://models.example.test/v5")
     ).toBeVisible()
+  })
+
+  describe("background refresh of model settings", () => {
+    beforeEach(() => installQueryFocusTracking())
+
+    function renderWithPendingRefresh(path = "/") {
+      const pending = pendingResponse()
+      const loadCatalog = vi
+        .fn(() => pending.promise)
+        .mockResolvedValueOnce(envelope(modelProviderSettings))
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const endpoint = new URL(String(input), window.location.origin)
+            .pathname
+          if (endpoint.endsWith("/model-provider-settings"))
+            return loadCatalog()
+          return envelope(settingsPayload(endpoint))
+        })
+      )
+      const { queryClient } = renderSettings("models", path)
+      return {
+        async refocus() {
+          fireEvent.blur(window)
+          fireEvent.focus(window)
+          await waitFor(() => expect(loadCatalog).toHaveBeenCalledTimes(2))
+        },
+        async finish(result = envelope(modelProviderSettings)) {
+          pending.resolve(result)
+          await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+        },
+      }
+    }
+
+    it("keeps Add channel open for pasting when the window regains focus", async () => {
+      const user = userEvent.setup()
+      const refresh = renderWithPendingRefresh()
+      await user.click(
+        await screen.findByRole("button", { name: "添加模型渠道" })
+      )
+      const dialog = screen.getByRole("dialog", { name: "添加模型渠道" })
+      const name = within(dialog).getByLabelText(formLabelPattern("渠道名称"))
+      const url = within(dialog).getByLabelText(formLabelPattern("Base URL"))
+      await user.type(name, "Draft")
+
+      await refresh.refocus()
+      await user.click(url)
+      expect(url).toHaveFocus()
+      await user.paste("https://models.example.test/v2")
+      await refresh.finish()
+
+      expect(dialog).toBeVisible()
+      expect(name).toHaveValue("Draft")
+      expect(url).toHaveValue("https://models.example.test/v2")
+      await user.click(within(dialog).getByRole("button", { name: "取消" }))
+      expect(await screen.findByText("放弃未保存的修改？")).toBeVisible()
+    })
+
+    it("keeps the edited model and its draft during a failed background refresh", async () => {
+      const user = userEvent.setup()
+      const refresh = renderWithPendingRefresh()
+      const channels = screen.getByRole("tabpanel", { name: "模型渠道" })
+      const dialog = await openModelEditor(user, "Model A")
+      const name = within(dialog).getByLabelText(formLabelPattern("显示名称"))
+      await user.type(name, " draft")
+      await refresh.refocus()
+      await refresh.finish(new Response(null, { status: 503 }))
+      await waitFor(() =>
+        expect(channels).toHaveTextContent(
+          i18n.t("errors.serviceTemporarilyUnavailable")
+        )
+      )
+      expect(dialog).toBeVisible()
+      expect(name).toHaveValue("Model A draft")
+    })
+
+    it("removes the editor when a refetch denies access to model settings", async () => {
+      const user = userEvent.setup()
+      const refresh = renderWithPendingRefresh()
+      await user.click(
+        await screen.findByRole("button", { name: "添加模型渠道" })
+      )
+      expect(screen.getByRole("dialog")).toBeVisible()
+      await refresh.refocus()
+      await refresh.finish(
+        Response.json(
+          { success: false, error_code: "FORBIDDEN" },
+          { status: 403 }
+        )
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      )
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        i18n.t("errors.forbidden")
+      )
+      expect(
+        screen.queryByRole("button", { name: "添加模型渠道" })
+      ).not.toBeInTheDocument()
+    })
+
+    it("applies read-only mode even if the catalog revision is unchanged", async () => {
+      const user = userEvent.setup()
+      const refresh = renderWithPendingRefresh()
+      await user.click(
+        await screen.findByRole("button", { name: "添加模型渠道" })
+      )
+      expect(screen.getByRole("dialog")).toBeVisible()
+      await refresh.refocus()
+      await refresh.finish(
+        envelope({ ...modelProviderSettings, management_enabled: false })
+      )
+      expect(
+        await screen.findByRole("button", { name: "添加模型渠道" })
+      ).toBeDisabled()
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    })
+
+    it("keeps the original revision while editing and shows the refreshed channel after closing", async () => {
+      const user = userEvent.setup()
+      const requests: RecordedRequest[] = []
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input), window.location.origin).pathname
+          if (path.endsWith("/model-provider-settings/discover")) {
+            return envelope({
+              status: "supported",
+              models: [],
+              truncated: false,
+            })
+          }
+          if (init?.method === "PUT") {
+            requests.push({ path, init })
+            return Response.json(
+              { success: false, error_code: "CONFLICT" },
+              { status: 409 }
+            )
+          }
+          return envelope(settingsPayload(path))
+        })
+      )
+      const { queryClient } = renderSettings("models")
+      const dialog = await openChannelEditor(user)
+      const name = within(dialog).getByLabelText(formLabelPattern("渠道名称"))
+      await user.type(name, " draft")
+      act(() => {
+        queryClient.setQueryData(["admin", "model-provider-settings"], {
+          ...modelProviderSettings,
+          revision: modelProviderSettings.revision + 1,
+          providers: [
+            { ...modelProviderSettings.providers[0], name: "Remote" },
+          ],
+        })
+      })
+
+      await user.click(name)
+      expect(dialog).toBeVisible()
+      await user.click(
+        within(dialog).getByRole("button", { name: /保存模型渠道/u })
+      )
+      const update = await waitForModelProviderSettingsPut(requests)
+      expect(JSON.parse(String(update.init?.body))).toMatchObject({
+        expected_revision: modelProviderSettings.revision,
+      })
+      expect(
+        await within(dialog).findByText(i18n.t("errors.conflict"))
+      ).toBeVisible()
+      expect(name).toHaveValue("模型渠道 1 draft")
+      await user.click(within(dialog).getByRole("button", { name: "取消" }))
+      await user.click(await screen.findByRole("button", { name: "放弃修改" }))
+      expect(await screen.findByRole("group", { name: "Remote" })).toBeVisible()
+    })
+
+    it("keeps unsaved image understanding changes on the knowledge tab", async () => {
+      const user = userEvent.setup()
+      const refresh = renderWithPendingRefresh("/?tab=knowledge")
+      const toggle = await screen.findByRole("switch", {
+        name: i18n.t("admin.imageUnderstanding.enabled"),
+      })
+      await user.click(toggle)
+      expect(toggle).toBeChecked()
+      await refresh.refocus()
+      await refresh.finish()
+      expect(toggle).toBeVisible()
+      expect(toggle).toBeChecked()
+    })
+
+    it.each([
+      ["voiceTranscription", voiceTranscriptionSettings.model],
+      ["imageGeneration", imageGenerationSettings.model],
+    ])(
+      "keeps unsaved %s fields through a catalog refetch",
+      async (tab, model) => {
+        const user = userEvent.setup()
+        const refresh = renderWithPendingRefresh(`/?tab=${tab}`)
+        const field = await screen.findByDisplayValue(model)
+        await user.type(field, "-draft")
+        await refresh.refocus()
+        await refresh.finish(
+          envelope({
+            ...modelProviderSettings,
+            revision: modelProviderSettings.revision + 1,
+          })
+        )
+        expect(field).toBeVisible()
+        expect(field).toHaveValue(`${model}-draft`)
+      }
+    )
   })
 
   it("renders deployment-locked model settings as fully read-only", async () => {
@@ -4622,6 +4835,96 @@ describe("default Agent settings", () => {
     vi.unstubAllGlobals()
   })
 
+  it("requires selecting a not-installed Agent and shows download progress before it can be saved", async () => {
+    let installed = false
+    let finish!: () => void
+    const pending = new Promise<Response>((resolve) => {
+      finish = () => {
+        installed = true
+        resolve(envelope({ status: "ready" }))
+      }
+    })
+    const prepare = vi.fn()
+    prepare.mockResolvedValueOnce(
+      envelope({
+        status: "preparing",
+        phase: "downloading",
+        downloaded_bytes: 50 * 1024 * 1024,
+        total_bytes: 100 * 1024 * 1024,
+        bytes_per_second: 10 * 1024 * 1024,
+      })
+    )
+    prepare.mockImplementationOnce(async () => pending)
+    const put = vi.fn(async () =>
+      envelope({ ...initial, effective: "pi", selected: "pi" })
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname
+        if (pathname.endsWith("/ai-harness-settings/prepare"))
+          return prepare(JSON.parse(String(init?.body)))
+        if (pathname.endsWith("/ai-harness-settings"))
+          return init?.method === "PUT"
+            ? put()
+            : envelope({
+                ...initial,
+                available: installed ? ["codex", "pi"] : ["codex"],
+                ...(installed ? {} : { downloadable: ["pi"] }),
+              })
+        return envelope(settingsPayload(pathname))
+      })
+    )
+    renderSettings("default-agent")
+    const user = userEvent.setup()
+    expect(
+      await screen.findByText(i18n.t("admin.aiHarness.notInstalled"))
+    ).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: "下载 Agent" })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("radio", { name: "Pi" }))
+    expect(
+      screen.getByText(i18n.t("admin.aiHarness.downloadNotice"))
+    ).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "下载 Agent" }))
+    expect(
+      await screen.findByRole("progressbar", {
+        name: i18n.t("admin.aiHarness.downloading", { harness: "Pi" }),
+      })
+    ).toBeVisible()
+    expect(screen.getByText("50%")).toBeVisible()
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === "SPAN" &&
+          element.textContent?.includes(" / ") === true
+      )
+    ).toBeVisible()
+    expect(screen.getByText(/\/s$/)).toBeVisible()
+    await waitFor(() =>
+      expect(prepare).toHaveBeenCalledWith({ harness: "pi", start: true })
+    )
+    expect(
+      screen.getByRole("button", { name: "正在准备 Agent…" })
+    ).toBeDisabled()
+    expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
+    await user.click(screen.getByRole("radio", { name: "Codex" }))
+    expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
+    finish()
+    await waitFor(() =>
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    )
+    expect(put).not.toHaveBeenCalled()
+    const save = screen.getByRole("button", { name: "保存默认 Agent" })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  })
+
   it("saves a keyboard-selected Agent and lets the administrator change it again", async () => {
     const put = vi.fn<(body: unknown) => Response>(() =>
       envelope({
@@ -4649,10 +4952,9 @@ describe("default Agent settings", () => {
     const user = userEvent.setup()
     const save = await screen.findByRole("button", { name: "保存默认 Agent" })
     expect(save).toBeDisabled()
-    expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toHaveAttribute(
-      "aria-disabled",
-      "true"
-    )
+    expect(
+      screen.getByRole("radio", { name: "DeepSeek Harness" })
+    ).toHaveAttribute("aria-disabled", "true")
     await user.tab()
     expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus()
     await user.keyboard("{ArrowRight}")

@@ -18,6 +18,7 @@ function fixture(t) {
     writeFileSync(path.join(dir, "linksense-manager"), `#!/bin/sh
 if [ -t 0 ]; then echo tty; fi
 echo "${platform} $*"
+if [ -t 0 ]; then tty; fi
 exit 42
 `)
     execFileSync("tar", ["czf", name, "linksense-manager"], { cwd: dir, env: { ...process.env, COPYFILE_DISABLE: "1" } })
@@ -206,6 +207,15 @@ test("interactive Linux sudo preserves only the selected instance, display, mirr
   assert.equal(readFileSync(path.join(dir, "sudo-locale"), "utf8"), "ja_JP.UTF-8")
 })
 
+test("a piped macOS launcher gives the native keyboard reader the actual terminal device", async t => {
+  const { dir, build } = fixture(t)
+  const run = launcher(dir, (await build()).root)
+  for (const platform of ["darwin-amd64", "darwin-arm64"]) {
+    const result = run(platform, {}, { tty: true })
+    assert.match(result.stdout, /\/dev\/(?:ttys[0-9]+|pts\/[0-9]+)/u, result.stdout + result.stderr)
+  }
+})
+
 test("piping to sh reconnects the terminal and elevates only a verified interactive Linux launch by a regular user", async t => {
   const { dir, build } = fixture(t)
   const run = launcher(dir, (await build()).root)
@@ -221,5 +231,19 @@ test("piping to sh reconnects the terminal and elevates only a verified interact
   const blocked = run("linux-amd64", {}, { tty: true })
   assert.doesNotMatch(blocked.stdout, /elevated/u)
   assert.match(blocked.stdout, /LS_MANAGER_digest/u)
+  assert.equal(readdirSync(dir).some(name => name.startsWith("linksense-bootstrap.")), false)
+})
+
+test("bootstrap recovers from a non-executable temporary directory before attempting a download", async t => {
+  const { dir, build } = fixture(t)
+  const run = launcher(dir, (await build()).root)
+  const chmod = execFileSync("sh", ["-c", "command -v chmod"], { encoding: "utf8" }).trim()
+  writeFileSync(path.join(dir, "chmod"), `#!/bin/sh
+case "$2" in "$ROOT"/*) exit 0 ;; esac
+exec "${chmod}" "$@"
+`, { mode: 0o700 })
+  const result = run("linux-amd64")
+  assert.equal(result.status, 42, result.stderr)
+  assert.equal(readFileSync(path.join(dir, "requests"), "utf8").trim().split("\n").length, 1)
   assert.equal(readdirSync(dir).some(name => name.startsWith("linksense-bootstrap.")), false)
 })

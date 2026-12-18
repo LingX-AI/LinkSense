@@ -14,6 +14,7 @@ permissions:
 concurrency:
   group: linksense-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
@@ -54,16 +55,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          run_install: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Freeze the verified baseline and package version
+      - name: Freeze the package builder and package version
         id: freeze
         env:
-          GH_TOKEN: ${{ github.token }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           RUNTIME_NOTES: ${{ inputs.notes }}
         run: |
@@ -77,13 +74,8 @@ jobs:
             echo "$tag already exists." >&2
             exit 1
           fi
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @linksense/shared build
           node scripts/agent-runtime-release.mjs verify-key
-          node scripts/baseline-adoption.mjs --check
-          tool=deploy/baselines/tools/baseline-images.mjs
-          node "$tool" verify-proof deploy/baselines/images.lock.json
-          node "$tool" runtime-env deploy/baselines/images.lock.json >> "$GITHUB_OUTPUT"
+          node scripts/agent-package-builder.mjs >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
@@ -103,21 +95,23 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Exercise native archives on the slim Worker
+      - name: Exercise native archives with the package builder
         env:
-          ARCH: ${{ matrix.architecture }}
-          NODE_BASE: ${{ needs.prepare.outputs.node }}
-          WORKER_BASE: ${{ needs.prepare.outputs.worker }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BASELINE_NODE_IMAGE: ${{ needs.prepare.outputs.node }}
+          BASELINE_WORKER_IMAGE: ${{ needs.prepare.outputs.worker }}
         run: |
           set -euo pipefail
-          image=linksense-worker:package-check
-          build=(docker buildx build --platform "linux/$ARCH" -f deploy/docker/Dockerfile.runner
-            --build-arg "BASELINE_NODE_IMAGE=$NODE_BASE" --build-arg "BASELINE_WORKER_IMAGE=$WORKER_BASE")
-          "${build[@]}" --target agent-packages --output "type=local,dest=$RUNNER_TEMP/packages" .
-          "${build[@]}" --target worker --load -t "$image" .
-          export LINKSENSE_SMOKE_AGENTS
-          LINKSENSE_SMOKE_AGENTS=$(bash scripts/stage-agent-packages.sh "$image" "$RUNNER_TEMP/packages")
-          node scripts/worker-isolation-smoke.mjs "$image"
+          image=linksense-agent-packages-smoke:package-check
+          docker buildx build --platform "linux/$ARCHITECTURE" --file deploy/docker/Dockerfile.agent-packages \
+            --build-arg "BASELINE_NODE_IMAGE=$BASELINE_NODE_IMAGE" \
+            --build-arg "BASELINE_WORKER_IMAGE=$BASELINE_WORKER_IMAGE" \
+            --target smoke --load --tag "$image" .
+          docker run --rm --pull never --network none "$image"
+          mkdir -p "$RUNNER_TEMP/packages"
+          container=$(docker create --pull never --network none "$image")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/opt/linksense/agent-archives/." "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: agent-packages-${{ matrix.architecture }}
@@ -135,19 +129,22 @@ jobs:
           pattern: agent-packages-*
           merge-multiple: true
           path: packages
-      - name: Scan all native packages before signing
+      - name: Verify the pinned Trivy scanner
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trivy" unpacked
+          mkdir -p "$RUNNER_TEMP/trivy"
           curl -fsSL --retry 3 --max-time 180 \
             https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy/archive.tar.gz"
           printf 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f  %s\n' "$RUNNER_TEMP/trivy/archive.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/trivy/archive.tar.gz" -C "$RUNNER_TEMP/trivy" trivy
-          for asset in packages/*.tar.gz; do
-            target="unpacked/${asset##*/}"
-            mkdir "$target"
-            tar -xzf "$asset" --no-same-owner -C "$target"
-          done
+      - name: Scan all native packages before signing
+        run: |
+          set -euo pipefail
+          assets=(packages/*.tar.gz)
+          test "${#assets[@]}" = 8
+          mkdir unpacked
+          for asset in "${assets[@]}"; do mkdir "unpacked/${asset##*/}"; done
+          printf '%s\0' "${assets[@]#packages/}" | xargs -0 -P 3 -I{} tar -xzf 'packages/{}' --no-same-owner -C 'unpacked/{}'
           "$RUNNER_TEMP/trivy/trivy" rootfs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 unpacked
           sha256sum packages/*.tar.gz > verified.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -164,6 +161,16 @@ jobs:
       contents: write
     environment: agent-runtime-production
     steps:
+      # A failed-job rerun can reuse prepare from a different triggering actor.
+      - &authorize-release
+        name: Recheck release authorization
+        env:
+          RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$RELEASE_ACTOR"
+          test "$GITHUB_ACTOR" = "$RELEASE_ACTOR"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$RELEASE_ACTOR"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -174,23 +181,24 @@ jobs:
         with:
           pattern: agent-packages-*
           merge-multiple: true
-          path: packages
+          # The checkout already contains packages/ai-adapter and packages/shared.
+          path: ${{ runner.temp }}/packages
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: verified-digests
-      - run: sha256sum packages/*.tar.gz | diff -u verified.sha256 -
+      - run: (cd "$RUNNER_TEMP" && sha256sum packages/*.tar.gz) | diff -u verified.sha256 -
       - name: Sign the package manifest
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
           LINKSENSE_AGENT_RUNTIME_SIGNING_KEY: ${{ secrets.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY }}
-        run: node scripts/agent-package-release.mjs packages "$TAG"
+        run: node scripts/agent-package-release.mjs "$RUNNER_TEMP/packages" "$TAG"
       - name: Publish versioned Agent packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           NOTES: ${{ inputs.notes }}
-        run: gh release create "$TAG" packages/* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
+        run: gh release create "$TAG" "$RUNNER_TEMP/packages/"* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
 
   mirror:
     needs: [prepare, publish]
@@ -203,6 +211,7 @@ jobs:
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
+      - *authorize-release
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

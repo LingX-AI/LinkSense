@@ -18,6 +18,12 @@ export const modelGatewayMessages = {
       "模型渠道请求超时。请检查渠道网络，确认任务状态后再继续。",
     model_gateway_error:
       "模型连接失败。请联系管理员检查执行服务和模型渠道网络。",
+    model_request_image_invalid:
+      "会话中有图片无法读取，本次请求未发送给模型。请检查图片是否完整、格式是否受支持。",
+    model_request_image_timeout:
+      "处理会话中的图片超时，本次请求未发送给模型。请稍后在当前会话中继续任务。",
+    request_body_too_large:
+      "本次请求的内容过大，未发送给模型。请减少文字或图片后再试。",
     privacy_masking_unavailable:
       "隐私脱敏暂时不可用，请求未发送。请联系管理员检查执行服务日志后再继续。",
     privacy_masking_blocked:
@@ -40,6 +46,12 @@ export const modelGatewayMessages = {
       "The model provider request timed out. Check provider connectivity and the task status before continuing.",
     model_gateway_error:
       "The model connection failed. Ask an administrator to check the execution service and provider connectivity.",
+    model_request_image_invalid:
+      "An image in this conversation could not be read. The request was not sent to the model. Check that the image is intact and in a supported format.",
+    model_request_image_timeout:
+      "Processing images in this conversation took too long. The request was not sent to the model. Continue the task in this conversation later.",
+    request_body_too_large:
+      "The request was too large to send to the model. Try again with less text or fewer images.",
     privacy_masking_unavailable:
       "Privacy masking is temporarily unavailable, so the request was not sent. Ask an administrator to check the execution service logs before continuing.",
     privacy_masking_blocked:
@@ -62,6 +74,12 @@ export const modelGatewayMessages = {
       "La solicitud al proveedor del modelo agotó el tiempo de espera. Comprueba la conectividad y el estado de la tarea antes de continuar.",
     model_gateway_error:
       "Falló la conexión con el modelo. Pide a un administrador que revise el servicio de ejecución y la conectividad del proveedor.",
+    model_request_image_invalid:
+      "No se pudo leer una imagen de esta conversación. La solicitud no se envió al modelo. Comprueba que la imagen esté intacta y tenga un formato compatible.",
+    model_request_image_timeout:
+      "Se agotó el tiempo para procesar las imágenes de esta conversación. La solicitud no se envió al modelo. Retoma la tarea aquí más tarde.",
+    request_body_too_large:
+      "La solicitud era demasiado grande para enviarla al modelo. Inténtalo de nuevo con menos texto o imágenes.",
     privacy_masking_unavailable:
       "El enmascaramiento de privacidad no está disponible temporalmente, por lo que la solicitud no se envió. Pide a un administrador que revise los registros del servicio de ejecución antes de continuar.",
     privacy_masking_blocked:
@@ -84,6 +102,12 @@ export const modelGatewayMessages = {
       "A solicitação ao provedor do modelo excedeu o tempo limite. Verifique a conectividade e o estado da tarefa antes de continuar.",
     model_gateway_error:
       "A conexão com o modelo falhou. Peça a um administrador para verificar o serviço de execução e a conectividade do provedor.",
+    model_request_image_invalid:
+      "Não foi possível ler uma imagem desta conversa. A solicitação não foi enviada ao modelo. Verifique se a imagem está íntegra e em um formato compatível.",
+    model_request_image_timeout:
+      "O tempo para processar as imagens desta conversa se esgotou. A solicitação não foi enviada ao modelo. Retome a tarefa aqui mais tarde.",
+    request_body_too_large:
+      "A solicitação era grande demais para ser enviada ao modelo. Tente novamente com menos texto ou imagens.",
     privacy_masking_unavailable:
       "O mascaramento de privacidade está temporariamente indisponível, então a solicitação não foi enviada. Peça a um administrador para verificar os logs do serviço de execução antes de continuar.",
     privacy_masking_blocked:
@@ -106,6 +130,12 @@ export const modelGatewayMessages = {
       "La requête au fournisseur du modèle a expiré. Vérifiez la connectivité et l’état de la tâche avant de poursuivre.",
     model_gateway_error:
       "La connexion au modèle a échoué. Demandez à un administrateur de vérifier le service d’exécution et la connectivité du fournisseur.",
+    model_request_image_invalid:
+      "Une image de cette conversation est illisible. La demande n’a pas été envoyée au modèle. Vérifiez que l’image est intacte et que son format est pris en charge.",
+    model_request_image_timeout:
+      "Le traitement des images de cette conversation a pris trop de temps. La demande n’a pas été envoyée au modèle. Reprenez la tâche ici plus tard.",
+    request_body_too_large:
+      "La demande était trop volumineuse pour être envoyée au modèle. Réessayez avec moins de texte ou d’images.",
     privacy_masking_unavailable:
       "Le masquage de confidentialité est temporairement indisponible ; la requête n’a pas été envoyée. Demandez à un administrateur de consulter les journaux du service d’exécution avant de continuer.",
     privacy_masking_blocked:
@@ -128,6 +158,12 @@ export const modelGatewayMessages = {
       "モデルプロバイダーへのリクエストがタイムアウトしました。接続とタスクの状態を確認してから続行してください。",
     model_gateway_error:
       "モデルへの接続に失敗しました。管理者に実行サービスとプロバイダーの接続状況の確認を依頼してください。",
+    model_request_image_invalid:
+      "この会話に読み込めない画像があるため、モデルにリクエストを送信できませんでした。画像が破損していないか、対応形式かどうかをご確認ください。",
+    model_request_image_timeout:
+      "この会話の画像処理がタイムアウトしたため、モデルにリクエストを送信できませんでした。しばらくしてから、この会話でタスクを再開してください。",
+    request_body_too_large:
+      "リクエストのサイズが大きすぎるため、モデルに送信できませんでした。文章を短くするか画像を減らしてから、もう一度お試しください。",
     privacy_masking_unavailable:
       "プライバシーマスキングを一時的に利用できないため、リクエストは送信されませんでした。続行する前に管理者へ実行サービスログの確認を依頼してください。",
     privacy_masking_blocked:

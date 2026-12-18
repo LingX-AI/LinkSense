@@ -5152,7 +5152,11 @@ export const ptBR = {
     },
     aiHarness: {
       downloadNotice:
-        "No primeiro uso, o sistema baixa o agente escolhido do LinkSense e o reutiliza nas próximas tarefas.",
+        "Este agente ainda não está instalado. Baixe-o antes de salvá-lo como padrão.",
+      notInstalled: "Não instalado",
+      download: "Baixar agente",
+      downloading: "Baixando {{harness}}…",
+      verifying: "Verificando {{harness}}…",
       title: "Agente padrão",
       description:
         "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",
@@ -6318,6 +6322,7 @@ export const ptBR = {
       grantConflict: "Este usuário ou grupo já tem acesso ao aplicativo.",
       packageInvalid:
         "O pacote do aplicativo interativo é inválido. Verifique manifest.json, index.html e a estrutura dos arquivos.",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "pt-BR"),
       runtimeBusy:
         "Este aplicativo tem tarefas comuns em andamento e não pode ser salvo nem atualizado. Interrompa-as ou aguarde a conclusão e tente novamente.",
       centerUnavailable:

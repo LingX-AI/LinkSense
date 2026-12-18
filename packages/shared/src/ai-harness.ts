@@ -65,8 +65,18 @@ export const selectAiHarnessSchema = z.strictObject({ harness: aiHarnessKindSche
 export const prepareAgentPackageSchema = selectAiHarnessSchema.extend({ start: z.boolean() });
 const agentPackageFailureSchema = z.enum(["invalid_signature", "incompatible", "download_failed", "verification_failed"]);
 export type AgentPackageFailure = z.infer<typeof agentPackageFailureSchema>;
+export const agentPackageDownloadPhaseSchema = z.enum(["resolving", "downloading", "verifying"]);
+export const agentPackagePreparingProgressSchema = z.strictObject({
+  status: z.literal("preparing"),
+  phase: agentPackageDownloadPhaseSchema.optional(),
+  downloaded_bytes: z.number().int().nonnegative().optional(),
+  total_bytes: z.number().int().positive().nullable().optional(),
+  bytes_per_second: z.number().int().nonnegative().optional(),
+});
 export const agentPackageProgressSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.enum(["preparing", "ready"]) }),
+  agentPackagePreparingProgressSchema,
+  z.strictObject({ status: z.literal("ready") }),
   z.strictObject({ status: z.literal("failed"), error: agentPackageFailureSchema }),
 ]);
 export type AgentPackageProgress = z.infer<typeof agentPackageProgressSchema>;
+export type AgentPackagePreparingProgress = z.infer<typeof agentPackagePreparingProgressSchema>;

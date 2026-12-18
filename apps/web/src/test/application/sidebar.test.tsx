@@ -1347,7 +1347,7 @@ describe("LinkSense application", () => {
     expect(brand).toHaveClass("sidebar-brand-logo")
     expect(brand).toHaveAttribute(
       "src",
-      expect.stringContaining("linksense-lockup-primary.svg")
+      expect.stringContaining("linksense-lockup-light.png")
     )
     const brandBar = brand.closest(".sidebar-brand-bar")
     expect(brand.closest("a")).toHaveAttribute("href", "/conversations/new")

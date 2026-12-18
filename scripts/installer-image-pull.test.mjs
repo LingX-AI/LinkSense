@@ -704,6 +704,7 @@ date() {
     touch "$DIR/clock"
     printf '100\\n'
   else
+    fixture_wait_for_pull_client || exit 98
     touch "$DIR/sample-progress"
     printf '108\\n'
   fi

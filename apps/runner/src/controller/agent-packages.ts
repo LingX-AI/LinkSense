@@ -40,6 +40,12 @@ export function runtimeHarnesses(runtime: AgentRuntimeVersion): AiHarnessKind[] 
 
 const extract = promisify(execFile)
 type Request = (url: URL, options: RequestInit) => Promise<Response>
+export type AgentPackageDownloadProgress = {
+  phase: "downloading" | "verifying"
+  downloaded_bytes: number
+  total_bytes: number
+  bytes_per_second: number
+}
 
 class PackageCacheError extends Error {}
 
@@ -68,7 +74,12 @@ async function ownedDirectory(directory: string, mode: number): Promise<void> {
 }
 
 async function readAsset(
-  request: Request, url: URL, limit: number, signal: AbortSignal, consume: (bytes: Buffer) => Promise<void>,
+  request: Request,
+  url: URL,
+  limit: number,
+  signal: AbortSignal,
+  consume: (bytes: Buffer) => Promise<void>,
+  onProgress?: (bytes: number) => void,
 ): Promise<void> {
   const github = url.href.startsWith(releaseRoot)
   let response = await request(url, { signal, redirect: github ? "manual" : "error" })
@@ -94,6 +105,7 @@ async function readAsset(
       size += chunk.value.byteLength
       if (size > limit) throw new Error("Agent package size exceeded")
       await consume(Buffer.from(chunk.value))
+      onProgress?.(size)
     }
   } finally {
     await reader.cancel()
@@ -159,14 +171,18 @@ export class AgentPackages {
     return results.filter(kind => kind !== undefined)
   }
 
-  ensure(runtime: AgentRuntimeVersion, requested: AiHarnessKind): Promise<void> {
+  ensure(
+    runtime: AgentRuntimeVersion,
+    requested: AiHarnessKind,
+    onProgress?: (progress: AgentPackageDownloadProgress) => void,
+  ): Promise<void> {
     // Resolve to a known directory name even for callers outside the HTTP schema.
     const kind = runtimeHarnesses(runtime).find(name => name === requested)
     if (!kind) return Promise.reject(new Error("Unknown Agent package"))
     const id = runtime.version + "/" + kind
     const active = this.pending.get(id)
     if (active) return active
-    const task = this.install(runtime, kind).finally(() => { this.pending.delete(id) })
+    const task = this.install(runtime, kind, onProgress).finally(() => { this.pending.delete(id) })
     this.pending.set(id, task)
     return task
   }
@@ -179,6 +195,7 @@ export class AgentPackages {
   private async download(
     runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, base: URL, signal: AbortSignal,
     idleTimer?: NodeJS.Timeout,
+    onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<string> {
     const chunks: Buffer[] = []
     await readAsset(this.request, new URL("agent-packages.json", base), 64_000, signal, async chunk => {
@@ -189,6 +206,17 @@ export class AgentPackages {
     if (!expected) throw new IncompatibleRuntime("Missing Agent package")
     const digest = createHash("sha256")
     const output = await open(archive, "wx", 0o600).catch(cacheFailure)
+    const startedAt = Date.now()
+    const report = (downloadedBytes: number) => {
+      const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.001)
+      onProgress?.({
+        phase: "downloading",
+        downloaded_bytes: downloadedBytes,
+        total_bytes: expected.bytes,
+        bytes_per_second: Math.round(downloadedBytes / elapsed),
+      })
+    }
+    report(0)
     try {
       const url = new URL("linksense-agent-" + kind + "-linux-" + packageArchitecture(this.arch) + ".tar.gz", base)
       idleTimer?.refresh()
@@ -196,10 +224,16 @@ export class AgentPackages {
         idleTimer?.refresh()
         digest.update(chunk)
         await output.writeFile(chunk).catch(cacheFailure)
-      })
+      }, report)
       if ((await output.stat().catch(cacheFailure)).size !== expected.bytes || digest.digest("hex") !== expected.sha256) {
         throw new InvalidRuntimeSignature("Agent package integrity check failed")
       }
+      onProgress?.({
+        phase: "verifying",
+        downloaded_bytes: expected.bytes,
+        total_bytes: expected.bytes,
+        bytes_per_second: 0,
+      })
       return text
     } finally {
       await output.close().catch(cacheFailure)
@@ -208,6 +242,7 @@ export class AgentPackages {
 
   private async downloadVerified(
     runtime: AgentRuntimeVersion, kind: AiHarnessKind, archive: string, signal: AbortSignal,
+    onProgress?: (progress: AgentPackageDownloadProgress) => void,
   ): Promise<string> {
     if (this.cdnDomain) {
       const base = new URL("https://" + this.cdnDomain + cdnPrefix + runtime.version + "/")
@@ -216,7 +251,7 @@ export class AgentPackages {
       const timer = setTimeout(() => idle.abort(), 20_000).unref()
       const attempt = AbortSignal.any([signal, idle.signal, AbortSignal.timeout(5 * 60_000)])
       try {
-        return await this.download(runtime, kind, archive, base, attempt, timer)
+        return await this.download(runtime, kind, archive, base, attempt, timer, onProgress)
       } catch (error) {
         signal.throwIfAborted()
         if (error instanceof PackageCacheError) throw error
@@ -227,10 +262,14 @@ export class AgentPackages {
       }
     }
     signal.throwIfAborted()
-    return this.download(runtime, kind, archive, new URL(releaseRoot + runtime.version + "/"), signal)
+    return this.download(runtime, kind, archive, new URL(releaseRoot + runtime.version + "/"), signal, undefined, onProgress)
   }
 
-  private async install(runtime: AgentRuntimeVersion, kind: AiHarnessKind): Promise<void> {
+  private async install(
+    runtime: AgentRuntimeVersion,
+    kind: AiHarnessKind,
+    onProgress?: (progress: AgentPackageDownloadProgress) => void,
+  ): Promise<void> {
     this.shutdown.signal.throwIfAborted()
     const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
     if (await this.present(runtime, kind)) return
@@ -238,7 +277,7 @@ export class AgentPackages {
     const temp = await mkdtemp(path.join(path.dirname(root), ".download-"))
     try {
       const archive = path.join(temp, "archive.tar.gz")
-      const text = await this.downloadVerified(runtime, kind, archive, signal)
+      const text = await this.downloadVerified(runtime, kind, archive, signal, onProgress)
       // Only unpack bytes authenticated by the release key, never user-supplied URLs or tar options.
       const unpacked = path.join(temp, "package")
       await mkdir(unpacked, { mode: 0o755 })

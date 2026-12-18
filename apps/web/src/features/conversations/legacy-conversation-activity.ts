@@ -1,4 +1,8 @@
-import type { ConversationActivity, ConversationEvent } from "@/api/contracts"
+import {
+  getConversationActivityType,
+  type ConversationActivity,
+  type ConversationEvent,
+} from "@/api/contracts"
 
 const activityTypeByAction: Record<string, string> = {
   analyzing: "analysis",
@@ -15,18 +19,10 @@ export function mapLegacyConversationActivity(
   fallbackId: string
 ): ConversationActivity {
   const payload = event.payload as Record<string, unknown>
-  const action =
-    typeof payload.action === "string"
-      ? payload.action
-      : event.type.includes("capability")
-        ? "capability_use"
-        : event.type.includes("tool")
-          ? event.type.endsWith("completed")
-            ? "tool_completed"
-            : "tool_started"
-          : event.type.endsWith("completed")
-            ? "step_completed"
-            : "step_started"
+  const action = getConversationActivityType(
+    event.type,
+    typeof payload.action === "string" ? payload.action : undefined
+  )
 
   return {
     id: event.id ?? fallbackId,

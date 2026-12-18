@@ -9,12 +9,13 @@ import { createConnection, type Socket } from "node:net";
 import { Writable } from "node:stream";
 
 import pino, { type Logger } from "pino";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 
 import {
   modelImageOmittedPlaceholder,
+  modelGatewayErrorMessages,
   type RunnerHarnessUsage,
   type RunnerMemoryUsageCapture,
 } from "@linksense/shared";
@@ -873,13 +874,23 @@ describe("ModelGateway", () => {
     };
     const invalid = [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${"A".repeat(16 * 1024)}` }] }];
     expect(await send(invalid, "model-b")).toMatchObject({ type: "error", status: 403, error: { code: "model_not_authorized" } });
-    expect(await send(invalid)).toMatchObject({ type: "error", status: 400, error: { code: "model_provider_invalid_request" } });
+    expect(await send(invalid)).toMatchObject({ type: "error", status: 400, error: { code: "model_request_image_invalid" } });
     expect(await send([{ role: "user", content: [{ type: "input_text", text: "x".repeat(16 * 1024) }] }]))
       .toMatchObject({ type: "error", status: 413, error: { code: "request_body_too_large" } });
     expect(received).toHaveLength(0);
 
-    const png = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#eeddaa" } }).png({ compressionLevel: 0 }).toBuffer();
-    const result = await send([{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}`, detail: "original" }] }]);
+    const background = protocolMode === "native_responses" ? "#eeddaa" : "#deaadd";
+    const png = await sharp({ create: { width: 128, height: 128, channels: 3, background } }).png({ compressionLevel: 0 }).toBuffer();
+    const input = [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}`, detail: "original" }] }];
+    using encode = vi.spyOn(sharp.prototype, "webp").mockImplementationOnce(() => {
+      throw new Error("timeout: 21% complete");
+    });
+    expect(await send(input)).toMatchObject({
+      type: "error", status: 413, error: { code: "model_request_image_timeout", message: modelGatewayErrorMessages.model_request_image_timeout },
+    });
+    expect(received).toHaveLength(0);
+    const result = await send(input);
+    expect(encode).toHaveBeenCalledTimes(2);
 
     expect(result).toMatchObject({ type: "response.completed" });
     expect(received).toHaveLength(1);
@@ -906,10 +917,104 @@ describe("ModelGateway", () => {
     await unauthorized.text();
     const invalid = await requestGateway(gateway, lease.token, body);
     expect(invalid.status).toBe(400);
-    expect(await invalid.json()).toMatchObject({ error: { code: "model_provider_invalid_request" } });
+    expect(await invalid.json()).toMatchObject({ error: { code: "model_request_image_invalid" } });
     expect(fetchUpstream).not.toHaveBeenCalled();
     expect(JSON.stringify(logs)).not.toContain(secret);
     expect(JSON.stringify(logs)).not.toContain("data:image/");
+  });
+
+  it("reports a local image timeout over HTTP without leaking diagnostics or calling the provider", async () => {
+    const { logger, logs } = createCapturingLogger();
+    const fetchUpstream = vi.fn<typeof fetch>();
+    const gateway = await startGateway({ logger, requestBodyLimit: 8192, incomingRequestBodyLimit: 128 * 1024, fetch: fetchUpstream });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "image-timeout", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a",
+    });
+    const png = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#cdfdaa" } }).png({ compressionLevel: 0 }).toBuffer();
+    const image = { type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` };
+    using encode = vi.spyOn(sharp.prototype, "webp").mockImplementationOnce(() => {
+      throw new Error("timeout: 23% complete\nprivate-image-diagnostic");
+    });
+    const response = await requestGateway(gateway, lease.token, { model: "model-a", input: [image] });
+    expect(encode).toHaveBeenCalledOnce();
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      error: { type: "model_gateway_error", code: "model_request_image_timeout", message: modelGatewayErrorMessages.model_request_image_timeout },
+    });
+    expect(fetchUpstream).not.toHaveBeenCalled();
+    expect(logs).toContainEqual(expect.objectContaining({
+      conversationId: "image-timeout", failureCode: "model_request_image_timeout", requestId: expect.any(String),
+    }));
+    encode.mockImplementationOnce(() => { throw new Error("timeout: 23% complete"); });
+    using validate = vi.spyOn(sharp.prototype, "raw").mockImplementationOnce(() => {
+      throw new Error("timeout: 50% complete\nprivate-image-diagnostic");
+    });
+    const unverified = await requestGateway(gateway, lease.token, { model: "model-a", input: [image] });
+    expect(validate).toHaveBeenCalledOnce();
+    expect(unverified.status).toBe(422);
+    expect(await unverified.json()).toMatchObject({ error: { code: "model_request_image_timeout" } });
+    expect(fetchUpstream).not.toHaveBeenCalled();
+    expect(JSON.stringify(logs)).not.toMatch(/private-image-diagnostic|data:image\//u);
+  });
+
+  it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", async () => {
+    const { logger, logs } = createCapturingLogger();
+    const input = [];
+    // 49.47 MiB of distinct data URLs, with 57 above the per-image target.
+    for (let index = 0; index < 77; index++) {
+      const size = index < 48 ? 467 : index < 57 ? 466 : 160;
+      const png = await sharp({
+        create: { width: size, height: size, channels: 3, background: { r: index, g: 120, b: 50 } },
+      }).png({ compressionLevel: 0 }).toBuffer();
+      input.push({ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}`, detail: "original" });
+    }
+    const body = { model: "model-a", input: [
+      { type: "function_call_output", call_id: "history", output: input },
+      { role: "user", content: [{ type: "input_text", text: "Continue." }] },
+    ] };
+    const forwarded: number[] = [];
+    const gateway = await startGateway({ logger, fetch: async (_url, init) => {
+      const wire = String(init?.body);
+      expect(wire).toContain("Continue.");
+      expect(wire).toContain('"call_id":"history"');
+      expect(wire.match(/"detail":"original"/gu)).toHaveLength(77);
+      expect(wire.match(/data:image\//gu)).toHaveLength(77);
+      forwarded.push(wire.match(/data:image\/webp;/gu)?.length ?? 0);
+      return Response.json({ id: "resp-continued", status: "completed", output: [] });
+    } });
+    const lease = gateway.issueLease({
+      ...leaseMetering, conversationId: "image-history", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode: "native_responses", model: "model-a", supportsImageInput: true,
+    });
+    const now = vi.spyOn(performance, "now").mockReturnValue(1);
+    const codec: Sharp = sharp.prototype;
+    const webp = codec.webp;
+    using encode = vi.spyOn(codec, "webp").mockImplementationOnce(function (this: Sharp, options) {
+      now.mockReturnValue(30_561);
+      return webp.call(this, options);
+    });
+    try {
+      const first = await requestGateway(gateway, lease.token, body);
+      expect(first.status).toBe(200);
+      await first.text();
+    } finally {
+      now.mockRestore();
+    }
+    expect(logs).toContainEqual(expect.objectContaining({
+      conversationId: "image-history", timedOutImages: 56, requestId: expect.any(String),
+    }));
+    expect(JSON.stringify(logs)).not.toContain("data:image/");
+    for (let continuation = 0; continuation < 2; continuation++) {
+      const response = await requestGateway(gateway, lease.token, body);
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    expect(forwarded).toEqual([1, 57, 57]);
+    expect(encode).toHaveBeenCalledTimes(57);
+    expect(input.every(part => part.image_url.startsWith("data:image/png;"))).toBe(true);
   });
 
   it("continues a history containing four original-size images larger than 32 MiB for a model with undeclared capability", async () => {
@@ -942,6 +1047,7 @@ describe("ModelGateway", () => {
     });
     const body = { model: "model-a", input };
     expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(32 * 1024 * 1024);
+    using encode = vi.spyOn(sharp.prototype, "webp");
 
     for (let continuation = 0; continuation < 2; continuation += 1) {
       const response = await requestGateway(gateway, lease.token, body);
@@ -950,6 +1056,7 @@ describe("ModelGateway", () => {
     }
 
     expect(fetchUpstream).toHaveBeenCalledTimes(2);
+    expect(encode).toHaveBeenCalledOnce();
     expect(forwarded?.input).toEqual([
       ...Array.from({ length: 4 }, (_, index) => ({
         type: "function_call_output", call_id: `view-image-${index}`,

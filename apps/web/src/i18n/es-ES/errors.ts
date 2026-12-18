@@ -288,6 +288,7 @@ export const errorMessages = {
       grantConflict: "Este usuario o grupo ya tiene acceso a la aplicación.",
       packageInvalid:
         "El paquete de aplicación interactiva no es válido. Comprueba manifest.json, index.html y la estructura de archivos.",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "es-ES"),
       runtimeBusy:
         "Esta aplicación tiene tareas normales en curso y no se puede guardar ni actualizar. Detén las tareas o espera a que terminen e inténtalo de nuevo.",
       centerUnavailable:

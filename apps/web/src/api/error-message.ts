@@ -70,6 +70,7 @@ const errorCodeToKey: Record<string, string> = {
   APPLICATION_NOT_FOUND: errorCatalog.APPLICATION_NOT_FOUND.message_key,
   APPLICATION_DELETED: errorCatalog.APPLICATION_DELETED.message_key,
   APPLICATION_DISABLED: errorCatalog.APPLICATION_DISABLED.message_key,
+  APPLICATION_SAVE_BUSY: errorCatalog.APPLICATION_SAVE_BUSY.message_key,
   APPLICATION_RUNTIME_BUSY: errorCatalog.APPLICATION_RUNTIME_BUSY.message_key,
   APPLICATION_CENTER_UNAVAILABLE:
     errorCatalog.APPLICATION_CENTER_UNAVAILABLE.message_key,

@@ -1,7 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import { selectAiHarnessSchema, type AiHarnessKind } from "@linksense/shared"
+import {
+  AI_HARNESS_KINDS,
+  selectAiHarnessSchema,
+  type AiHarnessKind,
+} from "@linksense/shared"
 import { beginLoginSession } from "@/api/session"
 import i18n from "@/i18n"
 import {
@@ -30,11 +34,13 @@ function installSetupApi(
   let initialized = !options.fresh
   let required = true
   let selected = options.selected ?? null
+  const downloaded = new Set<AiHarnessKind>()
   const prepare = vi
     .fn<(input: unknown) => Promise<Response>>()
-    .mockImplementation(async () =>
-      json({ success: true, data: { status: "ready" } })
-    )
+    .mockImplementation(async (input) => {
+      downloaded.add((input as { harness: AiHarnessKind }).harness)
+      return json({ success: true, data: { status: "ready" } })
+    })
   const verify = vi.fn(async (body: unknown) => {
     expect(body).toEqual({ harness: selected, expected_revision: 2 })
     required = false
@@ -44,20 +50,25 @@ function installSetupApi(
     selected = selectAiHarnessSchema.parse(body).harness
     return settings()
   })
-  const settings = () =>
-    json({
+  const settings = () => {
+    const available =
+      options.download && !selected ? [...downloaded] : AI_HARNESS_KINDS
+    const downloadable =
+      options.download && !selected
+        ? AI_HARNESS_KINDS.filter((harness) => !downloaded.has(harness))
+        : []
+    return json({
       success: true,
       data: {
         effective: selected ?? "codex",
         selected,
         selection_required: !selected,
-        available: options.download && !selected ? [] : ["codex", "pi", "dsh", "claude"],
-        ...(options.download && !selected
-          ? { downloadable: ["codex", "pi", "dsh", "claude"] }
-          : {}),
+        available,
+        ...(downloadable.length > 0 ? { downloadable } : {}),
         environment_override: false,
       },
     })
+  }
   const reads: string[] = []
   vi.stubGlobal(
     "fetch",
@@ -125,6 +136,7 @@ const complete = async () => {
   return button
 }
 const agentStep = () => screen.findByRole("button", { name: "继续配置模型" })
+const downloadAgent = () => screen.getByRole("button", { name: "下载 Agent" })
 
 describe("first administrator setup", () => {
   setupApplicationTests()
@@ -132,7 +144,10 @@ describe("first administrator setup", () => {
   it("waits for the chosen package to pass verification before saving, with an explicit retry", async () => {
     const { prepare, save } = installSetupApi({ download: true })
     prepare.mockResolvedValueOnce(
-      json({ success: true, data: { status: "failed", error: "invalid_signature" } })
+      json({
+        success: true,
+        data: { status: "failed", error: "invalid_signature" },
+      })
     )
     const user = userEvent.setup()
     renderApp("/initial-setup")
@@ -140,7 +155,7 @@ describe("first administrator setup", () => {
     expect(
       screen.getByText(i18n.t("admin.aiHarness.downloadNotice"))
     ).toBeVisible()
-    await user.click(await agentStep())
+    await user.click(downloadAgent())
     expect(await screen.findByRole("alert")).toBeVisible()
     expect(screen.getByRole("alert")).toHaveTextContent(
       i18n.t("admin.agentRuntime.errors.invalid_signature")
@@ -150,7 +165,11 @@ describe("first administrator setup", () => {
       harness: "pi",
       start: true,
     })
-    await user.click(await agentStep())
+    await user.click(downloadAgent())
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+    const next = await agentStep()
+    await waitFor(() => expect(next).toBeEnabled())
+    await user.click(next)
     await complete()
     expect(save).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
   })
@@ -164,7 +183,11 @@ describe("first administrator setup", () => {
     await user.click(claude)
     const guidance = i18n.t("admin.aiHarness.claudeModel")
     expect(screen.getByText(guidance)).toBeVisible()
-    await user.click(await agentStep())
+    await user.click(downloadAgent())
+    const next = await agentStep()
+    await waitFor(() => expect(next).toBeEnabled())
+    expect(save).not.toHaveBeenCalled()
+    await user.click(next)
     expect(await screen.findByRole("button", { name: "测试连接并完成设置" })).toBeDisabled()
     expect(screen.getByText(guidance)).toBeVisible()
     expect(prepare).toHaveBeenCalledExactlyOnceWith({ harness: "claude", start: true })
@@ -180,11 +203,16 @@ describe("first administrator setup", () => {
     const user = userEvent.setup()
     renderApp("/initial-setup")
     await user.click(await screen.findByRole("radio", { name: "Pi" }))
-    await user.click(await agentStep())
+    await user.click(downloadAgent())
     expect(save).not.toHaveBeenCalled()
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), {
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2), {
       timeout: 5000,
     })
+    expect(save).not.toHaveBeenCalled()
+    const next = await agentStep()
+    await waitFor(() => expect(next).toBeEnabled())
+    await user.click(next)
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
     expect(prepare.mock.calls).toEqual([
       [{ harness: "pi", start: true }],
       [{ harness: "pi", start: false }],
@@ -218,7 +246,9 @@ describe("first administrator setup", () => {
         expect(reads).not.toContain("/api/v1/admin/ai-harness-settings")
       } else {
         expect(await agentStep()).toBeDisabled()
-        expect(screen.getByRole("radio", { name: "DeepSeek Harness" })).toBeVisible()
+        expect(
+          screen.getByRole("radio", { name: "DeepSeek Harness" })
+        ).toBeVisible()
         expect(reads).not.toContain("/api/v1/admin/model-provider-settings")
       }
       expect(

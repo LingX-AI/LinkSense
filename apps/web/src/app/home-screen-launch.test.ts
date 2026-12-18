@@ -13,9 +13,9 @@ const manifestSchema = z.object({
   icons: z
     .array(
       z.object({
-        src: z.literal("/linksense-appicon.svg"),
-        sizes: z.literal("any"),
-        type: z.literal("image/svg+xml"),
+        src: z.literal("/brand/linksense-icon.png"),
+        sizes: z.literal("256x256"),
+        type: z.literal("image/png"),
       })
     )
     .min(1),
@@ -46,10 +46,9 @@ describe("home screen launch", () => {
     const manifest = manifestSchema.parse(
       JSON.parse(readFileSync("public/manifest.json", "utf8"))
     )
-    const icon = readFileSync(
-      `public${manifest.icons[0].src}`,
-      "utf8"
-    )
-    expect(icon).toContain("<svg")
+    const icon = readFileSync(`public${manifest.icons[0].src}`)
+    expect(icon.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a")
+    expect(icon.readUInt32BE(16)).toBe(256)
+    expect(icon.readUInt32BE(20)).toBe(256)
   })
 })

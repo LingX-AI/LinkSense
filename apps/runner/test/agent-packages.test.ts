@@ -6,7 +6,11 @@ import path from "node:path"
 import { AGENT_RUNTIME_VERSION as version } from "@linksense/ai-adapter/versions"
 import { agentRuntimeVersionSchema } from "@linksense/shared"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { AgentPackages, agentPackageSubpath } from "../src/controller/agent-packages.js"
+import {
+  AgentPackages,
+  agentPackageSubpath,
+  type AgentPackageDownloadProgress,
+} from "../src/controller/agent-packages.js"
 import { parseRunnerConfig } from "../src/config.js"
 import { buildWorkerContainerSpec } from "../src/controller/docker-worker-provider.js"
 
@@ -99,6 +103,33 @@ describe("separate signed Agent downloads", () => {
     Reflect.deleteProperty(manifest.files.arm64, "claude")
     await expect(store.ensure(version, "codex")).rejects.toThrow()
     expect(await store.installed(version)).toEqual([])
+  })
+
+  it("reports actual bytes, total size, speed and verification progress", async () => {
+    const { store, archive } = await fixture()
+    const progress: AgentPackageDownloadProgress[] = []
+    await store.ensure(version, "codex", (value) => progress.push(value))
+    expect(progress[0]).toMatchObject({
+      phase: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: archive.length,
+      bytes_per_second: 0,
+    })
+    expect(
+      progress.some(
+        (value) =>
+          value.phase === "downloading" &&
+          value.downloaded_bytes === archive.length &&
+          Number.isInteger(value.bytes_per_second) &&
+          value.bytes_per_second >= 0
+      )
+    ).toBe(true)
+    expect(progress.at(-1)).toEqual({
+      phase: "verifying",
+      downloaded_bytes: archive.length,
+      total_bytes: archive.length,
+      bytes_per_second: 0,
+    })
   })
 
   it("uses GitHub directly when the Controller was built without a CDN domain", async () => {

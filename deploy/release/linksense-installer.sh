@@ -425,7 +425,10 @@ trap on_exit EXIT
 trap 'exit 130' HUP INT TERM
 
 fail() {
-  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then host_event failure "${2:-invalid_config}"; fi
+  if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+    [ -z "${3:-}" ] || host_event reason "$3"
+    host_event failure "${2:-invalid_config}"
+  fi
   printf 'ERROR: %s\n' "$1" >&2
   exit 1
 }
@@ -446,17 +449,17 @@ file_mode() {
 verify_private_file() {
   file=$1
   label=$2
-  [ -f "$file" ] && [ ! -L "$file" ] || fail "$label is missing or is not a regular file: $file"
+  [ -f "$file" ] && [ ! -L "$file" ] || fail "$label is missing or is not a regular file: $file" invalid_config private_file
   owner=$(file_owner_uid "$file" || true)
   mode=$(file_mode "$file" || true)
-  [ "$owner" = "$INSTALL_OWNER_UID" ] || fail "$label must be owned by the LinkSense installation user: $file"
-  [ "$mode" = 600 ] || fail "$label must have mode 0600: $file"
+  [ "$owner" = "$INSTALL_OWNER_UID" ] || fail "$label must be owned by the LinkSense installation user: $file" invalid_config private_file
+  [ "$mode" = 600 ] || fail "$label must have mode 0600: $file" invalid_config private_file
 }
 
 validate_http_port() {
   port=$1
-  printf '%s' "$port" | grep -Eq '^[1-9][0-9]{0,4}$' || fail "LINKSENSE_HTTP_PORT must be an integer between 1 and 65535."
-  [ "$port" -le 65535 ] || fail "LINKSENSE_HTTP_PORT must be an integer between 1 and 65535."
+  printf '%s' "$port" | grep -Eq '^[1-9][0-9]{0,4}$' || fail "LINKSENSE_HTTP_PORT must be an integer between 1 and 65535." invalid_config "${2:-http_port}"
+  [ "$port" -le 65535 ] || fail "LINKSENSE_HTTP_PORT must be an integer between 1 and 65535." invalid_config "${2:-http_port}"
 }
 
 resolve_http_port() {
@@ -472,9 +475,9 @@ resolve_http_port() {
   fi
 
   if [ -n "$installed_port" ]; then
-    validate_http_port "$installed_port"
+    validate_http_port "$installed_port" saved_port
     if [ -n "$REQUESTED_HTTP_PORT" ] && [ "$REQUESTED_HTTP_PORT" != "$installed_port" ]; then
-      fail "This installation already uses TCP $installed_port. Changing the port requires a dedicated port migration instead of an install, repair, or upgrade run."
+      fail "This installation already uses TCP $installed_port. Changing the port requires a dedicated port migration instead of an install, repair, or upgrade run." invalid_config port_change
     fi
     HTTP_PORT=$installed_port
   fi
@@ -627,7 +630,7 @@ version_ge() {
 
 check_docker_api() {
   api_version=$1
-  [ -n "$api_version" ] || fail "Could not read the Docker Engine API version."
+  [ -n "$api_version" ] || fail "Could not read the Docker Engine API version." invalid_config docker_api
   version_ge "$api_version" "$REQUIRED_DOCKER_API" || {
     docker_help >&2
     host_fail engine "$api_version" "$REQUIRED_DOCKER_API"
@@ -762,11 +765,11 @@ check_full_cpu() {
           if (missing[required[i]]) print required[i]
         }
       }
-    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established."
+    ' /proc/cpuinfo) || fail "Could not check CPU features inside Docker Engine. Ensure Docker can run the release BusyBox image and expose readable /proc/cpuinfo, then retry. CPU compatibility has not been established." invalid_config full_cpu
   [ -z "$missing_cpu_features" ] || fail "Full on linux/amd64 requires x86-64-v2 CPU features inside Docker Engine.
 Missing CPU features: $missing_cpu_features
 Shut down the Docker Engine VM and select host/host-passthrough or a supported x86-64-v2-AES CPU model, then power it on and retry. The physical host must also support these features.
-Adding vCPUs or memory cannot supply missing instructions."
+Adding vCPUs or memory cannot supply missing instructions." invalid_config full_cpu
 }
 
 preflight() {
@@ -776,7 +779,7 @@ preflight() {
     OS_ID=macos
   fi
 
-  command -v curl >/dev/null 2>&1 || fail "curl is required. Install it with your operating system package manager."
+  command -v curl >/dev/null 2>&1 || fail "curl is required. Install it with your operating system package manager." invalid_config curl
   command -v cmp >/dev/null 2>&1 || host_fail required_command cmp
   command -v script >/dev/null 2>&1 || host_fail required_command 'script (util-linux)'
   host_image_mirrors >/dev/null
@@ -802,14 +805,14 @@ preflight() {
   fi
 
   docker_os=$(docker info --format '{{.OSType}}' 2>/dev/null || true)
-  [ "$docker_os" = linux ] || fail "The active Docker context must run Linux containers."
+  [ "$docker_os" = linux ] || fail "The active Docker context must run Linux containers." invalid_config platform
   docker_architecture=$(docker info --format '{{.Architecture}}' 2>/dev/null || true)
   case "$docker_architecture" in
     x86_64|amd64) docker_platform=linux-amd64 ;;
     aarch64|arm64) docker_platform=linux-arm64 ;;
-    *) fail "The active Docker Engine reports an unsupported CPU architecture: ${docker_architecture:-unknown}." ;;
+    *) fail "The active Docker Engine reports an unsupported CPU architecture: ${docker_architecture:-unknown}." invalid_config platform ;;
   esac
-  [ "$docker_platform" = "$LINKSENSE_PLATFORM" ] || fail "The active Docker Engine platform is $docker_platform, but this host requires $LINKSENSE_PLATFORM."
+  [ "$docker_platform" = "$LINKSENSE_PLATFORM" ] || fail "The active Docker Engine platform is $docker_platform, but this host requires $LINKSENSE_PLATFORM." invalid_config platform
 
   api_version=$(docker version --format '{{.Server.APIVersion}}' 2>/dev/null || true)
   check_docker_api "$api_version"
@@ -827,7 +830,7 @@ preflight() {
   host_pin_docker_endpoint || fail "The active Docker context must use a local Unix socket; remote Docker contexts are not supported by the one-line installer." docker_context
   docker_cli_socket=${docker_endpoint#unix://}
   host_check_project_directory || host_fail invalid_config com.docker.compose.project.working_dir
-  [ -S "$docker_cli_socket" ] || fail "The active Docker socket is unavailable: $docker_cli_socket"
+  [ -S "$docker_cli_socket" ] || fail "The active Docker socket is unavailable: $docker_cli_socket" invalid_config docker_unreachable
   if [ "$HOST_OS" = Darwin ]; then
     # Docker Desktop evaluates bind sources inside its Linux VM, where the
     # Engine socket remains /var/run/docker.sock even when the macOS CLI uses
@@ -876,7 +879,7 @@ verify_file() {
   file=$1
   expected=$2
   actual=$(sha256_file "$file")
-  [ "$actual" = "$expected" ] || fail "Checksum mismatch for $(basename "$file"): expected $expected, got $actual."
+  [ "$actual" = "$expected" ] || fail "Checksum mismatch for $(basename "$file"): expected $expected, got $actual." invalid_config checksum
 }
 
 download_verified() {
@@ -945,7 +948,7 @@ download_verified() {
     done
     case "$verified_failure" in
       checksum)
-        fail "Checksum mismatch for $(basename "$verified_target"): expected $verified_sha, got $verified_actual." ;;
+        fail "Checksum mismatch for $(basename "$verified_target"): expected $verified_sha, got $verified_actual." invalid_config checksum ;;
       download)
         host_text tokenizer_help >&2
         host_fail download "sources=$(( $# + 1 ))" ;;
@@ -959,15 +962,20 @@ download_verified() {
 load_strict_env() {
   file=$1
   scope=$2
+  case "$scope" in
+    manifest) config_reason=manifest ;;
+    upgrade) config_reason=checkpoint ;;
+    *) config_reason=saved_state ;;
+  esac
   loaded_keys='|'
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     key=${line%%=*}
     value=${line#*=}
-    printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "Invalid key in $(basename "$file")."
-    [ "$line" != "$key" ] || fail "Invalid line in $(basename "$file")."
-    printf '%s\n' "$value" | tr -d '[]' | grep -Eq '^[A-Za-z0-9_./:@?&=+,-]*$' || fail "Unsafe value for $key in $(basename "$file")."
-    case "$loaded_keys" in *"|$key|"*) fail "Duplicate key $key in $(basename "$file")." ;; esac
+    printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "Invalid key in $(basename "$file")." invalid_config "$config_reason"
+    [ "$line" != "$key" ] || fail "Invalid line in $(basename "$file")." invalid_config "$config_reason"
+    printf '%s\n' "$value" | tr -d '[]' | grep -Eq '^[A-Za-z0-9_./:@?&=+,-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+    case "$loaded_keys" in *"|$key|"*) fail "Duplicate key $key in $(basename "$file")." invalid_config "$config_reason" ;; esac
     case "$scope:$key" in
       manifest:MANIFEST_FORMAT|manifest:RESOURCE_HOST_ADAPTATION_FORMAT|manifest:RELEASE_VERSION|manifest:RELEASE_EDITION_SUPPORT|manifest:RELEASE_PLATFORMS|manifest:RELEASE_GIT_COMMIT|manifest:RELEASE_BUILD_TIME|manifest:RELEASE_WORKFLOW_ID|manifest:RELEASE_ASSET_BASE_URL|manifest:MIN_DOCKER_API|manifest:MIN_DOCKER_COMPOSE|manifest:CORE_MIN_MEMORY_GIB|manifest:CORE_MIN_DISK_GIB|manifest:CORE_MIN_FREE_INODES|manifest:FULL_MIN_MEMORY_GIB|manifest:FULL_MIN_DISK_GIB|manifest:FULL_MIN_FREE_INODES|manifest:IMAGE_*|manifest:RESOURCE_*|manifest:TOKENIZER_*) ;;
       runtime:LINKSENSE_ELASTICSEARCH_MEMORY_MB) ;;
@@ -975,7 +983,7 @@ load_strict_env() {
       runtime:LINKSENSE_MANAGED_BROWSER_ENABLED)
         case "$value" in
           true|false) ;;
-          *) fail "Invalid value for $key in $(basename "$file")." ;;
+          *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
         esac
         ;;
       runtime:LINKSENSE_CPU_QUOTA_MODE|runtime:LINKSENSE_API_MEMORY_MB|runtime:LINKSENSE_API_NODE_OPTIONS|runtime:LINKSENSE_RUNNER_MEMORY_MB|runtime:LINKSENSE_RUNNER_NODE_OPTIONS|runtime:LINKSENSE_POSTGRES_MEMORY_MB|runtime:LINKSENSE_REDIS_MEMORY_MB|runtime:LINKSENSE_MINIO_MEMORY_MB|runtime:LINKSENSE_KB_PARSING_CONCURRENCY|runtime:LINKSENSE_KB_CHUNKING_CONCURRENCY|runtime:LINKSENSE_KB_PARENTING_CONCURRENCY|runtime:LINKSENSE_KB_EMBEDDING_CONCURRENCY|runtime:LINKSENSE_KB_INDEXING_CONCURRENCY|runtime:LINKSENSE_KB_ACTIVATION_CONCURRENCY|runtime:LINKSENSE_DOCLING_API_CPUS|runtime:LINKSENSE_DOCLING_WORKER_CPUS) ;;
@@ -994,7 +1002,7 @@ load_strict_env() {
           *) host_fail invalid_config upgrade.pending ;;
         esac ;;
       runtime:COMPOSE_PROJECT_NAME|runtime:LINKSENSE_EDITION|runtime:LINKSENSE_VERSION|runtime:LINKSENSE_PLATFORM|runtime:LINKSENSE_DOCKER_SOCKET_SOURCE|runtime:LINKSENSE_DOCKER_SOCKET_PATH|runtime:LINKSENSE_PUBLIC_BASE_URL|runtime:LINKSENSE_PUBLIC_SCHEME|runtime:LINKSENSE_HTTP_PORT|runtime:POSTGRES_DB|runtime:POSTGRES_USER|runtime:POSTGRES_PASSWORD|runtime:DATABASE_URL|runtime:REDIS_PASSWORD|runtime:REDIS_URL|runtime:DOCLING_REDIS_URL|runtime:LINKSENSE_JWT_SECRET|runtime:LINKSENSE_INITIALIZATION_TOKEN|runtime:LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_CREDENTIAL_MASTER_KEY|runtime:LINKSENSE_CREDENTIAL_KEY_ID|runtime:LINKSENSE_RUNNER_SHARED_SECRET|runtime:MINIO_ROOT_USER|runtime:MINIO_ROOT_PASSWORD|runtime:MINIO_ACCESS_KEY|runtime:MINIO_SECRET_KEY|runtime:MINIO_BUCKET|runtime:MINIO_KNOWLEDGE_BUCKET|runtime:MINIO_ENDPOINT|runtime:MINIO_PORT|runtime:MINIO_USE_SSL|runtime:MINIO_PUBLIC_URL|runtime:MINIO_REGION|runtime:LINKSENSE_MAX_CONCURRENT_CONVERSATIONS|runtime:LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT|runtime:LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_READY_TIMEOUT_SECONDS|runtime:LINKSENSE_WORKER_MEMORY_MB|runtime:LINKSENSE_WORKER_CPUS|runtime:LINKSENSE_WORKER_PIDS_LIMIT|runtime:LINKSENSE_WORKER_TMPFS_MB|runtime:LINKSENSE_WORKER_SHM_MB|runtime:LINKSENSE_BROWSER_SESSION_LIMIT|runtime:LINKSENSE_API_IMAGE|runtime:LINKSENSE_WEB_IMAGE|runtime:LINKSENSE_MIGRATE_IMAGE|runtime:LINKSENSE_RUNNER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE_REVISION|runtime:POSTGRES_IMAGE|runtime:REDIS_IMAGE|runtime:MINIO_IMAGE|runtime:MINIO_CLIENT_IMAGE|runtime:BUSYBOX_IMAGE|runtime:GATEWAY_IMAGE|runtime:ELASTICSEARCH_IMAGE|runtime:DOCLING_IMAGE|runtime:LINKSENSE_POSTGRES_VOLUME|runtime:LINKSENSE_REDIS_VOLUME|runtime:LINKSENSE_MINIO_VOLUME|runtime:LINKSENSE_USER_DATA_VOLUME|runtime:LINKSENSE_BACKUP_VOLUME|runtime:LINKSENSE_ELASTICSEARCH_VOLUME|runtime:LINKSENSE_TOKENIZER_VOLUME|runtime:LINKSENSE_INTERNAL_NETWORK|runtime:LINKSENSE_WORKER_CONTROL_NETWORK|runtime:LINKSENSE_WORKER_EGRESS_NETWORK|runtime:LINKSENSE_KNOWLEDGE_NETWORK|runtime:ELASTICSEARCH_ROOT_PASSWORD|runtime:ELASTICSEARCH_USERNAME|runtime:ELASTICSEARCH_PASSWORD|runtime:DOCLING_SERVE_API_KEY|runtime:LINKSENSE_KB_HYBRID_TOKENIZER|runtime:LINKSENSE_TOKENIZER_MOUNT_PATH) ;;
-      *) fail "Unexpected key $key in $(basename "$file")." ;;
+      *) fail "Unexpected key $key in $(basename "$file")." invalid_config "$config_reason" ;;
     esac
     export "$key=$value"
     loaded_keys="$loaded_keys$key|"
@@ -1006,7 +1014,7 @@ require_loaded_keys() {
   for required_key in "$@"; do
     case "$loaded_keys" in
       *"|$required_key|"*) ;;
-      *) fail "Required key $required_key is missing from the protected configuration." ;;
+      *) fail "Required key $required_key is missing from the protected configuration." invalid_config "${config_reason:-saved_state}" ;;
     esac
   done
 }
@@ -1028,7 +1036,7 @@ fetch_manifest() {
   checksum=$TMP_ROOT/release-manifest.env.sha256
   download "$base/release-manifest.env.sha256" "$checksum"
   expected=$(awk 'NF { print $1; exit }' "$checksum")
-  printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail "The release-manifest checksum file is invalid."
+  printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail "The release-manifest checksum file is invalid." invalid_config checksum
   download "$base/release-manifest.env" "$manifest"
   verify_file "$manifest" "$expected"
   if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ] && [ -n "${LINKSENSE_MANAGER_MANIFEST:-}" ]; then
@@ -1041,20 +1049,20 @@ fetch_manifest() {
   require_loaded_keys MANIFEST_FORMAT RELEASE_VERSION RELEASE_EDITION_SUPPORT RELEASE_PLATFORMS RELEASE_ASSET_BASE_URL
   host_validate_release_base "$RELEASE_ASSET_BASE_URL"
   require_loaded_keys MIN_DOCKER_API MIN_DOCKER_COMPOSE CORE_MIN_MEMORY_GIB FULL_MIN_MEMORY_GIB
-  [ "${MANIFEST_FORMAT:-}" = 2 ] || fail "Unsupported release manifest format."
+  [ "${MANIFEST_FORMAT:-}" = 2 ] || fail "Unsupported release manifest format." invalid_config manifest
   case "${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" in 0|1) ;; *) host_fail invalid_config RESOURCE_HOST_ADAPTATION_FORMAT ;; esac
   validate_ai_harness_release
-  printf '%s' "${RELEASE_VERSION:-}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "The release manifest version is invalid."
-  [ "${RELEASE_EDITION_SUPPORT:-}" = core-full ] || fail "This manifest does not support Core and Full."
-  [ "${RELEASE_PLATFORMS:-}" = linux-amd64,linux-arm64 ] || fail "This manifest does not contain the required amd64 and ARM64 platforms."
+  printf '%s' "${RELEASE_VERSION:-}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "The release manifest version is invalid." invalid_config manifest
+  [ "${RELEASE_EDITION_SUPPORT:-}" = core-full ] || fail "This manifest does not support Core and Full." invalid_config manifest
+  [ "${RELEASE_PLATFORMS:-}" = linux-amd64,linux-arm64 ] || fail "This manifest does not contain the required amd64 and ARM64 platforms." invalid_config manifest
   case ",${RELEASE_PLATFORMS:-}," in
     *",$LINKSENSE_PLATFORM,"*) ;;
-    *) fail "This release does not support $LINKSENSE_PLATFORM." ;;
+    *) fail "This release does not support $LINKSENSE_PLATFORM." invalid_config manifest ;;
   esac
-  [ "${MIN_DOCKER_API:-}" = "$REQUIRED_DOCKER_API" ] || fail "The release manifest has an inconsistent Docker API requirement."
-  [ "${MIN_DOCKER_COMPOSE:-}" = "$REQUIRED_COMPOSE_VERSION" ] || fail "The release manifest has an inconsistent Docker Compose requirement."
-  [ "${CORE_MIN_MEMORY_GIB:-}" = 8 ] || fail "The release manifest has inconsistent Core host requirements."
-  printf '%s' "${FULL_MIN_MEMORY_GIB:-}" | grep -Eq '^[1-9][0-9]{0,3}$' && [ "$FULL_MIN_MEMORY_GIB" -ge 10 ] || fail "The release manifest has invalid Full host requirements."
+  [ "${MIN_DOCKER_API:-}" = "$REQUIRED_DOCKER_API" ] || fail "The release manifest has an inconsistent Docker API requirement." invalid_config manifest
+  [ "${MIN_DOCKER_COMPOSE:-}" = "$REQUIRED_COMPOSE_VERSION" ] || fail "The release manifest has an inconsistent Docker Compose requirement." invalid_config manifest
+  [ "${CORE_MIN_MEMORY_GIB:-}" = 8 ] || fail "The release manifest has inconsistent Core host requirements." invalid_config manifest
+  printf '%s' "${FULL_MIN_MEMORY_GIB:-}" | grep -Eq '^[1-9][0-9]{0,3}$' && [ "$FULL_MIN_MEMORY_GIB" -ge 10 ] || fail "The release manifest has invalid Full host requirements." invalid_config manifest
   if [ -n "${RESOURCE_FULL_FRESH_MIN_MEMORY_GIB:-}" ]; then
     printf '%s' "$RESOURCE_FULL_FRESH_MIN_MEMORY_GIB" | grep -Eq '^[1-9][0-9]{0,3}$' && [ "$RESOURCE_FULL_FRESH_MIN_MEMORY_GIB" -ge 10 ] || host_fail invalid_config RESOURCE_FULL_FRESH_MIN_MEMORY_GIB
   fi
@@ -1072,25 +1080,25 @@ fetch_manifest() {
   for required_hash in RESOURCE_LICENSE_SHA256 RESOURCE_LICENSE_EXCEPTIONS_SHA256 RESOURCE_ATTRIBUTION_SHA256 RESOURCE_TRADEMARK_SHA256 RESOURCE_NOTICE_SHA256 RESOURCE_THIRD_PARTY_NOTICES_SHA256 RESOURCE_COMPOSE_COMMON_SHA256 RESOURCE_COMPOSE_CORE_SHA256 RESOURCE_COMPOSE_FULL_SHA256 RESOURCE_GATEWAY_SHA256 RESOURCE_CLI_SHA256 RESOURCE_INSTALLER_ENGINE_SHA256 RESOURCE_INSTALL_CORE_SHA256 RESOURCE_INSTALL_FULL_SHA256 RESOURCE_REPAIR_CORE_SHA256 RESOURCE_REPAIR_FULL_SHA256 RESOURCE_UPGRADE_SHA256 RESOURCE_CONVERT_SHA256; do
     require_loaded_keys "$required_hash"
     eval "hash_value=\${$required_hash:-}"
-    printf '%s' "$hash_value" | grep -Eq '^[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_hash."
+    printf '%s' "$hash_value" | grep -Eq '^[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_hash." invalid_config manifest
   done
   for required_image in IMAGE_LINKSENSE_API IMAGE_LINKSENSE_WEB IMAGE_LINKSENSE_MIGRATE IMAGE_LINKSENSE_RUNNER IMAGE_LINKSENSE_WORKER IMAGE_POSTGRES IMAGE_REDIS IMAGE_MINIO IMAGE_MINIO_CLIENT IMAGE_BUSYBOX IMAGE_GATEWAY IMAGE_ELASTICSEARCH IMAGE_DOCLING; do
     require_loaded_keys "$required_image" "${required_image}_DIGEST"
     eval "image_value=\${$required_image:-}"
-    printf '%s' "$image_value" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_image."
+    printf '%s' "$image_value" | grep -Eq '^[a-z0-9./-]+@sha256:[0-9a-f]{64}$' || fail "The release manifest is missing a valid $required_image." invalid_config manifest
     digest_key="${required_image}_DIGEST"
     eval "digest_value=\${$digest_key:-}"
-    printf '%s' "$digest_value" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "The release manifest is missing a valid $digest_key."
-    [ "$digest_value" = "${image_value#*@}" ] || fail "$digest_key does not match $required_image."
+    printf '%s' "$digest_value" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "The release manifest is missing a valid $digest_key." invalid_config manifest
+    [ "$digest_value" = "${image_value#*@}" ] || fail "$digest_key does not match $required_image." invalid_config manifest
   done
   if [ "$RELEASE_SELECTOR" != latest ]; then
-    [ "${RELEASE_VERSION:-}" = "$RELEASE_SELECTOR" ] || fail "Requested $RELEASE_SELECTOR but the manifest describes ${RELEASE_VERSION:-unknown}."
+    [ "${RELEASE_VERSION:-}" = "$RELEASE_SELECTOR" ] || fail "Requested $RELEASE_SELECTOR but the manifest describes ${RELEASE_VERSION:-unknown}." invalid_config version
   fi
   if [ "$EDITION" = full ]; then
     require_loaded_keys TOKENIZER_FILE_COUNT TOKENIZER_REVISION TOKENIZER_TOTAL_BYTES
-    printf '%s' "${TOKENIZER_FILE_COUNT:-}" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer file count is invalid."
-    printf '%s' "${TOKENIZER_REVISION:-}" | grep -Eq '^[0-9a-f]{40,64}$' || fail "The tokenizer revision is invalid."
-    printf '%s' "${TOKENIZER_TOTAL_BYTES:-}" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer total size is invalid."
+    printf '%s' "${TOKENIZER_FILE_COUNT:-}" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer file count is invalid." invalid_config manifest
+    printf '%s' "${TOKENIZER_REVISION:-}" | grep -Eq '^[0-9a-f]{40,64}$' || fail "The tokenizer revision is invalid." invalid_config manifest
+    printf '%s' "${TOKENIZER_TOTAL_BYTES:-}" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer total size is invalid." invalid_config manifest
     tokenizer_size_sum=0
     tokenizer_index=1
     while [ "$tokenizer_index" -le "$TOKENIZER_FILE_COUNT" ]; do
@@ -1100,14 +1108,14 @@ fetch_manifest() {
       tokenizer_url=$(tokenizer_value "$tokenizer_index" URL)
       tokenizer_sha=$(tokenizer_value "$tokenizer_index" SHA256)
       tokenizer_size=$(tokenizer_value "$tokenizer_index" SIZE)
-      printf '%s' "$tokenizer_path" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "The tokenizer manifest contains an unsafe filename."
+      printf '%s' "$tokenizer_path" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "The tokenizer manifest contains an unsafe filename." invalid_config manifest
       host_public_release_origin "$tokenizer_url" >/dev/null || host_fail invalid_config "TOKENIZER_FILE_${tokenizer_index}_URL"
-      printf '%s' "$tokenizer_sha" | grep -Eq '^[0-9a-f]{64}$' || fail "The tokenizer manifest contains an invalid SHA-256."
-      printf '%s' "$tokenizer_size" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer manifest contains an invalid file size."
+      printf '%s' "$tokenizer_sha" | grep -Eq '^[0-9a-f]{64}$' || fail "The tokenizer manifest contains an invalid SHA-256." invalid_config manifest
+      printf '%s' "$tokenizer_size" | grep -Eq '^[1-9][0-9]*$' || fail "The tokenizer manifest contains an invalid file size." invalid_config manifest
       tokenizer_size_sum=$((tokenizer_size_sum + tokenizer_size))
       tokenizer_index=$((tokenizer_index + 1))
     done
-    [ "$tokenizer_size_sum" = "$TOKENIZER_TOTAL_BYTES" ] || fail "The tokenizer manifest total size does not match its file entries."
+    [ "$tokenizer_size_sum" = "$TOKENIZER_TOTAL_BYTES" ] || fail "The tokenizer manifest total size does not match its file entries." invalid_config manifest
   fi
   host_event release "$RELEASE_VERSION" "$MANIFEST_SHA256"
 }
@@ -1175,8 +1183,8 @@ random_hex() {
 
 validate_http_origin() {
   origin_value=$1
-  case "$origin_value" in *[[:space:]]*) fail "The public URL must be a single HTTP(S) origin." ;; esac
-  printf '%s' "$origin_value" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || fail "The public URL must be an HTTP(S) origin without credentials, path, query, or fragment."
+  case "$origin_value" in *[[:space:]]*) fail "The public URL must be a single HTTP(S) origin." invalid_config public_url ;; esac
+  printf '%s' "$origin_value" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || fail "The public URL must be an HTTP(S) origin without credentials, path, query, or fragment." invalid_config public_url
   origin_authority=${origin_value#*://}
   case "$origin_authority" in
     \[*\]:*) origin_port=${origin_authority##*:} ;;
@@ -1185,7 +1193,7 @@ validate_http_origin() {
     *) origin_port= ;;
   esac
   if [ -n "$origin_port" ]; then
-    [ "$origin_port" -ge 1 ] && [ "$origin_port" -le 65535 ] || fail "The public URL port must be between 1 and 65535."
+    [ "$origin_port" -ge 1 ] && [ "$origin_port" -le 65535 ] || fail "The public URL port must be between 1 and 65535." invalid_config public_url
   fi
 }
 
@@ -1589,10 +1597,10 @@ activate_management_cli() {
   } > "$launcher_tmp"
   chmod 0755 "$launcher_tmp"
   if [ -e "$launcher_path" ] && [ ! -f "$launcher_path" ]; then
-    fail "Refusing to replace a non-file LinkSense command at $launcher_path."
+    fail "Refusing to replace a non-file LinkSense command at $launcher_path." invalid_config launcher
   fi
   if [ -f "$launcher_path" ] && ! grep -F 'LinkSense managed launcher' "$launcher_path" >/dev/null 2>&1; then
-    fail "Refusing to replace an unmanaged command at $launcher_path."
+    fail "Refusing to replace an unmanaged command at $launcher_path." invalid_config launcher
   fi
   install -m 0755 "$launcher_tmp" "$launcher_path"
   log "Management command installed: linksense"
@@ -1917,9 +1925,9 @@ download_tokenizer() (
     url=$(tokenizer_value "$index" URL)
     expected=$(tokenizer_value "$index" SHA256)
     expected_size=$(tokenizer_value "$index" SIZE)
-    printf '%s' "$path" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "Unsafe tokenizer filename in release manifest."
-    token_sources=$(host_tokenizer_sources "$url") || fail "Invalid tokenizer mirror configuration."
-    [ -n "$token_sources" ] || fail "Invalid tokenizer source in release manifest."
+    printf '%s' "$path" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "Unsafe tokenizer filename in release manifest." invalid_config manifest
+    token_sources=$(host_tokenizer_sources "$url") || fail "Invalid tokenizer mirror configuration." invalid_config tokenizer_mirror
+    [ -n "$token_sources" ] || fail "Invalid tokenizer source in release manifest." invalid_config manifest
     # Mirrors can use different prefixes on the same host. Match the full base URL.
     token_suffix=${url#https://}
     token_suffix=/${token_suffix#*/}
@@ -1943,9 +1951,9 @@ download_tokenizer() (
     if [ -n "$verified_source" ]; then
       token_preferred=${verified_source%"$token_suffix"}
     fi
-    printf '%s' "$expected_size" | grep -Eq '^[0-9]+$' || fail "Invalid tokenizer file size in release manifest."
+    printf '%s' "$expected_size" | grep -Eq '^[0-9]+$' || fail "Invalid tokenizer file size in release manifest." invalid_config manifest
     actual_size=$(wc -c < "$token_stage/$path" | tr -d ' ')
-    [ "$actual_size" = "$expected_size" ] || fail "Size mismatch for tokenizer file $path."
+    [ "$actual_size" = "$expected_size" ] || fail "Size mismatch for tokenizer file $path." invalid_config checksum
     index=$((index + 1))
   done
 )
@@ -2049,7 +2057,7 @@ verify_fresh_targets() {
   existing_volumes=$(docker volume ls --format '{{.Name}}') || host_fail invalid_config docker_volume_list
   for volume in $(required_volumes); do
     if printf '%s\n' "$existing_volumes" | grep -Fxq "$volume"; then
-      fail "Docker volume $volume already exists without a trusted LinkSense install state. Move or recover the existing instance before installing."
+      fail "Docker volume $volume already exists without a trusted LinkSense install state. Move or recover the existing instance before installing." invalid_config volume
     fi
   done
   existing_container=$(docker ps --all --filter label=com.docker.compose.project=linksense --format '{{.ID}}') ||
@@ -2058,7 +2066,7 @@ verify_fresh_targets() {
   existing_networks=$(docker network ls --format '{{.Name}}') || host_fail invalid_config docker_network_list
   for network in $(required_networks); do
     if printf '%s\n' "$existing_networks" | grep -Fxq "$network"; then
-      fail "Docker network $network already exists without a trusted LinkSense install state."
+      fail "Docker network $network already exists without a trusted LinkSense install state." invalid_config network
     fi
   done
 }
@@ -2079,10 +2087,10 @@ wait_for_active_operations() {
   while :; do
     active_count=$(active_operation_count)
     case "$active_count" in
-      ''|*[!0-9]*) fail "Could not read the active conversation operation count." ;;
+      ''|*[!0-9]*) fail "Could not read the active conversation operation count." invalid_config active_tasks ;;
     esac
     [ "$active_count" -ne 0 ] || return 0
-    [ "$(date +%s)" -lt "$deadline" ] || fail "Timed out waiting for $active_count active conversation operation(s)."
+    [ "$(date +%s)" -lt "$deadline" ] || fail "Timed out waiting for $active_count active conversation operation(s)." invalid_config active_tasks
     log "Waiting for $active_count active conversation operation(s) to finish."
     sleep 5
   done
@@ -2102,7 +2110,7 @@ remove_installation_workers() {
     actual_managed=$(docker inspect --format '{{ index .Config.Labels "com.linksense.runner.managed" }}' "$worker_id")
     actual_instance=$(docker inspect --format '{{ index .Config.Labels "com.linksense.runner.instance" }}' "$worker_id")
     [ "$actual_managed" = true ] && [ "$actual_instance" = "$expected_instance" ] || \
-      fail "Refusing to remove a task worker outside this LinkSense installation: $worker_id"
+      fail "Refusing to remove a task worker outside this LinkSense installation: $worker_id" invalid_config project
     docker stop --time 60 "$worker_id" >/dev/null 2>&1 || true
     docker rm "$worker_id" >/dev/null
   done
@@ -2115,7 +2123,7 @@ stop_upgrade_runtime() {
   compose stop api runner
   remove_installation_workers
   active_count=$(active_operation_count)
-  [ "$active_count" = 0 ] || fail "$active_count active conversation operation(s) remained after stopping API and Runner."
+  [ "$active_count" = 0 ] || fail "$active_count active conversation operation(s) remained after stopping API and Runner." invalid_config active_tasks
 }
 
 check_upgrade_backup_storage() {
@@ -2200,9 +2208,9 @@ create_upgrade_backup() {
 verify_upgrade_backup() {
   backup_name=${UPGRADE_BACKUP_URI##*/}
   printf '%s' "$backup_name" | grep -Eq '^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$' || \
-    fail "The interrupted upgrade contains an invalid backup reference."
+    fail "The interrupted upgrade contains an invalid backup reference." invalid_config checkpoint
   [ "$UPGRADE_BACKUP_URI" = "volume://$LINKSENSE_BACKUP_VOLUME/postgres/$backup_name" ] || \
-    fail "The interrupted upgrade backup belongs to a different Docker volume."
+    fail "The interrupted upgrade backup belongs to a different Docker volume." invalid_config checkpoint
   case "$backup_name" in
     "linksense-preupgrade-$UPGRADE_FROM_VERSION-to-$RELEASE_VERSION-"*) ;;
     *) host_fail postgres_backup version ;;
@@ -2459,37 +2467,37 @@ load_runtime_env() {
   require_loaded_keys COMPOSE_PROJECT_NAME LINKSENSE_EDITION LINKSENSE_VERSION LINKSENSE_PUBLIC_BASE_URL LINKSENSE_PUBLIC_SCHEME POSTGRES_PASSWORD REDIS_PASSWORD LINKSENSE_JWT_SECRET LINKSENSE_INITIALIZATION_TOKEN LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET LINKSENSE_CREDENTIAL_MASTER_KEY LINKSENSE_RUNNER_SHARED_SECRET MINIO_ROOT_PASSWORD MINIO_SECRET_KEY
   [ "$COMPOSE_PROJECT_NAME" = linksense ] || host_fail invalid_config COMPOSE_PROJECT_NAME
   if [ "$runtime_state_format" = 1 ]; then
-    [ "$HOST_OS:$docker_platform" = Linux:linux-amd64 ] || fail "Legacy v0.1.0 installations can only be upgraded on their original Linux amd64 platform."
+    [ "$HOST_OS:$docker_platform" = Linux:linux-amd64 ] || fail "Legacy v0.1.0 installations can only be upgraded on their original Linux amd64 platform." invalid_config platform
     LINKSENSE_PLATFORM=$docker_platform
     LINKSENSE_DOCKER_SOCKET_SOURCE=${docker_endpoint#unix://}
     LINKSENSE_DOCKER_SOCKET_PATH=/var/run/docker.sock
   else
     require_loaded_keys LINKSENSE_PLATFORM LINKSENSE_DOCKER_SOCKET_SOURCE LINKSENSE_DOCKER_SOCKET_PATH
-    [ "$LINKSENSE_PLATFORM" = "$docker_platform" ] || fail "The installed runtime targets $LINKSENSE_PLATFORM, but the active Docker Engine is $docker_platform."
+    [ "$LINKSENSE_PLATFORM" = "$docker_platform" ] || fail "The installed runtime targets $LINKSENSE_PLATFORM, but the active Docker Engine is $docker_platform." invalid_config platform
     if [ "$HOST_OS" = Darwin ]; then
       expected_docker_socket_source=/var/run/docker.sock
     else
       expected_docker_socket_source=${docker_endpoint#unix://}
     fi
-    [ "$LINKSENSE_DOCKER_SOCKET_SOURCE" = "$expected_docker_socket_source" ] || fail "The installed runtime belongs to a different Docker socket."
-    [ "$LINKSENSE_DOCKER_SOCKET_PATH" = /var/run/docker.sock ] || fail "The installed runtime contains an unsupported Docker socket target."
+    [ "$LINKSENSE_DOCKER_SOCKET_SOURCE" = "$expected_docker_socket_source" ] || fail "The installed runtime belongs to a different Docker socket." invalid_config docker_context
+    [ "$LINKSENSE_DOCKER_SOCKET_PATH" = /var/run/docker.sock ] || fail "The installed runtime contains an unsupported Docker socket target." invalid_config docker_context
   fi
   for required_secret in POSTGRES_PASSWORD REDIS_PASSWORD LINKSENSE_JWT_SECRET LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET LINKSENSE_CREDENTIAL_MASTER_KEY LINKSENSE_RUNNER_SHARED_SECRET LINKSENSE_INITIALIZATION_TOKEN MINIO_ROOT_PASSWORD MINIO_SECRET_KEY; do
     eval "secret_value=\${$required_secret:-}"
-    [ -n "$secret_value" ] || fail "Required secret $required_secret is missing. Restore the environment file from backup."
+    [ -n "$secret_value" ] || fail "Required secret $required_secret is missing. Restore the environment file from backup." invalid_config saved_state
   done
   if [ "$EDITION" = full ]; then
     check_full_bindings
     require_loaded_keys ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY
     for required_secret in ELASTICSEARCH_ROOT_PASSWORD ELASTICSEARCH_PASSWORD DOCLING_SERVE_API_KEY; do
       eval "secret_value=\${$required_secret:-}"
-      [ -n "$secret_value" ] || fail "Required Full secret $required_secret is missing. Restore the environment file from backup."
+      [ -n "$secret_value" ] || fail "Required Full secret $required_secret is missing. Restore the environment file from backup." invalid_config saved_state
     done
   fi
   validate_http_origin "${LINKSENSE_PUBLIC_BASE_URL:-}"
   case "$LINKSENSE_PUBLIC_BASE_URL:$LINKSENSE_PUBLIC_SCHEME" in
     https://*:https|http://*:http) ;;
-    *) fail "The installed public URL and scheme do not match." ;;
+    *) fail "The installed public URL and scheme do not match." invalid_config public_url ;;
   esac
   DIAGNOSTICS_READY=true
 }
@@ -2578,11 +2586,11 @@ install_action() {
     verify_private_file "$state_file" "The installation state"
     load_strict_env "$state_file" state
     require_loaded_keys STATE_FORMAT STATE_EDITION STATE_PLATFORM STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
-    [ "$STATE_FORMAT" = 2 ] || fail "Unsupported installation state format."
-    [ "$STATE_EDITION" = "$EDITION" ] || fail "This host contains a $STATE_EDITION installation; edition conversion is not supported by install scripts."
-    [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
-    [ "$STATE_RELEASE_VERSION" = "$RELEASE_VERSION" ] || fail "Version $STATE_RELEASE_VERSION is already installed; install scripts do not upgrade or downgrade."
-    [ "$STATE_MANIFEST_SHA256" = "$MANIFEST_SHA256" ] || fail "The installed manifest does not match the requested immutable release."
+    [ "$STATE_FORMAT" = 2 ] || fail "Unsupported installation state format." invalid_config saved_state
+    [ "$STATE_EDITION" = "$EDITION" ] || fail "This host contains a $STATE_EDITION installation; edition conversion is not supported by install scripts." invalid_config edition
+    [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM." invalid_config platform
+    [ "$STATE_RELEASE_VERSION" = "$RELEASE_VERSION" ] || fail "Version $STATE_RELEASE_VERSION is already installed; install scripts do not upgrade or downgrade." invalid_config version
+    [ "$STATE_MANIFEST_SHA256" = "$MANIFEST_SHA256" ] || fail "The installed manifest does not match the requested immutable release." invalid_config checksum
     [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || host_fail invalid_config STATE_INSTALL_DIR
     if { [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; } &&
       ! host_completed_checkpoint "$INSTALL_DIR"; then host_fail operation_pending; fi
@@ -2594,16 +2602,16 @@ install_action() {
       log "$EDITION $RELEASE_VERSION is already installed and healthy at $LINKSENSE_PUBLIC_BASE_URL."
       return
     fi
-    fail "The same version is installed but unhealthy. Run repair-$EDITION.sh."
+    fail "The same version is installed but unhealthy. Run repair-$EDITION.sh." invalid_config unhealthy
   fi
 
   if [ -d "$INSTALL_DIR" ] && [ ! -f "$INSTALL_DIR/install.pending" ]; then
-    fail "$INSTALL_DIR already exists without a trusted LinkSense install state. Move it aside or choose a different LINKSENSE_INSTALL_DIR."
+    fail "$INSTALL_DIR already exists without a trusted LinkSense install state. Move it aside or choose a different LINKSENSE_INSTALL_DIR." invalid_config missing_state
   fi
   if [ -f "$INSTALL_DIR/install.pending" ]; then
     read_install_checkpoint
-    [ "$STATE_RELEASE_VERSION" = "$RELEASE_VERSION" ] || fail "An interrupted $STATE_RELEASE_VERSION installation exists."
-    [ "$STATE_MANIFEST_SHA256" = "$MANIFEST_SHA256" ] || fail "The interrupted installation belongs to a different release manifest."
+    [ "$STATE_RELEASE_VERSION" = "$RELEASE_VERSION" ] || fail "An interrupted $STATE_RELEASE_VERSION installation exists." invalid_config checkpoint
+    [ "$STATE_MANIFEST_SHA256" = "$MANIFEST_SHA256" ] || fail "The interrupted installation belongs to a different release manifest." invalid_config checksum
     load_runtime_env
     [ "$LINKSENSE_VERSION:$LINKSENSE_EDITION" = "$RELEASE_VERSION:$EDITION" ] || host_fail invalid_config installation_identity
     validate_resource_budget
@@ -2671,26 +2679,26 @@ repair_action() {
     return 1
   fi
   state_file=$INSTALL_DIR/install-state.env
-  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; repair will not guess an instance identity."
+  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; repair will not guess an instance identity." invalid_config missing_state
   verify_private_file "$state_file" "The installation state"
   load_strict_env "$state_file" state
   require_loaded_keys STATE_FORMAT STATE_EDITION STATE_PLATFORM STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
-  [ "$STATE_FORMAT" = 2 ] || fail "Unsupported installation state format."
-  [ "$STATE_EDITION" = "$EDITION" ] || fail "This is a $STATE_EDITION installation; use repair-$STATE_EDITION.sh."
-  [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
+  [ "$STATE_FORMAT" = 2 ] || fail "Unsupported installation state format." invalid_config saved_state
+  [ "$STATE_EDITION" = "$EDITION" ] || fail "This is a $STATE_EDITION installation; use repair-$STATE_EDITION.sh." invalid_config edition
+  [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM." invalid_config platform
   state_release=$STATE_RELEASE_VERSION
   state_manifest=$STATE_MANIFEST_SHA256
-  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR."
+  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR." invalid_config saved_state
   load_runtime_env
-  [ "$LINKSENSE_EDITION" = "$EDITION" ] || fail "The environment edition does not match the trusted installation state."
+  [ "$LINKSENSE_EDITION" = "$EDITION" ] || fail "The environment edition does not match the trusted installation state." invalid_config saved_state
   validate_resource_budget
-  [ "$LINKSENSE_VERSION" = "$state_release" ] || fail "The environment version does not match the trusted installation state."
+  [ "$LINKSENSE_VERSION" = "$state_release" ] || fail "The environment version does not match the trusted installation state." invalid_config saved_state
   log_stage "Stage 3/7: verify persistent data and immutable release metadata."
   verify_existing_volumes
 
   RELEASE_SELECTOR=$state_release
   fetch_manifest "$(release_base)"
-  [ "$MANIFEST_SHA256" = "$state_manifest" ] || fail "The published manifest no longer matches the installed immutable version."
+  [ "$MANIFEST_SHA256" = "$state_manifest" ] || fail "The published manifest no longer matches the installed immutable version." invalid_config checksum
   if [ "$EDITION:${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" = full:1 ]; then configure_full_resources; fi
   check_full_cpu
   fetch_release_resources
@@ -2744,23 +2752,23 @@ load_upgrade_checkpoint() {
 upgrade_action() {
   log_stage "Stage 2/9: load the trusted installation identity."
   state_file=$INSTALL_DIR/install-state.env
-  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; upgrade will not guess an instance identity."
+  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; upgrade will not guess an instance identity." invalid_config missing_state
   verify_private_file "$state_file" "The installation state"
   load_strict_env "$state_file" state
   require_loaded_keys STATE_FORMAT STATE_EDITION STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
   case "$STATE_FORMAT" in
     1)
-      [ "$STATE_RELEASE_VERSION" = v0.1.0 ] || fail "Only the published v0.1.0 installation state can be upgraded from format 1."
-      [ "$LINKSENSE_PLATFORM" = linux-amd64 ] || fail "The v0.1.0 installation state belongs to Linux amd64."
+      [ "$STATE_RELEASE_VERSION" = v0.1.0 ] || fail "Only the published v0.1.0 installation state can be upgraded from format 1." invalid_config saved_state
+      [ "$LINKSENSE_PLATFORM" = linux-amd64 ] || fail "The v0.1.0 installation state belongs to Linux amd64." invalid_config platform
       ;;
     2)
       require_loaded_keys STATE_PLATFORM
-      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
+      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM." invalid_config platform
       ;;
-    *) fail "Unsupported installation state format." ;;
+    *) fail "Unsupported installation state format." invalid_config saved_state ;;
   esac
-  [ "$STATE_EDITION" = "$EDITION" ] || fail "The trusted installation edition changed while upgrade was starting."
-  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR."
+  [ "$STATE_EDITION" = "$EDITION" ] || fail "The trusted installation edition changed while upgrade was starting." invalid_config saved_state
+  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR." invalid_config saved_state
   UPGRADE_FROM_VERSION=$STATE_RELEASE_VERSION
   UPGRADE_INSTALLED_AT=$STATE_INSTALLED_AT
   UPGRADE_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
@@ -2776,24 +2784,24 @@ upgrade_action() {
   if [ "$UPGRADE_PENDING_EXISTED" = true ]; then
     case "$runtime_version" in
       "$UPGRADE_FROM_VERSION"|"$UPGRADE_TARGET_VERSION") ;;
-      *) fail "The protected environment does not match the interrupted upgrade." ;;
+      *) fail "The protected environment does not match the interrupted upgrade." invalid_config checkpoint ;;
     esac
   else
-    [ "$runtime_version" = "$UPGRADE_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state."
+    [ "$runtime_version" = "$UPGRADE_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state." invalid_config saved_state
   fi
 
   log_stage "Stage 3/9: verify persistent data and the target release."
   verify_existing_volumes
   fetch_manifest "$(release_base)"
   [ "$MANIFEST_SHA256" != "$current_manifest_sha" ] || [ "$RELEASE_VERSION" = "$UPGRADE_FROM_VERSION" ] || \
-    fail "The target release reuses the installed manifest unexpectedly."
-  version_ge "$RELEASE_VERSION" "$UPGRADE_FROM_VERSION" || fail "Refusing to downgrade from $UPGRADE_FROM_VERSION to $RELEASE_VERSION."
+    fail "The target release reuses the installed manifest unexpectedly." invalid_config checksum
+  version_ge "$RELEASE_VERSION" "$UPGRADE_FROM_VERSION" || fail "Refusing to downgrade from $UPGRADE_FROM_VERSION to $RELEASE_VERSION." invalid_config downgrade
   if [ "$RELEASE_VERSION" = "$UPGRADE_FROM_VERSION" ]; then
-    [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly."
+    [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly." invalid_config checksum
   fi
   if [ "$UPGRADE_PENDING_EXISTED" = true ]; then
-    [ "$RELEASE_VERSION" = "$UPGRADE_TARGET_VERSION" ] || fail "The interrupted upgrade target is no longer available."
-    [ "$MANIFEST_SHA256" = "$UPGRADE_TARGET_MANIFEST_SHA256" ] || fail "The interrupted upgrade manifest changed unexpectedly."
+    [ "$RELEASE_VERSION" = "$UPGRADE_TARGET_VERSION" ] || fail "The interrupted upgrade target is no longer available." invalid_config checkpoint
+    [ "$MANIFEST_SHA256" = "$UPGRADE_TARGET_MANIFEST_SHA256" ] || fail "The interrupted upgrade manifest changed unexpectedly." invalid_config checksum
     verify_upgrade_backup
   elif [ "$RELEASE_VERSION" = "$UPGRADE_FROM_VERSION" ] && [ "${CPU_MODE_CHANGED:-false}" = false ]; then
     if curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS "http://127.0.0.1:$HTTP_PORT/api/v1/system/health/ready" >/dev/null 2>&1 && \
@@ -2802,7 +2810,7 @@ upgrade_action() {
       log "LinkSense $EDITION is already running the latest release $RELEASE_VERSION. No backup or restart was needed."
       return
     fi
-    fail "The latest release is installed but unhealthy. Run repair-$EDITION.sh."
+    fail "The latest release is installed but unhealthy. Run repair-$EDITION.sh." invalid_config unhealthy
   fi
   if [ "$EDITION:${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" = full:1 ]; then configure_full_resources; fi
   validate_resource_budget
@@ -2868,24 +2876,24 @@ convert_action() {
   convert_to=${LINKSENSE_CONVERT_TO:-}
   case "$convert_to" in
     full|core) ;;
-    *) fail "LINKSENSE_CONVERT_TO must be full or core." ;;
+    *) fail "LINKSENSE_CONVERT_TO must be full or core." invalid_config edition ;;
   esac
   log_stage "Stage 2/9: load the trusted installation identity."
   state_file=$INSTALL_DIR/install-state.env
-  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; conversion will not guess an instance identity."
+  [ -f "$state_file" ] || fail "No trusted installation state exists at $state_file; conversion will not guess an instance identity." invalid_config missing_state
   verify_private_file "$state_file" "The installation state"
   load_strict_env "$state_file" state
   require_loaded_keys STATE_FORMAT STATE_EDITION STATE_RELEASE_VERSION STATE_MANIFEST_SHA256 STATE_INSTALL_DIR STATE_INSTALLED_AT
   case "$STATE_FORMAT" in
     2)
       require_loaded_keys STATE_PLATFORM
-      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM."
+      [ "$STATE_PLATFORM" = "$LINKSENSE_PLATFORM" ] || fail "This installation targets $STATE_PLATFORM, not $LINKSENSE_PLATFORM." invalid_config platform
       ;;
-    *) fail "Unsupported installation state format." ;;
+    *) fail "Unsupported installation state format." invalid_config saved_state ;;
   esac
   CONVERT_FROM_EDITION=$STATE_EDITION
-  [ "$CONVERT_FROM_EDITION" != "$convert_to" ] || fail "This installation is already $convert_to."
-  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR."
+  [ "$CONVERT_FROM_EDITION" != "$convert_to" ] || fail "This installation is already $convert_to." invalid_config edition
+  [ "$STATE_INSTALL_DIR" = "$INSTALL_DIR" ] || fail "The installation state belongs to $STATE_INSTALL_DIR, not $INSTALL_DIR." invalid_config saved_state
   CONVERT_FROM_VERSION=$STATE_RELEASE_VERSION
   CONVERT_INSTALLED_AT=$STATE_INSTALLED_AT
   CONVERT_PREVIOUS_TOKENIZER_REVISION=${STATE_TOKENIZER_REVISION:-}
@@ -2906,7 +2914,7 @@ convert_action() {
     { [ "$UPGRADE_PENDING_EXISTED" = true ] && [ "$LINKSENSE_EDITION" = "$convert_to" ]; } ||
     host_fail invalid_config LINKSENSE_EDITION
   runtime_version=$LINKSENSE_VERSION
-  [ "$runtime_version" = "$CONVERT_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state."
+  [ "$runtime_version" = "$CONVERT_FROM_VERSION" ] || fail "The environment version does not match the trusted installation state." invalid_config saved_state
 
   log_stage "Stage 3/9: verify persistent data and the target edition release."
   verify_existing_volumes
@@ -2914,10 +2922,10 @@ convert_action() {
   check_full_conversion_targets check
   RELEASE_SELECTOR=$CONVERT_FROM_VERSION
   fetch_manifest "$(release_base)"
-  [ "$RELEASE_VERSION" = "$CONVERT_FROM_VERSION" ] || fail "Conversion must stay on the installed release $CONVERT_FROM_VERSION."
-  [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly."
+  [ "$RELEASE_VERSION" = "$CONVERT_FROM_VERSION" ] || fail "Conversion must stay on the installed release $CONVERT_FROM_VERSION." invalid_config version
+  [ "$MANIFEST_SHA256" = "$current_manifest_sha" ] || fail "The published manifest for installed release $RELEASE_VERSION changed unexpectedly." invalid_config checksum
   if [ "$UPGRADE_PENDING_EXISTED" = true ]; then
-    [ "$MANIFEST_SHA256" = "$UPGRADE_TARGET_MANIFEST_SHA256" ] || fail "The interrupted conversion manifest changed unexpectedly."
+    [ "$MANIFEST_SHA256" = "$UPGRADE_TARGET_MANIFEST_SHA256" ] || fail "The interrupted conversion manifest changed unexpectedly." invalid_config checksum
     verify_upgrade_backup
   fi
   configure_full_resources

@@ -1,157 +1,127 @@
 # LinkSense terminal installer
 
-On a [supported host](HOST-ADAPTATION.md) with Docker, run this command in an interactive terminal.
+On a supported host, run the launcher in an interactive terminal.
 
 ```sh
 curl -fsSL https://linksense.org/manager/install.sh | sh
 ```
 
-The launcher downloads only the package for your system, checks its SHA-256
-and opens the menu. On Linux, it uses sudo for a regular user's interactive
-session. On macOS, run it as your Docker Desktop user. Choose Core or Full
-for a new installation. Existing installations open the maintenance menu.
-Press `q` to leave the menu.
+The native executable uses Vercel’s `tui` renderer and embeds the installer,
+host helpers and maintenance CLI. Core and Full installations use the same
+validated shell engine as scripted operations.
 
-The manager is a single Go executable for Linux and macOS on AMD64 and ARM64.
-Bubble Tea handles terminal input and output. The executable embeds this
-directory's installer, host helpers and CLI, so interactive and scripted runs
-use the same validation, locks, backups, checkpoints and readiness checks.
-The existing [shell commands](../../Install.md) remain available for automation.
+## Interactive menu
 
-## Install and manage
+Run `./linksense-manager` without an action to open the LinkSense home menu.
+The menu follows the installation and service state. Use ↑/↓ to
+select an action, Enter to open or confirm, and Esc to go back or quit
+from home. Tools offers language selection, refresh and exit. `R` refreshes
+the host and checks for updates. The idle menu also checks the host every 15 seconds. Press `Q`
+to quit while idle. Set `REDUCE_MOTION=1` to skip the logo's startup sweep.
 
-The first session uses your macOS preferred languages or the Linux terminal
-locale before sudo. Press **L** (Ctrl+L while editing), select a language with the
-arrow keys, then press Enter. Esc cancels. The manager remembers your choice
-per user, separately from the installation. Select **Use system language**
-to follow the host again. An explicit `--lang` or `LINKSENSE_CLI_LANGUAGE`
-takes priority at startup. Language changes do not restart an operation.
+Network check shows each probe result as it arrives.
+The spinner stays active between results unless `REDUCE_MOTION=1` is set.
+The same animated status marker appears while checking updates, preparing
+Docker, or waiting for its engine to become ready.
 
-The menu shows the installed edition, version, configured address, port and
-service state. It offers only the other edition for conversion. Running or
-starting services can be stopped after confirmation. Stopping interrupts
-active tasks and retains settings and data. Start appears when services
-are stopped. If Docker cannot confirm the state, both actions stay hidden.
-Resume takes priority when an operation is pending.
+- On a new host, choose Install, health diagnostics or the network check.
+  Install opens the Core / Full selector. Use ↑/↓ and press Enter to check
+  the selected edition against the latest stable release. Select the edition row to change it
+  or press Enter to install the exact release and port shown in preflight.
+  Preflight uses the same status, progress bar and step list as installation.
+  During either operation, Esc requests cancellation. The manager waits for
+  the installer to release its lock, then returns home with a cancellation
+  notice and any resumable state. The image count appears only while images
+  are being pulled. Internal layer and event counters are not shown.
+- A running installation offers Restart and Stop. A stopped installation
+  offers Start. Upgrade appears only when the manager verifies a newer
+  release for this installation. Confirmation pins the version and manifest.
+- An interrupted operation offers Resume. Uninstall defaults to keeping
+  data, leaving Repair available. To delete data, review the installation
+  directory, volumes (including backups) and networks. The final selection
+  defaults to Cancel. A changed scope cancels deletion.
+- If multiple directories share the Compose project name, inspect
+  `docker compose ls --all`. Isolate project names, volumes and networks
+  before refreshing. The manager blocks changes during a conflict.
 
-Wide terminals show actions on the left and instance details, resources and
-help on the right. Smaller terminals use a single scrolling list.
+A changed host state cancels pending maintenance. After completion press
+Enter to return home. Preflight and installation show progress while their work is active.
 
-The host summary shows logical CPUs, one-minute load, available and total
-RAM and space on the system volume (`/`). Available RAM on macOS is an
-estimate. Preflight checks Docker's own resource limits separately.
+If Docker is unavailable, follow the action shown during preflight.
+On macOS, choose to open Docker Desktop or download its official disk image
+for Apple silicon or Intel. Complete the macOS installation and first launch.
+On Linux, select the option to start a stopped local systemd service. On a clean Debian
+or Ubuntu host with systemd, you can choose to add Docker's signed APT repository,
+install Engine and Compose, and start Docker. Other hosts receive manual
+instructions. The manager checks for readiness for up to three minutes
+after the action. Select Recheck after a manual fix.
 
-When an installed version is eligible for upgrade, the menu checks the
-release manifest in the background. A verified newer release shows both
-versions. Press `u` to review it. Enter defaults to going back. A failed
-lookup leaves the menu unchanged. Pinning a version or resuming a pending
-operation skips this lookup. Press `r` in the menu to refresh the checks.
-The original v0.1.0 installation on Linux AMD64 requires an upgrade before
-regular service management is available.
+The menu supports Simplified Chinese, English, Spanish, Brazilian Portuguese,
+French and Japanese. Use `L` inside the menu or select a language with `--lang`
+before opening it. The default is Simplified Chinese, matching the shell installer fallback.
 
-Doctor runs in the background on new installations and active services.
-It checks the local Docker engine and Compose, plus configuration, volumes
-and service health for an existing installation. Select Doctor
-to repeat the check after fixing a problem. Network tests that pull images
-require a separate confirmation. Press `d` for details when Doctor finds a
-problem. It distinguishes missing tools from a connection problem and shows
-which checks could not run. On macOS, press `o` when offered to open Docker’s
-official setup guide. Press `r` to repeat the check or the selected edition’s
-preflight. Fixing a prerequisite never starts installation on its own.
+```sh
+./linksense-manager --lang zh-CN
+./linksense-manager --lang ja-JP
+```
 
-Highlight Core or Full and press Enter to run a preflight check with the
-defaults. Press **e** on either install option or on the preview to edit the
-HTTP port and public URL. Tab switches fields, Ctrl+U clears a field and
-Esc discards edits. Enter runs a new preview. Installation still needs
-separate confirmation.
+The progress screen shows the current stage, animated progress, image and
+layer counts, download rate and the final result. The initial-install completion
+page displays the initialization credential once and offers a Copy action.
+Repeating an installation before or after administrator setup does not display
+that credential. Returning home clears it from the interactive state. After
+the launcher downloads the executable, simulation runs without Docker,
+network access or changes to the installation.
 
-Leave both fields blank to try ports 18081 through 18100 in order.
-A requested port must be free and between 1 and 65535. If it is busy,
-press **e** to change it. A public URL alone keeps the local port at 18081.
-Use an origin such as `https://app.example.org` without credentials, a path
-or query parameters. Configure DNS, TLS and reverse proxy routing separately.
-Existing installations keep their settings during maintenance.
+## Simulation
 
-Review the version, port, memory, free disk and missing images.
-Press Esc to return. On Linux the
-preview checks the current available memory against the startup budget for
-a new installation. Docker Desktop needs a probe inside its VM, so the
-installer defers the VM checks until confirmation. The preview reads release
-metadata and local state without pulling images or creating installation
-state. Execution rechecks the approved manifest, version and port under lock.
+Use `--simulate` to walk through a complete Core or Full installation on a
+host that is missing Docker or any other prerequisite. To open the menu
+without installing LinkSense, use the public launcher in a terminal. After
+the simulated installation, return home to try one sample upgrade, restart,
+stop, start, change editions, uninstall and repair. Versions and credentials
+in this mode are examples. State lasts only until you quit.
 
-For an edition change, the interactive manager shows the installed release
-after checking the target edition. Confirm the conversion separately. If the
-manifest changes before execution, the conversion stops. Press `r` to check
-the current release again and review it before confirming.
+```sh
+curl -fsSL https://linksense.org/manager/install.sh | sh -s -- --simulate --lang zh-CN
+```
 
-Installation has seven steps and upgrade has nine. A progress bar shows the
-current step and total. The active step spins, completed steps have check
-marks and short terminals follow the active step. The verified image count
-includes cache hits. When Docker provides successive download samples,
-speed and remaining time refer to the displayed layer. Stale estimates
-disappear automatically. Ctrl+C requests cancellation while safe.
-During configuration writes in repair, migrations and other protected
-operations, wait for completion.
-After a failure, use `r` to retry or Esc to return. Use Resume for an interrupted
-operation. Conflicting or absent checkpoints stop recovery.
+With the executable already downloaded, use one of these commands.
 
-After a new installation or **Resume** of an interrupted first install,
-the result screen shows the saved access URL and, when needed, the one-time
-credential. Open the URL in a browser and paste the credential to create
-the first administrator. The credential expires immediately afterward.
-Press **h** to hide it before sharing your screen and **h** again to reveal it. On short
-terminals use Page Up and Page Down to see additional details.
+```sh
+./linksense-manager --simulate core
+./linksense-manager --simulate full
+./linksense-manager --simulate --json --lang fr-FR full
+```
 
-If you missed the result, run `linksense address` to see the URL and
-`linksense credential` in a private terminal on the installation host while
-setup is pending. You can do this on an existing installation without
-reinstalling. The manager never retrieves the credential for noninteractive
-text or JSON output.
-
-## Uninstall and recover
-
-Choose **Uninstall**, then choose what happens to local data. Both options
-stop services and tasks and remove their containers, dedicated networks and
-verified images for this release. Shared and unverified images stay on disk.
-The summary reports image counts. There is no system-wide Docker cleanup.
-
-- **Keep data** is selected initially. Confirm to keep the installation
-  directory with settings, keys and recovery tools, plus volumes and backups.
-  With no service containers left, the menu offers **Restore from saved data**.
-  Restore verifies the volumes and downloads the original release again.
-  To remove the remaining data later, select **Clean up remaining files**.
-- **Delete data** shows the installation directory, volumes including backups,
-  and network names. Review every page and type `purge` to confirm. This also
-  removes the managed launcher. Esc cancels before removal. A changed target
-  invalidates confirmation. After success the menu offers a fresh install.
-
-If cleanup fails, check [remaining resources](HOST-ADAPTATION.md#uninstall-and-recover)
-before retrying. Each retry requires a new review.
+JSON mode emits the bounded manager event protocol. Simulation events and the
+interactive menu use the selected locale. Credential events are redacted to a
+`credential_present` flag in JSON mode.
 
 ## Download the executable directly
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
-| Linux | [AMD64](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-linux-arm64.tar.gz) |
-| macOS | [Intel](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/linksense-manager-darwin-arm64.tar.gz) |
+| Linux | [AMD64](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-linux-amd64.tar.gz) | [ARM64](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-linux-arm64.tar.gz) |
+| macOS | [Intel](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-darwin-amd64.tar.gz) | [Apple silicon](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/linksense-manager-darwin-arm64.tar.gz) |
 
 The one-line command trusts the HTTPS origin for the launcher. To check the
 files independently, use the digests below from a trusted copy of this repository.
-Verify [SHA256SUMS](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/SHA256SUMS) first, then check the archive against its
+Verify [SHA256SUMS](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/SHA256SUMS) first, then check the archive against its
 entry before extracting into a new directory. Run `./linksense-manager --help`
 to see available commands. Linux host operations require root privileges.
 
 | File | SHA-256 |
 | --- | --- |
-| SHA256SUMS | `885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c` |
-| [Pinned launcher](https://linksense.org/manager/885584e25f8f90977ebe935084cbb0dbcda624ac348aa15387d2f7071315b18c/install-manager.sh) | `919dd6cfacd6929b9792c230c9ceb073fcc50beb7df12bcad9f7f24491a31fd3` |
+| SHA256SUMS | `97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de` |
+| [Pinned launcher](https://linksense.org/manager/97c45d15cc7b062daa7b342f5a5f938c1d7fe26b5d1421c12ff6c189682c66de/install-manager.sh) | `94571e504f4bfea96be7efd7d7b7dc87780b4df4c8176e7e5d421dfb23c260a2` |
 
 ## Noninteractive use
 
-Place flags before the action. Use `--plain` for text logs or `--json` for
-one event per line. For example, on Linux, preview a release and carry
-the approved values from the `release` and `port` events into the next command.
+Place flags before the action. Use `--plain` for text output or `--json` for
+one event per line. Installation and service changes require `--yes`. Use
+the `version` and `manifest_sha256` from the plan's `release` event and the
+`port` from its `port` event. Invalid commands exit with code 64.
 
 ```sh
 sudo ./linksense-manager --json plan core
@@ -159,46 +129,37 @@ sudo ./linksense-manager --json --version "$version" --manifest "$manifest_sha25
 sudo ./linksense-manager --json status
 ```
 
-| Action | Effect |
-| --- | --- |
-| `doctor`, `plan core`, `plan full`, `status` | Check the host, preview an edition or inspect the instance. Read the status code to distinguish ready, pending and unavailable. |
-| `network`, `diagnose` | Test connectivity including a Docker pull, or write a redacted diagnostics archive. |
-| `--yes upgrade`, `--yes repair` | Upgrade to the selected release or repair the installed version. |
-| `--yes start`, `--yes stop` | Start retained services or stop services and active tasks while keeping data. |
-| `check-convert full`, `--yes convert full` | Check prerequisites, then perform the conversion separately. Substitute `core` for the reverse direction. The check may download resources. |
-| `--yes resume`, `--yes uninstall` | Continue a verified pending operation, or uninstall with **Keep data**. The manager only offers permanent removal interactively. |
-
-Read the process exit status and the final `finish.exit_code`. Invalid arguments
-exit 64 before starting an operation. Missing privileges exit 77. Event output
-uses allowlisted fields and excludes raw subprocess logs and credentials.
-Review diagnostics privately before sharing them.
+The existing shell commands remain available for automation. The manager does
+not expose raw subprocess output in JSON mode and does not include credentials
+in event payloads. Failure events keep their stable `message` code and
+include a localized `cause` and `remedy`, plus a `reason` when available.
+For example, an invalid HTTP port identifies `LINKSENSE_HTTP_PORT` and
+explains the accepted range without echoing the supplied value.
 
 ## Package and verify downloads
 
-From the repository root, prepare the pinned Go toolchain and module cache.
-The packaging step runs offline and requires a new output directory.
+Install the pinned Node dependencies from the repository root, then build the
+native manager archives.
 
 ```sh
-(cd deploy/release && GOTOOLCHAIN=go1.26.12 go mod download)
+pnpm --dir deploy/release install --frozen-lockfile --ignore-workspace --ignore-scripts
 scripts/package-install-manager.sh ./manager-packages
 node scripts/prepare-manager-bootstrap.mjs ./manager-packages
 ```
 
-The generator checks all four archives against `SHA256SUMS` and writes
-`install-manager.sh`. It prints the SHA-256 of the list as `root` and of the
-launcher as `bootstrap`. Verify the license notices and publish only the
-archives, checksum list and launcher to the [static download route](../../docs/development/linksense-org-mirrors.md).
-For a distribution test, set `LINKSENSE_MANAGER_ORIGIN` to the HTTPS test origin.
-The launcher uses curl, tar and either sha256sum or shasum.
+The packaging step creates macOS and Linux AMD64 and ARM64 archives, checksum
+metadata and the bootstrap launcher. Cross compilation requires Zig and the macOS SDK on a Mac. The pinned
+`scriptc` runtime packs provide both architectures. The Linux archives use
+static musl executables so the host does not need a specific glibc version.
 
 ## Verify a candidate
 
-Run `go test -race ./...` and `go vet ./...` in this directory with the pinned
-toolchain, then `pnpm test:deployment` from the repository root. The manual
-Installer lifecycle workflow with `manager=true` runs the manager through
-its JSON interface on disposable native Linux runners. It uses the original
-published release files by default. Enable `source_images` to exercise the
-candidate installer files and locally built images instead. The fresh-install
-timer includes the preview, image downloads and readiness. It excludes
-building the manager, fetching the launcher and time spent making choices.
-See [host adaptation](HOST-ADAPTATION.md) for the runtime and upgrade fixtures.
+```sh
+pnpm --dir deploy/release test
+pnpm --dir deploy/release typecheck
+pnpm test:deployment
+```
+
+The installer lifecycle workflow can run the manager through its JSON
+interface on disposable native Linux runners. Use its source-image option when
+the candidate installer and locally built images must be exercised together.

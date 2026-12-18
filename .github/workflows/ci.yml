@@ -14,63 +14,74 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  static:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-static' || format('linksense-ci-static-{0}', github.run_id) }}
+      queue: max
+    name: Static checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
-      - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.25.1
           run_install: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Redis test runtime
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends redis-server
-
+      - run: pnpm install --frozen-lockfile
       - name: Generate Prisma client
         run: pnpm db:generate
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
-
-      - name: Audit production dependencies
-        run: pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high
-
-      - name: Audit DSH Worker dependencies
-        run: sh scripts/audit-dsh-dependencies.sh
-
+      - name: Build Agent adapter packages
+        run: pnpm --filter '@linksense/ai-adapter...' build
       - name: Validate types and lint
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
-          pnpm --filter '@linksense/ai-adapter...' build
-          pnpm typecheck
-          pnpm lint
+          set -euo pipefail
+          pids=()
+          exit_status=0
+          pnpm typecheck & pids+=("$!")
+          pnpm lint & pids+=("$!")
+          for pid in "${pids[@]}"; do
+            wait "$pid" || exit_status=1
+          done
+          exit "$exit_status"
 
-      - name: Run unit and deployment tests
+  backend_unit:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-backend' || format('linksense-ci-backend-{0}', github.run_id) }}
+      queue: max
+    name: Backend and package tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Redis test runtime
         run: |
-          pnpm test:deployment
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_patch_*.py'
-          pnpm --filter @linksense/shared test
-          pnpm --filter @linksense/ai-adapter test
-          pnpm --filter @linksense/api test
-          pnpm --filter @linksense/runner test
-          pnpm --filter @linksense/web test:unit
-          pnpm --filter @linksense/docs test
-
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends redis-server
+      - name: Generate Prisma client
+        run: pnpm db:generate
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+      - name: Build shared and Agent adapter packages
+        run: pnpm --filter '@linksense/ai-adapter...' build
       - name: Verify native DSH continuation
         run: |
           dsh_runtime=$(mktemp -d "${RUNNER_TEMP}/linksense-dsh-smoke.XXXXXXXX")
@@ -78,25 +89,287 @@ jobs:
           node --input-type=module -e 'import { writeDshBootstrap } from "./packages/ai-adapter/dist/index.js"; await writeDshBootstrap(process.argv[1]);' "$dsh_runtime"
           pnpm --dir "$dsh_runtime" install --prod --frozen-lockfile --registry=https://registry.npmjs.org
           node packages/ai-adapter/tests/dsh-runtime-smoke.mjs "$dsh_runtime"
-
-      - name: Verify interactive upload database migrations
-        run: pnpm test:interactive-files:postgres
-
-      - name: Verify image preview database migrations
-        run: pnpm test:image-previews:postgres
-
-      - name: Verify application development instruction migrations
-        run: pnpm test:development-instructions:postgres
-
-      - name: Verify concurrent embedded application logins
-        run: pnpm test:embed:first-login:postgres
-
-      - name: Verify static website upgrade and chat publication
-        run: pnpm --filter @linksense/api exec tsx test/integration/web-sites-postgres.ts
-
-      - name: Run privileged runner filesystem test
+      - name: Run full Runner tests
+        id: full_runner
+        if: github.event_name != 'pull_request'
+        # The image history tests perform native encoding and need the runner's CPU.
+        run: pnpm --filter @linksense/runner test
+      - name: Run the remaining full package tests in parallel
+        if: ${{ !cancelled() && steps.full_runner.outcome != 'skipped' }}
+        run: pnpm --parallel --filter @linksense/shared --filter @linksense/ai-adapter --filter @linksense/api --filter @linksense/docs test
+      - &pr_test_scope
+        name: Select PR test scope
+        if: github.event_name == 'pull_request'
+        env:
+          VITEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          sudo env "PATH=$PATH" pnpm --filter @linksense/runner exec vitest run test/workspace-manager.test.ts
+          set -euo pipefail
+          changed_since=
+          if git diff --quiet --no-renames "$VITEST_BASE_SHA...HEAD" -- \
+            pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs .pnpmfile.mjs ':(glob)patches/**/*.patch' \
+            packages/ai-adapter/src/dsh-bridge/{package.json,pnpm-lockfile.yaml,pnpm-workspace.yaml} \
+            ':(glob)packages/ai-adapter/src/dsh-bridge/*.patch'; then
+            changed_since="$VITEST_BASE_SHA"
+          elif [ "$?" -ne 1 ]; then
+            exit 1
+          fi
+          printf 'VITEST_CHANGED_SINCE=%s\n' "$changed_since" >> "$GITHUB_ENV"
+      - name: Run affected package tests in parallel
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          pids=()
+          exit_status=0
+          pnpm --filter @linksense/shared exec vitest run src tests --pool=threads --maxWorkers=2 --no-isolate ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/ai-adapter exec vitest run --pool=threads --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/api exec vitest run --pool=threads --maxWorkers=4 --maxConcurrency=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/runner exec vitest run --pool=forks --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} & pids+=("$!")
+          pnpm --filter @linksense/docs test & pids+=("$!")
+          for pid in "${pids[@]}"; do
+            wait "$pid" || exit_status=1
+          done
+          exit "$exit_status"
 
-      - name: Build production artifacts
-        run: pnpm build
+  web_unit:
+    name: Web tests (${{ matrix.suite }} ${{ matrix.shard }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - suite: application
+            shard: 1/2
+          - suite: application
+            shard: 2/2
+          - suite: components
+            shard: 1/4
+          - suite: components
+            shard: 2/4
+          - suite: components
+            shard: 3/4
+          - suite: components
+            shard: 4/4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run application tests
+        if: matrix.suite == 'application'
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 --shard=${{ matrix.shard }}
+      - name: Run component and Node tests
+        if: matrix.suite == 'components'
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 --shard=${{ matrix.shard }}
+
+  web_pr_unit:
+    concurrency:
+      group: linksense-pr-web-control
+      queue: max
+    name: Web tests (affected)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - &pr_checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - &pr_pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - &pr_node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - &pr_web_install
+        run: pnpm --filter '@linksense/web...' install --frozen-lockfile
+      - *pr_test_scope
+      - name: Plan shards from affected Vitest files
+        id: plan
+        run: |
+          set -euo pipefail
+          pnpm --filter @linksense/web exec vitest list --filesOnly ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --json="$RUNNER_TEMP/web-tests.json"
+          node apps/web/ci-shards.mjs "$RUNNER_TEMP/web-tests.json"
+      - name: Run affected application tests
+        if: steps.plan.outputs.shards == '[]'
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}
+      - name: Run affected component and Node tests
+        if: steps.plan.outputs.shards == '[]'
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"}
+
+  web_pr_shards:
+    # Plans have at most six entries. The first shard queue also hosts the planner.
+    concurrency:
+      group: >-
+        ${{ contains(fromJSON('[0,3]'), strategy.job-index) && 'linksense-pr-web-control'
+            || format('linksense-pr-web-{0}', contains(fromJSON('[1,4]'), strategy.job-index)) }}
+      queue: max
+    name: Web tests (affected ${{ matrix.suite }} ${{ matrix.shard }})
+    needs: web_pr_unit
+    if: github.event_name == 'pull_request' && needs.web_pr_unit.outputs.shards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.web_pr_unit.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      LINKSENSE_BALANCED_WEB_SHARDS: "1"
+    steps:
+      - *pr_checkout
+      - *pr_pnpm
+      - *pr_node
+      - *pr_web_install
+      - *pr_test_scope
+      - name: Run affected application tests
+        if: matrix.suite == 'application'
+        run: pnpm --filter @linksense/web exec vitest run --project application --maxWorkers=2 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --shard="$SHARD"
+      - name: Run affected component and Node tests
+        if: matrix.suite == 'components'
+        run: pnpm --filter @linksense/web exec vitest run --project components --project shared-components --project node --maxWorkers=4 ${VITEST_CHANGED_SINCE:+"--changed=$VITEST_CHANGED_SINCE"} --shard="$SHARD"
+
+  deployment:
+    name: Deployment tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build shared and Agent adapter packages
+        run: pnpm --filter '@linksense/ai-adapter...' build
+      - run: pnpm test:deployment
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_patch_*.py'
+
+  integration:
+    name: Integration check (${{ matrix.check }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        check: [interactive-files, image-previews, development-instructions, embed-first-login, web-sites, privileged-filesystem]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm db:generate
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+      - name: Build shared and Agent adapter packages
+        run: pnpm --filter '@linksense/ai-adapter...' build
+      - name: Verify interactive upload migrations
+        if: matrix.check == 'interactive-files'
+        run: pnpm test:interactive-files:postgres
+      - name: Verify image preview migrations
+        if: matrix.check == 'image-previews'
+        run: pnpm test:image-previews:postgres
+      - name: Verify development instruction migrations
+        if: matrix.check == 'development-instructions'
+        run: pnpm test:development-instructions:postgres
+      - name: Verify concurrent embedded logins
+        if: matrix.check == 'embed-first-login'
+        run: pnpm test:embed:first-login:postgres
+      - name: Verify static website publication
+        if: matrix.check == 'web-sites'
+        run: pnpm --filter @linksense/api exec tsx test/integration/web-sites-postgres.ts
+      - name: Verify privileged runner filesystem
+        if: matrix.check == 'privileged-filesystem'
+        run: sudo env "PATH=$PATH" pnpm --filter @linksense/runner exec vitest run test/workspace-manager.test.ts
+
+  build:
+    name: Production build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm db:generate
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+      - run: pnpm build
+
+  verify:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'linksense-pr-static' || format('linksense-ci-verify-{0}', github.run_id) }}
+      queue: max
+    # Keep the historical check name for branch protection compatibility.
+    name: verify
+    if: always()
+    needs: [static, backend_unit, web_unit, web_pr_unit, web_pr_shards, deployment, integration, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every check selected for this event
+        env:
+          STATIC: ${{ needs.static.result }}
+          BACKEND: ${{ needs.backend_unit.result }}
+          WEB: ${{ needs.web_unit.result }}
+          PR_WEB: ${{ needs.web_pr_unit.result }}
+          SHARDS: ${{ needs.web_pr_unit.outputs.shards }}
+          PR_SHARDS: ${{ needs.web_pr_shards.result }}
+          DEPLOYMENT: ${{ needs.deployment.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          set -euxo pipefail
+          test "$STATIC" = success
+          test "$BACKEND" = success
+          shard_result=skipped
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$PR_WEB" = success
+            test -n "$SHARDS"
+            if [ "$SHARDS" != '[]' ]; then shard_result=success; fi
+            main_result=skipped
+          else
+            test "$PR_WEB" = skipped
+            main_result=success
+          fi
+          test "$WEB" = "$main_result"
+          test "$PR_SHARDS" = "$shard_result"
+          test "$DEPLOYMENT" = "$main_result"
+          test "$INTEGRATION" = "$main_result"
+          test "$BUILD" = "$main_result"

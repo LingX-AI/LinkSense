@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
 test("the model fixture runs from a fixed read-only mount relative to the repository", async () => {
@@ -18,6 +18,11 @@ test("the model fixture runs from a fixed read-only mount relative to the reposi
     return "container"
   }
   assert.equal(await startModelFixture(docker, { name: "sample", env: {}, image: "fixture", id: "test", key: "test-key" }), "container")
+})
+
+test("an upgrade-only installation acceptance requires published baseline assets", async () => {
+  await assert.rejects(runInstallationSmoke({ edition: "full", suite: "upgrade" }), /requires previous release assets/u)
+  await assert.rejects(runInstallationSmoke({ edition: "full", suite: "unknown" }), /Invalid installation smoke suite/u)
 })
 
 test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
@@ -361,6 +366,19 @@ test("manager network diagnostics require all four checks even when the process 
   await assert.rejects(check([...probes, probes[0]]), /network checks/u)
   await assert.rejects(check([...probes.slice(0, -1), { ...probes[3], code: "untrusted-output" }]),
     error => error.message.includes("network checks") && !error.message.includes("untrusted-output"))
+})
+
+test("manager diagnostics require one archive and keep the installation path out of successful reports", async () => {
+  const archive = { type: "archive", archive: "/private/diagnostics/linksense-diagnostics-20261217T081522Z-347.tar.gz" }
+  const check = events => runManager(async (_, args, options) => {
+    assert.deepEqual(args, ["--json", "--yes", "diagnose"])
+    assert.equal(options.quiet, true)
+    return [{ type: "start" }, ...events, { type: "finish", exit_code: 0 }]
+      .map(event => JSON.stringify({ action: "diagnose", elapsed_ms: 0, ...event })).join("\n")
+  }, "manager", "diagnose", "core", {})
+  await check([archive])
+  await assert.rejects(check([]), /diagnostics archive/u)
+  await assert.rejects(check([archive, archive]), /diagnostics archive/u)
 })
 
 test("manager interruption waits for a verified image and the process cleanup", async () => {

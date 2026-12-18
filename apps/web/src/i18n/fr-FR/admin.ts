@@ -221,7 +221,11 @@ export const admin = {
   },
   aiHarness: {
     downloadNotice:
-      "Lors de la première utilisation, le système télécharge l’agent choisi depuis LinkSense, puis le réutilise pour les tâches suivantes.",
+      "Cet agent n’est pas encore installé. Téléchargez-le avant de l’enregistrer par défaut.",
+    notInstalled: "Non installé",
+    download: "Télécharger l’agent",
+    downloading: "Téléchargement de {{harness}}…",
+    verifying: "Vérification de {{harness}}…",
     title: "Agent par défaut",
     description:
       "Les nouvelles tâches ordinaires utilisent l’agent choisi ici. Les tâches existantes conservent leur agent d’origine.",

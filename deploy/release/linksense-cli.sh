@@ -188,7 +188,17 @@ die() {
     docker_stopped) host_event failure docker_unreachable ;;
     health_failed) host_event failure stability ;;
     install_missing) host_report_missing_state ;;
-    invalid_install|invalid_command|volume_invalid|volume_missing) host_event failure invalid_config ;;
+    invalid_install) host_event reason "${3:-saved_state}"; host_event failure invalid_config ;;
+    unsupported_host) host_event reason platform; host_event failure invalid_config ;;
+    invalid_command|service_invalid) host_event reason invalid_args; host_event failure invalid_config ;;
+    volume_invalid|volume_missing) host_event reason volume; host_event failure invalid_config ;;
+    uninstall_failed) host_event reason uninstall; host_event failure invalid_config ;;
+    convert_same) host_event reason edition; host_event failure invalid_config ;;
+    credential_unavailable) host_event failure setup_credential ;;
+    repair_missing|upgrade_missing) host_event reason launcher; host_event failure invalid_config ;;
+    port_invalid|port_restricted) host_event reason http_port; host_event failure invalid_config ;;
+    port_occupied) host_event failure port ;;
+    port_unsupported) host_event reason port_change; host_event failure invalid_config ;;
   esac
   [ -z "${DOCTOR_CATEGORY:-}" ] || printf '[%s] ' "$DOCTOR_CATEGORY" >&2
   say "$@" >&2
@@ -264,8 +274,8 @@ file_mode() {
 validate_installation_file() {
   file=$1
   [ -f "$file" ] && [ ! -L "$file" ] || die install_missing "$INSTALL_DIR"
-  [ "$(file_owner_uid "$file" 2>/dev/null || true)" = "$CURRENT_UID" ] || die invalid_install "$file"
-  [ "$(file_mode "$file" 2>/dev/null || true)" = 600 ] || die invalid_install "$file"
+  [ "$(file_owner_uid "$file" 2>/dev/null || true)" = "$CURRENT_UID" ] || die invalid_install "$file" private_file
+  [ "$(file_mode "$file" 2>/dev/null || true)" = 600 ] || die invalid_install "$file" private_file
 }
 
 validate_port() {
@@ -278,7 +288,7 @@ validate_version() {
 }
 
 validate_install_dir() {
-  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR" install_dir
   [ -d "$install_root" ] || die install_missing "$INSTALL_DIR"
 }
 
@@ -356,10 +366,10 @@ load_installation() {
   case "$EDITION" in core|full) ;; *) die invalid_install "$STATE_FILE" ;; esac
   validate_version "$VERSION" || die invalid_install "$STATE_FILE"
   case "$PLATFORM" in linux-amd64|linux-arm64) ;; *) die invalid_install "$STATE_FILE" ;; esac
-  [ "$PLATFORM" = "$HOST_PLATFORM" ] || die invalid_install "$STATE_FILE"
-  validate_port "$HTTP_PORT" || die invalid_install "$STATE_FILE"
-  [ "$HTTP_PORT" = "$RUNTIME_PORT" ] || die invalid_install "$ENV_FILE"
-  printf '%s' "$PUBLIC_BASE_URL" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || die invalid_install "$ENV_FILE"
+  [ "$PLATFORM" = "$HOST_PLATFORM" ] || die invalid_install "$STATE_FILE" platform
+  validate_port "$HTTP_PORT" || die invalid_install "$STATE_FILE" saved_port
+  [ "$HTTP_PORT" = "$RUNTIME_PORT" ] || die invalid_install "$ENV_FILE" saved_port
+  printf '%s' "$PUBLIC_BASE_URL" | grep -Eq '^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$' || die invalid_install "$ENV_FILE" public_url
 }
 
 ensure_docker() {
@@ -467,34 +477,63 @@ require_completed_operation() {
   fi
 }
 
+manager_project_conflict_state() (
+  # Inspect only this installation's containers. Compose selects the shared project name.
+  states=$(docker ps --all --filter 'label=com.docker.compose.project=linksense' \
+    --filter "label=com.docker.compose.project.working_dir=$install_root" \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}:{{.State}}') || return 1
+  [ -n "$states" ] || return 1
+  activity=project-conflict-stopped
+  while IFS=: read -r directory state; do
+    [ "$directory" = "$install_root" ] || return 1
+    case "$state" in
+      running|restarting|paused) activity=project-conflict-running ;;
+      created|exited) ;;
+      *) return 1 ;;
+    esac
+  done <<EOF
+$states
+EOF
+  printf '%s\n' "$activity"
+)
+
 manager_service_state() (
-  runtime_matches_state || exit 1
-  [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] || exit 1
+  runtime_matches_state && [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] ||
+    { printf 'invalid-runtime\n'; return; }
   for file in "$INSTALL_DIR/compose.common.yml" "$INSTALL_DIR/compose.$EDITION.yml"; do
-    [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+    [ -f "$file" ] && [ ! -L "$file" ] || { printf 'invalid-runtime\n'; return; }
   done
   host_use_saved_tools
-  [ -n "$DOCKER_CLI" ] && pin_docker_endpoint || exit 1
-  ensure_docker
-  host_check_project_directory || exit 1
-  compose config --quiet >/dev/null || exit 1
+  [ -n "$DOCKER_CLI" ] || { printf 'docker-unavailable\n'; return; }
+  pin_docker_endpoint || { printf 'docker-context\n'; return; }
+  docker info >/dev/null || { printf 'docker-unavailable\n'; return; }
+  if host_check_project_directory; then
+    :
+  elif [ "$?" -eq 2 ]; then
+    manager_project_conflict_state || printf 'project-conflict\n'
+    return
+  else
+    return 1
+  fi
+  host_compose version >/dev/null || { printf 'compose-unavailable\n'; return; }
+  compose config --quiet >/dev/null || { printf 'invalid-runtime\n'; return; }
   activity=$(host_service_snapshot overview) || exit 1
   if [ "$activity" = ready ] && ! ready "$HTTP_PORT"; then activity=running; fi
   printf '%s\n' "$activity"
 )
 
 manager_overview() {
-  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR"
+  host_install_root "$INSTALL_DIR" || die invalid_install "$INSTALL_DIR" install_dir
   if [ ! -e "$install_root" ]; then
     parent=$(dirname "$install_root")
-    [ -d "$parent" ] && [ -x "$parent" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR"
+    [ -d "$parent" ] && [ -x "$parent" ] && [ ! -L "$install_root" ] || die invalid_install "$INSTALL_DIR" install_dir
     printf '{"state":"fresh"}\n'
     return
   fi
   load_installation manager
   if [ -e "$INSTALL_DIR/install.pending" ] || [ -L "$INSTALL_DIR/install.pending" ]; then
     [ "$STATE_FILE" = "$INSTALL_DIR/install.pending" ] &&
-      [ ! -e "$INSTALL_DIR/upgrade.pending" ] && [ ! -L "$INSTALL_DIR/upgrade.pending" ] || die invalid_install "$INSTALL_DIR"
+      [ ! -e "$INSTALL_DIR/upgrade.pending" ] && [ ! -L "$INSTALL_DIR/upgrade.pending" ] || die invalid_install "$INSTALL_DIR" checkpoint
   fi
   if [ -e "$INSTALL_DIR/upgrade.pending" ] || [ -L "$INSTALL_DIR/upgrade.pending" ]; then
     validate_installation_file "$INSTALL_DIR/upgrade.pending"
@@ -505,7 +544,7 @@ manager_overview() {
     activity=pending
   else
     # A failed Docker probe must not discard a trusted local identity or offer Start.
-    activity=$(manager_service_state 2>/dev/null 3>/dev/null) || activity=unknown
+    activity=$(manager_service_state 2>/dev/null 3>/dev/null) || activity=inventory-unavailable
   fi
   printf '{"state":"%s","edition":"%s","version":"%s","http_port":%s,"public_base_url":"%s"}\n' \
     "$activity" "$EDITION" "$VERSION" "$HTTP_PORT" "$PUBLIC_BASE_URL"
@@ -513,12 +552,16 @@ manager_overview() {
 
 command_status() {
   status_ready=false
+  status_owned=false
   if operation_pending; then
     status_pending=true
   else
     status_pending=false
     ensure_docker
-    if runtime_matches_state && ready "$HTTP_PORT" && (host_service_snapshot readiness) >/dev/null 2>&1; then status_ready=true; fi
+    if pin_docker_endpoint && host_check_project_directory; then
+      status_owned=true
+      if runtime_matches_state && ready "$HTTP_PORT" && (host_service_snapshot readiness) >/dev/null 2>&1; then status_ready=true; fi
+    fi
   fi
   if [ "${1:-}" = --json ]; then
     printf '{"version":"%s","edition":"%s","platform":"%s","http_port":%s,"public_base_url":"%s","ready":%s,"pending":%s}\n' \
@@ -539,7 +582,7 @@ command_status() {
   else
     printf '%s: %s\n' "$(text label_status)" "$(text status_unavailable)"
   fi
-  compose ps --all
+  if [ "$status_owned" = true ]; then compose ps --all; fi
 }
 
 lock_runtime_operation() {
@@ -548,9 +591,9 @@ lock_runtime_operation() {
   require_completed_operation
   runtime_matches_state || die invalid_install "$ENV_FILE"
   ensure_docker
-  pin_docker_endpoint || die invalid_install "$ENV_FILE"
+  pin_docker_endpoint || die invalid_install "$ENV_FILE" docker_context
   [ "$(read_key "$ENV_FILE" COMPOSE_PROJECT_NAME)" = linksense ] &&
-    host_check_project_directory || die invalid_install "$INSTALL_DIR"
+    host_check_project_directory || die invalid_install "$INSTALL_DIR" project
   # Stop remains available even when storage needs recovery.
   [ "${1:-}" = stop ] && return 0
   load_volume_ownership
@@ -1139,7 +1182,8 @@ command_doctor() {
   host_capabilities
   DOCTOR_CATEGORY=config
   runtime_matches_state || die invalid_install "$ENV_FILE"
-  compose config --quiet || { host_event failure invalid_config; exit 1; }
+  host_check_project_directory || die invalid_install "$INSTALL_DIR" project
+  compose config --quiet || { host_event reason compose; host_event failure invalid_config; exit 1; }
   load_volume_ownership
   old_ifs=$IFS
   IFS=,
@@ -1186,32 +1230,58 @@ manager_upgrade_check() (
   [ -n "$(read_key "$STATE_FILE" STATE_INSTALLED_AT)" ] || exit 1
   installed_digest=$(read_key "$STATE_FILE" STATE_MANIFEST_SHA256)
   printf '%s' "$installed_digest" | grep -Eq '^[a-f0-9]{64}$' || exit 1
+  manager_release_check "$1" "$VERSION" "$installed_digest"
+)
+
+manager_fetch_release() {
+  target_file=$1
+  target_url=$2
+  shift 2
+  "$@" -o "$target_file" "$target_url" && return 0
+  case "$?" in
+    5|6|7|16|18|28|35|52|55|56|92) "$@" --http1.1 -o "$target_file" "$target_url" ;;
+    *) return 1 ;;
+  esac
+}
+
+# The welcome screen can verify the same release before an installation exists.
+manager_release_check() (
   base=$1
+  current=$2
+  installed_digest=$3
   work=$(mktemp -d)
   trap 'rm -r "$work"' EXIT
   manifest=$work/release-manifest.env
   set -- curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 3 --max-time 5 --max-filesize 131072 -fsSL
-  "$@" -o "$manifest" "$base/release-manifest.env"
+    --connect-timeout 8 --max-time 18 --max-filesize 131072 -fsSL
+  if [ -n "${LINKSENSE_MANAGER_LOOKUP_FILE:-}" ]; then
+    HOST_TRANSFER_ACTIVE_FILE=$LINKSENSE_MANAGER_LOOKUP_FILE
+    set -- host_bounded 19 "$@"
+  fi
+  manager_fetch_release "$manifest" "$base/release-manifest.env" "$@"
   latest=$(read_key "$manifest" RELEASE_VERSION)
   validate_version "$latest" || exit 1
-  for tag in "$VERSION" "$latest"; do
+  for tag in "$current" "$latest"; do
     [ "${#tag}" -le 64 ] || exit 1
     case "$tag" in v0[0-9]*|*.0[0-9]*) exit 1 ;; esac
   done
-  if host_version_ge "$VERSION" "$latest"; then exit 0; fi
+  if [ -n "$current" ] && host_version_ge "$current" "$latest"; then exit 0; fi
   [ "$(read_key "$manifest" MANIFEST_FORMAT)" = 2 ] &&
     [ "$(read_key "$manifest" RELEASE_EDITION_SUPPORT)" = core-full ] &&
     [ "$(read_key "$manifest" RELEASE_PLATFORMS)" = linux-amd64,linux-arm64 ] || exit 1
-  "$@" -o "$work/checksum" "$base/release-manifest.env.sha256"
+  manager_fetch_release "$work/checksum" "$base/release-manifest.env.sha256" "$@"
   digest=$(host_sha256 "$manifest")
   [ "$digest" != "$installed_digest" ] || exit 1
   case "$(cat "$work/checksum")" in
     "$digest"|"$digest  release-manifest.env") ;;
     *) exit 1 ;;
   esac
-  printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
-    "$EDITION" "$VERSION" "$latest" "$digest"
+  if [ -z "$current" ]; then
+    printf 'release %s %s\n' "$latest" "$digest"
+  else
+    printf '{"edition":"%s","version":"%s","target":"%s","manifest_sha256":"%s"}\n' \
+      "$EDITION" "$current" "$latest" "$digest"
+  fi
 )
 
 command_upgrade() {
@@ -1617,9 +1687,20 @@ case "$command" in
   help|-h|--help) text usage; printf '\n'; exit 0 ;;
 esac
 
-if [ "$command" = status ] && [ "$#" = 2 ] && [ "$2" = --overview ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
-  manager_overview
-  exit 0
+if [ "$command" = status ] && [ "$#" = 2 ] && [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
+  case "$2" in
+    --overview) manager_overview; exit 0 ;;
+    --docker-ready)
+      [ -n "$DOCKER_CLI" ] || exit 1
+      HOST_TRANSFER_ACTIVE_FILE=${LINKSENSE_MANAGER_LOOKUP_FILE:-}
+      host_pin_docker_endpoint || exit 1
+      host_bounded 5 "$DOCKER_CLI" info >/dev/null
+      exit 0 ;;
+    --latest)
+      latest_base=${LINKSENSE_RELEASE_BASE_URL:-https://github.com/LingX-AI/linksense/releases/latest/download}
+      manager_release_check "${latest_base%/}" "" ""
+      exit 0 ;;
+  esac
 fi
 
 # The manager checks this host before asking for an edition. Never interpret

@@ -212,6 +212,18 @@ export const updateImageGenerationSettingsSchema = z
     }
   })
 
+// The provider request, polling and image downloads share one inference deadline.
+// Each outer hop needs time to relay the result or the inner timeout error.
+const inferenceMs = 600_000
+const relayMarginMs = 5_000
+export const imageGenerationTimeouts = {
+  inferenceMs,
+  apiProxyMs: inferenceMs + relayMarginMs,
+  workerRelayMs: inferenceMs + 2 * relayMarginMs,
+  mcpHelperMs: inferenceMs + 3 * relayMarginMs,
+  artifactRegistrationMs: 30_000,
+} as const
+
 export const imageEditingLimits = {
   maxImages: 4,
   maxImageBytes: 8 * 1024 * 1024,
@@ -375,9 +387,15 @@ export const imageGenerationFailureCodeSchema = z.enum([
   "IMAGE_GENERATION_ARTIFACT_REGISTRATION_FAILED",
 ])
 
+export const imageEditingFailureDetailsSchema = z.object({
+  edit_reason: z.enum(["editing_unsupported", "too_many_references", "mask_unsupported"]),
+  max_input_images: z.number().int().min(0).max(imageEditingLimits.maxImages),
+})
+
 export const imageGenerationMcpFailureSchema = z.strictObject({
   code: imageGenerationFailureCodeSchema,
   retryable: z.boolean(),
+  ...imageEditingFailureDetailsSchema.partial().shape,
   provider_code: z.string().trim().min(1).max(240).optional(),
   provider_message: z.string().trim().min(1).max(1_000).optional(),
   provider_request_id: z.string().trim().min(1).max(240).optional(),

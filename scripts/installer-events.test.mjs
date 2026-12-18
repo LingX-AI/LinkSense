@@ -144,6 +144,43 @@ for (const host of ["Linux", "Darwin"]) {
   })
 }
 
+test("manager names invalid settings before installation, without returning their values", async t => {
+  const env = await planFixture(t, "Darwin")
+  for (const [key, value, reason] of [
+    ["LINKSENSE_HTTP_PORT", "65536", "http_port"],
+    ["LINKSENSE_HTTP_PORT", "fixture-marker", "http_port"],
+    ["LINKSENSE_INSTALL_DIR", "fixture-marker", "install_dir"],
+    ["LINKSENSE_IMAGE_MIRROR", "https://fixture-marker", "image_mirror"],
+    ["LINKSENSE_CPU_QUOTA_MODE", "fixture-marker", "cpu_mode"],
+    ["LINKSENSE_RELEASE_BASE_URL", "http://fixture-marker", "release_url"],
+    ["LINKSENSE_AI_HARNESS", "fixture-marker", "ai_harness"],
+  ]) {
+    const result = run([installer, "--plan"], { ...env, [key]: value })
+    assert.equal(result.status, 1, key)
+    assert.deepEqual(result.events.slice(-2), ["reason " + reason, "failure invalid_config"], key)
+    assert.doesNotMatch(result.events.join("\n"), /fixture-marker|65536/u)
+  }
+  const rejected = shell('host_event reason fixture_marker; host_event reason http_port extra; host_fail invalid_config fixture_marker')
+  assert.equal(rejected.status, 1)
+  assert.deepEqual(rejected.events, ["failure invalid_config"])
+  for (const [trigger, reason] of [["Docker_credsStore", "credential"], ["Docker_NCPU", "docker"], ["docker_volume_list", "docker"]]) {
+    const result = shell('host_fail invalid_config "$TRIGGER"', { TRIGGER: trigger })
+    assert.equal(result.status, 1)
+    assert.deepEqual(result.events, ["reason " + reason, "failure invalid_config"])
+  }
+  const api = shell('check_docker_api ""', {}, ["check_docker_api", "fail"])
+  assert.equal(api.status, 1)
+  assert.deepEqual(api.events, ["reason docker_api", "failure invalid_config"])
+})
+
+test("the manager reports an unsupported Agent choice when an older release lacks Claude", () => {
+  const result = shell("validate_ai_harness_release", {
+    RESOURCE_AI_HARNESS_FORMAT: "1", LINKSENSE_INSTALLED_AI_HARNESS: "claude",
+  }, ["validate_ai_harness_release"])
+  assert.equal(result.status, 1, result.stderr)
+  assert.deepEqual(result.events, ["reason ai_harness", "failure invalid_config"])
+})
+
 test("manager rejects malformed public origins before locking, preflight or downloads in preview and execution", async t => {
   const env = await planFixture(t, "Darwin")
   for (const origin of [
@@ -154,7 +191,7 @@ test("manager rejects malformed public origins before locking, preflight or down
     for (const args of [["--plan"], []]) {
       const result = run([installer, ...args], { ...env, LINKSENSE_PUBLIC_BASE_URL: origin })
       assert.equal(result.status, 1, result.stderr)
-      assert.equal(result.events.at(-1), "failure invalid_config")
+      assert.deepEqual(result.events.slice(-2), ["reason public_url", "failure invalid_config"])
       assert.doesNotMatch(result.events.join("\n") + result.stderr, /fixture-marker/u)
       assert.equal(existsSync(path.join(env.DIR, "calls")), false)
     }
@@ -195,7 +232,7 @@ test("a manager plan never treats an invalid checksum, low memory or unknown arg
     if (!pin) writeFileSync(path.join(env.DIR, "checksum"), digest)
     const corrupt = run([installer, "--plan"], { ...env, LINKSENSE_MANAGER_MANIFEST: pin })
     assert.notEqual(corrupt.status, 0)
-    assert.ok(corrupt.events.includes("failure invalid_config"))
+    assert.deepEqual(corrupt.events.slice(-2), ["reason checksum", "failure invalid_config"])
     assert.equal(corrupt.events.some(line => line.startsWith("release ")), false)
   }
 })
@@ -211,7 +248,7 @@ test("execution rejects a changed digest of the approved version before pulling 
   const result = run([installer], env)
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /LINKSENSE_MANAGER_MANIFEST/u)
-  assert.equal(result.events.at(-1), "failure invalid_config")
+  assert.deepEqual(result.events.slice(-2), ["reason checksum", "failure invalid_config"])
   assert.equal(existsSync(env.LINKSENSE_INSTALL_DIR), false)
   assert.equal(existsSync(env.LINKSENSE_INSTALL_DIR + ".install-lock"), false)
 })
@@ -390,10 +427,11 @@ test("the manager distinguishes a missing installation from damaged state withou
     if (code === "invalid_config") mkdirSync(dir)
     const status = run([cli, "status", "--json"], env)
     assert.notEqual(status.status, 0)
-    assert.deepEqual(status.events, ["failure " + code])
+    const events = code === "missing" ? ["failure missing"] : ["reason missing_state", "failure invalid_config"]
+    assert.deepEqual(status.events, events)
     const upgrade = run([installer], { ...env, LINKSENSE_INSTALL_ACTION: "upgrade", LINKSENSE_INSTALL_EDITION: "" })
     assert.notEqual(upgrade.status, 0)
-    assert.deepEqual(upgrade.events, ["failure " + code])
+    assert.deepEqual(upgrade.events, events)
     assert.equal(existsSync(path.join(env.DIR, "calls")), false)
   }
 })
@@ -507,4 +545,42 @@ test("resume routes only a unique pending operation and never falls through to a
   blocked()
   assert.equal(resolve("repair").stdout.trim(), "repair/core/")
   assert.equal(readFileSync(state, "utf8"), "STATE_EDITION=core\n")
+})
+
+test("Docker setup only starts inactive local units and rechecks before making changes", t => {
+  const dir = directory(t)
+  const setup = path.join(release, "linksense-setup.sh")
+  const stub = (name, body) => writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body, { mode: 0o700 })
+  stub("systemctl", `case "$1" in
+    show) if [ "$3" = LoadState ]; then echo loaded; else echo "$UNIT"; fi ;;
+    start) echo "$*" >> "$HOME/actions" ;;
+    *) exit 2 ;;
+  esac`)
+  stub("timeout", 'shift; exec "$@"')
+  stub("docker", 'echo "unix:///var/run/docker.sock"')
+  stub("id", "echo 0")
+  stub("uname", "echo Linux")
+  const check = (action, extra = {}) => run([setup, action], { HOME: dir, PATH: dir + ":/usr/bin:/bin", UNIT: "inactive", ...extra })
+  assert.equal(check("probe").stdout.trim(), "start")
+  for (const extra of [{ UNIT: "active" }, { DOCKER_HOST: "tcp://remote.example" }, { DOCKER_CONTEXT: "remote" }, { UNIT: "activating" }]) {
+    assert.equal(check("probe", extra).stdout.trim(), "")
+    assert.notEqual(check("start", extra).status, 0)
+  }
+  assert.notEqual(check("install").status, 0)
+  assert.equal(existsSync(path.join(dir, "actions")), false)
+  assert.equal(check("start").status, 0)
+  assert.equal(readFileSync(path.join(dir, "actions"), "utf8"), "start docker.service\n")
+})
+
+test("local layer mount errors survive registry fallback without disclosing the daemon output", () => {
+  const result = shell(`host_pull_attempt() {
+  printf '%s\\n' 'failed to mount /tmp/containerd-mount123: mount source: "overlay": invalid argument private-marker' > "$3"
+  return 1
+}
+host_cached_image() { return 1; }
+IMAGE_POSTGRES="docker.io/library/postgres@sha256:$DIGEST"
+pull_image IMAGE_POSTGRES`, { DIGEST: digest }, ["pull_image", "reuse_installed_image"])
+  assert.notEqual(result.status, 0)
+  assert.deepEqual(result.events.filter(line => line.startsWith("failure")), ["failure docker_mount"])
+  assert.doesNotMatch(result.events.join("\n"), /private-marker/u)
 })

@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto"
+
+import multipart from "@fastify/multipart"
 import sharp from "sharp"
 import Fastify from "fastify"
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  imageGenerationInternalResultSchema,
   imageGenerationProviderDefinitions,
   imageEditingLimits,
   type ImageGenerationProvider,
@@ -30,6 +34,201 @@ const ONE_PIXEL_PNG = Buffer.from(
 describe("image editing provider contracts", () => {
   const source = { mime_type: "image/png" as const, data_base64: ONE_PIXEL_PNG.toString("base64") }
   const request = { prompt: "Change the background to blue", image_name: "Blue background", input_images: [source] }
+  const scope = { ownerId: USER_ID, conversationId: CONVERSATION_ID, turnId: TURN_ID }
+
+  it.each([1, 2, 3, 4])("composes %i ordered inputs in one HTTP edit with an unknown gateway alias and bills one output", async (count) => {
+    const model = `gateway/${randomUUID()}`
+    const inputs = await referenceImages(count)
+    const received: { file: string; type: string; data: string }[] = []
+    const fields: Record<string, unknown> = {}
+    const gateway = Fastify()
+    const requests: string[] = []
+    gateway.addHook("onRequest", async (req) => { requests.push(`${req.method} ${req.url}`) })
+    await gateway.register(multipart)
+    gateway.post("/v1/images/edits", async (req) => {
+      const layers = []
+      for await (const part of req.parts()) {
+        if (part.type === "file") {
+          if (part.fieldname !== "image[]") throw new Error("unexpected edit field")
+          const input = await part.toBuffer()
+          received.push({ file: part.filename, type: part.mimetype, data: input.toString("base64") })
+          layers.push({ input, left: layers.length, top: 0 })
+        } else {
+          fields[part.fieldname] = part.value
+        }
+      }
+      const combined = await sharp({ create: { width: layers.length, height: 1, channels: 3, background: "black" } })
+        .composite(layers).png().toBuffer()
+      return { data: [{ b64_json: combined.toString("base64") }] }
+    })
+    const address = await gateway.listen({ host: "127.0.0.1", port: 0 })
+    const nativeFetch = vi.spyOn(globalThis, "fetch")
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", model, undefined, `${address}/v1`)
+    const { app, generate } = await imageGenerationApiHarness(service)
+    try {
+      const response = await generate({ ...request, input_images: inputs, count: 1 })
+      expect(response.statusCode).toBe(200)
+      expect(requests).toEqual(["POST /v1/images/edits"])
+      expect(nativeFetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ dispatcher: expect.anything() }))
+      expect(fields).toEqual({ model, prompt: request.prompt, n: "1" })
+      expect(received).toEqual(inputs.map((image, index) => ({
+        file: `input-${index}.png`, type: image.mime_type, data: image.data_base64,
+      })))
+      const result = imageGenerationInternalResultSchema.parse(response.json())
+      expect(result).toMatchObject({ model, image_count: 1, unit_price: "0.25", total_cost: "0.25" })
+      expect(result.images).toHaveLength(1)
+      const [combined] = result.images
+      if (!combined) throw new Error("Missing composite")
+      const pixels = await sharp(Buffer.from(combined.data_base64, "base64")).removeAlpha().raw().toBuffer()
+      expect([...pixels]).toEqual(inputs.flatMap((_, index) => [index * 50, 80, 40]))
+      expect(recorder.recordModelUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        model, tokenUsage: expect.objectContaining({ inputTokens: 0, outputTokens: 1, totalTokens: 1 }),
+      }))
+    } finally {
+      nativeFetch.mockRestore()
+      await app.close()
+      await gateway.close()
+    }
+  })
+
+  it("uses the default transport for JSON generation and the resulting image download", async () => {
+    const gateway = Fastify()
+    const model = randomUUID()
+    const requests: string[] = []
+    gateway.addHook("onRequest", async (req) => { requests.push(`${req.method} ${req.url}`) })
+    const generate = vi.fn()
+    gateway.post("/v1/images/generations", async (req) => {
+      generate(req.body)
+      return { data: [{ url: `${address}/output.png` }] }
+    })
+    gateway.get("/output.png", async (_req, reply) => reply.type("image/png").send(ONE_PIXEL_PNG))
+    const address = await gateway.listen({ host: "127.0.0.1", port: 0 })
+    try {
+      const { service, recorder } = await configuredProviderHarness("openai_compatible", model, undefined, `${address}/v1`)
+      const result = await service.generate({
+        ...scope, request: { prompt: request.prompt, image_name: request.image_name, count: 1 },
+      })
+      expect(result.image_count).toBe(1)
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model, prompt: request.prompt, n: 1 }))
+      expect(requests).toEqual(["POST /v1/images/generations", "GET /output.png"])
+      expect(recorder.recordModelUsage).toHaveBeenCalledOnce()
+    } finally { await gateway.close() }
+  })
+
+  it("rejects five inputs before forwarding or billing even for an unknown compatible model", async () => {
+    const send = vi.fn<typeof fetch>()
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", randomUUID(), send)
+    const { app, generate } = await imageGenerationApiHarness(service)
+    try {
+      expect((await generate({ ...request, input_images: Array(5).fill(source) })).statusCode).toBe(400)
+      expect(send).not.toHaveBeenCalled()
+      expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+    } finally { await app.close() }
+  })
+
+  it("does not count echoed inputs or download extra results when only one output was requested", async () => {
+    const inputs = await referenceImages(4)
+    const send = vi.fn<typeof fetch>(async () => Response.json({
+      input: { images: inputs },
+      data: [{ b64_json: source.data_base64 }, { url: "https://images.example.test/extra.png" }],
+    }))
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", randomUUID(), send)
+    const result = await service.generate({ ...scope, request: { ...request, input_images: inputs, count: 1 } })
+    expect(send).toHaveBeenCalledOnce()
+    expect(result.images).toEqual([expect.objectContaining({ data_base64: source.data_base64 })])
+    expect(result.total_cost).toBe("0.25")
+    expect(recorder.recordModelUsage).toHaveBeenCalledOnce()
+  })
+
+  it("never returns a reference as a successful edit when the gateway only echoed the request", async () => {
+    const send = vi.fn<typeof fetch>(async () => Response.json({ request, data: [] }))
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", randomUUID(), send)
+    await expect(service.generate({ ...scope, request })).rejects.toMatchObject({ code: "IMAGE_GENERATION_OUTPUT_INVALID" })
+    expect(send).toHaveBeenCalledOnce()
+    expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+  })
+
+  it("bills two delivered variants independently from four ordered references", async () => {
+    const inputs = await referenceImages(4)
+    const send = vi.fn<typeof fetch>(async () => Response.json({ data: [
+      { b64_json: source.data_base64 }, { b64_json: inputs[1]?.data_base64 },
+    ] }))
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", randomUUID(), send)
+    const result = await service.generate({ ...scope, request: { ...request, input_images: inputs, count: 2 } })
+    const form = send.mock.calls[0]?.[1]?.body
+    if (!(form instanceof FormData)) throw new Error("Expected multipart edit")
+    expect(form.getAll("image[]")).toHaveLength(4)
+    expect(form.get("n")).toBe("2")
+    expect(send).toHaveBeenCalledOnce()
+    expect(result).toMatchObject({ image_count: 2, total_cost: "0.5" })
+    expect(recorder.recordModelUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      tokenUsage: expect.objectContaining({ totalTokens: 2, outputTokens: 2 }),
+    }))
+  })
+
+  it.each([
+    ["fal", "fal-ai/flux-pro/kontext", { image_url: `data:image/png;base64,${source.data_base64}` }],
+    ["together", "black-forest-labs/FLUX.1-kontext-pro", { image_url: `data:image/png;base64,${source.data_base64}` }],
+    ["replicate", "black-forest-labs/flux-kontext-max", { input: { input_image: `data:image/png;base64,${source.data_base64}` } }],
+  ] satisfies Array<[ImageGenerationProvider, string, object]>)("uses the scalar field for a single %s reference", async (provider, model, fields) => {
+    const send = vi.fn<typeof fetch>(async () => providerGenerationResponse(provider))
+    const { service } = await configuredProviderHarness(provider, model, send)
+    await service.generate({ ...scope, request })
+    expect(requestJsonBody(send)).toMatchObject(fields)
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["google_gemini", randomUUID(), 4],
+    ["alibaba_bailian", randomUUID(), 4],
+    ["fal", randomUUID(), 4],
+    ["together", randomUUID(), 4],
+    ["replicate", randomUUID(), 4],
+    ["google_gemini", "gemini-3.1-flash-image", 4],
+    ["alibaba_bailian", "qwen-image-3.0", 3],
+    ["alibaba_bailian", "qwen-image-2.1-pro", 4],
+    ["fal", "fal-ai/flux-2/edit", 4],
+    ["fal", "fal-ai/flux-pro/kontext/multi", 2],
+    ["together", "black-forest-labs/FLUX.2-pro", 4],
+    ["replicate", "black-forest-labs/flux-2-pro", 4],
+  ] satisfies Array<[ImageGenerationProvider, string, number]>)("sends all inputs in one native %s %s edit", async (provider, model, count) => {
+    const send = vi.fn<typeof fetch>(async () => providerGenerationResponse(provider))
+    const { service } = await configuredProviderHarness(provider, model, send)
+    const inputs = await referenceImages(count)
+    const urls = inputs.map((image) => `data:image/png;base64,${image.data_base64}`)
+    const result = await service.generate({ ...scope, request: { ...request, input_images: inputs, count: 1 } })
+    expect(send).toHaveBeenCalledOnce()
+    expect(result.image_count).toBe(1)
+    const body = requestJsonBody(send)
+    if (provider === "alibaba_bailian") expect(body).toMatchObject({
+      input: { messages: [{ content: [...urls.map((image) => ({ image })), { text: request.prompt }] }] }, parameters: { n: 1 },
+    })
+    if (provider === "google_gemini") expect(body).toMatchObject({ contents: [{ parts: [
+      ...inputs.map((image) => ({ inlineData: { mimeType: image.mime_type, data: image.data_base64 } })), { text: request.prompt },
+    ] }] })
+    if (provider === "fal") expect(body).toMatchObject({ image_urls: urls, num_images: 1 })
+    if (provider === "together") expect(body).toMatchObject({ reference_images: urls, n: 1 })
+    if (provider === "replicate") expect(body).toMatchObject({ input: { input_images: urls, num_outputs: 1 } })
+  })
+
+  it.each([
+    ["openai_compatible", "dall-e-2", 1],
+    ["openai_compatible", "dall-e-3", 0],
+    ["openai_compatible", "qwen-image-2.0-pro", 3],
+    ["alibaba_bailian", "qwen-image-3.0", 3],
+    ["fal", "fal-ai/flux-pro/kontext", 1],
+    ["replicate", "black-forest-labs/flux-kontext-pro", 1],
+    ["together", "black-forest-labs/FLUX.1-kontext-max", 1],
+  ] satisfies Array<[ImageGenerationProvider, string, number]>)("rejects references beyond %s %s's known limit without truncating", async (provider, model, limit) => {
+    const send = vi.fn<typeof fetch>()
+    const { service, recorder } = await configuredProviderHarness(provider, model, send)
+    await expect(service.generate({ ...scope, request: { ...request, input_images: Array(limit + 1).fill(source) } }))
+      .rejects.toMatchObject({ code: "IMAGE_GENERATION_EDIT_UNSUPPORTED", params: {
+        edit_reason: limit === 0 ? "editing_unsupported" : "too_many_references", max_input_images: limit,
+      } })
+    expect(send).not.toHaveBeenCalled()
+    expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+  })
 
   it.each([1024, 2043])("forwards a large decoded PNG (%i rows) through the internal API without changing its bytes", async (height) => {
     const png = await sharp({ create: { width: 1024, height, channels: 4, background: "blue" } }).png({ compressionLevel: 0 }).toBuffer()
@@ -126,6 +325,97 @@ describe("image editing provider contracts", () => {
     } finally { await app.close() }
   })
 
+  it.each(["json", "text", "envelope", "failed"] as const)("returns the sanitized multi-image rejection from a %s response without retrying or billing", async (kind) => {
+    const message = `Only one reference is supported. Bearer private-token api_key=example-key https://example.test/file?sig=private data:image/png;base64,${source.data_base64} openai_compatible-secret /home/private/path.png ${request.prompt}`
+    const send = vi.fn<typeof fetch>(async () => kind === "text"
+      ? new Response(message, { status: 400 })
+      : Response.json({ error: { code: "single_input_only", message }, ...(kind === "failed" ? { status: "failed" } : {}) }, {
+        status: kind === "json" ? 422 : 200, headers: { "x-request-id": "req-edit-1" },
+      }))
+    const { service, recorder } = await configuredProviderHarness("openai_compatible", "gpt-image-2", send)
+    const error = await service.generate({ ...scope, request: { ...request, input_images: [source, source], count: 1 } })
+      .catch(normalizeError)
+    expect(error).toMatchObject({ code: "IMAGE_GENERATION_PROVIDER_REJECTED", params: {
+      provider_message: expect.stringContaining("Only one reference is supported."),
+      ...(kind === "text" ? {} : { provider_code: "single_input_only", provider_request_id: "req-edit-1" }),
+    } })
+    for (const value of ["private-token", "example-key", "example.test", source.data_base64, "openai_compatible-secret", "/home/private", request.prompt]) {
+      expect(JSON.stringify(error)).not.toContain(value)
+    }
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/images\/edits$/u), expect.anything())
+    expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+  })
+
+  it("aborts a pending upstream edit when the inference budget expires without waiting for a download", async () => {
+    const deadline = new AbortController()
+    const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
+    const send = vi.fn<typeof fetch>(async (_url, init) => {
+      const signal = init?.signal
+      if (!signal) throw new Error("Missing deadline")
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        deadline.abort(new DOMException("expired", "TimeoutError"))
+      })
+    })
+    try {
+      const { service, recorder } = await configuredProviderHarness("openai_compatible", randomUUID(), send)
+      await expect(service.generate({ ...scope, request: { ...request, input_images: [source, source] } }))
+        .rejects.toMatchObject({ code: "IMAGE_GENERATION_UNAVAILABLE" })
+      expect(timer).toHaveBeenCalledExactlyOnceWith(600_000)
+      expect(send).toHaveBeenCalledOnce()
+      expect(send.mock.calls[0]?.[1]).toHaveProperty("dispatcher")
+      expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+    } finally { timer.mockRestore() }
+  })
+
+  it("cancels a pending prediction during its poll delay without another submission or billing", async () => {
+    const caller = new AbortController()
+    const send = vi.fn<typeof fetch>(async () => {
+      setImmediate(() => caller.abort())
+      return Response.json({ status: "processing", urls: { get: "https://api.replicate.com/v1/predictions/test" } })
+    })
+    const { service, recorder } = await configuredProviderHarness("replicate", "black-forest-labs/flux-2-pro", send)
+    await expect(service.generate({ ...scope, request, signal: caller.signal }))
+      .rejects.toMatchObject({ code: "IMAGE_GENERATION_UNAVAILABLE" })
+    expect(caller.signal.aborted).toBe(true)
+    expect(send).toHaveBeenCalledOnce()
+    expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+  })
+
+  it.each(["timeout", "cancel"] as const)("stops a multi-image edit on %s during download with the same inference signal and no billing", async (kind) => {
+    const deadline = new AbortController()
+    const caller = new AbortController()
+    const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [{ url: "https://images.example.test/result.png" }] }))
+      .mockImplementationOnce(async () => {
+        if (kind === "timeout") deadline.abort(new DOMException("expired", "TimeoutError"))
+        else caller.abort()
+        // A response can arrive after cancellation, before the next await.
+        return new Response(ONE_PIXEL_PNG)
+      })
+    try {
+      const { service, recorder } = await configuredProviderHarness("openai_compatible", "gpt-image-2", send)
+      await expect(service.generate({ ...scope, request: { ...request, input_images: [source, source] }, signal: caller.signal }))
+        .rejects.toMatchObject({ code: "IMAGE_GENERATION_UNAVAILABLE" })
+      expect(timer).toHaveBeenCalledExactlyOnceWith(600_000)
+      const signal = send.mock.calls[0]?.[1]?.signal
+      expect(signal?.aborted).toBe(true)
+      expect(send.mock.calls[1]?.[1]?.signal).toBe(signal)
+      expect(send).toHaveBeenCalledTimes(2)
+      expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+    } finally { timer.mockRestore() }
+  })
+
+  it("never submits or bills an edit already canceled by the caller", async () => {
+    const send = vi.fn<typeof fetch>(async () => providerGenerationResponse("openai"))
+    const { service, recorder } = await configuredProviderHarness("openai", "gpt-image-2", send)
+    await expect(service.generate({ ...scope, request, signal: AbortSignal.abort() }))
+      .rejects.toMatchObject({ code: "IMAGE_GENERATION_UNAVAILABLE" })
+    expect(send).not.toHaveBeenCalled()
+    expect(recorder.recordModelUsage).not.toHaveBeenCalled()
+  })
+
   it.each(["openai", "openai_compatible"] as const)("sends the original bytes and edit instruction to %s edits", async (provider) => {
     const fetchMock = vi.fn<typeof fetch>(async () => providerGenerationResponse(provider))
     const { service, recorder } = await configuredProviderHarness(provider, "gpt-image-2", fetchMock, "https://images.example.test/custom/v1")
@@ -208,7 +498,8 @@ describe("image editing provider contracts", () => {
   it.each(["custom-image-model", "Qwen-Image-2.1-Turbo-FP8"])("does not infer mask support solely from an OpenAI-compatible address for %s", async (model) => {
     const fetchMock = vi.fn<typeof fetch>()
     const { service } = await configuredProviderHarness("openai_compatible", model, fetchMock)
-    await expect(service.generate({ ownerId: USER_ID, conversationId: CONVERSATION_ID, turnId: TURN_ID, request: { ...request, mask: source } })).rejects.toMatchObject({ code: "IMAGE_GENERATION_EDIT_UNSUPPORTED" })
+    await expect(service.generate({ ownerId: USER_ID, conversationId: CONVERSATION_ID, turnId: TURN_ID, request: { ...request, mask: source } }))
+      .rejects.toMatchObject({ code: "IMAGE_GENERATION_EDIT_UNSUPPORTED", params: { edit_reason: "mask_unsupported" } })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -1505,10 +1796,18 @@ describe("ImageGenerationSettingsService", () => {
   })
 })
 
+async function referenceImages(count: number) {
+  return Promise.all(Array.from({ length: count }, async (_, index) => ({
+    mime_type: "image/png" as const,
+    data_base64: (await sharp({ create: { width: 1, height: 1, channels: 3, background: { r: index * 50, g: 80, b: 40 } } })
+      .png().toBuffer()).toString("base64"),
+  })))
+}
+
 async function configuredProviderHarness(
   provider: ImageGenerationProvider,
   model: string,
-  fetchImpl: typeof fetch,
+  fetchImpl: typeof fetch | undefined,
   baseUrl?: string,
 ): Promise<{
   service: ImageGenerationSettingsService

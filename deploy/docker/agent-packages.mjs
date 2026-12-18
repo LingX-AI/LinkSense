@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 
 const copy = { recursive: true, verbatimSymlinks: true };
 
@@ -22,8 +23,10 @@ function splitPi(deploy, destination) {
   const store = join(modules, ".pnpm");
   const target = join(destination, "node_modules");
   const sdk = "@ai-sdk/harness-pi";
-  const adapter = realpathSync(join(modules, "@linksense/ai-adapter"));
-  const entry = realpathSync(resolve(adapter, "../..", sdk));
+  const direct = join(modules, sdk);
+  const entry = existsSync(direct)
+    ? realpathSync(direct)
+    : realpathSync(resolve(realpathSync(join(modules, "@linksense/ai-adapter")), "../..", sdk));
 
   function closure(links, exclude) {
     const packages = new Set();
@@ -39,7 +42,9 @@ function splitPi(deploy, destination) {
     return packages;
   }
 
-  const runner = closure(dependencyLinks(modules), entry);
+  // A direct @linksense/ai-adapter deploy has no sibling Runner closure to
+  // preserve. The Runner deploy keeps shared packages in place for its own use.
+  const runner = existsSync(direct) ? new Set() : closure(dependencyLinks(modules), entry);
   const pi = closure([entry]);
   mkdirSync(join(target, ".pnpm"), { recursive: true });
   for (const key of pi) {
@@ -58,7 +63,8 @@ function splitClaude(deploy, destination) {
   // Keep Anthropic's native package intact, including the license. The SDK
   // remains in the app and resolves this dependency from the signed mount.
   const modules = realpathSync(join(deploy, "node_modules"));
-  const adapter = realpathSync(join(modules, "@linksense/ai-adapter"));
+  const dependency = join(modules, "@linksense/ai-adapter");
+  const adapter = existsSync(dependency) ? realpathSync(dependency) : realpathSync(deploy);
   const sdk = createRequire(join(adapter, "package.json")).resolve("@anthropic-ai/claude-agent-sdk");
   const platform = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
   const native = dirname(createRequire(sdk).resolve(platform + "/claude"));
@@ -92,19 +98,22 @@ function checkLinks(root) {
   }
 }
 
-function archive(source, output, architecture) {
+async function archive(source, output, architecture) {
   assert(["amd64", "arm64"].includes(architecture), "Unsupported architecture");
   mkdirSync(output, { recursive: true });
-  for (const agent of ["codex", "pi", "dsh", "claude"]) {
+  const commands = ["codex", "pi", "dsh", "claude"].map(agent => {
     const root = realpathSync(join(source, agent));
     checkLinks(root);
     const file = join(output, "linksense-agent-" + agent + "-linux-" + architecture + ".tar.gz");
-    execFileSync("tar", [
+    return [
       "--format=gnu", "--sort=name", "--mtime=@0", "--numeric-owner", "--owner=0", "--group=0",
       "--exclude=./node_modules/.modules.yaml", "--exclude=./node_modules/.pnpm-workspace-state-v1.json",
       "--hard-dereference", "-czf", file, "-C", root, ".",
-    ]);
-  }
+    ];
+  });
+  const run = promisify(execFile);
+  const results = await Promise.allSettled(commands.map(args => run("tar", args)));
+  for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
 const [, , command, source, destination, architecture] = process.argv;
@@ -112,6 +121,6 @@ switch (command) {
   case "split-pi": splitPi(source, destination); break;
   case "split-claude": splitClaude(source, destination); break;
   case "copy-codex": copyCodex(source, destination); break;
-  case "archive": archive(source, destination, architecture); break;
+  case "archive": await archive(source, destination, architecture); break;
   default: throw new Error("Expected split-pi, split-claude, copy-codex or archive");
 }

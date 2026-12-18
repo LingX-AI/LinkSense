@@ -187,7 +187,7 @@ export class ApplicationService {
           await complete?.(tx, applicationId);
         },
       });
-    });
+    }, false, { waitForOwner: true });
   }
 
   /** Actual test submission selects a snapshot; opening a preview does not. */
@@ -769,7 +769,8 @@ export class ApplicationService {
     if (options.release) {
       if (!this.runtimeInstallations) throw new AppError("INTERNAL_ERROR");
       return this.runtimeInstallations.gate.change(actor.id, applicationId,
-        () => this.updateInteractivePackageLocked(actor, applicationId, archive, context, selections, options));
+        () => this.updateInteractivePackageLocked(actor, applicationId, archive, context, selections, options),
+        false, { waitForOwner: true });
     }
     return this.updateInteractivePackageLocked(actor, applicationId, archive, context, selections, options, current);
   }
@@ -1094,7 +1095,8 @@ export class ApplicationService {
       if (current.developmentOnly || (current.kind === "interactive" && Object.keys(input).some(key => !["name", "description", "icon"].includes(key)))) throw new AppError("FORBIDDEN");
       if (!this.runtimeInstallations) throw new AppError("INTERNAL_ERROR");
       return this.runtimeInstallations.gate.change(actor.id, applicationId, async assertCurrent =>
-        this.#updateApplication(actor, await this.#requireOwned(actor.id, applicationId), input, context, { release, assertCurrent }));
+        this.#updateApplication(actor, await this.#requireOwned(actor.id, applicationId), input, context, { release, assertCurrent }),
+        false, { waitForOwner: true });
     }
     return this.#updateApplication(actor, current, input, context);
   }
@@ -1909,9 +1911,10 @@ export class ApplicationService {
             applicationId: conversation.applicationId,
             runtimePrincipalId: actorId,
             status: "active",
+            initializationExpiresAt: null,
             absoluteExpiresAt: { gt: new Date() },
           },
-          select: { externalAccessId: true },
+          select: { externalAccessId: true, credentialVersion: true, origin: true },
         });
       const externalAccess = externalSession
         ? await this.prisma.applicationExternalAccess.findFirst({
@@ -1919,6 +1922,10 @@ export class ApplicationService {
               id: externalSession.externalAccessId,
               applicationId: conversation.applicationId,
               enabled: true,
+              // 切换认证模式或来源会轮换凭证版本，旧会话不能沿用授权。
+              credentialVersion: externalSession.credentialVersion,
+              authMode: { in: ["required", "public"] },
+              allowedOriginsJson: { array_contains: [externalSession.origin] },
             },
             select: { id: true },
           })

@@ -29,7 +29,7 @@ export function signRuntimeManifest(manifest, publicKey, signingKey) {
 
 export async function createRuntimeManifest(image, notes) {
   assert.match(image, referencePattern);
-  const { AGENT_RUNTIME_VERSION } = await import("../packages/ai-adapter/dist/versions.js");
+  const { AGENT_RUNTIME_VERSION } = await import("../packages/ai-adapter/src/versions.ts");
   const { AGENT_RUNTIME_COMPATIBILITY, agentRuntimeManifestSchema } = await import("../packages/shared/dist/index.js");
   const manifest = agentRuntimeManifestSchema.parse({
     format: 1,

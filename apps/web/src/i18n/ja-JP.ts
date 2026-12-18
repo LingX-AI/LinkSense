@@ -5069,7 +5069,11 @@ export const jaJP = {
     },
     aiHarness: {
       downloadNotice:
-        "選択したエージェントは初回使用時に LinkSense からダウンロードされ、次回からはそのまま利用できます。",
+        "このエージェントはまだインストールされていません。既定として保存する前にダウンロードしてください。",
+      notInstalled: "未インストール",
+      download: "エージェントをダウンロード",
+      downloading: "{{harness}} をダウンロードしています…",
+      verifying: "{{harness}} を検証しています…",
       title: "既定のエージェント",
       description:
         "新規の通常タスクは、ここで選択したエージェントを使用します。既存のタスクは元のエージェントを使い続けます。",
@@ -6212,6 +6216,7 @@ export const jaJP = {
         "このユーザーまたはグループは、既にアプリケーションへのアクセス権を持っています。",
       packageInvalid:
         "操作可能なアプリケーションのパッケージが無効です。ZIP のルートに有効な manifest.json と index.html が含まれていることを確認してください。",
+      saveBusy: localizedErrorMessage("APPLICATION_SAVE_BUSY", "ja-JP"),
       runtimeBusy:
         "このアプリケーションには実行中の通常タスクがあるため、保存・更新できません。停止するか完了を待ってから再試行してください。",
       centerUnavailable:
