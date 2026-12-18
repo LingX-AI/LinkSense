@@ -134,7 +134,7 @@ export function parseManagerEvent(line: string, overview = false, diagnosticRoot
       case "layer":
         return { type: "layer", image: typeof event.image === "string" ? event.image : undefined, current: finite(event.current) ?? 0, total: Math.max(1, finite(event.total) ?? 1), bytes: finite(event.bytes), rate: finite(event.rate) }
       case "release":
-        return { type: "release", version: typeof event.version === "string" ? event.version : undefined }
+        return releaseTag(event.version) ? { type: "release", version: event.version } : undefined
       case "network":
         return { type: "network", status: typeof event.status === "string" ? event.status : undefined }
       case "credential": {

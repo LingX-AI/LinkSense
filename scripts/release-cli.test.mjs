@@ -287,30 +287,101 @@ describe("release management CLI", { concurrency: 4 }, () => {
     }
   })
 
+  const proxyManifest = "https://linksense.org/releases/latest/download/release-manifest.env"
+  const githubManifest = "https://github.com/LingX-AI/linksense/releases/latest/download/release-manifest.env"
+  const proxyPair = `${proxyManifest}\n${proxyManifest}.sha256\n`
+  const githubPair = `${githubManifest}\n${githubManifest}.sha256\n`
+  const takeRequests = async fixture => {
+    const log = path.join(fixture.directory, "requests")
+    const requests = await readFile(log, "utf8")
+    await writeFile(log, "")
+    return requests
+  }
+
   cliTest("fresh menu reads a verified latest release without creating an installation", async () => {
     const fixture = await createFixture()
     try {
       const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
       const digest = createHash("sha256").update(manifest).digest("hex")
       const fresh = path.join(fixture.directory, "fresh")
-      const latest = sha => runCli(fixture, ["status", "--latest"], {
-        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: sha },
+      const latest = extra => runCli(fixture, ["status", "--latest"], {
+        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest, ...extra },
       })
-      assert.equal((await latest(digest)).stdout, `release v0.10.0 ${digest}\n`)
-      assert.notEqual((await latest("0".repeat(64))).status, 0)
-      const retry = await runCli(fixture, ["status", "--latest"], {
-        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest,
-          MOCK_UPDATE_SHA: digest, MOCK_HTTP2_ERROR: "true" },
-      })
+      const success = await latest()
+      assert.equal(success.status, 0, success.stderr)
+      assert.equal(success.stdout, `release v0.10.0 ${digest}\n`)
+      assert.equal(await takeRequests(fixture), proxyPair)
+      const badHash = await latest({ MOCK_UPDATE_SHA: "0".repeat(64) })
+      assert.notEqual(badHash.status, 0)
+      assert.equal(badHash.stdout, "")
+      assert.equal(await takeRequests(fixture), proxyPair + githubPair)
+      const retry = await latest({ MOCK_HTTP2_ERROR: "true" })
       assert.equal(retry.stdout, `release v0.10.0 ${digest}\n`)
-      assert.equal((await readFile(path.join(fixture.directory, "requests"), "utf8")).trim().split("\n").length, 8)
-      const cancel = await runCli(fixture, ["status", "--latest"], {
-        environment: { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", LINKSENSE_MANAGER_LOOKUP_FILE: path.join(fixture.directory, "cancelled"),
-          MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest },
-      })
+      assert.equal(await takeRequests(fixture),
+        `${proxyManifest}\n${githubManifest}\n${githubManifest}\n${githubManifest}.sha256\n${githubManifest}.sha256\n`)
+      const lookup = path.join(fixture.directory, "lookup")
+      const cancel = await latest({ LINKSENSE_MANAGER_LOOKUP_FILE: lookup })
       assert.notEqual(cancel.status, 0)
       assert.equal(cancel.stdout, "")
+      assert.equal(await takeRequests(fixture), "")
+      await writeFile(lookup, "")
+      const interrupted = await latest({ LINKSENSE_MANAGER_LOOKUP_FILE: lookup, MOCK_CANCEL_LOOKUP: "true" })
+      assert.notEqual(interrupted.status, 0)
+      assert.equal(interrupted.stdout, "")
+      assert.equal(await takeRequests(fixture), `${proxyManifest}\n`)
       assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("fresh menu fetches a new pair from GitHub when either proxy request or verification fails", async () => {
+    const fixture = await createFixture()
+    try {
+      const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+      const digest = createHash("sha256").update(manifest).digest("hex")
+      const fresh = path.join(fixture.directory, "fresh")
+      const environment = { LINKSENSE_INSTALL_DIR: fresh, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: digest }
+      for (const [extra, proxyRequests] of [
+        [{ MOCK_PROXY_TIMEOUT: "release-manifest.env" }, `${proxyManifest}\n`],
+        [{ MOCK_PROXY_TIMEOUT: "release-manifest.env.sha256" }, proxyPair],
+        [{ MOCK_PROXY_MANIFEST: manifest.replace("v0.10.0", "v0.010.0") }, `${proxyManifest}\n`],
+        [{ MOCK_PROXY_MANIFEST: manifest.replace("FORMAT=2", "FORMAT=3") }, `${proxyManifest}\n`],
+        [{ MOCK_PROXY_MANIFEST: manifest.replace("v0.10.0", "v0.11.0") }, proxyPair],
+        [{ MOCK_PROXY_SHA: "invalid" }, proxyPair],
+      ]) {
+        const fallback = await runCli(fixture, ["status", "--latest"], { environment: { ...environment, ...extra } })
+        assert.equal(fallback.status, 0, fallback.stderr)
+        assert.equal(fallback.stdout, `release v0.10.0 ${digest}\n`)
+        assert.equal(await takeRequests(fixture), proxyRequests + githubPair)
+      }
+      assert.ok(!(await readdir(fixture.directory)).includes("fresh"))
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("manager upgrade --check verifies the proxy even for a current version and pins only a verified update", async () => {
+    const manifest = "MANIFEST_FORMAT=2\nRELEASE_VERSION=v0.10.0\nRELEASE_EDITION_SUPPORT=core-full\nRELEASE_PLATFORMS=linux-amd64,linux-arm64\n"
+    const sha = data => createHash("sha256").update(data).digest("hex")
+    const installed = manifest.replace("v0.10.0", "v0.2.1")
+    const fixture = await createFixture({ manifestSha256: sha(installed) })
+    try {
+      const environment = { TMPDIR: fixture.directory, LINKSENSE_MANAGER_EVENTS: "1", MOCK_UPDATE_MANIFEST: manifest, MOCK_UPDATE_SHA: sha(manifest) }
+      const check = extra => runCli(fixture, ["upgrade", "--check"], { environment: { ...environment, ...extra } })
+      const current = await check({ MOCK_PROXY_MANIFEST: installed, MOCK_PROXY_SHA: sha(installed) })
+      assert.equal(current.status, 0, current.stderr)
+      assert.equal(current.stdout, "")
+      assert.equal(await takeRequests(fixture), proxyPair)
+      const proxied = manifest.replace("v0.10.0", "v0.11.0")
+      const newer = await check({ MOCK_PROXY_MANIFEST: proxied, MOCK_PROXY_SHA: sha(proxied) })
+      assert.equal(newer.status, 0, newer.stderr)
+      assert.deepEqual(JSON.parse(newer.stdout), { edition: "full", version: "v0.2.1", target: "v0.11.0", manifest_sha256: sha(proxied) })
+      assert.equal(await takeRequests(fixture), proxyPair)
+      const fallback = await check({ MOCK_PROXY_MANIFEST: installed })
+      assert.equal(fallback.status, 0, fallback.stderr)
+      assert.deepEqual(JSON.parse(fallback.stdout), { edition: "full", version: "v0.2.1", target: "v0.10.0", manifest_sha256: sha(manifest) })
+      assert.equal(await takeRequests(fixture), proxyPair + githubPair)
     } finally {
       await fixture.cleanup()
     }
@@ -339,14 +410,18 @@ describe("release management CLI", { concurrency: 4 }, () => {
       assert.deepEqual(JSON.parse(result.stdout), {
         edition: "full", version: "v0.2.1", target: "v0.10.0", manifest_sha256: sha(manifest),
       })
-      const requests = () => readFile(path.join(fixture.directory, "requests"), "utf8")
-      assert.equal(await requests(), `${mirror}/release-manifest.env\n${mirror}/release-manifest.env.sha256\n`)
+      const mirrorPair = `${mirror}/release-manifest.env\n${mirror}/release-manifest.env.sha256\n`
+      assert.equal(await takeRequests(fixture), mirrorPair)
       for (const version of ["v0.2.1", "v0.1.99"]) {
         const unchanged = await check(manifest.replace("v0.10.0", version))
         assert.equal(unchanged.status, 0, unchanged.stderr)
         assert.equal(unchanged.stdout, "")
+        assert.equal(await takeRequests(fixture), proxyPair)
       }
-      assert.equal((await requests()).trim().split("\n").length, 4)
+      const overrideFailure = await check(manifest, { LINKSENSE_RELEASE_BASE_URL: mirror, MOCK_UPDATE_SHA: "invalid" })
+      assert.notEqual(overrideFailure.status, 0)
+      assert.equal(overrideFailure.stdout, "")
+      assert.equal(await takeRequests(fixture), mirrorPair)
       for (const [data, environment] of [
         [manifest.replace("v0.10.0", "v0.10.0-rc.1")],
         [manifest.replace("v0.10.0", "v0.010.0")],
@@ -357,10 +432,17 @@ describe("release management CLI", { concurrency: 4 }, () => {
         [manifest, { MOCK_UPDATE_SHA: "0".repeat(64) }],
         [manifest, { MOCK_NETWORK_OK: "false" }],
       ]) {
-        assert.equal((await check(data, environment)).stdout, "")
+        const failed = await check(data, environment)
+        assert.notEqual(failed.status, 0)
+        assert.equal(failed.stdout, "")
       }
       assert.deepEqual(await snapshot(), before)
-      const previous = await requests()
+      await writeFile(files[0], before[0].toString().replace("a".repeat(64), sha(manifest)))
+      const sameDigest = await check()
+      assert.notEqual(sameDigest.status, 0)
+      assert.equal(sameDigest.stdout, "")
+      await writeFile(files[0], before[0])
+      await takeRequests(fixture)
       for (const name of ["install.pending", "upgrade.pending"]) {
         const pending = path.join(fixture.installDir, name)
         await writeFile(pending, "pending\n", { mode: 0o600 })
@@ -382,11 +464,14 @@ describe("release management CLI", { concurrency: 4 }, () => {
       await writeFile(files[0], before[0])
       await writeFile(files[1], before[1].toString().replace("v0.2.1", "v0.2.2"))
       assert.equal((await check()).stdout, "")
+      await writeFile(files[0], state.replace("v0.2.1", "v0.02.1"))
+      await writeFile(files[1], before[1].toString().replace("v0.2.1", "v0.02.1"))
+      assert.notEqual((await check()).status, 0)
       // The original format-1 state lacked the CLI's platform binding.
       await writeFile(files[0], state.replace("FORMAT=2", "FORMAT=1").replace("v0.2.1", "v0.1.0").replace(/^STATE_PLATFORM=.+$/mu, ""))
       await writeFile(files[1], before[1].toString().replace("v0.2.1", "v0.1.0").replace(/^LINKSENSE_PLATFORM=.+$/mu, ""))
       assert.equal((await check()).stdout, "")
-      assert.equal(await requests(), previous)
+      assert.equal(await takeRequests(fixture), "")
       assert.equal(await readFile(fixture.commandLog, "utf8"), "")
       assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
     } finally {
@@ -1180,7 +1265,7 @@ describe("release management CLI", { concurrency: 4 }, () => {
       await rm(pendingFile)
       assert.notEqual((await overview(fixture)).status, 0)
       assert.equal((await check()).stdout, "")
-      assert.equal((await readFile(path.join(fixture.directory, "requests"), "utf8")).trim().split("\n").length, 2)
+      assert.equal(await readFile(path.join(fixture.directory, "requests"), "utf8"), proxyPair)
       assert.equal(await readFile(fixture.dockerLog, "utf8"), "")
       assert.equal(await readFile(fixture.commandLog, "utf8"), "")
     } finally {
@@ -2825,9 +2910,8 @@ http1=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --http1.1) http1=true; shift ;;
-    --max-time)
-      if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ] && [ "$2" -lt 10 ]; then exit 28; fi
-      shift 2 ;;
+    --max-time) max_time=$2; shift 2 ;;
+    --max-redirs) max_redirs=$2; shift 2 ;;
     -o) target=$2; shift 2 ;;
     *) url=$1; shift ;;
   esac
@@ -2836,6 +2920,15 @@ if [ -n "\${MOCK_UPDATE_MANIFEST:-}" ]; then
   printf '%s\\n' "$url" >> "$HOME/requests"
   [ "\${MOCK_HTTP2_ERROR:-false}" != true ] || [ "$http1" = true ] || exit 92
   [ "\${MOCK_NETWORK_OK:-true}" = true ] || exit 28
+  case "$url" in
+    https://linksense.org/releases/latest/download/*)
+      [ "$max_time" -le 5 ] && [ "$max_redirs" = 0 ] || exit 22
+      if [ "\${MOCK_CANCEL_LOOKUP:-}" = true ]; then rm "$LINKSENSE_MANAGER_LOOKUP_FILE"; exit 28; fi
+      [ "\${MOCK_PROXY_TIMEOUT:-}" != "\${url##*/}" ] || exit 28
+      MOCK_UPDATE_MANIFEST=\${MOCK_PROXY_MANIFEST-$MOCK_UPDATE_MANIFEST}
+      MOCK_UPDATE_SHA=\${MOCK_PROXY_SHA-$MOCK_UPDATE_SHA} ;;
+    *) [ "$max_time" -ge 10 ] || exit 28 ;;
+  esac
   case "$url" in
     */release-manifest.env) printf '%s' "$MOCK_UPDATE_MANIFEST" > "$target" ;;
     */release-manifest.env.sha256) printf '%s  release-manifest.env\\n' "$MOCK_UPDATE_SHA" > "$target" ;;

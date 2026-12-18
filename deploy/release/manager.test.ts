@@ -235,6 +235,15 @@ test("preflight keeps the exact approved release digest and port", () => {
   assert.equal(parseManagerEvent(`release v0.3.16 ${digest} extra`), undefined)
 })
 
+test("version-only release events require a valid tag and cannot approve an installation", () => {
+  const release = parseManagerEvent('LINKSENSE_EVENT {"type":"release","version":"v0.3.16"}')
+  assert.deepEqual(release, { type: "release", version: "v0.3.16" })
+  assert.equal(approvedInstallation([release, { type: "port", port: 18083 }]), undefined)
+  for (const version of ["0.3.16", "v0.010.0", "v0.3.16-rc.1", "v0.3.16 ", undefined, 16]) {
+    assert.equal(parseManagerEvent(`LINKSENSE_EVENT ${JSON.stringify({ type: "release", version })}`), undefined)
+  }
+})
+
 test("conversion passes the chosen target, while upgrade uses the installed edition", async () => {
   const original = { ...embeddedScripts }
   try {

@@ -44,6 +44,11 @@ Docker, or waiting for its engine to become ready.
   `docker compose ls --all`. Isolate project names, volumes and networks
   before refreshing. The manager blocks changes during a conflict.
 
+The menu checks the [latest release manifest](../../docs/development/linksense-org-mirrors.md#latest-release-manifest-proxy)
+through linksense.org first. If the download or verification fails, it
+fetches both the manifest and its checksum again from GitHub. Set
+`LINKSENSE_RELEASE_BASE_URL` to use only the specified release source.
+
 A changed host state cancels pending maintenance. After completion press
 Enter to return home. Preflight and installation show progress while their work is active.
 
