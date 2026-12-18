@@ -47,7 +47,7 @@ export class OrganizationMemoryService {
     return this.repository.read(async (store) => {
       const enabled = await store.enabled();
       const entries = await store.publishedEntries();
-      const deletableEntryIds = await store.adminCreatedEntryIds(entries.map(({ id }) => id));
+      const deletableEntryIds = await store.adminDeletableEntryIds(entries.map(({ id }) => id));
       return { enabled, entries, deletable_entry_ids: deletableEntryIds };
     });
   }
@@ -169,8 +169,10 @@ export class OrganizationMemoryService {
 
   deleteEntry(actorId: string, entryId: string, context: AuditContext): Promise<void> {
     return this.repository.write(async (store) => {
+      // Deletion eligibility can change when a new revision becomes current.
+      await store.lockEntry(entryId);
       if (!await store.currentEntry(entryId)) throw new AppError("NOT_FOUND");
-      if (!(await store.adminCreatedEntryIds([entryId])).includes(entryId)) throw new AppError("FORBIDDEN");
+      if (!(await store.adminDeletableEntryIds([entryId])).includes(entryId)) throw new AppError("FORBIDDEN");
       if (!await store.unpublishEntry(entryId)) throw new AppError("NOT_FOUND");
       await store.audit({
         ...context, actorId, action: "organization_memory_entry_deleted", targetType: "organization_memory",

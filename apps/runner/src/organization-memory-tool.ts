@@ -1,4 +1,5 @@
 import {
+  coreMcpServerKey,
   organizationMemoryChangeSchema,
   organizationMemoryConfirmationSchema,
   type OrganizationMemoryEntry,
@@ -8,6 +9,10 @@ import {
 import { z } from "zod";
 
 import type { InteractiveFormRequestInput } from "./process-pool.js";
+
+export const organizationMemoryReadToolName = "get_full_organization_memory";
+export const organizationMemoryGroundingInstructions =
+  `Organization memory: Each relevant request, including follow-ups, calls mcp__${coreMcpServerKey}__${organizationMemoryReadToolName} before answering, clarifying, or searching. Use current memory when it answers; do not use external sources unless verification is requested. Earlier results are historical, including when disabled.`;
 
 export const organizationMemoryEntryInputSchema = z.strictObject({ entry_id: z.uuid() });
 
