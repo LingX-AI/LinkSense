@@ -74,7 +74,9 @@ async function send(page, taskId, turn) {
   while (performance.now() < deadline) {
     const history = await page.evaluate(id => window.linksense.request('chat.history', { task_id: id }), taskId)
     const reply = history.at(-1)
-    if (reply?.status === 'error') throw new Error('Packaged Codex turn failed')
+    if (reply?.status === 'error') {
+      throw new Error(`Packaged Codex turn ${turn} failed (navigation sent: ${navigationSent}, page loaded: ${!!browserAgent}, replies: ${requests})`)
+    }
     if (history.length === 2 * turn && reply?.status === 'done') {
       assert.ok(reply.parts.some(part => part.type === 'text' && part.text === 'installed-reply-' + turn))
       assert.equal(requests, turn)
