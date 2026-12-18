@@ -21,10 +21,14 @@ describe("Core MCP module registry", () => {
       },
     })
     expect(registry.tools.map(tool => tool.name).sort()).toEqual([
-      "get_current_user_info", "get_knowledge_document_markdown", "list_knowledge_documents",
+      "get_current_user_info", "get_full_organization_memory", "get_knowledge_document_markdown",
+      "get_organization_memory_entry", "list_knowledge_documents",
       "read_referenced_conversation", "search_knowledge_base", "search_web",
     ])
-    for (const toolName of ["request_user_form", "browser_use", "register_artifact", "get_knowledge_document_download_url"]) {
+    for (const toolName of ["get_full_organization_memory", "get_organization_memory_entry"]) {
+      expect(registry.tools.find(tool => tool.name === toolName)?.annotations?.readOnlyHint).toBe(true)
+    }
+    for (const toolName of ["request_user_form", "browser_use", "register_artifact", "get_knowledge_document_download_url", "propose_organization_memory_update"]) {
       await expect(registry.callTool({ toolName, argumentsValue: {}, signal: new AbortController().signal })).rejects.toThrow("unavailable")
     }
   })

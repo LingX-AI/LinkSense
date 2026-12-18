@@ -76,6 +76,7 @@ describe("buildTurnInput", () => {
       "linksense.knowledge-selection",
       "linksense.local-web-server-policy",
       "linksense.managed-browser-runtime",
+      "linksense.organization-memory",
       "linksense.runtime-identity",
       "linksense.web-site-delivery",
     ]);
@@ -84,6 +85,20 @@ describe("buildTurnInput", () => {
     expect(output?.["linksense.browser-selection"]?.value).toContain("Core browser_use");
     // A text budget catches prompt growth without pretending to measure model usage.
     expect(encode(entries.map((entry) => entry.value).join("\n")).length).toBeLessThanOrEqual(1_400);
+  });
+
+  it.each(["default", "plan"] as const)("scopes current organization memory to each relevant %s turn", (mode) => {
+    const base = { attachments: [], priorityPlugins: [], prioritySkills: [] };
+    for (const userInput of ["商场几点开门？", "再告诉我一次。"]) {
+      const context = buildTurnAdditionalContext({ ...base, userInput }, [], mode)?.["linksense.organization-memory"];
+      expect(context?.kind).toBe("application");
+      expect(context?.value).toContain("Each relevant request");
+      expect(context?.value).toContain("including follow-ups");
+      expect(context?.value).toContain("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching");
+      expect(context?.value).toContain("Use current memory when it answers");
+      expect(context?.value).toContain("unless verification is requested");
+      expect(context?.value).toContain("Earlier results are historical, including when disabled");
+    }
   });
 
   it("clarifies the next outcome difference and allows combined page and automation delivery", () => {

@@ -605,6 +605,10 @@ it.each(["pi", "dsh"] as const)("initializes an empty destination project before
   const first = await childAt(children, 0);
   first.emit({ type: "ready" });
   await vi.waitFor(() => expect(first.messages.map(({ type }) => type)).toEqual(["open", "prompt"]));
+  expect(first.messages[1]).toMatchObject({
+    type: "prompt",
+    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+  });
   const resumeFrom = { type: "resume-session", harnessId: harness, specificationVersion: "harness-v1", data: {} } as const;
   first.emit({ type: "complete", resumeFrom });
   first.close();
@@ -617,6 +621,12 @@ it.each(["pi", "dsh"] as const)("initializes an empty destination project before
   const next = await childAt(children, 1);
 
   expect(next.messages[0]).toMatchObject({ type: "open", workspace: join(home, target), resumeFrom });
+  next.emit({ type: "ready" });
+  await vi.waitFor(() => expect(next.messages[1]?.type).toBe("prompt"));
+  expect(next.messages[1]).toMatchObject({
+    type: "prompt",
+    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+  });
   expect((await stat(join(home, target, "attachments"))).isDirectory()).toBe(true);
   expect(JSON.parse(await readFile(join(taskControl, "workspace.json"), "utf8"))).toBe(target);
   await expect(workspaceManager.readRuntimeGeneration(input.conversationId)).resolves.toBe(input.expectedRuntimeGeneration);
@@ -674,6 +684,12 @@ it.each(["pi", "dsh"] as const)("binds %s planning reads only to regular attachm
   await start("workspace/attachments/shared.txt");
   const child = await childAt(children, 0);
   expect(child.messages[0]).toMatchObject({ readableAttachmentPaths: [join(shared, "shared.txt")] });
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages[1]?.type).toBe("prompt"));
+  expect(child.messages[1]).toMatchObject({
+    type: "prompt",
+    text: expect.stringContaining("mcp__linksense_core__get_full_organization_memory before answering, clarifying, or searching"),
+  });
 });
 
 it("states the missing request when a harness turn carries attachments but no text", async () => {

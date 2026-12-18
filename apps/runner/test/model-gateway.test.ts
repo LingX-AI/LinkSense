@@ -325,15 +325,16 @@ describe("ModelGateway", () => {
       upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
       protocolMode, model: "model-a", toolPolicy: "harness-plan",
     });
-    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "write", "bash", "edit", "apply_patch",
-      "mcp__linksense_core__register_artifact", "mcp__other__search_knowledge_base"]
+    const tools = ["read", "mcp__linksense_core__search_knowledge_base", "mcp__linksense_core__get_full_organization_memory",
+      "mcp__linksense_core__get_organization_memory_entry", "write", "bash", "edit", "apply_patch",
+      "mcp__linksense_core__register_artifact", "mcp__linksense_core__propose_organization_memory_update", "mcp__other__search_knowledge_base"]
       .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
     const response = await requestGateway(gateway, lease.token, {
       model: "model-a", input: [{ role: "user", content: "plan it" }], tools,
       tool_choice: { type: "function", name: "write" },
     });
     expect(response.status).toBe(200);
-    const expected = tools.slice(0, 2).map(tool =>
+    const expected = tools.slice(0, 4).map(tool =>
       protocolMode === "chat_completions_bridge" ? { type: "function", function: { name: tool.name } } : tool);
     expect(received).toMatchObject([{ tools: expected, tool_choice: "auto" }]);
   });

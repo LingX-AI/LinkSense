@@ -2,6 +2,7 @@ import { interactiveFormInstructions } from "./interactive-form-instructions.js"
 import { serializePromptLink } from "./codex/prompt.js";
 import type { RunnerKnowledgeBaseSelection } from "@linksense/shared";
 import { buildKnowledgeSelectionContext } from "./knowledge-selection-context.js";
+import { organizationMemoryGroundingInstructions } from "./organization-memory-tool.js";
 import { applicationIntentInstructions } from "@linksense/shared";
 
 export type TurnContextInput = {
@@ -211,6 +212,10 @@ export function buildTurnAdditionalContext(
       value: `User choice: linksense-browser (cloud) for public web; linksense-local-browser/Core ${browserUseToolName} for existing Chrome/Edge tabs/logins. Check local status; unavailable: /settings/general#browser-extension (install/connect/authorize). No forced choice/silent migration. Keep browser/tab ownership; both allowed. Plan: local read-only; cloud remains available without local setup.`,
     },
     ...buildKnowledgeSelectionContext(context.selectedKnowledgeBases ?? []),
+    "linksense.organization-memory": {
+      kind: "application",
+      value: organizationMemoryGroundingInstructions,
+    },
     "linksense.runtime-identity": {
       kind: "application",
       value: buildRuntimeIdentityInstructions(),
