@@ -6,8 +6,7 @@ import { z } from "zod";
 import {
   AI_HARNESS_TURN_FAILED,
   DEFAULT_AI_HARNESS,
-  alternativeAiHarnessSchema,
-  conversationCollaborationModeSchema,
+  aiHarnessKindSchema,
   conversationFormRecommendationDelayMs,
   conversationFormWaitingPolicySchema,
   conversationFormWaitingPolicyMatchesSchema,
@@ -15,7 +14,6 @@ import {
   conversationFormResponseSemanticsSchema,
   conversationFormRequestedSchema,
   conversationFormUiHintsSchema,
-  conversationTaskKindSchema,
   conversationUserInputQuestionSchema,
   emitInteractiveApplicationCustomEventInputSchema,
   interactiveApplicationManifestSchema,
@@ -27,7 +25,6 @@ import {
   runnerTextDeltaBatchKey,
   isRunnerTextDeltaEvent,
   runnerCodexErrorMessageSchema,
-  threadGoalStatusSchema,
   type RunnerHarnessTurnEvent,
   type RunnerHeartbeat,
 } from "@linksense/shared";
@@ -64,6 +61,7 @@ import { projectRunnerUsageMeasurement } from "../usage/model-usage.js";
 import type { UsageAnalyticsService } from "../usage/service.js";
 import { upsertConversationGoal } from "../conversations/goals.js";
 import { settleManagedGoal } from "../conversations/managed-goals.js";
+import { isVisibleConversationTurn, visibleConversationTurnWhere } from "../conversations/turn-branch.js";
 import { upsertAsyncUserInputRequest } from "./async-user-input.js";
 import type { TaskRecoveryScheduler } from "./recovery-scheduler.js";
 
@@ -161,12 +159,6 @@ type PlanOutputMissingEvent = {
   };
 };
 
-type TerminalProjectionResult = {
-  becameTerminal: boolean;
-  recoveryAttemptId: string | null;
-  planOutputMissingEvent: PlanOutputMissingEvent | null;
-};
-
 class RunningTurnRecoveryCycleError extends Error {
   constructor(readonly reasonCode: string) {
     super(reasonCode);
@@ -197,79 +189,75 @@ export class ConversationEventService {
   async emitInteractiveApplicationCustomEvent(input: {
     ownerId: string;
     conversationId: string;
-    codexTurnId: string;
     event: unknown;
-  }) {
-    const eventInput = emitInteractiveApplicationCustomEventInputSchema.parse(
-      input.event,
-    );
-    const conversation = await this.prisma.conversation.findFirst({
-      where: {
-        id: input.conversationId,
-        ownerId: input.ownerId,
-        archiveStatus: "active",
-      },
-      select: {
-        applicationId: true,
-        codexThreadId: true,
-        interactiveApplicationPackageId: true,
-      },
-    });
-    if (
-      !conversation?.applicationId ||
-      !conversation.codexThreadId ||
-      !conversation.interactiveApplicationPackageId
-    ) {
-      throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
-    }
-    const [turn, package_] = await Promise.all([
-      this.prisma.conversationTurn.findFirst({
-        where: {
-          conversationId: input.conversationId,
-          codexTurnId: input.codexTurnId,
-          status: "running",
-        },
-      }),
-      this.prisma.interactiveApplicationPackage.findFirst({
-        where: {
-          id: conversation.interactiveApplicationPackageId,
-          applicationId: conversation.applicationId,
-        },
-      }),
-    ]);
-    if (!turn || !package_) {
-      throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
-    }
-    const manifest = interactiveApplicationManifestSchema.parse(
-      package_.manifestJson,
-    );
-    const definition = manifest.custom_events.find(
-      (candidate) => candidate.name === eventInput.name,
-    );
-    if (!definition) {
-      throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
-    }
-    const ajv = new Ajv2020({ allErrors: true, strict: false });
-    let validate: ReturnType<Ajv2020["compile"]>;
-    try {
-      validate = ajv.compile(definition.payload_schema);
-    } catch {
-      throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
-    }
-    if (!validate(eventInput.payload)) {
-      throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
-    }
+    serviceSessionId?: string;
+  } & ({ codexTurnId: string } | { projectionTurnId: string; runtimeGeneration: string })) {
+    const eventInput = emitInteractiveApplicationCustomEventInputSchema.parse(input.event);
+    const { ownerId, conversationId, serviceSessionId } = input;
+    const isProjected = "projectionTurnId" in input;
+    if (isProjected && !serviceSessionId) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
 
     const eventId = randomUUID();
     const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversations
+        WHERE id = ${conversationId}::uuid AND owner_id = ${ownerId}::uuid
+        FOR NO KEY UPDATE
+      `;
+      if (locked.length !== 1) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+      const conversation = await tx.conversation.findFirst({
+        where: {
+          id: conversationId, ownerId, archiveStatus: "active",
+          ...(serviceSessionId ? { applicationId: serviceSessionId } : {}),
+          ...(isProjected ? { runtimeGeneration: input.runtimeGeneration } : {}),
+        },
+        select: { applicationId: true, codexThreadId: true, interactiveApplicationPackageId: true },
+      });
+      if (!conversation?.applicationId || !conversation.interactiveApplicationPackageId) {
+        throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+      }
+      const identity = isProjected
+        ? { projectionTurnId: input.projectionTurnId }
+        : conversation.codexThreadId
+          ? { threadId: conversation.codexThreadId, turnId: input.codexTurnId }
+          : null;
+      if (!identity) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+      const [turn, package_] = await Promise.all([
+        tx.conversationTurn.findFirst({
+          where: {
+            conversationId, submittedBy: ownerId, status: "running", interruptRequestedAt: null,
+            ...(isProjected
+              ? { id: input.projectionTurnId, codexThreadId: null, codexTurnId: null }
+              : { codexThreadId: conversation.codexThreadId, codexTurnId: input.codexTurnId }),
+          },
+          select: { id: true },
+        }),
+        tx.interactiveApplicationPackage.findFirst({
+          where: { id: conversation.interactiveApplicationPackageId, applicationId: conversation.applicationId },
+          select: { manifestJson: true },
+        }),
+      ]);
+      if (!turn || !package_) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+      const manifest = interactiveApplicationManifestSchema.parse(package_.manifestJson);
+      const definition = manifest.custom_events.find((candidate) => candidate.name === eventInput.name);
+      if (!definition) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+
+      const ajv = new Ajv2020({ allErrors: true, strict: false });
+      let validate: ReturnType<Ajv2020["compile"]>;
+      try {
+        validate = ajv.compile(definition.payload_schema);
+      } catch {
+        throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+      }
+      if (!validate(eventInput.payload)) throw new AppError("APPLICATION_CUSTOM_EVENT_INVALID");
+
       const sequenceNo = await nextConversationEventSequence(
         tx,
         input.conversationId,
       );
       const params = {
         eventId,
-        threadId: conversation.codexThreadId!,
-        turnId: input.codexTurnId,
+        ...identity,
         name: definition.name,
         eventSchemaVersion: definition.schema_version,
         payload: eventInput.payload,
@@ -350,8 +338,6 @@ export class ConversationEventService {
           AND owner_id = ${ownerId}::uuid
           AND ai_harness = ${input.harness}
           AND runtime_generation = ${input.runtimeGeneration}::uuid
-          AND codex_thread_id IS NULL
-          AND application_id IS NULL
         FOR NO KEY UPDATE
       `;
       if (!branch.length) return { status: "stale" } as const;
@@ -814,9 +800,6 @@ export class ConversationEventService {
       return { accepted: true, ignored: true };
     }
 
-    if (terminalStatus) {
-      await this.confirmTerminalRecovery(conversationId, turn);
-    }
     if (input.visibility === "internal_sanitized") {
       return { accepted: true };
     }
@@ -1369,9 +1352,6 @@ export class ConversationEventService {
       return { accepted: true, ignored: true, reason_code: "STALE_BRANCH" };
     }
 
-    if (terminalStatus && !result.goalContinues) {
-      await this.confirmTerminalRecovery(conversationId, turn);
-    }
     if (result.recoveryAttemptId) {
       await this.conversations
         .recoverContextWindowAttempt(result.recoveryAttemptId)
@@ -2112,22 +2092,6 @@ export class ConversationEventService {
     return { becameTerminal: true, automationOutcome };
   }
 
-  private async confirmTerminalRecovery(
-    conversationId: string,
-    turn: {
-      id: string;
-      submittedBy: string;
-      capabilityGeneration: string;
-    },
-  ): Promise<void> {
-    await this.conversations.runnerForRecovery().confirmRecovery({
-      conversationId,
-      ownerId: turn.submittedBy,
-      projectionTurnId: turn.id,
-      capabilityGeneration: turn.capabilityGeneration,
-    });
-  }
-
   private async settleCompletedAutomationRun(
     tx: Prisma.TransactionClient,
     conversationId: string,
@@ -2345,215 +2309,6 @@ export class ConversationEventService {
     );
   }
 
-  private async reconcileTerminalProjection(
-    conversationId: string,
-    turn: {
-      id: string;
-      codexThreadId: string;
-      codexTurnId: string;
-      submittedBy: string;
-      interruptRequestedAt: Date | null;
-      idempotencyKey: string | null;
-      taskKind: string;
-      collaborationMode: string;
-    },
-    status: "completed" | "failed" | "interrupted",
-    failureMessage: string | null,
-    options: {
-      contextWindowExceeded?: boolean;
-      nativePlanOutputPresent?: boolean;
-    } = {},
-  ): Promise<TerminalProjectionResult> {
-    return this.prisma.$transaction(async (tx) => {
-      const terminalAt = new Date();
-      const attempt = await tx.conversationTurnAttempt.findUnique({
-        where: { codexTurnId: turn.codexTurnId },
-      });
-      if (attempt) {
-        await tx.conversationTurnAttempt.updateMany({
-          where: {
-            id: attempt.id,
-            status: { in: ["pending", "running"] },
-          },
-          data: {
-            status,
-            completedAt: terminalAt,
-            ...(status === "failed"
-              ? {
-                  errorCode: options.contextWindowExceeded
-                    ? "CONTEXT_WINDOW_EXCEEDED"
-                    : "CODEX_TURN_FAILED",
-                  errorMessage: failureMessage,
-                }
-              : {}),
-          },
-        });
-      }
-      if (
-        status === "failed" &&
-        options.contextWindowExceeded &&
-        turn.taskKind === "turn" &&
-        attempt &&
-        attempt.turnId === turn.id &&
-        attempt.attemptNo < MAX_CONTEXT_WINDOW_NATIVE_ATTEMPTS &&
-        turn.interruptRequestedAt === null
-      ) {
-        const recoveryAttempt = await tx.conversationTurnAttempt.upsert({
-          where: {
-            turnId_attemptNo: {
-              turnId: turn.id,
-              attemptNo: attempt.attemptNo + 1,
-            },
-          },
-          create: {
-            turnId: turn.id,
-            attemptNo: attempt.attemptNo + 1,
-            kind: "context_recovery",
-            codexThreadId: turn.codexThreadId,
-            sourceCodexTurnId: turn.codexTurnId,
-            status: "pending",
-            ...(attempt.continuationContextJson !== null
-              ? {
-                  continuationContextJson:
-                    attempt.continuationContextJson as Prisma.InputJsonValue,
-                }
-              : {}),
-          },
-          update: {},
-          select: { id: true, status: true },
-        });
-        if (
-          recoveryAttempt.status === "pending" ||
-          recoveryAttempt.status === "running"
-        ) {
-          return {
-            becameTerminal: false,
-            recoveryAttemptId: recoveryAttempt.id,
-            planOutputMissingEvent: null,
-          };
-        }
-      }
-      const update = await tx.conversationTurn.updateMany({
-        where: { id: turn.id, status: "running" },
-        data: {
-          status,
-          completedAt: status === "interrupted" ? null : terminalAt,
-          ...(status === "interrupted"
-            ? {
-                interruptRequestedAt: turn.interruptRequestedAt ?? terminalAt,
-                interruptedAt: terminalAt,
-              }
-            : {}),
-          ...(status === "failed"
-            ? {
-                errorCode: "CODEX_TURN_FAILED",
-                errorMessage: failureMessage,
-              }
-            : {}),
-        },
-      });
-      if (update.count !== 1) {
-        if (turn.taskKind === "goal") {
-          await tx.conversationGoal.updateMany({
-            where: {
-              conversationId,
-              activeTurnId: turn.id,
-              status: { not: "active" },
-            },
-            data: { activeTurnId: null },
-          });
-        }
-        return {
-          becameTerminal: false,
-          recoveryAttemptId: null,
-          planOutputMissingEvent: null,
-        };
-      }
-      if (turn.taskKind === "goal") {
-        await tx.conversationGoal.updateMany({
-          where: { conversationId, activeTurnId: turn.id },
-          data: { activeTurnId: null },
-        });
-      }
-      await tx.conversationUserInputRequest.updateMany({
-        where: {
-          turnId: turn.id,
-          requestKind: { not: "async_questions" },
-          status: { in: ["pending", "answering"] },
-        },
-        data: {
-          status: "cancelled",
-          resolvedAt: terminalAt,
-          responseContentJson: Prisma.DbNull,
-        },
-      });
-      await settlePreparingPlanReview(
-        tx,
-        conversationId,
-        turn.id,
-        status,
-        terminalAt,
-      );
-      const planOutputMissing =
-        status === "completed" &&
-        !options.nativePlanOutputPresent &&
-        (await this.isPlanOutputMissing(tx, conversationId, turn));
-      if (status !== "completed") await settleMonitoringStop(tx, conversationId, turn);
-      const automationOutcome =
-        status === "completed"
-          ? await this.settleCompletedAutomationRun(
-              tx,
-              conversationId,
-              turn,
-              terminalAt,
-            )
-          : "not_automation";
-      await tx.conversation.update({
-        where: { id: conversationId },
-        data: {
-          lastTurnStatus: status,
-          ...(status === "failed" ||
-          (status === "completed" && automationOutcome !== "empty_result")
-            ? { completionUnread: true }
-            : {}),
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId: turn.submittedBy,
-          action:
-            status === "interrupted"
-              ? "conversation_turn_interrupted"
-              : status === "failed"
-                ? "conversation_turn_failed"
-                : "conversation_turn_completed",
-          targetType: "conversation_turn",
-          targetId: turn.id,
-          result: status === "failed" ? "failure" : "success",
-          metadataJson: {
-            conversation_id: conversationId,
-            source: "codex_thread_reconciliation",
-          },
-        },
-      });
-      if (automationOutcome === "empty_result") {
-        await this.createAutomationEmptyResultEvent(
-          tx,
-          conversationId,
-          turn.id,
-        );
-      }
-      const planOutputMissingEvent = planOutputMissing
-        ? await this.createPlanOutputMissingEvent(tx, conversationId, turn.id)
-        : null;
-      return {
-        becameTerminal: true,
-        recoveryAttemptId: null,
-        planOutputMissingEvent,
-      };
-    });
-  }
-
   private async ingestTitleUpdate(
     conversationId: string,
     input: RunnerEventInput,
@@ -2649,15 +2404,12 @@ export class ConversationEventService {
     rawInput: { conversationId: string; projectionTurnId: string; capabilityGeneration: string },
   ): Promise<ProcessExitRecoveryResult> {
     const conversationId = rawInput.conversationId;
-    let codexRecovery = true;
     try {
       const input = processExitRecoveryInputSchema.parse(rawInput);
-      const conversation = await this.prisma.conversation.findUnique({
-        where: { id: conversationId },
-      });
-      const running = await this.prisma.conversationTurn.findUnique({
-        where: { id: input.projectionTurnId },
-      });
+      const [conversation, running] = await Promise.all([
+        this.prisma.conversation.findUnique({ where: { id: conversationId } }),
+        this.prisma.conversationTurn.findUnique({ where: { id: input.projectionTurnId } }),
+      ]);
       if (
         !conversation ||
         !running ||
@@ -2669,259 +2421,101 @@ export class ConversationEventService {
       if (running.submittedBy !== conversation.ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
       }
-      const harness = conversation.aiHarness ?? DEFAULT_AI_HARNESS;
-      codexRecovery = harness === DEFAULT_AI_HARNESS;
-      if (!codexRecovery) {
-        const alternative = alternativeAiHarnessSchema.safeParse(harness);
-        if (
-          !alternative.success ||
-          conversation.codexThreadId !== null ||
-          running.codexThreadId !== null ||
-          running.codexTurnId !== null
-        ) {
-          throw new AppError("RUNNER_UNAVAILABLE");
-        }
-        if (TERMINAL_TURN_STATUSES.has(running.status)) {
-          await this.runTerminalPostActions(conversationId, running.id, running.submittedBy);
-          if (running.status === "completed" && conversation.titleSource === "fallback") {
-            this.titleRefresh?.schedule(conversationId);
-          }
-          return { outcome: "not_applicable" };
-        }
-        if (running.status !== "running") throw new AppError("RUNNER_UNAVAILABLE");
-        const runtimeGeneration = recoveryRuntimeGenerationSchema.parse(conversation.runtimeGeneration);
-        const { status } = await this.conversations.runnerForRecovery().readHarnessTurnState({
-          conversationId,
-          ownerId: conversation.ownerId,
-          projectionTurnId: running.id,
-          expectedRuntimeGeneration: runtimeGeneration,
-          harness: alternative.data,
-        });
-        // The Worker owns authoritative terminal delivery. Only definitive
-        // loss without a durable terminal is projected here, with no replay.
-        if (status !== "lost") return { outcome: "succeeded" };
-        const receipt = await this.ingestHarnessEvent(conversation.ownerId, conversationId, {
-          harness: alternative.data,
-          turnId: running.id,
-          runtimeGeneration,
-          visibility: "user_visible",
-          eventType: "conversation.status.changed",
-          payload: { schema_version: 1, turn_status: "failed", error_code: AI_HARNESS_TURN_FAILED },
-        });
-        if (!receipt.accepted) throw new AppError("RUNNER_UNAVAILABLE");
-        return { outcome: receipt.ignored ? "not_applicable" : "succeeded" };
-      }
       if (TERMINAL_TURN_STATUSES.has(running.status)) {
-        if (
-          running.status === "completed" &&
-          running.taskKind === "turn" &&
-          running.collaborationMode === "plan"
-        ) {
-          await this.publishPersistedPlanOutputMissingEvent(
-            conversationId,
-            running.id,
-          );
-        }
-        await this.confirmTerminalRecovery(conversationId, running);
-        await this.runTerminalPostActions(
-          conversationId,
-          running.id,
-          running.submittedBy,
-        );
-        if (
-          running.status === "completed" &&
-          conversation.titleSource === "fallback"
-        ) {
+        await this.runTerminalPostActions(conversationId, running.id, running.submittedBy);
+        if (running.status === "completed" && conversation.titleSource === "fallback") {
           this.titleRefresh?.schedule(conversationId);
         }
         return { outcome: "not_applicable" };
       }
-      if (!conversation.codexThreadId || !running.codexThreadId || !running.codexTurnId || running.status !== "running") {
-        throw new AppError("RUNNER_UNAVAILABLE");
-      }
-      const recoveryRuntime = await this.conversations.resolveRecoveryRuntime(
-        conversation.ownerId,
-        {
-          conversationId,
-          capabilityGeneration: running.capabilityGeneration,
-          capabilitiesJson: running.capabilitiesJson,
-          mcpGeneration: running.mcpGeneration,
-          mcpServersJson: running.mcpServersJson,
-          ...(running.model ? { model: running.model } : {}),
-          ...(running.reasoningEffort
-            ? { reasoningEffort: running.reasoningEffort }
-            : {}),
-        },
-        { includeModelTransitionSource: true },
-      );
-      const result = await this.conversations.runnerForRecovery().reconcile({
+      if (running.status !== "running") throw new AppError("RUNNER_UNAVAILABLE");
+      const runtimeGeneration = recoveryRuntimeGenerationSchema.parse(conversation.runtimeGeneration);
+      const harness = aiHarnessKindSchema.parse(conversation.aiHarness ?? DEFAULT_AI_HARNESS);
+      const { status } = await this.conversations.runnerForRecovery().readHarnessTurnState({
         conversationId,
         ownerId: conversation.ownerId,
-        expectedRuntimeGeneration: recoveryRuntimeGenerationSchema.parse(
-          conversation.runtimeGeneration,
-        ),
-        capabilityGeneration: recoveryRuntime.capabilityGeneration,
-        mcpGeneration: recoveryRuntime.mcpGeneration,
-        mcpServers: recoveryRuntime.mcpServers,
-        codexThreadId: conversation.codexThreadId,
-        codexTurnId: running.codexTurnId,
         projectionTurnId: running.id,
-        taskKind: conversationTaskKindSchema.parse(running.taskKind),
-        collaborationMode: conversationCollaborationModeSchema.parse(
-          running.collaborationMode,
-        ),
-        capabilities: recoveryRuntime.capabilities,
-        environment: recoveryRuntime.environment,
-        model: recoveryRuntime.modelRuntime.model,
-        ...(recoveryRuntime.modelTransitionSource
-          ? {
-              modelTransitionSource:
-                recoveryRuntime.modelTransitionSource,
-            }
-          : {}),
-        reasoningEffort: recoveryRuntime.modelRuntime.reasoningEffort,
-        modelProvider: recoveryRuntime.modelRuntime.provider,
+        expectedRuntimeGeneration: runtimeGeneration,
+        harness,
       });
-      const recoveredGoalStatus =
-        running.taskKind === "goal"
-          ? await this.reconcileRecoveredGoalProjection({
-              conversationId,
-              ownerId: conversation.ownerId,
-              codexThreadId: conversation.codexThreadId,
-              projectionTurnId: running.id,
-              goal: result.goal,
-            })
-          : null;
-      const thread = asObject(result.thread);
-      const turns = Array.isArray(thread.turns) ? thread.turns : [];
-      const projectedTurns = turns.map(asObject);
-      const nativeTurn =
-        projectedTurns.find((turn) => turn.id === running.codexTurnId) ??
-        (running.taskKind === "goal"
-          ? [...projectedTurns]
-              .reverse()
-              .find((turn) => nativeRecoveryTurnStatus(turn) !== null)
-          : undefined);
-      if (recoveredGoalStatus === "active") {
+      // The Worker owns authoritative terminal delivery. Only definitive loss
+      // without a durable terminal is projected here, with no replay.
+      if (status !== "lost") return { outcome: "succeeded" };
+      if (running.codexThreadId !== null) {
+        if (harness !== "codex" || conversation.codexThreadId !== running.codexThreadId || !running.codexTurnId) {
+          return { outcome: "not_applicable" };
+        }
+        const event = await this.settleRetiredCodexTurn(running, conversation.ownerId, runtimeGeneration);
+        if (!event) return { outcome: "not_applicable" };
+        await this.redis.publishConversationEvent(conversationId, projectEvent(event, asObject(event.payloadJson)));
+        await this.runTerminalPostActions(conversationId, running.id, running.submittedBy);
         return { outcome: "succeeded" };
       }
-      const nativeStatus =
-        recoveredGoalStatus === "complete"
-          ? "completed"
-          : nativeRecoveryTurnStatus(nativeTurn);
-      if (nativeStatus === "inProgress") {
-        return { outcome: "succeeded" };
-      }
-      if (
-        nativeStatus === "completed" ||
-        nativeStatus === "failed" ||
-        nativeStatus === "interrupted"
-      ) {
-        const terminalProjection = await this.reconcileTerminalProjection(
-          conversationId,
-          { ...running, codexThreadId: running.codexThreadId, codexTurnId: running.codexTurnId },
-          nativeStatus,
-          nativeStatus === "failed"
-            ? nativeTurnFailureMessage(nativeTurn)
-            : null,
-          {
-            contextWindowExceeded:
-              nativeStatus === "failed" &&
-              asObject(nativeTurn?.error).codexErrorInfo ===
-                "contextWindowExceeded",
-            nativePlanOutputPresent: nativeTurnHasCompletedPlanOutput(
-              nativeTurn,
-            ),
-          },
-        );
-        if (terminalProjection.planOutputMissingEvent) {
-          await this.redis.publishConversationEvent(
-            conversationId,
-            projectEvent(
-              terminalProjection.planOutputMissingEvent.event,
-              terminalProjection.planOutputMissingEvent.payload,
-            ),
-          );
-        } else if (
-          nativeStatus === "completed" &&
-          running.taskKind === "turn" &&
-          running.collaborationMode === "plan"
-        ) {
-          await this.publishPersistedPlanOutputMissingEvent(
-            conversationId,
-            running.id,
-          );
-        }
-        await this.confirmTerminalRecovery(conversationId, running);
-        if (terminalProjection.recoveryAttemptId) {
-          await this.conversations.recoverContextWindowAttempt(
-            terminalProjection.recoveryAttemptId,
-          );
-          return { outcome: "succeeded" };
-        }
-        await this.runTerminalPostActions(
-          conversationId,
-          running.id,
-          running.submittedBy,
-        );
-        if (
-          nativeStatus === "completed" &&
-          terminalProjection.becameTerminal
-        ) {
-          this.titleRefresh?.schedule(conversationId);
-        }
-        return { outcome: "succeeded" };
-      }
-      throw new AppError("RUNNER_UNAVAILABLE");
+      const receipt = await this.ingestHarnessEvent(conversation.ownerId, conversationId, {
+        harness,
+        turnId: running.id,
+        runtimeGeneration,
+        visibility: "user_visible",
+        eventType: "conversation.status.changed",
+        payload: { schema_version: 1, turn_status: "failed", error_code: AI_HARNESS_TURN_FAILED },
+      });
+      if (!receipt.accepted) throw new AppError("RUNNER_UNAVAILABLE");
+      return { outcome: receipt.ignored ? "not_applicable" : "succeeded" };
     } catch (error) {
       const reasonCode = runningTurnRecoveryFailureReason(error);
       await this.prisma.auditLog.create({
         data: {
           actorId: null,
-          action: codexRecovery ? "codex_thread_recovery_failed" : "ai_harness_turn_recovery_failed",
+          action: "ai_harness_turn_recovery_failed",
           targetType: "conversation",
           targetId: conversationId,
           result: "failure",
-          metadataJson: { reason_code: codexRecovery ? "CODEX_THREAD_RECOVERY_UNAVAILABLE" : reasonCode },
+          metadataJson: { reason_code: reasonCode },
         },
       });
       return { outcome: "failed", reasonCode };
     }
   }
 
-  private async reconcileRecoveredGoalProjection(input: {
-    conversationId: string;
-    ownerId: string;
-    codexThreadId: string;
-    projectionTurnId: string;
-    goal: unknown;
-  }) {
-    const parsedGoal = runnerCodexGoalSchema.safeParse(input.goal);
-    if (
-      !parsedGoal.success ||
-      parsedGoal.data.threadId !== input.codexThreadId
-    ) {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-    const stored = await this.prisma.$transaction(async (tx) => {
-      if (
-        !(await this.lockActiveConversationBranch(
-          tx,
-          input.conversationId,
-          input.codexThreadId,
-        ))
-      ) {
-        throw new AppError("RUNNER_UNAVAILABLE");
+  private async settleRetiredCodexTurn(turn: ConversationTurn, ownerId: string, runtimeGeneration: string) {
+    const { conversationId, codexThreadId, codexTurnId } = turn;
+    return this.prisma.$transaction(async (tx) => {
+      const branch = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversations
+        WHERE id = ${conversationId}::uuid AND owner_id = ${ownerId}::uuid
+          AND runtime_generation = ${runtimeGeneration}::uuid
+          AND ai_harness = 'codex' AND codex_thread_id = ${codexThreadId}
+        FOR NO KEY UPDATE
+      `;
+      if (branch.length !== 1) return null;
+      const current = await tx.conversationTurn.findUnique({ where: { id: turn.id } });
+      if (current?.conversationId !== conversationId || current.submittedBy !== ownerId ||
+        current.codexThreadId !== codexThreadId || current.codexTurnId !== codexTurnId) return null;
+      const { becameTerminal } = await this.persistTerminalTurn(tx, conversationId, current, "failed", {
+        failureCode: "DEPLOYMENT_STOPPED", settleCodexInteractions: true,
+      });
+      if (!becameTerminal) return null;
+      const settledAt = new Date();
+      await tx.conversationTurnAttempt.updateMany({
+        where: { turnId: turn.id, status: { in: ["pending", "running"] } },
+        data: { status: "failed", completedAt: settledAt, errorCode: "DEPLOYMENT_STOPPED" },
+      });
+      if (current.taskKind === "goal") {
+        await tx.conversationGoal.updateMany({
+          where: { conversationId, ownerId, codexThreadId, activeTurnId: turn.id, status: "active" },
+          data: { status: "paused", activeTurnId: null, continuationAfterTurnId: null, nativeUpdatedAt: settledAt },
+        });
       }
-      return upsertConversationGoal(tx, {
-        conversationId: input.conversationId,
-        ownerId: input.ownerId,
-        goal: parsedGoal.data,
-        activeTurnId:
-          parsedGoal.data.status === "active" ? input.projectionTurnId : null,
+      const sequenceNo = await nextConversationEventSequence(tx, conversationId);
+      return tx.conversationEvent.create({
+        data: {
+          conversationId, turnId: turn.id, sequenceNo,
+          eventType: "conversation.status.changed", visibility: "user_visible",
+          payloadJson: { schema_version: 1, turn_id: turn.id, turn_status: "failed", conversation_execution_status: "failed" },
+          sseEventId: `${conversationId}:${sequenceNo}`,
+        },
       });
     });
-    return threadGoalStatusSchema.parse(stored.status);
   }
 
   recoverRunningTurns(
@@ -3671,6 +3265,11 @@ export class ConversationEventService {
       FROM conversations
       WHERE id = ${conversationId}::uuid
         AND codex_thread_id = ${threadId}
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_turns
+          WHERE conversation_id = conversations.id AND submitted_by = conversations.owner_id
+            AND codex_thread_id IS NULL AND codex_turn_id IS NULL
+        )
       FOR SHARE
     `;
     return rows.length === 1;
@@ -3808,11 +3407,11 @@ async function terminalPlanReviewResolution(
         select: { projectionTurnId: true },
       }),
     ]);
-  const latestTurn = conversation && (conversation.codexThreadId || alternativeAiHarnessSchema.safeParse(conversation.aiHarness).success)
+  const latestTurn = conversation
     ? await tx.conversationTurn.findFirst({
         where: {
           conversationId,
-          codexThreadId: conversation.codexThreadId,
+          ...visibleConversationTurnWhere(conversation),
         },
         orderBy: { sequenceNo: "desc" },
       })
@@ -3823,7 +3422,7 @@ async function terminalPlanReviewResolution(
     !sourceTurn ||
     sourceTurn.conversationId !== conversationId ||
     sourceTurn.collaborationMode !== "plan" ||
-    sourceTurn.codexThreadId !== conversation.codexThreadId ||
+    !isVisibleConversationTurn(conversation, sourceTurn) ||
     latestTurn?.id !== sourceTurn.id ||
     queuedFollowUp ||
     activeIntent
@@ -4278,32 +3877,6 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-}
-
-function nativeTurnHasCompletedPlanOutput(
-  nativeTurn: Record<string, unknown> | undefined,
-): boolean {
-  if (!nativeTurn || !Array.isArray(nativeTurn.items)) return false;
-  return nativeTurn.items.some((value) => {
-    const item = asObject(value);
-    return (
-      item.type === "plan" &&
-      typeof item.text === "string" &&
-      item.text.trim().length > 0
-    );
-  });
-}
-
-function nativeRecoveryTurnStatus(
-  nativeTurn: Record<string, unknown> | undefined,
-): "inProgress" | "completed" | "failed" | "interrupted" | null {
-  const status = nativeTurn?.status;
-  return status === "inProgress" ||
-    status === "completed" ||
-    status === "failed" ||
-    status === "interrupted"
-    ? status
-    : null;
 }
 
 function stableStreamingMessageId(turnId: string): string {

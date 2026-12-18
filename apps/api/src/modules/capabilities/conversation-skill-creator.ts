@@ -293,18 +293,17 @@ export class ConversationSkillCreatorService {
     if (!conversation) throw new AppError("FORBIDDEN");
     const harness = aiHarnessKindSchema.safeParse(conversation.aiHarness);
     if (!harness.success) throw new AppError("FORBIDDEN");
-    const codex = harness.data === "codex";
-    if (
-      (codex && !conversation.codexThreadId) ||
-      (!codex && (conversation.codexThreadId !== null || !z.uuid().safeParse(turnId).success))
-    ) {
-      throw new AppError("FORBIDDEN");
+    const identities = [];
+    if (z.uuid().safeParse(turnId).success) identities.push({ id: turnId, codexThreadId: null, codexTurnId: null });
+    if (harness.data === "codex" && conversation.codexThreadId) {
+      identities.push({ codexThreadId: conversation.codexThreadId, codexTurnId: turnId });
     }
+    const [identity, alternative] = identities;
+    if (!identity) throw new AppError("FORBIDDEN");
     const turn = await this.#prisma.conversationTurn.findFirst({
       where: {
         conversationId,
-        codexThreadId: conversation.codexThreadId,
-        ...(codex ? { codexTurnId: turnId } : { id: turnId, codexTurnId: null }),
+        ...(alternative ? { OR: [identity, alternative] } : identity),
         submittedBy: ownerId,
         status: "running",
         collaborationMode: "default",

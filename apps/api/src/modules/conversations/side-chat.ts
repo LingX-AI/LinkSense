@@ -15,6 +15,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { inspectOfficeAnnotationPrompt, OFFICE_ANNOTATION_PROMPT_MARKER } from "./annotation-prompt.js";
 import { indexStopHookSupersededAssistantMessageIds } from "./message-visibility.js";
+import { visibleConversationTurnWhere } from "./turn-branch.js";
 
 export function projectSideChat(row: {
   id: string;
@@ -30,12 +31,11 @@ export function projectSideChat(row: {
 
 export async function buildSideChatReference(
   db: PrismaClient,
-  parent: { id: string; title: string; codexThreadId: string | null },
+  parent: { id: string; title: string; codexThreadId: string | null; ownerId: string },
   selection: SideChatSelection,
 ): Promise<SideChatReference> {
-  if (!parent.codexThreadId) throw new AppError("VALIDATION_ERROR");
   const activeTurns = await db.conversationTurn.findMany({
-    where: { conversationId: parent.id, codexThreadId: parent.codexThreadId },
+    where: { conversationId: parent.id, ...visibleConversationTurnWhere(parent) },
     select: { id: true },
   });
   const activeTurnIds = activeTurns.map(turn => turn.id);

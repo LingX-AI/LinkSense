@@ -1,4 +1,4 @@
-import { alternativeAiHarnessSchema, runtimeAiHarnessHeader, runtimeWorkspaceHeader, userWorkspacePathSchema } from "@linksense/shared";
+import { aiHarnessKindSchema, runtimeAiHarnessHeader, runtimeWorkspaceHeader, userWorkspacePathSchema } from "@linksense/shared";
 import { runtimePlacementForWorkspace } from "../lib/user-runtime-paths.js";
 import { settleManagedGoal } from "../modules/conversations/managed-goals.js";
 import { settleMonitoringRunStop } from "../modules/automations/monitoring.js";
@@ -29,7 +29,7 @@ const interruptTargetSchema = z.object({
   ownerId: z.uuid(),
   turnId: z.string().min(1),
   projection: z.object({
-    harness: alternativeAiHarnessSchema,
+    harness: aiHarnessKindSchema,
     runtimeGeneration: z.uuid(),
     workspacePath: userWorkspacePathSchema,
   }).optional(),
@@ -64,7 +64,7 @@ export async function listDeploymentInterruptTargets(
       if (turn.codexTurnId !== null) return [{ conversationId, ownerId, turnId: turn.codexTurnId }];
       const branch = branchById.get(conversationId);
       if (!branch || branch.ownerId !== ownerId) return [];
-      const harness = alternativeAiHarnessSchema.safeParse(branch.aiHarness);
+      const harness = aiHarnessKindSchema.safeParse(branch.aiHarness);
       if (!harness.success) return [];
       const placement = runtimePlacementForWorkspace(ownerId, branch.workspaceRelPath);
       if (placement.serviceSessionId) return [];

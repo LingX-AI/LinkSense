@@ -7,6 +7,8 @@ import {
   publicKnowledgeManagementSchema,
   publicKnowledgeConversationDetailSchema,
   publicKnowledgeConversationPageSchema,
+  limitPublicKnowledgeOutput,
+  publicKnowledgeConversationHistoryMaxBytes,
   publicKnowledgeTurnSchema,
   publicQaCitationSchema,
   type PublicKnowledgeSettings,
@@ -201,6 +203,7 @@ export class PublicKnowledgeService {
       settings.model,
       settings.reasoning_effort,
       keepsSelection ? "persisted" : "requested",
+      "codex",
     );
     if (!this.deps.knowledge || !this.deps.retrieve)
       throw new AppError("KNOWLEDGE_PROCESSING_UNAVAILABLE");
@@ -942,12 +945,13 @@ export class PublicKnowledgeService {
         definition.model,
         definition.reasoningEffort,
         "persisted",
+        "codex",
       );
       const history = await prisma.publicKnowledgeTurn.findMany({
         where: { conversationId, status: "completed" },
-        orderBy: { createdAt: "desc" },
-        take: 3,
-        select: { inputText: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 20,
+        select: { inputText: true, outputText: true },
       });
       await this.deps.progress.step(conversationId, turn.id, "started");
       let evidence: Awaited<ReturnType<NonNullable<typeof retrieve>>>;
@@ -956,7 +960,7 @@ export class PublicKnowledgeService {
           ownerId: current.application.ownerId,
           knowledgeBaseIds: definition.knowledgeBaseIds,
           query: [
-            ...history.reverse().map((item) => item.inputText),
+            ...history.slice(0, 3).reverse().map((item) => item.inputText),
             turn.inputText,
           ]
             .join("\n")
@@ -997,6 +1001,18 @@ export class PublicKnowledgeService {
         definition.capabilities,
       );
       lease.assertCurrent();
+      const historyLines: string[] = [];
+      let historyBudget = publicKnowledgeConversationHistoryMaxBytes;
+      for (const previous of history) {
+        // shortcut: bound each saved answer when seeding a new session, raise only with a larger prompt budget.
+        const line = JSON.stringify({
+          question: previous.inputText,
+          answer: limitPublicKnowledgeOutput(previous.outputText, 8_000),
+        });
+        historyBudget -= Buffer.byteLength(line) + 1;
+        if (historyBudget < 0) break;
+        historyLines.push(line);
+      }
       dispatched = true;
       const result = await runner.runPublicKnowledgeTurn({
         applicationId: current.application.id,
@@ -1004,6 +1020,7 @@ export class PublicKnowledgeService {
         operationId: turn.id,
         threadId: current.conversation.codexThreadId,
         instructions: `${answerPolicy}\n\n${definition.instructions}`,
+        ...(historyLines.length ? { conversationHistory: historyLines.reverse().join("\n") } : {}),
         skills,
         inputText: JSON.stringify({
           question: turn.inputText,

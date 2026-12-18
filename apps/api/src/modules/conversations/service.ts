@@ -5,13 +5,13 @@ import {
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
   workerColdStartTimeoutMs,
   type AiHarnessKind,
-  type AlternativeAiHarness,
   type RunnerStartResult,
 } from "@linksense/shared";
 import { settleCancelledAutomationPending, monitoringInstructionsForStart } from "../automations/monitoring.js";
 import { projectInteractiveTaskState } from "./interactive-task-state.js";
 import { prepareTaskReferences } from "./task-references.js";
 import { indexStopHookSupersededAssistantMessageIds } from "./message-visibility.js";
+import { isVisibleConversationTurn, visibleConversationTurnSql, visibleConversationTurnWhere } from "./turn-branch.js";
 import { buildSideChatReference, prepareConversationReference, projectSideChat } from "./side-chat.js";
 import { type SideChat, type SideChatReference, type SideChatSelection } from "@linksense/shared";
 import { prepareApplicationAnnotation, assertApplicationAnnotationBinding, validateApplicationAnnotationSnapshot } from "./application-annotation.js";
@@ -25,7 +25,7 @@ import { applicationDistributionChannelSchema, type ApplicationDistributionChann
 import { executionPrincipalStatus, assertExecutionPrincipalActive, lockExecutionPrincipal } from "../../lib/execution-principal.js";
 import { assertUserRuntimeLeaseCurrent, withUserRuntimeLease } from "../../lib/user-runtime-lease.js";
 import { bindTaskLatency, measureTaskStage, startTaskStage } from "../../lib/task-latency.js";
-import { regenerationIdempotencyKey, type RunnerStartSettled } from "@linksense/shared";
+import type { RunnerStartSettled } from "@linksense/shared";
 import { runtimePlacementForWorkspace } from "../../lib/user-runtime-paths.js";
 import { assertApplicationRuntimeCurrent } from "../applications/runtime-version.js";
 import type { ApplicationRuntimeConfiguration } from "../applications/service.js";
@@ -45,9 +45,6 @@ import {
   type RunnerStartInput,
   type RunnerCapability,
   type RunnerClient,
-  type RunnerGoalRuntimeInput,
-  type RunnerGoalClearInput,
-  type RunnerSubAgentReadRuntimeInput,
 } from "../../adapters/runner.js";
 import type { LinkSenseRedis } from "../../adapters/redis.js";
 import { lockOwnedProject } from "../projects/repository.js";
@@ -107,9 +104,6 @@ import {
   knowledgeBaseIdsSchema,
   modelAutoCompactTokenLimitFor,
   reasoningEffortSchema,
-  referencedRunnerCodexSubAgentKeys,
-  runnerCodexItemSchema,
-  runnerCodexPreviewLimits,
   runtimeMcpServerSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -156,13 +150,6 @@ import {
   OFFICE_ANNOTATION_PROMPT_MARKER,
 } from "./annotation-prompt.js";
 import {
-  forkBaseTitle,
-  forkedConversationTitle,
-  isValidForkedThreadHistory,
-  remapForkedFileReferences,
-  remapForkedJson,
-} from "./fork.js";
-import {
   goalResumeIdempotencyKey,
   projectConversationGoal,
   upsertConversationGoal,
@@ -172,7 +159,7 @@ import { canResumeGoal, continuationKey, projectManagedGoal } from "./managed-go
 import { respondToAsyncUserInput } from "./async-user-input.js";
 import { respondToFormUserInput } from "./form-user-input.js";
 import { buildReasoningEventsQuery } from "./reasoning-events-query.js";
-import { forkImageFileBinding, includeReferencedImageAttachments, referencedImageTurnIds } from "./image-preview-files.js";
+import { includeReferencedImageAttachments } from "./image-preview-files.js";
 import { START_INTENT_UNSETTLED_RELEASE_MILLISECONDS } from "./start-intent-policy.js";
 
 export type ExecutionCapability = RunnerCapability & {
@@ -186,13 +173,6 @@ export type ExecutionCapability = RunnerCapability & {
 const EMPTY_MCP_GENERATION =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const SKILL_USAGE_SOURCE_NAMESPACE = "6c0f0e31-433c-4b11-b32a-7e27a2e56f49";
-const nativeSubAgentItemEventPayloadSchema = z.object({
-  schema_version: z.literal(2),
-  source: z.literal("codex_app_server"),
-  method: z.enum(["item/started", "item/completed"]),
-  params: z.object({ item: runnerCodexItemSchema }),
-});
-
 export type ApplicationTurnConfiguration = ApplicationRuntimeConfiguration;
 
 export interface ConversationApplicationResolver {
@@ -743,21 +723,6 @@ const persistedTurnRecoveryStateSchema = z.strictObject({
   model: z.string().min(1).max(240).nullable().optional(),
   reasoningEffort: reasoningEffortSchema.nullable().optional(),
 });
-const contextWindowContinuationContextSchema = z.strictObject({
-  collaboration_mode: conversationCollaborationModeSchema.default("default"),
-  require_final_response: z.boolean().default(false),
-  application_instructions: z.string().max(20_000).nullable().default(null),
-  selected_knowledge_base_count: z.number().int().nonnegative().default(0),
-  priority_capability_ids: z.array(capabilitySelectionIdSchema).default([]),
-});
-const CONTEXT_WINDOW_CONTINUATION_INPUT = [
-  "<linksense_context_window_recovery>",
-  "The previous native turn stopped only because the model context window was exceeded.",
-  "Continue the same task from the current persisted conversation and workspace state.",
-  "Do not repeat commands, file edits, tool calls, or other actions that are already complete.",
-  "First inspect the retained context and current state, then finish all remaining work.",
-  "</linksense_context_window_recovery>",
-].join("\n");
 const PLAN_IMPLEMENTATION_INPUT = "Implement the plan.";
 type TurnStartIntentAttachment = z.infer<
   typeof turnStartIntentAttachmentSchema
@@ -891,7 +856,7 @@ export class ConversationService {
   private async modelRuntimeForUser(
     userId: string,
     conversationId?: string,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     if (!this.modelRuntimeSettings) {
       throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED");
@@ -911,7 +876,7 @@ export class ConversationService {
     model: string,
     reasoningEffort: ResolvedModelRuntime["reasoningEffort"],
     source?: ModelSelectionSource,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     if (!this.modelRuntimeSettings) {
       throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED");
@@ -942,7 +907,6 @@ export class ConversationService {
   private async modelRuntimeForIntent(
     intent: TurnStartIntent,
   ): Promise<ResolvedModelRuntime> {
-    const alternativeHarness = intent.aiHarness === "codex" ? undefined : intent.aiHarness;
     if (intent.model && intent.reasoningEffort) {
       return this.modelRuntimeForSelection(
         intent.ownerId,
@@ -950,10 +914,43 @@ export class ConversationService {
         intent.model,
         intent.reasoningEffort,
         "persisted",
-        alternativeHarness,
+        intent.aiHarness,
       );
     }
-    return this.modelRuntimeForUser(intent.ownerId, intent.conversationId, alternativeHarness);
+    return this.modelRuntimeForUser(intent.ownerId, intent.conversationId, intent.aiHarness);
+  }
+
+  private async runnerConversationHistory(
+    ownerId: string,
+    conversationId: string,
+    currentTurnId: string,
+  ): Promise<string | undefined> {
+    const messages = await this.prisma.$queryRaw<Array<{ role: string; contentText: string }>>(Prisma.sql`
+      SELECT message.role, message.content_text AS "contentText"
+      FROM conversation_messages AS message
+      JOIN conversations AS c ON c.id = message.conversation_id
+      JOIN conversation_turns AS turn ON turn.id = message.turn_id AND turn.conversation_id = c.id
+      WHERE c.id = ${conversationId}::uuid AND c.owner_id = ${ownerId}::uuid
+        AND turn.id <> ${currentTurnId}::uuid AND message.role IN ('user', 'assistant')
+        AND ${visibleConversationTurnSql("c", "turn")}
+      ORDER BY message.sequence_no DESC
+      LIMIT 80
+    `);
+    const retained: string[] = [];
+    let characters = 0;
+    const maxCharacters = 120_000;
+    for (const message of messages) {
+      if (!message.contentText.trim()) continue;
+      const line = JSON.stringify({
+        role: message.role,
+        text: message.contentText,
+      });
+      if (characters + line.length > maxCharacters) break;
+      retained.push(line);
+      characters += line.length;
+    }
+    if (retained.length === 0) return undefined;
+    return retained.reverse().join("\n");
   }
 
   private async withObservedAutoCompaction(
@@ -1118,9 +1115,6 @@ export class ConversationService {
       if (existing && existing.ownerId !== ownerId) {
         throw new AppError("CONVERSATION_NOT_FOUND");
       }
-      if ((existing ? conversationHarness(existing) : await this.resolveDefaultAiHarness()) !== "codex") {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
-      }
       if (!existing) {
         reservationRevision = crypto.randomUUID();
         const reserved = await this.redis.reserveConversationPrewarm(
@@ -1132,7 +1126,6 @@ export class ConversationService {
         }
       }
     } else {
-      if (await this.resolveDefaultAiHarness() !== "codex") throw new AppError("AI_HARNESS_UNSUPPORTED");
       reservationRevision = crypto.randomUUID();
       const reserved = await this.redis.reserveConversationPrewarm(
         { ownerId, conversationId, reservationRevision, projectId: input.projectId, collaborationMode: input.collaborationMode },
@@ -1193,73 +1186,18 @@ export class ConversationService {
     // A reservation only prepares an unclaimed task. Once claimed, the normal
     // task path resolves the current application, mode, and authorization.
     if (reservation ? existing !== null : existing === null) return;
-    if ((existing ? conversationHarness(existing) : await this.resolveDefaultAiHarness()) !== "codex") return;
     if (reservation && input.projectId) await this.assertPrewarmProject(input.ownerId, input.projectId);
     const placement = runtimePlacementForWorkspace(input.ownerId, existing?.workspaceRelPath
       ?? projectWorkspaceRelativePath(input.ownerId, input.projectId ?? null));
-    const applicationRuntime = await this.applicationRuntimeForConversation(
-      input.ownerId,
-      existing?.applicationId,
-      existing?.applicationChannel,
-    );
-    // Publish the mount boundary first, then overlap the cheap claimable
-    // directory with capability preparation and Worker startup.
     await this.preflight.ensureUserHome(input.ownerId, placement.serviceSessionId);
-    const [resolved, modelRuntime, executionConcurrency, runtime] = await Promise.all([
-      this.preflight.resolve({
-        userId: input.ownerId,
-        conversationId: input.conversationId,
-        priorityCapabilityIds: [],
-        ...applicationCapabilityScope(applicationRuntime, placement.serviceSessionId),
-      }),
-      applicationRuntime?.model && applicationRuntime.reasoningEffort
-        ? this.modelRuntimeForSelection(input.ownerId, input.conversationId,
-            applicationRuntime.model, applicationRuntime.reasoningEffort, "persisted")
-        : this.modelRuntimeForUser(
-        input.ownerId,
-        existing ? input.conversationId : undefined,
-      ),
-      this.executionConcurrencyForStart(),
-      this.runner.prepareRuntime(input.conversationId, input.ownerId, placement.workspacePath, placement.serviceSessionId),
-    ]);
+    await this.runner.prepareRuntime(
+      input.conversationId,
+      input.ownerId,
+      placement.workspacePath,
+      placement.serviceSessionId,
+    );
     assertCurrent();
     if (reservation && !(await this.redis.isConversationPrewarmCurrent(reservation))) return;
-    if (reservation && input.projectId) await this.assertPrewarmProject(input.ownerId, input.projectId);
-    const collaborationMode = existing
-      ? conversationCollaborationModeSchema.parse(existing.collaborationMode)
-      : input.collaborationMode;
-    const modelTransitionSource = existing
-      ? await this.modelTransitionSourceForConversation(
-          input.conversationId,
-          modelRuntime.model,
-          existing.codexThreadId,
-        )
-      : null;
-    await this.runner.prewarmConversation({
-      conversationId: input.conversationId,
-      projectionTurnId: crypto.randomUUID(),
-      appServerProcessLimit:
-        executionConcurrency.runner_app_server_process_limit,
-      ownerId: input.ownerId,
-      expectedRuntimeGeneration: runtime.runtimeGeneration,
-      capabilityGeneration: resolved.capabilityGeneration,
-      mcpGeneration: resolved.mcpGeneration ?? EMPTY_MCP_GENERATION,
-      mcpServers: resolved.mcpServers ?? [],
-      codexThreadId: existing?.codexThreadId ?? null,
-      ...(modelTransitionSource ? { modelTransitionSource } : {}),
-      collaborationMode,
-      context: {
-        userInput: "",
-        attachments: [],
-        priorityPlugins: [],
-        prioritySkills: [],
-      },
-      capabilities: projectRunnerCapabilities(resolved.capabilities),
-      environment: resolved.environment ?? {},
-      model: modelRuntime.model,
-      reasoningEffort: modelRuntime.reasoningEffort,
-      modelProvider: modelRuntime.provider,
-    }, placement);
   }
 
   async resolveRecoveryRuntime(
@@ -1345,94 +1283,22 @@ export class ConversationService {
     const goal = await this.prisma.conversationGoal.findFirst({
       where: { conversationId, ownerId },
     });
-    if (!goal || (goal.codexThreadId === null) !== isAlternativeConversation(conversation)) {
+    if (!goal || (goal.codexThreadId !== null && goal.codexThreadId !== conversation.codexThreadId)) {
       throw new AppError("CONFLICT");
     }
     return goal;
   }
 
-  private async buildGoalRuntimeInput(
+  private async migrateLegacyCodexGoal(
     ownerId: string,
     conversationId: string,
     goal: ConversationGoalRow,
-    projectionTurnId?: string,
-  ): Promise<RunnerGoalRuntimeInput> {
-    const conversation = await this.assertOwner(ownerId, conversationId);
-    if (!goal.codexThreadId || conversation.codexThreadId !== goal.codexThreadId) {
-      throw new AppError("CONFLICT");
-    }
-    const selectedTurnId = projectionTurnId ?? goal.activeTurnId;
-    const activeTurn = selectedTurnId
-      ? await this.prisma.conversationTurn.findFirst({
-          where: {
-            id: selectedTurnId,
-            conversationId,
-            codexThreadId: goal.codexThreadId,
-          },
-        })
-      : null;
-    const projectionTurn =
-      activeTurn ??
-      (await this.prisma.conversationTurn.findFirst({
-        where: { conversationId, codexThreadId: goal.codexThreadId },
-        orderBy: { sequenceNo: "desc" },
-      }));
-    if (!projectionTurn) throw new AppError("CONFLICT");
-    const runtime = await this.resolveRecoveryRuntime(ownerId, {
-      conversationId,
-      capabilityGeneration: projectionTurn.capabilityGeneration,
-      capabilitiesJson: projectionTurn.capabilitiesJson,
-      mcpGeneration: projectionTurn.mcpGeneration,
-      mcpServersJson: projectionTurn.mcpServersJson,
-      model: projectionTurn.model,
-      reasoningEffort: projectionTurn.reasoningEffort,
+  ): Promise<void> {
+    if (goal.codexThreadId === null) return;
+    await this.prisma.conversationGoal.updateMany({
+      where: { conversationId, ownerId, codexThreadId: goal.codexThreadId },
+      data: { codexThreadId: null, nativeUpdatedAt: new Date() },
     });
-    return {
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: conversation.runtimeGeneration,
-      capabilityGeneration: runtime.capabilityGeneration,
-      mcpGeneration: runtime.mcpGeneration,
-      mcpServers: runtime.mcpServers,
-      codexThreadId: goal.codexThreadId,
-      projectionTurnId: projectionTurn.id,
-      capabilities: runtime.capabilities,
-      environment: runtime.environment,
-      model: runtime.modelRuntime.model,
-      reasoningEffort: runtime.modelRuntime.reasoningEffort,
-      modelProvider: runtime.modelRuntime.provider,
-    };
-  }
-
-  private async buildGoalClearInput(
-    ownerId: string,
-    conversationId: string,
-    goal: ConversationGoalRow,
-  ): Promise<RunnerGoalClearInput> {
-    const conversation = await this.assertOwner(ownerId, conversationId);
-    if (!goal.codexThreadId || conversation.codexThreadId !== goal.codexThreadId) {
-      throw new AppError("CONFLICT");
-    }
-    const projectionTurn = await this.prisma.conversationTurn.findFirst({
-      where: { conversationId, codexThreadId: goal.codexThreadId },
-      orderBy: { sequenceNo: "desc" },
-      select: { id: true },
-    });
-    if (!projectionTurn) throw new AppError("CONFLICT");
-    const modelRuntime = await this.modelRuntimeForUser(
-      ownerId,
-      conversationId,
-    );
-    return {
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: conversation.runtimeGeneration,
-      codexThreadId: goal.codexThreadId,
-      projectionTurnId: projectionTurn.id,
-      model: modelRuntime.model,
-      reasoningEffort: modelRuntime.reasoningEffort,
-      modelProvider: modelRuntime.provider,
-    };
   }
 
   async recoverStartIntents(): Promise<void> {
@@ -1521,223 +1387,21 @@ export class ConversationService {
   async recoverContextWindowAttempt(
     attemptId: string,
   ): Promise<"missing" | "pending" | "running" | "terminal"> {
-    const initial = await this.prisma.conversationTurnAttempt.findUnique({
+    const attempt = await this.prisma.conversationTurnAttempt.findUnique({
       where: { id: attemptId },
-      select: { turnId: true },
+      select: { id: true, kind: true, status: true },
     });
-    if (!initial) return "missing";
-    const initialTurn = await this.prisma.conversationTurn.findUnique({
-      where: { id: initial.turnId },
-      select: { conversationId: true },
+    if (!attempt) return "missing";
+    if (attempt.status === "running") return "running";
+    if (attempt.status !== "pending") return "terminal";
+    if (attempt.kind !== "context_recovery") throw new AppError("CONFLICT");
+    // Native Codex context recovery cannot migrate into a Harness checkpoint.
+    // Close the legacy attempt once without issuing a new execution attempt.
+    await this.prisma.conversationTurnAttempt.updateMany({
+      where: { id: attempt.id, status: "pending" },
+      data: { status: "interrupted", completedAt: new Date() },
     });
-    if (!initialTurn) return "missing";
-
-    const lock = await this.acquireConversationLock(initialTurn.conversationId);
-    try {
-      const attempt = await this.prisma.conversationTurnAttempt.findUnique({
-        where: { id: attemptId },
-      });
-      if (!attempt || attempt.turnId !== initial.turnId) return "missing";
-      if (attempt.status === "running") return "running";
-      if (attempt.status !== "pending") return "terminal";
-      if (
-        attempt.kind !== "context_recovery" ||
-        attempt.attemptNo !== 2 ||
-        !attempt.sourceCodexTurnId ||
-        attempt.codexTurnId
-      ) {
-        throw new AppError("CONFLICT");
-      }
-      const sourceCodexTurnId = attempt.sourceCodexTurnId;
-
-      const [turn, conversation, sourceAttempt] = await Promise.all([
-        this.prisma.conversationTurn.findUnique({
-          where: { id: attempt.turnId },
-        }),
-        this.prisma.conversation.findUnique({
-          where: { id: initialTurn.conversationId },
-        }),
-        this.prisma.conversationTurnAttempt.findUnique({
-          where: {
-            turnId_attemptNo: { turnId: attempt.turnId, attemptNo: 1 },
-          },
-        }),
-      ]);
-      if (
-        !turn ||
-        !conversation ||
-        turn.conversationId !== conversation.id ||
-        turn.status !== "running" ||
-        turn.submittedBy !== conversation.ownerId ||
-        !conversation.codexThreadId ||
-        attempt.codexThreadId !== conversation.codexThreadId ||
-        turn.codexTurnId !== sourceCodexTurnId
-      ) {
-        await this.prisma.conversationTurnAttempt.updateMany({
-          where: { id: attempt.id, status: "pending" },
-          data: { status: "interrupted", completedAt: new Date() },
-        });
-        return "terminal";
-      }
-
-      const persistedState = persistedTurnRecoveryStateSchema.parse({
-        conversationId: conversation.id,
-        capabilityGeneration: turn.capabilityGeneration,
-        capabilitiesJson: turn.capabilitiesJson,
-        mcpGeneration: turn.mcpGeneration,
-        mcpServersJson: turn.mcpServersJson,
-        model: turn.model,
-        reasoningEffort: turn.reasoningEffort,
-      });
-      const [runtime, capabilityEvents, executionConcurrency] = await Promise.all([
-        this.resolveRecoveryRuntime(conversation.ownerId, persistedState),
-        this.prisma.conversationEvent.findMany({
-          where: {
-            conversationId: conversation.id,
-            turnId: turn.id,
-            eventType: "conversation.capability.attached",
-          },
-          orderBy: { sequenceNo: "asc" },
-          select: { payloadJson: true },
-        }),
-        this.executionConcurrencyForStart(),
-      ]);
-      const storedContext = contextWindowContinuationContextSchema.safeParse(
-        sourceAttempt?.continuationContextJson,
-      );
-      const continuationContext = storedContext.success
-        ? storedContext.data
-        : {
-            collaboration_mode: conversationCollaborationModeSchema.parse(
-              turn.collaborationMode,
-            ),
-            require_final_response: false,
-            application_instructions: null,
-            selected_knowledge_base_count: jsonStringArray(
-              turn.knowledgeBaseIdsJson,
-            ).length,
-            priority_capability_ids: priorityCapabilityIdsFromEvents(
-              capabilityEvents.map((event) => event.payloadJson),
-            ),
-          };
-      const started = await this.runner.startTurn({
-        conversationId: conversation.id,
-        collaborationMode: conversationCollaborationModeSchema.parse(
-          turn.collaborationMode,
-        ),
-        projectionTurnId: attempt.id,
-        appServerProcessLimit:
-          executionConcurrency.runner_app_server_process_limit,
-        eventProjectionTurnId: turn.id,
-        ownerId: conversation.ownerId,
-        expectedRuntimeGeneration: z
-          .uuid()
-          .parse(conversation.runtimeGeneration),
-        capabilityGeneration: runtime.capabilityGeneration,
-        mcpGeneration: runtime.mcpGeneration,
-        mcpServers: runtime.mcpServers,
-        codexThreadId: conversation.codexThreadId,
-        context: {
-          userInput: CONTEXT_WINDOW_CONTINUATION_INPUT,
-          ...(turn.idempotencyKey?.startsWith("automation:") ? { automationExecution: true as const } : {}),
-          ...(continuationContext.require_final_response
-            ? { requireFinalResponse: true }
-            : {}),
-          ...(continuationContext.application_instructions
-            ? {
-                applicationInstructions:
-                  continuationContext.application_instructions,
-              }
-            : {}),
-          selectedKnowledgeBases: await resolveRunnerKnowledgeSelection(
-            this.prisma,
-            this.knowledgeStore,
-            conversation.ownerId,
-            jsonStringArray(turn.knowledgeBaseIdsJson),
-          ),
-          attachments: [],
-          priorityPlugins: runnerPriorityCapabilities(
-            continuationContext.priority_capability_ids,
-            persistedState.capabilitiesJson,
-            "plugin",
-          ),
-          prioritySkills: runnerPriorityCapabilities(
-            continuationContext.priority_capability_ids,
-            persistedState.capabilitiesJson,
-            "skill",
-          ),
-        },
-        capabilities: runtime.capabilities,
-        environment: runtime.environment,
-        model: runtime.modelRuntime.model,
-        reasoningEffort: runtime.modelRuntime.reasoningEffort,
-        modelProvider: runtime.modelRuntime.provider,
-      });
-      if ("harness" in started || started.codexThreadId !== conversation.codexThreadId) {
-        throw new AppError("CONFLICT");
-      }
-
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id
-          FROM conversation_turns
-          WHERE id = ${turn.id}::uuid
-          FOR UPDATE
-        `;
-        const currentAttempt = await tx.conversationTurnAttempt.findUnique({
-          where: { id: attempt.id },
-        });
-        if (
-          currentAttempt?.status === "running" &&
-          currentAttempt.codexTurnId === started.codexTurnId
-        ) {
-          return;
-        }
-        if (
-          !currentAttempt ||
-          currentAttempt.status !== "pending" ||
-          currentAttempt.codexTurnId !== null
-        ) {
-          throw new AppError("CONFLICT");
-        }
-        const bound = await tx.conversationTurnAttempt.updateMany({
-          where: { id: attempt.id, status: "pending", codexTurnId: null },
-          data: {
-            codexThreadId: started.codexThreadId,
-            codexTurnId: started.codexTurnId,
-            status: "running",
-            startedAt: new Date(),
-          },
-        });
-        const projected = await tx.conversationTurn.updateMany({
-          where: {
-            id: turn.id,
-            conversationId: conversation.id,
-            status: "running",
-            codexTurnId: sourceCodexTurnId,
-          },
-          data: { codexTurnId: started.codexTurnId },
-        });
-        if (bound.count !== 1 || projected.count !== 1) {
-          throw new AppError("CONFLICT");
-        }
-        await tx.auditLog.create({
-          data: {
-            actorId: turn.submittedBy,
-            action: "codex_context_window_recovery_started",
-            targetType: "conversation_turn",
-            targetId: turn.id,
-            result: "success",
-            metadataJson: { attempt_no: attempt.attemptNo },
-          },
-        });
-      });
-      return "running";
-    } finally {
-      await this.redis
-        .releaseConversationLock(initialTurn.conversationId, lock)
-        .catch(() => undefined);
-    }
+    return "terminal";
   }
 
   async settleStartOperation(
@@ -2058,6 +1722,11 @@ export class ConversationService {
           intent.ownerId,
           intent.knowledgeBaseIdsJson,
         ),
+        await this.runnerConversationHistory(
+          intent.ownerId,
+          intent.conversationId,
+          intent.projectionTurnId,
+        ),
       ),
     );
   }
@@ -2207,11 +1876,7 @@ export class ConversationService {
     ]);
     const selected = rows.slice(0, input.limit);
     const ids = selected.map((row) => row.id);
-    const currentThreadIds = new Map(
-      selected.flatMap((row) =>
-        row.codexThreadId ? [[row.id, row.codexThreadId] as const] : [],
-      ),
-    );
+    const selectedById = new Map(selected.map((row) => [row.id, row]));
     const [
       running,
       pending,
@@ -2224,7 +1889,7 @@ export class ConversationService {
     ] = await Promise.all([
       this.prisma.conversationTurn.findMany({
         where: { conversationId: { in: ids }, status: "running" },
-        select: { conversationId: true, codexThreadId: true },
+        select: { conversationId: true, codexThreadId: true, codexTurnId: true, submittedBy: true },
       }),
       this.prisma.pendingRequest.findMany({
         where: { conversationId: { in: ids } },
@@ -2266,10 +1931,10 @@ export class ConversationService {
     ]);
     const runningIds = new Set(
       running
-        .filter(
-          (row) =>
-            currentThreadIds.get(row.conversationId) === row.codexThreadId,
-        )
+        .filter((turn) => {
+          const conversation = selectedById.get(turn.conversationId);
+          return conversation && isVisibleConversationTurn(conversation, turn);
+        })
         .map((row) => row.conversationId),
     );
     const pendingIds = new Set(pending.map((row) => row.conversationId));
@@ -2339,19 +2004,12 @@ export class ConversationService {
   private async findLatestPlanOutputMissingConversationIds(
     conversations: readonly Pick<
       ConversationProjection,
-      "id" | "codexThreadId"
+      "id" | "codexThreadId" | "ownerId"
     >[],
   ): Promise<ReadonlySet<string>> {
-    const activeBranches = conversations.flatMap((conversation) =>
-      conversation.codexThreadId
-        ? [
-            {
-              conversationId: conversation.id,
-              codexThreadId: conversation.codexThreadId,
-            },
-          ]
-        : [],
-    );
+    const activeBranches = conversations.flatMap((conversation) => conversation.codexThreadId
+      ? [{ conversationId: conversation.id, ...visibleConversationTurnWhere(conversation) }]
+      : []);
     if (activeBranches.length === 0) return new Set();
 
     const latestTurns = await this.prisma.conversationTurn.findMany({
@@ -2468,8 +2126,7 @@ export class ConversationService {
               ON message_turn.id = message.turn_id
             WHERE message.conversation_id = c.id
               AND message_turn.conversation_id = c.id
-              AND (message_turn.codex_thread_id = c.codex_thread_id OR
-                (c.ai_harness IN ('pi', 'dsh') AND message_turn.codex_thread_id IS NULL AND message_turn.codex_turn_id IS NULL))
+              AND ${visibleConversationTurnSql("c", "message_turn")}
               AND message.content_text NOT LIKE '[LinkSense presentation annotation]%'
               AND NOT (
                 message.content_text LIKE '用户要求：%'
@@ -2507,8 +2164,7 @@ export class ConversationService {
                   SELECT 1 FROM conversation_turns AS file_turn
                   WHERE file_turn.id = file.turn_id
                     AND file_turn.conversation_id = c.id
-                    AND (file_turn.codex_thread_id = c.codex_thread_id OR
-                      (c.ai_harness IN ('pi', 'dsh') AND file_turn.codex_thread_id IS NULL AND file_turn.codex_turn_id IS NULL))
+                    AND ${visibleConversationTurnSql("c", "file_turn")}
                 )
               )
               AND strpos(lower(file.filename), lower(${input.search})) > 0
@@ -2516,8 +2172,7 @@ export class ConversationService {
           OR EXISTS (
             SELECT 1 FROM conversation_turns AS turn
             WHERE turn.conversation_id = c.id
-              AND (turn.codex_thread_id = c.codex_thread_id OR
-                (c.ai_harness IN ('pi', 'dsh') AND turn.codex_thread_id IS NULL AND turn.codex_turn_id IS NULL))
+              AND ${visibleConversationTurnSql("c", "turn")}
               AND (
                 strpos(lower(coalesce(turn.error_code, '')), lower(${input.search})) > 0
                 OR strpos(lower(coalesce(turn.error_message, '')), lower(${input.search})) > 0
@@ -2532,8 +2187,7 @@ export class ConversationService {
                   SELECT 1 FROM conversation_turns AS event_turn
                   WHERE event_turn.id = event.turn_id
                     AND event_turn.conversation_id = c.id
-                    AND (event_turn.codex_thread_id = c.codex_thread_id OR
-                      (c.ai_harness IN ('pi', 'dsh') AND event_turn.codex_thread_id IS NULL AND event_turn.codex_turn_id IS NULL))
+                    AND ${visibleConversationTurnSql("c", "event_turn")}
                 )
               )
               AND event.event_type IN (
@@ -2574,22 +2228,16 @@ export class ConversationService {
     conversationId: string,
   ): Promise<ConversationSources> {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    const alternativeHarness = isAlternativeConversation(conversation);
-    if (!conversation.codexThreadId && !alternativeHarness) return { items: [] };
     const turns = await this.prisma.conversationTurn.findMany({
-      where: {
-        conversationId,
-        codexThreadId: conversation.codexThreadId,
-        ...(alternativeHarness ? { codexTurnId: null } : {}),
-      },
+      where: { conversationId, ...visibleConversationTurnWhere(conversation) },
       select: { id: true },
     });
     const turnIds = turns.map((turn) => turn.id);
     if (!turnIds.length) return { items: [] };
-    const reviews = alternativeHarness ? [] : await this.prisma.conversationPlanReview.findMany({
+    const reviews = conversation.codexThreadId ? await this.prisma.conversationPlanReview.findMany({
       where: { conversationId, sourceTurnId: { in: turnIds } },
       select: { sourceTurnId: true },
-    });
+    }) : [];
     const reviewTurns = new Set(reviews.map((review) => review.sourceTurnId));
     const hookEvents = reviewTurns.size
       ? await this.prisma.conversationEvent.findMany({
@@ -2637,16 +2285,10 @@ export class ConversationService {
     historyQuery?: ConversationHistoryQuery,
   ) {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    const turns = conversation.codexThreadId || isAlternativeConversation(conversation)
-      ? await this.prisma.conversationTurn.findMany({
-          where: {
-            conversationId,
-            codexThreadId: conversation.codexThreadId,
-            ...(isAlternativeConversation(conversation) ? { codexTurnId: null } : {}),
-          },
-          orderBy: { sequenceNo: "asc" },
-        })
-      : [];
+    const turns = await this.prisma.conversationTurn.findMany({
+      where: { conversationId, ...visibleConversationTurnWhere(conversation) },
+      orderBy: { sequenceNo: "asc" },
+    });
     const activeTurnIds = turns.map((turn) => turn.id);
     // Full snapshots (sharing and embedded sessions) use the same projection;
     // the task reader requests a bounded window of complete turns.
@@ -3419,7 +3061,6 @@ export class ConversationService {
   async openSideChat(ownerId: string, conversationId: string, selection: SideChatSelection): Promise<SideChat> {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const parent = await this.assertOwner(ownerId, conversationId);
-      if (isAlternativeConversation(parent)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (parent.sideChatParentId) throw new AppError("CONFLICT");
       const roles = await readConversationDevelopmentRoles(this.prisma, ownerId, [parent]);
       if (roles.has(parent.id)) throw new AppError("CONFLICT");
@@ -3432,6 +3073,7 @@ export class ConversationService {
       ) return existing;
       const reference = await buildSideChatReference(this.prisma, {
         id: parent.id,
+        ownerId,
         title: projectTaskTitle(parent.title, parent.titleSource),
         codexThreadId: parent.codexThreadId,
       }, selection);
@@ -3789,12 +3431,7 @@ export class ConversationService {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const harness = conversationHarness(conversation);
-      if (harness !== "codex" && (
-        conversation.applicationId ||
-        (conversation.collaborationMode === "plan" && aiHarnessCapabilities(harness).plan === "unsupported") ||
-        submissionOfficeAnnotation(input) ||
-        input.idempotencyKey?.startsWith("automation:")
-      )) {
+      if (conversation.collaborationMode === "plan" && aiHarnessCapabilities(harness).plan === "unsupported") {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       const collaborationMode = conversationCollaborationModeSchema.parse(
@@ -4477,338 +4114,10 @@ export class ConversationService {
   }
 
   async acceptCompaction(
-    ownerId: string,
-    conversationId: string,
-    idempotencyKey: string,
-    context: AuditContext,
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, idempotencyKey: string, context: AuditContext]
   ): Promise<TurnStartReceipt> {
-    return this.withActiveUserRuntimeLease(ownerId, async () => {
-      const normalizedKey = idempotencyKey.trim();
-      if (normalizedKey.length === 0 || normalizedKey.length > 120) {
-        throw new AppError("VALIDATION_ERROR");
-      }
-      const harness = conversationHarness(await this.assertOwner(ownerId, conversationId));
-      if (aiHarnessCapabilities(harness).compact === "unsupported") {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
-      }
-      const alternativeHarness = harness === "codex" ? undefined : harness;
-
-      const lock = await this.acquireConversationLock(conversationId);
-      try {
-        const projectionTurnId = deterministicUuid(
-          conversationId,
-          `compact-start:${normalizedKey}`,
-        );
-        const existingTurn = await this.prisma.conversationTurn.findUnique({
-          where: { id: projectionTurnId },
-        });
-        if (existingTurn) {
-          if (
-            existingTurn.conversationId !== conversationId ||
-            existingTurn.submittedBy !== ownerId ||
-            (harness === "pi" && (existingTurn.codexThreadId !== null || existingTurn.codexTurnId !== null)) ||
-            existingTurn.taskKind !== "compact" ||
-            existingTurn.idempotencyKey !== normalizedKey
-          ) {
-            throw new AppError("CONFLICT");
-          }
-          return startReceipt(existingTurn.id, "running");
-        }
-
-        const activeIntentRow =
-          await this.prisma.conversationTurnStartIntent.findUnique({
-            where: { conversationId },
-          });
-        if (activeIntentRow) {
-          const activeIntent = parseTurnStartIntent(activeIntentRow);
-          if (
-            activeIntent.projectionTurnId !== projectionTurnId ||
-            activeIntent.ownerId !== ownerId ||
-            activeIntent.aiHarness !== harness ||
-            activeIntent.taskKind !== "compact" ||
-            activeIntent.idempotencyKey !== normalizedKey
-          ) {
-            throw new AppError("CONVERSATION_COMPACTION_UNAVAILABLE");
-          }
-          if (activeIntent.runnerStatus === "runner_succeeded") {
-            const projection = await this.publishStartProjection(
-              activeIntent,
-              await this.startedTurnForSucceededIntent(activeIntent),
-            );
-            return startReceipt(projection.created.id, "running");
-          }
-          if (activeIntent.runnerStatus === "prepared") {
-            const operation = await this.runner.inspectStartOperation(
-              conversationId,
-              projectionTurnId,
-              ownerId,
-            );
-            assertMatchingStartOperation(activeIntent, operation);
-            if (
-              operation?.status === "starting" ||
-              operation?.status === "succeeded"
-            ) {
-              this.trackAcceptedStartRecovery(projectionTurnId);
-              return startReceipt(projectionTurnId, "starting");
-            }
-          }
-          throw new RunnerStartOperationUncertainError();
-        }
-
-        const source = await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT id
-            FROM conversations
-            WHERE id = ${conversationId}::uuid
-            FOR UPDATE
-          `;
-          const [
-            conversation,
-            latestTurn,
-            runningCount,
-            startIntent,
-          ] = await Promise.all([
-            tx.conversation.findUnique({ where: { id: conversationId } }),
-            tx.conversationTurn.findFirst({
-              where: { conversationId },
-              orderBy: { sequenceNo: "desc" },
-            }),
-            tx.conversationTurn.count({
-              where: { conversationId, status: "running" },
-            }),
-            tx.conversationTurnStartIntent.findUnique({
-              where: { conversationId },
-              select: { projectionTurnId: true },
-            }),
-          ]);
-          if (
-            !conversation ||
-            conversation.ownerId !== ownerId ||
-            conversation.archiveStatus !== "active" ||
-            (harness === "codex" && !conversation.codexThreadId)
-          ) {
-            throw new AppError("CONVERSATION_NOT_FOUND");
-          }
-          if (
-            !latestTurn ||
-            !TERMINAL_TURN_STATUSES.includes(
-              latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
-            ) ||
-            latestTurn.codexThreadId !== conversation.codexThreadId ||
-            conversationHarness(conversation) !== harness ||
-            (harness === "pi" && !await piJournalCanCompact(tx, conversation, latestTurn)) ||
-            runningCount > 0 ||
-            startIntent
-          ) {
-            throw new AppError("CONVERSATION_COMPACTION_UNAVAILABLE");
-          }
-          return { conversation, latestTurn };
-        });
-
-        await this.creditLimits?.assertCanStartTask(ownerId);
-        const persistedState = persistedTurnRecoveryStateSchema.parse({
-          conversationId,
-          capabilityGeneration: source.latestTurn.capabilityGeneration,
-          capabilitiesJson: source.latestTurn.capabilitiesJson,
-          mcpGeneration: source.latestTurn.mcpGeneration,
-          mcpServersJson: source.latestTurn.mcpServersJson,
-          model: source.latestTurn.model,
-          reasoningEffort: source.latestTurn.reasoningEffort,
-        });
-        const [runtime, modelRuntime, applicationRuntime] = await Promise.all([
-          this.runner.prepareRuntime(conversationId, ownerId),
-          persistedState.model && persistedState.reasoningEffort
-            ? this.modelRuntimeForSelection(
-                ownerId,
-                conversationId,
-                persistedState.model,
-                persistedState.reasoningEffort,
-                "persisted",
-                alternativeHarness,
-              )
-            : this.modelRuntimeForUser(ownerId, conversationId, alternativeHarness),
-          this.applicationRuntimeForConversation(
-            ownerId,
-            source.conversation.applicationId,
-            source.conversation.applicationChannel,
-          ),
-        ]);
-        const refreshed = await this.prisma.conversation.updateMany({
-          where: {
-            id: conversationId,
-            ownerId,
-            codexThreadId: source.conversation.codexThreadId,
-            aiHarness: harness,
-            runtimeGeneration: source.conversation.runtimeGeneration,
-          },
-          data: {
-            agentsTemplateVersion: runtime.agentsTemplateVersion,
-            runtimeGeneration: runtime.runtimeGeneration,
-          },
-        });
-        if (refreshed.count !== 1) {
-          throw new AppError("CONVERSATION_COMPACTION_UNAVAILABLE");
-        }
-
-        const executionConcurrency = await this.executionConcurrencyForStart();
-        let startIntent = await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT id
-            FROM conversations
-            WHERE id = ${conversationId}::uuid
-            FOR UPDATE
-          `;
-          const [
-            conversation,
-            latestTurn,
-            runningCount,
-            existingIntent,
-          ] = await Promise.all([
-            tx.conversation.findUnique({ where: { id: conversationId } }),
-            tx.conversationTurn.findFirst({
-              where: { conversationId },
-              orderBy: { sequenceNo: "desc" },
-            }),
-            tx.conversationTurn.count({
-              where: { conversationId, status: "running" },
-            }),
-            tx.conversationTurnStartIntent.findUnique({
-              where: { conversationId },
-              select: { projectionTurnId: true },
-            }),
-          ]);
-          if (
-            !conversation ||
-            conversation.ownerId !== ownerId ||
-            conversation.archiveStatus !== "active" ||
-            conversation.codexThreadId !== source.conversation.codexThreadId ||
-            conversation.applicationId !== source.conversation.applicationId ||
-            conversation.runtimeGeneration !== runtime.runtimeGeneration ||
-            latestTurn?.id !== source.latestTurn.id ||
-            !TERMINAL_TURN_STATUSES.includes(
-              latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
-            ) ||
-            latestTurn.codexThreadId !== conversation.codexThreadId ||
-            conversationHarness(conversation) !== harness ||
-            (harness === "pi" && !await piJournalCanCompact(tx, conversation, latestTurn)) ||
-            runningCount > 0 ||
-            existingIntent
-          ) {
-            throw new AppError("CONVERSATION_COMPACTION_UNAVAILABLE");
-          }
-
-          return parseTurnStartIntent(
-            await tx.conversationTurnStartIntent.create({
-              data: {
-                projectionTurnId,
-                ownerId,
-                conversationId,
-                ...(alternativeHarness ? { aiHarness: alternativeHarness } : {}),
-                runtimeGeneration: runtime.runtimeGeneration,
-                capabilityGeneration: persistedState.capabilityGeneration,
-                mcpGeneration: persistedState.mcpGeneration,
-                model: modelRuntime.model,
-                reasoningEffort: modelRuntime.reasoningEffort,
-                applicationId: applicationRuntime?.applicationId ?? null,
-                applicationUpdatedAt:
-                  applicationRuntime?.applicationUpdatedAt ?? null,
-                applicationInstructions: applicationRuntime?.instructions ?? null,
-                inputText: "",
-                taskKind: "compact",
-                collaborationMode: conversationCollaborationModeSchema.parse(
-                  harness === "pi" ? conversation.collaborationMode : latestTurn.collaborationMode,
-                ),
-                goalObjective: null,
-                goalTokenBudget: null,
-                priorityCapabilityIdsJson: [],
-                knowledgeBaseIdsJson: [],
-                capabilitiesJson: persistedState.capabilitiesJson,
-                mcpServersJson: persistedState.mcpServersJson,
-                credentialUsageReceiptsJson: [],
-                mcpCredentialUsageReceiptsJson: [],
-                attachmentsJson: [],
-                messageDisplayJson: Prisma.DbNull,
-                submitMode: "normal",
-                idempotencyKey: normalizedKey,
-                preservesStagedAttachments: true,
-                pendingRequestId: null,
-                planReviewId: null,
-                planReviewAction: null,
-                regenerationJson: Prisma.DbNull,
-                auditIpAddress: context.ipAddress ?? null,
-                auditUserAgent: context.userAgent ?? null,
-                runnerStatus: "slot_pending",
-              },
-            }),
-          );
-        });
-
-        const acquired = await this.redis.acquireTurnSlot(
-          conversationId,
-          projectionTurnId,
-          ownerId,
-          executionConcurrency.max_concurrent_conversations,
-        );
-        if (!acquired.capacityReady || !acquired.acquired) {
-          await this.prisma.conversationTurnStartIntent.deleteMany({
-            where: {
-              projectionTurnId,
-              ownerId,
-              conversationId,
-              runnerStatus: "slot_pending",
-            },
-          });
-          throw new AppError(
-            acquired.capacityReady
-              ? "CONVERSATION_OVERLOADED"
-              : "RUNNER_UNAVAILABLE",
-          );
-        }
-
-        try {
-          startIntent = await this.markStartIntentSlotAcquired(startIntent);
-        } catch {
-          throw new RunnerStartOperationUncertainError();
-        }
-
-        try {
-          await this.runner.acceptStartTurn(
-            buildRunnerStartInputFromIntent(
-              startIntent,
-              source.conversation.codexThreadId,
-              persistedState.capabilitiesJson,
-              {},
-              modelRuntime,
-              null,
-              executionConcurrency,
-              [],
-            ),
-          );
-          this.trackAcceptedStartRecovery(projectionTurnId);
-          return startReceipt(projectionTurnId, "starting");
-        } catch (error) {
-          if (!(error instanceof RunnerStartOperationUncertainError)) {
-            try {
-              const releasing =
-                await this.markStartIntentForRelease(startIntent);
-              await this.finishReleasePendingStartIntent(
-                releasing,
-                error instanceof AppError && error.code === "TURN_START_CLOSED"
-                  ? "TURN_START_CLOSED"
-                  : "RUNNER_UNAVAILABLE",
-              );
-            } catch {
-              throw new RunnerStartOperationUncertainError();
-            }
-          }
-          throw error;
-        }
-      } finally {
-        await this.redis
-          .releaseConversationLock(conversationId, lock)
-          .catch(() => undefined);
-      }
-    });
+    await this.assertOwner(ownerId, conversationId);
+    throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
 
   async getGoal(
@@ -4860,23 +4169,6 @@ export class ConversationService {
     return stored;
   }
 
-  private async updateCodexGoal(
-    ownerId: string,
-    conversationId: string,
-    goal: ConversationGoalRow,
-    input: GoalUpdateInput,
-  ): Promise<ConversationGoalRow> {
-    const runtime = await this.buildGoalRuntimeInput(ownerId, conversationId, goal);
-    const updated = await this.runner.setGoal({
-      ...runtime,
-      ...(input.objective !== undefined ? { objective: input.objective.trim() } : {}),
-      ...(input.tokenBudget !== undefined ? { tokenBudget: input.tokenBudget } : {}),
-      ...(input.status !== undefined ? { status: input.status } : {}),
-    });
-    if (input.status !== undefined && updated.status !== input.status) throw new AppError("CONFLICT");
-    return this.prisma.$transaction((tx) => upsertConversationGoal(tx, { conversationId, ownerId, goal: updated }));
-  }
-
   async updateGoal(
     ownerId: string,
     conversationId: string,
@@ -4886,10 +4178,14 @@ export class ConversationService {
     return this.withActiveUserRuntimeLease(ownerId, async () => {
       const lock = await this.acquireConversationLock(conversationId);
       try {
-        const goal = await this.requireConversationGoal(
+        let goal = await this.requireConversationGoal(
           ownerId,
           conversationId,
         );
+        if (goal.codexThreadId !== null) {
+          await this.migrateLegacyCodexGoal(ownerId, conversationId, goal);
+          goal = { ...goal, codexThreadId: null };
+        }
         const objective = input.objective?.trim();
         if (
           objective !== undefined &&
@@ -4897,9 +4193,12 @@ export class ConversationService {
         ) {
           throw new AppError("VALIDATION_ERROR");
         }
-        const stored = goal.codexThreadId === null
-          ? await this.updateManagedGoal(ownerId, conversationId, input, context)
-          : await this.updateCodexGoal(ownerId, conversationId, goal, input);
+        const stored = await this.updateManagedGoal(
+          ownerId,
+          conversationId,
+          input,
+          context,
+        );
         await this.audit.write({
           ...context,
           actorId: ownerId,
@@ -4977,10 +4276,9 @@ export class ConversationService {
       let lockTransferred = false;
       try {
         const conversation = await this.assertOwner(ownerId, conversationId);
-        const goal = await this.requireConversationGoal(
-          ownerId,
-          conversationId,
-        );
+        const existing = await this.requireConversationGoal(ownerId, conversationId);
+        await this.migrateLegacyCodexGoal(ownerId, conversationId, existing);
+        const goal = { ...existing, codexThreadId: null };
         if (afterTurnId) {
           if (!canResumeGoal(goal, afterTurnId)) return;
           const intent = await this.prisma.conversationTurnStartIntent.findUnique({ where: { conversationId } });
@@ -4998,7 +4296,7 @@ export class ConversationService {
         const runningGoalTurn = await this.prisma.conversationTurn.findFirst({
           where: {
             conversationId,
-            codexThreadId: goal.codexThreadId,
+            ...visibleConversationTurnWhere(conversation),
             taskKind: "goal",
             status: "running",
           },
@@ -5012,40 +4310,11 @@ export class ConversationService {
           throw new AppError("CONFLICT");
         }
         if (runningGoalTurn) {
-          const runtime = await this.buildGoalRuntimeInput(
-            ownerId,
-            conversationId,
-            goal,
-            runningGoalTurn.id,
-          );
-          const updated = await this.runner.setGoal({
-            ...runtime,
-            status: "active",
-          });
-          await this.prisma.$transaction((tx) =>
-            upsertConversationGoal(tx, {
-              conversationId,
-              ownerId,
-              goal: updated,
-              activeTurnId: runningGoalTurn.id,
-            }),
-          );
-          await this.audit.write({
-            ...context,
-            actorId: ownerId,
-            action: "conversation_goal_resumed",
-            targetType: "conversation_goal",
-            targetId: conversationId,
-            result: "success",
-            metadata: { conversation_id: conversationId },
-          });
-          return startReceipt(runningGoalTurn.id, "running");
+          throw new AppError("CONFLICT");
         }
         const priorityCapabilityIds: string[] = [];
         const selected = jsonStringArray(conversation.selectedKnowledgeBaseIdsJson);
-        const knowledgeBaseIds = goal.codexThreadId === null
-          ? await this.validateKnowledgeBaseSelection(ownerId, selected)
-          : selected;
+        const knowledgeBaseIds = await this.validateKnowledgeBaseSelection(ownerId, selected);
         lockTransferred = true;
         return this.startTurnInternal(
           ownerId,
@@ -5104,14 +4373,10 @@ export class ConversationService {
           await this.assertOwner(ownerId, conversationId);
           return { cleared: false };
         }
-        let cleared = true;
+        const cleared = true;
         if (goal.codexThreadId === null) {
-          const conversation = await this.assertOwner(ownerId, conversationId);
-          if (!isAlternativeConversation(conversation)) throw new AppError("CONFLICT");
+          await this.assertOwner(ownerId, conversationId);
           await this.updateManagedGoal(ownerId, conversationId, { status: "paused" }, context);
-        } else {
-          const runtime = await this.buildGoalClearInput(ownerId, conversationId, goal);
-          cleared = await this.runner.clearGoal(runtime);
         }
         await this.prisma.conversationGoal.deleteMany({
           where: { conversationId, ownerId },
@@ -5222,234 +4487,18 @@ export class ConversationService {
     throw new AppError("CONFLICT");
   }
 
-  private async findProjectedRegeneration(
-    conversationId: string,
-    regenerationMessageId: string,
-    idempotencyKey: string,
-    inputText: string,
-  ) {
-    const turn = await this.prisma.conversationTurn.findFirst({
-      where: { conversationId, idempotencyKey },
-    });
-    if (!turn) return null;
-    const [message, capabilityEvents] = await Promise.all([
-      this.prisma.conversationMessage.findFirst({
-        where: { conversationId, turnId: turn.id, role: "user" },
-        orderBy: { sequenceNo: "asc" },
-      }),
-      this.prisma.conversationEvent.findMany({
-        where: {
-          conversationId,
-          turnId: turn.id,
-          eventType: "conversation.capability.attached",
-        },
-        orderBy: { sequenceNo: "asc" },
-      }),
-    ]);
-    const requestHash = turnIdempotencyRequestHash({
-      inputText,
-      messageDisplay: null,
-      submitMode: "manual_retry",
-      priorityCapabilityIds: priorityCapabilityIdsFromEvents(
-        capabilityEvents.map((event) => event.payloadJson),
-      ),
-      knowledgeBaseIds: jsonStringArray(turn.knowledgeBaseIdsJson),
-      preservesStagedAttachments: false,
-      pendingRequestId: null,
-      regenerationMessageId,
-      taskKind: "turn",
-      collaborationMode: conversationCollaborationModeSchema.parse(
-        turn.collaborationMode,
-      ),
-      goalObjective: null,
-      goalTokenBudget: null,
-    });
-    if (
-      turn.submitMode !== "manual_retry" ||
-      turn.idempotencyRequestHash !== requestHash ||
-      !message ||
-      message.contentText !== inputText
-    ) {
-      throw new AppError("CONFLICT");
-    }
-    return projectTurn(turn);
-  }
-
   async regenerate(
-    ownerId: string,
-    conversationId: string,
-    messageId: string,
-    input: { inputText: string; idempotencyKey: string },
-    context: AuditContext,
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, messageId: string, input: { inputText: string; idempotencyKey: string }, context: AuditContext]
   ): Promise<ReturnType<typeof projectTurn>> {
-    return this.regenerateInternal(
-      ownerId,
-      conversationId,
-      messageId,
-      input,
-      context,
-      false,
-    ) as Promise<ReturnType<typeof projectTurn>>;
+    await this.assertOwner(ownerId, conversationId);
+    throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
 
   async acceptRegeneration(
-    ownerId: string,
-    conversationId: string,
-    messageId: string,
-    input: { inputText: string; idempotencyKey: string },
-    context: AuditContext,
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, messageId: string, input: { inputText: string; idempotencyKey: string }, context: AuditContext]
   ): Promise<TurnStartReceipt> {
-    return this.regenerateInternal(
-      ownerId,
-      conversationId,
-      messageId,
-      input,
-      context,
-      true,
-    ) as Promise<TurnStartReceipt>;
-  }
-
-  private async regenerateInternal(
-    ownerId: string,
-    conversationId: string,
-    messageId: string,
-    input: { inputText: string; idempotencyKey: string },
-    context: AuditContext,
-    returnWhenAccepted: boolean,
-  ) {
-    return this.withActiveUserRuntimeLease(ownerId, async () => {
-      const owned = await this.assertOwner(ownerId, conversationId);
-      if (isAlternativeConversation(owned)) {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
-      }
-      const inputText = input.inputText.trim();
-      if (inputText.length === 0) throw new AppError("VALIDATION_ERROR");
-      const scopedIdempotencyKey = regenerationIdempotencyKey(messageId, input.idempotencyKey);
-      const existingProjection = await this.findProjectedRegeneration(
-        conversationId,
-        messageId,
-        scopedIdempotencyKey,
-        inputText,
-      );
-      if (existingProjection) {
-        return returnWhenAccepted
-          ? startReceipt(existingProjection.id, "running")
-          : existingProjection;
-      }
-
-      const lock = await this.acquireConversationLock(conversationId, "turn-start");
-      let startOwnsLock = false;
-      try {
-        const conversation = await this.assertOwner(ownerId, conversationId);
-        if (!conversation.codexThreadId) throw new AppError("CONFLICT");
-
-        const repeatedProjection = await this.findProjectedRegeneration(
-          conversationId,
-          messageId,
-          scopedIdempotencyKey,
-          inputText,
-        );
-        if (repeatedProjection) {
-          return returnWhenAccepted
-            ? startReceipt(repeatedProjection.id, "running")
-            : repeatedProjection;
-        }
-
-        const pendingCount = await this.prisma.pendingRequest.count({
-          where: { conversationId },
-        });
-        if (pendingCount > 0) throw new AppError("CONFLICT");
-
-        const latestTurn = await this.prisma.conversationTurn.findFirst({
-          where: {
-            conversationId,
-            codexThreadId: conversation.codexThreadId,
-          },
-          orderBy: { sequenceNo: "desc" },
-        });
-        if (
-          !latestTurn ||
-          !latestTurn.codexThreadId ||
-          !latestTurn.codexTurnId ||
-          !TERMINAL_TURN_STATUSES.includes(
-            latestTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
-          )
-        ) {
-          throw new AppError("CONFLICT");
-        }
-
-        const firstUserMessage =
-          await this.prisma.conversationMessage.findFirst({
-            where: {
-              conversationId,
-              turnId: latestTurn.id,
-              role: "user",
-            },
-            orderBy: { sequenceNo: "asc" },
-          });
-        if (!firstUserMessage || firstUserMessage.id !== messageId) {
-          throw new AppError("CONFLICT");
-        }
-
-        const capabilityEvents = await this.prisma.conversationEvent.findMany({
-          where: {
-            conversationId,
-            turnId: latestTurn.id,
-            eventType: "conversation.capability.attached",
-          },
-          orderBy: { sequenceNo: "asc" },
-        });
-        const priorityCapabilityIds = priorityCapabilityIdsFromEvents(
-          capabilityEvents.map((event) => event.payloadJson),
-        );
-        const regeneration: RegenerationSource = {
-          messageId,
-          turnId: latestTurn.id,
-          turnSequenceNo: latestTurn.sequenceNo,
-          codexThreadId: latestTurn.codexThreadId,
-          codexTurnId: latestTurn.codexTurnId,
-        };
-
-        startOwnsLock = true;
-        const submission: TurnSubmission = {
-          inputText,
-          collaborationMode: conversationCollaborationModeSchema.parse(
-            latestTurn.collaborationMode,
-          ),
-          priorityCapabilityIds,
-          knowledgeBaseIds: jsonStringArray(latestTurn.knowledgeBaseIdsJson),
-          idempotencyKey: scopedIdempotencyKey,
-          submitMode: "manual_retry",
-        };
-        return returnWhenAccepted
-          ? await this.startTurnInternal(
-              ownerId,
-              conversationId,
-              submission,
-              context,
-              undefined,
-              lock,
-              regeneration,
-              true,
-            )
-          : await this.startTurnInternal(
-              ownerId,
-              conversationId,
-              submission,
-              context,
-              undefined,
-              lock,
-              regeneration,
-              false,
-            );
-      } finally {
-        if (!startOwnsLock) {
-          await this.redis
-            .releaseConversationLock(conversationId, lock)
-            .catch(() => undefined);
-        }
-      }
-    });
+    await this.assertOwner(ownerId, conversationId);
+    throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
 
   async steer(
@@ -5506,7 +4555,11 @@ export class ConversationService {
         // A lost HTTP response can be recovered from its persisted message
         // even when the original turn has since ended. Never submit a new
         // instruction to that finished turn.
-        if (harness === "pi" && (!piTurnIsRunning(turn) || !await piSessionControlAllowed(this.prisma, owned))) {
+        if (
+          "harness" in target &&
+          (!piTurnIsRunning(turn) ||
+            (harness === "pi" && !await piSessionControlAllowed(this.prisma, owned)))
+        ) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
         const accepted = await this.runner.steer({
@@ -5797,7 +4850,7 @@ export class ConversationService {
         return {
           operationId: pending.steerOperationId,
           turnId: turn.id,
-          inspectOnly: input.harness === "pi",
+          inspectOnly: "harness" in target,
           target,
           text: pending.inputText,
           event: null,
@@ -5847,11 +4900,12 @@ export class ConversationService {
       ) {
         throw new AppError("TURN_STEER_REQUEST_FAILED");
       }
-      if (input.harness === "pi") {
+      if ("harness" in target) {
         const conversation = await tx.conversation.findUnique({ where: { id: input.conversationId } });
         if (!conversation || conversation.ownerId !== input.ownerId ||
           pending.collaborationMode !== "default" || pending.idempotencyKey?.startsWith("automation:") ||
-          !piTurnIsRunning(running) || !await piSessionControlAllowed(tx, conversation)) {
+          !piTurnIsRunning(running) ||
+          (input.harness === "pi" && !await piSessionControlAllowed(tx, conversation))) {
           throw new AppError("TURN_STEER_REQUEST_FAILED");
         }
       }
@@ -6157,23 +5211,15 @@ export class ConversationService {
       throw new AppError("TURN_INTERRUPT_REQUEST_FAILED");
     }
     let interrupt: RunnerTurnInterruptResult;
-    if (isAlternativeConversation(conversation) && turn.codexTurnId === null && turn.codexThreadId === null) {
-      // A Pi/DSH turn has no native thread; only its durable start operation can be fenced.
+    if (turn.codexTurnId === null && turn.codexThreadId === null) {
+      // Harness turns have no native thread; only their durable start operation
+      // can be fenced.
       interrupt = await this.runner.interruptStartOperation(
         conversationId,
         turn.id,
         ownerId,
         conversation.runtimeGeneration,
       );
-    } else if (turn.codexTurnId) {
-      interrupt = turn.taskKind === "goal"
-        ? await this.runner.interrupt(
-            conversationId,
-            ownerId,
-            turn.codexTurnId,
-            turn.id,
-          )
-        : await this.runner.interrupt(conversationId, ownerId, turn.codexTurnId);
     } else {
       throw new AppError("TURN_INTERRUPT_REQUEST_FAILED");
     }
@@ -6218,24 +5264,7 @@ export class ConversationService {
   }
 
   async resolveFormRecommendations(): Promise<void> {
-    const requests = await this.prisma.conversationUserInputRequest.findMany({
-      where: {
-        requestKind: "form", autoResolveAt: { lte: new Date() },
-        formWaitingPolicyJson: { path: ["kind"], equals: "optional" },
-        responseDeliveryJson: { equals: Prisma.DbNull },
-        OR: [{ status: "pending" }, { status: "answering", updatedAt: { lte: new Date(Date.now() - 30_000) } }],
-      },
-      orderBy: [{ autoResolveAt: "asc" }, { id: "asc" }], take: 25,
-    });
-    for (const request of requests) {
-      await this.cleanup.enqueueFormRecommendation({ ownerId: request.ownerId, conversationId: request.conversationId, requestId: request.id });
-      // Queue identity survives API crashes between enqueueing and marking the
-      // durable request. Failed jobs stay queued here and retain their retry cap.
-      await this.prisma.conversationUserInputRequest.updateMany({
-        where: { id: request.id, responseDeliveryJson: { equals: Prisma.DbNull } },
-        data: { responseDeliveryJson: { kind: "form_recommendation_job", requestId: request.id } },
-      });
-    }
+    // Legacy native Codex forms have no response channel in Harness V2.
   }
 
   async deliverFormRecommendation(input: { ownerId: string; conversationId: string; requestId: string }): Promise<void> {
@@ -6251,7 +5280,7 @@ export class ConversationService {
     input: { ownerId: string; conversationId: string; requestId: string; response?: ConversationUserInputResponse },
     context: AuditContext,
   ) {
-    const result = await respondToFormUserInput({ prisma: this.prisma, runner: this.runner, ...input });
+    const result = await respondToFormUserInput({ prisma: this.prisma, ...input });
     if (result.event) {
       await this.audit.write({
         ...context, actorId: input.response ? input.ownerId : null,
@@ -6322,158 +5351,7 @@ export class ConversationService {
       }
       return projectUserInputRequest(result.request);
     }
-    const lock = await this.acquireConversationLock(conversationId);
-    let request: {
-      id: string;
-      turnId: string;
-      codexThreadId: string;
-      codexTurnId: string;
-      codexItemId: string;
-      nativeRequestId: bigint | null;
-      requestKind: string;
-      questionsJson: unknown;
-    };
-    try {
-      request = await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id
-          FROM conversation_user_input_requests
-          WHERE id = ${requestId}::uuid
-          FOR UPDATE
-        `;
-        const stored = await tx.conversationUserInputRequest.findFirst({
-          where: { id: requestId, conversationId, ownerId },
-        });
-        if (!stored || stored.requestKind !== "questions" || stored.status !== "pending") {
-          throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-        }
-        const [conversation, turn] = await Promise.all([
-          tx.conversation.findUnique({ where: { id: conversationId } }),
-          tx.conversationTurn.findUnique({ where: { id: stored.turnId } }),
-        ]);
-        if (
-          !conversation ||
-          !turn ||
-          turn.status !== "running" ||
-          turn.conversationId !== conversationId ||
-          conversation.codexThreadId !== stored.codexThreadId ||
-          turn.codexThreadId !== stored.codexThreadId ||
-          turn.codexTurnId !== stored.codexTurnId
-        ) {
-          throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-        }
-        validateConversationUserInputResponse(stored, response);
-        const claimed = await tx.conversationUserInputRequest.updateMany({
-          where: { id: stored.id, status: "pending" },
-          data: {
-            status: "answering",
-            resolvedAction: response.action,
-          },
-        });
-        if (claimed.count !== 1) {
-          throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-        }
-        return stored;
-      });
-    } finally {
-      await this.redis
-        .releaseConversationLock(conversationId, lock)
-        .catch(() => undefined);
-    }
-
-    try {
-      if (request.nativeRequestId === null) {
-        throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-      }
-      await this.runner.respondUserInputRequest({
-        conversationId,
-        ownerId,
-        requestId: Number(request.nativeRequestId),
-        codexThreadId: request.codexThreadId,
-        codexTurnId: request.codexTurnId,
-        itemId: request.codexItemId,
-        response,
-      });
-    } catch (error) {
-      // The answer may have arrived. Native resolution or turn termination will settle it.
-      await this.prisma.conversationUserInputRequest.updateMany({
-        where: { id: request.id, status: "answering" },
-        data:
-          error instanceof AppError &&
-          error.code === "USER_INPUT_REQUEST_UNAVAILABLE"
-            ? {
-                status: "cancelled",
-                resolvedAction: "cancel",
-                resolvedAt: new Date(),
-                responseContentJson: Prisma.DbNull,
-              }
-            : {
-                status: "pending",
-                resolvedAction: null,
-                responseContentJson: Prisma.DbNull,
-              },
-      });
-      throw error;
-    }
-
-    const terminalStatus =
-      response.action === "accept" ? "answered" : "cancelled";
-    const result = await this.prisma.$transaction(async (tx) => {
-      const completed = await tx.conversationUserInputRequest.updateMany({
-        where: { id: request.id, status: "answering" },
-        data: {
-          status: terminalStatus,
-          resolvedAction: response.action,
-          resolvedAt: new Date(),
-        },
-      });
-      const stored = await tx.conversationUserInputRequest.findUnique({
-        where: { id: request.id },
-      });
-      if (
-        !stored ||
-        (completed.count !== 1 && stored.status !== terminalStatus)
-      ) {
-        throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-      }
-      const sequenceNo = await nextConversationEventSequence(tx, conversationId);
-      const event = await tx.conversationEvent.create({
-        data: {
-          conversationId,
-          turnId: stored.turnId,
-          sequenceNo,
-          eventType: "conversation.user_input_request.updated",
-          visibility: "user_visible",
-          payloadJson: {
-            schema_version: 1,
-            user_input_request_id: stored.id,
-            status: terminalStatus,
-          },
-          sseEventId: `${conversationId}:${sequenceNo}`,
-        },
-      });
-      return { stored, event };
-    });
-    await this.audit.write({
-      ...context,
-      actorId: ownerId,
-      action: "conversation_user_input_request_responded",
-      targetType: "conversation_user_input_request",
-      targetId: request.id,
-      result: "success",
-      metadata: {
-        conversation_id: conversationId,
-        turn_id: request.turnId,
-        action: response.action,
-      },
-    });
-    await this.redis
-      .publishConversationEvent(
-        conversationId,
-        projectStoredEvent(result.event),
-      )
-      .catch(() => undefined);
-    return projectUserInputRequest(result.stored);
+    throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
   }
 
   async actOnPlanReview(
@@ -6537,9 +5415,7 @@ export class ConversationService {
               tx.conversationTurn.findFirst({
                 where: {
                   conversationId,
-                  ...(conversation.codexThreadId
-                    ? { codexThreadId: conversation.codexThreadId }
-                    : {}),
+                  ...visibleConversationTurnWhere(conversation),
                 },
                 orderBy: { sequenceNo: "desc" },
               }),
@@ -6554,7 +5430,7 @@ export class ConversationService {
               sourceTurn.id !== latestTurn?.id ||
               sourceTurn.status !== "completed" ||
               sourceTurn.collaborationMode !== "plan" ||
-              sourceTurn.codexThreadId !== conversation.codexThreadId ||
+              !isVisibleConversationTurn(conversation, sourceTurn) ||
               activeIntent ||
               pendingCount > 0 ||
               runningCount > 0
@@ -6746,9 +5622,7 @@ export class ConversationService {
               tx.conversationTurn.findFirst({
                 where: {
                   conversationId,
-                  ...(conversation.codexThreadId
-                    ? { codexThreadId: conversation.codexThreadId }
-                    : {}),
+                  ...visibleConversationTurnWhere(conversation),
                 },
                 orderBy: { sequenceNo: "desc" },
               }),
@@ -6774,7 +5648,7 @@ export class ConversationService {
             sourceTurn.id !== latestTurn?.id ||
             sourceTurn.status !== "completed" ||
             sourceTurn.collaborationMode !== "plan" ||
-            sourceTurn.codexThreadId !== conversation.codexThreadId ||
+            !isVisibleConversationTurn(conversation, sourceTurn) ||
             !planMessage ||
             planMessage.turnId !== sourceTurn.id ||
             planMessage.role !== "assistant" ||
@@ -6852,143 +5726,17 @@ export class ConversationService {
   }
 
   async getSubAgentDetail(
-    ownerId: string,
-    conversationId: string,
-    localTurnId: string,
-    agentKey: string,
-  ) {
-    const conversation = await this.assertOwner(ownerId, conversationId);
-    if (!conversation.codexThreadId) throw new AppError("NOT_FOUND");
-    const turn = await this.prisma.conversationTurn.findFirst({
-      where: {
-        id: localTurnId,
-        conversationId,
-        codexThreadId: conversation.codexThreadId,
-      },
-    });
-    if (!turn) throw new AppError("NOT_FOUND");
-    const runtime = await this.buildSubAgentReadRuntimeInput(
-      ownerId,
-      conversationId,
-      conversation,
-      turn,
-    );
-    if (!runtime.authorizedAgentKeys.includes(agentKey)) {
-      throw new AppError("NOT_FOUND");
-    }
-    return this.runner.readSubAgentDetail({
-      ...runtime,
-      agentKey,
-    });
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, localTurnId: string, agentKey: string]
+  ): Promise<never> {
+    await this.assertOwner(ownerId, conversationId);
+    throw new AppError("NOT_FOUND");
   }
 
   async getSubAgentSummaries(
-    ownerId: string,
-    conversationId: string,
-    localTurnId: string,
-  ) {
-    const conversation = await this.assertOwner(ownerId, conversationId);
-    if (!conversation.codexThreadId) throw new AppError("NOT_FOUND");
-    const turn = await this.prisma.conversationTurn.findFirst({
-      where: {
-        id: localTurnId,
-        conversationId,
-        codexThreadId: conversation.codexThreadId,
-      },
-    });
-    if (!turn) throw new AppError("NOT_FOUND");
-    const runtime = await this.buildSubAgentReadRuntimeInput(
-      ownerId,
-      conversationId,
-      conversation,
-      turn,
-    );
-    if (runtime.authorizedAgentKeys.length === 0) return { agents: [] };
-    return this.runner.readSubAgentSummaries(runtime);
-  }
-
-  private async buildSubAgentReadRuntimeInput(
-    ownerId: string,
-    conversationId: string,
-    conversation: {
-      codexThreadId: string | null;
-      runtimeGeneration: string;
-    },
-    turn: {
-      id: string;
-      codexThreadId: string | null;
-      codexTurnId: string | null;
-      model: string | null;
-      reasoningEffort: string | null;
-    },
-  ): Promise<RunnerSubAgentReadRuntimeInput> {
-    if (
-      !conversation.codexThreadId ||
-      !turn.codexTurnId ||
-      conversation.codexThreadId !== turn.codexThreadId
-    ) {
-      throw new AppError("NOT_FOUND");
-    }
-    const modelRuntime =
-      turn.model && turn.reasoningEffort
-        ? await this.modelRuntimeForSelection(
-            ownerId,
-            conversationId,
-            turn.model,
-            reasoningEffortSchema.parse(turn.reasoningEffort),
-            "persisted",
-          )
-        : await this.modelRuntimeForUser(ownerId, conversationId);
-    const authorizedAgentKeys = await this.authorizedSubAgentKeysForTurn(
-      conversationId,
-      turn.id,
-    );
-    return {
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: z.uuid().parse(conversation.runtimeGeneration),
-      codexThreadId: conversation.codexThreadId,
-      codexTurnId: turn.codexTurnId,
-      authorizedAgentKeys,
-      projectionTurnId: turn.id,
-      model: modelRuntime.model,
-      reasoningEffort: modelRuntime.reasoningEffort,
-      modelProvider: modelRuntime.provider,
-    };
-  }
-
-  private async authorizedSubAgentKeysForTurn(
-    conversationId: string,
-    turnId: string,
-  ): Promise<string[]> {
-    const rows = await this.prisma.conversationEvent.findMany({
-      where: {
-        conversationId,
-        turnId,
-        eventType: { in: ["item/started", "item/completed"] },
-      },
-      orderBy: { sequenceNo: "asc" },
-      select: { eventType: true, payloadJson: true },
-    });
-    const agentKeys: string[] = [];
-    const seenAgentKeys = new Set<string>();
-    for (const row of rows) {
-      const parsed = nativeSubAgentItemEventPayloadSchema.safeParse(
-        row.payloadJson,
-      );
-      if (!parsed.success || parsed.data.method !== row.eventType) continue;
-      for (const agentKey of referencedRunnerCodexSubAgentKeys(
-        parsed.data.params.item,
-      )) {
-        if (seenAgentKeys.has(agentKey)) continue;
-        seenAgentKeys.add(agentKey);
-        agentKeys.push(agentKey);
-        if (agentKeys.length >= runnerCodexPreviewLimits.subAgents) {
-          return agentKeys;
-        }
-      }
-    }
-    return agentKeys;
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, localTurnId: string]
+  ): Promise<{ agents: [] }> {
+    await this.assertOwner(ownerId, conversationId);
+    return { agents: [] };
   }
 
   async assertOwner(ownerId: string, conversationId: string) {
@@ -7019,9 +5767,6 @@ export class ConversationService {
     conversationId: string,
   ): Promise<void> {
     const conversation = await this.assertOwner(ownerId, conversationId);
-    if (isAlternativeConversation(conversation)) {
-      throw new AppError("AI_HARNESS_UNSUPPORTED");
-    }
     if (conversation.archiveStatus !== "active" || !conversation.pinnedAt) {
       throw new AppError("AUTOMATION_TASK_NOT_PINNED");
     }
@@ -7030,627 +5775,11 @@ export class ConversationService {
     }
   }
 
-  async forkConversationAtMessage(ownerId: string, conversationId: string, messageId: string, idempotencyKey: string, context: AuditContext) {
-    const source = await this.assertOwner(ownerId, conversationId);
-    if (isAlternativeConversation(source)) {
-      throw new AppError("AI_HARNESS_UNSUPPORTED");
-    }
-    const fork = () => this.forkInEnvironment(ownerId, conversationId, messageId, idempotencyKey, context);
-    if (!source.applicationId) return fork();
-    if (!this.applicationResolver) throw new AppError("APPLICATION_NOT_FOUND");
-    return this.applicationResolver.withRuntimeStart(ownerId, source.applicationId, fork);
-  }
-
-  private async forkInEnvironment(
-    ownerId: string,
-    conversationId: string,
-    messageId: string,
-    idempotencyKey: string,
-    context: AuditContext,
-  ) {
-    return this.withActiveUserRuntimeLease(ownerId, async () => {
-      const idempotent = await this.prisma.conversation.findFirst({
-        where: { ownerId, forkIdempotencyKey: idempotencyKey },
-      });
-      if (idempotent) {
-        if (
-          idempotent.forkSourceConversationId !== conversationId ||
-          idempotent.forkSourceMessageId !== messageId
-        ) {
-          throw new AppError("CONFLICT");
-        }
-        return this.projectWithDevelopmentRole(idempotent);
-      }
-
-      await this.resolveDefaultAiHarness();
-      const lock = await this.acquireConversationLock(conversationId);
-      const forkConversationId = crypto.randomUUID();
-      let forkRuntimePrepared = false;
-      let forkServiceSessionId: string | undefined;
-      try {
-        const source = await this.prisma.conversation.findFirst({
-          where: { id: conversationId, ownerId },
-        });
-        if (!source) throw new AppError("CONVERSATION_NOT_FOUND");
-        if (source.applicationId) await assertNotDevelopmentPreview(this.prisma, source.applicationId);
-        if (source.archiveStatus !== "active" || !source.codexThreadId) {
-          throw new AppError("CONFLICT");
-        }
-
-        const [activeTurns, activeIntents, pendingRequests] = await Promise.all([
-          this.prisma.conversationTurn.count({
-            where: { conversationId, status: "running" },
-          }),
-          this.prisma.conversationTurnStartIntent.count({
-            where: { conversationId },
-          }),
-          this.prisma.pendingRequest.count({ where: { conversationId } }),
-        ]);
-        if (activeTurns > 0 || activeIntents > 0 || pendingRequests > 0) {
-          throw new AppError("CONFLICT");
-        }
-
-        const sourceMessage = await this.prisma.conversationMessage.findFirst({
-          where: {
-            id: messageId,
-            conversationId,
-            role: "assistant",
-            turnId: { not: null },
-          },
-        });
-        if (!sourceMessage?.turnId) throw new AppError("CONFLICT");
-        const sourceTurn = await this.prisma.conversationTurn.findFirst({
-          where: {
-            id: sourceMessage.turnId,
-            conversationId,
-            codexThreadId: source.codexThreadId,
-          },
-        });
-        if (
-          !sourceTurn ||
-          !sourceTurn.codexTurnId ||
-          !TERMINAL_TURN_STATUSES.includes(
-            sourceTurn.status as (typeof TERMINAL_TURN_STATUSES)[number],
-          )
-        ) {
-          throw new AppError("CONFLICT");
-        }
-        const laterMessageInTurn = await this.prisma.conversationMessage.count({
-          where: {
-            conversationId,
-            turnId: sourceTurn.id,
-            sequenceNo: { gt: sourceMessage.sequenceNo },
-          },
-        });
-        if (laterMessageInTurn > 0) throw new AppError("CONFLICT");
-
-        const turns = await this.prisma.conversationTurn.findMany({
-          where: {
-            conversationId,
-            codexThreadId: source.codexThreadId,
-            sequenceNo: { lte: sourceTurn.sequenceNo },
-          },
-          orderBy: { sequenceNo: "asc" },
-        });
-        if (
-          turns.length === 0 ||
-          turns.at(-1)?.id !== sourceTurn.id ||
-          turns.some(
-            (turn) =>
-              !TERMINAL_TURN_STATUSES.includes(
-                turn.status as (typeof TERMINAL_TURN_STATUSES)[number],
-              ),
-          )
-        ) {
-          throw new AppError("CONFLICT");
-        }
-        const turnIds = turns.map((turn) => turn.id);
-        const messages = await this.prisma.conversationMessage.findMany({
-          where: {
-            conversationId,
-            sequenceNo: { lte: sourceMessage.sequenceNo },
-          },
-          orderBy: { sequenceNo: "asc" },
-        });
-        const messageIds = messages.map((message) => message.id);
-
-        const [
-          events,
-          scopedFiles,
-          turnKnowledgeBases,
-          planReviews,
-          userInputRequests,
-          citations,
-        ] = await Promise.all([
-          this.prisma.conversationEvent.findMany({
-            where: {
-              conversationId,
-              createdAt: {
-                lte:
-                  sourceTurn.completedAt ??
-                  sourceTurn.interruptedAt ??
-                  sourceTurn.updatedAt,
-              },
-              OR: [{ turnId: null }, { turnId: { in: turnIds } }],
-            },
-            orderBy: { sequenceNo: "asc" },
-          }),
-          this.prisma.conversationFile.findMany({
-            where: { conversationId, turnId: { in: turnIds } },
-            orderBy: { createdAt: "asc" },
-          }),
-          this.prisma.conversationTurnKnowledgeBase.findMany({
-            where: { turnId: { in: turnIds } },
-            orderBy: [{ turnId: "asc" }, { selectionOrder: "asc" }],
-          }),
-          this.prisma.conversationPlanReview.findMany({
-            where: {
-              conversationId,
-              sourceTurnId: { in: turnIds },
-              planMessageId: { in: messageIds },
-            },
-            orderBy: { createdAt: "asc" },
-          }),
-          this.prisma.conversationUserInputRequest.findMany({
-            where: { conversationId, turnId: { in: turnIds } },
-            orderBy: { createdAt: "asc" },
-          }),
-          this.prisma.conversationMessageKnowledgeCitation.findMany({
-            where: {
-              conversationId,
-              turnId: { in: turnIds },
-              messageId: { in: messageIds },
-            },
-            orderBy: [{ messageId: "asc" }, { citationNo: "asc" }],
-          }),
-        ]);
-        const files = await includeReferencedImageAttachments(this.prisma, {
-          conversationId, files: scopedFiles, events, messages,
-        });
-        const citationIds = citations.map((citation) => citation.id);
-        const citationAnchors =
-          citationIds.length === 0
-            ? []
-            : await this.prisma.conversationMessageKnowledgeCitationAnchor.findMany(
-                {
-                  where: { citationId: { in: citationIds } },
-                  orderBy: [
-                    { messageId: "asc" },
-                    { occurrenceNo: "asc" },
-                  ],
-                },
-              );
-
-        const forkPlacement = runtimePlacementForWorkspace(ownerId, source.workspaceRelPath);
-        forkServiceSessionId = forkPlacement.serviceSessionId;
-        await this.preflight.ensureUserHome(ownerId, forkPlacement.serviceSessionId);
-        const runtime = await this.runner.prepareRuntime(
-          forkConversationId, ownerId, forkPlacement.workspacePath, forkPlacement.serviceSessionId,
-        );
-        forkRuntimePrepared = true;
-        const forkWorkspace = resolveConversationWorkspaceRoot(
-          this.workspaceRoot,
-          ownerId,
-          source.workspaceRelPath,
-        );
-        await Promise.all(
-          ["attachments", "artifacts", "temp"].map((directory) =>
-            ensureSharedWorkspaceDirectory(
-              forkWorkspace,
-              join(forkWorkspace, directory),
-            ),
-          ),
-        );
-
-        const modelRuntime = await this.modelRuntimeForUser(
-          ownerId,
-          conversationId,
-        );
-        const forkedThread = await this.runner.forkThread({
-          conversationId: forkConversationId,
-          ownerId,
-          expectedRuntimeGeneration: runtime.runtimeGeneration,
-          sourceConversationId: conversationId,
-          ...(forkPlacement.serviceSessionId ? { serviceSessionId: forkPlacement.serviceSessionId } : {}),
-          sourceCodexThreadId: source.codexThreadId,
-          throughCodexTurnId: sourceTurn.codexTurnId,
-          projectionTurnId: crypto.randomUUID(),
-          model: modelRuntime.model,
-          reasoningEffort: modelRuntime.reasoningEffort,
-          modelProvider: modelRuntime.provider,
-        });
-        const expectedCodexTurnIds = turns.flatMap((turn) => turn.codexTurnId ? [turn.codexTurnId] : []);
-        if (
-          expectedCodexTurnIds.length !== turns.length ||
-          !isValidForkedThreadHistory(
-            forkedThread.codexTurnIds,
-            expectedCodexTurnIds,
-          )
-        ) {
-          throw new AppError("CONFLICT");
-        }
-
-        const turnIdMap = new Map(
-          turns.map((turn) => [turn.id, crypto.randomUUID()]),
-        );
-        const messageIdMap = new Map(
-          messages.map((message) => [message.id, crypto.randomUUID()]),
-        );
-        const eventIdMap = new Map(
-          events.map((event) => [event.id, crypto.randomUUID()]),
-        );
-        const fileIdMap = new Map(
-          files.map((file) => [file.id, crypto.randomUUID()]),
-        );
-        const imageReferenceTurnIds = referencedImageTurnIds({ events, messages });
-        const planReviewIdMap = new Map(
-          planReviews.map((review) => [review.id, crypto.randomUUID()]),
-        );
-        const userInputRequestIdMap = new Map(
-          userInputRequests.map((request) => [request.id, crypto.randomUUID()]),
-        );
-        const citationIdMap = new Map(
-          citations.map((citation) => [citation.id, crypto.randomUUID()]),
-        );
-        const replacements = new Map<string, string>([
-          [conversationId, forkConversationId],
-          [source.codexThreadId, forkedThread.codexThreadId],
-          ...turnIdMap,
-          ...messageIdMap,
-          ...eventIdMap,
-          ...fileIdMap,
-          ...planReviewIdMap,
-          ...userInputRequestIdMap,
-          ...citationIdMap,
-        ]);
-
-        const created = await this.prisma.$transaction(async (tx) => {
-          const existing = await tx.conversation.findFirst({
-            where: { ownerId, forkIdempotencyKey: idempotencyKey },
-          });
-          if (existing) {
-            if (
-              existing.forkSourceConversationId !== conversationId ||
-              existing.forkSourceMessageId !== messageId
-            ) {
-              throw new AppError("CONFLICT");
-            }
-            return existing;
-          }
-
-          if (source.projectId) {
-            await lockOwnedProject(tx, ownerId, source.projectId);
-          }
-          const rootConversationId = source.forkRootId ?? source.id;
-          const baseTitle = forkBaseTitle(source.title, source.forkSequence);
-          const counter = await tx.conversationForkCounter.upsert({
-            where: { rootConversationId },
-            create: {
-              rootConversationId,
-              ownerId,
-              baseTitle,
-              nextSequence: 3,
-            },
-            update: { nextSequence: { increment: 1 } },
-          });
-          const forkSequence = counter.nextSequence - 1;
-          const forkedConversation = await tx.conversation.create({
-            data: {
-              id: forkConversationId,
-              ownerId,
-              title: forkedConversationTitle(counter.baseTitle, forkSequence),
-              titleSource: "manual",
-              archiveStatus: "active",
-              pinnedAt: null,
-              projectId: source.projectId,
-              sortOrder: null,
-              workspaceRelPath: source.workspaceRelPath,
-              codexThreadId: forkedThread.codexThreadId,
-              agentsTemplateVersion: runtime.agentsTemplateVersion,
-              collaborationMode: source.collaborationMode,
-              runtimeGeneration: runtime.runtimeGeneration,
-              preferredModel: source.preferredModel,
-              lastTurnStatus: sourceTurn.status,
-              lastRunAt: sourceTurn.completedAt ?? sourceTurn.startedAt,
-              completionUnread: false,
-              selectedKnowledgeBaseIdsJson:
-                sourceTurn.knowledgeBaseIdsJson as Prisma.InputJsonValue,
-              applicationId: source.applicationId,
-              applicationVersionId: source.applicationVersionId,
-              applicationChannel: source.applicationChannel,
-              applicationNameSnapshot: source.applicationNameSnapshot,
-              interactiveApplicationPackageId:
-                source.interactiveApplicationPackageId,
-              forkRootId: rootConversationId,
-              forkSequence,
-              forkSourceConversationId: conversationId,
-              forkSourceMessageId: messageId,
-              forkIdempotencyKey: idempotencyKey,
-            },
-          });
-
-          await tx.conversationTurn.createMany({
-            data: turns.map((turn) => ({
-              id: turnIdMap.get(turn.id)!,
-              conversationId: forkConversationId,
-              sequenceNo: turn.sequenceNo,
-              submittedBy: turn.submittedBy,
-              codexThreadId: forkedThread.codexThreadId,
-              codexTurnId: turn.codexTurnId,
-              status: turn.status,
-              taskKind: turn.taskKind,
-              collaborationMode: turn.collaborationMode,
-              submitMode: turn.submitMode,
-              idempotencyKey: null,
-              idempotencyRequestHash: null,
-              knowledgeBaseIdsJson:
-                turn.knowledgeBaseIdsJson as Prisma.InputJsonValue,
-              capabilityGeneration: turn.capabilityGeneration,
-              capabilitiesJson: remapForkedJson(
-                turn.capabilitiesJson,
-                replacements,
-              ) as Prisma.InputJsonValue,
-              mcpGeneration: turn.mcpGeneration,
-              mcpServersJson: remapForkedJson(
-                turn.mcpServersJson,
-                replacements,
-              ) as Prisma.InputJsonValue,
-              model: turn.model,
-              reasoningEffort: turn.reasoningEffort,
-              startedAt: turn.startedAt,
-              completedAt: turn.completedAt,
-              interruptRequestedAt: turn.interruptRequestedAt,
-              interruptedAt: turn.interruptedAt,
-              errorCode: turn.errorCode,
-              errorMessage: turn.errorMessage,
-              createdAt: turn.createdAt,
-              updatedAt: turn.updatedAt,
-            })),
-          });
-          await tx.conversationMessage.createMany({
-            data: messages.map((message) => ({
-              id: messageIdMap.get(message.id)!,
-              conversationId: forkConversationId,
-              turnId: message.turnId ? turnIdMap.get(message.turnId)! : null,
-              sequenceNo: message.sequenceNo,
-              role: message.role,
-              contentText: remapForkedFileReferences(message.contentText, fileIdMap),
-              createdAt: message.createdAt,
-              updatedAt: message.updatedAt,
-            })),
-          });
-          if (events.length > 0) {
-            await tx.conversationEvent.createMany({
-              data: events.map((event) => ({
-                id: eventIdMap.get(event.id)!,
-                conversationId: forkConversationId,
-                turnId: event.turnId ? turnIdMap.get(event.turnId)! : null,
-                sequenceNo: event.sequenceNo,
-                eventType: event.eventType,
-                visibility: event.visibility,
-                payloadJson: remapForkedJson(
-                  event.payloadJson,
-                  replacements,
-                ) as Prisma.InputJsonValue,
-                sseEventId: `fork:${forkConversationId}:${event.sequenceNo}`,
-                createdAt: event.createdAt,
-              })),
-            });
-          }
-          if (files.length > 0) {
-            await tx.conversationFile.createMany({
-              data: files.map((file) => ({
-                id: fileIdMap.get(file.id)!,
-                conversationId: forkConversationId,
-                pendingRequestId: null,
-                ...forkImageFileBinding(file, turnIdMap, imageReferenceTurnIds),
-                knowledgeAssetReferenceId: file.knowledgeAssetReferenceId,
-                filename: file.filename,
-                mimeType: file.mimeType,
-                sizeBytes: file.sizeBytes,
-                checksumSha256: file.checksumSha256,
-                storageBackend: file.storageBackend,
-                workspaceRelativePath: file.workspaceRelativePath,
-    workspaceRootRelPath: file.workspaceRootRelPath,
-                minioObjectKey: file.minioObjectKey,
-                downloadCardEventId: file.downloadCardEventId
-                  ? (eventIdMap.get(file.downloadCardEventId) ?? null)
-                  : null,
-                createdBy: file.createdBy,
-                createdAt: file.createdAt,
-                updatedAt: file.updatedAt,
-              })),
-            });
-          }
-          if (turnKnowledgeBases.length > 0) {
-            await tx.conversationTurnKnowledgeBase.createMany({
-              data: turnKnowledgeBases.map((selection) => ({
-                id: crypto.randomUUID(),
-                turnId: turnIdMap.get(selection.turnId)!,
-                knowledgeBaseId: selection.knowledgeBaseId,
-                selectionOrder: selection.selectionOrder,
-                createdAt: selection.createdAt,
-              })),
-            });
-          }
-          if (planReviews.length > 0) {
-            await tx.conversationPlanReview.createMany({
-              data: planReviews.map((review) => {
-                const followUpTurnId = review.followUpTurnId
-                  ? (turnIdMap.get(review.followUpTurnId) ?? null)
-                  : null;
-                return {
-                  id: planReviewIdMap.get(review.id)!,
-                  conversationId: forkConversationId,
-                  ownerId,
-                  sourceTurnId: turnIdMap.get(review.sourceTurnId)!,
-                  planMessageId: messageIdMap.get(review.planMessageId)!,
-                  codexItemId: review.codexItemId,
-                  status:
-                    review.followUpTurnId && !followUpTurnId
-                      ? "pending"
-                      : review.status,
-                  decision:
-                    review.followUpTurnId && !followUpTurnId
-                      ? null
-                      : review.decision,
-                  followUpTurnId,
-                  resolvedAt:
-                    review.followUpTurnId && !followUpTurnId
-                      ? null
-                      : review.resolvedAt,
-                  createdAt: review.createdAt,
-                  updatedAt: review.updatedAt,
-                };
-              }),
-            });
-          }
-          if (userInputRequests.length > 0) {
-            await tx.conversationUserInputRequest.createMany({
-              data: userInputRequests.map((request) => {
-                const unresolvedAsyncQuestion =
-                  request.requestKind === "async_questions" &&
-                  (request.status === "pending" || request.status === "answering");
-                return {
-                  id: userInputRequestIdMap.get(request.id)!,
-                  conversationId: forkConversationId,
-                  turnId: turnIdMap.get(request.turnId)!,
-                  ownerId,
-                  codexThreadId: forkedThread.codexThreadId,
-                  codexTurnId: request.codexTurnId,
-                  codexItemId: request.codexItemId,
-                  nativeRequestId: request.nativeRequestId,
-                  requestKind: request.requestKind,
-                  questionsJson: remapForkedJson(
-                    request.questionsJson,
-                    replacements,
-                  ) as Prisma.InputJsonValue,
-                  serverName: request.serverName,
-                  messageText: request.messageText,
-                  formSchemaJson: request.formSchemaJson
-                    ? (remapForkedJson(
-                        request.formSchemaJson,
-                        replacements,
-                      ) as Prisma.InputJsonValue)
-                    : Prisma.DbNull,
-                  formUiHintsJson: request.formUiHintsJson
-                    ? (remapForkedJson(
-                        request.formUiHintsJson,
-                        replacements,
-                      ) as Prisma.InputJsonValue)
-                    : Prisma.DbNull,
-                  formResponseSemanticsJson: request.formResponseSemanticsJson
-                    ? (remapForkedJson(
-                        request.formResponseSemanticsJson,
-                        replacements,
-                      ) as Prisma.InputJsonValue)
-                    : Prisma.DbNull,
-                  formWaitingPolicyJson: request.formWaitingPolicyJson
-                    ? (remapForkedJson(request.formWaitingPolicyJson, replacements) as Prisma.InputJsonValue)
-                    : Prisma.DbNull,
-                  responseSource: request.responseSource,
-                  // A fork must not reuse an in-flight answer operation from its source.
-                  responseDeliveryJson: Prisma.DbNull,
-                  responseContentJson: unresolvedAsyncQuestion
-                    ? Prisma.DbNull
-                    : request.responseContentJson
-                      ? (remapForkedJson(
-                          request.responseContentJson,
-                          replacements,
-                        ) as Prisma.InputJsonValue)
-                      : Prisma.DbNull,
-                  status: unresolvedAsyncQuestion ? "pending" : request.status,
-                  autoResolveAt: request.autoResolveAt,
-                  resolvedAction: unresolvedAsyncQuestion
-                    ? null : request.resolvedAction,
-                  resolvedAt: unresolvedAsyncQuestion ? null : request.resolvedAt,
-                  createdAt: request.createdAt,
-                  updatedAt: request.updatedAt,
-                };
-              }),
-            });
-          }
-          if (citations.length > 0) {
-            await tx.conversationMessageKnowledgeCitation.createMany({
-              data: citations.map((citation) => ({
-                id: citationIdMap.get(citation.id)!,
-                conversationId: forkConversationId,
-                turnId: turnIdMap.get(citation.turnId)!,
-                messageId: messageIdMap.get(citation.messageId)!,
-                knowledgeBaseId: citation.knowledgeBaseId,
-                documentId: citation.documentId,
-                documentVersionId: citation.documentVersionId,
-                knowledgeBaseNameSnapshot:
-                  citation.knowledgeBaseNameSnapshot,
-                documentNameSnapshot: citation.documentNameSnapshot,
-                parentId: citation.parentId,
-                citationNo: citation.citationNo,
-                titlePath: citation.titlePath,
-                matchedChildIds: citation.matchedChildIds,
-                pageNumbers: citation.pageNumbers,
-                createdAt: citation.createdAt,
-                updatedAt: citation.updatedAt,
-              })),
-            });
-          }
-          if (citationAnchors.length > 0) {
-            await tx.conversationMessageKnowledgeCitationAnchor.createMany({
-              data: citationAnchors.map((anchor) => ({
-                id: crypto.randomUUID(),
-                messageId: messageIdMap.get(anchor.messageId)!,
-                citationId: citationIdMap.get(anchor.citationId)!,
-                occurrenceNo: anchor.occurrenceNo,
-                anchorAfterOffsetUtf16: anchor.anchorAfterOffsetUtf16,
-                createdAt: anchor.createdAt,
-                updatedAt: anchor.updatedAt,
-              })),
-            });
-          }
-          await tx.usageActivityRecord.create({
-            data: {
-              activityType: "task_created",
-              sourceId: forkedConversation.id,
-              ownerId,
-              conversationId: forkedConversation.id,
-              applicationId: forkedConversation.applicationId,
-              applicationNameSnapshot:
-                forkedConversation.applicationNameSnapshot,
-              occurredAt: forkedConversation.createdAt,
-            },
-          });
-          return forkedConversation;
-        });
-        forkRuntimePrepared = false;
-
-        await this.audit
-          .write({
-            ...context,
-            actorId: ownerId,
-            action: "conversation_forked",
-            targetType: "conversation",
-            targetId: created.id,
-            result: "success",
-            metadata: {
-              source_conversation_id: conversationId,
-              source_message_id: messageId,
-              fork_sequence: created.forkSequence,
-            },
-          })
-          .catch(() => undefined);
-        return this.projectWithDevelopmentRole(created);
-      } catch (error) {
-        if (forkRuntimePrepared) {
-          await this.cleanup
-            .enqueueRuntimeCleanup(ownerId, forkConversationId, forkServiceSessionId)
-            .catch(() => undefined);
-        }
-        throw error;
-      } finally {
-        await this.redis
-          .releaseConversationLock(conversationId, lock)
-          .catch(() => undefined);
-      }
-    });
+  async forkConversationAtMessage(
+    ...[ownerId, conversationId]: [ownerId: string, conversationId: string, messageId: string, idempotencyKey: string, context: AuditContext]
+  ): Promise<never> {
+    await this.assertOwner(ownerId, conversationId);
+    throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
 
   async createDevelopmentPreview(ownerId: string, application: {
@@ -7724,7 +5853,6 @@ export class ConversationService {
           })
         : null;
       if (sourceConversationId && !source) throw new AppError("AUTOMATION_TASK_NOT_PINNED");
-      if (source && isAlternativeConversation(source)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       return this.createConversation(ownerId, fallbackLocale, undefined, {
         title,
         pinned: true,
@@ -7790,15 +5918,12 @@ export class ConversationService {
     const workspaceRelPath = options?.sideChat?.workspaceRelPath ?? (serviceSessionId
       ? serviceWorkspaceRelativePath(ownerId, serviceSessionId)
       : projectWorkspaceRelativePath(ownerId, options?.projectId ?? null));
-    let claimedPrewarm = false;
-    if (prewarmedConversationId && aiHarness !== "codex") {
-      id = options?.conversationId ?? crypto.randomUUID();
-    } else if (prewarmedConversationId) {
+    if (prewarmedConversationId) {
       const collision = await this.prisma.conversation.findUnique({
         where: { id: prewarmedConversationId },
         select: { id: true },
       });
-      claimedPrewarm = !collision && await this.redis.claimConversationPrewarm(
+      const claimedPrewarm = !collision && await this.redis.claimConversationPrewarm(
         ownerId,
         prewarmedConversationId,
         options?.projectId,
@@ -7809,27 +5934,11 @@ export class ConversationService {
     // Only a newly allocated or successfully claimed runtime belongs to this
     // creation attempt. Ownership-check failures must never enqueue its cleanup.
     try {
-      const prewarmedRuntime = claimedPrewarm
-        ? await this.runner.inspectPrewarmedConversation(id, ownerId).catch(() => null)
-        : null;
-      let runtime: { agentsTemplateVersion: string | null; runtimeGeneration: string };
-      if (prewarmedRuntime) {
-        runtime = prewarmedRuntime;
-      } else {
-        const reservedRuntime = claimedPrewarm
-          ? await this.runner.inspectRuntime(id, ownerId)
-          : null;
-        if (reservedRuntime) {
-          runtime = reservedRuntime;
-        } else {
-          // Creation needs storage, not a native process or capability set.
-          // Prewarm/first submit resolve the final authorized scope (including
-          // the application creator's capabilities and credentials).
-          await measureTaskStage("application_home_prepare", () => this.preflight.ensureUserHome(ownerId, serviceSessionId));
-          runtime = await measureTaskStage("conversation_storage_prepare", () =>
-            this.runner.prepareRuntime(id, ownerId, userWorkspacePath(ownerId, workspaceRelPath), serviceSessionId));
-        }
-      }
+      // Creation prepares only durable storage. Execution capabilities and
+      // model settings are resolved when the first turn is actually submitted.
+      await measureTaskStage("application_home_prepare", () => this.preflight.ensureUserHome(ownerId, serviceSessionId));
+      const runtime = await measureTaskStage("conversation_storage_prepare", () =>
+        this.runner.prepareRuntime(id, ownerId, userWorkspacePath(ownerId, workspaceRelPath), serviceSessionId));
       const workspace = resolveConversationWorkspaceRoot(
         this.workspaceRoot,
         ownerId,
@@ -7892,9 +6001,9 @@ export class ConversationService {
             workspaceRelPath,
             agentsTemplateVersion: runtime.agentsTemplateVersion,
             collaborationMode: options?.collaborationMode ?? "default",
-            ...(aiHarness === "codex" ? {} : { aiHarness }),
+            aiHarness,
             runtimeGeneration: runtime.runtimeGeneration,
-            codexThreadId: prewarmedRuntime?.codexThreadId ?? null,
+            codexThreadId: null,
             applicationId: application?.id ?? null,
             applicationChannel: application ? application.channel ?? "direct" : null,
             applicationVersionId: applicationRuntime?.applicationVersionId ?? null,
@@ -8117,9 +6226,7 @@ export class ConversationService {
             tx.conversationTurn.findFirst({
               where: {
                 conversationId: input.conversationId,
-                ...(conversation.codexThreadId
-                  ? { codexThreadId: conversation.codexThreadId }
-                  : {}),
+                ...visibleConversationTurnWhere(conversation),
               },
               orderBy: { sequenceNo: "desc" },
             }),
@@ -8149,7 +6256,7 @@ export class ConversationService {
           sourceTurn.id !== latestTurn?.id ||
           sourceTurn.status !== "completed" ||
           sourceTurn.collaborationMode !== "plan" ||
-          sourceTurn.codexThreadId !== conversation.codexThreadId ||
+          !isVisibleConversationTurn(conversation, sourceTurn) ||
           !planMessage ||
           planMessage.id !== planReview.planMessageId ||
           planMessage.conversationId !== input.conversationId ||
@@ -8165,8 +6272,8 @@ export class ConversationService {
         ) {
           throw new AppError("PLAN_REVIEW_UNAVAILABLE");
         }
-        if (input.aiHarness !== "codex" && input.planReviewAction.action === "implement") {
-          if (!planMessage.contentText.trim() || planReview.codexItemId !== null) {
+        if (input.planReviewAction.action === "implement") {
+          if (!planMessage.contentText.trim() || (sourceTurn.codexThreadId === null && planReview.codexItemId !== null)) {
             throw new AppError("PLAN_REVIEW_UNAVAILABLE");
           }
           // Capture exactly the assistant message approved under the review lock.
@@ -8290,9 +6397,7 @@ export class ConversationService {
         where: {
           conversationId: input.conversationId,
           status: "running",
-          ...(conversation.codexThreadId
-            ? { codexThreadId: conversation.codexThreadId }
-            : {}),
+          ...visibleConversationTurnWhere(conversation),
         },
       });
       if (running > 0) throw new AppError("CONFLICT");
@@ -8511,7 +6616,7 @@ export class ConversationService {
             projectionTurnId: input.projectionTurnId,
             ownerId: input.ownerId,
             conversationId: input.conversationId,
-            ...(input.aiHarness === "codex" ? {} : { aiHarness: input.aiHarness }),
+            aiHarness: input.aiHarness,
             runtimeGeneration: input.expectedRuntimeGeneration,
             capabilityGeneration: input.capabilityGeneration,
             mcpGeneration: input.mcpGeneration,
@@ -8627,13 +6732,10 @@ export class ConversationService {
   private async startedTurnForSucceededIntent(
     intent: TurnStartIntent,
   ): Promise<StartedRunnerTurn> {
-    if (intent.aiHarness !== "codex") {
-      if (intent.codexThreadId !== null || intent.codexTurnId !== null) {
-        throw new AppError("CONFLICT");
-      }
+    if (intent.codexThreadId === null && intent.codexTurnId === null) {
       return { harness: intent.aiHarness, codexThreadId: null, codexTurnId: null };
     }
-    if (!intent.codexThreadId || !intent.codexTurnId) {
+    if (intent.aiHarness !== "codex" || !intent.codexThreadId || !intent.codexTurnId) {
       throw new AppError("CONFLICT");
     }
     const fallback = {
@@ -8687,18 +6789,15 @@ export class ConversationService {
     const startedGoal = goalSnapshotForStart(intent, startedTurn);
     const isCompact = intent.taskKind === "compact";
     const projection = await this.prisma.$transaction(async (tx) => {
-      if ("harness" in startedTurn) {
-        const bound = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM conversations
-          WHERE id = ${intent.conversationId}::uuid
-            AND owner_id = ${intent.ownerId}::uuid
-            AND runtime_generation = ${intent.runtimeGeneration}::uuid
-            AND ai_harness = ${intent.aiHarness}
-            AND codex_thread_id IS NULL
-          FOR NO KEY UPDATE
-        `;
-        if (bound.length !== 1) throw new AppError("CONFLICT");
-      }
+      const bound = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversations
+        WHERE id = ${intent.conversationId}::uuid
+          AND owner_id = ${intent.ownerId}::uuid
+          AND runtime_generation = ${intent.runtimeGeneration}::uuid
+          AND ai_harness = ${intent.aiHarness}
+        FOR NO KEY UPDATE
+      `;
+      if (bound.length !== 1) throw new AppError("CONFLICT");
       const claimed = await tx.conversationTurnStartIntent.updateMany({
         where: {
           projectionTurnId: intent.projectionTurnId,
@@ -8799,26 +6898,28 @@ export class ConversationService {
             },
           })) === 0
         : false;
-      if (regeneration) {
-        await tx.conversationTurn.updateMany({
-          where: {
-            conversationId: intent.conversationId,
-            codexThreadId: regeneration.codexThreadId,
-            sequenceNo: { lt: regeneration.turnSequenceNo },
-          },
-          data: { codexThreadId: startedTurn.codexThreadId },
-        });
-      } else if (
-        activeConversation.codexThreadId &&
-        activeConversation.codexThreadId !== startedTurn.codexThreadId
-      ) {
-        await tx.conversationTurn.updateMany({
-          where: {
-            conversationId: intent.conversationId,
-            codexThreadId: activeConversation.codexThreadId,
-          },
-          data: { codexThreadId: startedTurn.codexThreadId },
-        });
+      if (!("harness" in startedTurn)) {
+        if (regeneration) {
+          await tx.conversationTurn.updateMany({
+            where: {
+              conversationId: intent.conversationId,
+              codexThreadId: regeneration.codexThreadId,
+              sequenceNo: { lt: regeneration.turnSequenceNo },
+            },
+            data: { codexThreadId: startedTurn.codexThreadId },
+          });
+        } else if (
+          activeConversation.codexThreadId &&
+          activeConversation.codexThreadId !== startedTurn.codexThreadId
+        ) {
+          await tx.conversationTurn.updateMany({
+            where: {
+              conversationId: intent.conversationId,
+              codexThreadId: activeConversation.codexThreadId,
+            },
+            data: { codexThreadId: startedTurn.codexThreadId },
+          });
+        }
       }
       const created = await tx.conversationTurn.create({
         data: {
@@ -8870,7 +6971,7 @@ export class ConversationService {
           startedAt: intent.createdAt,
         },
       });
-      const managedGoal = intent.taskKind === "goal" && intent.aiHarness !== "codex";
+      const managedGoal = intent.taskKind === "goal" && "harness" in startedTurn;
       let automaticGoalRound = false;
       if (startedGoal) {
         await upsertConversationGoal(tx, {
@@ -9075,7 +7176,7 @@ export class ConversationService {
       await tx.conversation.update({
         where: { id: intent.conversationId },
         data: {
-          codexThreadId: startedTurn.codexThreadId,
+          ...(!("harness" in startedTurn) ? { codexThreadId: startedTurn.codexThreadId } : {}),
           lastTurnStatus: "running",
           lastRunAt: new Date(),
           ...(automaticGoalRound ? { completionUnread: false } : {}),
@@ -9473,7 +7574,7 @@ export class ConversationService {
     await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM conversations WHERE id = ${intent.conversationId}::uuid FOR UPDATE
     `;
-    if (intent.aiHarness !== "codex" && intent.taskKind === "goal") {
+    if (intent.taskKind === "goal") {
       await tx.conversationGoal.updateMany({
         where: {
           conversationId: intent.conversationId, ownerId: intent.ownerId, codexThreadId: null,
@@ -9671,7 +7772,6 @@ export class ConversationService {
     try {
       const conversation = await this.assertOwner(ownerId, conversationId);
       if (!conversation.applicationId) return await start();
-      if (isAlternativeConversation(conversation)) throw new AppError("AI_HARNESS_UNSUPPORTED");
       if (!this.applicationResolver) throw new AppError("APPLICATION_NOT_FOUND");
       await this.applicationResolver.prepareDebugRuntime(ownerId, conversation.applicationId, conversation.interactiveApplicationPackageId);
       return await this.applicationResolver.withRuntimeStart(ownerId, conversation.applicationId, start);
@@ -9701,7 +7801,7 @@ export class ConversationService {
       const conversation = await this.assertOwner(ownerId, conversationId);
       const submittedAnnotation = submissionOfficeAnnotation(submission);
       const aiHarness = conversationHarness(conversation);
-      const alternativeHarness = aiHarness === "codex" ? undefined : aiHarness;
+      const alternativeHarness: AiHarnessKind | undefined = aiHarness;
       if (
         submission.expectedCodexThreadId !== undefined &&
         conversation.codexThreadId !== submission.expectedCodexThreadId
@@ -9735,12 +7835,10 @@ export class ConversationService {
       const officeAnnotation = submittedAnnotation;
       const modes = aiHarnessCapabilities(aiHarness);
       if (alternativeHarness && (
-        submission.expectedCodexThreadId || conversation.codexThreadId ||
         (submission.goal && modes.goal === "unsupported") ||
         (modes.plan === "unsupported" && (submission.collaborationMode === "plan" ||
           conversation.collaborationMode === "plan" || planReviewAction)) ||
-        officeAnnotation || regeneration || fromInteractiveApplication ||
-        submission.idempotencyKey?.startsWith("automation:")
+        regeneration
       )) {
         throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
@@ -9903,9 +8001,7 @@ export class ConversationService {
         where: {
           conversationId,
           status: "running",
-          ...(conversation.codexThreadId
-            ? { codexThreadId: conversation.codexThreadId }
-            : {}),
+          ...visibleConversationTurnWhere(conversation),
         },
       });
       if (running > 0) throw new AppError("CONFLICT");
@@ -9963,9 +8059,6 @@ export class ConversationService {
           files.some((file) => !attachmentIds.includes(file.id)))
       ) {
         throw new AppError("ATTACHMENT_UPLOAD_INVALID");
-      }
-      if (alternativeHarness && input.messageDisplay) {
-        throw new AppError("AI_HARNESS_UNSUPPORTED");
       }
       if (input.inputText.trim().length === 0 && files.length === 0) {
         throw new AppError("VALIDATION_ERROR");
@@ -10334,6 +8427,11 @@ export class ConversationService {
             startIntent.ownerId,
             startIntent.knowledgeBaseIdsJson,
           ),
+          await this.runnerConversationHistory(
+            startIntent.ownerId,
+            startIntent.conversationId,
+            projectionTurnId,
+          ),
         );
         if (returnWhenAccepted) {
           assertUserRuntimeLeaseCurrent();
@@ -10357,46 +8455,12 @@ export class ConversationService {
             startIntent,
             startedTurn,
           );
-        } catch (error) {
-          if ("harness" in startedTurn) {
-            // A Pi/DSH turn has no native thread to reconcile, and reconciling
-            // would send Codex-scoped capabilities, environment, and provider
-            // credentials to a runtime that must not receive them.
-            projection = await this.persistStartProjection(
-              startIntent,
-              startedTurn,
-            );
-          } else {
-            if (!resolved) throw error;
-            await this.runner.reconcile({
-              conversationId,
-              ownerId,
-              expectedRuntimeGeneration: runtime.runtimeGeneration,
-              capabilityGeneration: resolved.capabilityGeneration,
-              mcpGeneration: resolved.mcpGeneration ?? EMPTY_MCP_GENERATION,
-              mcpServers: resolved.mcpServers ?? [],
-              codexThreadId: startedTurn.codexThreadId,
-              codexTurnId: startedTurn.codexTurnId,
-              projectionTurnId,
-              taskKind: startIntent.taskKind,
-              collaborationMode: runnerStartInput.collaborationMode,
-              capabilities: projectRunnerCapabilities(resolved.capabilities),
-              environment: resolved.environment ?? {},
-              model: modelRuntime.model,
-              ...(runnerStartInput.modelTransitionSource
-                ? {
-                    modelTransitionSource:
-                      runnerStartInput.modelTransitionSource,
-                  }
-                : {}),
-              reasoningEffort: modelRuntime.reasoningEffort,
-              modelProvider: modelRuntime.provider,
-            });
-            projection = await this.persistStartProjection(
-              startIntent,
-              startedTurn,
-            );
-          }
+        } catch {
+          if (!("harness" in startedTurn)) throw new AppError("RUNNER_UNAVAILABLE");
+          projection = await this.persistStartProjection(
+            startIntent,
+            startedTurn,
+          );
         }
         const turn = projection.created;
         await this.publishAttachedStartEvents(conversationId, projection);
@@ -10932,48 +8996,6 @@ function projectPlanReview(row: {
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
-}
-
-function validateConversationUserInputResponse(
-  stored: {
-    requestKind: string;
-    questionsJson: unknown;
-  },
-  response: ConversationUserInputResponse,
-): void {
-  if (response.action !== "accept") return;
-  if (stored.requestKind !== "questions") {
-    throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-  }
-  const answers = Object.fromEntries(
-    Object.entries(response.content).map(([fieldId, value]) => [
-      fieldId,
-      typeof value === "string" ? [value] : [],
-    ]),
-  );
-  const questions = z
-    .array(conversationUserInputQuestionSchema)
-    .min(1)
-    .max(3)
-    .parse(stored.questionsJson);
-  const ids = questions.map((question) => question.id);
-  if (
-    new Set(ids).size !== ids.length ||
-    JSON.stringify([...ids].sort()) !== JSON.stringify(Object.keys(answers).sort())
-  ) {
-    throw new AppError("VALIDATION_ERROR");
-  }
-  for (const question of questions) {
-    const values = answers[question.id];
-    const answer = values?.[0];
-    if (!values || values.length !== 1 || !answer || !answer.trim()) {
-      throw new AppError("VALIDATION_ERROR");
-    }
-    const labels = new Set(question.options?.map((option) => option.label) ?? []);
-    if (!labels.has(answer) && !question.is_other) {
-      throw new AppError("VALIDATION_ERROR");
-    }
-  }
 }
 
 function projectTurn(row: {
@@ -11786,7 +9808,7 @@ function turnInstructionsForIntent(intent: TurnStartIntent): string | null {
 
 function buildRunnerStartInputFromIntent(
   intent: TurnStartIntent,
-  codexThreadId: string | null,
+  _codexThreadId: string | null,
   capabilities: Array<{
     id: string;
     name: string;
@@ -11802,21 +9824,22 @@ function buildRunnerStartInputFromIntent(
   selectedKnowledgeBases: NonNullable<
     RunnerStartInput["context"]["selectedKnowledgeBases"]
   >,
+  conversationHistory?: string,
 ): RunnerStartInput {
   const runnerContext = buildOfficeAnnotationRunnerContext(intent.inputText);
   const isCompact = intent.taskKind === "compact";
-  const instructions = intent.aiHarness === "codex" ? turnInstructionsForIntent(intent) : intent.developmentInstructions;
+  const instructions = turnInstructionsForIntent(intent);
   const modelProvider = { ...modelRuntime.provider };
-  if (intent.aiHarness !== "codex") delete modelProvider.memoryExtraction;
-  // Pi and DSH execute LinkSense's core tools but not Codex-native plugins or
-  // personal MCP servers; their credentials never reach these runtimes.
-  const harnessScoped = intent.aiHarness !== "codex";
+  delete modelProvider.memoryExtraction;
+  // Harness runtimes execute LinkSense's core tools and do not receive
+  // Codex-native plugins, personal MCP servers, or their credentials.
+  const harnessScoped = true;
   if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {
     throw new AppError("PLAN_REVIEW_UNAVAILABLE");
   }
   return {
     conversationId: intent.conversationId,
-    ...(intent.aiHarness === "codex" ? {} : { harness: intent.aiHarness }),
+    harness: intent.aiHarness,
     appServerProcessLimit:
       executionConcurrency.runner_app_server_process_limit,
     collaborationMode: intent.collaborationMode,
@@ -11829,11 +9852,10 @@ function buildRunnerStartInputFromIntent(
       : intent.capabilityGeneration,
     mcpGeneration: isCompact ? EMPTY_MCP_GENERATION : intent.mcpGeneration,
     mcpServers: isCompact || harnessScoped ? [] : intent.mcpServersJson,
-    codexThreadId,
+    codexThreadId: null,
     ...(intent.regenerationJson
       ? { forkFromCodexTurnId: intent.regenerationJson.codexTurnId }
       : {}),
-    ...(!isCompact && modelTransitionSource ? { modelTransitionSource } : {}),
     ...(intent.taskKind === "goal" && intent.goalObjective
       ? {
           goal: {
@@ -11847,6 +9869,9 @@ function buildRunnerStartInputFromIntent(
       : {}),
     context: {
       userInput: isCompact ? "" : runnerContext.userInput,
+      ...(!isCompact && conversationHistory
+        ? { conversationHistory }
+        : {}),
       ...(!isCompact && intent.planReviewAction === "implement"
         ? { approvedPlanImplementation: true as const,
             ...(harnessScoped && intent.approvedPlanText ? { approvedPlanText: intent.approvedPlanText } : {}),
@@ -11883,7 +9908,7 @@ function buildRunnerStartInputFromIntent(
             capabilities,
             "plugin",
           ),
-      prioritySkills: isCompact || harnessScoped
+      prioritySkills: isCompact
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
@@ -12182,10 +10207,6 @@ function conversationHarness(row: { aiHarness?: string }): AiHarnessKind {
   return aiHarnessKindSchema.default(DEFAULT_AI_HARNESS).parse(row.aiHarness);
 }
 
-function isAlternativeConversation(row: { aiHarness?: string }): boolean {
-  return conversationHarness(row) !== "codex";
-}
-
 async function piSessionControlAllowed(
   db: Pick<Prisma.TransactionClient, "conversationGoal">,
   conversation: Conversation,
@@ -12201,27 +10222,20 @@ async function piSessionControlAllowed(
   return !goal || goal.status === "complete";
 }
 
-async function piJournalCanCompact(
-  db: Prisma.TransactionClient,
-  conversation: Conversation,
-  latest: ConversationTurn,
-): Promise<boolean> {
-  // The Runner verifies the actual journal before invoking native compaction.
-  return latest.conversationId === conversation.id && latest.submittedBy === conversation.ownerId &&
-    latest.status === "completed" && latest.taskKind !== "compact" &&
-    latest.codexThreadId === null && latest.codexTurnId === null &&
-    piSessionControlAllowed(db, conversation);
-}
-
 function steerTarget(
   harness: AiHarnessKind,
   turn: ConversationTurn,
   ownerId: string,
   conversationId: string,
-): { harness: "pi" } | { expectedCodexTurnId: string } | null {
+): { harness: AiHarnessKind } | { expectedCodexTurnId: string } | null {
   if (turn.submittedBy !== ownerId || turn.conversationId !== conversationId) return null;
-  if (harness === "codex") return turn.codexTurnId ? { expectedCodexTurnId: turn.codexTurnId } : null;
-  if (harness !== "pi" || turn.codexThreadId !== null || turn.codexTurnId !== null ||
+  if (harness === "codex") {
+    return turn.codexThreadId === null && turn.codexTurnId === null
+      ? { harness }
+      : null;
+  }
+  if (aiHarnessCapabilities(harness).steer !== "native" ||
+    turn.codexThreadId !== null || turn.codexTurnId !== null ||
     turn.taskKind !== "turn" || turn.collaborationMode !== "default") return null;
   return { harness };
 }

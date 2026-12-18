@@ -29,7 +29,6 @@ import {
   updateModelAvailabilitySchema,
   updateModelPreferenceSchema,
   updateModelProviderSettingsSchema,
-  type AlternativeAiHarness,
   type AiHarnessKind,
   type ManagedModel,
   type ManagedConversationModel,
@@ -375,13 +374,13 @@ export interface ModelRuntimeSettingsReader {
   resolveRuntime(
     userId: string,
     conversationId?: string,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime>
   resolveRuntimeForSelection(
     model: string,
     reasoningEffort: ReasoningEffort,
     source?: ModelSelectionSource,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime>
   resolveModelTransitionRuntime(
     model: string
@@ -455,7 +454,7 @@ export class ModelProviderSettingsService
     if (stored.revision !== expectedRevision) throw new AppError("CONFLICT")
     const runtime = findManagedRuntime(stored, stored.defaultModel, "chat")
     if (!runtime?.model.enabled || runtime.model.kind !== "chat" ||
-        (harness !== "codex" && !alternativeHarnessReasoningProfile(runtime.model))) {
+        !alternativeHarnessReasoningProfile(runtime.model, harness)) {
       throw new AppError("MODEL_SELECTION_INVALID")
     }
     const { channel, model } = runtime
@@ -1146,7 +1145,7 @@ export class ModelProviderSettingsService
   async resolveRuntime(
     userId: string,
     conversationId?: string,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     const [stored, source] = await Promise.all([
       this.readStoredSettings("runtime"),
@@ -1175,7 +1174,7 @@ export class ModelProviderSettingsService
     model: string,
     reasoningEffort: ReasoningEffort,
     source: ModelSelectionSource = "requested",
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     const stored = await this.readStoredSettings("runtime")
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
@@ -1896,7 +1895,7 @@ function resolveSelection(
   stored: StoredModelProviderSettings,
   preferredModel: string | null,
   preferredReasoningEffort: string | null,
-  alternativeHarness?: AlternativeAiHarness,
+  alternativeHarness?: AiHarnessKind,
 ): { model: string; reasoningEffort: ReasoningEffort } {
   const models = conversationModels(stored)
   const selected =
@@ -1904,10 +1903,10 @@ function resolveSelection(
     models.find((model) => model.enabled && model.id === stored.defaultModel)
   if (!selected) throw new Error("configured default model is unavailable")
   const parsedEffort = reasoningEffortSchema.safeParse(preferredReasoningEffort)
-  const profile = alternativeHarness ? alternativeHarnessReasoningProfile(selected) : selected
+  const profile = alternativeHarness ? alternativeHarnessReasoningProfile(selected, alternativeHarness) : selected
   if (!profile) {
     const fallback = models.find((model) => model.enabled && model.id === stored.defaultModel)
-    const fallbackProfile = fallback && alternativeHarnessReasoningProfile(fallback)
+    const fallbackProfile = fallback && alternativeHarnessReasoningProfile(fallback, alternativeHarness)
     if (!fallback || !fallbackProfile) throw new AppError("MODEL_SELECTION_INVALID")
     return { model: fallback.id, reasoningEffort: fallbackProfile.default_reasoning_effort }
   }
@@ -1924,12 +1923,12 @@ function resolveSelectedReasoningEffort(
   modelId: string,
   reasoningEffort: ReasoningEffort,
   source: ModelSelectionSource = "requested",
-  alternativeHarness?: AlternativeAiHarness,
+  alternativeHarness?: AiHarnessKind,
 ): ReasoningEffort {
   const model = conversationModels(stored).find(
     (candidate) => candidate.enabled && candidate.id === modelId
   )
-  const profile = model && (alternativeHarness ? alternativeHarnessReasoningProfile(model) : model)
+  const profile = model && (alternativeHarness ? alternativeHarnessReasoningProfile(model, alternativeHarness) : model)
   if (profile?.supported_reasoning_efforts.includes(reasoningEffort)) return reasoningEffort
   if (model && profile && (
     model.supported_reasoning_efforts.includes(reasoningEffort) ||
