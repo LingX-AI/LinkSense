@@ -402,8 +402,11 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             if p.text.trim().is_empty() || p.assistant_message_id.is_empty() {
                 return Err(RpcError::invalid_params("STEER_INVALID_INPUT"));
             }
+            let agent = store
+                .streaming_reply_agent(&p.task_id, &p.assistant_message_id)?
+                .ok_or_else(|| RpcError::failed("STEER_UNAVAILABLE"))?;
             ctx.agents
-                .steer(&p.task_id, &p.assistant_message_id, &p.text)
+                .steer(&p.task_id, &agent, &p.assistant_message_id, &p.text)
                 .await
                 .map_err(RpcError::failed)?;
             let part = Part::Text {
@@ -412,7 +415,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 message_id: None,
             };
             let (user_id, index) = store
-                .append_steer(&p.task_id, &p.assistant_message_id, &part)
+                .append_steer(&p.task_id, &p.assistant_message_id, &agent, &part)
                 .map_err(|_| RpcError::failed("STEER_ACCEPTED_STORAGE_FAILED"))?;
             json!({"task_id":p.task_id, "message_id":user_id, "part_index":index, "part":part})
         }

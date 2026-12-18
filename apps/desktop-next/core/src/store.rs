@@ -1,5 +1,5 @@
 //! SQLite transcript store: Projects, Tasks, Messages, and the per-(task, agent) runtime
-//! state that makes agent switching work: the transcript cursor, the native ACP session id,
+//! state that makes agent switching work: the transcript cursor, the runtime session ID,
 //! and the config values the user picked.
 
 use std::collections::HashMap;
@@ -17,6 +17,10 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub created_at: String,
+}
+
+pub fn harness_session_key(agent: &str) -> String {
+    format!("{agent}:harness-v2")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +113,19 @@ pub struct Message {
     /// ACP `PromptResponse.usage` verbatim, when the agent reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Value>,
+}
+
+pub struct SessionCheckpoint<'a> {
+    pub key: &'a str,
+    pub id: &'a str,
+}
+
+pub struct MessageCompletion<'a> {
+    pub status: &'a str,
+    pub duration_ms: i64,
+    pub stop_reason: Option<&'a str>,
+    pub usage: Option<&'a Value>,
+    pub checkpoint: Option<SessionCheckpoint<'a>>,
 }
 
 /// An ACP session update (or extension notification) that arrived while no reply was
@@ -916,12 +933,29 @@ impl Store {
         Ok(messages)
     }
 
+    pub fn streaming_reply_agent(
+        &self,
+        task_id: &str,
+        assistant_id: &str,
+    ) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT agent FROM messages WHERE task_id = ?1 AND id = ?2
+             AND role = 'assistant' AND status = 'streaming' AND agent IS NOT NULL",
+                params![task_id, assistant_id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     /// Keep accepted input with the original prompt, preserving user/reply pairs, cursors
     /// and handoff IDs. The turn may already have completed by the time its receipt arrives.
     pub fn append_steer(
         &self,
         task_id: &str,
         assistant_id: &str,
+        agent: &str,
         part: &Part,
     ) -> Result<(String, usize)> {
         let encoded = serde_json::to_string(part)?;
@@ -931,10 +965,10 @@ impl Store {
                  WHERE task_id = ?1 AND role = 'user' AND rowid = (
                    SELECT MAX(rowid) FROM messages WHERE task_id = ?1 AND rowid < (
                      SELECT rowid FROM messages WHERE task_id = ?1 AND id = ?2
-                       AND role = 'assistant' AND agent = 'codex'
+                       AND role = 'assistant' AND agent = ?4
                    )
                  ) RETURNING id, json_array_length(parts) - 1",
-                params![task_id, assistant_id, encoded],
+                params![task_id, assistant_id, encoded, agent],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })
@@ -956,24 +990,41 @@ impl Store {
         &self,
         id: &str,
         parts: &[Part],
-        status: &str,
-        duration_ms: i64,
-        stop_reason: Option<&str>,
-        usage: Option<&Value>,
+        completion: MessageCompletion<'_>,
     ) -> Result<()> {
         let parts_json = serde_json::to_string(parts)?;
-        let usage_json = usage.map(serde_json::to_string).transpose()?;
+        let usage_json = completion.usage.map(serde_json::to_string).transpose()?;
         self.with(|c| {
-            c.execute(
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE messages SET parts = ?1, status = ?2, duration_ms = ?3, \
                  stop_reason = ?4, usage = ?5 WHERE id = ?6",
-                params![parts_json, status, duration_ms, stop_reason, usage_json, id],
+                params![
+                    parts_json,
+                    completion.status,
+                    completion.duration_ms,
+                    completion.stop_reason,
+                    usage_json,
+                    id
+                ],
             )?;
-            c.execute(
+            tx.execute(
                 "UPDATE tasks SET updated_at = ?1 \
                  WHERE id = (SELECT task_id FROM messages WHERE id = ?2)",
                 params![now(), id],
-            )
+            )?;
+            if let Some(checkpoint) = completion.checkpoint {
+                let (task_id, index): (String, i64) = tx.query_row(
+                    "SELECT answer.task_id, (SELECT COUNT(*) FROM messages AS earlier
+                     WHERE earlier.task_id = answer.task_id AND earlier.rowid < answer.rowid)
+                     FROM messages AS answer WHERE answer.id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                Self::upsert_session(&tx, &task_id, checkpoint.key, checkpoint.id)?;
+                Self::upsert_cursor(&tx, &task_id, checkpoint.key, index)?;
+            }
+            tx.commit()
         })?;
         Ok(())
     }
@@ -1100,17 +1151,24 @@ impl Store {
     }
 
     pub fn set_cursor(&self, task_id: &str, agent: &str, index: i64) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO agent_cursors (task_id, agent, last_seen_message_index) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(task_id, agent) DO UPDATE SET last_seen_message_index = excluded.last_seen_message_index",
-                params![task_id, agent, index],
-            )
-        })?;
+        self.with(|c| Self::upsert_cursor(c, task_id, agent, index))?;
         Ok(())
     }
 
-    /// The native ACP session id last used for `(task, agent)`, if any.
+    fn upsert_cursor(
+        c: &Connection,
+        task_id: &str,
+        agent: &str,
+        index: i64,
+    ) -> rusqlite::Result<usize> {
+        c.execute(
+            "INSERT INTO agent_cursors (task_id, agent, last_seen_message_index) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(task_id, agent) DO UPDATE SET last_seen_message_index = excluded.last_seen_message_index",
+            params![task_id, agent, index],
+        )
+    }
+
+    /// The runtime session ID last used for `(task, agent)`, if any.
     pub fn session_id(&self, task_id: &str, agent: &str) -> Result<Option<String>> {
         self.with(|c| {
             c.query_row(
@@ -1122,7 +1180,7 @@ impl Store {
         })
     }
 
-    /// Record the ACP session now serving `(task, agent)`. A `fresh` session has no memory
+    /// Record the runtime session now serving `(task, agent)`. A `fresh` session has no memory
     /// of the Chat, so the cursor is reset: the next prompt carries the whole transcript.
     /// A resumed session keeps its cursor.
     pub fn begin_session(
@@ -1133,16 +1191,30 @@ impl Store {
         fresh: bool,
     ) -> Result<()> {
         self.with(|c| {
-            c.execute(
-                "INSERT INTO agent_sessions (task_id, agent, session_id) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(task_id, agent) DO UPDATE SET session_id = excluded.session_id",
-                params![task_id, agent, session_id],
-            )
+            let tx = c.unchecked_transaction()?;
+            Self::upsert_session(&tx, task_id, agent, session_id)?;
+            if fresh {
+                tx.execute(
+                    "DELETE FROM agent_cursors WHERE task_id = ?1 AND agent = ?2",
+                    [task_id, agent],
+                )?;
+            }
+            tx.commit()
         })?;
-        if fresh {
-            self.set_cursor(task_id, agent, -1)?;
-        }
         Ok(())
+    }
+
+    fn upsert_session(
+        c: &Connection,
+        task_id: &str,
+        agent: &str,
+        session_id: &str,
+    ) -> rusqlite::Result<usize> {
+        c.execute(
+            "INSERT INTO agent_sessions (task_id, agent, session_id) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(task_id, agent) DO UPDATE SET session_id = excluded.session_id",
+            params![task_id, agent, session_id],
+        )
     }
 
     /// Config values the user picked for `(task, agent)`, in the order they were first set.
@@ -1174,6 +1246,24 @@ impl Store {
                  ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
                 params![task_id, agent, config_id, raw],
             )
+        })?;
+        Ok(())
+    }
+
+    /// Store the provider's raw ID and stop consulting an old ACP model option.
+    pub fn set_harness_model(&self, task_id: &str, agent: &str, model: &str) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM agent_config WHERE task_id = ?1 AND agent = ?2 AND config_id = 'model'",
+                params![task_id, agent],
+            )?;
+            tx.execute(
+                "INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider_model', ?3)
+                 ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
+                params![task_id, agent, Value::from(model).to_string()],
+            )?;
+            tx.commit()
         })?;
         Ok(())
     }
@@ -1228,14 +1318,30 @@ impl Store {
         {
             return Ok((None, None));
         }
-        if let Some(id) = provider.or(self.resolved_model_provider(task_id, agent)?) {
+        if provider.is_some() {
+            return Ok((provider, model));
+        }
+        if let Some(id) = self.resolved_model_provider(task_id, agent)? {
+            let model = if model.is_none() && !id.is_empty() {
+                self.config_values(task_id, agent)?
+                    .into_iter()
+                    .find_map(|(key, value)| {
+                        if key == "linksense_resolved_model" {
+                            value.as_str().map(str::to_owned)
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                model
+            };
             return Ok((Some(id), model));
         }
         // A first send can already have a pending assistant row before the worker opens.
         let legacy = self.with(|c| c.query_row(
             "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND role = 'assistant' AND status != 'streaming')
-             OR EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3))",
-            params![task_id, agent, format!("{agent}:native-v1")], |row| row.get::<_, bool>(0)
+             OR EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3, ?4))",
+            params![task_id, agent, format!("{agent}:native-v1"), format!("{agent}:private-v1")], |row| row.get::<_, bool>(0)
         ))?;
         Ok((legacy.then(String::new), None))
     }
@@ -1250,17 +1356,6 @@ impl Store {
         let value = Value::from(provider_id).to_string();
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            if matches!(agent, "pi" | "dsh") {
-                // Shared drafts need the current gateway. Native account rescans can resume.
-                tx.execute(
-                    &format!("DELETE FROM agent_sessions WHERE task_id = ?1 AND agent = ?2
-                     AND task_id IN ({}) AND (?3 != '\"\"' OR EXISTS (
-                       SELECT 1 FROM agent_config WHERE task_id = ?1 AND agent = ?2
-                       AND config_id = 'linksense_resolved_provider' AND value != '\"\"'))",
-                       Self::EMPTY_TASKS),
-                    params![task_id, agent, value],
-                )?;
-            }
             tx.execute(
                 "INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_resolved_provider', ?3)
                  ON CONFLICT(task_id, agent, config_id) DO UPDATE SET value = excluded.value",
@@ -1334,18 +1429,13 @@ impl Store {
                 params![task_id, agent],
             )?;
             tx.execute(
-                "DELETE FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3, ?4)",
-                params![task_id, agent, format!("{agent}:native-v1"), format!("{agent}:private-v1")],
+                "DELETE FROM agent_sessions WHERE task_id = ?1 AND agent IN (?2, ?3, ?4, ?5)",
+                params![task_id, agent, format!("{agent}:native-v1"), format!("{agent}:private-v1"), harness_session_key(agent)],
             )?;
             tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider', ?3)",
                 params![task_id, agent, Value::from(provider_id).to_string()])?;
             tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'linksense_provider_model', ?3)",
                 params![task_id, agent, Value::from(model_id).to_string()])?;
-            if agent != "dsh" {
-                let value = if agent == "pi" { format!("linksense-{provider_id}/{model_id}") } else { model_id.to_owned() };
-                tx.execute("INSERT INTO agent_config (task_id, agent, config_id, value) VALUES (?1, ?2, 'model', ?3)",
-                    params![task_id, agent, Value::from(value).to_string()])?;
-            }
             tx.commit()?;
             Ok(true)
         })
@@ -1513,8 +1603,18 @@ mod tests {
             .insert_message(&b.id, "assistant", Some("codex"), &[], "streaming")
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        s.finish_message(&reply.id, &text("done"), "done", 1_234, None, None)
-            .unwrap();
+        s.finish_message(
+            &reply.id,
+            &text("done"),
+            MessageCompletion {
+                status: "done",
+                duration_ms: 1_234,
+                stop_reason: None,
+                usage: None,
+                checkpoint: None,
+            },
+        )
+        .unwrap();
         assert_eq!(s.list_tasks(Some(&p.id)).unwrap()[0].id, b.id);
         assert_eq!(s.list_messages(&b.id).unwrap()[0].duration_ms, Some(1_234));
     }
@@ -1627,8 +1727,18 @@ mod tests {
                 message_id: None,
             },
         ];
-        s.finish_message(&a.id, &parts, "done", 61_000, None, None)
-            .unwrap();
+        s.finish_message(
+            &a.id,
+            &parts,
+            MessageCompletion {
+                status: "done",
+                duration_ms: 61_000,
+                stop_reason: None,
+                usage: None,
+                checkpoint: None,
+            },
+        )
+        .unwrap();
         let history = s.list_messages(&t.id).unwrap();
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].id, u.id);
@@ -1898,7 +2008,60 @@ mod tests {
     }
 
     #[test]
-    fn shared_acp_drafts_refresh_without_discarding_native_account_sessions() {
+    fn draft_provider_selections_preserve_raw_model_ids_for_every_agent() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Draft").unwrap();
+        for (agent, model) in [
+            ("codex", "vendor/next"),
+            ("claude", "vendor/next"),
+            ("pi", "linksense-team/a-literal-model"),
+            ("dsh", r#"["linksense-team","a-literal-model"]"#),
+            ("ai-sdk", "vendor/next"),
+        ] {
+            let key = format!("{agent}:harness-v2");
+            store.begin_session(&task.id, &key, "draft", true).unwrap();
+            assert!(store
+                .select_model_source(&task.id, agent, "team", model)
+                .unwrap());
+            assert_eq!(store.session_id(&task.id, &key).unwrap(), None);
+            assert_eq!(
+                store.runtime_model_source(&task.id, agent).unwrap(),
+                (Some("team".into()), Some(model.into())),
+            );
+        }
+    }
+
+    #[test]
+    fn remembered_server_binding_does_not_follow_a_new_agent_or_current_account() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "Existing server chat").unwrap();
+        store
+            .remember_model_provider(&task.id, "pi", "server-account-a", Some("vendor/old"))
+            .unwrap();
+        store
+            .insert_message(
+                &task.id,
+                "assistant",
+                Some("pi"),
+                &text("old result"),
+                "done",
+            )
+            .unwrap();
+        assert_eq!(
+            store.runtime_model_source(&task.id, "pi").unwrap(),
+            (Some("server-account-a".into()), Some("vendor/old".into())),
+        );
+        assert_eq!(
+            store.runtime_model_source(&task.id, "ai-sdk").unwrap(),
+            (Some(String::new()), None),
+        );
+        assert!(!store
+            .select_model_source(&task.id, "pi", "server-account-b", "vendor/other")
+            .unwrap());
+    }
+
+    #[test]
+    fn reporting_a_harness_provider_does_not_delete_legacy_acp_sessions() {
         let store = Store::in_memory().unwrap();
         for agent in ["pi", "dsh"] {
             let task = store.create_task(None, "Draft").unwrap();
@@ -1915,24 +2078,9 @@ mod tests {
             store
                 .remember_model_provider(&task.id, agent, "team", None)
                 .unwrap();
-            assert!(store.session_id(&task.id, agent).unwrap().is_none());
-            store
-                .begin_session(&task.id, agent, "shared", true)
-                .unwrap();
-            store
-                .remember_model_provider(&task.id, agent, "", None)
-                .unwrap();
-            assert!(store.session_id(&task.id, agent).unwrap().is_none());
-            store.begin_session(&task.id, agent, "started", true).unwrap();
-            store
-                .insert_message(&task.id, "user", Some(agent), &text("hello"), "done")
-                .unwrap();
-            store
-                .remember_model_provider(&task.id, agent, "team", None)
-                .unwrap();
             assert_eq!(
                 store.session_id(&task.id, agent).unwrap().as_deref(),
-                Some("started")
+                Some("native")
             );
         }
     }
@@ -1970,10 +2118,13 @@ mod tests {
         s.finish_message(
             &a.id,
             &text("done"),
-            "done",
-            5,
-            Some("max_tokens"),
-            Some(&usage),
+            MessageCompletion {
+                status: "done",
+                duration_ms: 5,
+                stop_reason: Some("max_tokens"),
+                usage: Some(&usage),
+                checkpoint: None,
+            },
         )
         .unwrap();
         let m = &s.list_messages(&t.id).unwrap()[0];
@@ -1989,6 +2140,59 @@ mod tests {
         let json = serde_json::to_value(&u).unwrap();
         assert!(json.get("stop_reason").is_none());
         assert!(json.get("usage").is_none());
+    }
+
+    #[test]
+    fn assistant_completion_commits_the_checkpoint_and_cursor_together() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "V2").unwrap();
+        let key = harness_session_key("pi");
+        store
+            .begin_session(&task.id, &key, "previous", true)
+            .unwrap();
+        store.set_cursor(&task.id, &key, 0).unwrap();
+        store
+            .insert_message(&task.id, "user", Some("pi"), &text("request"), "done")
+            .unwrap();
+        let reply = store
+            .insert_message(&task.id, "assistant", Some("pi"), &[], "streaming")
+            .unwrap();
+        store.with(|c| c.execute_batch(
+            "CREATE TRIGGER reject_fixture_checkpoint BEFORE UPDATE ON agent_sessions
+             WHEN NEW.session_id = 'rejected' BEGIN SELECT RAISE(ABORT, 'fixture write failed'); END;",
+        )).unwrap();
+        let finish = |id| {
+            store.finish_message(
+                &reply.id,
+                &text("answer"),
+                MessageCompletion {
+                    status: "done",
+                    duration_ms: 42,
+                    stop_reason: Some("end_turn"),
+                    usage: None,
+                    checkpoint: Some(SessionCheckpoint { key: &key, id }),
+                },
+            )
+        };
+
+        assert!(finish("rejected").is_err());
+        assert_eq!(
+            store.list_messages(&task.id).unwrap()[1].status,
+            "streaming"
+        );
+        assert_eq!(store.cursor(&task.id, &key).unwrap(), 0);
+        assert_eq!(
+            store.session_id(&task.id, &key).unwrap().as_deref(),
+            Some("previous")
+        );
+
+        finish("accepted").unwrap();
+        assert_eq!(store.list_messages(&task.id).unwrap()[1].status, "done");
+        assert_eq!(store.cursor(&task.id, &key).unwrap(), 1);
+        assert_eq!(
+            store.session_id(&task.id, &key).unwrap().as_deref(),
+            Some("accepted")
+        );
     }
 
     #[test]
@@ -2008,8 +2212,18 @@ mod tests {
         assert_eq!(m.duration_ms, Some(7));
         assert_eq!(m.stop_reason, None);
         assert_eq!(m.usage, None);
-        s.finish_message("m", &[], "done", 7, Some("end_turn"), None)
-            .unwrap();
+        s.finish_message(
+            "m",
+            &[],
+            MessageCompletion {
+                status: "done",
+                duration_ms: 7,
+                stop_reason: Some("end_turn"),
+                usage: None,
+                checkpoint: None,
+            },
+        )
+        .unwrap();
         assert_eq!(
             s.list_messages("t").unwrap()[0].stop_reason.as_deref(),
             Some("end_turn")

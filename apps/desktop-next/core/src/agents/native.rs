@@ -20,14 +20,23 @@ impl RuntimeSpec {
     ) -> Result<tokio::process::Command, &'static str> {
         let mut worker = tokio::process::Command::new(&self.command);
         worker.args(&self.args).envs(&self.env);
+        let selected = match agent {
+            "codex" => Some("LINKSENSE_CODEX_BIN"),
+            "claude" => Some("LINKSENSE_CLAUDE_BIN"),
+            _ => None,
+        };
+        for key in [
+            "LINKSENSE_CODEX_BIN",
+            "LINKSENSE_CLAUDE_BIN",
+            "LINKSENSE_PI_BIN",
+            "LINKSENSE_DSH_BIN",
+        ] {
+            if Some(key) != selected {
+                worker.env_remove(key);
+            }
+        }
         if let Some(path) = cli {
-            // Mask inherited selections as well as any static host defaults.
-            let (selected, other) = match agent {
-                "codex" => ("LINKSENSE_CODEX_BIN", "LINKSENSE_CLAUDE_BIN"),
-                "claude" => ("LINKSENSE_CLAUDE_BIN", "LINKSENSE_CODEX_BIN"),
-                _ => return Err(UNAVAILABLE),
-            };
-            worker.env_remove(other).env(selected, path);
+            worker.env(selected.ok_or(UNAVAILABLE)?, path);
         }
         Ok(worker)
     }
@@ -70,33 +79,12 @@ impl NativeClient {
     }
 }
 
-// Claude sessions now live under the app's private config directory. Its old session
-// identifier belongs to another home. A fresh session uses the normal transcript handoff.
-pub(super) fn session_key(agent: &str) -> String {
-    if agent == "claude" {
-        "claude:private-v1".into()
-    } else {
-        format!("{agent}:native-v1")
-    }
-}
-
 fn resumable_session(store: &Store, task_id: &str, key: &str) -> anyhow::Result<Option<String>> {
-    let session = store.session_id(task_id, key)?;
-    // A first send can already be queued when a refresh reopens an empty Claude session.
-    if key == "claude:private-v1" && store.cursor(task_id, key)? < 0 {
+    // A prewarmed or interrupted first turn has no completed checkpoint to resume.
+    if store.cursor(task_id, key)? < 0 {
         return Ok(None);
     }
-    // The app server has no persisted rollout for an unsent Codex draft. A
-    // failed provider refresh can leave only its prewarmed thread ID in Core.
-    if session.is_some()
-        && key == "codex:native-v1"
-        && store
-            .get_task(task_id)?
-            .is_some_and(|task| task.message_count == 0)
-    {
-        return Ok(None);
-    }
-    Ok(session)
+    store.session_id(task_id, key)
 }
 
 impl Connection {
@@ -186,14 +174,15 @@ impl Connection {
                             .lock()
                             .unwrap()
                             .insert(id.to_string(), key.clone());
-                        let mut p = p;
-                        p["request_id"] = json!(key);
-                        p["task_id"] = json!(updates.task_id);
-                        p["agent"] = json!(updates.agent);
                         let model_request = matches!(
                             method,
                             "model-provider.resolve" | "shared-model-provider.resolve"
                         );
+                        // The worker never selects the provider identity or task scope.
+                        let mut p = if model_request { json!({}) } else { p };
+                        p["request_id"] = json!(key);
+                        p["task_id"] = json!(updates.task_id);
+                        p["agent"] = json!(updates.agent);
                         if model_request {
                             let Ok((provider, model)) = updates.runtime_model_source() else {
                                 updates.ctx.forget_elicitation(&key);
@@ -208,6 +197,8 @@ impl Connection {
                                 p["model_id"] = json!(model);
                             }
                         }
+                        let expected_provider = p["provider_id"].as_str().map(str::to_owned);
+                        let expected_model = p["model_id"].as_str().map(str::to_owned);
                         updates.ctx.out.request(&key, method, p);
                         let tx = tx.clone();
                         let id = id.to_string();
@@ -216,26 +207,48 @@ impl Connection {
                         let task_id = updates.task_id.clone();
                         let agent = updates.agent.clone();
                         tokio::spawn(async move {
-                            let mut result = reply
-                                .await
-                                .unwrap_or(json!({"action":"cancel", "option_id":null}));
+                            let result = reply.await;
                             ctx.forget_elicitation(&key);
+                            if keys.lock().unwrap().remove(&id).is_none() {
+                                return;
+                            }
+                            let mut result = result.unwrap_or_else(|_| {
+                                if model_request {
+                                    json!({"error":"MODEL_PROVIDER_KEY_UNAVAILABLE"})
+                                } else {
+                                    json!({"action":"cancel", "option_id":null})
+                                }
+                            });
                             if model_request && result.get("error").is_none() {
-                                let provider = result["providerId"].as_str().unwrap_or("");
-                                if ctx
-                                    .store
-                                    .remember_model_provider(
-                                        &task_id,
-                                        &agent,
-                                        provider,
-                                        result["defaultModel"].as_str(),
-                                    )
-                                    .is_err()
-                                {
-                                    result = json!({"error":"MODEL_PROVIDER_SAVE_FAILED"});
+                                let provider =
+                                    result["providerId"].as_str().filter(|id| !id.is_empty());
+                                let model =
+                                    result["defaultModel"].as_str().filter(|id| !id.is_empty());
+                                match (provider, model) {
+                                    (Some(provider), Some(model))
+                                        if expected_provider
+                                            .as_deref()
+                                            .is_none_or(|id| id == provider)
+                                            && expected_model
+                                                .as_deref()
+                                                .is_none_or(|id| id == model) =>
+                                    {
+                                        if ctx
+                                            .store
+                                            .remember_model_provider(
+                                                &task_id,
+                                                &agent,
+                                                provider,
+                                                Some(model),
+                                            )
+                                            .is_err()
+                                        {
+                                            result = json!({"error":"MODEL_PROVIDER_SAVE_FAILED"});
+                                        }
+                                    }
+                                    _ => result = json!({"error":"MODEL_PROVIDER_INCOMPATIBLE"}),
                                 }
                             }
-                            keys.lock().unwrap().remove(&id);
                             let _ = tx.send(json!({"id":id,"result":result}));
                         });
                     } else {
@@ -304,9 +317,8 @@ impl Connection {
         queued: &mut VecDeque<PromptWork>,
         refreshing: bool,
     ) -> Result<WorkerExit, String> {
-        // ACP adapter IDs are not assumed to be native provider IDs. Migrating to a
-        // native session replays the canonical Chat through the existing Handoff.
-        let key = session_key(&self.agent);
+        // Legacy session IDs belong to other runtimes. Handoff seeds a fresh V2 session.
+        let key = harness_session_key(&self.agent);
         // An empty prewarmed thread can still carry the previous endpoint's
         // default. Open a fresh worker before consuming the next queued prompt.
         let saved = if refreshing {
@@ -314,19 +326,32 @@ impl Connection {
         } else {
             resumable_session(&self.ctx.store, &self.task_id, &key).map_err(|e| e.to_string())?
         };
-        // Restore task-scoped runtime settings. Approval and sandbox policy stay on
-        // the provider thread instead of replaying persisted permissions.
-        let configs: serde_json::Map<String, Value> = self
+        let settings = self
             .ctx
             .store
             .config_values(&self.task_id, &self.agent)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|(id, _)| {
-                matches!(id.as_str(), "model" | "thought_level")
-                    || (self.agent == "claude" && id == "auto_compact_window")
-            })
-            .collect();
+            .map_err(|e| e.to_string())?;
+        let mut configs = serde_json::Map::new();
+        for (id, value) in settings {
+            match id.as_str() {
+                // The selected driver validates permission aliases and supported effort levels.
+                "thought_level" | "mode" if value.is_string() => {
+                    configs.insert(id, value);
+                }
+                "reasoning_effort" if self.agent == deepseek::ID => {
+                    configs.entry("thought_level").or_insert(value);
+                }
+                _ => {}
+            }
+        }
+        let (_, model) = self
+            .ctx
+            .store
+            .model_source(&self.task_id, &self.agent)
+            .map_err(|e| e.to_string())?;
+        if let Some(model) = model {
+            configs.insert("model".into(), json!(model));
+        }
         let opened = tokio::time::timeout(
             Duration::from_secs(90),
             client.request(
@@ -338,10 +363,16 @@ impl Connection {
         .map_err(|_| "native runtime startup timed out".to_string())??;
         let session = opened["sessionId"]
             .as_str()
+            .filter(|id| !id.is_empty())
             .ok_or("runtime returned no session ID")?;
         self.ctx
             .store
-            .begin_session(&self.task_id, &key, session, saved.is_none())
+            .begin_session(
+                &self.task_id,
+                &key,
+                session,
+                saved.as_deref() != Some(session),
+            )
             .map_err(|e| e.to_string())?;
         self.status("ready", None);
         loop {
@@ -431,14 +462,46 @@ impl Connection {
                             }
                         }
                     };
-                    if let Some(live) = self.live.lock().unwrap().take() {
-                        self.finish(
-                            live,
-                            result.and_then(|v| {
-                                serde_json::from_value::<PromptResponse>(v)
-                                    .map_err(|e| e.to_string())
-                            }),
-                        );
+                    if let Some(mut live) = self.live.lock().unwrap().take() {
+                        let mut outcome = result.and_then(|v| {
+                            serde_json::from_value::<PromptResponse>(v).map_err(|e| e.to_string())
+                        });
+                        let mut checkpoint = None;
+                        if let Ok(response) = &mut outcome {
+                            if let Some(meta) = &mut response.meta {
+                                let received = meta.remove("checkpointId").and_then(|id| {
+                                    id.as_str()
+                                        .filter(|s| !s.is_empty() && s.len() <= 128)
+                                        .map(str::to_owned)
+                                });
+                                if response.stop_reason != StopReason::Cancelled {
+                                    checkpoint = received;
+                                }
+                                if meta.is_empty() {
+                                    response.meta = None;
+                                }
+                            }
+                            if response.stop_reason != StopReason::Cancelled
+                                && checkpoint.is_none()
+                                && self.ctx.agents.managed_clis.is_some()
+                            {
+                                let error = "RUNTIME_CHECKPOINT_INVALID".to_owned();
+                                self.finish(live, Err(error.clone()));
+                                return Err(error);
+                            }
+                        }
+                        live.checkpoint_id = checkpoint.clone();
+                        if !self.finish(live, outcome) {
+                            return Err("RUNTIME_CHECKPOINT_SAVE_FAILED".into());
+                        }
+                        if let Some(id) = checkpoint {
+                            client
+                                .tx
+                                .send(
+                                    json!({"method":"session.commit","params":{"checkpointId":id}}),
+                                )
+                                .map_err(|_| "native runtime exited".to_owned())?;
+                        }
                     }
                     // Commit settings in request order before starting a queued turn.
                     while let Some(setting) = pending_settings.pop_front() {
@@ -479,6 +542,10 @@ impl Connection {
         if reply.is_closed() {
             return None;
         }
+        if config_id == "model" && value.as_str().is_none_or(str::is_empty) {
+            let _ = reply.send(Err("MODEL_PROVIDER_MODEL_MISSING".into()));
+            return None;
+        }
         let (response, answer) = oneshot::channel();
         // Dispatch before awaiting so the worker receives the control requests in order.
         let request_id = client.dispatch(
@@ -498,17 +565,21 @@ impl Connection {
                 }),
             };
             client.pending.lock().unwrap().remove(&request_id);
-            let Some(result) = result else { return };
+            let Some(mut result) = result else { return };
             if reply.is_closed() {
                 return;
             }
             if result.is_ok() {
-                if let Err(error) =
-                    self.ctx
-                        .store
-                        .set_config_value(&self.task_id, &self.agent, &config_id, &value)
-                {
+                let store = &self.ctx.store;
+                let persisted = match (config_id.as_str(), value.as_str()) {
+                    ("model", Some(model)) => {
+                        store.set_harness_model(&self.task_id, &self.agent, model)
+                    }
+                    _ => store.set_config_value(&self.task_id, &self.agent, &config_id, &value),
+                };
+                if let Err(error) = persisted {
                     warn!("persist config value: {error:#}");
+                    result = Err("MODEL_PROVIDER_SAVE_FAILED".into());
                 }
             }
             let _ = reply.send(result);
@@ -711,7 +782,7 @@ mod tests {
             let choices = || ctx.store.config_values(&task.id, "codex").unwrap();
             let opened = requests.recv().await.unwrap();
             assert_eq!(opened["method"], "session.open");
-            assert_eq!(opened["params"]["config"], json!({}));
+            assert_eq!(opened["params"]["config"], json!({"mode":"full-access"}));
             answer(&client, &opened, Ok(json!({"sessionId":"conversation"})));
             commands.send(prompt("first turn")).unwrap();
             let first = requests.recv().await.unwrap();
@@ -726,7 +797,14 @@ mod tests {
             assert_eq!(change["params"], json!({"id":"model","value":"alternate"}));
             answer(&client, &change, Ok(json!({})));
             assert_eq!(model.await.unwrap(), Ok(()));
-            assert!(choices().contains(&("model".into(), json!("alternate"))));
+            assert_eq!(
+                ctx.store
+                    .model_source(&task.id, "codex")
+                    .unwrap()
+                    .1
+                    .as_deref(),
+                Some("alternate")
+            );
             assert!(conn.live.lock().unwrap().is_some());
 
             drop(config("mode", "full-access"));
@@ -765,8 +843,33 @@ mod tests {
             let next = requests.recv().await.unwrap();
             assert_eq!(next["method"], "turn.start");
             assert!(choices().contains(&("thought_level".into(), json!("low"))));
-            answer(&client, &next, Ok(json!({"stopReason":"end_turn"})));
-            while !notices.recv().await.unwrap().contains("chat.done") {}
+            // Cancellation can arrive after the worker has durably staged the successful
+            // result. The completion receipt must still advance the cursor and checkpoint.
+            cancel.send(()).unwrap();
+            assert_eq!(requests.recv().await.unwrap()["method"], "turn.cancel");
+            answer(
+                &client,
+                &next,
+                Ok(json!({"stopReason":"end_turn", "_meta":{"checkpointId":"next-checkpoint"}})),
+            );
+            assert_eq!(
+                requests.recv().await.unwrap(),
+                json!({"method":"session.commit","params":{"checkpointId":"next-checkpoint"}})
+            );
+            let key = harness_session_key("codex");
+            assert_eq!(ctx.store.cursor(&task.id, &key).unwrap(), 3);
+            assert_eq!(
+                ctx.store.session_id(&task.id, &key).unwrap().as_deref(),
+                Some("next-checkpoint")
+            );
+            loop {
+                let notice: Value = serde_json::from_str(&notices.recv().await.unwrap()).unwrap();
+                if notice["method"] == "chat.done" {
+                    assert_eq!(notice["params"]["status"], "done");
+                    assert!(notice["params"].get("_meta").is_none());
+                    break;
+                }
+            }
             drop(commands);
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -809,45 +912,36 @@ mod tests {
             .as_std()
             .get_envs()
             .any(|(key, val)| key == "LINKSENSE_CODEX_BIN" && val.unwrap() == "old"));
+        for agent in [PI_ID, deepseek::ID, "ai-sdk"] {
+            let cmd = spec.worker_command(agent, None).unwrap();
+            let env: HashMap<_, _> = cmd.as_std().get_envs().collect();
+            assert!(env
+                .iter()
+                .all(|(key, value)| !key.to_string_lossy().ends_with("_BIN") || value.is_none()));
+            assert!(spec.worker_command(agent, Some(&exe)).is_err());
+        }
     }
 
     #[test]
-    fn claude_refresh_never_resumes_an_unpersisted_prewarm_after_send() {
+    fn v2_workers_resume_only_from_a_completed_turn() {
         let store = Store::in_memory().unwrap();
-        let task = store.create_task(None, "Draft").unwrap();
-        let key = session_key("claude");
-        store
-            .begin_session(&task.id, &key, "prewarmed", true)
-            .unwrap();
-        store.append_turn(&task.id, "claude", &[], None).unwrap();
-        assert_eq!(resumable_session(&store, &task.id, &key).unwrap(), None);
-        store.set_cursor(&task.id, &key, 1).unwrap();
-        assert_eq!(
-            resumable_session(&store, &task.id, &key)
-                .unwrap()
-                .as_deref(),
-            Some("prewarmed")
-        );
-    }
-
-    #[test]
-    fn codex_reconnect_uses_only_a_thread_with_messages() {
-        let store = Store::in_memory().unwrap();
-        let task = store.create_task(None, "Draft").unwrap();
-        let key = "codex:native-v1";
-        store
-            .begin_session(&task.id, key, "prewarmed", true)
-            .unwrap();
-        assert_eq!(resumable_session(&store, &task.id, key).unwrap(), None);
-        store
-            .insert_message(&task.id, "user", Some("codex"), &[], "done")
-            .unwrap();
-        store
-            .insert_message(&task.id, "assistant", Some("codex"), &[], "cancelled")
-            .unwrap();
-        assert_eq!(
-            resumable_session(&store, &task.id, key).unwrap().as_deref(),
-            Some("prewarmed")
-        );
+        for s in SPECS {
+            let task = store.create_task(None, "Draft").unwrap();
+            let key = harness_session_key(s.id);
+            store.begin_session(&task.id, s.id, "legacy", true).unwrap();
+            store.set_cursor(&task.id, s.id, 1).unwrap();
+            store
+                .begin_session(&task.id, &key, "prewarmed", true)
+                .unwrap();
+            store.append_turn(&task.id, s.id, &[], None).unwrap();
+            assert_eq!(resumable_session(&store, &task.id, &key).unwrap(), None);
+            store.set_cursor(&task.id, &key, 1).unwrap();
+            assert_eq!(
+                resumable_session(&store, &task.id, &key)
+                    .unwrap()
+                    .as_deref(),
+                Some("prewarmed")
+            );
+        }
     }
 }

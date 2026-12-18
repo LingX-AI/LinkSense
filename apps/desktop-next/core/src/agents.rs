@@ -1,4 +1,4 @@
-//! ACP agent pool: one adapter process + session per (task, agent), driven lazily.
+//! One runtime worker or standalone ACP adapter per (task, agent), driven lazily.
 mod deepseek;
 mod native;
 pub use native::RuntimeSpec;
@@ -30,7 +30,9 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
 use crate::handoff;
-use crate::store::{new_id, Part, Store};
+use crate::store::{
+    harness_session_key, new_id, MessageCompletion, Part, SessionCheckpoint, Store,
+};
 use crate::Ctx;
 use agent_client_protocol::AcpAgentConfig;
 
@@ -85,7 +87,11 @@ const SPECS: &[Spec] = &[
     Spec {
         id: PI_ID,
         name: "Pi",
-        // The bundled adapter translates ACP to the installed Pi CLI's RPC mode.
+        adapters: &[],
+    },
+    Spec {
+        id: "ai-sdk",
+        name: "AI SDK",
         adapters: &[],
     },
 ];
@@ -226,13 +232,10 @@ impl AgentPool {
     ) -> Result<(), &'static str> {
         let snapshot = self.managed_clis.as_ref().ok_or(INVALID_PATHS)?;
         for (agent, path) in &paths {
-            let supported = match agent.as_str() {
-                "codex" | "claude" => self.runtimes.contains_key(agent),
-                PI_ID => self.adapters.contains_key(agent) && !self.runtimes.contains_key(agent),
-                deepseek::ID => !self.runtimes.contains_key(agent),
-                _ => false,
-            };
-            if !supported || !executable(path) {
+            if !matches!(agent.as_str(), "codex" | "claude")
+                || !self.runtimes.contains_key(agent)
+                || !executable(path)
+            {
                 return Err(INVALID_PATHS);
             }
         }
@@ -243,16 +246,26 @@ impl AgentPool {
     /// Capture one selection before changing the transcript. A later configuration
     /// affects future admissions only and never tears down a running worker.
     pub fn admit(&self, agent: &str) -> Result<Option<PathBuf>, &'static str> {
+        if self.managed_clis.is_some() && !self.runtimes.contains_key(agent) {
+            return Err(UNAVAILABLE);
+        }
         let Some(snapshot) = &self.managed_clis else {
             return Ok(None);
         };
-        let path = snapshot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        Self::admit_managed(agent, &snapshot.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn admit_managed(
+        agent: &str,
+        paths: &HashMap<String, PathBuf>,
+    ) -> Result<Option<PathBuf>, &'static str> {
+        if matches!(agent, PI_ID | deepseek::ID | "ai-sdk") {
+            return Ok(None);
+        }
+        paths
             .get(agent)
-            .cloned();
-        path.filter(|path| executable(path))
-            .map(Some)
+            .filter(|path| executable(path))
+            .map(|path| Some(path.clone()))
             .ok_or(UNAVAILABLE)
     }
 
@@ -272,13 +285,9 @@ impl AgentPool {
     }
 
     /// How to launch the adapter for `agent`: the app's config, else a binary on PATH.
-    fn adapter(&self, agent: &str, cli: Option<&Path>) -> Option<AcpAgentConfig> {
+    fn adapter(&self, agent: &str) -> Option<AcpAgentConfig> {
         if self.managed_clis.is_some() {
-            return match agent {
-                PI_ID => Some(pi_adapter(self.adapters.get(agent)?, cli?)),
-                deepseek::ID => Some(AcpAgentConfig::new(cli?).arg("--profile").arg("acp")),
-                _ => None,
-            };
+            return None;
         }
         if agent == PI_ID {
             let launch = self.adapters.get(agent)?;
@@ -307,7 +316,8 @@ impl AgentPool {
             .iter()
             .map(|s| {
                 if let Some(paths) = &snapshot {
-                    let available = paths.get(s.id).is_some_and(|path| executable(path));
+                    let available = self.runtimes.contains_key(s.id)
+                        && Self::admit_managed(s.id, paths).is_ok();
                     return AgentInfo {
                         id: s.id,
                         name: s.name,
@@ -325,7 +335,7 @@ impl AgentPool {
                         hint: None,
                     };
                 }
-                let adapter = self.adapter(s.id, None);
+                let adapter = self.adapter(s.id);
                 let hint = match &adapter {
                     Some(_) => hint(s.id),
                     None => Some(format!("No adapter for {}", s.name)),
@@ -482,21 +492,22 @@ impl AgentPool {
         Ok(())
     }
 
-    /// Steering targets an already running Codex reply. Never connect or enqueue a prompt here.
+    /// Steering targets an already running reply. Never connect or enqueue a prompt here.
     pub async fn steer(
         &self,
         task_id: &str,
+        agent: &str,
         assistant_message_id: &str,
         text: &str,
     ) -> Result<(), String> {
-        if !self.runtimes.contains_key("codex") {
+        if !matches!(agent, "codex" | PI_ID | "ai-sdk") || !self.runtimes.contains_key(agent) {
             return Err("STEER_UNAVAILABLE".into());
         }
         let (reply, answer) = oneshot::channel();
         self.handles
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&(task_id.into(), "codex".into()))
+            .get(&(task_id.into(), agent.into()))
             .ok_or("STEER_UNAVAILABLE")?
             .commands
             .send(Command::Steer {
@@ -683,6 +694,7 @@ fn send_prompt(commands: &mpsc::UnboundedSender<Command>, job: Job) -> Result<()
 struct Live {
     message_id: String,
     cursor_agent: Option<String>,
+    checkpoint_id: Option<String>,
     parts: Vec<Part>,
     tools: HashMap<String, usize>,
     cancelled: bool,
@@ -918,7 +930,7 @@ impl Connection {
     fn new_live(&self, message_id: String) -> Live {
         let mut live = Live::new(message_id);
         if self.ctx.agents.runtimes.contains_key(&self.agent) {
-            live.cursor_agent = Some(native::session_key(&self.agent));
+            live.cursor_agent = Some(harness_session_key(&self.agent));
         }
         live
     }
@@ -937,47 +949,6 @@ impl Connection {
             .runtime_model_source(&self.task_id, &self.agent)
     }
 
-    async fn shared_acp_model(&self) -> Result<Value, String> {
-        let (provider, model) = self
-            .runtime_model_source()
-            .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?;
-        let id = new_id();
-        let (answer, reply) = oneshot::channel();
-        self.ctx.register_elicitation(id.clone(), answer);
-        let mut params = json!({"task_id":self.task_id,"agent":self.agent,"request_id":id});
-        if let Some(provider) = provider {
-            params["provider_id"] = json!(provider);
-        }
-        if let Some(model) = model {
-            params["model_id"] = json!(model);
-        }
-        self.ctx
-            .out
-            .request(&id, "shared-model-provider.resolve", params);
-        let response = tokio::time::timeout(Duration::from_secs(60), reply).await;
-        self.ctx.forget_elicitation(&id);
-        let value = response
-            .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?
-            .map_err(|_| "MODEL_PROVIDER_KEY_UNAVAILABLE".to_string())?;
-        if let Some(error) = value["error"].as_str() {
-            return Err(error.to_owned());
-        }
-        let provider = value["providerId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("MODEL_PROVIDER_INCOMPATIBLE")?;
-        self.ctx
-            .store
-            .remember_model_provider(
-                &self.task_id,
-                &self.agent,
-                provider,
-                value["defaultModel"].as_str(),
-            )
-            .map_err(|_| "MODEL_PROVIDER_SAVE_FAILED".to_string())?;
-        Ok(value)
-    }
-
     async fn run(
         &self,
         cli: Option<PathBuf>,
@@ -992,34 +963,12 @@ impl Connection {
             self.run_native(runtime, cli, &mut queued, &mut commands, &mut cancels)
                 .await
         } else {
-            match self.ctx.agents.adapter(&self.agent, cli.as_deref()) {
-                Some(mut config) => loop {
-                    let mut launch = config
+            match self.ctx.agents.adapter(&self.agent) {
+                Some(config) => loop {
+                    let launch = config
                         .clone()
                         .env("LINKSENSE_BROWSER_TASK_ID", &self.task_id)
                         .env("LINKSENSE_BROWSER_CWD", &self.cwd);
-                    if cli.is_some() && (self.agent == PI_ID || self.agent == deepseek::ID) {
-                        match self.shared_acp_model().await {
-                            Ok(model) if self.agent == PI_ID => {
-                                launch =
-                                    launch.env("LINKSENSE_SHARED_MODEL_CONFIG", model.to_string());
-                            }
-                            Ok(model) => {
-                                let Some(patch) = model["patchPath"].as_str() else {
-                                    break Err("MODEL_PROVIDER_INCOMPATIBLE".to_string());
-                                };
-                                let Some(home) = model["runtimeHome"].as_str() else {
-                                    break Err("MODEL_PROVIDER_INCOMPATIBLE".to_string());
-                                };
-                                launch =
-                                    launch.arg("--patch").arg(patch).env("DSH_HOME", home).env(
-                                        "LINKSENSE_SHARED_MODEL_KEY",
-                                        model["apiKey"].as_str().unwrap_or(""),
-                                    );
-                            }
-                            Err(error) => break Err(error),
-                        }
-                    }
                     let adapter = AcpAgent::new(launch);
                     let adapter = if self.agent == deepseek::ID || self.agent == PI_ID {
                         adapter
@@ -1075,20 +1024,7 @@ impl Connection {
                         .await;
                     match result {
                         Ok(WorkerExit::Closed) => break Ok(()),
-                        Ok(WorkerExit::RefreshDraft) => {
-                            if cli.is_some() {
-                                let agents = &self.ctx.agents;
-                                let Ok(next) = agents.admit(&self.agent) else {
-                                    break Err(UNAVAILABLE.into());
-                                };
-                                let Some(adapter) = agents.adapter(&self.agent, next.as_deref())
-                                else {
-                                    break Err(UNAVAILABLE.into());
-                                };
-                                config = adapter;
-                            }
-                            self.status("starting", None);
-                        }
+                        Ok(WorkerExit::RefreshDraft) => self.status("starting", None),
                         Err(error) => break Err(self.adapter_error(&error)),
                     }
                 },
@@ -1237,6 +1173,13 @@ impl Connection {
             let Some(job) = self.start_work(work) else {
                 continue;
             };
+            if self.agent == PI_ID && !self.pi_model_matches_provider(None) {
+                self.finish(
+                    self.new_live(job.assistant_message_id),
+                    Err("MODEL_PROVIDER_INCOMPATIBLE".into()),
+                );
+                continue;
+            }
             if self
                 .prompt(&connection, &session_id, job, commands, cancels, queued)
                 .await?
@@ -1268,13 +1211,6 @@ impl Connection {
                 }
             }
         };
-        if self.agent == PI_ID && !self.pi_model_matches_provider(None) {
-            self.finish(
-                self.new_live(job.assistant_message_id),
-                Err("MODEL_PROVIDER_INCOMPATIBLE".into()),
-            );
-            return None;
-        }
         if self
             .ctx
             .store
@@ -1637,8 +1573,8 @@ impl Connection {
         );
     }
 
-    fn finish(&self, live: Live, outcome: Result<PromptResponse, String>) {
-        finish_message(&self.ctx, &self.task_id, &self.agent, live, outcome);
+    fn finish(&self, live: Live, outcome: Result<PromptResponse, String>) -> bool {
+        finish_message(&self.ctx, &self.task_id, &self.agent, live, outcome)
     }
 
     fn on_update(&self, update: SessionUpdate) {
@@ -1861,13 +1797,17 @@ fn finish_message(
     agent: &str,
     mut live: Live,
     outcome: Result<PromptResponse, String>,
-) {
+) -> bool {
     let duration_ms = live.started_at.elapsed().as_millis().min(i64::MAX as u128) as i64;
     let (status, error) = match &outcome {
-        Ok(resp) if live.cancelled || resp.stop_reason == StopReason::Cancelled => {
+        Ok(resp)
+            if (live.cancelled && live.checkpoint_id.is_none())
+                || resp.stop_reason == StopReason::Cancelled =>
+        {
             ("cancelled", None)
         }
         Ok(_) => ("done", None),
+        Err(_) if live.cancelled && live.cursor_agent.is_some() => ("cancelled", None),
         Err(e) => {
             let index = live.parts.len();
             live.parts.push(Part::Error { message: e.clone() });
@@ -1884,32 +1824,54 @@ fn finish_message(
                 .map(|u| serde_json::to_value(u).unwrap_or(Value::Null)),
             resp.meta.clone(),
         ),
+        Err(_) if status == "cancelled" => (Some("cancelled".into()), None, None),
         Err(_) => (None, None, None),
     };
     let store = &ctx.store;
+    let checkpoint = live
+        .checkpoint_id
+        .as_deref()
+        .zip(live.cursor_agent.as_deref())
+        .map(|(id, key)| SessionCheckpoint { key, id });
     if let Err(e) = store.finish_message(
         &live.message_id,
         &live.parts,
-        status,
-        duration_ms,
-        stop_reason.as_deref(),
-        usage.as_ref(),
+        MessageCompletion {
+            status,
+            duration_ms,
+            stop_reason: stop_reason.as_deref(),
+            usage: usage.as_ref(),
+            checkpoint,
+        },
     ) {
         warn!("persist assistant message: {e:#}");
+        if live.checkpoint_id.take().is_some() {
+            live.cancelled = false;
+            finish_message(
+                ctx,
+                task_id,
+                agent,
+                live,
+                Err("RUNTIME_CHECKPOINT_SAVE_FAILED".into()),
+            );
+            return false;
+        }
     }
-    match store.list_messages(task_id) {
-        Ok(transcript) => {
-            if let Some(index) = transcript.iter().position(|m| m.id == live.message_id) {
-                let cursor_agent = live.cursor_agent.as_deref().unwrap_or(agent);
-                let seen = store.cursor(task_id, cursor_agent).unwrap_or(-1);
-                if index as i64 > seen && (live.cursor_agent.is_none() || status == "done") {
-                    if let Err(e) = store.set_cursor(task_id, cursor_agent, index as i64) {
-                        warn!("advance cursor: {e:#}");
+    if live.checkpoint_id.is_none() && (live.cursor_agent.is_none() || status == "done") {
+        match store.list_messages(task_id) {
+            Ok(transcript) => {
+                if let Some(index) = transcript.iter().position(|m| m.id == live.message_id) {
+                    let cursor_agent = live.cursor_agent.as_deref().unwrap_or(agent);
+                    let seen = store.cursor(task_id, cursor_agent).unwrap_or(-1);
+                    if index as i64 > seen {
+                        if let Err(e) = store.set_cursor(task_id, cursor_agent, index as i64) {
+                            warn!("advance cursor: {e:#}");
+                        }
                     }
                 }
             }
+            Err(e) => warn!("reload transcript: {e:#}"),
         }
-        Err(e) => warn!("reload transcript: {e:#}"),
     }
     let mut params = json!({
         "task_id": task_id,
@@ -1930,6 +1892,7 @@ fn finish_message(
         params["_meta"] = json!(m);
     }
     ctx.out.notify("chat.done", params);
+    true
 }
 
 /// The `permission.request` params: a title and the options for the app's prompt, plus the
@@ -2067,6 +2030,7 @@ impl Live {
         Self {
             message_id,
             cursor_agent: None,
+            checkpoint_id: None,
             parts: Vec::new(),
             tools: HashMap::new(),
             cancelled: false,
@@ -2440,30 +2404,34 @@ mod tests {
         std::fs::File::create_new(&path).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &path).unwrap();
-        let pool = AgentPool::default().with_managed_clis(true);
-        let configured =
-            pool.configure_local_clis(HashMap::from([(deepseek::ID.into(), path.clone())]));
-        let before = pool.admit(deepseek::ID);
+        let pool = AgentPool::default()
+            .with_runtimes(serde_json::from_value(json!({"codex":{"command":"worker"}})).unwrap())
+            .with_managed_clis(true);
+        let configured = pool.configure_local_clis(HashMap::from([("codex".into(), path.clone())]));
+        let before = pool.admit("codex");
         std::fs::remove_file(&path).unwrap();
         configured.unwrap();
         assert_eq!(before.unwrap(), Some(path));
-        assert_eq!(pool.admit(deepseek::ID), Err(UNAVAILABLE));
+        assert_eq!(pool.admit("codex"), Err(UNAVAILABLE));
         assert!(pool.list().iter().all(|s| !s.available));
     }
 
     #[test]
-    fn managed_clis_pin_acp_binaries_on_admission_without_invalidating_live_handles() {
+    fn managed_workers_pin_cli_admissions_and_register_built_ins_without_paths() {
         let exe = std::env::current_exe().unwrap();
-        let launch = AcpAgentConfig::new("electron").arg("pi-acp.js");
-        let pool = AgentPool::new(
-            HashMap::from([(PI_ID.into(), launch.clone())]),
-            HashMap::new(),
-        )
-        .with_managed_clis(true);
+        let worker: RuntimeSpec = serde_json::from_value(json!({"command":"worker"})).unwrap();
+        let pool = AgentPool::default()
+            .with_runtimes(
+                SPECS
+                    .iter()
+                    .map(|s| (s.id.into(), worker.clone()))
+                    .collect(),
+            )
+            .with_managed_clis(true);
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (cancel, mut cancelled) = mpsc::unbounded_channel();
         pool.handles.lock().unwrap().insert(
-            ("task".into(), PI_ID.into()),
+            ("task".into(), "codex".into()),
             Handle {
                 generation: 1,
                 task_id: "task".into(),
@@ -2471,22 +2439,25 @@ mod tests {
                 cancel,
             },
         );
-        pool.configure_local_clis(HashMap::from([(PI_ID.into(), exe.clone())]))
+        pool.configure_local_clis(HashMap::from([("codex".into(), exe.clone())]))
             .unwrap();
-        let selected = pool.admit(PI_ID).unwrap();
-        pool.configure_local_clis(HashMap::from([(deepseek::ID.into(), exe.clone())]))
+        let selected = pool.admit("codex").unwrap();
+        assert_eq!(
+            pool.configure_local_clis(HashMap::from([(PI_ID.into(), exe.clone())])),
+            Err(INVALID_PATHS)
+        );
+        assert_eq!(selected, Some(exe.clone()));
+        pool.configure_local_clis(HashMap::from([("claude".into(), exe.clone())]))
             .unwrap();
-        assert_eq!(pool.admit(PI_ID), Err(UNAVAILABLE));
-        assert!(pool.adapter(PI_ID, None).is_none());
-        let pi = pool.adapter(PI_ID, selected.as_deref()).unwrap();
-        assert_eq!(pi.command(), launch.command());
-        assert_eq!(pi.arguments(), launch.arguments());
-        assert_eq!(pi.environment()["PI_ACP_PI_COMMAND"], exe.to_str().unwrap());
-        let dsh = pool
-            .adapter(deepseek::ID, pool.admit(deepseek::ID).unwrap().as_deref())
-            .unwrap();
-        assert_eq!(dsh.command(), exe);
-        assert_eq!(dsh.arguments(), ["--profile", "acp"]);
+        assert_eq!(pool.admit("codex"), Err(UNAVAILABLE));
+        assert_eq!(pool.admit("claude"), Ok(Some(exe)));
+        for agent in [PI_ID, deepseek::ID, "ai-sdk"] {
+            assert_eq!(pool.admit(agent), Ok(None));
+            assert!(pool
+                .list()
+                .into_iter()
+                .any(|r| r.id == agent && r.available));
+        }
         assert!(!commands_rx.is_closed());
         assert!(cancelled.try_recv().is_err());
     }
@@ -2494,7 +2465,7 @@ mod tests {
     #[test]
     fn pi_requires_a_cli_and_does_not_run_the_cli_as_an_acp_server() {
         assert!(is_known("pi"));
-        assert!(AgentPool::default().adapter("pi", None).is_none());
+        assert!(AgentPool::default().adapter("pi").is_none());
         let launch = AcpAgentConfig::new("electron").arg("pi-acp.js");
         let pi = pi_adapter(&launch, std::path::Path::new("/test/bin/pi"));
         assert_eq!(pi.command(), launch.command());
