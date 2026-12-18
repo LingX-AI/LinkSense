@@ -16,6 +16,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { inspectOfficeAnnotationPrompt, OFFICE_ANNOTATION_PROMPT_MARKER } from "./annotation-prompt.js";
 import { indexStopHookSupersededAssistantMessageIds } from "./message-visibility.js";
+import { visibleConversationTurnWhere } from "./turn-branch.js";
 
 const liveMainChatMessageLimit = 4_000;
 const liveMainChatMessageCount = 8;
@@ -43,13 +44,13 @@ export function projectSideChat(row: {
   });
 }
 
-async function activeThreadVisibility(
-  db: Pick<PrismaClient, "conversationTurn" | "conversationPlanReview" | "conversationEvent">,
-  conversationId: string,
-  codexThreadId: string,
+async function activeTurnVisibility(
+  db: SideChatDb,
+  parent: { id: string; codexThreadId: string | null; ownerId: string },
 ) {
+  const conversationId = parent.id;
   const activeTurns = await db.conversationTurn.findMany({
-    where: { conversationId, codexThreadId },
+    where: { conversationId, ...visibleConversationTurnWhere(parent) },
     select: { id: true },
   });
   const activeTurnIds = activeTurns.map(turn => turn.id);
@@ -70,11 +71,10 @@ async function activeThreadVisibility(
 
 export async function buildSideChatReference(
   db: PrismaClient,
-  parent: { id: string; title: string; codexThreadId: string | null },
+  parent: { id: string; title: string; codexThreadId: string | null; ownerId: string },
   selection: SideChatSelection,
 ): Promise<SideChatReference> {
-  if (!parent.codexThreadId) throw new AppError("VALIDATION_ERROR");
-  const { activeTurnIds, hiddenMessageIds } = await activeThreadVisibility(db, parent.id, parent.codexThreadId);
+  const { activeTurnIds, hiddenMessageIds } = await activeTurnVisibility(db, parent);
   if (hiddenMessageIds.has(selection.source_message_id)) throw new AppError("VALIDATION_ERROR");
   const message = await db.conversationMessage.findFirst({
     where: {
@@ -115,10 +115,9 @@ export async function buildSideChatReference(
 
 async function latestMainChatMessages(
   db: SideChatDb,
-  parent: { id: string; codexThreadId: string | null },
+  parent: { id: string; codexThreadId: string | null; ownerId: string },
 ) {
-  if (!parent.codexThreadId) return [];
-  const { activeTurnIds, hiddenMessageIds } = await activeThreadVisibility(db, parent.id, parent.codexThreadId);
+  const { activeTurnIds, hiddenMessageIds } = await activeTurnVisibility(db, parent);
   if (!activeTurnIds.length) return [];
   const rows = await db.conversationMessage.findMany({
     where: {
@@ -168,7 +167,7 @@ export async function prepareConversationReference(
   const snapshot = reference.data;
   const promptSnapshot: LiveSideChatReference = {
     ...snapshot,
-    main_chat_messages: await latestMainChatMessages(db, parent),
+    main_chat_messages: await latestMainChatMessages(db, { ...parent, ownerId: child.ownerId }),
   };
   const display: ConversationReferenceDisplay = {
     ...annotation,

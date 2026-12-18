@@ -63,9 +63,9 @@ function splitClaude(deploy, destination) {
   // Keep Anthropic's native package intact, including the license. The SDK
   // remains in the app and resolves this dependency from the signed mount.
   const modules = realpathSync(join(deploy, "node_modules"));
-  const dependency = join(modules, "@linksense/ai-adapter");
-  const adapter = existsSync(dependency) ? realpathSync(dependency) : realpathSync(deploy);
-  const sdk = createRequire(join(adapter, "package.json")).resolve("@anthropic-ai/claude-agent-sdk");
+  const adapter = join(modules, "@linksense/ai-adapter");
+  const project = existsSync(adapter) ? realpathSync(adapter) : resolve(deploy);
+  const sdk = createRequire(join(project, "package.json")).resolve("@anthropic-ai/claude-agent-sdk");
   const platform = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
   const native = dirname(createRequire(sdk).resolve(platform + "/claude"));
   assert(native.startsWith(join(modules, ".pnpm") + sep), "Claude binary outside the pnpm store");

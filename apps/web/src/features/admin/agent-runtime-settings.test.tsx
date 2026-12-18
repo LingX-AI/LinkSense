@@ -26,8 +26,17 @@ const latest = {
   notes: "Update runtime. <script>unsafe()</script>",
   components: {
     ...installed.current.components,
-    adapters: { ...installed.current.components.adapters, claude: "0.3.257" },
-    runtimes: { ...installed.current.components.runtimes, pi: "1.10.0", claude: "2.1.257" },
+    adapters: {
+      ...installed.current.components.adapters,
+      claude: "2.0.6",
+      "ai-sdk": "1.0.6",
+    },
+    runtimes: {
+      ...installed.current.components.runtimes,
+      pi: "1.10.0",
+      claude: "2.1.352",
+      "ai-sdk": "7.1.14",
+    },
   },
 }
 const updated = { version: latest.version, components: latest.components }
@@ -54,9 +63,8 @@ function renderRuntime(
       return envelope({
         effective: "codex",
         selected: "codex",
-        available: ["codex", "pi", "dsh"],
+        available: ["codex", "pi", "dsh", "ai-sdk"],
         selection_required: false,
-        environment_override: false,
       })
     if (String(url) !== "/api/v1/admin/agent-runtime")
       throw new Error("Unexpected request")
@@ -96,6 +104,9 @@ describe("Agent runtime updates", () => {
     const deepSeek = screen.getByRole("radio", { name: "DeepSeek Harness" })
     const group = screen.getByRole("radiogroup")
     const claude = screen.getByRole("radio", { name: "Claude Agent" })
+    const aiSdk = screen.getByRole("radio", { name: "AI SDK" })
+    expect(within(group).getAllByRole("radio")).toHaveLength(5)
+    expect(aiSdk).toBeEnabled()
     expect(claude).toHaveAttribute("aria-disabled", "true")
     await user.click(claude)
     expect(claude).not.toBeChecked()
@@ -166,9 +177,13 @@ describe("Agent runtime updates", () => {
     expect(table.queryByRole("rowheader", { name: "DeepSeek Harness" })).toBeNull()
     expect(table.getByText("1.10.0")).toBeVisible()
     expect(table.getByRole("rowheader", { name: "Claude Agent" })).toBeVisible()
-    expect(table.getByText("2.1.257")).toBeVisible()
-    expect(table.getByText("@anthropic-ai/claude-agent-sdk")).toBeVisible()
-    expect(table.getByText("0.3.257")).toBeVisible()
+    expect(table.getByText("2.1.352")).toBeVisible()
+    expect(table.getByText("@ai-sdk/harness-claude-code")).toBeVisible()
+    expect(table.getByText("2.0.6")).toBeVisible()
+    expect(table.getByRole("rowheader", { name: "AI SDK" })).toBeVisible()
+    expect(table.getByText("7.1.14")).toBeVisible()
+    expect(table.getByText("@ai-sdk/harness-ai-sdk")).toBeVisible()
+    expect(table.getByText("1.0.6")).toBeVisible()
     await user.click(
       screen.getByRole("button", { name: i18n.t("admin.agentRuntime.install") })
     )

@@ -372,6 +372,8 @@ describe("standalone desktop model gateway", () => {
   it.each([
     { store: true },
     { previous_response_id: "fixture-response" },
+    { input: [{ type: "item_reference", id: "stored-item" }] },
+    { input: [{ role: "user", content: "hello", user: "other-account" }] },
     { tools: [{ type: "web_search", external_web_access: false }] },
     { tools: [{ type: "mcp", server_url: "https://external.example.test" }] },
   ])("does not forward provider state or hosted tools", async field => {
@@ -379,6 +381,49 @@ describe("standalone desktop model gateway", () => {
     expect((await test.respond(await test.issue(), { ...input, ...field })).statusCode).toBeGreaterThanOrEqual(400);
     expect(test.fetcher).not.toHaveBeenCalled();
   });
+
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)(
+    "forwards stateless Vercel harness messages and tool results through the %s provider",
+    async protocol => {
+      const test = await fixture(protocol);
+      const chat = protocol === "chat_completions_bridge";
+      test.fetcher.mockResolvedValueOnce(chat
+        ? Response.json({
+            model, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Fixture result" } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          })
+        : Response.json(completion));
+      const messages = [
+        { role: "developer", content: "Use the workspace." },
+        { role: "user", content: [{ type: "input_text", text: "Read the fixture." }] },
+        { role: "assistant", content: "Reading the file." },
+        { type: "function_call", call_id: "fixture-call", name: "readFile", arguments: '{"path":"fixture.txt"}' },
+        { type: "function_call_output", call_id: "fixture-call", output: "fixture content" },
+      ];
+      const response = await test.respond(await test.issue(), {
+        model, stream: true, store: false, prompt_cache_key: "private-session-key",
+        input: messages,
+        tools: [{ type: "function", name: "readFile", parameters: { type: "object" } }],
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain("Fixture result");
+      const body = JSON.parse(String(test.fetcher.mock.calls[0]?.[1]?.body));
+      expect(body).not.toHaveProperty("prompt_cache_key");
+      if (chat) {
+        expect(body.messages).toEqual([
+          { role: "system", content: "Use the workspace." },
+          { role: "user", content: [{ type: "text", text: "Read the fixture." }] },
+          { role: "assistant", content: "Reading the file.", tool_calls: [
+            { type: "function", id: "fixture-call", function: { name: "readFile", arguments: '{"path":"fixture.txt"}' } },
+          ] },
+          { role: "tool", tool_call_id: "fixture-call", content: "fixture content" },
+        ]);
+      } else {
+        expect(body).toMatchObject({ store: false, input: messages });
+      }
+      expect(test.recordModelUsage).toHaveBeenCalledOnce();
+    },
+  );
 
   it("preserves a successful Responses JSON body with error:null when Codex requested a stream", async () => {
     const test = await fixture();

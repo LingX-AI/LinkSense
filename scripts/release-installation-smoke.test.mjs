@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, installationBudget, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
 test("the model fixture runs from a fixed read-only mount relative to the repository", async () => {
@@ -25,48 +25,111 @@ test("an upgrade-only installation acceptance requires published baseline assets
   await assert.rejects(runInstallationSmoke({ edition: "full", suite: "unknown" }), /Invalid installation smoke suite/u)
 })
 
-test("readiness alone is insufficient when bootstrap does not report the installed runtime", async () => {
-  const manifest = { RESOURCE_AI_HARNESS_FORMAT: "1", RESOURCE_CLAUDE_HARNESS: "1" }
-  const request = aiHarness => async route => {
+test("readiness waits for an initial or upgraded Agent selection and then verifies the saved Agent", async () => {
+  const request = bootstrap => async route => {
     if (route === "/system/health/ready") return { status: "ready" }
     assert.equal(route, "/system/bootstrap")
-    return aiHarness === undefined ? {} : { ai_harness: aiHarness }
+    return bootstrap
   }
-  for (const harness of ["codex", "pi", "dsh", "claude"]) {
-    await verifyInstalledReadiness(request(harness), manifest, harness)
+  for (const harness of ["codex", "pi", "dsh", "claude", "ai-sdk"]) {
+    await verifyInstalledReadiness(request({
+      initialized: true,
+      initial_setup_required: false,
+      default_ai_harness_selection_required: false,
+      ai_harness: harness,
+    }), harness)
   }
-  await assert.rejects(verifyInstalledReadiness(request("claude"), { RESOURCE_AI_HARNESS_FORMAT: "1" }, "claude"), /does not support/u)
-  await assert.rejects(verifyInstalledReadiness(request("codex"), manifest, "claude"), /bootstrap agent runtime/u)
-  for (const reported of [undefined, "codex", "unknown"]) {
-    await assert.rejects(
-      verifyInstalledReadiness(request(reported), manifest, "pi"),
-      /bootstrap agent runtime/u,
-    )
+  await verifyInstalledReadiness(request({ initialized: false }), "pi")
+  for (const setup of [true, false]) {
+    const pending = request({
+      initialized: true,
+      initial_setup_required: setup,
+      default_ai_harness_selection_required: true,
+      ai_harness: "codex",
+    })
+    await verifyInstalledReadiness(pending, "claude", { allowPendingSetup: true })
+    await assert.rejects(verifyInstalledReadiness(pending, "codex"), /still requires Agent or model setup/u)
+  }
+  for (const bootstrap of [
+    { initialized: true, initial_setup_required: false, ai_harness: "codex" },
+    { initialized: true, initial_setup_required: false },
+    { initialized: true, initial_setup_required: false, ai_harness: "unknown" },
+  ]) {
+    await assert.rejects(verifyInstalledReadiness(request(bootstrap), "pi"), /bootstrap agent runtime/u)
   }
 })
 
-test("the published legacy fixture only needs the existing readiness endpoint", async () => {
-  await verifyInstalledReadiness(async route => {
+test("a pre-Agent release verifies the existing Codex installation without an Agent setting", async () => {
+  const request = async route => {
+    if (route === "/system/bootstrap") return { initialized: true }
     assert.equal(route, "/system/health/ready")
-  }, {}, "codex")
+  }
+  await verifyInstalledReadiness(request, "codex")
+  await assert.rejects(verifyInstalledReadiness(request, "pi"), /bootstrap agent runtime/u)
 })
 
-test("the release task must use the selected installation's running Worker", () => {
+test("only matching API and Worker images with Agent settings enter the Agent runtime smoke", async () => {
+  const bootstrap = { initialized: true, initial_setup_required: true, ai_harness: "codex" }
+  const request = async route => {
+    assert.equal(route, "/system/bootstrap")
+    return bootstrap
+  }
+  assert.equal(await installedAgentBootstrap(async () => ({ initialized: true })), undefined)
+  assert.deepEqual(await installedAgentBootstrap(request), bootstrap)
+  assert.deepEqual(await installedAgentBootstrap(request, { scope: "source-installer-with-published-runtime" }), bootstrap)
+  assert.equal(await installedAgentBootstrap(() => assert.fail("Mixed images"), {
+    localImages: { api: { digest: "fixture" } },
+  }), undefined)
+})
+
+test("fresh and upgraded installations save the chosen Agent through the administrator API", async () => {
+  for (const { harness, setup } of [
+    { harness: "claude", setup: true },
+    { harness: "ai-sdk", setup: false },
+    { harness: "codex", setup: false },
+  ]) {
+    const bootstrap = {
+      initialized: true,
+      initial_setup_required: setup,
+      default_ai_harness_selection_required: true,
+      ai_harness: "codex",
+    }
+    const calls = []
+    const request = async (route, options) => {
+      calls.push({ route, ...options })
+      if (route.endsWith("/prepare")) return { status: "ready" }
+      return { selected: harness, selection_required: false }
+    }
+    assert.equal(await configureInstalledHarness(request, "fixture-session", harness, bootstrap, { requireSetup: setup }), setup)
+    assert.deepEqual(calls, [
+      { route: "/admin/ai-harness-settings/prepare", method: "POST", token: "fixture-session", body: { harness, start: true } },
+      { route: "/admin/ai-harness-settings", method: "PUT", token: "fixture-session", body: { harness } },
+    ])
+    assert.equal(await configureInstalledHarness(() => assert.fail("Agent already persisted"),
+      "fixture-session", harness, {
+        ...bootstrap, ai_harness: harness, initial_setup_required: false, default_ai_harness_selection_required: false,
+      }), false)
+  }
+})
+
+test("verification accepts only a running Worker without an Agent selector in new releases", () => {
   const image = `registry.example/worker@sha256:${"a".repeat(64)}`
-  const manifest = { IMAGE_LINKSENSE_WORKER: image, RESOURCE_AI_HARNESS_FORMAT: "1" }
-  const worker = { Config: { Image: image, Env: ["LINKSENSE_AI_HARNESS=dsh"] }, State: { Status: "running" } }
+  const manifest = { IMAGE_LINKSENSE_WORKER: image }
+  const worker = { Config: { Image: image, Env: [] }, State: { Status: "running" } }
   assert.doesNotThrow(() => verifyInstalledWorker([worker], manifest, "dsh"))
   for (const containers of [[], [worker, worker], [
-    { ...worker, Config: { ...worker.Config, Env: ["LINKSENSE_AI_HARNESS=codex"] } },
+    { ...worker, Config: { ...worker.Config, Env: ["LINKSENSE_AI_HARNESS=dsh"] } },
+  ], [
+    { ...worker, Config: { ...worker.Config, Env: ["LINKSENSE_INSTALLED_AI_HARNESS=dsh"] } },
   ], [{ ...worker, State: { Status: "exited" } }], [
     { ...worker, Config: { ...worker.Config, Image: "registry.example/other" } },
   ]]) assert.throws(() => verifyInstalledWorker(containers, manifest, "dsh"))
 
-  const previous = { IMAGE_LINKSENSE_WORKER: image }
-  const legacyWorker = { ...worker, Config: { Image: image, Env: [] } }
-  assert.doesNotThrow(() => verifyInstalledWorker([legacyWorker], previous, "codex"))
-  assert.throws(() => verifyInstalledWorker([legacyWorker], manifest, "codex"), /runtime/u)
-  assert.throws(() => verifyInstalledWorker([legacyWorker], previous, "dsh"), /runtime/u)
+  const previous = { IMAGE_LINKSENSE_WORKER: image, RESOURCE_AI_HARNESS_FORMAT: "1" }
+  const legacyWorker = { ...worker, Config: { Image: image, Env: ["LINKSENSE_AI_HARNESS=dsh"] } }
+  assert.doesNotThrow(() => verifyInstalledWorker([legacyWorker], previous, "dsh"))
+  assert.throws(() => verifyInstalledWorker([worker], previous, "dsh"), /runtime/u)
+  assert.throws(() => verifyInstalledWorker([legacyWorker], previous, "codex"), /runtime/u)
 })
 
 for (const [scenario, failure] of [
@@ -74,7 +137,7 @@ for (const [scenario, failure] of [
   ["lost reply", /expected model reply was not retained/u],
   ["replaced native turn ID", /original native turn ID changed/u],
   ["new Codex thread on follow-up", /did not continue its native thread/u],
-]) test(`the upgrade probe handles ${scenario}`, async () => {
+]) test(`the legacy Codex probe handles ${scenario}`, async () => {
   const id = "01900000-0000-7000-8000-000000000001"
   const conversation = `/conversations/${id}`
   const turns = harnessFixtureTurns(id).map(({ prompt, reply }, index) => ({
@@ -91,7 +154,7 @@ for (const [scenario, failure] of [
     assert.equal(token, upgraded ? "updated-session" : "original-session")
     if (route === "/conversations") {
       assert.equal(upgraded, false, "The probe must not create a new conversation after upgrade")
-      return { id }
+      return { id, ai_harness: "codex" }
     }
     if (route === `${conversation}/turns`) {
       assert.equal(upgraded, submitted === 1, "The follow-up must run on the upgraded release")
@@ -104,6 +167,7 @@ for (const [scenario, failure] of [
     if (upgraded && submitted === 1) verifiedOldReply = true
     const visible = turns.slice(0, submitted)
     return {
+      conversation: { ai_harness: "codex" },
       turns: visible.map((turn, index) => {
         if (upgraded && scenario === "replaced native turn ID" && index === 0) return { ...turn, codex_turn_id: "replacement" }
         if (scenario === "new Codex thread on follow-up" && index === 1) return { ...turn, codex_thread_id: "new-thread" }
@@ -114,6 +178,7 @@ for (const [scenario, failure] of [
     }
   }
   const run = verifyHarnessTurns(request, "original-session", "codex", id, {
+    legacyCodex: true,
     afterFirstTurn: async () => {
       assert.equal(submitted, 1)
       upgraded = true
@@ -132,7 +197,7 @@ test("the installation probe rejects creating a Pi conversation instead of Claud
 })
 
 for (const [harness, streamMatchesTurn, afterRestart] of [
-  ["pi", true, "pi"], ["pi", false, "pi"], ["claude", true, "claude"], ["claude", true, "pi"],
+  ["codex", true, "codex"], ["pi", true, "pi"], ["pi", false, "pi"], ["claude", true, "claude"], ["claude", true, "pi"],
 ]) {
   test(`after restart, ${harness} → ${afterRestart} with matching stream ${streamMatchesTurn} checks the retained agent before stopping a live reply`, async () => {
     const id = "01900000-0000-7000-8000-000000000001"
@@ -301,18 +366,24 @@ test("installation accepts only a canonical administrator UUID and never reports
   }
 })
 
-test("smoke commands only pass the requested Agent to explicitly configured installs", async t => {
-  const previous = process.env.LINKSENSE_AI_HARNESS
+test("smoke commands remove every installation Agent selector from child environments", async t => {
+  const previous = {
+    LINKSENSE_AI_HARNESS: process.env.LINKSENSE_AI_HARNESS,
+    LINKSENSE_INSTALLED_AI_HARNESS: process.env.LINKSENSE_INSTALLED_AI_HARNESS,
+  }
   t.after(() => {
-    if (previous === undefined) delete process.env.LINKSENSE_AI_HARNESS
-    else process.env.LINKSENSE_AI_HARNESS = previous
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
   })
   process.env.LINKSENSE_AI_HARNESS = "pi"
-  const probe = ["-c", 'printf "%s" "${LINKSENSE_AI_HARNESS-unset}"']
-  const install = await runSmokeCommand("sh", probe, { env: { LINKSENSE_AI_HARNESS: "dsh" } })
-  assert.equal(install.stdout, "dsh")
-  const upgrade = await runSmokeCommand("sh", probe)
-  assert.equal(upgrade.stdout, "unset")
+  process.env.LINKSENSE_INSTALLED_AI_HARNESS = "claude"
+  const probe = ["-c", 'printf "%s:%s" "${LINKSENSE_AI_HARNESS-unset}" "${LINKSENSE_INSTALLED_AI_HARNESS-unset}"']
+  const install = await runSmokeCommand("sh", probe, {
+    env: { LINKSENSE_AI_HARNESS: "dsh", LINKSENSE_INSTALLED_AI_HARNESS: "ai-sdk" },
+  })
+  assert.equal(install.stdout, "unset:unset")
 })
 
 test("the smoke process uses a fixed relative entry even with spaces and shell metacharacters in the checkout path", async t => {
@@ -588,20 +659,23 @@ for (const edition of ["core", "full"]) {
     changed[0].Config.Image = "registry.example/unverified:latest"
     assert.throws(() => verifyInstalledContainers(changed, manifest, edition), /image/u)
 
-    const supportingRelease = { ...manifest, RESOURCE_AI_HARNESS_FORMAT: "1" }
     const selected = edition === "core" ? "pi" : "dsh"
-    for (const service of ["api", "runner"]) {
-      containers.find(container => container.Config.Labels["com.docker.compose.service"] === service)
-        .Config.Env = [`LINKSENSE_AI_HARNESS=${selected}`]
-    }
-    assert.doesNotThrow(() => verifyInstalledContainers(containers, supportingRelease, edition, selected))
-    for (const [service, value] of [["api", undefined], ["runner", "codex"]]) {
+    assert.doesNotThrow(() => verifyInstalledContainers(containers, manifest, edition, selected))
+    for (const [service, value] of [["api", "pi"], ["runner", "codex"]]) {
       const misconfigured = structuredClone(containers)
       misconfigured.find(container => container.Config.Labels["com.docker.compose.service"] === service)
-        .Config.Env = value ? [`LINKSENSE_AI_HARNESS=${value}`] : []
-      assert.throws(() => verifyInstalledContainers(misconfigured, supportingRelease, edition, selected), /agent runtime/u)
+        .Config.Env = [`LINKSENSE_AI_HARNESS=${value}`]
+      assert.throws(() => verifyInstalledContainers(misconfigured, manifest, edition, selected), /agent runtime/u)
     }
-    assert.throws(() => verifyInstalledContainers(containers, manifest, edition, selected), /agent runtime/u)
+
+    const supportingRelease = { ...manifest, RESOURCE_AI_HARNESS_FORMAT: "1" }
+    const legacyContainers = structuredClone(containers)
+    for (const service of ["api", "runner"]) {
+      legacyContainers.find(container => container.Config.Labels["com.docker.compose.service"] === service)
+        .Config.Env = [`LINKSENSE_AI_HARNESS=${selected}`]
+    }
+    assert.doesNotThrow(() => verifyInstalledContainers(legacyContainers, supportingRelease, edition, selected))
+    assert.throws(() => verifyInstalledContainers(containers, supportingRelease, edition, selected), /agent runtime/u)
   })
 }
 

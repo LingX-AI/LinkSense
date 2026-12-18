@@ -31,10 +31,10 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 FROM dependencies AS adapter-build
 COPY packages/shared packages/shared
 COPY packages/ai-adapter packages/ai-adapter
+COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN pnpm --filter '@linksense/ai-adapter...' build
 
 FROM adapter-build AS package-build
-COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/ai-adapter deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-adapter \
@@ -99,18 +99,17 @@ COPY --from=packaged-agents /artifacts/ /
 # downloadable artifact targets above do not build or copy the product Runner.
 FROM adapter-build AS runner-build
 COPY apps/runner apps/runner
-COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
 COPY --chmod=0755 deploy/docker/prune-production-deploy.sh /usr/local/bin/prune-production-deploy
 RUN pnpm --filter @linksense/runner build
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/runner deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
+  && node /tmp/agent-packages.mjs split-pi /opt/linksense-runner /opt/linksense/agents/pi \
   && node /tmp/agent-packages.mjs split-claude /opt/linksense-runner /opt/linksense/agents/claude \
   && /usr/local/bin/prune-production-deploy /opt/linksense-runner \
-  && test -z "$(find /opt/linksense-runner/node_modules -type f -name claude -print -quit)" \
   && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk /opt/linksense-runner/node_modules/@anthropic-ai \
-  && ln -sfn /opt/linksense/agents/claude "/opt/linksense-runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" \
-  && ln -sfn /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
+  && ln -s /opt/linksense/agents/claude "/opt/linksense-runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" \
+  && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
   && chmod -R u=rwX,go=rX /opt/linksense-runner
 
 FROM ${BASELINE_WORKER_IMAGE} AS smoke

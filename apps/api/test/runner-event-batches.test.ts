@@ -28,7 +28,7 @@ async function fixture(onRequest?: (reply: FastifyReply) => void) {
   const ingest = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
   const ingestHarnessEvent = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
   const ingestTextDeltaBatch = vi.fn<(...args: unknown[]) => Promise<{ accepted: boolean }>>().mockResolvedValue({ accepted: true });
-  const assertOwner = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
+  const assertOwner = vi.fn<(...args: unknown[]) => Promise<{ applicationId: string | null }>>().mockResolvedValue({ applicationId: null });
   const settleStartOperation = vi.fn().mockResolvedValue(true);
   const app = Fastify();
   apps.push(app);
@@ -45,7 +45,7 @@ async function fixture(onRequest?: (reply: FastifyReply) => void) {
 }
 
 describe("ordered runner event batches", () => {
-  it("accepts alternative harness events only from the personal worker", async () => {
+  it("rejects service-scoped Harness batches for personal conversations and accepts the personal worker", async () => {
     const { ingest, ingestHarnessEvent, assertOwner, send } = await fixture();
     const deliveryId = randomUUID();
     const event = {
@@ -57,7 +57,7 @@ describe("ordered runner event batches", () => {
     const denied = await send(payload, { [runtimeServiceSessionHeader]: randomUUID() });
     expect(denied.statusCode).toBe(403);
     expect(denied.json().error_code).toBe("FORBIDDEN");
-    expect(assertOwner).not.toHaveBeenCalled();
+    expect(assertOwner).toHaveBeenCalledExactlyOnceWith(ownerId, conversationId);
     expect(ingestHarnessEvent).not.toHaveBeenCalled();
 
     const accepted = await send(payload);

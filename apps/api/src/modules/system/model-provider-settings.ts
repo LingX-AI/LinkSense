@@ -29,7 +29,6 @@ import {
   updateModelAvailabilitySchema,
   updateModelPreferenceSchema,
   updateModelProviderSettingsSchema,
-  type AlternativeAiHarness,
   type AiHarnessKind,
   type ManagedModel,
   type ManagedConversationModel,
@@ -376,13 +375,13 @@ export interface ModelRuntimeSettingsReader {
   resolveRuntime(
     userId: string,
     conversationId?: string,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime>
   resolveRuntimeForSelection(
     model: string,
     reasoningEffort: ReasoningEffort,
     source?: ModelSelectionSource,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime>
   resolveModelTransitionRuntime(
     model: string
@@ -456,7 +455,7 @@ export class ModelProviderSettingsService
     if (stored.revision !== expectedRevision) throw new AppError("CONFLICT")
     const runtime = findManagedRuntime(stored, stored.defaultModel, "chat")
     if (!runtime?.model.enabled || runtime.model.kind !== "chat" ||
-        (harness !== "codex" && !alternativeHarnessReasoningProfile(runtime.model, harness))) {
+        !alternativeHarnessReasoningProfile(runtime.model, harness)) {
       throw new AppError("MODEL_SELECTION_INVALID")
     }
     const { channel, model } = runtime
@@ -1147,7 +1146,7 @@ export class ModelProviderSettingsService
   async resolveRuntime(
     userId: string,
     conversationId?: string,
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     const [stored, source] = await Promise.all([
       this.readStoredSettings("runtime"),
@@ -1176,7 +1175,7 @@ export class ModelProviderSettingsService
     model: string,
     reasoningEffort: ReasoningEffort,
     source: ModelSelectionSource = "requested",
-    alternativeHarness?: AlternativeAiHarness,
+    alternativeHarness?: AiHarnessKind,
   ): Promise<ResolvedModelRuntime> {
     const stored = await this.readStoredSettings("runtime")
     if (!stored) throw new AppError("MODEL_PROVIDER_NOT_CONFIGURED")
@@ -1956,7 +1955,7 @@ function resolveSelection(
   stored: StoredModelProviderSettings,
   preferredModel: string | null,
   preferredReasoningEffort: string | null,
-  alternativeHarness?: AlternativeAiHarness,
+  alternativeHarness?: AiHarnessKind,
 ): { model: string; reasoningEffort: ReasoningEffort } {
   const models = conversationModels(stored)
   const selected =
@@ -1984,7 +1983,7 @@ function resolveSelectedReasoningEffort(
   modelId: string,
   reasoningEffort: ReasoningEffort,
   source: ModelSelectionSource = "requested",
-  alternativeHarness?: AlternativeAiHarness,
+  alternativeHarness?: AiHarnessKind,
 ): ReasoningEffort {
   const model = conversationModels(stored).find(
     (candidate) => candidate.enabled && candidate.id === modelId

@@ -1,6 +1,5 @@
-import { alternativeAiHarnessSchema } from "@linksense/shared";
-
 import { Prisma, type ConversationEvent, type PrismaClient } from "../../generated/prisma/client.js";
+import { visibleConversationTurnSql } from "../conversations/turn-branch.js";
 
 type HistoryRow = (ConversationEvent | { id: null }) & { confirmedSequence: bigint };
 
@@ -48,16 +47,7 @@ export async function readConversationEventHistory(
             SELECT 1 FROM conversation_turns AS turn
             WHERE turn.id = candidate.turn_id
               AND turn.conversation_id = conversation.id
-              AND (
-                turn.codex_thread_id = NULLIF(conversation.codex_thread_id, '')
-                OR (
-                  conversation.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)})
-                  AND conversation.codex_thread_id IS NULL
-                  AND turn.submitted_by = conversation.owner_id
-                  AND turn.codex_thread_id IS NULL
-                  AND turn.codex_turn_id IS NULL
-                )
-              )
+              AND ${visibleConversationTurnSql("conversation", "turn")}
           )
           OR (
             candidate.event_type IN ('item/started', 'item/completed')
@@ -82,11 +72,7 @@ export async function readConversationEventHistory(
                 candidate.event_type = 'conversation.title.updated'
                 AND (
                   candidate.payload_json -> 'thread_id' = to_jsonb(NULLIF(conversation.codex_thread_id, ''))
-                  OR (
-                    conversation.ai_harness IN (${Prisma.join(alternativeAiHarnessSchema.options)})
-                    AND conversation.codex_thread_id IS NULL
-                    AND NOT (candidate.payload_json ? 'thread_id')
-                  )
+                  OR NOT (candidate.payload_json ? 'thread_id')
                 )
               )
             )

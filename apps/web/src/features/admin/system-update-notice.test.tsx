@@ -162,7 +162,7 @@ describe("system update notice", () => {
     expect(dialog).toHaveAccessibleDescription(
       "当前默认使用 Pi。你可以随时在设置中切换，已有任务会继续使用原来的 Agent。"
     )
-    for (const name of ["Codex", "Pi", "DeepSeek Harness", "Claude Agent"]) {
+    for (const name of ["Codex", "Pi", "DeepSeek Harness", "Claude Agent", "AI SDK"]) {
       expect(within(dialog).getByText(name)).toBeVisible()
     }
     const link = within(dialog).getByRole("link", { name: "查看 Agent 设置" })

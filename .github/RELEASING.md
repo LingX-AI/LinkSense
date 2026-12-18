@@ -40,7 +40,7 @@ MinIO 使用维护中的 [PGSTY SILO](https://github.com/pgsty/silo) 分发：�
 
 PR 作业使用仓库内共享队列。多个 PR 合计最多同时运行三个 Vitest 分片，其中一条队列也供 Web 测试规划使用。常规 CI、Security、安装平台和 Actions 依赖检查合计最多占 10 个作业，包括两种 macOS 各一个。同一 PR 的新提交仍会取消旧运行。`main` 的全量 Web 和集成矩阵分别限制为 3 和 2 个同时运行的作业，macOS 原生检查使用单独的队列。
 
-产品、Agent Runtime、Agent 分包、基线维护、镜像预检和独立安装验收共用 `linksense-release` 队列。一次只运行一条流程，后续派发排队。正式发布的 21 个安装组合分批执行，每批最多 4 个。发布与这些 PR 检查重叠时，本仓库最多使用 17 个槽位，余量供 `main` 和其他作业使用。GitHub Free 的容量由组织共享，macOS 还受对应标签的供给影响。
+产品、Agent Runtime、Agent 分包、基线维护、镜像预检和独立安装验收共用 `linksense-release` 队列。一次只运行一条流程，后续派发排队。正式发布的 17 个安装组合分批执行，每批最多 4 个。发布与这些 PR 检查重叠时，本仓库最多使用 17 个槽位，余量供 `main` 和其他作业使用。GitHub Free 的容量由组织共享，macOS 还受对应标签的供给影响。
 
 ## 一次性 GitHub 配置
 
@@ -103,11 +103,11 @@ CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品
 
 分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。分包与产品共用发布队列，可以独立派发。
 
-1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi、DeepSeek Harness 和 Claude Agent，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出八个归档并扫描。
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出六个归档并扫描。
 2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
-3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先并行上传八个 `linksense-agent-{codex,pi,dsh,claude}-linux-{amd64,arm64}.tar.gz` 到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先并行上传六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
 
-如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及所有归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
+如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及六个归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
 
 Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
 
@@ -119,10 +119,10 @@ Controller 优先访问 CDN，网络、超时、版本、签名或文件校验�
 
 分支验证可手动运行 `Verify application images`。它在临时目录使用一次性密钥，无需发布。源码开发与 UAT 使用 `worker-dev`，直接解压同一套构建产物。
 
-合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。填写 `previous_runtime_source`（祖先提交的完整 SHA）还会用旧依赖和当前 Runner 验证已有 Agent 升级和回退后的历史续聊。如果旧版本尚未提供 Claude，则在新版本中验证 Claude 首次执行和冷启动续聊。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
+合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。默认验证五个 Agent 的首次执行和冷启动续聊。填写 `previous_runtime_source`（相同握手协议和历史格式的祖先提交完整 SHA）会分别构建两版 Worker，验证升级和回退续聊。V2 的 v32 协议和历史格式 2 必须随产品发布，不能用独立运行时覆盖 v31。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
 
 1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
-2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Agent 续聊和回退测试，并依照应用镜像策略扫描两个架构。
+2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。
 3. 发布的 `agent-runtime-vX.Y.Z` 含签名清单 `agent-runtime.json`。清单固定多架构 `linksense-worker` 的 SHA256，GitHub 最新产品入口继续指向 `vX.Y.Z`。国内 ACR 复用[现有镜像同步脚本](../docs/development/acr-image-mirror.md)，传入同一版本资产 `agent-runtime-mirror.env` 作为 `--manifest`，按原始摘要复制 Worker。
 
 ## 首次导入时准备干净快照
@@ -162,7 +162,7 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 ## 安装、修复和升级门禁
 
-`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH 和 Claude 安装。Codex 从两种 CPU 模式分别安装，Pi、DSH、Claude 从 strict 安装，并在同版本升级时验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器配置，以及网关 `/api/v1/system/bootstrap` 返回的运行时，并在重复安装、修复和升级后检查选择是否保留。旧版没有运行时选择或不支持本次选择的 Agent 时，升级测试使用 Codex。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
+`installation-smoke` 在原生 amd64 / arm64 上分别验证 Core、Full 的 Codex、Pi、DSH、Claude Code 和 AI SDK。Codex 从两种 CPU 模式分别安装；其余四种从 strict 安装，在同版本升级时也验证切换到 compatible。安装门禁核对 `.env`、API 和 Runner 容器中没有 Agent 环境变量，首次管理员初始化后必须通过后台选择默认 Agent，再检查数据库设置、Worker 和 `/api/v1/system/bootstrap` 返回的运行时；重复安装、修复和升级不替换已保存的选择。任务只读取本次候选镜像和安装附件，不创建 Release 或正式镜像标签。它通过本地 HTTPS 服务提供未经修改的候选附件，保留证书验证、清单校验和、真实 Docker Compose、数据库迁移和依赖服务。测试从仓库中的一键入口进入，实际下载并执行附件中的安装器，不以模拟 Docker 或 curl 代替安装。
 
 验收包括：全新安装、管理员初始化和登录、未授权访问拒绝、重复安装、停止服务后的修复、损坏 tokenizer 权限后的修复、同版本升级不重启，以及上一已发布版本的数据升级。Full 还执行真实中英文 OCR、Hybrid Chunker、Elasticsearch 关键词和向量检索。修复及升级前后核对管理员身份、MinIO 对象、Redis 数据、用户文件、数据卷身份和密钥；升级产生的 PostgreSQL 备份必须可被 `pg_restore --list` 读取。
 
@@ -174,10 +174,10 @@ test ! -e /absolute/path/to/linksense-github/design-qa.md
 
 Full 的 Docling 基线使用 Serve 1.40.0、Core 2.108.0 和 Jobkit 3.10.0，文档契约固定为 DoclingDocument 1.12.0。Core 2.108.0 保留表格切分时计足标题 token 的修复，并包含后续的标题上下文保留修复；Full 安装验收会用一份带标题的长表格检查片段是否超限。基线镜像与后端契约必须一起更新。既有已索引文档保留原有索引与切块来源，解析器摘要变化后重试或重新处理会从原文件重新解析。索引重建沿用文档自身已保存的来源信息。
 
-失败报告保存在 `installation-<edition>-<architecture>-<cpu-mode>-<harness>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口；不指定运行时则验证默认的 Codex：
+失败报告保存在 `installation-<edition>-<architecture>-<cpu-mode>-<harness>` artifact 中，包含阶段结果和脱敏输出，不上传 `.env`、初始化凭据、数据库备份或用户数据。验收程序仅允许空的专用 Docker daemon，并清理自己创建的测试资源。独立测试主机可复用相同入口；`LINKSENSE_SMOKE_AI_HARNESS` 只决定管理员初始化后在后台验证哪个 Agent，不传给安装器：
 
 ```bash
-sudo env PATH="$PATH" LINKSENSE_AI_HARNESS=pi node scripts/release-installation-smoke.mjs \
+sudo env PATH="$PATH" LINKSENSE_SMOKE_AI_HARNESS=pi node scripts/release-installation-smoke.mjs \
   /path/to/candidate-assets full /path/to/reports /path/to/previous-release-assets
 ```
 

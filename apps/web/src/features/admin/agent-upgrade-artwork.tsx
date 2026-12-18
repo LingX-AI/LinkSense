@@ -16,7 +16,7 @@ export function AgentUpgradeArtwork({ current }: { current: AiHarnessKind }) {
         <div className="absolute size-36 rounded-full border border-primary/10 bg-primary/4" />
       </div>
       <ul
-        className="grid w-full max-w-[30rem] grid-cols-4 gap-2 text-center text-xs leading-4 font-medium text-balance sm:text-sm"
+        className="grid w-full max-w-[36rem] grid-cols-5 gap-2 text-center text-xs leading-4 font-medium text-balance sm:text-sm"
         translate="no"
       >
         {AI_HARNESS_KINDS.map((kind) => (

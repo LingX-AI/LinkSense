@@ -154,7 +154,6 @@ test("manager names invalid settings before installation, without returning thei
     ["LINKSENSE_IMAGE_MIRROR", "https://fixture-marker", "image_mirror"],
     ["LINKSENSE_CPU_QUOTA_MODE", "fixture-marker", "cpu_mode"],
     ["LINKSENSE_RELEASE_BASE_URL", "http://fixture-marker", "release_url"],
-    ["LINKSENSE_AI_HARNESS", "fixture-marker", "ai_harness"],
   ]) {
     const result = run([installer, "--plan"], { ...env, [key]: value })
     assert.equal(result.status, 1, key)
@@ -172,14 +171,6 @@ test("manager names invalid settings before installation, without returning thei
   const api = shell('check_docker_api ""', {}, ["check_docker_api", "fail"])
   assert.equal(api.status, 1)
   assert.deepEqual(api.events, ["reason docker_api", "failure invalid_config"])
-})
-
-test("the manager reports an unsupported Agent choice when an older release lacks Claude", () => {
-  const result = shell("validate_ai_harness_release", {
-    RESOURCE_AI_HARNESS_FORMAT: "1", LINKSENSE_INSTALLED_AI_HARNESS: "claude",
-  }, ["validate_ai_harness_release"])
-  assert.equal(result.status, 1, result.stderr)
-  assert.deepEqual(result.events, ["reason ai_harness", "failure invalid_config"])
 })
 
 test("manager rejects malformed public origins before locking, preflight or downloads in preview and execution", async t => {

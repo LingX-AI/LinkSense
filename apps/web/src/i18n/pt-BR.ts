@@ -3015,8 +3015,6 @@ export const ptBR = {
       untilAutoCompact: "{{tokens}} até a compactação automática",
       readyToCompact: "Pronto para a compactação automática",
       compactSession: "Compactar sessão",
-      piCompactionHint:
-        "O Pi mantém as mensagens recentes. Conversas curtas podem não ter conteúdo para compactar.",
       compacting: "Compactando…",
       changes: "Alterações",
       changedFiles_one: "{{count}} arquivo alterado",
@@ -5172,7 +5170,6 @@ export const ptBR = {
         "Oferece suporte a planos, metas, arquivos, bases de conhecimento, ferramentas do LinkSense e comandos do espaço de trabalho.",
       unavailable: "Indisponível no ambiente de execução atual.",
       noneAvailable: "Nenhum agente está disponível. Verifique o serviço de execução e recarregue esta página.",
-      environmentOverride: "Uma variável de ambiente define o agente padrão. Não é possível alterá-lo aqui.",
       selectionRequired: "Escolha um agente padrão antes de começar a usar o LinkSense.",
       waitingForAdministrator:
         "Você poderá criar tarefas assim que um administrador escolher o agente padrão.",

@@ -12,8 +12,9 @@ independent.
 The workspace install covers Runner, adapter, and shared. The archive stages
 compile the adapter and shared. The smoke stage compiles the Runner and uses
 its `AgentPackages` installer to verify the signed manifest, download, cache
-layout, extraction, and entry checks. It starts Codex, Pi, DeepSeek Harness and Claude Agent
-as the task user and runs the DeepSeek Harness runtime smoke suite.
+layout, extraction, and entry checks. It starts Codex, Pi, DeepSeek Harness,
+and Claude Agent as the task user and runs the DeepSeek Harness runtime smoke
+suite. AI SDK ships inside the Runner package and has no signed runtime archive.
 
 The workflow builds the smoke image once per native architecture and copies
 the tested archives from that image after the offline checks pass. The

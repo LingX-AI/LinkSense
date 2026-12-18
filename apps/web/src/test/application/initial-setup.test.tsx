@@ -1,11 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import {
-  AI_HARNESS_KINDS,
-  selectAiHarnessSchema,
-  type AiHarnessKind,
-} from "@linksense/shared"
+import { selectAiHarnessSchema, type AiHarnessKind } from "@linksense/shared"
 import { beginLoginSession } from "@/api/session"
 import i18n from "@/i18n"
 import {
@@ -52,10 +48,14 @@ function installSetupApi(
   })
   const settings = () => {
     const available =
-      options.download && !selected ? [...downloaded] : AI_HARNESS_KINDS
+      options.download && !selected
+        ? [...downloaded, "ai-sdk"]
+        : ["codex", "pi", "dsh", "claude", "ai-sdk"]
     const downloadable =
       options.download && !selected
-        ? AI_HARNESS_KINDS.filter((harness) => !downloaded.has(harness))
+        ? (["codex", "pi", "dsh", "claude"] as AiHarnessKind[]).filter(
+            (harness) => !downloaded.has(harness)
+          )
         : []
     return json({
       success: true,
@@ -65,7 +65,6 @@ function installSetupApi(
         selection_required: !selected,
         available,
         ...(downloadable.length > 0 ? { downloadable } : {}),
-        environment_override: false,
       },
     })
   }
@@ -184,10 +183,8 @@ describe("first administrator setup", () => {
     const guidance = i18n.t("admin.aiHarness.claudeModel")
     expect(screen.getByText(guidance)).toBeVisible()
     await user.click(downloadAgent())
-    const next = await agentStep()
-    await waitFor(() => expect(next).toBeEnabled())
-    expect(save).not.toHaveBeenCalled()
-    await user.click(next)
+    await waitFor(() => expect(screen.queryByRole("button", { name: "下载 Agent" })).toBeNull())
+    await user.click(await agentStep())
     expect(await screen.findByRole("button", { name: "测试连接并完成设置" })).toBeDisabled()
     expect(screen.getByText(guidance)).toBeVisible()
     expect(prepare).toHaveBeenCalledExactlyOnceWith({ harness: "claude", start: true })

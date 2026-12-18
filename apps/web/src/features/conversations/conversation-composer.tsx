@@ -1799,6 +1799,7 @@ export const ConversationComposer = forwardRef<
           onSelectPanel={openSlashPanel}
           onStartNewTask={startNewTaskFromSlash}
           onCompact={compactFromSlash}
+          compactSupported={compactSupported}
           compactAvailable={
             compactAvailable &&
             slashTrigger !== null &&

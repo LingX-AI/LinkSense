@@ -308,7 +308,7 @@ export function DefaultAgentSettings({
                   required
                   value={choice ?? settings.selected}
                   disabled={busy}
-                  className="grid gap-3 @min-[28rem]/agent-picker:grid-cols-2 @min-[54rem]/agent-picker:grid-cols-4"
+                  className="grid gap-3 @min-[28rem]/agent-picker:grid-cols-2 @min-[54rem]/agent-picker:grid-cols-5"
                   onValueChange={(value: unknown) => {
                     const parsed = aiHarnessKindSchema.safeParse(value)
                     if (parsed.success) {

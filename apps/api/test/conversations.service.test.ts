@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
-  readFile,
   rm,
   stat,
   writeFile,
@@ -94,45 +93,58 @@ afterEach(async () => {
 });
 
 describe("ConversationService ownership and draft lifecycle", () => {
-  it.each(["codex", "dsh"] as const)("reads %s session stats from the owned project and its measured chat usage", async (harness) => {
+  it.each([
+    { harness: "codex", codexThreadId: "codex-thread-1" },
+    { harness: "codex", codexThreadId: null },
+    { harness: "dsh", codexThreadId: null },
+    { harness: "ai-sdk", codexThreadId: null },
+  ] as const)("reads measured chat usage for $harness with retained branch $codexThreadId", async ({ harness, codexThreadId }) => {
     const fixture = await conversationFixture();
     const projectId = "40000000-0000-4000-8000-000000000003";
-    const threadId = harness === "codex" ? "codex-thread-1" : null;
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ projectId, aiHarness: harness, codexThreadId: threadId }));
-    fixture.prisma.conversationTurn.findMany.mockResolvedValue([{ id: TURN_ID }]);
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ projectId, aiHarness: harness, codexThreadId }));
+    const recentTurns = codexThreadId ? [TURN_ID, REGENERATION_ID] : [TURN_ID];
+    fixture.prisma.conversationTurn.findMany.mockResolvedValue(recentTurns.map(id => ({ id })));
     const project = vi.fn(async () => ({ name: "Fixture project" }));
-    const codex = vi.fn(async () => ({ _sum: { inputTokens: 1500n, outputTokens: 50n } }));
-    const alternatives = vi.fn(async () => ({ _sum: { inputTokens: 2100n, outputTokens: 80n } }));
-    const codexTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 21n } }]);
-    const alternativeTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 40n } }]);
+    const native = vi.fn(async () => ({ _sum: { inputTokens: 1500n, outputTokens: 50n } }));
+    const provider = vi.fn(async () => ({ _sum: { inputTokens: 2100n, outputTokens: 80n } }));
+    const nativeTurns = vi.fn(async () => [{ turnId: REGENERATION_ID, _sum: { outputTokens: 21n } }]);
+    const providerTurns = vi.fn(async () => [{ turnId: TURN_ID, _sum: { outputTokens: 40n } }]);
     Object.assign(fixture.prisma, {
       project: { findFirst: project },
-      tokenUsageRecord: { aggregate: codex, groupBy: codexTurns },
-      modelUsageRecord: { aggregate: alternatives, groupBy: alternativeTurns },
+      tokenUsageRecord: { aggregate: native, groupBy: nativeTurns },
+      modelUsageRecord: { aggregate: provider, groupBy: providerTurns },
     });
 
     expect(await fixture.service.sessionStats(OWNER_ID, CONVERSATION_ID)).toEqual({
       project_name: "Fixture project",
-      tokens: harness === "codex" ? { input_tokens: "1500", output_tokens: "50" } : { input_tokens: "2100", output_tokens: "80" },
-      turn_outputs: [{ turn_id: TURN_ID, output_tokens: harness === "codex" ? "21" : "40" }],
+      tokens: codexThreadId ? { input_tokens: "3600", output_tokens: "130" } : { input_tokens: "2100", output_tokens: "80" },
+      turn_outputs: [
+        { turn_id: TURN_ID, output_tokens: "40" },
+        ...(codexThreadId ? [{ turn_id: REGENERATION_ID, output_tokens: "21" }] : []),
+      ],
     });
-    const scope = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID,
-      ...(harness === "dsh" ? { workload: "assistant_response", measurementMethod: "provider" } : {}) };
+    const scope = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID };
+    const providerScope = { ...scope, workload: "assistant_response", measurementMethod: "provider" };
+    const projected = { codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID };
     expect(project).toHaveBeenCalledWith({ where: { id: projectId, ownerId: OWNER_ID }, select: { name: true } });
     expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { conversationId: CONVERSATION_ID, codexThreadId: threadId, ...(harness === "dsh" ? { codexTurnId: null } : {}) },
+      where: {
+        conversationId: CONVERSATION_ID,
+        ...(codexThreadId ? { OR: [{ codexThreadId }, projected] } : projected),
+      },
       select: { id: true },
     }));
-    expect(harness === "codex" ? codex : alternatives).toHaveBeenCalledWith({
-      where: scope,
+    expect(provider).toHaveBeenCalledWith({
+      where: providerScope,
       _sum: { inputTokens: true, outputTokens: true },
     });
-    expect(harness === "codex" ? codexTurns : alternativeTurns).toHaveBeenCalledWith({
+    expect(providerTurns).toHaveBeenCalledWith({
       by: ["turnId"],
-      where: { ...scope, turnId: { in: [TURN_ID] } },
+      where: { ...providerScope, turnId: { in: recentTurns } },
       _sum: { outputTokens: true },
     });
-    expect(harness === "codex" ? alternatives : codex).not.toHaveBeenCalled();
+    expect(native).toHaveBeenCalledTimes(codexThreadId ? 1 : 0);
+    expect(nativeTurns).toHaveBeenCalledTimes(codexThreadId ? 1 : 0);
   });
 
   it("does not read session stats for another owner's conversation", async () => {
@@ -153,7 +165,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(result.items[0]).toMatchObject({ id: CONVERSATION_ID, title: expect.any(String) });
   });;;
 
-  it.each(["codex", "pi", "dsh", "claude"] as const)("dispatches the %s draft's next edit with its development instructions", async (harness) => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)("dispatches the %s draft's next edit with its development instructions", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
@@ -175,7 +187,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
       }),
     });
     expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(expect.objectContaining({
-      ...(harness === "codex" ? {} : { harness }),
+      harness,
       context: expect.objectContaining({ applicationInstructions: instructions }),
     }), expect.any(Object));
   });
@@ -203,7 +215,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
       const service = createService(fixture, fixture.root, developmentInstructions);
       const intent = startIntentRow({ developmentInstructions: "Keep the accepted development context." });
       await fixture.prisma.conversationTurnStartIntent.create({ data: intent });
-      const result = { codexThreadId: "codex-thread-recovered", codexTurnId: "codex-turn-recovered" };
+      const result = { harness: "codex" as const, codexThreadId: null, codexTurnId: null };
       const operation = {
         conversationId: CONVERSATION_ID, projectionTurnId: intent.projectionTurnId,
         createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
@@ -227,11 +239,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
       } else {
         expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
       }
-      expect(transaction.conversationTurnAttempt.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          continuationContextJson: expect.objectContaining({ application_instructions: intent.developmentInstructions }),
-        }),
-      });
+      expect(transaction.conversationTurnAttempt.create).not.toHaveBeenCalled();
     },
   );
 
@@ -311,7 +319,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
       where: { conversationId: CONVERSATION_ID, turnId: { in: [TURN_ID] }, role: "assistant", sequenceNo: { gt: 100 } },
       take: 50,
     }));
-    expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith({ where: { conversationId: CONVERSATION_ID, codexThreadId: "active-thread" }, select: { id: true } });
+    expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, OR: [
+        { codexThreadId: "active-thread" }, { codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID },
+      ] },
+      select: { id: true },
+    });
   });
 
   it("omits superseded plan replies from referenced sources", async () => {
@@ -348,7 +361,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
       items: [{ title: "Fixture source", url: "https://example.test/reference" }],
     });
     expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith({
-      where: { conversationId: CONVERSATION_ID, codexThreadId: null, codexTurnId: null },
+      where: { conversationId: CONVERSATION_ID, codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID },
       select: { id: true },
     });
     expect(fixture.prisma.conversationMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -436,623 +449,53 @@ describe("ConversationService ownership and draft lifecycle", () => {
     ]);
   });
 
-  it.each([
-    { name: "keeps an uncategorized fork uncategorized", projectId: null, categoryAvailable: true },
-    { name: "inherits the source task category in the fork", projectId: "80000000-0000-4000-8000-000000000001", categoryAvailable: true },
-    { name: "rejects an unavailable category without creating an orphaned fork", projectId: "80000000-0000-4000-8000-000000000001", categoryAvailable: false },
-    { name: "inherits the category on retry after the runner recovers without creating a duplicate task", projectId: "80000000-0000-4000-8000-000000000001", categoryAvailable: true, runnerInitiallyUnavailable: true },
-    { name: "preserves answered async questions and makes unresolved questions independently answerable in a fork", projectId: null, categoryAvailable: true, includeAsyncInput: true },
-    { name: "preserves a viewed attachment whose source turn is outside the forked branch", projectId: null, categoryAvailable: true, includeHistoricalImage: true },
-  ])("$name", async ({ projectId, categoryAvailable, runnerInitiallyUnavailable, includeAsyncInput, includeHistoricalImage }) => {
-    const fixture = await conversationFixture();
-    const source = conversationRow({
-      title: "Task",
-      titleSource: "manual",
-      projectId,
-      codexThreadId: "codex-thread-source",
-      forkRootId: null,
-      forkSequence: null,
-      forkSourceConversationId: null,
-      forkSourceMessageId: null,
-      forkIdempotencyKey: null,
-    });
-    const turn = turnRow({
-      id: TURN_ID,
-      codexThreadId: "codex-thread-source",
-      codexTurnId: "codex-turn-target",
-      status: "completed",
-      completedAt: NOW,
-    });
-    const userMessage = messageRow({
-      id: "30000000-0000-4000-8000-000000000021",
-      turnId: TURN_ID,
-      sequenceNo: 1,
-      role: "user",
-      contentText: "Build it",
-    });
-    const assistantMessage = messageRow({
-      id: MESSAGE_ID,
-      turnId: TURN_ID,
-      sequenceNo: 2,
-      role: "assistant",
-      contentText: "Done",
-    });
-    const assetReferenceId = "40000000-0000-4000-8000-000000000091";
-    const attachment = attachmentRow({ turnId: TURN_ID });
-    const historicalImage = attachmentRow({
-      id: "70000000-0000-4000-8000-000000000093",
-      turnId: "40000000-0000-4000-8000-000000000099",
-      filename: "original.png", mimeType: "image/png",
-    });
-    const imageSnapshot = attachmentRow({
-      id: "40000000-0000-4000-8000-000000000092",
-      turnId: TURN_ID,
-      knowledgeAssetReferenceId: assetReferenceId,
-      kind: "artifact",
-      source: "system_generated",
-      status: "registered",
-      filename: "image.png",
-      mimeType: "image/png",
-      storageBackend: "minio",
-      workspaceRootRelPath: null,
-      workspaceRelativePath: null,
-      minioObjectKey: "snapshot/image.png",
-      downloadable: false,
-    });
-    const sourceAttachmentPath = join(
-      fixture.root,
-      OWNER_ID,
-      "home",
-      "workspace",
-      attachment.workspaceRelativePath,
-    );
-    await mkdir(dirname(sourceAttachmentPath), { recursive: true });
-    await writeFile(sourceAttachmentPath, "forked context", "utf8");
-    fixture.prisma.conversation.findFirst.mockImplementation(
-      async (query?: { where?: Record<string, unknown> }) =>
-        query?.where?.forkIdempotencyKey ? null : source,
-    );
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(turn);
-    fixture.prisma.conversationTurn.findMany.mockResolvedValue([turn]);
-    fixture.prisma.conversationMessage.findFirst.mockResolvedValue(
-      assistantMessage,
-    );
-    fixture.prisma.conversationMessage.findMany.mockResolvedValue([
-      userMessage,
-      assistantMessage,
-    ]);
-    fixture.prisma.conversationEvent.findMany.mockResolvedValue([
-      eventRow({
-        turnId: TURN_ID,
-        payloadJson: {
-          conversation_id: CONVERSATION_ID,
-          turn_id: TURN_ID,
-          message_id: MESSAGE_ID,
-        },
-      }),
-    ]);
-    fixture.prisma.conversationFile.findMany.mockImplementation(async (query?: { where?: { id?: unknown } }) =>
-      query?.where?.id ? [historicalImage] : [attachment, imageSnapshot],
-    );
-    if (includeHistoricalImage) {
-      fixture.prisma.conversationEvent.findMany.mockResolvedValue([
-        eventRow({ turnId: TURN_ID, payloadJson: {
-          conversation_id: CONVERSATION_ID, turn_id: TURN_ID, message_id: MESSAGE_ID,
-        } }),
-        eventRow({ id: "50000000-0000-4000-8000-000000000093", turnId: TURN_ID, eventType: "item/completed", sequenceNo: 2n, payloadJson: {
-          method: "item/completed", params: { item: { type: "imageView", id: "view-original", fileId: historicalImage.id } },
-        } }),
-      ]);
-    }
-    fixture.runner.forkThread.mockResolvedValue({
-      codexThreadId: "codex-thread-forked",
-      codexTurnIds: ["codex-turn-internal", "codex-turn-target"],
-    });
-    fixture.defaultTransaction.conversationForkCounter.upsert.mockResolvedValue(
-      {
-        rootConversationId: CONVERSATION_ID,
-        ownerId: OWNER_ID,
-        baseTitle: "Task",
-        nextSequence: 3,
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-    );
-    fixture.defaultTransaction.conversation.create.mockImplementation(
-      async ({ data }: { data: Record<string, unknown> }) =>
-        conversationRow(data),
-    );
-    fixture.defaultTransaction.$queryRaw.mockResolvedValue(projectId && categoryAvailable ? [{ id: projectId }] : []);
-    const asyncRequests = ["pending", "answering", "answered"].map((status, index) => userInputRequestRow({
-      id: `60000000-0000-4000-8000-00000000000${index + 1}`,
-      turnId: TURN_ID,
-      codexThreadId: source.codexThreadId,
-      codexTurnId: turn.codexTurnId,
-      codexItemId: `async-item-${index + 1}`,
-      nativeRequestId: null,
-      requestKind: "async_questions",
-      status,
-      questionsJson: [{ id: "question-1", header: "1", question: "Which scope?", is_other: true, is_secret: false, options: null }],
-      responseContentJson: { "question-1": "Historical answer" },
-      responseDeliveryJson: { method: "steer", turnId: TURN_ID, operationId: REGENERATION_ID },
-      resolvedAction: "accept",
-      resolvedAt: status === "answered" ? NOW : null,
-    }));
-    if (includeAsyncInput) {
-      fixture.prisma.conversationUserInputRequest.findMany.mockResolvedValue(asyncRequests);
-    }
-
-    if (runnerInitiallyUnavailable) {
-      fixture.runner.forkThread.mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"));
-      await expect(fixture.service.forkConversationAtMessage(
-        OWNER_ID, CONVERSATION_ID, MESSAGE_ID, REGENERATION_ID, {},
-      )).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
-      expect(fixture.defaultTransaction.conversation.create).not.toHaveBeenCalled();
-      expect(fixture.defaultTransaction.conversationForkCounter.upsert).not.toHaveBeenCalled();
-    }
-
-    const fork = fixture.service.forkConversationAtMessage(
-      OWNER_ID,
-      CONVERSATION_ID,
-      MESSAGE_ID,
-      REGENERATION_ID,
-      {},
-    );
-    if (!categoryAvailable) {
-      await expect(fork).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
-      expect(fixture.defaultTransaction.conversation.create).not.toHaveBeenCalled();
-      expect(fixture.cleanup.enqueueRuntimeCleanup).toHaveBeenCalled();
-      return;
-    }
-    const result = await fork;
-    expect(fixture.defaultTransaction.conversation.create).toHaveBeenCalledTimes(1);
-
-    expect(result).toMatchObject({
-      title: "Task(2)",
-      codex_thread_id: "codex-thread-forked",
-      last_turn_status: "completed",
-      project_id: projectId,
-    });
-    expect(fixture.runner.forkThread).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceCodexThreadId: "codex-thread-source",
-        throughCodexTurnId: "codex-turn-target",
-      }),
-    );
-    expect(
-      fixture.defaultTransaction.conversation.create,
-    ).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        title: "Task(2)",
-        projectId,
-        forkRootId: CONVERSATION_ID,
-        forkSequence: 2,
-        forkSourceConversationId: CONVERSATION_ID,
-        forkSourceMessageId: MESSAGE_ID,
-        forkIdempotencyKey: REGENERATION_ID,
-      }),
-    });
-    expect(
-      fixture.defaultTransaction.conversationTurn.createMany,
-    ).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({
-          conversationId: result.id,
-          codexThreadId: "codex-thread-forked",
-          codexTurnId: "codex-turn-target",
-        }),
-      ],
-    });
-    expect(
-      fixture.defaultTransaction.conversationMessage.createMany,
-    ).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({ role: "user", contentText: "Build it" }),
-        expect.objectContaining({ role: "assistant", contentText: "Done" }),
-      ],
-    });
-    const turnCreateCalls = fixture.defaultTransaction.conversationTurn
-      .createMany.mock.calls as unknown as Array<
-      [{ data: Array<Record<string, unknown>> }]
-    >;
-    const messageCreateCalls = fixture.defaultTransaction.conversationMessage
-      .createMany.mock.calls as unknown as Array<
-      [{ data: Array<Record<string, unknown>> }]
-    >;
-    const clonedTurn = turnCreateCalls[0]?.[0].data[0];
-    const clonedAssistantMessage = messageCreateCalls[0]?.[0].data.find(
-      (message) => message.role === "assistant",
-    );
-    if (!clonedTurn || !clonedAssistantMessage) {
-      throw new Error("missing copied context rows");
-    }
-    if (includeAsyncInput) {
-      expect(fixture.defaultTransaction.conversationUserInputRequest.createMany).toHaveBeenCalledWith({
-        data: asyncRequests.map((request) => expect.objectContaining({
-          conversationId: result.id,
-          turnId: clonedTurn.id,
-          codexThreadId: "codex-thread-forked",
-          nativeRequestId: null,
-          requestKind: "async_questions",
-          questionsJson: request.questionsJson,
-          responseDeliveryJson: Prisma.DbNull,
-          responseContentJson: request.status === "answered" ? request.responseContentJson : Prisma.DbNull,
-          status: request.status === "answered" ? "answered" : "pending",
-          resolvedAction: request.status === "answered" ? "accept" : null,
-          resolvedAt: request.status === "answered" ? NOW : null,
-        })),
-      });
-      expect(asyncRequests.map((request) => request.status)).toEqual(["pending", "answering", "answered"]);
-      expect(asyncRequests.every((request) => request.responseContentJson !== null)).toBe(true);
-      expect(fixture.prisma.conversationUserInputRequest.updateMany).not.toHaveBeenCalled();
-    }
-    expect(fixture.defaultTransaction.conversationFile.createMany).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({ kind: "attachment", turnId: clonedTurn.id }),
-        expect.objectContaining({
-          conversationId: result.id,
-          turnId: clonedTurn.id,
-          knowledgeAssetReferenceId: assetReferenceId,
-          minioObjectKey: "snapshot/image.png",
-          downloadable: false,
-        }),
-        ...(includeHistoricalImage ? [expect.objectContaining({
-          conversationId: result.id, kind: "image_preview", turnId: clonedTurn.id,
-          source: "system_generated", status: "registered",
-          filename: "original.png", downloadable: false,
-        })] : []),
-      ],
-    });
-    expect(
-      fixture.defaultTransaction.conversationEvent.createMany,
-    ).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({
-          conversationId: result.id,
-          payloadJson: {
-            conversation_id: result.id,
-            turn_id: clonedTurn.id,
-            message_id: clonedAssistantMessage.id,
-          },
-        }),
-        ...(includeHistoricalImage ? [expect.objectContaining({
-          conversationId: result.id, payloadJson: expect.objectContaining({
-            params: { item: { type: "imageView", id: "view-original", fileId: expect.not.stringContaining(historicalImage.id) } },
-          }),
-        })] : []),
-      ],
-    });
-    await expect(
-      readFile(
-        join(
-          fixture.root,
-          OWNER_ID,
-          "home",
-          "workspace",
-          attachment.workspaceRelativePath,
-        ),
-        "utf8",
-      ),
-    ).resolves.toBe("forked context");
-    expect(fixture.cleanup.enqueueRuntimeCleanup).toHaveBeenCalledTimes(
-      runnerInitiallyUnavailable ? 1 : 0,
-    );
-  });
-
-  it("returns the same fork for a repeated idempotency key", async () => {
-    const fixture = await conversationFixture();
-    const resolveDefaultAiHarness = vi.fn<() => Promise<AiHarnessKind>>()
-      .mockRejectedValue(new AppError("AI_HARNESS_SELECTION_REQUIRED"));
-    const service = createService(fixture, fixture.root, undefined, undefined, resolveDefaultAiHarness);
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({
-        id: SECOND_CONVERSATION_ID,
-        title: "Task(2)",
-        titleSource: "manual",
-        codexThreadId: "codex-thread-forked",
-        lastTurnStatus: "completed",
-        forkRootId: CONVERSATION_ID,
-        forkSequence: 2,
-        forkSourceConversationId: CONVERSATION_ID,
-        forkSourceMessageId: MESSAGE_ID,
-        forkIdempotencyKey: REGENERATION_ID,
-      }),
-    );
-
-    await expect(
-      service.forkConversationAtMessage(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        REGENERATION_ID,
-        {},
-      ),
-    ).resolves.toMatchObject({
-      id: SECOND_CONVERSATION_ID,
-      title: "Task(2)",
-    });
-    expect(resolveDefaultAiHarness).not.toHaveBeenCalled();
-    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
-    expect(fixture.runner.forkThread).not.toHaveBeenCalled();
-  });
-
-  it.each(["completed", "failed", "interrupted"] as const)(
-    "accepts manual compaction after a %s latest turn and projects no user message",
-    async (terminalStatus) => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "rejects native conversation fork for %s",
+    async (aiHarness) => {
       const fixture = await conversationFixture();
-      const conversation = conversationRow({
-        codexThreadId: "codex-thread-1",
-        lastTurnStatus: terminalStatus,
-        applicationId: APPLICATION_ID,
-        applicationNameSnapshot: "Finance assistant",
-      });
-      const sourceTurn = turnRow({
-        id: "40000000-0000-4000-8000-000000000010",
-        status: terminalStatus,
-        completedAt: NOW,
-        codexThreadId: "codex-thread-1",
-        codexTurnId: `codex-turn-${terminalStatus}`,
-        submitMode: "normal",
-      });
-      fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
-      fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
-      fixture.prisma.conversationTurn.findFirst.mockResolvedValue(sourceTurn);
-
-      const service = createService(fixture, fixture.root, undefined, undefined, "pi");
-      const receipt = await service.acceptCompaction(
-        OWNER_ID,
-        CONVERSATION_ID,
-        `manual-compact-${terminalStatus}`,
-        {},
-      );
-
-      expect(receipt).toMatchObject({ accepted: true, status: "starting" });
-      expect(fixture.applicationResolver.resolveRuntime).toHaveBeenCalledWith(
-        OWNER_ID,
-        APPLICATION_ID,
-        "direct",
-      );
-      expect(
-        fixture.defaultTransaction.conversationTurnStartIntent.create,
-      ).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          capabilityGeneration: CAPABILITY_GENERATION,
-          mcpGeneration: EMPTY_MCP_GENERATION,
-          applicationId: APPLICATION_ID,
-          applicationUpdatedAt: NOW,
-          applicationInstructions: "Use the internal finance workflow.",
-        }),
-      });
-      expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          operationKind: "compact",
-          codexThreadId: "codex-thread-1",
-          capabilityGeneration: EMPTY_MCP_GENERATION,
-          mcpGeneration: EMPTY_MCP_GENERATION,
-          mcpServers: [],
-          capabilities: [],
-          environment: {},
-          context: {
-            userInput: "",
-            selectedKnowledgeBases: [],
-            attachments: [],
-            priorityPlugins: [],
-            prioritySkills: [],
-          },
-        }),
-      );
-      expect(fixture.preflight.resolveRecovery).not.toHaveBeenCalled();
-
-      fixture.runner.inspectStartOperation.mockResolvedValue({
-        conversationId: CONVERSATION_ID,
-        projectionTurnId: receipt.turn_id,
-        status: "succeeded",
-        createdAt: NOW.toISOString(),
-        updatedAt: NOW.toISOString(),
-        result: {
-          codexThreadId: "codex-thread-1",
-          codexTurnId: "codex-turn-compact",
-        },
-      });
-      fixture.defaultTransaction.conversationTurn.create.mockImplementationOnce(
-        async ({ data }: { data: Record<string, unknown> }) => turnRow(data),
+      fixture.prisma.conversation.findFirst.mockResolvedValue(
+        conversationRow({ aiHarness }),
       );
 
       await expect(
-        fixture.service.recoverStartIntent(receipt.turn_id),
-      ).resolves.toBe("projected");
-
-      expect(
-        fixture.defaultTransaction.conversationTurn.create,
-      ).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          id: receipt.turn_id,
-          taskKind: "compact",
-          status: "running",
-        }),
-      });
-      expect(
-        fixture.defaultTransaction.conversationTurnAttempt.create,
-      ).toHaveBeenCalledWith({
-        data: expect.objectContaining({ kind: "compact" }),
-      });
-      expect(
-        fixture.defaultTransaction.conversationMessage.create,
-      ).not.toHaveBeenCalled();
-      expect(fixture.titleRefresh.scheduleForUserMessage).not.toHaveBeenCalled();
+        fixture.service.forkConversationAtMessage(
+          OWNER_ID,
+          CONVERSATION_ID,
+          MESSAGE_ID,
+          REGENERATION_ID,
+          {},
+        ),
+      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      expect(fixture.runner.forkThread).not.toHaveBeenCalled();
+      expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
+      expect(fixture.defaultTransaction.conversation.create).not.toHaveBeenCalled();
+      expect(fixture.cleanup.enqueueRuntimeCleanup).not.toHaveBeenCalled();
     },
   );
 
-  it("compacts a completed Pi journal in default mode after Plan and recovers without replay or chat messages", async () => {
-    const fixture = await conversationFixture();
-    const conversation = conversationRow({ aiHarness: "pi", lastTurnStatus: "completed" });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
-    fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(piTurnRow({
-      status: "completed", completedAt: NOW, collaborationMode: "plan",
-    }));
-    const resolveRuntimeForSelection = vi.fn(async () => TEST_MODEL_RUNTIME);
-    const service = createService(fixture, fixture.root, undefined, { resolveRuntimeForSelection }, "dsh");
-    const compact = () => service.acceptCompaction(OWNER_ID, CONVERSATION_ID, "pi-compact", {});
-    const receipt = await compact();
-    expect(receipt.status).toBe("starting");
-    expect(resolveRuntimeForSelection).toHaveBeenCalledWith(
-      TEST_MODEL_RUNTIME.model, TEST_MODEL_RUNTIME.reasoningEffort, "persisted", "pi",
-    );
-    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(expect.objectContaining({
-      harness: "pi", operationKind: "compact", collaborationMode: "default", codexThreadId: null,
-      projectionTurnId: receipt.turn_id, capabilities: [], mcpServers: [], environment: {},
-      context: { userInput: "", selectedKnowledgeBases: [], attachments: [], priorityPlugins: [], prioritySkills: [] },
-    }));
-    const tx = fixture.defaultTransaction;
-    expect(tx.conversationTurnStartIntent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ aiHarness: "pi", taskKind: "compact", inputText: "", collaborationMode: "default" }),
-    });
-    await fixture.prisma.conversationTurnStartIntent.update({ data: { runnerStatus: "runner_succeeded" } });
-    tx.$queryRaw.mockResolvedValue([{ id: CONVERSATION_ID }]);
-    tx.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
-    tx.conversationEvent.create.mockImplementationOnce(async ({ data }) => eventRow(data));
-    fixture.prisma.$transaction.mockImplementationOnce(async (action: (t: typeof tx) => Promise<unknown>) => {
-      const result = await action(tx);
-      expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
-      return result;
-    });
-    await expect(compact()).resolves.toMatchObject({ turn_id: receipt.turn_id, status: "running" });
-    await expect(service.recoverStartIntent(receipt.turn_id)).resolves.toBe("missing");
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, expect.objectContaining({
-      event_type: "conversation.status.changed", turn_id: receipt.turn_id,
-      payload: expect.objectContaining({ turn_status: "running", conversation_execution_status: "running" }),
-    }));
-    expect(tx.conversationTurn.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-      taskKind: "compact", codexThreadId: null, codexTurnId: null, status: "running",
-    }) });
-    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledTimes(1);
-    expect(tx.conversationTurnAttempt.create).not.toHaveBeenCalled();
-    expect(tx.conversationMessage.create).not.toHaveBeenCalled();
-    expect(fixture.titleRefresh.scheduleForUserMessage).not.toHaveBeenCalled();
-  });
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "rejects manual compaction for %s",
+    async (aiHarness) => {
+      const fixture = await conversationFixture();
+      fixture.prisma.conversation.findFirst.mockResolvedValue(
+        conversationRow({ aiHarness }),
+      );
 
-  it.each([
-    { conversation: { aiHarness: "dsh" }, error: "AI_HARNESS_UNSUPPORTED" },
-    { conversation: { aiHarness: "claude" }, error: "AI_HARNESS_UNSUPPORTED" },
-    { conversation: { collaborationMode: "plan" } },
-    { conversation: { applicationId: APPLICATION_ID } },
-    { conversation: { sideChatParentId: APPLICATION_ID } },
-    { turn: { status: "running" } },
-    { turn: { status: "interrupted" } },
-    { turn: { status: "failed" } },
-    { turn: { codexThreadId: "native", codexTurnId: "turn" } },
-    { turn: null },
-    { goal: "paused" },
-    { goal: "active" },
-  ])("refuses Pi journal compaction outside an eligible session %j", async (input) => {
-    const fixture = await conversationFixture();
-    const conversation = conversationRow({ aiHarness: "pi", ...input.conversation });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
-    fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(
-      input.turn === null ? null : piTurnRow({ status: "completed", completedAt: NOW, ...input.turn }),
-    );
-    if (input.goal) fixture.defaultTransaction.conversationGoal.findUnique.mockResolvedValue(goalRow({ status: input.goal }));
-    await expect(fixture.service.acceptCompaction(OWNER_ID, CONVERSATION_ID, "compact", {}))
-      .rejects.toMatchObject({ code: input.error ?? "CONVERSATION_COMPACTION_UNAVAILABLE" });
-    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
-    expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
-  });
+      await expect(
+        fixture.service.acceptCompaction(
+          OWNER_ID,
+          CONVERSATION_ID,
+          "manual-compact",
+          {},
+        ),
+      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+      expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
+      expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
+    },
+  );
 
-  it("returns the original Pi compact receipt but rejects a new key until the journal advances", async () => {
-    const fixture = await conversationFixture();
-    const completed = piTurnRow({
-      id: deterministicUuid(CONVERSATION_ID, "compact-start:first"),
-      taskKind: "compact", status: "completed", completedAt: NOW, idempotencyKey: "first",
-    });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: "pi", lastTurnStatus: "completed" }));
-    fixture.prisma.conversationTurn.findUnique.mockResolvedValueOnce(completed);
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(completed);
-    const compact = (key: string) => fixture.service.acceptCompaction(OWNER_ID, CONVERSATION_ID, key, {});
-
-    await expect(compact("first")).resolves.toMatchObject({ accepted: true, turn_id: completed.id });
-    await expect(compact("second")).rejects.toMatchObject({ code: "CONVERSATION_COMPACTION_UNAVAILABLE" });
-    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
-    expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
-    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
-  });
-
-  it("rechecks the Pi Goal under the final compact admission lock", async () => {
-    const fixture = await conversationFixture();
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: "pi" }));
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(piTurnRow({ status: "completed", completedAt: NOW }));
-    fixture.defaultTransaction.conversationGoal.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(goalRow());
-    await expect(fixture.service.acceptCompaction(OWNER_ID, CONVERSATION_ID, "compact", {}))
-      .rejects.toMatchObject({ code: "CONVERSATION_COMPACTION_UNAVAILABLE" });
-    expect(fixture.runner.prepareRuntime).toHaveBeenCalledOnce();
-    expect(fixture.prisma.conversationTurnStartIntent.create).not.toHaveBeenCalled();
-    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
-    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
-  });
-
-  it("allows compaction after a task stops even when inactive workflow state remains", async () => {
-    const fixture = await conversationFixture();
-    const conversation = conversationRow({
-      codexThreadId: "codex-thread-1",
-      lastTurnStatus: "interrupted",
-    });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
-    fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(
-      turnRow({
-        status: "interrupted",
-        completedAt: NOW,
-        codexThreadId: "codex-thread-1",
-        codexTurnId: "codex-turn-interrupted",
-      }),
-    );
-    fixture.prisma.pendingRequest.count.mockResolvedValue(1);
-    fixture.setStoredPlanReview(planReviewRow({ status: "pending" }));
-    fixture.prisma.conversationGoal.findUnique.mockResolvedValue(
-      goalRow({ status: "active" }),
-    );
-
-    await expect(
-      fixture.service.acceptCompaction(
-        OWNER_ID,
-        CONVERSATION_ID,
-        "manual-compact-stopped-workflow",
-        {},
-      ),
-    ).resolves.toMatchObject({ accepted: true, status: "starting" });
-
-    expect(fixture.prisma.pendingRequest.count).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationPlanReview.findFirst).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationGoal.findUnique).not.toHaveBeenCalled();
-  });
-
-  it("rejects manual compaction while the latest task is still running", async () => {
-    const fixture = await conversationFixture();
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({
-        codexThreadId: "codex-thread-1",
-        lastTurnStatus: "running",
-      }),
-    );
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(
-      turnRow({ status: "running" }),
-    );
-
-    await expect(
-      fixture.service.acceptCompaction(
-        OWNER_ID,
-        CONVERSATION_ID,
-        "manual-compact-running",
-        {},
-      ),
-    ).rejects.toMatchObject({
-      code: "CONVERSATION_COMPACTION_UNAVAILABLE",
-    });
-    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
-  });
-
-  it("queues native conversation prewarm without blocking or creating a sidebar task", async () => {
+  it("queues storage prewarm without blocking or creating a sidebar task", async () => {
     const fixture = await conversationFixture();
 
     const result = await fixture.service.prewarm(OWNER_ID, {
@@ -1080,7 +523,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.redis.acquireUserRuntimeLease).not.toHaveBeenCalled();
   });
 
-  it("prewarms the authorized project cwd and rejects a removed project before native initialization", async () => {
+  it("prepares the authorized project cwd and rejects a removed project before storage creation", async () => {
     const fixture = await conversationFixture();
     const projectId = "71000000-0000-4000-8000-000000000050";
     fixture.prisma.conversation.findUnique.mockResolvedValue(null);
@@ -1089,11 +532,11 @@ describe("ConversationService ownership and draft lifecycle", () => {
     await fixture.service.executePrewarm(input);
     expect(fixture.prisma.project.findFirst).toHaveBeenCalledWith({ where: { id: projectId, ownerId: OWNER_ID }, select: { id: true } });
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(CONVERSATION_ID, OWNER_ID, `projects/${projectId}`, undefined);
-    expect(fixture.runner.prewarmConversation).toHaveBeenCalledWith(expect.objectContaining({ conversationId: CONVERSATION_ID }), { workspacePath: `projects/${projectId}` });
-    fixture.runner.prewarmConversation.mockClear();
-    fixture.prisma.project.findFirst.mockResolvedValueOnce({ id: projectId }).mockResolvedValueOnce(null);
-    await expect(fixture.service.executePrewarm(input)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
     expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
+    fixture.runner.prepareRuntime.mockClear();
+    fixture.prisma.project.findFirst.mockResolvedValueOnce(null);
+    await expect(fixture.service.executePrewarm(input)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
     fixture.prisma.project.findFirst.mockResolvedValue(null);
     await expect(fixture.service.prewarm(OWNER_ID, { collaborationMode: "default", projectId })).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
     expect(fixture.cleanup.enqueueConversationPrewarm).not.toHaveBeenCalled();
@@ -1150,22 +593,10 @@ describe("ConversationService ownership and draft lifecycle", () => {
       reservationRevision: "71000000-0000-4000-8000-000000000099",
     });
 
-    expect(fixture.preflight.resolve).toHaveBeenCalledWith({
-      conversationId,
-      userId: OWNER_ID,
-      priorityCapabilityIds: [],
-    });
+    expect(fixture.preflight.ensureUserHome).toHaveBeenCalledWith(OWNER_ID, undefined);
     expect(fixture.runner.prewarmWorker).not.toHaveBeenCalled();
     expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(conversationId, OWNER_ID, "workspace", undefined);
-    expect(fixture.runner.prewarmConversation).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId,
-        codexThreadId: null,
-        collaborationMode: "default",
-        context: expect.objectContaining({ userInput: "" }),
-      }),
-      { workspacePath: "workspace" },
-    );
+    expect(fixture.runner.prewarmConversation).not.toHaveBeenCalled();
     expect(fixture.prisma.conversation.create).not.toHaveBeenCalled();
     expect(fixture.redis.acquireUserRuntimeLease).toHaveBeenCalledWith(OWNER_ID, 120_000);
   });
@@ -1198,7 +629,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.cleanup.enqueueConversationPrewarm).not.toHaveBeenCalled();
   });
 
-  it("discards a superseded reservation both before preparation and before native prewarm", async () => {
+  it("discards a superseded reservation before storage preparation", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findUnique.mockResolvedValue(null);
     const input = {
@@ -1326,25 +757,31 @@ describe("ConversationService ownership and draft lifecycle", () => {
     }
   });
 
-  it("creates a cold task without waiting for capability publication or polling an absent runtime", async () => {
+  it("creates a cold task by preparing durable storage without native runtime inspection", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findUnique.mockResolvedValueOnce(null);
-    fixture.runner.inspectPrewarmedConversation.mockResolvedValueOnce(null as never);
-    fixture.runner.inspectRuntime.mockResolvedValue(null);
     fixture.preflight.resolve.mockRejectedValue(new Error("capabilities must be prepared by prewarm or first submit"));
     await fixture.service.create(OWNER_ID, {
       collaborationMode: "default",
       prewarmedConversationId: "71000000-0000-4000-8000-000000000004",
     });
-    expect(fixture.runner.inspectRuntime).toHaveBeenCalledTimes(1);
+    expect(fixture.runner.inspectRuntime).not.toHaveBeenCalled();
+    expect(fixture.runner.inspectPrewarmedConversation).not.toHaveBeenCalled();
     expect(fixture.preflight.resolve).not.toHaveBeenCalled();
     expect(fixture.preflight.ensureUserHome).toHaveBeenCalledWith(OWNER_ID, undefined);
+    expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(
+      "71000000-0000-4000-8000-000000000004",
+      OWNER_ID,
+      "workspace",
+      undefined,
+    );
     expect(fixture.prisma.conversation.create).toHaveBeenCalledOnce();
   });
 
-  it("creates the next task using the saved default and ignores a stale Codex prewarm", async () => {
+  it("claims a prewarm for the saved non-Codex default without reading a native thread", async () => {
     const fixture = await conversationFixture();
     const prewarmedConversationId = "71000000-0000-4000-8000-000000000004";
+    fixture.prisma.conversation.findUnique.mockResolvedValueOnce(null);
     const resolveDefaultAiHarness = vi.fn<() => Promise<AiHarnessKind>>().mockResolvedValue("pi");
     const service = createService(fixture, fixture.root, undefined, undefined, resolveDefaultAiHarness);
     fixture.prisma.conversation.create.mockImplementation(async ({ data }) => conversationRow(data));
@@ -1352,8 +789,14 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const created = await service.create(OWNER_ID, { collaborationMode: "default", prewarmedConversationId });
 
     expect(created).toMatchObject({ ai_harness: "pi", codex_thread_id: null });
-    expect(created.id).not.toBe(prewarmedConversationId);
+    expect(created.id).toBe(prewarmedConversationId);
     expect(fixture.runner.inspectPrewarmedConversation).not.toHaveBeenCalled();
+    expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(
+      prewarmedConversationId,
+      OWNER_ID,
+      "workspace",
+      undefined,
+    );
     expect(fixture.prisma.conversation.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: created.id, aiHarness: "pi" }),
     });
@@ -1380,8 +823,6 @@ describe("ConversationService ownership and draft lifecycle", () => {
       }, "en-US") },
     { name: "pinned automation task", create: (service: ConversationService) =>
       service.createPinnedConversation(OWNER_ID, "Monitor") },
-    { name: "forked conversation", create: (service: ConversationService) =>
-      service.forkConversationAtMessage(OWNER_ID, CONVERSATION_ID, MESSAGE_ID, REGENERATION_ID, {}) },
   ])("blocks a new $name until the first Agent is selected", async ({ create }) => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockImplementation(async (input) =>
@@ -1657,7 +1098,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     },
   );
 
-  it("claims a prewarmed native thread only when the first task is created", async () => {
+  it("claims a prewarmed storage reservation while clearing any native thread binding", async () => {
     const fixture = await conversationFixture();
     const reservationId = "71000000-0000-4000-8000-000000000001";
     fixture.prisma.conversation.findUnique.mockResolvedValueOnce(null);
@@ -1667,55 +1108,40 @@ describe("ConversationService ownership and draft lifecycle", () => {
       prewarmedConversationId: reservationId,
     });
 
-    expect(fixture.runner.inspectPrewarmedConversation).toHaveBeenCalledWith(
+    expect(fixture.runner.inspectPrewarmedConversation).not.toHaveBeenCalled();
+    expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(
       reservationId,
       OWNER_ID,
+      "workspace",
+      undefined,
     );
-    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
     expect(fixture.prisma.conversation.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         id: reservationId,
-        codexThreadId: "codex-thread-prewarmed",
+        codexThreadId: null,
       }),
     });
   });
 
-  it("claims a reserved runtime without waiting for app-server prewarm to finish", async () => {
+  it("claims a reserved runtime through storage preparation without inspecting a native prewarm", async () => {
     const fixture = await conversationFixture();
     const reservationId = "71000000-0000-4000-8000-000000000002";
     fixture.prisma.conversation.findUnique.mockResolvedValueOnce(null);
-    fixture.runner.inspectPrewarmedConversation.mockResolvedValueOnce(
-      null as never,
-    );
-    fixture.runner.inspectRuntime.mockImplementationOnce(
-      async () => {
-        await mkdir(
-          join(
-            fixture.root,
-            OWNER_ID,
-            "home",
-            "workspace",
-          ),
-          { recursive: true },
-        );
-        return {
-          agentsTemplateVersion: "v1",
-          runtimeGeneration: "80000000-0000-4000-8000-000000000001",
-        };
-      },
-    );
 
     await fixture.service.create(OWNER_ID, {
       collaborationMode: "default",
       prewarmedConversationId: reservationId,
     });
 
-    expect(fixture.runner.inspectRuntime).toHaveBeenCalledWith(
+    expect(fixture.runner.inspectRuntime).not.toHaveBeenCalled();
+    expect(fixture.runner.inspectPrewarmedConversation).not.toHaveBeenCalled();
+    expect(fixture.runner.prepareRuntime).toHaveBeenCalledWith(
       reservationId,
       OWNER_ID,
+      "workspace",
+      undefined,
     );
-    expect(fixture.runner.prepareRuntime).not.toHaveBeenCalled();
-    expect(fixture.preflight.ensureUserHome).not.toHaveBeenCalled();
+    expect(fixture.preflight.ensureUserHome).toHaveBeenCalledWith(OWNER_ID, undefined);
     expect(fixture.preflight.resolve).not.toHaveBeenCalled();
     expect(fixture.prisma.conversation.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -2774,7 +2200,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     );
   });
 
-  it("implements a pending Plan review in the same thread as a new Default turn", async () => {
+  it("implements a pending Plan review in the same task as a new Default turn", async () => {
     const fixture = await conversationFixture();
     preparePendingPlanReviewFixture(fixture);
 
@@ -2794,12 +2220,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
     expect(result.turn).toMatchObject({
       collaboration_mode: "default",
-      codex_thread_id: "codex-thread-1",
+      codex_thread_id: null,
     });
     expect(fixture.runner.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         collaborationMode: "default",
-        codexThreadId: "codex-thread-1",
+        codexThreadId: null,
         context: expect.objectContaining({
           userInput: "Implement the plan.",
           approvedPlanImplementation: true,
@@ -2849,7 +2275,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.runner.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         collaborationMode: "plan",
-        codexThreadId: "codex-thread-1",
+        codexThreadId: null,
         context: expect.objectContaining({
           userInput: "请先补上回滚与验收步骤。",
         }),
@@ -3330,7 +2756,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
 
     expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith({
       where: { conversationId: { in: [CONVERSATION_ID] }, status: "running" },
-      select: { conversationId: true, codexThreadId: true },
+      select: { conversationId: true, codexThreadId: true, codexTurnId: true, submittedBy: true },
     });
     expect(result.items[0]?.execution_status).toBe("completed");
   });
@@ -3372,7 +2798,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
         OR: [
           {
             conversationId: CONVERSATION_ID,
-            codexThreadId: "codex-thread-active",
+            OR: [{ codexThreadId: "codex-thread-active" }, { codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID }],
           },
         ],
       },
@@ -3971,7 +3397,8 @@ describe("ConversationService ownership and draft lifecycle", () => {
       },
       sseEventId: `${CONVERSATION_ID}:2`,
     });
-    const completedTurn = turnRow({ status: "completed", codexThreadId: "codex-thread-1" });
+    const completedTurn = turnRow({ status: "completed", codexThreadId: "codex-thread-1",
+      codexTurnId: "codex-turn-1" });
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(conversationRow({
       codexThreadId: completed ? "codex-thread-1" : null,
       lastTurnStatus: completed ? "completed" : null,
@@ -3996,6 +3423,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const activeTurn = turnRow({
       id: TURN_ID,
       codexThreadId: "codex-thread-active",
+      codexTurnId: "codex-turn-active",
       status: "running",
     });
     const agentMessageStarted = eventRow({
@@ -4064,12 +3492,14 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const activeTurn = turnRow({
       id: TURN_ID,
       codexThreadId: "codex-thread-active",
+      codexTurnId: "codex-turn-active",
       status: "running",
     });
     const assistantMessageId = "50000000-0000-4000-8000-000000000090";
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
       conversationRow({
         codexThreadId: "codex-thread-active",
+      codexTurnId: "codex-turn-active",
         lastTurnStatus: "running",
       }),
     );
@@ -4108,11 +3538,13 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const activeTurn = turnRow({
       id: TURN_ID,
       codexThreadId: "codex-thread-active",
+      codexTurnId: "codex-turn-active",
       status: "running",
     });
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
       conversationRow({
         codexThreadId: "codex-thread-active",
+      codexTurnId: "codex-turn-active",
         lastTurnStatus: "running",
       }),
     );
@@ -4213,7 +3645,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(fixture.prisma.conversationTurn.findMany).toHaveBeenCalledWith({
       where: {
         conversationId: CONVERSATION_ID,
-        codexThreadId: "codex-thread-active",
+        OR: [{ codexThreadId: "codex-thread-active" }, { codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID }],
       },
       orderBy: { sequenceNo: "asc" },
     });
@@ -5018,14 +4450,14 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const firstPlan = nativePlanEventRow({
       id: "50000000-0000-4000-8000-000000000010",
       turnId: firstTurn.id,
-      codexTurnId: firstTurn.codexTurnId,
+      codexTurnId: "codex-turn-10",
       sequenceNo: 10n,
       status: "completed",
     });
     const secondPlan = nativePlanEventRow({
       id: "50000000-0000-4000-8000-000000000013",
       turnId: secondTurn.id,
-      codexTurnId: secondTurn.codexTurnId,
+      codexTurnId: "codex-turn-11",
       sequenceNo: 250n,
       status: "inProgress",
     });
@@ -5202,7 +4634,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     const malformedPlan = nativePlanEventRow({
       id: "50000000-0000-4000-8000-000000000020",
       turnId: activeTurn.id,
-      codexTurnId: activeTurn.codexTurnId,
+      codexTurnId: "codex-turn-20",
       sequenceNo: 1n,
       status: "inProgress",
     });
@@ -5269,11 +4701,11 @@ describe("ConversationService ownership and draft lifecycle", () => {
       values: readonly unknown[];
     };
     const sql = query.strings?.join(" ") ?? "";
-    expect(query.values.filter((value) => value === "claude")).toHaveLength(4);
-    expect(sql).toContain("message_turn.codex_thread_id = c.codex_thread_id");
-    expect(sql).toContain("file_turn.codex_thread_id = c.codex_thread_id");
-    expect(sql).toContain("turn.codex_thread_id = c.codex_thread_id");
-    expect(sql).toContain("event_turn.codex_thread_id = c.codex_thread_id");
+    expect(query.values).toContain(OWNER_ID);
+    for (const alias of ["message_turn", "file_turn", "turn", "event_turn"]) {
+      expect(sql).toContain(`${alias}.codex_thread_id = NULLIF(c.codex_thread_id, '')`);
+      expect(sql).toContain(`${alias}.codex_thread_id IS NULL AND ${alias}.codex_turn_id IS NULL AND ${alias}.submitted_by = c.owner_id`);
+    }
   });
 
   it("preserves the owning turn id in projected conversation activities", async () => {
@@ -5928,7 +5360,7 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
-  it("passes the latest persisted model's exact source runtime when the selected model changes", async () => {
+  it("switches the model on the next V2 turn without native transition state", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValue(
       conversationRow({ codexThreadId: "codex-thread-existing" }),
@@ -5961,22 +5393,15 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
     expect(fixture.runner.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({
-        codexThreadId: "codex-thread-existing",
+        harness: "codex",
         model: TEST_MODEL_RUNTIME.model,
-        modelTransitionSource: {
-          model: "test-model-before-switch",
-          provider: {
-            ...TEST_MODEL_RUNTIME.provider,
-            revision: 2,
-            baseUrl: "https://source-models.example.test/v1",
-            apiKey: "source-provider-key",
-          },
-        },
       }),
     );
+    expect(fixture.runner.startTurn.mock.calls[0]?.[0])
+      .not.toHaveProperty("modelTransitionSource");
   });
 
-  it("recovers the source runtime after the first target-model attempt failed", async () => {
+  it("retries the selected model on a V2 turn after a failed attempt", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValue(
       conversationRow({ codexThreadId: "codex-thread-after-failed-switch" }),
@@ -6009,15 +5434,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
     expect(fixture.runner.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({
-        modelTransitionSource: expect.objectContaining({
-          model: "test-model-before-switch",
-          provider: expect.objectContaining({
-            baseUrl: "https://source-models.example.test/v1",
-            apiKey: "source-provider-key",
-          }),
-        }),
+        harness: "codex",
+        model: TEST_MODEL_RUNTIME.model,
       }),
     );
+    expect(fixture.runner.startTurn.mock.calls[0]?.[0])
+      .not.toHaveProperty("modelTransitionSource");
   });
 
   it("does not reopen an older source channel after the target model completed successfully", async () => {
@@ -6453,9 +5875,9 @@ describe("ConversationService turn interruption", () => {
 
   it("does not record a successful interruption when the runner rejects it", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
+    const turn = piTurnRow();
     fixture.prisma.conversationTurn.findFirst.mockResolvedValue(turn);
-    fixture.runner.interrupt.mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"));
+    fixture.runner.interruptStartOperation.mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"));
     await expect(fixture.service.interrupt(OWNER_ID, CONVERSATION_ID, turn.id, {})).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
     expect(fixture.prisma.conversationTurn.updateMany).not.toHaveBeenCalled();
     expect(fixture.audit.write).not.toHaveBeenCalled();
@@ -6474,9 +5896,9 @@ describe("ConversationService turn interruption", () => {
     expect(recover).not.toHaveBeenCalled();
   });
 
-  it("requests the native running turn interruption and records the request", async () => {
+  it("requests V2 harness turn interruption and records the request", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
+    const turn = piTurnRow();
     fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
 
     const result = await fixture.service.interrupt(
@@ -6490,10 +5912,11 @@ describe("ConversationService turn interruption", () => {
       code: "TURN_INTERRUPT_REQUESTED",
       turn_id: turn.id,
     });
-    expect(fixture.runner.interrupt).toHaveBeenCalledWith(
+    expect(fixture.runner.interruptStartOperation).toHaveBeenCalledWith(
       CONVERSATION_ID,
+      turn.id,
       OWNER_ID,
-      turn.codexTurnId,
+      conversationRow().runtimeGeneration,
     );
     expect(fixture.prisma.conversationTurn.updateMany).toHaveBeenCalledWith({
       where: { id: turn.id, conversationId: CONVERSATION_ID, status: "running", interruptRequestedAt: null },
@@ -6503,11 +5926,16 @@ describe("ConversationService turn interruption", () => {
 
   it("targets the logical Goal without waiting for the conversation mutation lock", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow({ taskKind: "goal" });
+    const turn = piTurnRow({ taskKind: "goal" });
     fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
     const updateGoal = vi.spyOn(fixture.service, "updateGoal").mockRejectedValue(new Error("conversation lock unavailable"));
     await expect(fixture.service.interrupt(OWNER_ID, CONVERSATION_ID, turn.id, {})).resolves.toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
-    expect(fixture.runner.interrupt).toHaveBeenCalledWith(CONVERSATION_ID, OWNER_ID, turn.codexTurnId, turn.id);
+    expect(fixture.runner.interruptStartOperation).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      turn.id,
+      OWNER_ID,
+      conversationRow().runtimeGeneration,
+    );
     expect(updateGoal).not.toHaveBeenCalled();
   });
 
@@ -6552,7 +5980,7 @@ describe("ConversationService turn interruption", () => {
 
   it("rechecks the projected turn when the start intent disappears during interruption", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
+    const turn = piTurnRow();
     fixture.prisma.conversationTurn.findFirst
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(turn);
@@ -6572,10 +6000,11 @@ describe("ConversationService turn interruption", () => {
       turn_id: turn.id,
     });
 
-    expect(fixture.runner.interrupt).toHaveBeenCalledWith(
+    expect(fixture.runner.interruptStartOperation).toHaveBeenCalledWith(
       CONVERSATION_ID,
+      turn.id,
       OWNER_ID,
-      turn.codexTurnId,
+      conversationRow().runtimeGeneration,
     );
   });
 
@@ -6602,13 +6031,13 @@ describe("ConversationService turn interruption", () => {
       turn_id: startIntent.projectionTurnId,
     });
 
-    expect(fixture.runner.interrupt).not.toHaveBeenCalled();
+    expect(fixture.runner.interruptStartOperation).toHaveBeenCalledOnce();
     expect(fixture.prisma.conversationTurn.update).not.toHaveBeenCalled();
   });
 
   it("forwards an explicit retry when a previously requested turn is still running", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow({ interruptRequestedAt: NOW });
+    const turn = piTurnRow({ interruptRequestedAt: NOW });
     fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
 
     await expect(
@@ -6618,14 +6047,19 @@ describe("ConversationService turn interruption", () => {
       turn_id: turn.id,
     });
 
-    expect(fixture.runner.interrupt).toHaveBeenCalledWith(CONVERSATION_ID, OWNER_ID, turn.codexTurnId);
+    expect(fixture.runner.interruptStartOperation).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      turn.id,
+      OWNER_ID,
+      conversationRow().runtimeGeneration,
+    );
   });
 
   it.each(["completed", "failed", "interrupted"])(
     "treats an already %s turn as an idempotent terminal interrupt",
     async (status) => {
       const fixture = await conversationFixture();
-      const turn = turnRow({ status });
+      const turn = piTurnRow({ status });
       fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
 
       await expect(
@@ -6638,7 +6072,7 @@ describe("ConversationService turn interruption", () => {
       expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
         where: { id: turn.id, conversationId: CONVERSATION_ID },
       });
-      expect(fixture.runner.interrupt).not.toHaveBeenCalled();
+      expect(fixture.runner.interruptStartOperation).not.toHaveBeenCalled();
       expect(fixture.prisma.conversationTurn.update).not.toHaveBeenCalled();
       expect(fixture.audit.write).not.toHaveBeenCalled();
     },
@@ -6646,9 +6080,9 @@ describe("ConversationService turn interruption", () => {
 
   it("accepts a completion race reported by the runner without recording a false interrupt", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
+    const turn = piTurnRow();
     fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
-    fixture.runner.interrupt.mockResolvedValueOnce({
+    fixture.runner.interruptStartOperation.mockResolvedValueOnce({
       code: "TURN_INTERRUPT_NOT_ACTIVE",
     });
 
@@ -6665,63 +6099,23 @@ describe("ConversationService turn interruption", () => {
 });
 
 describe("ConversationService native user input", () => {
-  it.each(["user", "recommendation"] as const)("projects the %s form answer and publishes its result without logging answer content", async source => {
+  it("rejects pending native form delivery because Harness V2 has no native response channel", async () => {
     const fixture = await conversationFixture();
-    const content = { scope: "summary" };
-    const policy = source === "recommendation" ? { kind: "optional", recommendation: content } : null;
-    const pending = userInputRequestRow({
-      requestKind: "form", serverName: "linksense_core", messageText: "Choose scope", questionsJson: [],
-      formSchemaJson: { type: "object", properties: { scope: { type: "string" } }, required: ["scope"] },
-      formUiHintsJson: {}, formResponseSemanticsJson: { kind: "input" }, formWaitingPolicyJson: policy,
-      responseSource: null, autoResolveAt: source === "recommendation" ? new Date(Date.now() - 1_000) : null,
-    });
-    const answered = { ...pending, status: "answered", responseSource: source, responseContentJson: content, resolvedAction: "accept", resolvedAt: NOW };
-    fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValue(pending);
-    const tx = fixture.defaultTransaction;
-    tx.conversation.findFirst.mockResolvedValue(conversationRow({ codexThreadId: pending.codexThreadId }));
-    tx.conversationTurn.findFirst.mockResolvedValue(turnRow());
-    tx.conversationUserInputRequest.findFirst.mockResolvedValue(pending);
-    tx.conversationUserInputRequest.update.mockResolvedValue({ ...answered, status: "answering" });
-    tx.conversationUserInputRequest.updateMany.mockResolvedValue({ count: 1 });
-    tx.conversationUserInputRequest.findUniqueOrThrow.mockResolvedValue(answered);
-    tx.conversationEvent.create.mockImplementation(async ({ data }) => eventRow(data));
-    const input = { ownerId: OWNER_ID, conversationId: CONVERSATION_ID, requestId: USER_INPUT_REQUEST_ID };
-    if (source === "user") {
-      const result = await fixture.service.respondToUserInputRequest(OWNER_ID, CONVERSATION_ID, USER_INPUT_REQUEST_ID, { action: "accept", content }, {});
-      expect(result).toMatchObject({ kind: "form", status: "answered", waiting_policy: null, response_source: "user", response_content: content });
-    } else {
-      await fixture.service.deliverFormRecommendation(input);
-    }
-    expect(fixture.audit.write).toHaveBeenCalledWith(expect.objectContaining({ actorId: source === "user" ? OWNER_ID : null, metadata: expect.objectContaining({ response_source: source }) }));
-    expect(JSON.stringify(fixture.audit.write.mock.calls)).not.toContain("summary");
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(CONVERSATION_ID, expect.objectContaining({ event_type: "conversation.user_input_request.updated" }));
-  });
+    fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValueOnce(
+      userInputRequestRow({ requestKind: "form" }),
+    );
 
-  it("queues due optional forms once without relying on a connected browser", async () => {
-    const fixture = await conversationFixture();
-    const pending = userInputRequestRow({ requestKind: "form" });
-    fixture.prisma.conversationUserInputRequest.findMany.mockResolvedValueOnce([pending]);
-    await fixture.service.resolveFormRecommendations();
-    expect(fixture.prisma.conversationUserInputRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        requestKind: "form", formWaitingPolicyJson: { path: ["kind"], equals: "optional" },
-        autoResolveAt: { lte: expect.any(Date) }, responseDeliveryJson: { equals: Prisma.DbNull },
-      }),
-    }));
-    expect(fixture.cleanup.enqueueFormRecommendation).toHaveBeenCalledExactlyOnceWith({ ownerId: OWNER_ID, conversationId: CONVERSATION_ID, requestId: USER_INPUT_REQUEST_ID });
-    expect(fixture.prisma.conversationUserInputRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: USER_INPUT_REQUEST_ID, responseDeliveryJson: { equals: Prisma.DbNull } },
-      data: { responseDeliveryJson: { kind: "form_recommendation_job", requestId: USER_INPUT_REQUEST_ID } },
-    });
+    await expect(
+      fixture.service.respondToUserInputRequest(
+        OWNER_ID,
+        CONVERSATION_ID,
+        USER_INPUT_REQUEST_ID,
+        { action: "accept", content: { scope: "summary" } },
+        {},
+      ),
+    ).rejects.toMatchObject({ code: "USER_INPUT_REQUEST_UNAVAILABLE" });
     expect(fixture.runner.respondUserInputRequest).not.toHaveBeenCalled();
-  });
-
-  it("leaves a due form available for redispatch when enqueueing fails", async () => {
-    const fixture = await conversationFixture();
-    fixture.prisma.conversationUserInputRequest.findMany.mockResolvedValueOnce([userInputRequestRow({ requestKind: "form" })]);
-    fixture.cleanup.enqueueFormRecommendation.mockRejectedValueOnce(new Error("Queue unavailable"));
-    await expect(fixture.service.resolveFormRecommendations()).rejects.toThrow("Queue unavailable");
-    expect(fixture.prisma.conversationUserInputRequest.updateMany).not.toHaveBeenCalled();
+    expect(fixture.defaultTransaction.conversationUserInputRequest.update).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("routes a 25-answer async submission through the durable user-message operation with active=%s", async (active) => {
@@ -6760,419 +6154,44 @@ describe("ConversationService native user input", () => {
     expect(JSON.stringify(fixture.audit.write.mock.calls)).not.toContain("Full upgrade");
   });
 
-  it("forwards the answer once while persisting only request state and safe audit metadata", async () => {
+  it("rejects legacy native question delivery without touching the runner", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
-    const pendingRequest = userInputRequestRow();
-    const answeredRequest = userInputRequestRow({
-      status: "answered",
-      resolvedAction: "accept",
-      resolvedAt: NOW,
-    });
-    const secretAnswer = "  仅在本次原生响应中传递的敏感答案  ";
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationTurn.findUnique.mockResolvedValue(turn);
-    fixture.defaultTransaction.conversationUserInputRequest.findFirst.mockResolvedValue(
-      pendingRequest,
-    );
-    fixture.defaultTransaction.conversationUserInputRequest.findUnique.mockResolvedValue(
-      answeredRequest,
-    );
-    fixture.defaultTransaction.conversationUserInputRequest.updateMany.mockResolvedValue(
-      { count: 1 },
-    );
-
-    const result = await fixture.service.respondToUserInputRequest(
-      OWNER_ID,
-      CONVERSATION_ID,
-      USER_INPUT_REQUEST_ID,
-      { action: "accept", content: { approval: secretAnswer } },
-      { ipAddress: "127.0.0.1", userAgent: "test" },
-    );
-
-    expect(result).toMatchObject({
-      id: USER_INPUT_REQUEST_ID,
-      status: "answered",
-    });
-    expect(fixture.runner.respondUserInputRequest).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      requestId: 17,
-      codexThreadId: turn.codexThreadId,
-      codexTurnId: turn.codexTurnId,
-      itemId: "native-user-input-item-1",
-      response: { action: "accept", content: { approval: secretAnswer } },
-    });
-    expect(
-      fixture.defaultTransaction.conversationUserInputRequest.updateMany,
-    ).toHaveBeenNthCalledWith(1, {
-      where: { id: USER_INPUT_REQUEST_ID, status: "pending" },
-      data: { status: "answering", resolvedAction: "accept" },
-    });
-    expect(
-      fixture.defaultTransaction.conversationUserInputRequest.updateMany,
-    ).toHaveBeenNthCalledWith(2, {
-      where: { id: USER_INPUT_REQUEST_ID, status: "answering" },
-      data: {
-        status: "answered",
-        resolvedAction: "accept",
-        resolvedAt: expect.any(Date),
-      },
-    });
-    expect(
-      fixture.defaultTransaction.conversationEvent.create,
-    ).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: "conversation.user_input_request.updated",
-        payloadJson: {
-          schema_version: 1,
-          user_input_request_id: USER_INPUT_REQUEST_ID,
-          status: "answered",
-        },
-      }),
-    });
-    expect(fixture.audit.write).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "conversation_user_input_request_responded",
-        metadata: {
-          conversation_id: CONVERSATION_ID,
-          turn_id: turn.id,
-          action: "accept",
-        },
-      }),
-    );
-    const durableCalls = JSON.stringify(
-      {
-        requestUpdates:
-          fixture.defaultTransaction.conversationUserInputRequest.updateMany
-            .mock.calls,
-        eventWrites:
-          fixture.defaultTransaction.conversationEvent.create.mock.calls,
-        audits: fixture.audit.write.mock.calls,
-      },
-      (_key, value) => (typeof value === "bigint" ? value.toString() : value),
-    );
-    expect(durableCalls).not.toContain(secretAnswer);
-  });
-
-  it("validates and responds to a persisted MCP form in the same native turn", async () => {
-    const fixture = await conversationFixture();
-    const turn = turnRow();
-    const formSchema = {
-      type: "object" as const,
-      properties: {
-        title: {
-          type: "string" as const,
-          title: "标题",
-          minLength: 2,
-          maxLength: 100,
-        },
-        channel: {
-          type: "string" as const,
-          title: "渠道",
-          oneOf: [
-            { const: "email", title: "邮件" },
-            { const: "teams", title: "Teams" },
-          ],
-        },
-      },
-      required: ["title", "channel"],
-    };
-    const pendingRequest = userInputRequestRow({
-      codexItemId: "linksense-form-18",
-      nativeRequestId: 18n,
-      requestKind: "form",
-      questionsJson: [],
-      serverName: "linksense_core",
-      messageText: "请确认发布信息",
-      formSchemaJson: formSchema,
-      formUiHintsJson: { title: { control: "textarea" } },
-      formResponseSemanticsJson: { kind: "input" },
-      responseContentJson: null,
-    });
-    const answeredRequest = {
-      ...pendingRequest,
-      status: "answered",
-      responseSource: "user",
-      resolvedAction: "accept",
-      resolvedAt: NOW,
-      responseContentJson: { title: "季度复盘", channel: "teams" },
-    };
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValue(pendingRequest);
-    fixture.defaultTransaction.conversation.findFirst.mockResolvedValue(conversationRow({ codexThreadId: turn.codexThreadId }));
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(turn);
-    fixture.defaultTransaction.conversationUserInputRequest.findFirst.mockResolvedValue(
-      pendingRequest,
-    );
-    fixture.defaultTransaction.conversationUserInputRequest.findUniqueOrThrow.mockResolvedValue(
-      answeredRequest,
-    );
-    fixture.defaultTransaction.conversationUserInputRequest.update.mockResolvedValue({ ...answeredRequest, status: "answering" });
-    fixture.defaultTransaction.conversationUserInputRequest.updateMany.mockResolvedValue(
-      { count: 1 },
-    );
-    const response = {
-      action: "accept" as const,
-      content: { title: "季度复盘", channel: "teams" },
-    };
+    const request = userInputRequestRow({ requestKind: "questions" });
+    fixture.prisma.conversationUserInputRequest.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(request);
 
     await expect(
       fixture.service.respondToUserInputRequest(
         OWNER_ID,
         CONVERSATION_ID,
         USER_INPUT_REQUEST_ID,
-        response,
-        { ipAddress: "127.0.0.1", userAgent: "test" },
+        { action: "accept", content: { approval: "allowed" } },
+        {},
       ),
-    ).resolves.toMatchObject({
-      kind: "form",
-      server_name: "linksense_core",
-      message: "请确认发布信息",
-      requested_schema: formSchema,
-      ui_hints: { title: { control: "textarea" } },
-      response_semantics: { kind: "input" },
-      response_content: { title: "季度复盘", channel: "teams" },
-      status: "answered",
-      resolved_action: "accept",
-    });
-    expect(fixture.runner.respondUserInputRequest).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      requestId: 18,
-      codexThreadId: turn.codexThreadId,
-      codexTurnId: turn.codexTurnId,
-      itemId: "linksense-form-18",
-      response,
-    });
-    expect(
-      fixture.defaultTransaction.conversationUserInputRequest.update,
-    ).toHaveBeenCalledWith({
-      where: { id: USER_INPUT_REQUEST_ID },
-      data: {
-        status: "answering",
-        resolvedAction: "accept",
-        responseSource: "user",
-        responseContentJson: response.content,
-      },
-    });
-  });
-
-  it("cancels a required persisted MCP form and publishes the cancellation", async () => {
-    const fixture = await conversationFixture();
-    const turn = turnRow();
-    const pendingRequest = userInputRequestRow({
-      codexItemId: "linksense-form-18",
-      nativeRequestId: 18n,
-      requestKind: "form",
-      questionsJson: [],
-      serverName: "linksense_core",
-      messageText: "请确认发布信息",
-      formSchemaJson: {
-        type: "object",
-        properties: { title: { type: "string", title: "标题" } },
-        required: ["title"],
-      },
-      formUiHintsJson: {},
-      formResponseSemanticsJson: { kind: "input" },
-      responseContentJson: null,
-    });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValue(pendingRequest);
-    fixture.defaultTransaction.conversation.findFirst.mockResolvedValue(conversationRow({ codexThreadId: turn.codexThreadId }));
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(turn);
-    fixture.defaultTransaction.conversationUserInputRequest.findFirst.mockResolvedValue(
-      pendingRequest,
-    );
-    const cancelledRequest = { ...pendingRequest, status: "cancelled", resolvedAction: "cancel", responseSource: "user", resolvedAt: NOW };
-    fixture.defaultTransaction.conversationUserInputRequest.update.mockResolvedValue({ ...cancelledRequest, status: "answering" });
-    fixture.defaultTransaction.conversationUserInputRequest.updateMany.mockResolvedValue({ count: 1 });
-    fixture.defaultTransaction.conversationUserInputRequest.findUniqueOrThrow.mockResolvedValue(cancelledRequest);
-    fixture.defaultTransaction.conversationEvent.create.mockImplementation(async ({ data }) => eventRow(data));
-
-    await expect(
-      fixture.service.respondToUserInputRequest(
-        OWNER_ID,
-        CONVERSATION_ID,
-        USER_INPUT_REQUEST_ID,
-        { action: "cancel" },
-        { ipAddress: "127.0.0.1", userAgent: "test" },
-      ),
-    ).resolves.toMatchObject({ kind: "form", status: "cancelled", resolved_action: "cancel", response_source: "user", response_content: null });
-    expect(fixture.runner.respondUserInputRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestId: 18, response: { action: "cancel" } }));
-    expect(
-      fixture.defaultTransaction.conversationUserInputRequest.update,
-    ).toHaveBeenCalledWith({ where: { id: USER_INPUT_REQUEST_ID }, data: { status: "answering", resolvedAction: "cancel", responseSource: "user", responseContentJson: Prisma.DbNull } });
-    expect(fixture.audit.write).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ action: "cancel", response_source: "user" }) }));
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(CONVERSATION_ID, expect.objectContaining({ event_type: "conversation.user_input_request.updated" }));
-  });
-
-  it("rejects MCP form content outside the persisted schema before calling Runner", async () => {
-    const fixture = await conversationFixture();
-    const turn = turnRow();
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    const pendingRequest = userInputRequestRow({
-        requestKind: "form",
-        questionsJson: [],
-        serverName: "linksense_core",
-        messageText: "请确认渠道",
-        formSchemaJson: {
-          type: "object",
-          properties: {
-            channel: {
-              type: "string",
-              oneOf: [{ const: "teams", title: "Teams" }],
-            },
-          },
-          required: ["channel"],
-        },
-        formUiHintsJson: {},
-        formResponseSemanticsJson: { kind: "input" },
-        responseContentJson: null,
-      });
-    fixture.prisma.conversationUserInputRequest.findFirst.mockResolvedValue(pendingRequest);
-    fixture.defaultTransaction.conversation.findFirst.mockResolvedValue(conversationRow({ codexThreadId: turn.codexThreadId }));
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(turn);
-    fixture.defaultTransaction.conversationUserInputRequest.findFirst.mockResolvedValue(pendingRequest);
-
-    await expect(
-      fixture.service.respondToUserInputRequest(
-        OWNER_ID,
-        CONVERSATION_ID,
-        USER_INPUT_REQUEST_ID,
-        { action: "accept", content: { channel: "sms" } },
-        { ipAddress: "127.0.0.1", userAgent: "test" },
-      ),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    ).rejects.toMatchObject({ code: "USER_INPUT_REQUEST_UNAVAILABLE" });
     expect(fixture.runner.respondUserInputRequest).not.toHaveBeenCalled();
   });
 });
 
 describe("ConversationService subagent detail", () => {
-  it("authorizes the local turn and delegates only native correlation fields to the runner", async () => {
+  it("returns no subagent summaries because V2 does not retain native subagent threads", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow();
-    const agentKey = `agent_${"a".repeat(24)}`;
-    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
-    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
-      nativeSubAgentEventRow(agentKey, turn),
-    ]);
-    fixture.runner.readSubAgentDetail.mockResolvedValueOnce({
-      agentKey,
-      status: "completed",
-      turns: [],
-    });
+    await expect(
+      fixture.service.getSubAgentSummaries(OWNER_ID, CONVERSATION_ID, TURN_ID),
+    ).resolves.toEqual({ agents: [] });
+    expect(fixture.runner.readSubAgentSummaries).not.toHaveBeenCalled();
+  });
 
+  it("returns not found for native subagent detail without calling the runner", async () => {
+    const fixture = await conversationFixture();
     await expect(
       fixture.service.getSubAgentDetail(
         OWNER_ID,
         CONVERSATION_ID,
-        turn.id,
-        agentKey,
-      ),
-    ).resolves.toEqual({
-      agentKey,
-      status: "completed",
-      turns: [],
-    });
-    expect(fixture.runner.readSubAgentDetail).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      expectedRuntimeGeneration: "80000000-0000-4000-8000-000000000001",
-      codexThreadId: "codex-thread-1",
-      codexTurnId: turn.codexTurnId,
-      authorizedAgentKeys: [agentKey],
-      projectionTurnId: turn.id,
-      model: TEST_MODEL_RUNTIME.model,
-      reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
-      modelProvider: TEST_MODEL_RUNTIME.provider,
-      agentKey,
-    });
-  });
-
-  it("reads summaries with the persisted turn model instead of current preferences", async () => {
-    const fixture = await conversationFixture();
-    const turn = turnRow({
-      model: "historical-model",
-      reasoningEffort: "high",
-    });
-    const agentKey = `agent_${"b".repeat(24)}`;
-    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
-    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
-      nativeSubAgentEventRow(agentKey, turn),
-    ]);
-    fixture.runner.readSubAgentSummaries.mockResolvedValueOnce({
-      agents: [
-        {
-          agentKey,
-          agentLabel: "Historical researcher",
-          status: "completed",
-        },
-      ],
-    });
-
-    await expect(
-      fixture.service.getSubAgentSummaries(
-        OWNER_ID,
-        CONVERSATION_ID,
-        turn.id,
-      ),
-    ).resolves.toEqual({
-      agents: [
-        {
-          agentKey,
-          agentLabel: "Historical researcher",
-          status: "completed",
-        },
-      ],
-    });
-    expect(fixture.runner.readSubAgentSummaries).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      expectedRuntimeGeneration: "80000000-0000-4000-8000-000000000001",
-      codexThreadId: "codex-thread-1",
-      codexTurnId: turn.codexTurnId,
-      authorizedAgentKeys: [agentKey],
-      projectionTurnId: turn.id,
-      model: "historical-model",
-      reasoningEffort: "high",
-      modelProvider: TEST_MODEL_RUNTIME.provider,
-    });
-  });
-
-  it("rejects a subagent key that is not referenced by the authorized turn", async () => {
-    const fixture = await conversationFixture();
-    const turn = turnRow();
-    const authorizedAgentKey = `agent_${"a".repeat(24)}`;
-    const requestedAgentKey = `agent_${"z".repeat(24)}`;
-    fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
-      conversationRow({ codexThreadId: turn.codexThreadId }),
-    );
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(turn);
-    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
-      nativeSubAgentEventRow(authorizedAgentKey, turn),
-    ]);
-
-    await expect(
-      fixture.service.getSubAgentDetail(
-        OWNER_ID,
-        CONVERSATION_ID,
-        turn.id,
-        requestedAgentKey,
+        TURN_ID,
+        `agent_${"a".repeat(24)}`,
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(fixture.runner.readSubAgentDetail).not.toHaveBeenCalled();
@@ -7180,7 +6199,7 @@ describe("ConversationService subagent detail", () => {
 });
 
 describe("ConversationService pending and turn materialization", () => {;;;
-  it.each(["pi", "dsh", "claude"] as const)("projects a durable %s start without a native Codex ID or attempt", async (harness) => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)("projects a durable %s start without a native Codex ID or attempt", async (harness) => {
     const fixture = await conversationFixture();
     const service = createService(fixture, fixture.root, undefined, undefined, harness);
     const intent = startIntentRow({ aiHarness: harness });
@@ -7334,6 +6353,25 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
   });
 
+  it.each(["prepared", "runner_succeeded"] as const)("projects an accepted pre-V2 Codex %s receipt without starting it again", async (runnerStatus) => {
+    const fixture = await conversationFixture();
+    const native = { codexThreadId: "codex-thread-native", codexTurnId: "codex-turn-native" };
+    const intent = startIntentRow({ runnerStatus, ...(runnerStatus === "runner_succeeded" ? native : {}) });
+    await fixture.prisma.conversationTurnStartIntent.create({ data: intent });
+    fixture.runner.inspectStartOperation.mockResolvedValueOnce({
+      conversationId: CONVERSATION_ID, projectionTurnId: intent.projectionTurnId, status: "succeeded",
+      result: native, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    });
+    const tx = fixture.defaultTransaction;
+    tx.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
+
+    await expect(fixture.service.recoverStartIntent(intent.projectionTurnId)).resolves.toBe("projected");
+    expect(tx.conversationTurn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ id: intent.projectionTurnId, ...native }) });
+    expect(tx.conversationTurnStartIntent.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ projectionTurnId: intent.projectionTurnId, ...native }) });
+    expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+  });
+
   it.each(["pi", "dsh", "claude"] as const)("starts an existing %s task with its effective preference from a submission without a model picker", async (harness) => {
     const fixture = await conversationFixture();
     const conversation = conversationRow({ aiHarness: harness });
@@ -7362,25 +6400,78 @@ describe("ConversationService pending and turn materialization", () => {;;;
     }));
   });
 
-  it.each(["pi", "claude"] as const)("continues the existing native Codex thread when the default is %s", async (harness) => {
+  it("starts V2 with active native and V2 messages while retaining the old branch filter", async () => {
     const fixture = await conversationFixture();
-    const service = createService(fixture, fixture.root, undefined, undefined, harness);
     const conversation = conversationRow({ aiHarness: "codex", codexThreadId: "codex-thread-1" });
+    const service = createService(fixture, fixture.root, undefined, undefined, "codex");
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
     fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
+    fixture.prisma.$queryRaw.mockImplementationOnce(async (query?: Prisma.Sql) => {
+      expect(query?.sql).toContain("turn.conversation_id = c.id");
+      expect(query?.sql).toContain("turn.codex_thread_id = NULLIF(c.codex_thread_id, '')");
+      expect(query?.sql).toContain("turn.codex_thread_id IS NULL AND turn.codex_turn_id IS NULL AND turn.submitted_by = c.owner_id");
+      expect(query?.values.slice(0, 2)).toEqual([CONVERSATION_ID, OWNER_ID]);
+      return [
+        { role: "assistant", contentText: "V2 reply" },
+        { role: "user", contentText: "earlier request" },
+      ];
+    });
+    fixture.runner.startTurn.mockResolvedValueOnce({
+      harness: "codex",
+      codexThreadId: null,
+      codexTurnId: null,
+    });
+    const transaction = transactionFixture();
+    transaction.$queryRaw.mockResolvedValueOnce([{
+      id: CONVERSATION_ID,
+      codexThreadId: "codex-thread-1",
+    }]);
+    transaction.conversationTurn.create.mockImplementationOnce(async ({ data }) => turnRow(data));
+    useStartProjectionTransaction(fixture, transaction);
 
     await expect(service.startTurn(OWNER_ID, CONVERSATION_ID, {
       inputText: "continue the same task",
       priorityCapabilityIds: [],
       idempotencyKey: "continue-existing-codex",
       submitMode: "normal",
-    }, {})).resolves.toMatchObject({ codex_thread_id: "codex-thread-1", codex_turn_id: "codex-turn-1" });
+    }, {})).resolves.toMatchObject({ codex_thread_id: null, codex_turn_id: null });
 
     expect(fixture.runner.startTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       conversationId: CONVERSATION_ID,
-      codexThreadId: "codex-thread-1",
+      harness: "codex",
+      context: expect.objectContaining({
+        conversationHistory: expect.stringContaining("earlier request"),
+      }),
     }));
-    expect(fixture.runner.startTurn.mock.calls[0]?.[0].harness).toBeUndefined();
+    const input = fixture.runner.startTurn.mock.calls[0]?.[0];
+    expect(input?.codexThreadId).toBeNull();
+    expect(input?.context.conversationHistory).toContain("V2 reply");
+    expect(input?.context.conversationHistory).toBe('{"role":"user","text":"earlier request"}\n{"role":"assistant","text":"V2 reply"}');
+    expect(transaction.conversation.update).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ codexThreadId: null }),
+    }));
+  });
+
+  it("reads retained native and V2 turns while leaving replaced turns out of detail", async () => {
+    const fixture = await conversationFixture();
+    const retained = { codexThreadId: "codex-thread-1" };
+    const conversation = conversationRow(retained);
+    const active = turnRow({ ...retained, id: TURN_ID, codexTurnId: "retained-turn" });
+    const v2 = turnRow({ id: REGENERATION_ID, sequenceNo: 3 });
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
+    fixture.prisma.conversationTurn.findMany.mockImplementationOnce(async (query?: { where?: Prisma.ConversationTurnWhereInput }) => {
+      expect(query?.where).toEqual({ conversationId: CONVERSATION_ID, OR: [retained, {
+        codexThreadId: null, codexTurnId: null, submittedBy: OWNER_ID,
+      }] });
+      return [active, v2];
+    });
+    fixture.prisma.conversationMessage.findMany.mockResolvedValueOnce([
+      messageRow({ turnId: TURN_ID, contentText: "retained content" }),
+      messageRow({ turnId: REGENERATION_ID, contentText: "V2 content", sequenceNo: 2 }),
+    ]);
+    const detail = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+    expect(detail.turns.map((turn) => turn.id)).toEqual([TURN_ID, REGENERATION_ID]);
+    expect(detail.messages.map((message) => message.content_text)).toEqual(["retained content", "V2 content"]);
   });
 
   it.each(["pi", "dsh", "claude"] as const)("creates a %s plan and sends a planning turn without native ids", async (harness) => {
@@ -7444,6 +6535,19 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.startTurn).toHaveBeenCalledOnce();
   });
 
+  it("implements a stored pre-V2 plan using its persisted text in a new Codex Harness turn", async () => {
+    const fixture = await conversationFixture();
+    preparePendingPlanReviewFixture(fixture, "codex", "codex-thread-1");
+    const result = await fixture.service.actOnPlanReview(OWNER_ID, CONVERSATION_ID, PLAN_REVIEW_ID, {
+      action: "implement", idempotencyKey: "implement-existing-plan",
+    }, {});
+    expect(result.review).toMatchObject({ status: "resolved", decision: "implement", follow_up_turn_id: result.turn?.id });
+    expect(fixture.runner.startTurn).toHaveBeenCalledWith(expect.objectContaining({
+      harness: "codex", codexThreadId: null, collaborationMode: "default",
+      context: expect.objectContaining({ approvedPlanText: "# Proposed plan\n\n- Implement the feature" }),
+    }));
+  });
+
   it.each([["pi", "exit"], ["dsh", "skip"]] as const)("resolves %s Plan %s without starting work", async (harness, action) => {
     const fixture = await conversationFixture();
     preparePendingPlanReviewFixture(fixture, harness);
@@ -7484,7 +6588,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
   });
 
   it.each(["pi", "dsh", "claude"] as const)(
-    "starts a %s turn with attachments and knowledge while Codex capabilities stay out of the runner input",
+    "starts a %s turn with attachments, knowledge, and only the selected Skill guidance",
     async (harness) => {
       const fixture = await conversationFixture();
       const service = createService(fixture, fixture.root, undefined, undefined, harness);
@@ -7549,7 +6653,11 @@ describe("ConversationService pending and turn materialization", () => {;;;
           }],
           selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
           priorityPlugins: [],
-          prioritySkills: [],
+          prioritySkills: [{
+            id: capabilityId,
+            name: "spreadsheet-helper",
+            description: "Creates workbooks",
+          }],
         },
       });
       expect(JSON.stringify(runnerInput)).not.toContain("must-not-reach-the-harness");
@@ -7899,12 +7007,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
               },
             ],
           },
-          capabilities: [
-            expect.objectContaining({
-              id: applicationCapabilityId,
-              name: applicationCapability.name,
-            }),
-          ],
+          capabilities: [],
         }), { workspacePath: "workspace", serviceSessionId: CONVERSATION_ID },
       );
       expect(
@@ -8421,7 +7524,11 @@ describe("ConversationService pending and turn materialization", () => {;;;
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
     fixture.prisma.conversationTurn.count.mockResolvedValueOnce(0);
     let resolveRunner:
-      | ((value: { codexThreadId: string; codexTurnId: string }) => void)
+      | ((value: {
+          harness: "codex";
+          codexThreadId: null;
+          codexTurnId: null;
+        }) => void)
       | undefined;
     fixture.runner.startTurn.mockImplementationOnce(
       () =>
@@ -8435,8 +7542,6 @@ describe("ConversationService pending and turn materialization", () => {;;;
         turnRow({
           ...data,
           submitMode: "normal",
-          codexThreadId: "codex-thread-1",
-          codexTurnId: "codex-turn-1",
         }),
     );
     useStartProjectionTransaction(fixture, transaction);
@@ -8474,8 +7579,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.titleRefresh.scheduleForUserMessage).not.toHaveBeenCalled();
 
     resolveRunner?.({
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-1",
+      harness: "codex",
+      codexThreadId: null,
+      codexTurnId: null,
     });
     await expect(start).resolves.toMatchObject({ status: "running" });
     expect(
@@ -8830,135 +7936,34 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.audit.write).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("starts a native compaction continuation without creating or replaying a second logical turn (automation=%s)", async (automation) => {
-    const fixture = await conversationFixture();
-    const logicalTurnId = "40000000-0000-4000-8000-000000000091";
-    const recoveryAttemptId = "41000000-0000-4000-8000-000000000002";
-    const sourceCodexTurnId = "codex-turn-context-full";
-    const recoveryAttempt = {
-      id: recoveryAttemptId,
-      turnId: logicalTurnId,
-      attemptNo: 2,
-      kind: "context_recovery",
-      codexThreadId: "codex-thread-1",
-      codexTurnId: null,
-      sourceCodexTurnId,
-      status: "pending",
-      continuationContextJson: {
-        require_final_response: true,
-        application_instructions: "Use the persisted application workflow.",
-        selected_knowledge_base_count: 1,
-        priority_capability_ids: [],
-      },
-      errorCode: null,
-      errorMessage: null,
-      startedAt: null,
-      completedAt: null,
-      createdAt: NOW,
-      updatedAt: NOW,
-    };
-    const sourceAttempt = {
-      ...recoveryAttempt,
-      id: "41000000-0000-4000-8000-000000000001",
-      attemptNo: 1,
-      kind: "primary",
-      codexTurnId: sourceCodexTurnId,
-      sourceCodexTurnId: null,
-      status: "failed",
-    };
-    const logicalTurn = turnRow({
-      id: logicalTurnId,
-      codexTurnId: sourceCodexTurnId,
-      knowledgeBaseIdsJson: [KNOWLEDGE_BASE_ID],
-      idempotencyKey: automation ? "automation:legacy-saved-plan" : null,
-    });
-    const conversation = conversationRow({
-      codexThreadId: "codex-thread-1",
-    });
-    fixture.prisma.conversationTurnAttempt.findUnique
-      .mockResolvedValueOnce({ turnId: logicalTurnId })
-      .mockResolvedValueOnce(recoveryAttempt)
-      .mockResolvedValueOnce(sourceAttempt);
-    fixture.prisma.conversationTurn.findUnique
-      .mockResolvedValueOnce({ conversationId: CONVERSATION_ID })
-      .mockResolvedValueOnce(logicalTurn);
-    fixture.prisma.conversation.findUnique.mockResolvedValueOnce(conversation);
-    fixture.runner.startTurn.mockResolvedValueOnce({
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-after-compaction",
-    });
-    fixture.defaultTransaction.conversationTurnAttempt.findUnique.mockResolvedValueOnce(
-      recoveryAttempt,
-    );
-    fixture.defaultTransaction.conversationTurn.updateMany.mockResolvedValueOnce(
-      { count: 1 },
-    );
+  it.each(["pending", "running", "interrupted"] as const)(
+    "does not resume legacy native context recovery in %s state",
+    async (status) => {
+      const fixture = await conversationFixture();
+      const attemptId = "41000000-0000-4000-8000-000000000002";
+      fixture.prisma.conversationTurnAttempt.findUnique.mockResolvedValueOnce({
+        id: attemptId,
+        kind: "context_recovery",
+        status,
+      });
 
-    await expect(
-      fixture.service.recoverContextWindowAttempt(recoveryAttemptId),
-    ).resolves.toBe("running");
+      const outcome = await fixture.service.recoverContextWindowAttempt(attemptId);
 
-    expect(fixture.runner.startTurn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: CONVERSATION_ID,
-        projectionTurnId: recoveryAttemptId,
-        eventProjectionTurnId: logicalTurnId,
-        codexThreadId: "codex-thread-1",
-        context: expect.objectContaining({
-          userInput: expect.stringContaining(
-            "The previous native turn stopped only because the model context window was exceeded.",
-          ),
-          requireFinalResponse: true,
-          applicationInstructions: "Use the persisted application workflow.",
-          selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
-          attachments: [],
-        }),
-      }),
-    );
-    expect(fixture.runner.startTurn.mock.calls[0]?.[0].context.automationExecution).toBe(automation ? true : undefined);
-    expect(
-      fixture.runner.startTurn.mock.calls[0]?.[0].context.userInput,
-    ).not.toContain("original user request");
-    expect(
-      fixture.runner.startTurn.mock.calls[0]?.[0],
-    ).not.toHaveProperty("modelTransitionSource");
-    expect(
-      fixture.defaultTransaction.conversationTurnAttempt.updateMany,
-    ).toHaveBeenCalledWith({
-      where: {
-        id: recoveryAttemptId,
-        status: "pending",
-        codexTurnId: null,
-      },
-      data: {
-        codexThreadId: "codex-thread-1",
-        codexTurnId: "codex-turn-after-compaction",
-        status: "running",
-        startedAt: expect.any(Date),
-      },
-    });
-    expect(
-      fixture.defaultTransaction.conversationTurn.updateMany,
-    ).toHaveBeenCalledWith({
-      where: {
-        id: logicalTurnId,
-        conversationId: CONVERSATION_ID,
-        status: "running",
-        codexTurnId: sourceCodexTurnId,
-      },
-      data: { codexTurnId: "codex-turn-after-compaction" },
-    });
-    expect(
-      fixture.defaultTransaction.conversationTurn.create,
-    ).not.toHaveBeenCalled();
-    expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
-    expect(fixture.redis.releaseConversationLock).toHaveBeenCalledWith(
-      CONVERSATION_ID,
-      "conversation-lock",
-    );
-  });
+      expect(outcome).toBe(status === "running" ? "running" : "terminal");
+      expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+      if (status === "pending") {
+        expect(fixture.prisma.conversationTurnAttempt.updateMany).toHaveBeenCalledWith({
+          where: { id: attemptId, status: "pending" },
+          data: { status: "interrupted", completedAt: expect.any(Date) },
+        });
+      } else {
+        expect(fixture.prisma.conversationTurnAttempt.updateMany).not.toHaveBeenCalled();
+      }
+    },
+  );
 
-  it("recovers a succeeded native start into the shared atomic projection before releasing capacity", async () => {
+  it("recovers a succeeded V2 start into the shared atomic projection before releasing capacity", async () => {
     const fixture = await conversationFixture();
     const intent = startIntentRow({
       projectionTurnId: "40000000-0000-4000-8000-000000000099",
@@ -8973,8 +7978,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
       projectionTurnId: intent.projectionTurnId,
       status: "succeeded",
       result: {
-        codexThreadId: "codex-thread-recovered",
-        codexTurnId: "codex-turn-recovered",
+        harness: "codex",
+        codexThreadId: null,
+        codexTurnId: null,
       },
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
@@ -8982,11 +7988,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const transaction = transactionFixture();
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
-        }),
+        turnRow(data),
     );
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
@@ -9014,8 +8016,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
         id: intent.projectionTurnId,
         conversationId: CONVERSATION_ID,
         submittedBy: OWNER_ID,
-        codexThreadId: "codex-thread-recovered",
-        codexTurnId: "codex-turn-recovered",
+        codexThreadId: null,
+        codexTurnId: null,
         status: "running",
         knowledgeBaseIdsJson: [KNOWLEDGE_BASE_ID_2, KNOWLEDGE_BASE_ID],
         capabilityGeneration: intent.capabilityGeneration,
@@ -9023,23 +8025,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
         model: intent.model,
       }),
     });
-    expect(transaction.conversationTurnAttempt.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        turnId: intent.projectionTurnId,
-        attemptNo: 1,
-        kind: "primary",
-        codexThreadId: "codex-thread-recovered",
-        codexTurnId: "codex-turn-recovered",
-        status: "running",
-        continuationContextJson: {
-          require_final_response: false,
-          application_instructions: null,
-          collaboration_mode: "default",
-          selected_knowledge_base_count: 2,
-          priority_capability_ids: [],
-        },
-      }),
-    });
+    expect(transaction.conversationTurnAttempt.create).not.toHaveBeenCalled();
     expect(transaction.usageActivityRecord.upsert).toHaveBeenCalledWith({
       where: {
         activityType_sourceId: {
@@ -9115,11 +8101,6 @@ describe("ConversationService pending and turn materialization", () => {;;;
         taskKind: "goal",
         goalObjective: "分析 InfoCare 网站直到目标完成",
       },
-      goal: runnerGoal({
-        threadId: "codex-thread-recovered",
-        objective: "分析 InfoCare 网站直到目标完成",
-        status: "active",
-      }),
     },
     {
       name: "Plan",
@@ -9129,11 +8110,10 @@ describe("ConversationService pending and turn materialization", () => {;;;
         taskKind: "turn",
         goalObjective: null,
       },
-      goal: null,
     },
   ])(
     "schedules automatic naming immediately when projecting a recovered $name start",
-    async ({ inputText, intent: mode, goal }) => {
+    async ({ inputText, intent: mode }) => {
       const fixture = await conversationFixture();
       const intent = startIntentRow({
         ...mode,
@@ -9147,9 +8127,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
         projectionTurnId: intent.projectionTurnId,
         status: "succeeded",
         result: {
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
-          ...(goal ? { goal } : {}),
+          harness: "codex",
+          codexThreadId: null,
+          codexTurnId: null,
         },
         createdAt: NOW.toISOString(),
         updatedAt: NOW.toISOString(),
@@ -9157,11 +8137,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       const transaction = transactionFixture();
       transaction.conversationTurn.create.mockImplementationOnce(
         async ({ data }) =>
-          turnRow({
-            ...data,
-            codexThreadId: "codex-thread-recovered",
-            codexTurnId: "codex-turn-recovered",
-          }),
+          turnRow(data),
       );
       fixture.prisma.$transaction.mockImplementationOnce(
         async (action: (tx: typeof transaction) => Promise<unknown>) =>
@@ -9204,8 +8180,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
       projectionTurnId: intent.projectionTurnId,
       status: "succeeded",
       result: {
-        codexThreadId: "codex-thread-recovered",
-        codexTurnId: "codex-turn-recovered",
+        harness: "codex",
+        codexThreadId: null,
+        codexTurnId: null,
       },
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
@@ -9213,11 +8190,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const transaction = transactionFixture();
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
-        }),
+        turnRow(data),
     );
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
@@ -9280,8 +8253,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
       projectionTurnId: intent.projectionTurnId,
       status: "succeeded",
       result: {
-        codexThreadId: "codex-thread-recovered",
-        codexTurnId: "codex-turn-recovered",
+        harness: "codex",
+        codexThreadId: null,
+        codexTurnId: null,
       },
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
@@ -9289,11 +8263,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const transaction = transactionFixture();
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
-        }),
+        turnRow(data),
     );
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
@@ -9519,8 +8489,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
         projectionTurnId: intent.projectionTurnId,
         status: "succeeded",
         result: {
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
+          harness: "codex",
+          codexThreadId: null,
+          codexTurnId: null,
         },
         createdAt: stale,
         updatedAt: stale,
@@ -9528,11 +8499,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const transaction = transactionFixture();
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-recovered",
-          codexTurnId: "codex-turn-recovered",
-        }),
+        turnRow(data),
     );
     transaction.conversationEvent.create.mockImplementation(async ({ data }) =>
       eventRow({ ...data, createdAt: NOW }),
@@ -9800,6 +8767,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       ).not.toHaveBeenCalled();
       expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith({
         conversationId: CONVERSATION_ID,
+        harness: "codex",
         projectionTurnId: intent.projectionTurnId,
         appServerProcessLimit: 5,
         ownerId: OWNER_ID,
@@ -9882,20 +8850,20 @@ describe("ConversationService pending and turn materialization", () => {;;;
       projectionTurnId: intent.projectionTurnId,
       status: "succeeded",
       result: {
-        codexThreadId: "codex-thread-existing",
-        codexTurnId: "codex-turn-recovered",
+        harness: "codex",
+        codexThreadId: null,
+        codexTurnId: null,
       },
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
     });
     const transaction = transactionFixture();
+    transaction.$queryRaw.mockResolvedValueOnce([
+      { id: CONVERSATION_ID, codexThreadId: "codex-thread-existing" },
+    ]);
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-existing",
-          codexTurnId: "codex-turn-recovered",
-        }),
+        turnRow(data),
     );
     transaction.conversationEvent.create.mockImplementation(async ({ data }) =>
       eventRow({ ...data, createdAt: NOW }),
@@ -9911,6 +8879,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
 
     expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith({
       conversationId: CONVERSATION_ID,
+      harness: "codex",
       projectionTurnId: intent.projectionTurnId,
       appServerProcessLimit: 5,
       ownerId: OWNER_ID,
@@ -9919,40 +8888,17 @@ describe("ConversationService pending and turn materialization", () => {;;;
       capabilityGeneration: CAPABILITY_GENERATION,
       mcpGeneration: EMPTY_MCP_GENERATION,
       mcpServers: [],
-      codexThreadId: "codex-thread-existing",
+      codexThreadId: null,
       context: {
         userInput: "recover with the authorized plugin",
         selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
         attachments: [],
-        priorityPlugins: [
-          {
-            id: capabilityId,
-            name: "reports",
-            description: "Generate reports",
-          },
-        ],
+        priorityPlugins: [],
         prioritySkills: [],
       },
-      capabilities: [
-        {
-          id: capabilityId,
-          type: "plugin",
-          name: "reports",
-          revision: "2026-07-24T00:00:00.000Z",
-          credentialEnvironment: { REPORTS_API_KEY: credentialSource },
-        },
-      ],
-      environment: { [credentialSource]: "current-secret" },
+      capabilities: [],
+      environment: {},
       model: TEST_MODEL_RUNTIME.model,
-      modelTransitionSource: {
-        model: "test-model-before-switch",
-        provider: {
-          ...TEST_MODEL_RUNTIME.provider,
-          revision: 2,
-          baseUrl: "https://source-models.example.test/v1",
-          apiKey: "source-provider-key",
-        },
-      },
       reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
       modelProvider: TEST_MODEL_RUNTIME.provider,
     });
@@ -10145,49 +9091,30 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.setGoal).not.toHaveBeenCalled();
   });
 
-  it("reactivates a paused Goal on its running native turn instead of starting a second turn", async () => {
+  it("migrates a legacy Goal but refuses to resume it while its managed turn is still running", async () => {
     const fixture = await conversationFixture();
     const runningTurn = turnRow({ taskKind: "goal" });
     const pausedGoal = goalRow({
       activeTurnId: runningTurn.id,
       status: "paused",
     });
-    const activeNativeGoal = runnerGoal({ status: "active" });
     fixture.prisma.conversation.findFirst.mockResolvedValue(
       conversationRow({ codexThreadId: pausedGoal.codexThreadId }),
     );
     fixture.prisma.conversationGoal.findFirst.mockResolvedValue(pausedGoal);
     fixture.prisma.conversationTurn.findFirst.mockResolvedValue(runningTurn);
     fixture.prisma.conversationTurn.count.mockResolvedValue(1);
-    fixture.runner.setGoal.mockResolvedValue(activeNativeGoal);
-    fixture.defaultTransaction.conversationGoal.upsert.mockResolvedValue(
-      goalRow({ activeTurnId: runningTurn.id, status: "active" }),
-    );
-
     await expect(
       fixture.service.resumeGoal(OWNER_ID, CONVERSATION_ID, {}),
-    ).resolves.toEqual({
-      turn_id: runningTurn.id,
-      accepted: true,
-      status: "running",
-    });
+    ).rejects.toMatchObject({ code: "CONFLICT" });
 
-    expect(fixture.runner.setGoal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: CONVERSATION_ID,
-        ownerId: OWNER_ID,
-        codexThreadId: pausedGoal.codexThreadId,
-        projectionTurnId: runningTurn.id,
-        status: "active",
-      }),
-    );
+    expect(fixture.runner.setGoal).not.toHaveBeenCalled();
     expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
-    expect(fixture.audit.write).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "conversation_goal_resumed",
-        result: "success",
-      }),
-    );
+    expect(fixture.prisma.conversationGoal.updateMany).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, ownerId: OWNER_ID, codexThreadId: pausedGoal.codexThreadId },
+      data: { codexThreadId: null, nativeUpdatedAt: expect.any(Date) },
+    });
+    expect(fixture.prisma.conversation.updateMany).not.toHaveBeenCalled();
   });
 
   it("does not report a pause as successful when Codex keeps the Goal active", async () => {
@@ -10218,7 +9145,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     );
   });
 
-  it("clears a Goal without restoring its historical capability or MCP runtime", async () => {
+  it("clears a Goal without restoring historical capability, MCP runtime, or native state", async () => {
     const fixture = await conversationFixture();
     const blockedGoal = goalRow({ activeTurnId: null, status: "blocked" });
     const latestTurn = turnRow({
@@ -10247,24 +9174,12 @@ describe("ConversationService pending and turn materialization", () => {;;;
     fixture.preflight.resolveRecovery.mockRejectedValue(
       new AppError("CONFLICT"),
     );
-    fixture.runner.clearGoal.mockResolvedValue(true);
-
     await expect(
       fixture.service.clearGoal(OWNER_ID, CONVERSATION_ID, {}),
     ).resolves.toEqual({ cleared: true });
 
     expect(fixture.preflight.resolveRecovery).not.toHaveBeenCalled();
-    expect(fixture.runner.clearGoal).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      expectedRuntimeGeneration:
-        "80000000-0000-4000-8000-000000000001",
-      codexThreadId: blockedGoal.codexThreadId,
-      projectionTurnId: latestTurn.id,
-      model: TEST_MODEL_RUNTIME.model,
-      reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
-      modelProvider: TEST_MODEL_RUNTIME.provider,
-    });
+    expect(fixture.runner.clearGoal).not.toHaveBeenCalled();
     expect(fixture.prisma.conversationGoal.deleteMany).toHaveBeenCalledWith({
       where: { conversationId: CONVERSATION_ID, ownerId: OWNER_ID },
     });
@@ -10463,8 +9378,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
       projectionTurnId: intent.projectionTurnId,
       status: "succeeded",
       result: {
-        codexThreadId: "codex-thread-sealed",
-        codexTurnId: "codex-turn-sealed",
+        harness: "codex",
+        codexThreadId: null,
+        codexTurnId: null,
       },
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
@@ -10472,11 +9388,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const transaction = transactionFixture();
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-sealed",
-          codexTurnId: "codex-turn-sealed",
-        }),
+        turnRow(data),
     );
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
@@ -10491,8 +9403,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(transaction.conversationTurn.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         id: intent.projectionTurnId,
-        codexThreadId: "codex-thread-sealed",
-        codexTurnId: "codex-turn-sealed",
+        codexThreadId: null,
+        codexTurnId: null,
       }),
     });
     expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
@@ -11546,7 +10458,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.redis.acquireTurnSlot).toHaveBeenCalledTimes(1);
   });
 
-  it("passes the task's existing Codex thread to every new turn", async () => {
+  it("migrates an existing native Codex thread into a V2 turn", async () => {
     const fixture = await conversationFixture();
     const existingThreadId = "codex-thread-1";
     fixture.prisma.conversation.findFirst.mockResolvedValue(
@@ -11554,20 +10466,19 @@ describe("ConversationService pending and turn materialization", () => {;;;
     );
     fixture.prisma.conversationTurn.count.mockResolvedValueOnce(0);
     const transaction = transactionFixture();
+    transaction.$queryRaw.mockResolvedValueOnce([
+      { id: CONVERSATION_ID, codexThreadId: existingThreadId },
+    ]);
     transaction.conversation.findUnique.mockResolvedValueOnce(
       conversationRow({ codexThreadId: existingThreadId }),
     );
     transaction.conversationTurn.create.mockImplementationOnce(
-      async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: existingThreadId,
-          codexTurnId: "codex-turn-2",
-        }),
+      async ({ data }) => turnRow(data),
     );
     fixture.runner.startTurn.mockResolvedValueOnce({
-      codexThreadId: existingThreadId,
-      codexTurnId: "codex-turn-2",
+      harness: "codex",
+      codexThreadId: null,
+      codexTurnId: null,
     });
     useStartProjectionTransaction(fixture, transaction);
 
@@ -11583,14 +10494,15 @@ describe("ConversationService pending and turn materialization", () => {;;;
         {},
       ),
     ).resolves.toMatchObject({
-      codex_thread_id: existingThreadId,
-      codex_turn_id: "codex-turn-2",
+      codex_thread_id: null,
+      codex_turn_id: null,
     });
 
     expect(fixture.runner.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         conversationId: CONVERSATION_ID,
-        codexThreadId: existingThreadId,
+        harness: "codex",
+        codexThreadId: null,
         expectedRuntimeGeneration: "80000000-0000-4000-8000-000000000001",
         capabilityGeneration: CAPABILITY_GENERATION,
         context: expect.objectContaining({
@@ -11598,64 +10510,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
         }),
       }),
     );
-  });
-
-  it("rebinds the active task branch when the runner replaces its native Codex thread", async () => {
-    const fixture = await conversationFixture();
-    const sourceThreadId = "codex-thread-source";
-    const replacementThreadId = "codex-thread-replacement";
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: sourceThreadId }),
-    );
-    fixture.prisma.conversationTurn.count.mockResolvedValueOnce(0);
-    const transaction = transactionFixture();
-    transaction.conversation.findUnique.mockResolvedValueOnce(
-      conversationRow({ codexThreadId: sourceThreadId }),
-    );
-    transaction.conversationTurn.create.mockImplementationOnce(
-      async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: replacementThreadId,
-          codexTurnId: "codex-turn-replacement",
-        }),
-    );
-    fixture.runner.startTurn.mockResolvedValueOnce({
-      codexThreadId: replacementThreadId,
-      codexTurnId: "codex-turn-replacement",
-    });
-    useStartProjectionTransaction(fixture, transaction);
-
-    await expect(
-      fixture.service.startTurn(
-        OWNER_ID,
-        CONVERSATION_ID,
-        {
-          inputText: "continue after replacing the native thread",
-          priorityCapabilityIds: [],
-          submitMode: "next_turn",
-        },
-        {},
-      ),
-    ).resolves.toMatchObject({
-      codex_thread_id: replacementThreadId,
-      codex_turn_id: "codex-turn-replacement",
-    });
-
-    expect(transaction.conversationTurn.updateMany).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        codexThreadId: sourceThreadId,
-      },
-      data: { codexThreadId: replacementThreadId },
-    });
-    expect(transaction.conversation.update).toHaveBeenCalledWith({
-      where: { id: CONVERSATION_ID },
-      data: expect.objectContaining({
-        codexThreadId: replacementThreadId,
-        lastTurnStatus: "running",
-      }),
-    });
+    expect(transaction.conversation.update).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ codexThreadId: null }),
+    }));
   });
 
   it("starts a preserved submission without loading or binding staged attachments", async () => {
@@ -12739,19 +11596,16 @@ describe("ConversationService pending and turn materialization", () => {;;;
       }),
     ]);
     fixture.runner.startTurn.mockResolvedValueOnce({
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-1",
+      harness: "codex",
+      codexThreadId: null,
+      codexTurnId: null,
     });
     const transaction = transactionFixture();
     transaction.conversationTurn.findFirst.mockResolvedValueOnce(null);
     transaction.conversationMessage.findFirst.mockResolvedValueOnce(null);
     transaction.conversationTurn.create.mockImplementationOnce(
       async ({ data }) =>
-        turnRow({
-          ...data,
-          codexThreadId: "codex-thread-1",
-          codexTurnId: "codex-turn-1",
-        }),
+        turnRow(data),
     );
     transaction.pendingRequest.deleteMany.mockResolvedValueOnce({ count: 1 });
     useStartProjectionTransaction(fixture, transaction);
@@ -12765,11 +11619,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
     const createdTurnData =
       transaction.conversationTurn.create.mock.calls[0]?.[0].data;
     fixture.prisma.conversationTurn.findUnique.mockResolvedValueOnce(
-      turnRow({
-        ...createdTurnData,
-        codexThreadId: "codex-thread-1",
-        codexTurnId: "codex-turn-1",
-      }),
+      turnRow(createdTurnData),
     );
     const repeated = await fixture.service.startPending(
       OWNER_ID,
@@ -12781,11 +11631,11 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(result).toMatchObject({
       status: "running",
       submit_mode: "next_turn",
-      codex_turn_id: "codex-turn-1",
+      codex_turn_id: null,
     });
     expect(repeated).toMatchObject({
       id: result.id,
-      codex_turn_id: "codex-turn-1",
+      codex_turn_id: null,
     });
     expect(
       fixture.prisma.conversationTurnStartIntent.create,
@@ -12855,469 +11705,37 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.runner.reconcile).not.toHaveBeenCalled();
   });
 
-  it.each(["completed", "interrupted"] as const)("regenerates a %s turn with its attachments", async (status) => {
-    const fixture = await conversationFixture();
-    const sourceTurn = turnRow({
-      sequenceNo: 2,
-      status,
-      completedAt: status === "completed" ? NOW : null,
-      interruptedAt: status === "interrupted" ? NOW : null,
-      codexThreadId: "codex-thread-source",
-      codexTurnId: "codex-turn-source",
-      knowledgeBaseIdsJson: [KNOWLEDGE_BASE_ID],
-    });
-    const sourceMessage = messageRow({
-      id: MESSAGE_ID,
-      turnId: sourceTurn.id,
-      sequenceNo: 3,
-      contentText: "original request",
-    });
-    const sourceAttachment = attachmentRow({ turnId: sourceTurn.id });
-    const attachmentPath = join(
-      fixture.root,
-      OWNER_ID,
-      "home",
-      "workspace",
-      sourceAttachment.workspaceRelativePath,
-    );
-    await mkdir(join(attachmentPath, ".."), { recursive: true });
-    await writeFile(attachmentPath, "attachment");
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    fixture.prisma.conversationTurn.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(sourceTurn)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        model: "test-model-before-regeneration-target",
-      });
-    fixture.prisma.conversationMessage.findFirst.mockResolvedValueOnce(
-      sourceMessage,
-    );
-    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([
-      eventRow({
-        turnId: sourceTurn.id,
-        eventType: "conversation.capability.attached",
-        payloadJson: {
-          schema_version: 1,
-          capability_id: "60000000-0000-4000-8000-000000000001",
-          priority_requested: true,
-        },
-      }),
-    ]);
-    fixture.prisma.conversationFile.findMany.mockResolvedValue([
-      sourceAttachment,
-    ]);
-    fixture.preflight.resolve.mockResolvedValueOnce({
-      capabilityGeneration: CAPABILITY_GENERATION,
-      capabilityVerification: CAPABILITY_VERIFICATION,
-      capabilities: [
-        {
-          id: "60000000-0000-4000-8000-000000000001",
-          type: "skill",
-          sourcePath: "/skills/report",
-          revision: "2026-07-19T00:00:00.000Z",
-          name: "report",
-          description: "Generate reports",
-        },
-      ],
-    });
-    fixture.runner.startTurn.mockResolvedValueOnce({
-      codexThreadId: "codex-thread-fork",
-      codexTurnId: "codex-turn-regenerated",
-    });
-    const transaction = transactionFixture();
-    fixture.defaultTransaction.conversationTurn.findUnique.mockResolvedValue(
-      sourceTurn,
-    );
-    fixture.defaultTransaction.conversationMessage.findUnique.mockResolvedValue(
-      sourceMessage,
-    );
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(
-      sourceTurn,
-    );
-    transaction.conversationTurn.findFirst.mockResolvedValueOnce(sourceTurn);
-    transaction.conversationMessage.findFirst.mockResolvedValueOnce(
-      sourceMessage,
-    );
-    transaction.conversationTurn.create.mockImplementationOnce(
-      async ({ data }) =>
-        turnRow({
-          ...data,
-          createdAt: NOW,
-          updatedAt: NOW,
-        }),
-    );
-    transaction.conversationEvent.create.mockImplementationOnce(
-      async ({ data }) => eventRow({ ...data, createdAt: NOW }),
-    );
-    useStartProjectionTransaction(fixture, transaction);
-
-    const result = await fixture.service.regenerate(
-      OWNER_ID,
-      CONVERSATION_ID,
-      MESSAGE_ID,
-      { inputText: "  edited request  ", idempotencyKey: REGENERATION_ID },
-      {},
-    );
-
-    expect(result).toMatchObject({
-      codex_thread_id: "codex-thread-fork",
-      codex_turn_id: "codex-turn-regenerated",
-      status: "running",
-      submit_mode: "manual_retry",
-    });
-    expect(
-      fixture.prisma.conversationTurnStartIntent.create,
-    ).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        inputText: "edited request",
-        knowledgeBaseIdsJson: [KNOWLEDGE_BASE_ID],
-        regenerationJson: {
-          messageId: MESSAGE_ID,
-          turnId: sourceTurn.id,
-          turnSequenceNo: sourceTurn.sequenceNo,
-          codexThreadId: sourceTurn.codexThreadId,
-          codexTurnId: sourceTurn.codexTurnId,
-        },
-        attachmentsJson: [
-          expect.objectContaining({
-            id: sourceAttachment.id,
-            filename: sourceAttachment.filename,
-            sizeBytes: sourceAttachment.sizeBytes.toString(),
-          }),
-        ],
-      }),
-    });
-    expect(
-      transaction.conversationTurnKnowledgeBase.createMany,
-    ).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({
-          knowledgeBaseId: KNOWLEDGE_BASE_ID,
-          selectionOrder: 0,
-        }),
-      ],
-    });
-    expect(
-      fixture.knowledgeStore.resolveUsableKnowledgeBaseIds,
-    ).toHaveBeenCalledWith(OWNER_ID, [KNOWLEDGE_BASE_ID]);
-    expect(fixture.runner.startTurn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        codexThreadId: "codex-thread-source",
-        forkFromCodexTurnId: "codex-turn-source",
-        modelTransitionSource: {
-          model: "test-model-before-regeneration-target",
-          provider: {
-            ...TEST_MODEL_RUNTIME.provider,
-            revision: 2,
-            baseUrl: "https://source-models.example.test/v1",
-            apiKey: "source-provider-key",
-          },
-        },
-        expectedRuntimeGeneration: "80000000-0000-4000-8000-000000000001",
-        capabilityGeneration: CAPABILITY_GENERATION,
-        capabilities: [
-          {
-            id: "60000000-0000-4000-8000-000000000001",
-            name: "report",
-            type: "skill",
-            revision: "2026-07-19T00:00:00.000Z",
-          },
-        ],
-        context: expect.objectContaining({
-          userInput: "edited request",
-          selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
-          attachments: [
-            {
-              filename: "notes.txt",
-              homeRelativePath: `workspace/${sourceAttachment.workspaceRelativePath}`,
-            },
-          ],
-          prioritySkills: [
-            {
-              id: "60000000-0000-4000-8000-000000000001",
-              name: "report",
-              description: "Generate reports",
-            },
-          ],
-        }),
-      }),
-    );
-    expect(fixture.prisma.conversationTurn.findFirst).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        codexThreadId: "codex-thread-source",
-        model: { not: null },
-        status: "completed",
-        sequenceNo: { lt: sourceTurn.sequenceNo },
-      },
-      orderBy: { sequenceNo: "desc" },
-      select: { model: true },
-    });
-    expect(transaction.conversationTurn.updateMany).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        codexThreadId: "codex-thread-source",
-        sequenceNo: { lt: 2 },
-      },
-      data: { codexThreadId: "codex-thread-fork" },
-    });
-    expect(transaction.conversationTurn.count).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        codexThreadId: "codex-thread-source",
-        sequenceNo: { lt: 2 },
-      },
-    });
-    expect(transaction.conversation.updateMany).toHaveBeenCalledWith({
-      where: { id: CONVERSATION_ID, titleSource: "fallback" },
-      data: { title: "edited request" },
-    });
-    const createdTurnId =
-      transaction.conversationTurn.create.mock.calls[0]?.[0].data.id;
-    expect(transaction.conversationFile.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
-        turnId: createdTurnId,
-        filename: sourceAttachment.filename,
-        workspaceRelativePath: sourceAttachment.workspaceRelativePath,
-        status: "bound",
-      }),
-    });
-    expect(transaction.conversationFile.updateMany).not.toHaveBeenCalled();
-    expect(transaction.conversation.update).toHaveBeenCalledWith({
-      where: { id: CONVERSATION_ID },
-      data: expect.objectContaining({
-        codexThreadId: "codex-thread-fork",
-        lastTurnStatus: "running",
-      }),
-    });
-    expect(transaction.auditLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        action: "conversation_turn_regenerated",
-        metadataJson: expect.objectContaining({
-          regenerated_from_message_id: MESSAGE_ID,
-          regenerated_from_turn_id: sourceTurn.id,
-        }),
-      }),
-    });
-    expect(
-      JSON.stringify(transaction.auditLog.create.mock.calls),
-    ).not.toContain("edited request");
-  });
-
-  it("returns the same projected regeneration for the same operation without starting again", async () => {
-    const fixture = await conversationFixture();
-    const existing = turnRow({
-      status: "running",
-      submitMode: "manual_retry",
-      idempotencyKey: `regenerate:${MESSAGE_ID}:${REGENERATION_ID}`,
-      idempotencyRequestHash: requestHash({
-        inputText: "edited request",
-        submitMode: "manual_retry",
-        regenerationMessageId: MESSAGE_ID,
-      }),
-    });
-    fixture.prisma.conversationTurn.findFirst.mockResolvedValueOnce(existing);
-    fixture.prisma.conversationMessage.findFirst.mockResolvedValueOnce(
-      messageRow({ turnId: existing.id, contentText: "edited request" }),
-    );
-
-    await expect(
-      fixture.service.regenerate(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        { inputText: "edited request", idempotencyKey: REGENERATION_ID },
-        {},
-      ),
-    ).resolves.toMatchObject({ id: existing.id, submit_mode: "manual_retry" });
-    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
-    expect(fixture.redis.acquireConversationLock).not.toHaveBeenCalled();
-  });
-
-  it("accepts regeneration after the durable runner operation is recorded without waiting for native turn start", async () => {
-    const fixture = await conversationFixture();
-    const sourceTurn = turnRow({
-      sequenceNo: 2,
-      status: "completed",
-      completedAt: NOW,
-      codexThreadId: "codex-thread-source",
-      codexTurnId: "codex-turn-source",
-    });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    fixture.prisma.conversationTurn.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(sourceTurn)
-      .mockResolvedValueOnce(null);
-    fixture.prisma.conversationMessage.findFirst.mockResolvedValueOnce(
-      messageRow({ id: MESSAGE_ID, turnId: sourceTurn.id }),
-    );
-    fixture.prisma.conversationEvent.findMany.mockResolvedValueOnce([]);
-    fixture.defaultTransaction.conversationTurn.findUnique.mockResolvedValue(
-      sourceTurn,
-    );
-    fixture.defaultTransaction.conversationMessage.findUnique.mockResolvedValue(
-      messageRow({ id: MESSAGE_ID, turnId: sourceTurn.id }),
-    );
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(
-      sourceTurn,
-    );
-    const recover = vi
-      .spyOn(fixture.service, "recoverStartIntent")
-      .mockResolvedValueOnce("projected");
-
-    const result = await fixture.service.acceptRegeneration(
-      OWNER_ID,
-      CONVERSATION_ID,
-      MESSAGE_ID,
-      { inputText: "edited request", idempotencyKey: REGENERATION_ID },
-      {},
-    );
-
-    expect(result).toMatchObject({
-      accepted: true,
-      status: "starting",
-      turn_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
-    });
-    expect(fixture.runner.acceptStartTurn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        codexThreadId: "codex-thread-source",
-        forkFromCodexTurnId: "codex-turn-source",
-        context: expect.objectContaining({ userInput: "edited request" }),
-      }), { workspacePath: "workspace" },
-    );
-    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
-    expect(
-      fixture.defaultTransaction.conversationTurn.create,
-    ).not.toHaveBeenCalled();
-    await vi.waitFor(() =>
-      expect(recover).toHaveBeenCalledWith(result.turn_id, {
-        resubmitNonTerminal: false,
-      }),
-    );
-  });
-
-  it("rejects regeneration while work is pending or running, and rejects a steer message", async () => {
-    const pendingFixture = await conversationFixture();
-    pendingFixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    pendingFixture.prisma.conversationTurn.findFirst.mockResolvedValue(null);
-    pendingFixture.prisma.pendingRequest.count.mockResolvedValueOnce(1);
-
-    await expect(
-      pendingFixture.service.regenerate(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        { inputText: "edited", idempotencyKey: REGENERATION_ID },
-        {},
-      ),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(pendingFixture.runner.startTurn).not.toHaveBeenCalled();
-
-    const runningFixture = await conversationFixture();
-    runningFixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    runningFixture.prisma.conversationTurn.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(
-        turnRow({ status: "running", codexThreadId: "codex-thread-source" }),
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)(
+    "rejects native turn regeneration and its retry projection for %s",
+    async (aiHarness) => {
+      const fixture = await conversationFixture();
+      fixture.prisma.conversation.findFirst.mockResolvedValue(
+        conversationRow({ aiHarness }),
       );
 
-    await expect(
-      runningFixture.service.regenerate(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        { inputText: "edited", idempotencyKey: REGENERATION_ID },
-        {},
-      ),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(runningFixture.runner.startTurn).not.toHaveBeenCalled();
-
-    const steerFixture = await conversationFixture();
-    const sourceTurn = turnRow({
-      status: "completed",
-      completedAt: NOW,
-      codexThreadId: "codex-thread-source",
-    });
-    steerFixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    steerFixture.prisma.conversationTurn.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(sourceTurn);
-    steerFixture.prisma.conversationMessage.findFirst.mockResolvedValueOnce(
-      messageRow({ id: "30000000-0000-4000-8000-000000000099" }),
-    );
-
-    await expect(
-      steerFixture.service.regenerate(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        { inputText: "edited", idempotencyKey: REGENERATION_ID },
-        {},
-      ),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(steerFixture.runner.startTurn).not.toHaveBeenCalled();
-  });
-
-  it("does not bind staged attachments when regeneration is overloaded", async () => {
-    const fixture = await conversationFixture();
-    const sourceTurn = turnRow({
-      status: "completed",
-      completedAt: NOW,
-      codexThreadId: "codex-thread-source",
-    });
-    fixture.prisma.conversation.findFirst.mockResolvedValue(
-      conversationRow({ codexThreadId: "codex-thread-source" }),
-    );
-    fixture.prisma.conversationTurn.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(sourceTurn)
-      .mockResolvedValueOnce(null);
-    fixture.prisma.conversationMessage.findFirst.mockResolvedValueOnce(
-      messageRow({ id: MESSAGE_ID, turnId: sourceTurn.id }),
-    );
-    fixture.defaultTransaction.conversationTurn.findUnique.mockResolvedValue(
-      sourceTurn,
-    );
-    fixture.defaultTransaction.conversationMessage.findUnique.mockResolvedValue(
-      messageRow({ id: MESSAGE_ID, turnId: sourceTurn.id }),
-    );
-    fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(
-      sourceTurn,
-    );
-    fixture.redis.acquireTurnSlot.mockResolvedValueOnce({
-      acquired: false,
-      count: 5,
-      capacityReady: true,
-    });
-
-    await expect(
-      fixture.service.regenerate(
-        OWNER_ID,
-        CONVERSATION_ID,
-        MESSAGE_ID,
-        { inputText: "edited", idempotencyKey: REGENERATION_ID },
-        {},
-      ),
-    ).rejects.toMatchObject({ code: "CONVERSATION_OVERLOADED" });
-    expect(fixture.runner.startTurn).not.toHaveBeenCalled();
-  });
+      await expect(
+        fixture.service.regenerate(
+          OWNER_ID,
+          CONVERSATION_ID,
+          MESSAGE_ID,
+          { inputText: "edited", idempotencyKey: REGENERATION_ID },
+          {},
+        ),
+      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      await expect(
+        fixture.service.acceptRegeneration(
+          OWNER_ID,
+          CONVERSATION_ID,
+          MESSAGE_ID,
+          { inputText: "edited", idempotencyKey: REGENERATION_ID },
+          {},
+        ),
+      ).rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+      expect(fixture.runner.startTurn).not.toHaveBeenCalled();
+      expect(fixture.runner.acceptStartTurn).not.toHaveBeenCalled();
+      expect(fixture.redis.acquireTurnSlot).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps a structured task reference queued instead of steering its wrapper into the active turn", async () => {
     const fixture = await conversationFixture();
@@ -13339,9 +11757,11 @@ describe("ConversationService pending and turn materialization", () => {;;;
     { harness: "codex", recover: false },
     { harness: "pi", recover: false },
     { harness: "pi", recover: true },
+    { harness: "ai-sdk", recover: false },
+    { harness: "ai-sdk", recover: true },
   ])("promotes the FIFO plain-text pending request exactly once ($harness, recovering $recover)", async ({ harness, recover }) => {
     const fixture = await conversationFixture();
-    const turn = harness === "pi" ? piTurnRow(recover ? { status: "completed", completedAt: NOW } : {}) : turnRow();
+    const turn = piTurnRow(recover ? { status: "completed", completedAt: NOW } : {});
     let operationId: string | null = recover ? "60000000-0000-4000-8000-000000000001" : null;
     const pending = pendingRow({
       inputText: "guide the microphone fallback behavior",
@@ -13349,7 +11769,6 @@ describe("ConversationService pending and turn materialization", () => {;;;
     });
     const conversation = conversationRow({ aiHarness: harness });
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
-    if (harness === "pi") fixture.runner.steer.mockResolvedValueOnce({ turnId: turn.id });
 
     const reservation = transactionFixture();
     reservation.conversation.findUnique.mockResolvedValue(conversation);
@@ -13413,7 +11832,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
         conversationId: CONVERSATION_ID,
         projectionTurnId: turn.id,
         ownerId: OWNER_ID,
-        ...(harness === "pi" ? { harness } : { expectedCodexTurnId: turn.codexTurnId }),
+        harness,
         text: pending.inputText,
         operationId,
       },
@@ -13621,10 +12040,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "codex"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
+  it.each(["pi", "ai-sdk", "codex"])("projects a %s steer once and returns the same accepted result after a lost response", async (harness) => {
     const fixture = await conversationFixture();
-    const turn = harness === "pi" ? piTurnRow({ submitMode: "normal" }) : turnRow({ submitMode: "normal" });
-    if (harness === "pi") fixture.runner.steer.mockResolvedValueOnce({ turnId: turn.id });
+    const turn = piTurnRow({ submitMode: "normal" });
     const operationId = "60000000-0000-4000-8000-000000000001";
     const text = "keep the output concise";
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: harness }));
@@ -13688,7 +12106,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       operationId,
       projectionTurnId: turn.id,
       ownerId: OWNER_ID,
-      ...(harness === "pi" ? { harness } : { expectedCodexTurnId: turn.codexTurnId }),
+      harness,
       text,
     });
     expect(transaction.conversationMessage.create).toHaveBeenCalledOnce();
@@ -13726,9 +12144,9 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.prisma.conversationMessage.create).not.toHaveBeenCalled();
   });
 
-  it("refuses to steer a turn that has no native Codex turn ID", async () => {
+  it("steers a V2 Codex turn that has no native thread or turn ID", async () => {
     const fixture = await conversationFixture();
-    const turn = turnRow({ codexTurnId: null });
+    const turn = turnRow();
     fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow());
     fixture.prisma.conversationTurn.findFirst.mockResolvedValue(turn);
 
@@ -13741,8 +12159,34 @@ describe("ConversationService pending and turn materialization", () => {;;;
         "steer-without-native-turn",
         {},
       ),
-    ).rejects.toMatchObject({ code: "TURN_STEER_REQUEST_FAILED" });
+    ).resolves.toEqual({ turn_id: turn.id, accepted: true });
 
+    expect(fixture.runner.steer).toHaveBeenCalledWith({
+      conversationId: CONVERSATION_ID,
+      operationId: "steer-without-native-turn",
+      projectionTurnId: turn.id,
+      ownerId: OWNER_ID,
+      harness: "codex",
+      text: "guide the running turn",
+    });
+  });
+
+  it("refuses to steer a completed AI SDK turn", async () => {
+    const fixture = await conversationFixture();
+    const turn = piTurnRow({ status: "completed", completedAt: NOW });
+    fixture.prisma.conversation.findFirst.mockResolvedValue(conversationRow({ aiHarness: "ai-sdk" }));
+    fixture.prisma.conversationTurn.findFirst.mockResolvedValue(turn);
+
+    await expect(
+      fixture.service.steer(
+        OWNER_ID,
+        CONVERSATION_ID,
+        turn.id,
+        "too late",
+        "60000000-0000-4000-8000-000000000002",
+        {},
+      ),
+    ).rejects.toMatchObject({ code: "TURN_STEER_REQUEST_FAILED" });
     expect(fixture.runner.steer).not.toHaveBeenCalled();
   });
 });
@@ -14128,7 +12572,7 @@ async function conversationFixture() {
       })),
     },
     $transaction: vi.fn(),
-    $queryRaw: vi.fn(async () => [] as unknown[]),
+    $queryRaw: vi.fn<(query: Prisma.Sql) => Promise<unknown[]>>(async () => []),
   };
   const redis = {
     maxConcurrentTurns: 5,
@@ -14211,9 +12655,10 @@ async function conversationFixture() {
     closeRuntimeProcess: vi.fn(async () => ({ success: true })),
     startTurn: vi.fn<
       (input: RunnerStartInput) => Promise<RunnerStartResult>
-    >(async () => ({
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-1",
+    >(async (input) => ({
+      harness: input.harness ?? "codex",
+      codexThreadId: null,
+      codexTurnId: null,
     })),
     acceptStartTurn: vi.fn<
       (input: RunnerStartInput) => Promise<RunnerStartOperation>
@@ -14250,8 +12695,11 @@ async function conversationFixture() {
       agentsTemplateVersion: "v1",
       runtimeGeneration: "80000000-0000-4000-8000-000000000001",
     })),
-    steer: vi.fn(async (input: { expectedCodexTurnId: string }) => ({
-      turnId: input.expectedCodexTurnId,
+    steer: vi.fn(async (input: {
+      expectedCodexTurnId?: string;
+      projectionTurnId?: string;
+    }) => ({
+      turnId: input.projectionTurnId ?? input.expectedCodexTurnId ?? "codex-turn-1",
     })),
     interrupt: vi.fn<() => Promise<RunnerInterruptResult>>(async () => ({
       code: "TURN_INTERRUPT_REQUESTED",
@@ -14421,6 +12869,7 @@ async function conversationFixture() {
 function preparePendingPlanReviewFixture(
   fixture: Awaited<ReturnType<typeof conversationFixture>>,
   harness: AiHarnessKind = "codex",
+  legacyThreadId: string | null = null,
 ) {
   let projectedTurn: ReturnType<typeof turnRow> | null = null;
   let projectedUserMessage: ReturnType<typeof messageRow> | null = null;
@@ -14429,16 +12878,17 @@ function preparePendingPlanReviewFixture(
     status: "completed",
     collaborationMode: "plan",
     completedAt: NOW,
-    codexThreadId: harness === "codex" ? "codex-thread-1" : null,
-    codexTurnId: harness === "codex" ? "codex-plan-turn-1" : null,
+    codexThreadId: legacyThreadId,
+    codexTurnId: legacyThreadId ? "codex-turn-1" : null,
   });
   const conversation = conversationRow({
     aiHarness: harness,
-    codexThreadId: harness === "codex" ? "codex-thread-1" : null,
+    codexThreadId: legacyThreadId,
     collaborationMode: "plan",
     lastTurnStatus: "completed",
   });
-  fixture.setStoredPlanReview(planReviewRow(harness === "codex" ? {} : { codexItemId: null }));
+  fixture.setStoredPlanReview(planReviewRow({ codexItemId: legacyThreadId ? "native-plan-item-1" : null }));
+  fixture.defaultTransaction.conversationTurn.findFirst.mockResolvedValue(sourceTurn);
   fixture.prisma.conversation.findFirst.mockResolvedValue(conversation);
   fixture.prisma.conversation.findUnique.mockResolvedValue(conversation);
   fixture.prisma.conversationTurn.findFirst.mockImplementation(
@@ -14750,8 +13200,13 @@ function transactionFixture() {
     $queryRaw: vi.fn<
       (...input: unknown[]) => Promise<Array<Record<string, unknown>>>
     >(async (...input) => {
-      const query = input[0] as { sql?: string } | undefined;
-      return query?.sql?.includes("AS busy") ? [{ busy: false }] : [];
+      const query = input[0] as { sql?: string } | string[] | undefined;
+      const sql = Array.isArray(query) ? query.join("") : query?.sql ?? "";
+      if (sql.includes("AS busy")) return [{ busy: false }];
+      if (sql.includes("runtime_generation") && sql.includes("ai_harness")) {
+        return [{ id: CONVERSATION_ID }];
+      }
+      return [];
     }),
     $executeRaw: vi.fn<(...input: unknown[]) => Promise<number>>(async () => 1),
     conversationTurn: {
@@ -14763,7 +13218,7 @@ function transactionFixture() {
         (input: {
           data: Record<string, unknown>;
         }) => Promise<ReturnType<typeof turnRow>>
-      >(async () => turnRow()),
+      >(async ({ data }) => turnRow(data)),
       createMany: vi.fn(async () => ({ count: 0 })),
       updateMany: vi.fn(async () => ({ count: 0 })),
       deleteMany: vi.fn(async () => ({ count: 0 })),
@@ -15099,8 +13554,8 @@ function turnRow(overrides: Record<string, unknown> = {}) {
     conversationId: CONVERSATION_ID,
     sequenceNo: 1,
     submittedBy: OWNER_ID,
-    codexThreadId: "codex-thread-1",
-    codexTurnId: "codex-turn-1",
+    codexThreadId: null,
+    codexTurnId: null,
     taskKind: "turn",
     collaborationMode: "default",
     status: "running",
@@ -15476,39 +13931,6 @@ function nativePlanEventRow(input: {
       },
     },
     sseEventId: `${CONVERSATION_ID}:${input.sequenceNo}`,
-  });
-}
-
-function nativeSubAgentEventRow(
-  agentKey: string,
-  turn: ReturnType<typeof turnRow>,
-) {
-  return eventRow({
-    turnId: turn.id,
-    eventType: "item/completed",
-    visibility: "user_visible",
-    payloadJson: {
-      schema_version: 2,
-      source: "codex_app_server",
-      method: "item/completed",
-      params: {
-        threadId: turn.codexThreadId,
-        turnId: turn.codexTurnId,
-        item: {
-          type: "collabAgentToolCall",
-          id: "spawn-subagent",
-          tool: "spawnAgent",
-          status: "completed",
-          agents: [
-            {
-              agentKey,
-              agentLabel: "New york overview",
-              status: "completed",
-            },
-          ],
-        },
-      },
-    },
   });
 }
 

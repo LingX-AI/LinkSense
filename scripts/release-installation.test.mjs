@@ -1056,22 +1056,24 @@ test("Core and Full compose models expose only the gateway on the configured por
   assert.match(full, /internal: true/u)
 })
 
-test("release Compose uses the saved Harness instead of the caller's install option", async (t) => {
+test("release Compose does not receive or render Agent environment selectors", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "linksense-compose-harness-"))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const envFile = path.join(directory, ".env")
   for (const edition of ["core", "full"]) {
-    for (const [saved, override, expected] of [
-      [null, "pi", "codex"], ["pi", "dsh", "pi"], ["dsh", "codex", "dsh"], ["claude", "pi", "claude"],
-    ]) {
+    for (const saved of [null, "pi"]) {
       await writeFile(envFile, saved ? `LINKSENSE_INSTALLED_AI_HARNESS=${saved}\n` : "", { mode: 0o600 })
-      const env = { ...composeEnvironment(edition), LINKSENSE_AI_HARNESS: override }
-      delete env.LINKSENSE_INSTALLED_AI_HARNESS
+      const env = {
+        ...composeEnvironment(edition),
+        LINKSENSE_AI_HARNESS: "dsh",
+        LINKSENSE_INSTALLED_AI_HARNESS: "claude",
+      }
       const args = composeArguments(edition, ["config", "--format", "json"])
       args.splice(1, 0, "--env-file", envFile)
       const { services } = JSON.parse(execFileSync("docker", args, { encoding: "utf8", env }))
       for (const service of ["api", "runner"]) {
-        assert.equal(services[service].environment.LINKSENSE_AI_HARNESS, expected, `${edition} ${service}`)
+        assert.equal(services[service].environment.LINKSENSE_AI_HARNESS, undefined, `${edition} ${service}`)
+        assert.equal(services[service].environment.LINKSENSE_INSTALLED_AI_HARNESS, undefined, `${edition} ${service}`)
       }
     }
   }
@@ -1616,8 +1618,7 @@ test("the release manifest generator records immutable images and artifact hashe
     assert.match(manifest, /^FULL_MIN_MEMORY_GIB=10$/mu)
     assert.match(manifest, /^RESOURCE_FULL_FRESH_MIN_MEMORY_GIB=10$/mu)
     assert.match(manifest, /^RESOURCE_HOST_ADAPTATION_FORMAT=1$/mu)
-    assert.match(manifest, /^RESOURCE_AI_HARNESS_FORMAT=1$/mu)
-    assert.match(manifest, /^RESOURCE_CLAUDE_HARNESS=1$/mu)
+    assert.doesNotMatch(manifest, /^RESOURCE_(?:AI_HARNESS_FORMAT|CLAUDE_HARNESS|AI_SDK_HARNESS)=/mu)
     assert.match(manifest, /RELEASE_VERSION=v0\.1\.0/u)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_DISK_GIB=/mu)
     assert.doesNotMatch(manifest, /^(?:CORE|FULL)_MIN_FREE_INODES=/mu)
@@ -1676,12 +1677,12 @@ test("the release manifest generator records immutable images and artifact hashe
       ),
     )
     const installer = await readFile(path.join(releaseDirectory, "linksense-installer.sh"), "utf8")
-    const functions = installerFunctions(installer, ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "validate_ai_harness_release", "tokenizer_value"])
+    const functions = installerFunctions(installer, ["fail", "sha256_file", "verify_file", "load_strict_env", "require_loaded_keys", "fetch_manifest", "tokenizer_value"])
     const manifestCheck = path.join(directory, "manifest-check")
     await mkdir(manifestCheck)
     for (const [required, available, accepted, existing = false, freshMetadata = false, pending = false] of [["10", 10, true], ["10", 9, false], ["16", 16, true], ["16", 10, false], ["9", 16, false], ["", 16, false], ["010", 16, false], ["10", 9, false, false, true], ["10", 10, true, false, true], ["10", 10, true, true, true], ["10", 9, false, false, true, true], ["10", 10, true, false, true, true]]) {
       await rm(path.join(manifestCheck, "install"), { recursive: true, force: true })
-      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB|AI_HARNESS_FORMAT|CLAUDE_HARNESS)=.*\n/gmu, "")
+      const metadata = freshMetadata ? manifest : manifest.replace(/^RESOURCE_(?:HOST_ADAPTATION_FORMAT|FULL_FRESH_MIN_MEMORY_GIB|AI_HARNESS_FORMAT|CLAUDE_HARNESS|AI_SDK_HARNESS)=.*\n/gmu, "")
       const fixture = metadata.replace(/^FULL_MIN_MEMORY_GIB=.*$/mu, `FULL_MIN_MEMORY_GIB=${required}`)
       await writeFile(output, fixture)
       await writeFile(`${output}.sha256`, `${createHash("sha256").update(fixture).digest("hex")}  release-manifest.env\n`)

@@ -794,7 +794,7 @@ jobs:
       matrix:
         edition: [core, full]
         cpu-mode: [strict, compatible]
-        harness: [codex, pi, dsh, claude]
+        harness: [codex, pi, dsh, claude, ai-sdk]
         platform:
           - architecture: amd64
             label: ubuntu-24
@@ -809,6 +809,8 @@ jobs:
           - harness: dsh
             cpu-mode: compatible
           - harness: claude
+            cpu-mode: compatible
+          - harness: ai-sdk
             cpu-mode: compatible
         # An additional strict Core check on the older hosted Ubuntu image.
         include:
@@ -880,7 +882,7 @@ jobs:
           RELEASE_WORKFLOW_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EDITION: ${{ matrix.edition }}
           LINKSENSE_CPU_QUOTA_MODE: ${{ matrix.cpu-mode }}
-          LINKSENSE_AI_HARNESS: ${{ matrix.harness }}
+          LINKSENSE_SMOKE_AI_HARNESS: ${{ matrix.harness }}
           PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
         run: |
           set -eu
@@ -892,7 +894,7 @@ jobs:
           fi
           sudo env "PATH=$PATH" "RELEASE_VERSION=$RELEASE_VERSION" "SOURCE_SHA=$SOURCE_SHA" \
             "RELEASE_WORKFLOW_ID=$RELEASE_WORKFLOW_ID" "LINKSENSE_CPU_QUOTA_MODE=$LINKSENSE_CPU_QUOTA_MODE" \
-            "LINKSENSE_AI_HARNESS=$LINKSENSE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
+            "LINKSENSE_SMOKE_AI_HARNESS=$LINKSENSE_SMOKE_AI_HARNESS" node scripts/release-installation-smoke.mjs "$@"
       - name: Return installation reports to the runner user
         if: always()
         run: |

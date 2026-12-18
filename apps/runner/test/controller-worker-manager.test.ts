@@ -859,7 +859,6 @@ describe("controller worker lifecycle", () => {
     expect(health.statusCode).toBe(503)
     expect(health.body).toMatchObject({
       status: "unavailable",
-      ai_harness: "codex",
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     })
   })
@@ -2096,7 +2095,7 @@ describe("Agent Runtime worker cutover", () => {
   }
   const ready = {
     ...stateHealth({ modelCatalog: candidateCatalog }),
-    available_ai_harnesses: ["codex", "pi", "dsh", "claude"],
+    available_ai_harnesses: ["codex", "pi", "dsh", "claude", "ai-sdk"],
     runtime_version: expected,
   }
 
@@ -2175,7 +2174,6 @@ describe("Agent Runtime worker cutover", () => {
     { runtime_version: { ...expected, components: { ...expected.components, specification: "1.3.0" } } },
     { available_ai_harnesses: ["codex", "pi"] },
     { turn_start_contract_version: "unexpected" },
-    { ai_harness: "pi" },
     { status: "unavailable" },
   ])("rejects an incompatible runtime and keeps using the original image (%j)", async (override) => {
     const { manager, docker, transport } = fixture()
@@ -2370,6 +2368,7 @@ describe("dynamic worker container contract", () => {
         ReadOnly: false,
       },
     ])
+    expect(spec.Env).toContain("CODEX_BIN=/opt/linksense/agents/codex/bin/codex")
     expect(spec.Env).toContain("HOME=/home/linksense")
     expect(spec.Env).toContain("UV_THREADPOOL_SIZE=32")
     expect(spec.Env).toContain("CODEX_HOME=/run/linksense-control/supervisor-codex")
@@ -2388,7 +2387,7 @@ describe("dynamic worker container contract", () => {
     expect(spec.Env).toContain("LINKSENSE_PNPM_VERSION=12.25.1")
     expect(spec.Env).toContain("LINKSENSE_BROWSER_SESSION_LIMIT=2")
     expect(spec.Env).toContain("LINKSENSE_MANAGED_BROWSER_ENABLED=true")
-    expect(spec.Env).toContain("LINKSENSE_AI_HARNESS=codex")
+    expect(spec.Env.some(value => /^LINKSENSE_(?:INSTALLED_)?AI_HARNESS=/u.test(value))).toBe(false)
     expect(spec.Env).toContain("LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS=200000")
     expect(spec.HostConfig.Tmpfs["/tmp"]).toBe(
       "rw,nosuid,nodev,noexec,size=4096m,uid=1000,gid=1000,mode=1777",
@@ -2424,12 +2423,6 @@ describe("dynamic worker container contract", () => {
       controllerInstanceKey({
         ...config,
         LINKSENSE_USER_DATA_VOLUME: "linksense-user-data-next",
-      }),
-    )
-    expect(workerContractKey(config)).not.toBe(
-      workerContractKey({
-        ...config,
-        LINKSENSE_AI_HARNESS: "pi",
       }),
     )
     expect(workerContractKey(config)).not.toBe(
@@ -2745,7 +2738,6 @@ function stateHealth(
 ) {
   const checkedAt = new Date().toISOString()
   return {
-    ai_harness: "codex",
     turn_start_contract_version: TURN_START_CONTRACT_VERSION,
     status: "available",
     checked_at: checkedAt,

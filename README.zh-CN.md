@@ -42,11 +42,11 @@ curl -fsSL https://linksense.org/manager/install.sh | sh
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
-手动安装可参考 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/) 的主机检查、Docker 要求和安装命令。[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)时，管理员[选择 Codex、Pi 或 DeepSeek Harness](./Install.md#choose-the-agent-runtime-at-installation)，再配置并测试默认对话模型。服务器按需下载并校验所选 Agent。旧版本升级保留原选择。
+手动安装可参考 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/) 的主机检查、Docker 要求和安装命令。[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)时，管理员[选择 Codex、Pi、DeepSeek Harness、Claude Agent 或 AI SDK](./Install.md#choose-the-default-agent-after-installation)，再配置并测试默认对话模型。服务器按需下载并校验分包 Agent；AI SDK 随 Runner 提供。旧版本升级保留原选择。
 
 ## 核心能力
 
-- 🤖 **强大、先进的 AI 能力** —— 采用 Multi-Harness 架构（Codex、Pi、DeepSeek Harness），灵活接入云端模型和兼容的本地模型。可运行代码、处理文件、分析数据、生成图片，交付文档、电子表格、演示文稿及交互式应用；从 Web 工作空间、消息渠道或定时任务启动。
+- 🤖 **强大、先进的 AI 能力** —— Multi-Harness 支持 Codex、Pi、DeepSeek Harness（DSH）、Claude Agent（Claude Code）和 AI SDK 五种 Agent。接入云端模型或兼容的本地模型后，可运行代码、处理文件、分析数据、生成图片，以及制作文档、电子表格、演示文稿和交互式应用。可从 Web 工作空间或消息渠道发起任务，也可设置定时任务。
 
 - 🔗 **连接组织知识与业务系统** —— 通过知识库检索内部文档与业务资料，通过 Plugins 和 MCP 扩展工具，连接文档、邮件、ERP、CRM 等业务系统，在授权范围内结合组织上下文执行任务。
 

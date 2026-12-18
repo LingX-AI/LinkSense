@@ -48,7 +48,7 @@ describe("runner event delivery batches", () => {
   });
 });
 
-describe("non-Codex harness turn events", () => {
+describe("harness turn events", () => {
   const base = { turnId, runtimeGeneration: entityId, visibility: "user_visible" };
   const delta = {
     ...base,
@@ -57,7 +57,7 @@ describe("non-Codex harness turn events", () => {
     payload: { schema_version: 1, item_id: "item-1", delta: "Hello" },
   };
 
-  it.each(["pi", "dsh", "claude"])("admits %s text and terminal events in a delivery batch", (harness) => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"])("admits %s text and terminal events in a delivery batch", (harness) => {
     const events = [
       { ...delta, harness },
       { ...base, harness, eventType: "conversation.message.completed", payload: { schema_version: 1, item_id: "item-1", text: "Hello" } },
@@ -67,9 +67,8 @@ describe("non-Codex harness turn events", () => {
     expect(runnerEventBatchSchema.parse(batch)).toEqual(batch);
   });
 
-  it("rejects Codex identity, non-local ids, raw data, and unbounded text", () => {
+  it("rejects non-local ids, raw data, and unbounded text", () => {
     for (const input of [
-      { ...delta, harness: "codex" },
       { ...delta, harness: "claude-code" },
       { ...delta, threadId: "native-thread" },
       { ...delta, turnId: "native-turn" },
@@ -84,13 +83,14 @@ describe("non-Codex harness turn events", () => {
   });
 
   it("only offers native session controls exposed by the selected adapter", () => {
-    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "native", goal: "native", compact: "native", steer: "native" });
-    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "native", steer: "native" });
+    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
+    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
     expect(aiHarnessCapabilities("claude")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "unsupported" });
     expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
+    expect(aiHarnessCapabilities("ai-sdk")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
   });
 
-  it.each(["pi", "dsh", "claude"])("restricts %s goal outcomes to successful rounds", (harness) => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"])("restricts %s goal outcomes to successful rounds", (harness) => {
     const event = (turn_status: string, goal_outcome: string) => ({
       ...base, harness, eventType: "conversation.status.changed",
       payload: { schema_version: 1, turn_status, goal_outcome },

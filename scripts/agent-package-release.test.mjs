@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
+import { AGENT_RUNTIME_VERSION, PACKAGED_AGENT_KINDS } from "../packages/ai-adapter/src/versions.ts";
 import {
   checkAgentPackageBuilderCompatibility,
   readAgentPackageBuilder,
@@ -77,6 +77,7 @@ test("the signing job binds the exact eight files to the pinned runtime, rejecti
   assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
   assert.equal(format, 1);
   for (const arch of ["amd64", "arm64"]) {
+    assert.deepEqual(Object.keys(files[arch]).sort(), ["claude", "codex", "dsh", "pi"])
     for (const kind of ["codex", "pi", "dsh", "claude"]) {
       assert.deepEqual(files[arch][kind], {
         sha256: createHash("sha256").update(kind + arch).digest("hex"), bytes: (kind + arch).length,
@@ -118,10 +119,6 @@ printf %s "$CDN"`, { mode: 0o755 });
   assert.notEqual(run(original, original, { LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: "packages.example.org/path" }).status, 0);
   assert.notEqual(run(JSON.stringify({ ...JSON.parse(original), signature: "AAAA" })).status, 0);
   assert.notEqual(run(signed({ ...manifest, components: {} })).status, 0);
-  const claude = manifest.files.arm64.claude;
-  delete manifest.files.arm64.claude;
-  assert.notEqual(run(signed(manifest)).status, 0);
-  manifest.files.arm64.claude = claude;
   delete manifest.files.arm64.dsh;
   assert.notEqual(run(signed(manifest)).status, 0);
   for (const workflow of ["release", "release-agent-runtime"]) {
@@ -323,11 +320,6 @@ test("Agent package builds use their own pinned builder instead of product image
   assert.match(dockerfile, /FROM \$\{BASELINE_WORKER_IMAGE\} AS smoke/u);
   assert.match(dockerfile, /agent-packages-smoke\.mjs/u);
   assert.match(dockerfile, /agent-packages-install-smoke\.mjs/u);
-  assert.match(dockerfile, /agent-packages\.mjs split-claude \/opt\/linksense-adapter \/opt\/linksense\/agents\/claude/u);
-  assert.match(dockerfile, /COPY --from=package-build \/opt\/linksense\/agents\/claude \/opt\/linksense\/agents\/claude/u);
-  assert.match(dockerfile, /agent-packages\.mjs split-claude \/opt\/linksense-runner \/opt\/linksense\/agents\/claude/u);
-  assert.match(dockerfile, /for agent in codex pi dsh claude/u);
-  assert.match(readFileSync("deploy/agent-packages/smoke.mjs", "utf8"), /probeHarnessStartup\(\{ harness: "claude"/u);
   assert.match(dockerfile, /if ! codex --version >\/dev\/null 2>&1/u);
   assert.match(dockerfile, /rm -rf \/artifacts.*mkdir -p \/artifacts/su);
   assert.match(dockerfile, /dsh-runtime-smoke\.mjs/u);
@@ -340,6 +332,16 @@ test("Agent package builds use their own pinned builder instead of product image
   ]);
   assert.doesNotMatch(archiveStages, /^COPY apps\/runner\s|@linksense\/runner/mu);
   assert.match(smokeStages, /^COPY apps\/runner apps\/runner$/mu);
+  assert.match(archiveStages, /agent-packages\.mjs split-claude \/opt\/linksense-adapter \/opt\/linksense\/agents\/claude/u);
+  assert.match(archiveStages, /^COPY --from=package-build \/opt\/linksense\/agents\/claude \/opt\/linksense\/agents\/claude$/mu);
+  assert.match(smokeStages, /agent-packages\.mjs split-claude \/opt\/linksense-runner \/opt\/linksense\/agents\/claude/u);
+  const unpacked = smokeStages.match(/for agent in ([a-z ]+); do/u)?.[1].split(" ");
+  assert.deepEqual(unpacked, [...PACKAGED_AGENT_KINDS]);
+  const startup = readFileSync("deploy/agent-packages/smoke.mjs", "utf8");
+  assert.match(startup, /for \(const harness of PACKAGED_AGENT_KINDS\) \{\s+await probeHarnessStartup\(/u);
+  const installer = readFileSync("deploy/agent-packages/install-smoke.mjs", "utf8");
+  assert.equal([...installer.matchAll(/for \(const kind of PACKAGED_AGENT_KINDS\)/gu)].length, 2);
+  assert.match(installer, /assert\.deepEqual\(await packages\.installed\(AGENT_RUNTIME_VERSION\), \[\.\.\.PACKAGED_AGENT_KINDS\]\)/u);
 });
 
 test("the Agent package builder follows the verified product Worker runtime", () => {

@@ -16,7 +16,6 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 
 import {
   HarnessCapabilityUnsupportedError,
-  type HarnessV1ResumeSessionState,
   type HarnessV1Session,
   type HarnessV1StartOptions,
 } from "@ai-sdk/harness";
@@ -34,6 +33,7 @@ import {
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
+import type { HarnessTurn } from "./harness-v2-session.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 
 const profileName = "linksense";
@@ -94,7 +94,7 @@ const settingsSchema = z.object({
 });
 type Settings = z.infer<typeof settingsSchema>;
 type OpenDshSessionInput = Settings & {
-  resumeFrom?: HarnessV1ResumeSessionState;
+  resumeFrom?: unknown;
   signal: AbortSignal;
 };
 
@@ -127,6 +127,42 @@ const nativeHeaderSchema = z.looseObject({
   cwd: pathSchema,
   delegationDepth: z.literal(0),
 });
+
+// The ACP adapter still speaks V1. Keep that protocol inside the DSH integration.
+export async function openDshTurn(input: OpenDshSessionInput) {
+  const { session, model } = await openDshSession(input);
+  return {
+    session: {
+      steer: undefined,
+      async stream({ prompt, emit }: Parameters<HarnessTurn["stream"]>[0]) {
+        const turn = await session.doPromptTurn({
+          prompt, model, tools: [], skills: [], abortSignal: input.signal,
+          emit(part) {
+            switch (part.type) {
+              case "stream-start":
+              case "text-delta":
+              case "tool-call":
+                emit(part);
+                break;
+              case "tool-result":
+                emit({ ...part, isError: part.isError === true });
+                break;
+              case "finish":
+                emit({ type: "finish", finishReason: part.finishReason.unified });
+                break;
+              case "error":
+              case "tool-approval-request":
+                throw new Error("DSH turn failed");
+            }
+          },
+        });
+        await turn.done;
+      },
+      exportCheckpoint: () => session.doStop(),
+      close: () => session.doDestroy(),
+    },
+  };
+}
 
 export async function openDshSession(
   input: OpenDshSessionInput,

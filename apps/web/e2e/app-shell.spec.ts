@@ -6777,7 +6777,6 @@ test("mobile settings keep the default Agent save button clear of the attributio
       selected: "pi",
       available: ["codex", "pi", "dsh"],
       selection_required: false,
-      environment_override: false,
     })
   )
   await page.goto("/admin/default-agent")

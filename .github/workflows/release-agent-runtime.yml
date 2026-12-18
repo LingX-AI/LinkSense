@@ -89,7 +89,6 @@ jobs:
           gh release download "$product" -p release-manifest.env -p release-manifest.env.sha256
           test "$(sha256sum release-manifest.env | cut -d' ' -f1)" = "$(cut -d' ' -f1 release-manifest.env.sha256)"
           grep -Fxq "RELEASE_VERSION=$product" release-manifest.env
-          grep -Fxq 'RESOURCE_AI_HARNESS_FORMAT=1' release-manifest.env
           image=$(sed -n 's/^IMAGE_LINKSENSE_WORKER=//p' release-manifest.env)
           [[ "$image" =~ ^ghcr\.io/lingx-ai/linksense-worker@sha256:[a-f0-9]{64}$ ]]
           node scripts/agent-package-release.mjs --verify-mirror

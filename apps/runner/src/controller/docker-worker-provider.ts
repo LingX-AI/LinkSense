@@ -699,12 +699,13 @@ export function buildWorkerContainerSpec(
       LINKSENSE_MANAGED_BROWSER_ENABLED: String(
         config.LINKSENSE_MANAGED_BROWSER_ENABLED,
       ),
-      LINKSENSE_AI_HARNESS: config.LINKSENSE_AI_HARNESS,
+      CODEX_BIN: packages || config.CODEX_BIN === "codex"
+        ? agentMount + "/codex/bin/codex"
+        : config.CODEX_BIN,
       ...(packages ? {
         LINKSENSE_AGENT_PACKAGES: "true",
-        CODEX_BIN: agentMount + "/codex/bin/codex",
         LINKSENSE_DSH_BOOTSTRAP_DIR: agentMount + "/dsh",
-      } : { CODEX_BIN: config.CODEX_BIN }),
+      } : {}),
       ...allowedWorkerEnvironment(sourceEnvironment),
     }).map(([key, value]) => `${key}=${value}`),
     Labels: {

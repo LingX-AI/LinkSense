@@ -1,0 +1,259 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+
+import type { HarnessV2 } from "@ai-sdk/harness";
+import type { BuiltinToolApprovalPolicy, HarnessAgent, HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
+import type { ToolSet } from "@ai-sdk/provider-utils";
+import { coreMcpServerKey, modelContextWindowSchema, modelIdentifierSchema, reasoningEffortSchema, type AiHarnessKind } from "@linksense/shared";
+import type { FinishReason } from "ai";
+import { z } from "zod";
+
+import { connectCoreMcpTools } from "./core-mcp-tools.js";
+import { readSessionHistory, writeSessionHistory } from "./session-history.js";
+import type { createWorkspaceSandbox } from "./workspace-sandbox.js";
+
+const absolutePath = z.string().refine(isAbsolute);
+const mcpServerSchema = z.strictObject({
+  [coreMcpServerKey]: z.strictObject({
+    command: absolutePath,
+    args: z.array(z.string()),
+    env: z.record(z.string().min(1), z.string()),
+  }),
+});
+export const sessionConfigurationSchema = z.object({
+  sessionId: z.uuid(),
+  workspace: absolutePath,
+  runtimeHome: absolutePath.optional(),
+  nativeHistoryPath: absolutePath.optional(),
+  readableAttachmentPaths: z.array(absolutePath).optional(),
+  collaborationMode: z.enum(["default", "plan"]).optional(),
+  goal: z.strictObject({
+    objective: z.string().trim().min(1).max(4_000),
+    tokenBudget: z.number().int().positive().safe().nullable().optional(),
+  }).optional(),
+  gatewayBaseUrl: z.string()
+    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u)
+    .refine((url) => URL.canParse(url)),
+  gatewayToken: z.string().regex(/^[\w-]{43}$/u),
+  model: modelIdentifierSchema,
+  contextWindow: modelContextWindowSchema.optional(),
+  reasoningEffort: reasoningEffortSchema,
+  mcpServers: mcpServerSchema.optional(),
+});
+
+type Configuration = z.infer<typeof sessionConfigurationSchema>;
+export type SessionInput = Omit<Configuration, "readableAttachmentPaths" | "mcpServers"> & {
+  readableAttachmentPaths?: readonly string[];
+  mcpServers?: Record<string, unknown>;
+  resumeFrom?: unknown;
+  signal: AbortSignal;
+};
+
+type V2Kind = Exclude<AiHarnessKind, "dsh">;
+export type HarnessTurnEvent =
+  | { type: "stream-start" }
+  | { type: "text-delta"; id: string; delta: string }
+  | { type: "tool-call"; toolCallId: string; toolName: string }
+  | { type: "tool-result"; toolCallId: string; toolName: string; isError: boolean }
+  | { type: "finish"; finishReason: FinishReason };
+
+export type HarnessTurn = {
+  isResume: boolean;
+  stream(input: { prompt: string; abortSignal?: AbortSignal; emit(part: HarnessTurnEvent): void }): Promise<void>;
+  steer?: (text: string) => Promise<void>;
+  exportCheckpoint(): Promise<{
+    type: "resume-session";
+    harnessId: V2Kind;
+    specificationVersion: "harness-v2";
+    data: HarnessAgentNonDurableCheckpoint | { historyOnDisk: true };
+  }>;
+  close(): Promise<void>;
+};
+
+async function readableFilePathRules(
+  readableAttachmentPaths: readonly string[] = [],
+): Promise<Array<{ path: `/${string}`; status: "approved" }>> {
+  const readablePaths = new Set<string>();
+  for (const path of readableAttachmentPaths) {
+    readablePaths.add(path);
+    readablePaths.add(await realpath(path));
+  }
+  return Array.from(readablePaths, (path) => {
+    if (!path.startsWith("/") || path.includes("\0")) {
+      throw new Error("Invalid planning readable path");
+    }
+    return {
+      path: path.replace(/[\\*?\[\]]/gu, "\\$&") as `/${string}`,
+      status: "approved" as const,
+    };
+  });
+}
+
+async function planningBuiltinToolApprovalPolicy(
+  readableAttachmentPaths: readonly string[] = [],
+): Promise<BuiltinToolApprovalPolicy> {
+  return {
+    status: "denied",
+    overrides: {
+      fileReads: {
+        status: "denied",
+        rules: [
+          { path: "$WORKDIR/**", status: "approved" },
+          ...await readableFilePathRules(readableAttachmentPaths),
+        ],
+      },
+    },
+  };
+}
+
+async function attachedReadonlyBuiltinToolApprovalPolicy(
+  readableAttachmentPaths: readonly string[],
+): Promise<BuiltinToolApprovalPolicy> {
+  return {
+    status: "approved",
+    overrides: {
+      fileReads: {
+        status: "denied",
+        rules: [
+          { path: "$WORKDIR/**", status: "approved" },
+          ...await readableFilePathRules(readableAttachmentPaths),
+        ],
+      },
+      fileEdits: {
+        status: "denied",
+        rules: [{ path: "$WORKDIR/**", status: "approved" }],
+      },
+    },
+  };
+}
+
+export async function openHarnessV2Session(options: {
+  harnessId: V2Kind;
+  configuration: Configuration;
+  input: SessionInput;
+  sandbox: ReturnType<typeof createWorkspaceSandbox>;
+  transcriptDir?: string | undefined;
+  approvalPolicy?: BuiltinToolApprovalPolicy;
+  createAgent(tools: ToolSet, approval: BuiltinToolApprovalPolicy): HarnessAgent<HarnessV2, ToolSet>;
+  onClose?: () => void;
+}): Promise<{ session: HarnessTurn; model: string }> {
+  const { harnessId, configuration, input, sandbox, transcriptDir } = options;
+  const { sessionId, model, nativeHistoryPath, readableAttachmentPaths, mcpServers } = configuration;
+  const planning = configuration.collaborationMode === "plan";
+  let mcp: Awaited<ReturnType<typeof connectCoreMcpTools>> | undefined;
+  let cleanup: Promise<void> | undefined;
+  const close = () => {
+    cleanup ??= (async () => {
+      options.onClose?.();
+      await Promise.all([mcp?.close(), sandbox.stop()]);
+    })();
+    return cleanup;
+  };
+  try {
+    const resumeFrom = await readSessionHistory(input.resumeFrom, harnessId, nativeHistoryPath, transcriptDir);
+    const approval = options.approvalPolicy ?? (planning
+      ? await planningBuiltinToolApprovalPolicy(readableAttachmentPaths)
+      : readableAttachmentPaths?.length
+        ? await attachedReadonlyBuiltinToolApprovalPolicy(readableAttachmentPaths)
+        : { status: "approved" as const });
+    if (mcpServers) {
+      mcp = await connectCoreMcpTools({
+        sessionId, workspace: configuration.workspace,
+        server: mcpServers[coreMcpServerKey], signal: input.signal,
+      });
+    }
+    const agent = options.createAgent(mcp?.tools ?? {}, approval);
+    const session = await agent.createSession({
+      sessionId, sandboxId: sessionId, sandboxSession: sandbox,
+      ...(resumeFrom === undefined ? {} : { resumeFrom }),
+    });
+    input.signal.throwIfAborted();
+    let state: "idle" | "running" | "finished" | "closed" = "idle";
+    let cancellation: Promise<void> | undefined;
+    const cancel = () => {
+      cancellation ??= Promise.resolve(agent.cancel({ session })).then(() => undefined).catch(() => undefined);
+      return cancellation;
+    };
+    return {
+      model,
+      session: {
+        isResume: resumeFrom !== undefined,
+        ...(!planning && !configuration.goal && harnessId !== "claude" ? {
+          async steer(text: string) {
+            if (state !== "running") throw new Error("No active turn");
+            await agent.steer({ session, prompt: text });
+          },
+        } : {}),
+        async stream({ prompt, abortSignal, emit }) {
+          if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
+          const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
+          signal.throwIfAborted();
+          state = "running";
+          signal.addEventListener("abort", cancel, { once: true });
+          try {
+            const result = await agent.stream({ session, prompt, abortSignal: signal });
+            emit({ type: "stream-start" });
+            let finishReason: FinishReason | undefined;
+            for await (const part of result.fullStream) {
+              signal.throwIfAborted();
+              switch (part.type) {
+                case "text-delta":
+                  if (part.text) emit({ type: "text-delta", id: part.id, delta: part.text });
+                  break;
+                case "tool-call":
+                  emit({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName });
+                  break;
+                case "tool-result":
+                case "tool-error":
+                case "tool-output-denied":
+                  emit({
+                    type: "tool-result", toolCallId: part.toolCallId,
+                    toolName: part.toolName, isError: part.type !== "tool-result",
+                  });
+                  break;
+                case "tool-approval-request":
+                  if (!part.isAutomatic) throw new Error("Interactive tool approval is unsupported");
+                  break;
+                case "error":
+                  throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
+                case "abort":
+                  throw new Error("Harness turn aborted");
+                case "finish":
+                  finishReason = part.finishReason;
+                  break;
+              }
+            }
+            signal.throwIfAborted();
+            if (!finishReason || finishReason === "error") throw new Error("Incomplete harness turn");
+            emit({ type: "finish", finishReason });
+            state = "finished";
+          } finally {
+            signal.removeEventListener("abort", cancel);
+          }
+        },
+        async exportCheckpoint() {
+          if (state !== "finished") throw new Error("No completed harness turn");
+          state = "closed";
+          try {
+            const checkpoint = await agent.exportCheckpoint({ session, evict: true });
+            if (nativeHistoryPath) await writeSessionHistory(nativeHistoryPath, checkpoint, transcriptDir);
+            return {
+              type: "resume-session", harnessId, specificationVersion: "harness-v2",
+              data: nativeHistoryPath ? { historyOnDisk: true } : checkpoint,
+            };
+          } finally {
+            await close();
+          }
+        },
+        async close() {
+          if (state === "running") await cancel();
+          state = "closed";
+          await close();
+        },
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

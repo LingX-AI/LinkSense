@@ -2489,8 +2489,6 @@ export const zhCN = {
       untilAutoCompact: "距自动压缩 {{tokens}}",
       readyToCompact: "已达到自动压缩阈值",
       compactSession: "压缩会话",
-      piCompactionHint:
-        "Pi 会保留最近的消息。历史消息较少时，可能没有可压缩的内容。",
       compacting: "压缩中…",
       changes: "变更",
       changedFiles_one: "已变更 {{count}} 个文件",
@@ -4473,7 +4471,6 @@ export const zhCN = {
         "支持计划、目标、文件、知识库、LinkSense 工具和工作区命令。",
       unavailable: "当前运行环境不可用。",
       noneAvailable: "当前没有可选的 Agent。请检查执行服务后重新加载此页。",
-      environmentOverride: "默认 Agent 由环境变量指定，不能在此修改。",
       selectionRequired: "请先选择默认 Agent，再开始使用 LinkSense。",
       waitingForAdministrator: "请等待管理员选择默认 Agent 后再创建任务。",
       guideTitle: "现在可以切换默认 Agent 了",

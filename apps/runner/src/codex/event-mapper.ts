@@ -1629,8 +1629,9 @@ function replaceKnownRoots(
   ]
     .flatMap(({ path, replacement }) => {
       if (typeof path !== "string") return [];
-      const normalized = path.replace(/[\\/]+$/u, "");
-      return normalized ? [{ path: normalized, replacement }] : [];
+      let end = path.length;
+      while (end > 0 && (path[end - 1] === "/" || path[end - 1] === "\\")) end--;
+      return end ? [{ path: path.slice(0, end), replacement }] : [];
     })
     .sort((left, right) => right.path.length - left.path.length);
 

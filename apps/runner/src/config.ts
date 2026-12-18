@@ -1,9 +1,7 @@
 import path from "node:path"
 
 import {
-  DEFAULT_AI_HARNESS,
   DEFAULT_WORKER_READY_TIMEOUT_SECONDS,
-  aiHarnessKindSchema,
 } from "@linksense/shared"
 import { z } from "zod"
 
@@ -80,7 +78,6 @@ const runnerConfigSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     CODEX_BIN: z.string().trim().min(1).default("codex"),
-    LINKSENSE_AI_HARNESS: aiHarnessKindSchema.default(DEFAULT_AI_HARNESS),
     LINKSENSE_RUNNER_MODE: z
       .enum(["controller", "worker", "standalone"])
       .default("standalone"),

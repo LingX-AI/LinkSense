@@ -68,6 +68,35 @@ describe("separate signed Agent downloads", () => {
     await restarted.ensure(version, "codex")
     expect(request).toHaveBeenCalledTimes(2)
     expect(await restarted.installed(version)).toEqual(["codex"])
+    await expect(restarted.ensure(version, "ai-sdk")).rejects.toThrow("Unknown Agent package")
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it("reports actual bytes, total size, speed and verification progress", async () => {
+    const { store, archive } = await fixture()
+    const progress: AgentPackageDownloadProgress[] = []
+    await store.ensure(version, "codex", (value) => progress.push(value))
+    expect(progress[0]).toMatchObject({
+      phase: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: archive.length,
+      bytes_per_second: 0,
+    })
+    expect(
+      progress.some(
+        (value) =>
+          value.phase === "downloading" &&
+          value.downloaded_bytes === archive.length &&
+          Number.isInteger(value.bytes_per_second) &&
+          value.bytes_per_second >= 0
+      )
+    ).toBe(true)
+    expect(progress.at(-1)).toEqual({
+      phase: "verifying",
+      downloaded_bytes: archive.length,
+      total_bytes: archive.length,
+      bytes_per_second: 0,
+    })
   })
 
   it("installs the signed Claude executable independently of Codex and Pi", async () => {
@@ -103,33 +132,6 @@ describe("separate signed Agent downloads", () => {
     Reflect.deleteProperty(manifest.files.arm64, "claude")
     await expect(store.ensure(version, "codex")).rejects.toThrow()
     expect(await store.installed(version)).toEqual([])
-  })
-
-  it("reports actual bytes, total size, speed and verification progress", async () => {
-    const { store, archive } = await fixture()
-    const progress: AgentPackageDownloadProgress[] = []
-    await store.ensure(version, "codex", (value) => progress.push(value))
-    expect(progress[0]).toMatchObject({
-      phase: "downloading",
-      downloaded_bytes: 0,
-      total_bytes: archive.length,
-      bytes_per_second: 0,
-    })
-    expect(
-      progress.some(
-        (value) =>
-          value.phase === "downloading" &&
-          value.downloaded_bytes === archive.length &&
-          Number.isInteger(value.bytes_per_second) &&
-          value.bytes_per_second >= 0
-      )
-    ).toBe(true)
-    expect(progress.at(-1)).toEqual({
-      phase: "verifying",
-      downloaded_bytes: archive.length,
-      total_bytes: archive.length,
-      bytes_per_second: 0,
-    })
   })
 
   it("uses GitHub directly when the Controller was built without a CDN domain", async () => {

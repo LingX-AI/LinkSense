@@ -50,9 +50,11 @@ const responseContent = z.discriminatedUnion("type", [
 const responseOutput = z.union([z.string(), z.array(responseContent).max(256)]);
 const responseItem = z.discriminatedUnion("type", [
   z.strictObject({
-    type: z.literal("message"), id: identifier.optional(),
+    // The stateless Responses clients in the Vercel harness can omit the message tag.
+    type: z.literal("message").optional(), id: identifier.optional(),
     role: z.enum(["system", "developer", "user", "assistant"]),
-    content: z.array(responseContent).max(256), phase: identifier.optional(), status: identifier.optional(),
+    content: z.union([z.string(), z.array(responseContent).max(256)]),
+    phase: identifier.optional(), status: identifier.optional(),
   }),
   z.strictObject({
     type: z.literal("function_call"), id: identifier.optional(),

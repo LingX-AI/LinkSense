@@ -241,7 +241,6 @@ export const admin = {
       "Prend en charge les plans, les objectifs, les fichiers, les bases de connaissances, les outils LinkSense et les commandes de l’espace de travail.",
     unavailable: "Indisponible dans l’environnement d’exécution actuel.",
     noneAvailable: "Aucun agent n’est disponible. Vérifiez le service d’exécution, puis rechargez cette page.",
-    environmentOverride: "Une variable d’environnement définit l’agent par défaut. Vous ne pouvez pas le modifier ici.",
     selectionRequired: "Choisissez un agent par défaut avant de commencer à utiliser LinkSense.",
     waitingForAdministrator:
       "Vous pourrez créer des tâches dès qu’un administrateur aura choisi un agent par défaut.",

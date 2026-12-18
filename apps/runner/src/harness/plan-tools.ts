@@ -30,7 +30,17 @@ export function harnessPlanEnvironment(environment: Record<string, string>): Rec
   };
 }
 
+const planCoreToolNames = harnessPlanModules.flatMap(module =>
+  module.toolNames.map(name => `${coreMcpServerKey}__${name}`));
+
 export const harnessPlanToolNames: ReadonlySet<string> = new Set([
-  "read", "grep", "glob", "find", "ls",
-  ...harnessPlanModules.flatMap(module => module.toolNames.map(name => `mcp__${coreMcpServerKey}__${name}`)),
+  "read", "readFile", "grep", "glob", "find", "ls",
+  "Read", "Glob", "Grep",
+  ...planCoreToolNames.map(name => `mcp__${name}`),
+]);
+
+export const codexPlanToolNames: ReadonlySet<string> = new Set([
+  "readFile",
+  // The Codex adapter changes the reserved mcp__ host-tool prefix to mcp_.
+  ...planCoreToolNames.map(name => `mcp_${name}`),
 ]);

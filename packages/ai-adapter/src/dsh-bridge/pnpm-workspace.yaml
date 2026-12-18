@@ -9,27 +9,27 @@ allowBuilds:
 
 overrides:
   # LinkSense only launches the ACP profile. Review excluded CLI bundles on each upgrade.
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-web-app": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-sdk-app": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-sdk-minimal": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-sdk-preset": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-experimental-voice-input-bundle": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-read-aloud-bundle": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-experimental-inspector-profile": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-skill-office": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-office-frame-forwarding-bundle": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-cua-mcp": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-client-ui-agent-preset": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-client-ui-cordis": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-client-ui-connectors": "-"
-  "@deepseek-ai/dsh@0.3.0-rc.2>@deepseek-ai/dsh-client-ui-exec-host": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-web-app": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-sdk-app": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-sdk-minimal": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-sdk-preset": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-experimental-voice-input-bundle": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-read-aloud-bundle": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-experimental-inspector-profile": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-skill-office": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-office-frame-forwarding-bundle": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-cua-mcp": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-client-ui-agent-preset": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-client-ui-cordis": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-client-ui-connectors": "-"
+  "@deepseek-ai/dsh@0.3.0-rc.4>@deepseek-ai/dsh-client-ui-exec-host": "-"
   # The ACP profile does not mount skills or the CLI's archive downloader.
-  "@deepseek-ai/dsh-base@0.3.0-rc.2>@deepseek-ai/dsh-upstream-skills": "-"
+  "@deepseek-ai/dsh-base@0.3.0-rc.4>@deepseek-ai/dsh-upstream-skills": "-"
   # GHSA-6prh-2h8m-c8cw. Keep the MCP client and its exact core dependency in sync.
-  "@deepseek-ai/dsh-mcp-client@0.3.0-rc.2>@modelcontextprotocol/client": "2.3.0"
-  "@deepseek-ai/dsh-mcp-client@0.3.0-rc.2>@modelcontextprotocol/core": "2.3.0"
+  "@deepseek-ai/dsh-mcp-client@0.3.0-rc.4>@modelcontextprotocol/client": "2.3.0"
+  "@deepseek-ai/dsh-mcp-client@0.3.0-rc.4>@modelcontextprotocol/core": "2.3.0"
   "undici@>=8.0.0 <8.14.1": "8.14.1"
   "ws@>=8.0.0 <8.23.2": "8.23.2"
 
 patchedDependencies:
-  "@deepseek-ai/dsh-acp@0.3.0-rc.2": ./@deepseek-ai__dsh-acp@0.3.0-rc.2.patch
+  "@deepseek-ai/dsh-acp@0.3.0-rc.4": ./@deepseek-ai__dsh-acp@0.3.0-rc.4.patch

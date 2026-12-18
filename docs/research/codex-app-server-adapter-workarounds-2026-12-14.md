@@ -2,7 +2,7 @@
 
 2026-12-14 · PR #132 · 调研基线 [6b95cde8][base] · 候选运行时 0.2.2
 
-**保留原生 Codex 执行路径。** 已按实际二进制的上限减少上下文分片，并让 Codex 直接按目标回合分叉。两项改动都能随 Worker 独立交付。把整个进程池搬到 `@linksense/ai-adapter` 不会扩大独立更新的范围。
+> 2026-12-18 更新：生产 Codex 回合已切换到 Vercel `@ai-sdk/harness-codex` 2.0.6。下文保留此前原生 app-server 的调研证据；当前实现边界以「Codex 统一采用 Vercel Harness」一节为准。
 
 ## 哪些代码随什么更新
 
@@ -49,6 +49,21 @@
 - **网关额度**。HTTP 429 仅在同时匹配[原生错误类型和代码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md#L1127-L1135) 时交给 Codex 生成提示。v31 事件继续使用 `usageLimitExceeded`，让旧 API 和回退后的 Worker 能消费待投递事件。原生历史保留 `gatewaySpendLimitExceeded`，重试和终态取自原生通知。
 - **历史与恢复**。实测 40,001 字节仍截断，同一 `clientUserMessageId` 仍可产生两个回合，手动压缩仍需等通知。保留现有分片、幂等和通知关联。新增的 `thread/images/read` 依赖分页读取生成的引用，当前 `thread/read` 调用不生成此类引用。
 - **其他适配器**。Pi 1.10.0 的短历史压缩仍以异常表示，Vercel Pi 1.0.214 仍丢弃压缩结果，保留摘要校验。DeepSeek Harness 0.3.0-rc.2 直接使用 Vercel ACP 的手动压缩能力声明。未打补丁的 ACP 在模型结束前没有输出文本，也未提供工具原名字段，保留流式输出补丁并补入标准 `name`。私有配置继续限制 Plan 写入与 Goal 轮次。
+
+## 2026-12-18 复核：Vercel Harness 2
+
+本轮把 Runner 的多 Agent 适配统一到 Vercel AI SDK Harness 2.0.6。其中 AI SDK、Pi、Claude Code 和 Codex 使用官方适配包，DeepSeek Harness 保留 LinkSense 自建的 ACP 适配。当前锁定的是 `@ai-sdk/harness-ai-sdk` 1.0.6、`ai` 7.1.14、`@ai-sdk/openai` 4.0.140、`@ai-sdk/harness-codex` / `harness-pi` / `harness-claude-code` 2.0.6、`@ai-sdk/harness-acp` 1.0.158，以及 DeepSeek ACP 0.3.0-rc.4。
+
+- **AI SDK 接入**。新增 `ai-sdk` Agent，通过 `HarnessAgent`、工作区沙箱和宿主侧 MCP 工具桥接接入模型网关。`@ai-sdk/harness-ai-sdk` 1.0.6 通过全局默认 provider 解析 OpenAI 兼容模型，因此当前用进程内 `AI_SDK_DEFAULT_PROVIDER` 绑定 LinkSense 网关，并在会话结束时恢复。该进程隔离只让一个子进程承载一个会话；若以后在同一进程并发运行多条会话，需要改为显式 provider 注入。Plan 只开放只读内置工具和核心工具，Goal 由 LinkSense 管理，运行中补充消息由官方 `steer` 处理，手动压缩不开放。
+- **Pi 升级**。迁移到 `@ai-sdk/harness-pi` 2.0.6 和 `HarnessAgent`，模型仍通过 LinkSense 的 OpenAI Responses 网关调用。2.0.6 重建自定义模型时遗漏 `thinkingLevelMap`，会让 `xhigh` / `max` 被降级，因此保留 [Pi 补丁](../../patches/@ai-sdk__harness-pi@2.0.6.patch)。2.0.6 不再提供可用的手动压缩语义，LinkSense 将 Pi 的 `compact` 能力标记为不支持，并移除任务面板、slash 菜单和提交入口中的压缩操作；历史压缩事件仍可读取。运行中补充消息继续使用官方 steering。
+- **Claude Code 升级**。改用 `@ai-sdk/harness-claude-code` 2.0.6 和 `HarnessAgent`，Claude Agent SDK 锁定 0.3.352。官方适配器原本会在每个沙箱中执行 `npm install` 来安装 Claude Code；[补丁](../../patches/@ai-sdk__harness-claude-code@2.0.6.patch)改为解析 Runner 已打包的原生可执行文件，避免回合内联网安装，并把 `settingsDelivery` 固定为 `initialize`，防止内联设置进入进程命令行。网关 token 以占位符进入 Claude CLI，沙箱请求代理再替换为目标凭据；会话的 Claude 原生 transcript 随 checkpoint 归档和恢复，以保留重启后的续聊能力。Plan 与 Goal 由 LinkSense 管理，运行中 steering 和手动压缩不开放。
+- **Plan 文件边界**。AI SDK、Pi 和 Claude Code 的 Plan 只暴露官方只读文件工具及获准的只读核心工具。`builtinToolApprovalPolicy.fileReads` 只允许工作区和显式传入的附件路径，同时校验词法路径与 `realpath`，因此工作区内的符号链接不能绕到其他文件。普通模式带外部附件时，回退策略只允许在任务工作区编辑、附件保持只读。官方适配器没有为 `grep` / `glob` 提供同等路径策略，因此这些搜索工具不在 Plan 中暴露。
+- **长会话检查点**。Codex、Pi、AI SDK 与 Claude Code 把 V2 的完整 `HarnessAgent` checkpoint 写入每轮私有历史文件，Codex 与 Claude Code 同时封装原生 transcript。Runner 只保存小收据并把历史追加到已完成回合记录，恢复时先还原历史文件。Runner 仍接受此前的小型内联 checkpoint，避免升级中断已有任务。
+- **Codex 统一采用 Vercel Harness**。依赖已升级到 `@ai-sdk/harness-codex` 2.0.6，并通过 [补丁](../../patches/@ai-sdk__harness-codex@2.0.6.patch)对齐 Worker 打包的 Codex CLI 0.179.0。补丁移除该适配器在任务沙箱内执行 `npm install` 的引导步骤，直接使用 `CODEX_BIN` 指向的已校验二进制。项目路径按完整键传递，避免点号被拆成嵌套配置。Harness 的类型声明补丁只对齐 `exactOptionalPropertyTypes` 下的 `canonicalTool`，不改运行逻辑。Runner 的 start、steer、interrupt 和恢复状态全部进入 `HarnessRuntime`，不再由 `AppServerProcessPool` 启动 Codex turn。模型请求经本地占位凭据代理访问 LinkSense 网关。Plan 和 Goal 由 LinkSense 管理，运行中补充消息使用官方 steering。2.0.6 的适配器明确不提供手动压缩；开启原生子 Agent 又要求全放行内置工具并关闭工具过滤，也没有当前详情 API 可等价承载，因此两者均不开放。旧原生会话在 V2 中首次使用时只读迁移历史为会话上下文并建立新的 V2 checkpoint；旧 thread/turn ID 不再继续执行。原生分叉、重新生成和预热线程入口也已停用，历史消息仍可读取。
+- **公共知识库同样迁移**。公共知识库使用同一 `openCodexSession`，逐操作保存 V2 checkpoint，并沿用已经脱敏的公共进度事件契约。模型网关继续以无工具策略过滤推理请求；Codex 内置工具由 V2 适配器的审批策略全部拒绝。注册的公开 Skill 只写入该访客的临时工作区，下一次任务前清除，不进入其他访客目录。
+- **DeepSeek Harness**。ACP 适配器更新到 0.3.0-rc.4；核对 `lib/index.js` 后，原有流式输出和工具原名字段补丁仍适用于 rc.4。DSH 的 Plan 与 Goal 继续使用原生插件，steering 和手动压缩不开放。
+
+安装器与 Compose 不再接收或保存 Agent 环境变量，发布清单也不再声明各 Agent 的安装标记。首次管理员初始化后在后台选择默认 Agent，选择结果保存在数据库；已有数据库选择在升级时继续生效，未保存过选择的管理员需要完成首次选择。旧 `.env` 中的 `LINKSENSE_INSTALLED_AI_HARNESS` 在严格校验时被忽略，并在配置重写时移除。AI SDK、Codex、Pi、Claude Code 和 DeepSeek Harness 由同一 Controller/Worker 按请求准备并运行。
 
 ## 如何复核
 

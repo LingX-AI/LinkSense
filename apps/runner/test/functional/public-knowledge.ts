@@ -13,7 +13,7 @@ import { CODEX_SCHEMA_VERSION } from "../../src/codex/protocol.js";
 
 // Real pinned Codex, temporary state and a loopback inference fixture only.
 // No workspace .env, business data, external model or paid request is used.
-const root = await mkdtemp(join(tmpdir(), "linksense-public-native-"));
+const root = await mkdtemp(join(tmpdir(), "linksense-public-v2-"));
 const command = process.env.CODEX_BIN ?? "codex";
 const version = await promisify(execFile)(command, ["--version"]);
 assert.equal(version.stdout.trim(), `codex-cli ${CODEX_SCHEMA_VERSION}`);
@@ -139,7 +139,6 @@ const address = server.address();
 assert(address && typeof address !== "string");
 const runtime = new PublicKnowledgeRuntime({
   root,
-  command,
   logger: pino({ level: process.env.LOG_LEVEL ?? "silent" }),
   timeoutMs: 30_000,
 });
@@ -200,7 +199,9 @@ try {
         deadline = setTimeout(
           () =>
             reject(
-              new Error("native progress did not arrive before completion"),
+              new Error(
+                `Vercel Harness progress did not arrive before completion: ${JSON.stringify(progress)}`,
+              ),
             ),
           10_000,
         );
@@ -225,7 +226,7 @@ try {
   assert(first.threadId);
   assert(
     JSON.stringify(requests[0]).includes("SKILL_GUIDANCE_MARKER_789"),
-    "Selected native Skill instructions must reach inference",
+    "Selected V2 Skill instructions must reach inference",
   );
   const second = await runtime.run(input(b, "VISITOR_B_ONLY_456"));
   assert.equal(second.status, "completed");
@@ -258,7 +259,6 @@ try {
   );
   const differentRuntime = new PublicKnowledgeRuntime({
     root,
-    command,
     logger: pino({ level: "silent" }),
     timeoutMs: 30_000,
   });
@@ -281,7 +281,7 @@ try {
   assert.equal(
     invalidSkill.status,
     "failed",
-    "Invalid native Skill metadata must fail closed",
+    "Invalid V2 Skill metadata must fail closed",
   );
   assert.equal(
     requests.length,
@@ -300,7 +300,7 @@ try {
   }
   assert.deepEqual(failures, []);
   console.log(
-    "PASS: live output before inference completion, native selected Skill injection, independent threads, continuation, restart recovery, durable idempotency, tool denial and result isolation",
+    "PASS: live output before inference completion, selected Skill injection, independent threads, continuation, restart recovery, durable idempotency, tool denial and result isolation",
   );
 } finally {
   await runtime.close();

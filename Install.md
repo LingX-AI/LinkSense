@@ -172,15 +172,18 @@ whole user environment. If sudo policy refuses this, report the blocker and have
 the host administrator configure the elevated environment's proxy. Updated Linux
 management launchers use the same proxy allowlist for diagnostics and upgrades.
 
-### Choose the agent runtime at installation
+### Choose the default Agent after installation
 
 For a new Core or Full installation, open the site and create the first
-administrator. Choose Codex, Pi, or DeepSeek Harness, then configure a
-default chat model and test the connection. The setup resumes from saved
-settings if interrupted. No Agent environment variable is required.
+administrator. Choose Codex, Pi, DeepSeek Harness, Claude Agent, or AI SDK, then
+configure a default chat model and test the connection. The setup resumes from
+saved settings if interrupted. Installers do not choose an Agent. The administrator's selection is stored in the database.
 
 The release Worker contains the shared execution service. On first use, the
-Controller downloads only the requested Agent for its Linux architecture.
+Controller downloads only the requested packaged Agent for its Linux
+architecture. Codex, Pi, DeepSeek Harness, and Claude Agent use signed
+packages. AI SDK is included with the Runner and passes its startup probe
+without a separate download.
 Allow outbound HTTPS to the CDN hostname in the Controller image's
 `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` and to `github.com`,
 `release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
@@ -192,43 +195,39 @@ package read-only and tests startup before saving your choice. If preparation
 fails, restore connectivity and retry in the same screen. Cached packages are
 reused across restarts. No CLI or package manager setup is required on the host.
 
-All three Agents stream replies, accept follow-up messages, and can be cancelled.
-Pi and DeepSeek Harness can read and write files and run commands in the task
-workspace. All three support attachments, knowledge-base selection, file
-delivery, web search, image generation, sites, and application development.
-Actions that need an in-chat confirmation form, such as deleting or publishing
-a site, return an explicit error on Pi and DeepSeek Harness. Personal Skills,
-personal MCP servers, scheduled automations, side chats and forking still
-require Codex. DeepSeek Harness is a preview.
+All five Agents stream replies, accept follow-up messages, and can be
+cancelled. Pi, DeepSeek Harness, and AI SDK can read and write task files and
+run commands. Claude Code can read, search, edit, and write task files.
+Codex supports shell commands on ordinary turns without external attachments.
+With external attachments, it can read the permitted files and edit the task workspace. All
+five receive the permitted LinkSense core tools for attachments, knowledge
+selection, file delivery, sites, and application development. Personal MCP
+servers are not passed into the Vercel Harness sessions. Scheduled automations
+and side chats use ordinary task context. Native thread forking and message
+regeneration are unavailable after the Codex V2 migration. DeepSeek Harness is
+a preview.
 
-Codex and Pi support steering and manual context compaction. In an ordinary
-running Pi task you can steer with text. A new attachment or knowledge-base
-selection requires a queued turn. To compact a Pi session, wait for a normal
-turn to finish and close any unfinished Goal. Pi keeps recent messages and
-may decline to compact short conversations. A failed compaction leaves the
-prior history available. DeepSeek Harness queues follow-ups and does not
-offer manual compaction through its current ACP session.
+Codex, Pi, and AI SDK support steering during an ordinary running task.
+Manual context compaction is not exposed by the current Vercel Harness V2
+integration. A new attachment or knowledge-base selection still requires a
+queued turn.
 
-For ordinary tasks all three Agents offer **Plan mode** and **Goal** in the
-composer. Pi uses native tool restrictions and LinkSense-managed Goal rounds.
-DeepSeek Harness uses its native Plan and Goal plugins. Plans on Pi and
-DeepSeek Harness can read the workspace and selected
-attachments and use the permitted read-only LinkSense tools. Review the
+For ordinary tasks all five Agents offer **Plan mode** and **Goal** in the
+composer. Codex, Pi, Claude Agent, and AI SDK use LinkSense-managed Plan tool
+restrictions and Goal rounds. DeepSeek Harness uses its native Plan and Goal
+behavior. Plans can use the permitted read-only LinkSense tools. Review the
 proposal, suggest changes, or explicitly approve implementation. Skipping a
-proposal keeps Plan mode on. Exiting returns to ordinary chat without executing
-it. A Goal can run up to eight rounds per start or manual resume on these two
-Agents. The budget is checked between rounds, so a single round can exceed
-it. Edit the Goal to raise or remove its token budget. Pause, edit, and clear
-request interruption of any active Goal round. An ambiguous result requires
-attention before another round can start.
+proposal keeps Plan mode on. Exiting returns to ordinary chat without
+executing it. Goal budgets are checked between rounds, so a single round can
+exceed the budget. Edit the Goal
+to raise or remove its token budget. Pause, edit, and clear request
+interruption of any active Goal round. An ambiguous result requires attention
+before another round can start.
 
-After an upgrade, existing installations skip setup and retain the saved
-default, falling back to the installed `LINKSENSE_AI_HARNESS` value or Codex.
-The Controller prepares that Agent automatically. When rerunning an installer,
-preserve any existing installation override. Administrators upgrading from a
-single-Agent installation see a guide with the current default and a link to
-settings. Closing the guide or following the link dismisses it for that
-administrator in that browser without changing the default. Switch under
+Upgrades retain the saved default. If no Agent has been saved yet, an
+administrator selects one before new tasks can run. The Controller prepares
+the selected Agent automatically. Rerunning the installer preserves the
+saved selection. Switch under
 **Settings → Administration → Default Agent**. New tasks use the new default.
 Existing tasks keep their original Agent and download its package if needed.
 
@@ -248,7 +247,7 @@ and retains the update preferences. Older installations need a product upgrade
 to gain this feature. Host development and installations without a verification
 key display the bundled versions in read-only mode.
 
-Host development (`pnpm dev:host`) offers the same three Agents. On first start
+Host development (`pnpm dev:host`) offers the same five Agents. On first start
 it installs the pinned DeepSeek Harness version under
 `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it while the pin is unchanged.
 That runtime runs as your own user without container isolation, like every

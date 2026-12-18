@@ -28,7 +28,10 @@ const image = z.object({
   }),
 });
 const callId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/u);
-const toolName = z.string().refine(name => availableTools.has(name));
+const hostToolPrefix = "mcp__harness__";
+const normalizeClaudeToolName = (name: string): string =>
+  name.startsWith(hostToolPrefix) ? name.slice(hostToolPrefix.length) : name;
+const toolName = z.string().refine(name => availableTools.has(normalizeClaudeToolName(name)));
 const argumentsSchema = z.record(z.string(), z.unknown());
 const toolUse = z.object({ type: z.literal("tool_use"), id: callId, name: toolName, input: argumentsSchema });
 const toolResult = z.object({
@@ -113,7 +116,11 @@ export function claudeMessagesRequest(
   if (!result.success || (!countOnly && !result.data.max_tokens)) return null;
   const { model, messages, system, stream, max_tokens, tools, tool_choice, temperature, top_p } = result.data;
   const instructions = typeof system === "string" ? system : system?.map(block => block.text).join("\n\n");
-  const functions = tools.filter(({ name }) => !planning || planTools.has(name)).map(tool => ({
+  const functions = tools.filter(({ name }) =>
+    !planning ||
+    planTools.has(name) ||
+    planTools.has(normalizeClaudeToolName(name))
+  ).map(tool => ({
     type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema,
     ...(tool.strict !== undefined ? { strict: tool.strict } : {}),
   }));

@@ -1,6 +1,10 @@
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { encode } from "gpt-tokenizer/encoding/o200k_base"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
+import { coreToolEndpoints, coreToolEnvironment, issueCoreToolTokens } from "../src/core-tool-authorization.js"
 import {
   coreMcpModuleRegistry,
   coreMcpToolNamesFor,
@@ -11,6 +15,39 @@ const conversationId = "01900000-0000-7000-8000-000000000001"
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("declares Codex's default catalog in Plan while refusing writes and hiding the user form", async () => {
+    const client = new Client({ name: "core-catalog-fixture", version: "1" })
+    const environment = coreToolEnvironment({
+      conversationId,
+      collaborationMode: "plan",
+      endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+      tokens: issueCoreToolTokens(),
+      knowledgeSearchTimeoutMs: 1_000,
+    })
+    try {
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", import.meta.resolve("tsx"), "--conditions=development",
+          fileURLToPath(new URL("../src/mcp/core-service-server.ts", import.meta.url))],
+        env: {
+          ...environment,
+          LINKSENSE_CORE_TOOL_PROFILE: "harness",
+          LINKSENSE_CORE_TOOL_CATALOG: "default",
+          LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        },
+      }))
+      const { tools } = await client.listTools()
+      expect(tools.map(tool => tool.name).sort()).toEqual(
+        coreMcpToolNamesFor("default").filter(name => name !== "request_user_form").sort(),
+      )
+      await expect(client.callTool({ name: "register_artifact", arguments: {
+        workspace_relative_path: "note.txt", display_name: "note.txt",
+      } })).rejects.toThrow("Core MCP tool is unavailable: register_artifact")
+    } finally {
+      await client.close()
+    }
+  })
+
   it("does not mount write or unrestricted modules with read-only harness credentials", async () => {
     const registry = createCoreMcpRegistry({
       environment: {

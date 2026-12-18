@@ -15,8 +15,8 @@ const root = path.resolve(import.meta.dirname, "..")
 const volumeNames = ["postgres", "redis", "minio", "user-data", "backups", "elasticsearch", "tokenizer"].map(name => `linksense-${name}`)
 const networkNames = ["linksense-internal", "linksense-worker-control", "linksense-worker-egress", "linksense-knowledge-internal"]
 const secretKey = /PASSWORD|SECRET|TOKEN|(?:^|_)KEY(?:_ID)?$|^DATABASE_URL$|^REDIS_URL$|^DOCLING_REDIS_URL$/u
-const resourceKey = /^LINKSENSE_(?:INSTALLED_AI_HARNESS|CPU_QUOTA_MODE|(?:API|RUNNER|POSTGRES|REDIS|MINIO|WORKER|ELASTICSEARCH)_MEMORY_MB|(?:API|RUNNER)_NODE_OPTIONS|MAX_CONCURRENT_CONVERSATIONS|RUNNER_APP_SERVER_PROCESS_LIMIT|(?:CODEX_APP_SERVER|WORKER)_IDLE_TTL_SECONDS|KB_[A-Z]+_CONCURRENCY)$/u
-const harnessKinds = ["codex", "pi", "dsh", "claude"]
+const resourceKey = /^LINKSENSE_(?:CPU_QUOTA_MODE|(?:API|RUNNER|POSTGRES|REDIS|MINIO|WORKER|ELASTICSEARCH)_MEMORY_MB|(?:API|RUNNER)_NODE_OPTIONS|MAX_CONCURRENT_CONVERSATIONS|RUNNER_APP_SERVER_PROCESS_LIMIT|(?:CODEX_APP_SERVER|WORKER)_IDLE_TTL_SECONDS|KB_[A-Z]+_CONCURRENCY)$/u
+const harnessKinds = ["codex", "pi", "dsh", "claude", "ai-sdk"]
 const hash = value => createHash("sha256").update(value).digest("hex")
 
 export async function readSystemCaBundle(paths = process.env.SSL_CERT_FILE
@@ -189,14 +189,21 @@ export function assertCleanDaemon({ containers, volumes, networks }) {
   assert.ok(networks.trim().split(/\s+/u).every(name => ["", "bridge", "host", "none"].includes(name)), "Installation smoke tests refuse existing custom networks")
 }
 
-function supportsHarness(manifest, harness) {
-  return harness === "codex" || (harnessKinds.includes(harness) && manifest.RESOURCE_AI_HARNESS_FORMAT === "1" &&
-    (harness !== "claude" || manifest.RESOURCE_CLAUDE_HARNESS === "1"))
+function bootstrapHarness({ ai_harness: harness, initial_setup_required, default_ai_harness_selection_required }) {
+  if (harness === undefined && initial_setup_required === undefined &&
+      default_ai_harness_selection_required === undefined) return undefined
+  assert.ok(harnessKinds.includes(harness), "The bootstrap agent runtime is invalid")
+  return harness
+}
+
+export async function installedAgentBootstrap(request, installerTest) {
+  // A locally rebuilt API in the installer-only suite still uses the published Worker.
+  if (installerTest?.localImages?.api) return undefined
+  const bootstrap = await request("/system/bootstrap")
+  return bootstrapHarness(bootstrap) === undefined ? undefined : bootstrap
 }
 
 export function verifyInstalledContainers(containers, manifest, edition, harness = "codex") {
-  const supportsHarnessSelection = manifest.RESOURCE_AI_HARNESS_FORMAT === "1"
-  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
   const roles = { api: "LINKSENSE_API", web: "LINKSENSE_WEB", runner: "LINKSENSE_RUNNER", migrate: "LINKSENSE_MIGRATE", "worker-image": "LINKSENSE_WORKER", "user-data-init": "BUSYBOX", postgres: "POSTGRES", redis: "REDIS", minio: "MINIO", "minio-init": "MINIO_CLIENT", gateway: "GATEWAY" }
   if (edition === "full") Object.assign(roles, { elasticsearch: "ELASTICSEARCH", "elasticsearch-init": "ELASTICSEARCH", "docling-api": "DOCLING", "docling-worker": "DOCLING" })
   const serviceName = container => container.Config.Labels["com.docker.compose.service"]
@@ -204,9 +211,11 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
   for (const container of containers) {
     const service = serviceName(container)
     assert.equal(container.Config.Image, manifest[`IMAGE_${roles[service]}`], `Unexpected ${service} image`)
-    if (supportsHarnessSelection && (service === "api" || service === "runner")) {
-      assert.deepEqual(container.Config.Env?.filter(value => value.startsWith("LINKSENSE_AI_HARNESS=")),
-        [`LINKSENSE_AI_HARNESS=${harness}`], `${service} agent runtime differs from the requested installation`)
+    if (service === "api" || service === "runner") {
+      const selected = container.Config.Env?.filter(value => /^LINKSENSE_(?:INSTALLED_)?AI_HARNESS=/u.test(value)) ?? []
+      assert.deepEqual(selected,
+        manifest.RESOURCE_AI_HARNESS_FORMAT === "1" ? [`LINKSENSE_AI_HARNESS=${harness}`] : [],
+        `${service} agent runtime must come from the saved system setting`)
     }
     if (["migrate", "minio-init", "user-data-init", "worker-image", "elasticsearch-init"].includes(service)) {
       assert.equal(container.State.Status, "exited", `${service} has not completed`)
@@ -216,12 +225,38 @@ export function verifyInstalledContainers(containers, manifest, edition, harness
   }
 }
 
-export async function verifyInstalledReadiness(request, manifest, harness) {
-  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
+export async function verifyInstalledReadiness(request, harness, { allowPendingSetup = false } = {}) {
   await request("/system/health/ready")
-  if (manifest.RESOURCE_AI_HARNESS_FORMAT !== "1") return
   const bootstrap = await request("/system/bootstrap")
-  assert.ok(bootstrap?.ai_harness === harness, "The bootstrap agent runtime differs from the requested installation")
+  if (!bootstrap.initialized) return
+  const pending = bootstrap.initial_setup_required === true || bootstrap.default_ai_harness_selection_required === true
+  if (pending && allowPendingSetup) return
+  assert.ok(!pending, "The installation still requires Agent or model setup")
+  assert.equal(bootstrapHarness(bootstrap) ?? "codex", harness, "The bootstrap agent runtime differs from the saved setting")
+}
+
+export async function configureInstalledHarness(request, token, harness, bootstrap, { requireSetup = false } = {}) {
+  const current = bootstrapHarness(bootstrap)
+  assert.ok(current, "The installed API does not expose Agent settings")
+  const setup = bootstrap.initial_setup_required === true
+  const selectionRequired = bootstrap.default_ai_harness_selection_required === true
+  if (requireSetup) assert.ok(setup && selectionRequired, "Fresh administrator setup must require an Agent selection")
+  if (setup || selectionRequired || current !== harness) {
+    const expires = performance.now() + 15 * 60_000
+    for (let start = true; ; start = false) {
+      const progress = await request("/admin/ai-harness-settings/prepare", {
+        method: "POST", token, body: { harness, start },
+      })
+      if (progress.status === "ready") break
+      assert.equal(progress.status, "preparing", "Agent package preparation failed")
+      assert.ok(performance.now() < expires, "Agent package preparation timed out")
+      await delay(1000)
+    }
+    const saved = await request("/admin/ai-harness-settings", { method: "PUT", token, body: { harness } })
+    assert.equal(saved.selected, harness, "Administrator Agent selection was not retained")
+    assert.equal(saved.selection_required, false, "Administrator Agent selection is still required")
+  }
+  return setup
 }
 
 export function verifyInstalledResources(containers, env) {
@@ -239,14 +274,13 @@ export function verifyInstalledResources(containers, env) {
 }
 
 export function verifyInstalledWorker(containers, manifest, harness) {
-  const supportsHarnessSelection = manifest.RESOURCE_AI_HARNESS_FORMAT === "1"
-  assert.ok(supportsHarness(manifest, harness), "Release does not support the requested agent runtime")
   assert.equal(containers.length, 1, "Expected exactly one Worker for the verification account")
   const [worker] = containers
   assert.equal(worker.Config.Image, manifest.IMAGE_LINKSENSE_WORKER, "The verification turn ran on an unexpected Worker image")
   assert.equal(worker.State.Status, "running", "The verification Worker's container is not running")
-  assert.deepEqual(worker.Config.Env.filter(value => value.startsWith("LINKSENSE_AI_HARNESS=")),
-    supportsHarnessSelection ? [`LINKSENSE_AI_HARNESS=${harness}`] : [], "The verification Worker's runtime did not match the installation")
+  assert.deepEqual(worker.Config.Env.filter(value => /^LINKSENSE_(?:INSTALLED_)?AI_HARNESS=/u.test(value)),
+    manifest.RESOURCE_AI_HARNESS_FORMAT === "1" ? [`LINKSENSE_AI_HARNESS=${harness}`] : [],
+    "The verification Worker's runtime must follow the selected conversation")
 }
 
 function assertHarnessReply(messages, turnId, reply) {
@@ -289,14 +323,14 @@ async function assertLiveHarnessText(request, conversationId, turnId, token) {
   }
 }
 
-export async function verifyHarnessTurns(request, token, harness, id, { afterFirstTurn, assertModelCancelled } = {}) {
-  const { id: conversationId, ai_harness: createdHarness = "codex" } = await request("/conversations", { body: {}, token, status: 201 })
+export async function verifyHarnessTurns(request, token, harness, id, { afterFirstTurn, assertModelCancelled, legacyCodex = false } = {}) {
+  const { id: conversationId, ai_harness: createdHarness } = await request("/conversations", { body: {}, token, status: 201 })
   assert.equal(createdHarness, harness, "The conversation agent differs from the requested installation")
   assert.match(conversationId, /^[0-9a-f-]{36}$/u)
   const conversation = `/conversations/${conversationId}`
   async function readConversation(signal) {
     const detail = await request(conversation, { token, signal })
-    assert.equal(detail.conversation?.ai_harness ?? "codex", harness, "The conversation agent changed")
+    assert.equal(detail.conversation?.ai_harness, harness, "The conversation agent changed")
     return detail
   }
   const submitted = new Set()
@@ -347,8 +381,8 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
     }
     const turnId = await submit(prompt)
     const { turn, messages } = await waitForTerminal(turnId, "completed")
-    if (harness === "codex") {
-      assert.ok(turn.codex_thread_id && turn.codex_turn_id, "The Codex turn has no native IDs")
+    if (legacyCodex && harness === "codex") {
+      assert.ok(turn.codex_thread_id && turn.codex_turn_id, "The legacy Codex turn has no native IDs")
       if (firstTurn) assert.equal(turn.codex_thread_id, firstTurn.codex_thread_id, "Codex did not continue its native thread")
     } else {
       assert.equal(turn.codex_thread_id, null)
@@ -371,8 +405,10 @@ export function startModelFixture(docker, { name, env, image, id, key }) {
 
 export function runSmokeCommand(command, args, { input, cwd, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
   return new Promise((resolve, reject) => {
-    // The smoke matrix selects the fresh install only. Resumes and upgrades must use persisted settings.
-    const child = spawn(command, args, { cwd, env: { ...process.env, LINKSENSE_AI_HARNESS: undefined, ...env }, detached: true, stdio: ["pipe", "pipe", "pipe"] })
+    const childEnvironment = { ...process.env, ...env }
+    delete childEnvironment.LINKSENSE_AI_HARNESS
+    delete childEnvironment.LINKSENSE_INSTALLED_AI_HARNESS
+    const child = spawn(command, args, { cwd, env: childEnvironment, detached: true, stdio: ["pipe", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     let timedOut = false
@@ -410,9 +446,8 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   assert.ok(["core", "full"].includes(edition), "Edition must be core or full")
   assert.ok(["all", "fresh", "upgrade"].includes(suite), "Invalid installation smoke suite")
   assert.ok(suite !== "upgrade" || previousAssetDirectory, "Upgrade-only acceptance requires previous release assets")
-  const { LINKSENSE_AI_HARNESS: selectedHarness = "codex" } = process.env
+  const selectedHarness = process.env.LINKSENSE_SMOKE_AI_HARNESS ?? "codex"
   assert.ok(harnessKinds.includes(selectedHarness), "Invalid agent runtime for installation smoke")
-  const installOverrides = selectedHarness === "codex" ? {} : { LINKSENSE_AI_HARNESS: selectedHarness }
   assert.equal(process.platform, "linux", "Use a disposable Linux test host")
   assert.equal(process.getuid(), 0, "Run this test as root on its disposable host")
   const mode = process.env.LINKSENSE_SMOKE_MANAGER ?? "false"
@@ -512,6 +547,9 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     assert.equal(response.status, status, `Unexpected status for ${route}`)
     return stream ? response : (await response.json()).data
   }
+  const verifyReadiness = (harness, allowPendingSetup = false) => verifyInstalledReadiness(request, harness, {
+    allowPendingSetup: allowPendingSetup || Boolean(report.installerTest?.localImages?.api),
+  })
   async function seedAccount() {
     const id = randomUUID()
     const account = { email: `release-${id}@example.org`, password: verificationPassword(), name: "Release verification" }
@@ -543,15 +581,15 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     requireProbeCompletion(output, fixture.userId)
   }
   async function verifyInstallation(manifest, {
-    cpuMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict", harness = selectedHarness,
+    cpuMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict", harness = selectedHarness, allowPendingSetup = false,
   } = {}) {
     const state = await readInstalled("install-state.env")
     const env = await readInstalled(".env")
     assert.equal(state.STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
     assert.equal(env.LINKSENSE_VERSION, manifest.RELEASE_VERSION)
-    if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
-      assert.equal(env.LINKSENSE_INSTALLED_AI_HARNESS, harness, "Saved agent runtime differs from the requested installation")
-    }
+    assert.equal(env.LINKSENSE_INSTALLED_AI_HARNESS,
+      manifest.RESOURCE_AI_HARNESS_FORMAT === "1" ? harness : undefined,
+      "Agent runtime configuration belongs to the system settings")
     assert.equal((await stat(path.join(installDirectory, ".env"))).mode & 0o777, 0o600)
     let containers
     for (let attempt = 0; attempt < 150; attempt++) {
@@ -564,7 +602,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       assert.equal(env.LINKSENSE_CPU_QUOTA_MODE, cpuMode)
       verifyInstalledResources(containers, env)
     }
-    await verifyInstalledReadiness(request, manifest, harness)
+    await verifyReadiness(harness, allowPendingSetup)
   }
   function installationWorkerFilters(env) {
     const instance = hash(JSON.stringify([
@@ -579,16 +617,16 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     assert.ok(workerIds, "No Worker for the verification account")
     const ids = workerIds.split(/\s+/u)
     // Query only the fields under test; the Worker environment contains a callback credential.
-    const format = '{{ $h := "" }}{{ range .Config.Env }}{{ if eq (index (split . "=") 0) "LINKSENSE_AI_HARNESS" }}{{ $h = print $h . "\\n" }}{{ end }}{{ end }}[{{json .Config.Image}},{{json .State.Status}},{{json $h}}]'
+    const format = '{{ $h := "" }}{{ range .Config.Env }}{{ $key := index (split . "=") 0 }}{{ if or (eq $key "LINKSENSE_AI_HARNESS") (eq $key "LINKSENSE_INSTALLED_AI_HARNESS") }}{{ $h = print $h . "\\n" }}{{ end }}{{ end }}[{{json .Config.Image}},{{json .State.Status}},{{json $h}}]'
     const workers = (await docker(["inspect", "--format", format, ...ids]))
       .split(/\r?\n/u).map(line => {
         const [Image, Status, config] = JSON.parse(line)
-        return { Config: { Image, Env: config.split("\n") }, State: { Status } }
+        return { Config: { Image, Env: config.split("\n").filter(Boolean) }, State: { Status } }
       })
     verifyInstalledWorker(workers, manifest, harness)
     return ids[0]
   }
-  async function verifyHarnessExecution(manifest, fixture, harness, { previous = manifest, upgrade } = {}) {
+  async function verifyHarnessExecution(manifest, fixture, harness, bootstrap, { previous = manifest, upgrade, fresh = false } = {}) {
     const env = await readInstalled(".env")
     const name = `linksense-model-fixture-${fixture.id}`
     const key = randomBytes(32).toString("hex")
@@ -603,20 +641,9 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await delay(250)
       }
       const token = await verifyAccount(fixture)
-      const { initial_setup_required: setup } = await request("/system/bootstrap")
-      if (setup) {
-        const expires = performance.now() + 15 * 60_000
-        for (let start = true; ; start = false) {
-          const progress = await request("/admin/ai-harness-settings/prepare", {
-            method: "POST", token, body: { harness, start },
-          })
-          if (progress.status === "ready") break
-          assert.equal(progress.status, "preparing", "Agent package preparation failed")
-          assert.ok(performance.now() < expires, "Agent package preparation timed out")
-          await delay(1000)
-        }
-        await request("/admin/ai-harness-settings", { method: "PUT", token, body: { harness } })
-      }
+      const setup = await configureInstalledHarness(request, token, harness, bootstrap, {
+        requireSetup: fresh && manifest.RESOURCE_AI_HARNESS_FORMAT !== "1",
+      })
       const { revision } = await request("/admin/model-provider-settings", { token })
       const saved = await request("/admin/model-provider-settings", {
         method: "PUT", token,
@@ -639,6 +666,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         assert.equal((await request("/system/bootstrap")).initial_setup_required, false)
       }
       await verifyHarnessTurns(request, token, harness, fixture.id, {
+        legacyCodex: previous.RESOURCE_AI_HARNESS_FORMAT === "1",
         afterFirstTurn: async () => {
           const originalWorkerId = await verifyHarnessWorker(previous, fixture.userId, harness)
           let nextToken = token
@@ -702,7 +730,6 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     report.host.compose = await docker(["compose", "version", "--short"])
     await checkDaemon()
     const manifest = await verifyAssets(assetDirectory, { version: process.env.RELEASE_VERSION, sourceSha: process.env.SOURCE_SHA, workflowUrl: process.env.RELEASE_WORKFLOW_ID })
-    assert.ok(supportsHarness(manifest, selectedHarness), "Candidate does not support the requested agent runtime")
     report.version = manifest.RELEASE_VERSION
     report.runtimeSourceSha = manifest.RELEASE_GIT_COMMIT
     report.images = Object.fromEntries(Object.entries(manifest).filter(([key]) => /^IMAGE_(?!.*_DIGEST$)/u.test(key)))
@@ -754,7 +781,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           if (manager) {
             const imageList = async () => (await docker(["image", "ls", "--all", "--digests", "--no-trunc", "--format", "{{.ID}} {{.Repository}} {{.Digest}}"])).split("\n").sort()
             const before = await imageList()
-            const plan = await managed("plan", { ...environment, ...installOverrides })
+            const plan = await managed("plan", environment)
             assert.ok(plan.some(event => event.type === "release" && event.version === report.version), "Plan changed release")
             assert.ok(plan.some(event => event.type === "port" && event.port === httpPort), "Plan changed port")
             for (const type of ["memory", "startup", "storage", "images"]) assert.ok(plan.some(event => event.type === type), `Plan lacks ${type}`)
@@ -763,7 +790,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
             await checkDaemon()
             assert.deepEqual(await imageList(), before, "Plan changed the local image store")
           }
-          const output = await entry("install", installOverrides)
+          const output = await entry("install")
           report.freshInstall = installationBudget(edition, performance.now() - started)
           if (samplingError) throw samplingError
           samples.push(sampleResources(storage))
@@ -779,13 +806,15 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         assert.ok(passed, `${edition} installation took ${elapsedMs} ms, exceeding ${limitMs} ms`)
       })
       const fixture = await step("initialize administrator and persistence fixtures", seedAccount)
-      if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
-        await step("continue the installed agent runtime after restart", () => verifyHarnessExecution(manifest, fixture, selectedHarness))
+      const bootstrap = await installedAgentBootstrap(request, report.installerTest)
+      if (bootstrap) {
+        await step("configure and continue the installed agent runtime after restart",
+          () => verifyHarnessExecution(manifest, fixture, selectedHarness, bootstrap, { fresh: true }))
       }
       const before = await snapshot()
       await step("idempotent installation", async () => {
         await entry("install")
-        await verifyInstalledReadiness(request, manifest, selectedHarness)
+        await verifyReadiness(selectedHarness)
         assertPreserved(before, await snapshot())
         await runtimeProbe(fixture, "verify")
       })
@@ -806,7 +835,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         const ids = await compose(["ps", "--quiet"])
         await entry("upgrade")
         assert.equal(await compose(["ps", "--quiet"]), ids, "Same-version upgrade restarted services")
-        await verifyInstalledReadiness(request, manifest, selectedHarness)
+        await verifyReadiness(selectedHarness)
         assertPreserved(before, await snapshot())
       })
       if (manifest.RESOURCE_HOST_ADAPTATION_FORMAT === "1") {
@@ -871,7 +900,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
           await checkDaemon()
           ownsInstallation = true
           const interrupted = await runSmokeCommand(manager, ["--json", "--yes", "install", edition], {
-            cwd: root, env: { ...environment, ...installOverrides }, interruptAfterImage: true, timeout: 300000,
+            cwd: root, env: environment, interruptAfterImage: true, timeout: 300000,
           })
           assert.equal(interrupted.code, 130, "Manager did not acknowledge the interruption")
           assert.equal((await readInstalled("install.pending")).STATE_RELEASE_VERSION, manifest.RELEASE_VERSION)
@@ -887,8 +916,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     if (suite !== "fresh" && previousAssetDirectory) {
       const previous = await verifyAssets(previousAssetDirectory)
       assert.notEqual(previous.RELEASE_VERSION, manifest.RELEASE_VERSION, "Upgrade baseline must be an earlier published release")
-      // Exercise the actual legacy default when the previous release could not install this Agent.
-      const previousHarness = supportsHarness(previous, selectedHarness) ? selectedHarness : "codex"
+      const previousHarness = "codex"
       report.upgradeFrom = previous.RELEASE_VERSION
       report.upgradeAiHarness = previousHarness
       const previousBase = await serveAssets(previousAssetDirectory)
@@ -900,7 +928,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         const script = path.join(directory, "prepare-previous.sh")
         await writeFile(script, publishedInstallationFixture(source), { mode: 0o700 })
         ownsInstallation = true
-        await run("sh", [script], { timeout: 1800000, env: { ...environment, LINKSENSE_RELEASE_BASE_URL: previousBase, LINKSENSE_VERSION: previous.RELEASE_VERSION, LINKSENSE_INSTALL_ACTION: "install", LINKSENSE_INSTALL_EDITION: edition, ...(previousHarness === "codex" ? {} : { LINKSENSE_AI_HARNESS: previousHarness }) } })
+        await run("sh", [script], { timeout: 1800000, env: { ...environment, LINKSENSE_RELEASE_BASE_URL: previousBase, LINKSENSE_VERSION: previous.RELEASE_VERSION, LINKSENSE_INSTALL_ACTION: "install", LINKSENSE_INSTALL_EDITION: edition } })
         await verifyInstallation(previous, { harness: previousHarness })
       })
       const legacy = await step("seed published-version persistence fixtures", seedAccount)
@@ -916,7 +944,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         const token = await step("upgrade persisted published-version data", async () => {
           await entry("upgrade")
           await collectTimings("upgrade-from-published", "upgrade")
-          await verifyInstallation(manifest, { harness: previousHarness })
+          await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true })
           assertPreserved(legacyBefore, await snapshot())
           const token = await verifyAccount(legacy)
           await runtimeProbe(legacy, "verify")
@@ -949,14 +977,16 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         phase = enclosingPhase
         return token
       }
-      if (manifest.RESOURCE_AI_HARNESS_FORMAT === "1") {
-        await step("continue a conversation across the published-version upgrade",
-          () => verifyHarnessExecution(manifest, legacy, previousHarness, { previous, upgrade }))
-      } else await upgrade()
+      await upgrade()
+      const bootstrap = await installedAgentBootstrap(request, report.installerTest)
+      if (bootstrap) {
+        await step("configure and continue the upgraded agent runtime",
+          () => verifyHarnessExecution(manifest, legacy, selectedHarness, bootstrap))
+      }
       await step("repair upgraded installation", async () => {
         await entry("repair")
         await collectTimings("repair-after-published-upgrade", "repair")
-        await verifyInstalledReadiness(request, manifest, previousHarness)
+        await verifyReadiness(selectedHarness)
         assertPreserved(legacyBefore, await snapshot())
         await runtimeProbe(legacy, "verify")
       })

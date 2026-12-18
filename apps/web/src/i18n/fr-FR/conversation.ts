@@ -685,8 +685,6 @@ export const conversation = {
     untilAutoCompact: "{{tokens}} avant la compaction automatique",
     readyToCompact: "Prêt pour la compaction automatique",
     compactSession: "Compacter la session",
-    piCompactionHint:
-      "Pi conserve les messages récents. Une courte conversation peut ne rien avoir à compacter.",
     compacting: "Compaction en cours…",
     changes: "Modifications",
     changedFiles_one: "{{count}} fichier modifié",

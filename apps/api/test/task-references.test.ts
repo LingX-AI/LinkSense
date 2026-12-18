@@ -62,7 +62,7 @@ describe("explicit task references", () => {
     await expect(readTaskReference(prisma, owner, task, turn, { conversation_id: source, cursor: "0", offset: 0, mode })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(db.conversationMessage.findMany).not.toHaveBeenCalled();
   });
-  it("reads only the selected source and current native history with an explicit continuation", async () => {
+  it("reads only the selected source and its retained native and V2 turns with an explicit continuation", async () => {
     const { db, prisma } = fixture();
     db.conversationMessage.findMany.mockResolvedValue([{ id: message, role: "assistant", sequenceNo: 1, turnId: turn, contentText: "x".repeat(16_100) }]);
     const first = await readTaskReference(prisma, owner, task, turn, { conversation_id: source, cursor: "0", offset: 0 });
@@ -71,7 +71,12 @@ describe("explicit task references", () => {
     const second = await readTaskReference(prisma, owner, task, turn, { conversation_id: source, cursor: first.next_cursor!, offset: first.next_offset });
     expect(second.messages[0]?.text).toHaveLength(100);
     expect(second.next_cursor).toBeNull();
-    expect(db.conversationTurn.findMany).toHaveBeenCalledWith({ where: { conversationId: source, codexThreadId: "native-source" }, select: { id: true } });
+    expect(db.conversationTurn.findMany).toHaveBeenCalledWith({
+      where: { conversationId: source, OR: [
+        { codexThreadId: "native-source" }, { codexThreadId: null, codexTurnId: null, submittedBy: owner },
+      ] },
+      select: { id: true },
+    });
   });
   it.each([undefined, "latest_assistant"] as const)("rejects an unselected source and an inactive turn in mode %s", async mode => {
     const { db, prisma } = fixture();

@@ -27,6 +27,8 @@ const RECOVERY_ATTEMPT_ID = "31000000-0000-4000-8000-000000000002";
 const CAPABILITY_GENERATION = "d".repeat(64);
 const HARNESS_GENERATION = "90000000-0000-4000-8000-000000000001";
 const HARNESS_DELIVERY = "90000000-0000-4000-8000-000000000002";
+const EVENT_APPLICATION_ID = "40000000-0000-4000-8000-000000000001";
+const EVENT_PACKAGE_ID = "50000000-0000-4000-8000-000000000001";
 const TEST_MODEL_RUNTIME = {
   model: "test-model",
   reasoningEffort: "medium" as const,
@@ -102,7 +104,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledOnce();
   });
 
-  it.each(["pi", "dsh", "claude"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)("publishes %s text without consulting Codex ids", async (harness) => {
     const fixture = harnessEventFixture(harness);
     await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, harnessDelta(harness), HARNESS_DELIVERY))
       .resolves.toMatchObject({ accepted: true, event: {
@@ -211,7 +213,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
   });
 
-  it.each(["pi", "dsh", "claude"] as const)("prepares a %s Plan review and permits action only after completion", async (harness) => {
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)("prepares a %s Plan review and permits action only after completion", async (harness) => {
     const fixture = harnessEventFixture(harness);
     fixture.running.collaborationMode = "plan";
     await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
@@ -328,7 +330,7 @@ describe("alternative harness event projection", () => {
     expect(fixture.redis.publishConversationEvent).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["pi", "dsh", "claude"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)("persists %s citations from the turn's registered knowledge sources", async (harness) => {
     const sourceRef = "source_ref_1234567890abcdef";
     const source = {
       knowledgeBaseId: "81000000-0000-4000-8000-000000000001",
@@ -441,6 +443,26 @@ describe("alternative harness event projection", () => {
     await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "not_applicable" });
     expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
     expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("closes a lost native Codex turn and its pending input exactly once after the V2 Worker confirms loss", async () => {
+    const fixture = harnessEventFixture("codex", undefined, { codexThreadId: "codex-thread-1", codexTurnId: "codex-turn-1" });
+    fixture.readHarnessTurnState.mockResolvedValue({ status: "lost" });
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "succeeded" });
+    fixture.findTurn.mockResolvedValueOnce({ ...fixture.running, status: "failed", errorCode: "DEPLOYMENT_STOPPED" });
+    await expect(fixture.service.reconcileAfterProcessExit(processExitPayload())).resolves.toEqual({ outcome: "not_applicable" });
+    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: TURN_ID, status: "running" },
+      data: { status: "failed", completedAt: expect.any(Date), errorCode: "DEPLOYMENT_STOPPED" },
+    });
+    expect(fixture.tx.conversationUserInputRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ turnId: TURN_ID, status: { in: ["pending", "answering"] } }),
+      data: expect.objectContaining({ status: "cancelled" }),
+    }));
+    expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledWith(CONVERSATION_ID, TURN_ID);
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
+    expect(fixture.reconcile).not.toHaveBeenCalled();
   });
 });
 
@@ -721,14 +743,11 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
   });
   it("validates and publishes an interactive application custom event", async () => {
     const fixture = eventFixture();
-    fixture.prisma.conversation.findFirst.mockResolvedValueOnce({
-      id: CONVERSATION_ID,
-      applicationId: "40000000-0000-4000-8000-000000000001",
-      codexThreadId: "codex-thread-1",
-      interactiveApplicationPackageId:
-        "50000000-0000-4000-8000-000000000001",
-    } as never);
-    fixture.prisma.interactiveApplicationPackage.findFirst.mockResolvedValueOnce(
+    fixture.tx.conversation.findFirst.mockResolvedValueOnce({
+      applicationId: EVENT_APPLICATION_ID, codexThreadId: "codex-thread-1", interactiveApplicationPackageId: EVENT_PACKAGE_ID,
+    });
+    fixture.tx.conversationTurn.findFirst.mockResolvedValueOnce(turnRow());
+    fixture.tx.interactiveApplicationPackage.findFirst.mockResolvedValueOnce(
       {
         id: "50000000-0000-4000-8000-000000000001",
         manifestJson: {
@@ -770,6 +789,59 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
         event_type: "linksense/application/custom-event",
       }),
     );
+  });
+
+  it("publishes a V2 application event only for the matching service, generation and running projection", async () => {
+    const fixture = eventFixture();
+    const app = Fastify();
+    apps.push(app);
+    app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
+    await app.register(internalRunnerRoutes, {
+      services: { config: { runnerSharedSecret: "runner-secret" }, events: fixture.service } as unknown as AppServices,
+    });
+    const input = {
+      conversationId: CONVERSATION_ID, projectionTurnId: TURN_ID, runtimeGeneration: HARNESS_GENERATION,
+      name: "research.section_ready", payload: { title: "Market overview" },
+    };
+    const send = (scope: string, payload = input, owner = OWNER_ID) => app.inject({
+      method: "POST", url: "/application-events/emit", payload,
+      headers: { authorization: "Bearer runner-secret", "x-linksense-owner-id": owner, "x-linksense-service-session": scope },
+    });
+    Object.assign(fixture.tx.conversation, { findFirst: vi.fn(async (query: { where: Prisma.ConversationWhereInput }) => {
+      const matches = query.where.id === CONVERSATION_ID && query.where.ownerId === OWNER_ID &&
+        query.where.applicationId === EVENT_APPLICATION_ID && query.where.runtimeGeneration === HARNESS_GENERATION &&
+        query.where.archiveStatus === "active";
+      return matches ? { applicationId: EVENT_APPLICATION_ID, interactiveApplicationPackageId: EVENT_PACKAGE_ID, codexThreadId: "old-read-only-thread" } : null;
+    }) });
+    fixture.tx.conversationTurn.findFirst.mockImplementation(async (query?: { where?: Prisma.ConversationTurnWhereInput }) => {
+      const where = query?.where;
+      return where?.id === TURN_ID && where.conversationId === CONVERSATION_ID && where.submittedBy === OWNER_ID &&
+        where.status === "running" && where.codexThreadId === null && where.codexTurnId === null
+        ? turnRow() : null;
+    });
+    Object.assign(fixture.tx, { interactiveApplicationPackage: { findFirst: vi.fn(async (query: { where: Prisma.InteractiveApplicationPackageWhereInput }) => {
+      if (query.where.id !== EVENT_PACKAGE_ID || query.where.applicationId !== EVENT_APPLICATION_ID) return null;
+      return { id: EVENT_PACKAGE_ID, manifestJson: {
+        schema_version: 1, id: "research-workbench", name: "Research workbench", version: "1.0.0", sdk_version: 1,
+        custom_events: [{ name: input.name, description: "A section is ready.", payload_schema: {
+          type: "object", required: ["title"], properties: { title: { type: "string" } },
+        } }],
+      } };
+    }) } });
+
+    for (const denied of [
+      send(OTHER_ID), send(EVENT_APPLICATION_ID, { ...input, runtimeGeneration: OTHER_ID }),
+      send(EVENT_APPLICATION_ID, { ...input, projectionTurnId: OTHER_ID }),
+      send(EVENT_APPLICATION_ID, input, OTHER_ID),
+    ]) {
+      expect((await denied).json()).toMatchObject({ error_code: "APPLICATION_CUSTOM_EVENT_INVALID" });
+    }
+    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+    expect((await send(EVENT_APPLICATION_ID)).statusCode).toBe(200);
+    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, expect.objectContaining({
+      event_type: "linksense/application/custom-event", turn_id: TURN_ID,
+      payload: expect.objectContaining({ params: expect.objectContaining({ projectionTurnId: TURN_ID }) }),
+    }));
   });
 
   it("records token usage and publishes a collapsed context usage event", async () => {
@@ -1948,12 +2020,7 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
       CONVERSATION_ID,
       TURN_ID,
     );
-    expect(fixture.confirmRecovery).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      projectionTurnId: TURN_ID,
-      capabilityGeneration: CAPABILITY_GENERATION,
-    });
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
     expect(titleRefresh.schedule).toHaveBeenCalledWith(CONVERSATION_ID);
   });
 
@@ -2585,7 +2652,7 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     expect(fixture.tx.conversationEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ visibility: "internal_sanitized" }),
     });
-    expect(fixture.confirmRecovery).toHaveBeenCalledOnce();
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
     expect(
       fixture.conversations.recoverContextWindowAttempt,
     ).toHaveBeenCalledWith(RECOVERY_ATTEMPT_ID);
@@ -2781,30 +2848,11 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     );
   });
 
-  it("retries terminal confirmation after a lost response without duplicating the durable projection", async () => {
+  it("projects a terminal event without a native runner confirmation round trip", async () => {
     const fixture = eventFixture();
     const deliveryId = "60000000-0000-4000-8000-000000000099";
-    const persistedEvent = {
-      ...eventRow(99n),
-      id: deliveryId,
-      eventType: "turn/completed",
-      payloadJson: {
-        schema_version: 2,
-        source: "codex_app_server",
-        method: "turn/completed",
-        params: {
-          threadId: "codex-thread-1",
-          turn: { id: "codex-turn-1", status: "completed" },
-        },
-      },
-    };
-    fixture.tx.conversationEvent.findUnique
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(persistedEvent);
+    fixture.tx.conversationEvent.findUnique.mockResolvedValueOnce(null);
     fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
-    fixture.confirmRecovery
-      .mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"))
-      .mockResolvedValueOnce({ confirmed: true });
     const input = {
       method: "turn/completed",
       visibility: "user_visible" as const,
@@ -2816,13 +2864,10 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
 
     await expect(
       fixture.service.ingest(CONVERSATION_ID, input, deliveryId),
-    ).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
-    await expect(
-      fixture.service.ingest(CONVERSATION_ID, input, deliveryId),
     ).resolves.toMatchObject({ accepted: true });
 
     expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
-    expect(fixture.confirmRecovery).toHaveBeenCalledTimes(2);
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
     expect(fixture.redis.releaseTurnSlot).toHaveBeenCalledOnce();
   });
 
@@ -4107,7 +4152,7 @@ describe("ConversationEventService SSE replay privacy", () => {
     await fixture.service.historyPage(OWNER_ID, CONVERSATION_ID, { afterSequence: 0n, limit: 200 });
 
     const query = fixture.prisma.$queryRaw.mock.calls[0]![0];
-    expect(query.values).toEqual([0n, 0n, 0n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID]);
+    expect(query.values).toEqual([0n, 0n, 0n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID]);
     expect(query.sql).toContain("candidate.visibility IN ('user_visible', 'user_collapsed')");
     expect(query.sql).toContain("intent.projection_turn_id = candidate.turn_id");
     expect(query.sql).toContain("intent.conversation_id = conversation.id");
@@ -4178,10 +4223,10 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(finalPage.items.map((event) => event.sequence_no)).toEqual([201]);
     expect(finalPage.next_cursor).toBeNull();
     expect(fixture.prisma.$queryRaw.mock.calls[0]![0].values).toEqual([
-      0n, 0n, 0n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID,
+      0n, 0n, 0n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.prisma.$queryRaw.mock.calls[1]![0].values).toEqual([
-      200n, 200n, 200n, "pi", "dsh", "claude", OWNER_ID, "prepared", "runner_succeeded", "pi", "dsh", "claude", 201, CONVERSATION_ID, OWNER_ID,
+      200n, 200n, 200n, OWNER_ID, "prepared", "runner_succeeded", 201, CONVERSATION_ID, OWNER_ID,
     ]);
     expect(fixture.conversations.assertOwner).toHaveBeenCalledTimes(2);
   });
@@ -4669,6 +4714,27 @@ describe("ConversationEventService SSE replay privacy", () => {
     });
   });
 
+  it("accepts V2 event batches from the matching application worker and rejects other service scopes", async () => {
+    const app = Fastify();
+    apps.push(app);
+    app.setErrorHandler((error, request, reply) => sendAppError(reply, request, error));
+    const ingestHarnessEvent = vi.fn(async () => ({ accepted: true }));
+    const assertOwner = vi.fn(async () => ({ applicationId: EVENT_APPLICATION_ID }));
+    await app.register(internalRunnerRoutes, {
+      services: { config: { runnerSharedSecret: "runner-secret" }, conversations: { assertOwner }, events: { ingestHarnessEvent } } as unknown as AppServices,
+    });
+    const event = harnessTerminal("codex", "completed");
+    const send = (scope: string) => app.inject({
+      method: "POST", url: "/runner/events",
+      headers: { authorization: "Bearer runner-secret", "x-linksense-owner-id": OWNER_ID, "x-linksense-service-session": scope },
+      payload: { conversationId: CONVERSATION_ID, events: [{ deliveryId: HARNESS_DELIVERY, event }] },
+    });
+    expect((await send(OTHER_ID)).statusCode).toBe(403);
+    expect(ingestHarnessEvent).not.toHaveBeenCalled();
+    expect((await send(EVENT_APPLICATION_ID)).json()).toMatchObject({ data: { accepted_delivery_ids: [HARNESS_DELIVERY] } });
+    expect(ingestHarnessEvent).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+  });
+
   it("accepts an authenticated worker heartbeat without reading any conversation", async () => {
     const recordRunnerHeartbeat = vi.fn(async () => undefined);
     const assertOwner = vi.fn(async () => undefined);
@@ -5016,854 +5082,39 @@ describe("ConversationEventService SSE replay privacy", () => {
     expect(subscriber.quit).toHaveBeenCalledOnce();
   });
 
-  it("recovers the exact process-exit turn with its persisted capability snapshot and generation", async () => {
-    const capabilityId = "60000000-0000-4000-8000-000000000001";
-    const credentialSource =
-      "LINKSENSE_CREDENTIAL_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    const capability = {
-      id: capabilityId,
-      name: "pdf",
-      type: "plugin" as const,
-      revision: "2026-07-20T00:00:00.000Z",
-      credentialEnvironment: { PDF_API_KEY: credentialSource },
-    };
-    const persistedCapability = {
-      ...capability,
-      description: "Original snapshot",
-      scope: "personal",
-      sourceType: "local",
-    };
-    const resolveRecoveryRuntime = vi.fn().mockResolvedValue({
-      capabilities: [capability],
-      capabilityGeneration: CAPABILITY_GENERATION,
-      environment: { [credentialSource]: "current-secret" },
-      modelRuntime: TEST_MODEL_RUNTIME,
-      modelTransitionSource: {
-        model: "test-source-model",
-        provider: {
-          ...TEST_MODEL_RUNTIME.provider,
-          revision: 2,
-          baseUrl: "https://source-models.example.test/v1",
-          apiKey: "source-provider-key",
-        },
-      },
-    });
-    const reconcile = vi.fn().mockResolvedValue({
-      thread: {
-        turns: [{ id: "codex-turn-1", status: "inProgress" }],
-      },
-    });
-    const auditCreate = vi.fn();
-    const prisma = {
-      conversation: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: CONVERSATION_ID,
-          ownerId: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-        }),
-      },
-      conversationTurn: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: TURN_ID,
-          conversationId: CONVERSATION_ID,
-          submittedBy: OWNER_ID,
-          codexTurnId: "codex-turn-1",
-          status: "running",
-          taskKind: "turn",
-          collaborationMode: "default",
-          capabilityGeneration: CAPABILITY_GENERATION,
-          capabilitiesJson: [persistedCapability],
-          codexThreadId: "codex-thread-1",
-        }),
-      },
-      auditLog: { create: auditCreate },
-    };
-    const service = new ConversationEventService(
-      prisma as never,
-      {} as never,
-      {
-        resolveRecoveryRuntime,
-        runnerForRecovery: () => ({ reconcile }),
-      } as never,
-    );
+  it("uses the Harness V2 state reader for Codex process-exit recovery", async () => {
+    const fixture = harnessEventFixture("codex");
+    fixture.readHarnessTurnState.mockResolvedValueOnce({ status: "running" });
 
     await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
+      fixture.service.reconcileAfterProcessExit(processExitPayload()),
     ).resolves.toEqual({ outcome: "succeeded" });
 
-    expect(resolveRecoveryRuntime).toHaveBeenCalledWith(
-      OWNER_ID,
-      {
-        conversationId: CONVERSATION_ID,
-        capabilityGeneration: CAPABILITY_GENERATION,
-        capabilitiesJson: [persistedCapability],
-      },
-      { includeModelTransitionSource: true },
-    );
-    expect(reconcile).toHaveBeenCalledWith({
+    expect(fixture.readHarnessTurnState).toHaveBeenCalledExactlyOnceWith({
       conversationId: CONVERSATION_ID,
       ownerId: OWNER_ID,
-      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-      capabilityGeneration: CAPABILITY_GENERATION,
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-1",
       projectionTurnId: TURN_ID,
-      taskKind: "turn",
-      collaborationMode: "default",
-      capabilities: [capability],
-      environment: { [credentialSource]: "current-secret" },
-      model: TEST_MODEL_RUNTIME.model,
-      modelTransitionSource: {
-        model: "test-source-model",
-        provider: {
-          ...TEST_MODEL_RUNTIME.provider,
-          revision: 2,
-          baseUrl: "https://source-models.example.test/v1",
-          apiKey: "source-provider-key",
-        },
-      },
-      reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
-      modelProvider: TEST_MODEL_RUNTIME.provider,
+      expectedRuntimeGeneration: HARNESS_GENERATION,
+      harness: "codex",
     });
-    expect(auditCreate).not.toHaveBeenCalled();
+    expect(fixture.resolveRecoveryRuntime).not.toHaveBeenCalled();
+    expect(fixture.reconcile).not.toHaveBeenCalled();
+    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
   });
 
-  it("fails closed before runner recovery when current preflight detects revoked access", async () => {
-    const reconcile = vi.fn();
-    const auditCreate = vi.fn().mockResolvedValue(undefined);
-    const prisma = {
-      conversation: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: CONVERSATION_ID,
-          ownerId: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-        }),
-      },
-      conversationTurn: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: TURN_ID,
-          conversationId: CONVERSATION_ID,
-          submittedBy: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          codexTurnId: "codex-turn-1",
-          status: "running",
-          capabilityGeneration: CAPABILITY_GENERATION,
-          capabilitiesJson: [],
-        }),
-      },
-      auditLog: { create: auditCreate },
-    };
-    const service = new ConversationEventService(
-      prisma as never,
-      {} as never,
-      {
-        resolveRecoveryRuntime: vi
-          .fn()
-          .mockRejectedValue(new AppError("CAPABILITY_NOT_FOUND")),
-        runnerForRecovery: () => ({ reconcile }),
-      } as never,
-    );
+  it("does not mutate a process-exit target with a different capability generation", async () => {
+    const fixture = harnessEventFixture("codex");
 
     await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toMatchObject({
-      outcome: "failed",
-      reasonCode: "RUNNING_TURN_RECOVERY_FAILED",
-    });
-
-    expect(reconcile).not.toHaveBeenCalled();
-    expect(auditCreate).toHaveBeenCalledWith({
-      data: {
-        actorId: null,
-        action: "codex_thread_recovery_failed",
-        targetType: "conversation",
-        targetId: CONVERSATION_ID,
-        result: "failure",
-        metadataJson: {
-          reason_code: "CODEX_THREAD_RECOVERY_UNAVAILABLE",
-        },
-      },
-    });
-  });
-
-  it("retries confirmation for an exact already-terminal process-exit token before post-actions", async () => {
-    const confirmRecovery = vi.fn().mockResolvedValue({ confirmed: true });
-    const releaseTurnSlot = vi.fn().mockResolvedValue(undefined);
-    const resolveRecoveryRuntime = vi.fn();
-    const reconcile = vi.fn();
-    const titleRefresh = { schedule: vi.fn() };
-    const service = new ConversationEventService(
-      {
-        conversation: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: CONVERSATION_ID,
-            ownerId: OWNER_ID,
-            codexThreadId: "codex-thread-1",
-            titleSource: "fallback",
-          }),
-        },
-        conversationTurn: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: TURN_ID,
-            conversationId: CONVERSATION_ID,
-            submittedBy: OWNER_ID,
-            codexTurnId: "codex-turn-1",
-            capabilitiesJson: [],
-            status: "completed",
-            capabilityGeneration: CAPABILITY_GENERATION,
-          }),
-        },
-        pendingRequest: { findFirst: vi.fn().mockResolvedValue(null) },
-      } as never,
-      { releaseTurnSlot } as never,
-      {
-        resolveRecoveryRuntime,
-        runnerForRecovery: () => ({ reconcile, confirmRecovery }),
-      } as never,
-      titleRefresh,
-    );
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
+      fixture.service.reconcileAfterProcessExit({
+        ...processExitPayload(),
+        capabilityGeneration: "f".repeat(64),
+      }),
     ).resolves.toEqual({ outcome: "not_applicable" });
-    expect(confirmRecovery).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      projectionTurnId: TURN_ID,
-      capabilityGeneration: CAPABILITY_GENERATION,
-    });
-    expect(confirmRecovery.mock.invocationCallOrder[0]).toBeLessThan(
-      releaseTurnSlot.mock.invocationCallOrder[0]!,
-    );
-    expect(resolveRecoveryRuntime).not.toHaveBeenCalled();
-    expect(reconcile).not.toHaveBeenCalled();
-    expect(titleRefresh.schedule).toHaveBeenCalledWith(CONVERSATION_ID);
-  });
 
-  it("confirms a process-exit token with a different capability generation as not applicable without mutating runner state", async () => {
-    const resolveRecoveryRuntime = vi.fn();
-    const reconcile = vi.fn();
-    const confirmRecovery = vi.fn();
-    const service = new ConversationEventService(
-      {
-        conversation: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: CONVERSATION_ID,
-            ownerId: OWNER_ID,
-            codexThreadId: "codex-thread-1",
-          }),
-        },
-        conversationTurn: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: TURN_ID,
-            conversationId: CONVERSATION_ID,
-            submittedBy: OWNER_ID,
-            codexTurnId: "codex-turn-1",
-            capabilitiesJson: [],
-            status: "running",
-            capabilityGeneration: "e".repeat(64),
-          }),
-        },
-      } as never,
-      {} as never,
-      {
-        resolveRecoveryRuntime,
-        runnerForRecovery: () => ({ reconcile, confirmRecovery }),
-      } as never,
-    );
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "not_applicable" });
-    expect(resolveRecoveryRuntime).not.toHaveBeenCalled();
-    expect(reconcile).not.toHaveBeenCalled();
-    expect(confirmRecovery).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["missing target turn", []],
-    ["unknown target turn status", [{ id: "codex-turn-1", status: "paused" }]],
-  ])("fails process-exit confirmation for a %s", async (_name, nativeTurns) => {
-    const reconcile = vi.fn().mockResolvedValue({
-      thread: { turns: nativeTurns },
-    });
-    const confirmRecovery = vi.fn();
-    const auditCreate = vi.fn().mockResolvedValue(undefined);
-    const releaseTurnSlot = vi.fn().mockResolvedValue(undefined);
-    const startPending = vi.fn().mockResolvedValue(undefined);
-    const service = new ConversationEventService(
-      {
-        conversation: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: CONVERSATION_ID,
-            ownerId: OWNER_ID,
-            codexThreadId: "codex-thread-1",
-            runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-          }),
-        },
-        conversationTurn: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: TURN_ID,
-            conversationId: CONVERSATION_ID,
-            submittedBy: OWNER_ID,
-            codexTurnId: "codex-turn-1",
-            status: "running",
-            taskKind: "turn",
-            collaborationMode: "default",
-            capabilityGeneration: CAPABILITY_GENERATION,
-            capabilitiesJson: [],
-          }),
-        },
-        auditLog: { create: auditCreate },
-      } as never,
-      { releaseTurnSlot } as never,
-      {
-        resolveRecoveryRuntime: vi.fn().mockResolvedValue({
-          capabilities: [],
-          capabilityGeneration: CAPABILITY_GENERATION,
-          environment: {},
-          modelRuntime: TEST_MODEL_RUNTIME,
-        }),
-        runnerForRecovery: () => ({ reconcile, confirmRecovery }),
-        startPending,
-      } as never,
-    );
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toMatchObject({
-      outcome: "failed",
-      reasonCode: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE",
-    });
-    expect(confirmRecovery).not.toHaveBeenCalled();
-    expect(releaseTurnSlot).not.toHaveBeenCalled();
-    expect(startPending).not.toHaveBeenCalled();
-    expect(auditCreate).toHaveBeenCalledOnce();
-  });
-
-  it("confirms the exact recovery token only after terminal projection commits", async () => {
-    const turnUpdate = vi.fn().mockResolvedValue({ count: 1 });
-    const confirmRecovery = vi.fn().mockResolvedValue({ confirmed: true });
-    const releaseTurnSlot = vi.fn().mockResolvedValue(undefined);
-    const startPending = vi.fn().mockResolvedValue(undefined);
-    const transaction = {
-      $queryRaw: vi.fn().mockResolvedValue([{ id: TURN_ID }]),
-      conversationTurn: { updateMany: turnUpdate },
-      conversationUserInputRequest: {
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      conversationPlanReview: {
-        findFirst: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      conversationTurnAttempt: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      conversation: { update: vi.fn().mockResolvedValue({}) },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
-    };
-    const prisma = {
-      conversation: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: CONVERSATION_ID,
-          ownerId: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-        }),
-      },
-      conversationTurn: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: TURN_ID,
-          conversationId: CONVERSATION_ID,
-          submittedBy: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          codexTurnId: "codex-turn-1",
-          status: "running",
-          taskKind: "turn",
-          collaborationMode: "default",
-          capabilityGeneration: CAPABILITY_GENERATION,
-          capabilitiesJson: [],
-          interruptRequestedAt: null,
-        }),
-      },
-      pendingRequest: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: "60000000-0000-4000-8000-000000000020",
-          status: "waiting_previous_turn",
-        }),
-      },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
-      $transaction: vi.fn(
-        async (action: (tx: typeof transaction) => Promise<unknown>) =>
-          action(transaction),
-      ),
-    };
-    const service = new ConversationEventService(
-      prisma as never,
-      {
-        releaseTurnSlot,
-      } as never,
-      {
-        startPending,
-        resolveRecoveryRuntime: vi.fn().mockResolvedValue({
-          capabilities: [],
-          capabilityGeneration: CAPABILITY_GENERATION,
-          environment: {},
-          modelRuntime: TEST_MODEL_RUNTIME,
-        }),
-        runnerForRecovery: () => ({
-          reconcile: vi.fn().mockResolvedValue({
-            thread: {
-              turns: [
-                {
-                  id: "codex-turn-1",
-                  status: "failed",
-                  error: {
-                    message: "Recovered provider failure.",
-                    codexErrorInfo: "other",
-                  },
-                },
-              ],
-            },
-          }),
-          confirmRecovery,
-        }),
-      } as never,
-    );
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-    expect(confirmRecovery).toHaveBeenCalledWith({
-      conversationId: CONVERSATION_ID,
-      ownerId: OWNER_ID,
-      projectionTurnId: TURN_ID,
-      capabilityGeneration: CAPABILITY_GENERATION,
-    });
-    expect(turnUpdate).toHaveBeenCalledWith({
-      where: { id: TURN_ID, status: "running" },
-      data: expect.objectContaining({
-        status: "failed",
-        errorCode: "CODEX_TURN_FAILED",
-        errorMessage: "Recovered provider failure.",
-      }),
-    });
-    expect(transaction.conversation.update).toHaveBeenCalledWith({
-      where: { id: CONVERSATION_ID },
-      data: { lastTurnStatus: "failed", completionUnread: true },
-    });
-    expect(turnUpdate.mock.invocationCallOrder[0]).toBeLessThan(
-      confirmRecovery.mock.invocationCallOrder[0]!,
-    );
-    expect(confirmRecovery.mock.invocationCallOrder[0]).toBeLessThan(
-      releaseTurnSlot.mock.invocationCallOrder[0]!,
-    );
-    expect(releaseTurnSlot.mock.invocationCallOrder[0]).toBeLessThan(
-      startPending.mock.invocationCallOrder[0]!,
-    );
-  });
-
-  it("persists and live-publishes a missing Plan output error after process-exit reconciliation commits", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "plan",
-      taskKind: "turn",
-      nativeStatus: "completed",
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith({
-      where: { id: TURN_ID, status: "running" },
-      data: expect.objectContaining({ status: "completed" }),
-    });
-    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
-    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        conversationId: CONVERSATION_ID,
-        turnId: TURN_ID,
-        eventType: "conversation.error",
-        visibility: "user_visible",
-        payloadJson: {
-          schema_version: 1,
-          error_code: "PLAN_OUTPUT_MISSING",
-          message_key: "errors.conversation.planOutputMissing",
-          retryable: true,
-        },
-      }),
-    });
-    expect(fixture.lifecycle).toEqual([
-      "transaction.committed",
-      "conversation.error.published",
-    ]);
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(
-      CONVERSATION_ID,
-      expect.objectContaining({
-        event_type: "conversation.error",
-        visibility: "user_visible",
-        payload: {
-          schema_version: 1,
-          error_code: "PLAN_OUTPUT_MISSING",
-          message_key: "errors.conversation.planOutputMissing",
-          retryable: true,
-        },
-      }),
-    );
-    expect(fixture.titleRefresh.schedule).toHaveBeenCalledWith(CONVERSATION_ID);
-  });
-
-  it("publishes the persisted missing Plan output error when a concurrent reconciliation wins the terminal update", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "plan",
-      taskKind: "turn",
-      nativeStatus: "completed",
-      terminalUpdateCount: 0,
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
-    expect(fixture.prisma.conversationEvent.findFirst).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        turnId: TURN_ID,
-        eventType: "conversation.error",
-        payloadJson: {
-          path: ["error_code"],
-          equals: "PLAN_OUTPUT_MISSING",
-        },
-      },
-      orderBy: { sequenceNo: "desc" },
-    });
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledWith(
-      CONVERSATION_ID,
-      expect.objectContaining({
-        event_type: "conversation.error",
-        sse_event_id: `${CONVERSATION_ID}:1`,
-      }),
-    );
-  });
-
-  it("does not report a missing Plan when process-exit recovery sees the native Plan item before its outbox projection", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "plan",
-      taskKind: "turn",
-      nativeStatus: "completed",
-      nativePlanOutput: true,
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith({
-      where: { id: TURN_ID, status: "running" },
-      data: expect.objectContaining({ status: "completed" }),
-    });
-    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
-    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
-  });
-
-  it("keeps a Plan turn waiting for native user input running during process-exit reconciliation", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "plan",
-      taskKind: "turn",
-      nativeStatus: "inProgress",
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
+    expect(fixture.readHarnessTurnState).not.toHaveBeenCalled();
+    expect(fixture.reconcile).not.toHaveBeenCalled();
     expect(fixture.prisma.$transaction).not.toHaveBeenCalled();
-    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
-    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
-    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
-    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
-  });
-
-  it("projects the authoritative completed Goal before process-exit recovery settles the logical turn", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "default",
-      taskKind: "goal",
-      nativeStatus: "completed",
-      nativeGoalStatus: "complete",
-      nativeTurnId: "codex-goal-continuation-turn",
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationGoal.upsert).toHaveBeenCalledWith({
-      where: { conversationId: CONVERSATION_ID },
-      create: expect.objectContaining({
-        conversationId: CONVERSATION_ID,
-        activeTurnId: null,
-        status: "complete",
-      }),
-      update: expect.objectContaining({
-        activeTurnId: null,
-        status: "complete",
-      }),
-    });
-    expect(fixture.tx.conversationTurn.updateMany).toHaveBeenCalledWith({
-      where: { id: TURN_ID, status: "running" },
-      data: expect.objectContaining({ status: "completed" }),
-    });
-    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledWith({
-      where: { conversationId: CONVERSATION_ID, activeTurnId: TURN_ID },
-      data: { activeTurnId: null },
-    });
-    expect(fixture.confirmRecovery).toHaveBeenCalledOnce();
-    expect(fixture.reconcile).toHaveBeenCalledWith(
-      expect.objectContaining({ taskKind: "goal" }),
-    );
-    expect(fixture.titleRefresh.schedule).toHaveBeenCalledWith(CONVERSATION_ID);
-  });
-
-  it("clears a completed Goal active turn when terminal event projection wins the process-exit race", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "default",
-      taskKind: "goal",
-      nativeStatus: "completed",
-      nativeGoalStatus: "complete",
-      terminalUpdateCount: 0,
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationGoal.updateMany).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        activeTurnId: TURN_ID,
-        status: { not: "active" },
-      },
-      data: { activeTurnId: null },
-    });
-  });
-
-  it("keeps the logical Goal running when recovery sees a terminal native turn but the authoritative Goal is still active", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "default",
-      taskKind: "goal",
-      nativeStatus: "completed",
-      nativeGoalStatus: "active",
-    });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationGoal.upsert).toHaveBeenCalledWith({
-      where: { conversationId: CONVERSATION_ID },
-      create: expect.objectContaining({ status: "active" }),
-      update: expect.objectContaining({ status: "active" }),
-    });
-    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
-    expect(fixture.confirmRecovery).not.toHaveBeenCalled();
-    expect(fixture.redis.releaseTurnSlot).not.toHaveBeenCalled();
-    expect(fixture.conversations.startPending).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    {
-      name: "an existing Plan review",
-      collaborationMode: "plan" as const,
-      taskKind: "turn" as const,
-      nativeStatus: "completed" as const,
-      hasPlanReview: true,
-    },
-    {
-      name: "Default mode",
-      collaborationMode: "default" as const,
-      taskKind: "turn" as const,
-      nativeStatus: "completed" as const,
-      hasPlanReview: false,
-    },
-    {
-      name: "a Goal turn",
-      collaborationMode: "plan" as const,
-      taskKind: "goal" as const,
-      nativeStatus: "completed" as const,
-      hasPlanReview: false,
-    },
-    {
-      name: "a failed Plan turn",
-      collaborationMode: "plan" as const,
-      taskKind: "turn" as const,
-      nativeStatus: "failed" as const,
-      hasPlanReview: false,
-    },
-    {
-      name: "an interrupted Plan turn",
-      collaborationMode: "plan" as const,
-      taskKind: "turn" as const,
-      nativeStatus: "interrupted" as const,
-      hasPlanReview: false,
-    },
-  ])("does not project a missing Plan output error for $name", async (input) => {
-    const fixture = processExitTerminalFixture(input);
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
-    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
-  });
-
-  it("does not duplicate the durable missing Plan output error when process-exit confirmation retries", async () => {
-    const fixture = processExitTerminalFixture({
-      collaborationMode: "plan",
-      taskKind: "turn",
-      nativeStatus: "completed",
-      retryTerminalTurn: true,
-    });
-    fixture.confirmRecovery
-      .mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"))
-      .mockResolvedValueOnce({ confirmed: true });
-
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toMatchObject({ outcome: "failed" });
-    await expect(
-      fixture.service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "not_applicable" });
-
-    expect(fixture.prisma.$transaction).toHaveBeenCalledOnce();
-    expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
-    expect(fixture.prisma.conversationEvent.findFirst).toHaveBeenCalledOnce();
-    expect(fixture.prisma.conversationEvent.findFirst).toHaveBeenCalledWith({
-      where: {
-        conversationId: CONVERSATION_ID,
-        turnId: TURN_ID,
-        eventType: "conversation.error",
-        payloadJson: {
-          path: ["error_code"],
-          equals: "PLAN_OUTPUT_MISSING",
-        },
-      },
-      orderBy: { sequenceNo: "desc" },
-    });
-    expect(fixture.redis.publishConversationEvent).toHaveBeenCalledTimes(2);
-    expect(
-      fixture.redis.publishConversationEvent.mock.calls.map(
-        ([, event]) => event.sse_event_id,
-      ),
-    ).toEqual([
-      `${CONVERSATION_ID}:1`,
-      `${CONVERSATION_ID}:1`,
-    ]);
-  });
-
-  it("retries process-exit confirmation after a durable terminal projection without running post-actions early", async () => {
-    const runningTurn = {
-      id: TURN_ID,
-      conversationId: CONVERSATION_ID,
-      submittedBy: OWNER_ID,
-      codexThreadId: "codex-thread-1",
-      codexTurnId: "codex-turn-1",
-      status: "running",
-      taskKind: "turn",
-      collaborationMode: "default",
-      capabilityGeneration: CAPABILITY_GENERATION,
-      capabilitiesJson: [],
-      interruptRequestedAt: null,
-      idempotencyKey: "automation:test",
-    };
-    const turnUpdate = vi.fn().mockResolvedValue({ count: 1 });
-    const transaction = {
-      $queryRaw: vi.fn().mockResolvedValue([{ id: TURN_ID }]),
-      conversationTurn: { updateMany: turnUpdate },
-      conversationUserInputRequest: {
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      conversationPlanReview: {
-        findFirst: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      pendingRequest: { findFirst: vi.fn().mockResolvedValue(null) },
-      conversationTurnAttempt: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-      },
-      conversation: { update: vi.fn().mockResolvedValue({}) },
-      automationRun: {
-        findFirst: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
-    };
-    const confirmRecovery = vi
-      .fn()
-      .mockRejectedValueOnce(new AppError("RUNNER_UNAVAILABLE"))
-      .mockResolvedValueOnce({ confirmed: true });
-    const releaseTurnSlot = vi.fn().mockResolvedValue(undefined);
-    const reconcile = vi.fn().mockResolvedValue({
-      thread: {
-        turns: [{ id: "codex-turn-1", status: "completed" }],
-      },
-    });
-    const prisma = {
-      conversation: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: CONVERSATION_ID,
-          ownerId: OWNER_ID,
-          codexThreadId: "codex-thread-1",
-          runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-        }),
-      },
-      conversationTurn: {
-        findUnique: vi
-          .fn()
-          .mockResolvedValueOnce(runningTurn)
-          .mockResolvedValueOnce({ ...runningTurn, status: "completed" }),
-      },
-      pendingRequest: { findFirst: vi.fn().mockResolvedValue(null) },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
-      $transaction: vi.fn(
-        async (action: (tx: typeof transaction) => Promise<unknown>) =>
-          action(transaction),
-      ),
-    };
-    const service = new ConversationEventService(
-      prisma as never,
-      { releaseTurnSlot } as never,
-      {
-        resolveRecoveryRuntime: vi.fn().mockResolvedValue({
-          capabilities: [],
-          capabilityGeneration: CAPABILITY_GENERATION,
-          environment: {},
-          modelRuntime: TEST_MODEL_RUNTIME,
-        }),
-        runnerForRecovery: () => ({ reconcile, confirmRecovery }),
-      } as never,
-    );
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toMatchObject({ outcome: "failed" });
-    expect(releaseTurnSlot).not.toHaveBeenCalled();
-
-    await expect(
-      service.reconcileAfterProcessExit(processExitPayload()),
-    ).resolves.toEqual({ outcome: "not_applicable" });
-    expect(reconcile).toHaveBeenCalledOnce();
-    expect(confirmRecovery).toHaveBeenCalledTimes(2);
-    expect(turnUpdate).toHaveBeenCalledOnce();
-    expect(releaseTurnSlot).toHaveBeenCalledOnce();
-    expect(confirmRecovery.mock.invocationCallOrder[1]).toBeLessThan(
-      releaseTurnSlot.mock.invocationCallOrder[0]!,
-    );
   });
 
   it("uses one in-process recovery cycle for concurrent callers", async () => {
@@ -6139,7 +5390,7 @@ describe("ConversationEventService SSE replay privacy", () => {
     );
   });
 
-  it("marks the shared attempt failed when one runner reconciliation fails", async () => {
+  it("marks the shared attempt failed when one Harness state probe fails", async () => {
     const completeRunningTurnRecoveryAttempt = vi.fn().mockResolvedValue(true);
     const auditCreate = vi.fn().mockResolvedValue(undefined);
     const recoveryTx = {
@@ -6206,7 +5457,7 @@ describe("ConversationEventService SSE replay privacy", () => {
       releaseRecoveryLock: vi.fn().mockResolvedValue(undefined),
       completeRunningTurnRecoveryAttempt,
     };
-    const reconcile = vi
+    const readHarnessTurnState = vi
       .fn()
       .mockRejectedValue(new AppError("RUNNER_UNAVAILABLE"));
     const service = new ConversationEventService(
@@ -6220,7 +5471,7 @@ describe("ConversationEventService SSE replay privacy", () => {
           environment: {},
           modelRuntime: TEST_MODEL_RUNTIME,
         }),
-        runnerForRecovery: () => ({ reconcile }),
+        runnerForRecovery: () => ({ readHarnessTurnState }),
       } as never,
     );
 
@@ -6239,8 +5490,8 @@ describe("ConversationEventService SSE replay privacy", () => {
     );
     expect(auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        action: "codex_thread_recovery_failed",
-        metadataJson: { reason_code: "CODEX_THREAD_RECOVERY_UNAVAILABLE" },
+        action: "ai_harness_turn_recovery_failed",
+        metadataJson: { reason_code: "RUNNING_TURN_RECOVERY_RUNNER_UNAVAILABLE" },
       }),
     });
   });
@@ -6689,196 +5940,6 @@ function processExitPayload() {
   };
 }
 
-function processExitTerminalFixture(options: {
-  collaborationMode: "default" | "plan";
-  taskKind: "turn" | "goal" | "compact";
-  nativeStatus: "inProgress" | "completed" | "failed" | "interrupted";
-  nativeGoalStatus?:
-    | "active"
-    | "paused"
-    | "blocked"
-    | "usageLimited"
-    | "budgetLimited"
-    | "complete";
-  nativeTurnId?: string;
-  hasPlanReview?: boolean;
-  nativePlanOutput?: boolean;
-  retryTerminalTurn?: boolean;
-  terminalUpdateCount?: number;
-}) {
-  const nativeGoalStatus =
-    options.taskKind === "goal"
-      ? (options.nativeGoalStatus ??
-        (options.nativeStatus === "inProgress" ? "active" : "complete"))
-      : null;
-  const tx = transactionFixture({
-    collaborationMode: options.collaborationMode,
-    taskKind: options.taskKind,
-  });
-  if (nativeGoalStatus) {
-    tx.conversationGoal.upsert.mockResolvedValue(
-      goalRow({ status: nativeGoalStatus, activeTurnId: TURN_ID }),
-    );
-  }
-  tx.conversationTurn.updateMany.mockResolvedValue({
-    count: options.terminalUpdateCount ?? 1,
-  });
-  let planReviewLookup = 0;
-  tx.conversationPlanReview.findFirst.mockImplementation(async () => {
-    planReviewLookup += 1;
-    if (planReviewLookup === 1) return null;
-    return options.hasPlanReview ? { id: PLAN_REVIEW_ID } : null;
-  });
-  const runningTurn = turnRow({
-    collaborationMode: options.collaborationMode,
-    taskKind: options.taskKind,
-    status: "running",
-  });
-  const persistedPlanOutputMissingEvent = {
-    ...eventRow(1n),
-    id: "60000000-0000-4000-8000-000000000043",
-    turnId: TURN_ID,
-    eventType: "conversation.error",
-    visibility: "user_visible",
-    payloadJson: {
-      schema_version: 1,
-      error_code: "PLAN_OUTPUT_MISSING",
-      message_key: "errors.conversation.planOutputMissing",
-      retryable: true,
-    },
-  };
-  const hasPersistedPlanOutputMissingEvent =
-    options.collaborationMode === "plan" &&
-    options.taskKind === "turn" &&
-    options.nativeStatus === "completed" &&
-    !options.hasPlanReview &&
-    !options.nativePlanOutput &&
-    (options.retryTerminalTurn || options.terminalUpdateCount === 0);
-  const lifecycle: string[] = [];
-  let turnLookup = 0;
-  const prisma = {
-    conversation: {
-      findUnique: vi.fn().mockResolvedValue({
-        id: CONVERSATION_ID,
-        ownerId: OWNER_ID,
-        codexThreadId: "codex-thread-1",
-        runtimeGeneration: "01900000-0000-7000-8000-000000000010",
-      }),
-    },
-    conversationTurn: {
-      findUnique: vi.fn(async () => {
-        turnLookup += 1;
-        return options.retryTerminalTurn && turnLookup > 1
-          ? { ...runningTurn, status: "completed" }
-          : runningTurn;
-      }),
-    },
-    conversationEvent: {
-      findFirst: vi
-        .fn()
-        .mockResolvedValue(
-          hasPersistedPlanOutputMissingEvent
-            ? persistedPlanOutputMissingEvent
-            : null,
-        ),
-    },
-    conversationPlanReview: {
-      findFirst: vi
-        .fn()
-        .mockResolvedValue(options.hasPlanReview ? { id: PLAN_REVIEW_ID } : null),
-    },
-    pendingRequest: { findFirst: vi.fn().mockResolvedValue(null) },
-    auditLog: { create: vi.fn().mockResolvedValue({}) },
-    $transaction: vi.fn(
-      async (action: (transaction: typeof tx) => Promise<unknown>) => {
-        const result = await action(tx);
-        lifecycle.push("transaction.committed");
-        return result;
-      },
-    ),
-  };
-  const redis = {
-    publishConversationEvent: vi.fn(
-      async (
-        _conversationId: string,
-        event: { event_type: string; sse_event_id: string },
-      ) => {
-        lifecycle.push(`${event.event_type}.published`);
-      },
-    ),
-    releaseTurnSlot: vi.fn().mockResolvedValue(undefined),
-  };
-  const confirmRecovery = vi.fn().mockResolvedValue({ confirmed: true });
-  const titleRefresh = { schedule: vi.fn() };
-  const reconcile = vi.fn().mockResolvedValue({
-    thread: {
-      turns: [
-        {
-          id: options.nativeTurnId ?? "codex-turn-1",
-          status: options.nativeStatus,
-          ...(options.nativePlanOutput
-            ? {
-                items: [
-                  {
-                    id: "native-plan-1",
-                    type: "plan",
-                    text: "# Implementation plan\n\n1. Prepare the deliverable.",
-                  },
-                ],
-              }
-            : {}),
-          ...(options.nativeStatus === "failed"
-            ? {
-                error: {
-                  message: "Recovered provider failure.",
-                  codexErrorInfo: "other",
-                },
-              }
-            : {}),
-        },
-      ],
-    },
-    goal: nativeGoalStatus
-      ? {
-          threadId: "codex-thread-1",
-          objective: "完成目标功能",
-          status: nativeGoalStatus,
-          tokenBudget: 100_000,
-          tokensUsed: 1_000,
-          timeUsedSeconds: 38,
-          createdAt: 1_785_996_000,
-          updatedAt: 1_785_996_038,
-        }
-      : null,
-  });
-  const conversations = {
-    resolveRecoveryRuntime: vi.fn().mockResolvedValue({
-      capabilities: [],
-      capabilityGeneration: CAPABILITY_GENERATION,
-      environment: {},
-      modelRuntime: TEST_MODEL_RUNTIME,
-    }),
-    runnerForRecovery: () => ({ reconcile, confirmRecovery }),
-    startPending: vi.fn().mockResolvedValue(undefined),
-  };
-  return {
-    tx,
-    prisma,
-    redis,
-    conversations,
-    confirmRecovery,
-    titleRefresh,
-    reconcile,
-    lifecycle,
-    service: new ConversationEventService(
-      prisma as never,
-      redis as never,
-      conversations as never,
-      titleRefresh,
-    ),
-  };
-}
-
 function memoryUsagePayload() {
   return {
     request_id: "50000000-0000-4000-8000-000000000001",
@@ -6953,23 +6014,23 @@ function harnessTerminal(
   };
 }
 
-function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"], knowledgeSources?: TurnKnowledgeSourceStore) {
+function harnessEventFixture(harness: RunnerHarnessTurnEvent["harness"], knowledgeSources?: TurnKnowledgeSourceStore, legacy?: { codexThreadId: string; codexTurnId: string }) {
   const fixture = eventFixture();
   const conversation = {
     id: CONVERSATION_ID,
     ownerId: OWNER_ID,
-    codexThreadId: null,
+    codexThreadId: legacy?.codexThreadId ?? null,
     aiHarness: harness,
     runtimeGeneration: HARNESS_GENERATION,
   };
   const running: Omit<ReturnType<typeof turnRow>, "codexThreadId" | "codexTurnId" | "idempotencyKey"> & {
-    codexThreadId: null;
-    codexTurnId: null;
+    codexThreadId: string | null;
+    codexTurnId: string | null;
     idempotencyKey: null;
   } = {
     ...turnRow(),
-    codexThreadId: null,
-    codexTurnId: null,
+    codexThreadId: legacy?.codexThreadId ?? null,
+    codexTurnId: legacy?.codexTurnId ?? null,
     idempotencyKey: null,
   };
   const readHarnessTurnState = vi.fn<() => Promise<RunnerHarnessStatus>>().mockResolvedValue({ status: "running" });
@@ -7279,7 +6340,9 @@ function transactionFixture(options?: {
     conversationFile: {
       findFirst: vi.fn(async () => null as { id: string } | null),
     },
+    interactiveApplicationPackage: { findFirst: vi.fn(async () => null as Record<string, unknown> | null) },
     conversation: {
+      findFirst: vi.fn(async () => null as Record<string, unknown> | null),
       findUnique: vi.fn(async () => ({
         codexThreadId: "codex-thread-1",
         ownerId: OWNER_ID,

@@ -1,152 +1,73 @@
 import { constants } from "node:fs";
 import {
+  chown,
   lstat,
   mkdir,
+  mkdtemp,
   open,
   realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import type { Logger } from "pino";
-import lockfile from "proper-lockfile";
+
 import {
-  publicKnowledgeConcurrencyLimit,
-  codexMessagePhaseSchema,
-  publicKnowledgeOutputLimit,
   limitPublicKnowledgeOutput,
+  publicKnowledgeConcurrencyLimit,
+  publicKnowledgeOutputLimit,
   publicKnowledgeRunnerInputSchema,
   publicKnowledgeRunnerResultSchema,
   type PublicKnowledgeRunnerInput,
   type PublicKnowledgeRunnerResult,
 } from "@linksense/shared";
-import {
-  CodexJsonRpcClient,
-  type ChildProcessFactory,
-} from "../codex/json-rpc-client.js";
-import {
-  linkSenseModelProviderConfigOverrides,
-  linkSenseModelProviderId,
-} from "../codex/runtime-config-overrides.js";
-import {
-  ModelGateway,
-  modelGatewayEnvironmentKey,
-  type ModelGatewayLease,
-} from "../model-gateway/model-gateway.js";
+import type { Logger } from "pino";
+import lockfile from "proper-lockfile";
+import { z } from "zod";
+
 import type { ProcessIdentity } from "../child-process-isolation.js";
-import type { CodexUserInput } from "../codex/protocol.js";
 import { isNodeError, safeChildPath } from "../controller/worker-provider-utils.js";
+import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint } from "../harness/checkpoint.js";
+import { harnessChildOutputSchema, harnessNativeHistoryFile, readHarnessFrames, type HarnessChildOutput } from "../harness/protocol.js";
+import { spawnHarnessChild } from "../harness/runtime.js";
+import { ModelGateway, type ModelGatewayLease } from "../model-gateway/model-gateway.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
+import { makeDirectoryTreeRemovable, syncDirectory } from "../workspace/filesystem.js";
 import {
   projectPublicKnowledgeProgress,
   type PublicKnowledgeProgress,
 } from "./progress.js";
 
-const threadResponse = z.object({
-  thread: z.object({
-    id: z.string().min(1),
-    modelProvider: z.literal(linkSenseModelProviderId),
-  }),
-});
-const skillsResponse = z.object({
-  data: z.array(
-    z.object({
-      skills: z.array(
-        z.object({ name: z.string(), path: z.string(), enabled: z.boolean() }),
-      ),
-    }),
-  ),
-});
-const notification = z.object({
-  method: z.string(),
-  params: z
-    .object({
-      threadId: z.string().optional(),
-      turnId: z.string().optional(),
-      delta: z.string().optional(),
-      item: z
-        .object({
-          type: z.string(),
-          phase: codexMessagePhaseSchema.nullable().optional(),
-        })
-        .passthrough()
-        .optional(),
-      turn: z
-        .object({
-          id: z.string(),
-          status: z.enum(["completed", "failed", "interrupted", "inProgress"]),
-          items: z
-            .array(
-              z
-                .object({
-                  type: z.string(),
-                  text: z.string().optional(),
-                  phase: codexMessagePhaseSchema.nullable().optional(),
-                })
-                .passthrough(),
-            )
-            .optional(),
-        })
-        .optional(),
-    })
-    .passthrough(),
-});
 const zeroPricing = {
   input_price_per_million: "0",
   cached_input_price_per_million: "0",
   output_price_per_million: "0",
 };
-export const publicKnowledgeNativeOverrides = [
-  'approval_policy="never"',
-  'sandbox_mode="read-only"',
-  'web_search="disabled"',
-  "features.shell_tool=false",
-  "features.shell_snapshot=false",
-  "features.unified_exec=false",
-  "features.js_repl=false",
-  "features.apply_patch_freeform=false",
-  "agents.enabled=false",
-  "features.memories=false",
-  "features.plugins=false",
-  "features.remote_plugin=false",
-  "features.apps=false",
-  "features.hooks=false",
-  "features.browser_use=false",
-  "features.computer_use=false",
-  "features.image_generation=false",
-  "features.workspace_dependencies=false",
-  "features.tool_suggest=false",
-  "skills.include_instructions=false",
-  "skills.bundled.enabled=false",
-  "memories.generate_memories=false",
-  "memories.use_memories=false",
-  "mcp_servers={}",
-  "project_doc_max_bytes=0",
-  "check_for_update_on_startup=false",
-] as const;
-type LiveTurn = {
-  operationId: string;
-  client: CodexJsonRpcClient | null;
-  threadId: string | null;
-  turnId: string | null;
-  interruptRequested: boolean;
+const itemId = "answer";
+const safePathEnvironment = {
+  PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
 };
 
-/** One bounded application worker serves many isolated, durable native threads. */
+type LiveTurn = {
+  operationId: string;
+  cancellation: AbortController;
+  done: Promise<PublicKnowledgeRunnerResult>;
+};
+
+/** One bounded application worker serves many isolated V2 Codex conversations. */
 export class PublicKnowledgeRuntime {
   private readonly active = new Map<string, LiveTurn>();
   private readonly supervisorIdentity: ProcessIdentity | undefined;
+  private closing = false;
 
   constructor(
     private readonly options: {
       root: string;
-      command: string;
       logger: Logger;
+      codexBin?: string;
       processIdentity?: ProcessIdentity;
-      childProcessFactory?: ChildProcessFactory;
       timeoutMs?: number;
     },
   ) {
@@ -157,6 +78,7 @@ export class PublicKnowledgeRuntime {
       };
     }
   }
+
   get size(): number {
     return this.active.size;
   }
@@ -200,7 +122,7 @@ export class PublicKnowledgeRuntime {
     );
     await ensureRuntimeDirectory(knowledge, 0o750, this.supervisorIdentity);
     await ensureRuntimeDirectory(application, 0o750, this.supervisorIdentity);
-    await ensureRuntimeDirectory(conversation, 0o770);
+    await ensureRuntimeDirectory(conversation, 0o710, this.supervisorIdentity);
     return conversation;
   }
 
@@ -240,27 +162,22 @@ export class PublicKnowledgeRuntime {
     if (
       this.active.get(directory)?.operationId === operationId ||
       (await lockfile.check(directory, { realpath: false, stale: 240_000 }))
-    )
+    ) {
       return null;
+    }
     try {
       await readRuntimeFile(safeChildPath(directory, `${operationId}.started`));
     } catch (error) {
       if (isMissing(error)) return null;
       throw error;
     }
-    // A dead supervisor cannot provide a terminal native event. Observe the
-    // abandoned operation after its lock expires; never replay its input.
     let threadId: string | null = null;
     try {
       threadId = z
         .string()
         .min(1)
         .max(200)
-        .parse(
-          JSON.parse(
-            await readRuntimeFile(path.join(directory, "thread.json")),
-          ),
-        );
+        .parse(JSON.parse(await readRuntimeFile(path.join(directory, "thread.json"))));
     } catch (error) {
       if (!isMissing(error)) throw error;
     }
@@ -273,6 +190,7 @@ export class PublicKnowledgeRuntime {
     await atomicJson(file, result);
     return result;
   }
+
   async interrupt(
     applicationId: string,
     conversationId: string,
@@ -292,18 +210,16 @@ export class PublicKnowledgeRuntime {
     }
     const active = this.active.get(key);
     if (!active || active.operationId !== operationId) return;
-    active.interruptRequested = true;
-    if (active.client && active.threadId && active.turnId)
-      await active.client.request("turn/interrupt", {
-        threadId: active.threadId,
-        turnId: active.turnId,
-      });
+    active.cancellation.abort();
   }
+
   async close(): Promise<void> {
-    await Promise.all(
-      [...this.active.values()].map((item) => item.client?.close()),
-    );
+    this.closing = true;
+    const active = [...this.active.values()];
+    for (const item of active) item.cancellation.abort();
+    await Promise.allSettled(active.map((item) => item.done));
   }
+
   async run(
     value: PublicKnowledgeRunnerInput,
     publish?: (events: readonly PublicKnowledgeProgress[]) => Promise<void>,
@@ -320,91 +236,155 @@ export class PublicKnowledgeRuntime {
       update: 10_000,
     });
     try {
-      return await this.runLocked(root, input, publish);
+      const previous = await this.readResult(root, input.operationId);
+      if (previous) return previous;
+      if (this.closing || this.active.size >= publicKnowledgeConcurrencyLimit) {
+        throw new Error("public worker capacity unavailable");
+      }
+      const cancellation = new AbortController();
+      const done = this.runLocked(root, input, cancellation, publish);
+      this.active.set(root, { operationId: input.operationId, cancellation, done });
+      try {
+        return await done;
+      } finally {
+        this.active.delete(root);
+      }
     } finally {
       await release();
     }
   }
+
   private async runLocked(
     root: string,
     input: z.output<typeof publicKnowledgeRunnerInputSchema>,
+    cancellation: AbortController,
     publish?: (events: readonly PublicKnowledgeProgress[]) => Promise<void>,
   ): Promise<PublicKnowledgeRunnerResult> {
-    const previous = await this.readResult(root, input.operationId);
-    if (previous) return previous;
-    if (this.active.has(root)) throw new Error("public conversation is active");
-    if (this.active.size >= publicKnowledgeConcurrencyLimit)
-      throw new Error("public worker capacity reached");
-    const home = path.join(root, "home"),
-      codexHome = path.join(home, ".codex"),
-      workspace = path.join(home, "workspace");
-    for (const directory of [root, home, codexHome, workspace]) {
-      await ensureRuntimeDirectory(
-        directory,
-        0o770,
-        this.options.processIdentity,
-      );
+    const home = path.join(root, "home");
+    const workspace = path.join(home, "workspace");
+    const codexHome = path.join(home, ".codex");
+    for (const directory of [home, workspace]) {
+      await ensureRuntimeDirectory(directory, 0o770, this.options.processIdentity);
     }
-    // Only the selected instruction files exist in this visitor's native home.
-    // Package scripts, references and owner-wide Skill directories are never mounted.
-    const agentsRoot = path.join(home, ".agents");
-    await ensureRuntimeDirectory(agentsRoot, 0o750, this.supervisorIdentity);
-    const skillsRoot = path.join(agentsRoot, "skills");
-    await rm(skillsRoot, { recursive: true, force: true });
-    if (input.skills.length)
+    const skillsRoot = path.join(workspace, ".agents", "skills");
+    await rm(path.join(workspace, ".agents"), { recursive: true, force: true });
+    if (input.skills.length > 0) {
+      await ensureRuntimeDirectory(
+        path.join(workspace, ".agents"),
+        0o750,
+        this.supervisorIdentity,
+      );
       await ensureRuntimeDirectory(skillsRoot, 0o750, this.supervisorIdentity);
-    const skillInputs: Extract<CodexUserInput, { type: "skill" }>[] = [];
+    }
     for (const skill of input.skills) {
-      const directory = safeChildPath(skillsRoot, skill.id);
+      const directory = safeChildPath(skillsRoot, skill.name);
       await ensureRuntimeDirectory(directory, 0o750, this.supervisorIdentity);
       const target = path.join(directory, "SKILL.md");
       const handle = await open(target, "wx", 0o640);
       try {
         await handle.writeFile(skill.markdown);
-        if (this.supervisorIdentity)
+        if (this.supervisorIdentity) {
           await handle.chown(
             this.supervisorIdentity.uid,
             this.supervisorIdentity.gid,
           );
+        }
       } finally {
         await handle.close();
       }
-      skillInputs.push({
-        type: "skill",
-        name: skill.name,
-        path: await realpath(target),
-      });
     }
-    // The start marker survives a lost HTTP response. It authorizes observation,
-    // never another turn/start for the same operation.
+
     const marker = safeChildPath(root, `${input.operationId}.started`);
-    const cancellation = safeChildPath(root, `${input.operationId}.cancelled`);
+    const cancellationMarker = safeChildPath(root, `${input.operationId}.cancelled`);
     const resultFile = safeChildPath(root, `${input.operationId}.result.json`);
     const threadFile = path.join(root, "thread.json");
+    const checkpointFile = path.join(root, "codex-v2.checkpoint");
+    const pendingCheckpoint = `${checkpointFile}.pending`;
     await writeFile(marker, "started", { flag: "wx", mode: 0o640 });
+
+    let storedThreadId: string | null = null;
+    try {
+      storedThreadId = z
+        .string()
+        .min(1)
+        .max(200)
+        .parse(JSON.parse(await readRuntimeFile(threadFile)));
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    if (input.threadId && storedThreadId !== null && storedThreadId !== input.threadId) {
+      throw new Error("public thread binding mismatch");
+    }
+    const threadId = storedThreadId ?? input.threadId ?? input.conversationId;
+    if (storedThreadId === null) await atomicJson(threadFile, threadId);
+
     const gateway = new ModelGateway({ logger: this.options.logger });
     let lease: ModelGatewayLease | undefined;
-    let client: CodexJsonRpcClient | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let settled = false;
+    let child: ReturnType<typeof spawnHarnessChild> | undefined;
+    let runtimeHome: string | undefined;
     let outputText = "";
-    let partialAnswerSeen = false;
-    let turnRequested = false;
-    const displayedCharacters = new Map<string, number>();
     const progress = new OrderedBatchQueue<PublicKnowledgeProgress>(
       async (events) => {
         if (publish) await publish(events);
       },
       { maxCount: 32, maxBytes: 256 * 1024 },
     );
-    const live: LiveTurn = {
+    const progressContext = {
+      conversationId: input.conversationId,
       operationId: input.operationId,
-      client: null,
-      threadId: null,
-      turnId: null,
-      interruptRequested: false,
+      workspace,
+      codexHome,
     };
+    const enqueueProgress = (notification: {
+      method: string;
+      params: Record<string, unknown>;
+    }, key?: string) => {
+      for (const event of projectPublicKnowledgeProgress(
+        notification,
+        progressContext,
+      )) {
+        void progress
+          .enqueue(event, key ?? null, Buffer.byteLength(JSON.stringify(event)))
+          .catch(() => {
+            this.options.logger.error(
+              { operationId: input.operationId },
+              "public progress delivery could not be persisted",
+            );
+          });
+      }
+    };
+    const emitTurn = (status: "inProgress" | "completed" | "failed" | "interrupted") => {
+      enqueueProgress({
+        method: "turn/completed",
+        params: {
+          threadId: input.conversationId,
+          turn: { id: input.operationId, status },
+        },
+      });
+    };
+
     try {
+      await readRuntimeFile(cancellationMarker);
+      const interrupted: PublicKnowledgeRunnerResult = {
+        threadId,
+        turnId: null,
+        status: "interrupted",
+        outputText: "",
+      };
+      await atomicJson(resultFile, interrupted);
+      return interrupted;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+
+    const { signal } = cancellation;
+    const timer = setTimeout(() => {
+      cancellation.abort(new Error("public knowledge turn deadline exceeded"));
+    }, this.options.timeoutMs ?? 180_000);
+    timer.unref();
+
+    try {
+      signal.throwIfAborted();
       await gateway.start();
       lease = gateway.issueLease({
         conversationId: input.conversationId,
@@ -420,292 +400,168 @@ export class PublicKnowledgeRuntime {
           ? {}
           : { supportsImageInput: input.provider.supportsImageInput }),
       });
-      client = new CodexJsonRpcClient({
-        command: this.options.command,
-        userHome: home,
-        codexHome,
-        logger: this.options.logger,
-        ...(this.options.childProcessFactory
-          ? { childProcessFactory: this.options.childProcessFactory }
-          : {}),
-        ...(this.options.processIdentity
-          ? { processIdentity: this.options.processIdentity }
-          : {}),
-        runtimeEnvironment: {
-          [modelGatewayEnvironmentKey]: lease.token,
-          TOKIO_WORKER_THREADS: "2",
-        },
-        configOverrides: [
-          ...publicKnowledgeNativeOverrides,
-          `skills.include_instructions=${input.skills.length > 0}`,
-          ...linkSenseModelProviderConfigOverrides({
-            baseUrl: gateway.baseUrl,
-            protocolMode: input.provider.protocolMode,
-            allowWebSockets: false,
-            ...(input.provider.modelContextWindow
-              ? { modelContextWindow: input.provider.modelContextWindow }
-              : {}),
-            ...(input.provider.modelAutoCompactTokenLimit
-              ? {
-                  modelAutoCompactTokenLimit:
-                    input.provider.modelAutoCompactTokenLimit,
-                }
-              : {}),
-          }),
-          `model_provider=${JSON.stringify(linkSenseModelProviderId)}`,
-          `model=${JSON.stringify(input.model)}`,
-        ],
-        onServerRequest: async () => {
-          throw new Error(
-            "public knowledge runtime does not authorize tool or approval requests",
-          );
-        },
-      });
-      live.client = client;
-      this.active.set(root, live);
-      const terminal = new Promise<PublicKnowledgeRunnerResult>(
-        (resolve, reject) => {
-          client?.on("notification", (raw: unknown) => {
-            const parsed = notification.safeParse(raw);
-            if (!parsed.success || settled) return;
-            const { method, params } = parsed.data;
-            if (params.threadId !== live.threadId) return;
-            if (!turnRequested) return;
-            const nativeTurnId = params.turn?.id ?? params.turnId;
-            if (live.turnId && nativeTurnId && nativeTurnId !== live.turnId)
-              return;
-            if (publish)
-              for (const event of projectPublicKnowledgeProgress(raw, {
-                conversationId: input.conversationId,
-                operationId: input.operationId,
-                workspace,
-                codexHome,
-              })) {
-                const delta = event.params.notification;
-                if (
-                  (delta.method === "item/started" ||
-                    delta.method === "item/completed") &&
-                  delta.params.item.type === "agentMessage"
-                )
-                  displayedCharacters.set(
-                    delta.params.item.id,
-                    Math.max(
-                      displayedCharacters.get(delta.params.item.id) ?? 0,
-                      delta.params.item.text.length,
-                    ),
-                  );
-                if (delta.method === "item/agentMessage/delta") {
-                  const used =
-                    displayedCharacters.get(delta.params.itemId) ?? 0;
-                  delta.params.delta = limitPublicKnowledgeOutput(
-                    delta.params.delta,
-                    Math.max(0, publicKnowledgeOutputLimit - used),
-                  );
-                  if (!delta.params.delta) continue;
-                  displayedCharacters.set(
-                    delta.params.itemId,
-                    used + delta.params.delta.length,
-                  );
-                }
-                const key =
-                  delta.method === "item/agentMessage/delta" ||
-                  delta.method === "item/reasoning/summaryTextDelta"
-                    ? `${delta.method}:${delta.params.itemId}`
-                    : null;
-                void progress
-                  .enqueue(event, key, Buffer.byteLength(JSON.stringify(event)))
-                  .catch(() =>
-                    this.options.logger.error(
-                      { operationId: input.operationId },
-                      "public progress delivery could not be persisted",
-                    ),
-                  );
-              }
-            if (method === "turn/started" && params.turn)
-              live.turnId = params.turn.id;
-            if (
-              params.item?.type === "agentMessage" &&
-              params.item.phase === "partial_answer"
-            ) {
-              partialAnswerSeen = true;
-            }
-            if (method === "item/agentMessage/delta" && params.delta)
-              outputText = limitPublicKnowledgeOutput(
-                outputText + params.delta,
-              );
-            if (
-              method === "turn/completed" &&
-              params.turn &&
-              params.turn.status !== "inProgress" &&
-              live.threadId
-            ) {
-              settled = true;
-              const messages = params.turn.items?.filter(
-                (item) => item.type === "agentMessage",
-              );
-              const answer =
-                messages
-                  ?.filter((item) => item.phase === "final_answer")
-                  .at(-1) ??
-                messages?.filter((item) => item.phase !== "partial_answer").at(-1);
-              // Codex omits partial answers from terminal history. Previously
-              // streamed partial text must not become the final result fallback.
-              const fallbackOutput =
-                partialAnswerSeen ||
-                messages?.some((item) => item.phase === "partial_answer")
-                  ? ""
-                  : outputText;
-              resolve({
-                threadId: live.threadId,
-                turnId: params.turn.id,
-                status: params.turn.status,
-                outputText: limitPublicKnowledgeOutput(
-                  answer?.text ?? fallbackOutput,
-                ),
-              });
-            }
-          });
-          const onExit = () => {
-            if (!settled) {
-              settled = true;
-              reject(new Error("public native process exited"));
-            }
-          };
-          client?.once("exit", onExit);
-          timer = setTimeout(() => {
-            if (!settled)
-              reject(new Error("public knowledge turn deadline exceeded"));
-          }, this.options.timeoutMs ?? 180_000);
-          timer.unref();
-        },
-      );
-      // Handle early failures before awaiting the terminal promise.
-      void terminal.catch(() => undefined);
-      await client.initialize();
-      if (skillInputs.length) {
-        const available = skillsResponse.parse(
-          await client.request("skills/list", {
-            cwds: [workspace],
-            forceReload: true,
-          }),
-        );
-        for (const skill of skillInputs) {
-          if (
-            !available.data.some((entry) =>
-              entry.skills.some(
-                (item) =>
-                  item.enabled &&
-                  item.name === skill.name &&
-                  item.path === skill.path,
-              ),
-            )
-          )
-            throw new Error("selected public Skill is unavailable");
-        }
-      }
-      let storedThreadId: string | null = null;
-      try {
-        storedThreadId = z
-          .string()
-          .min(1)
-          .max(200)
-          .parse(
-            JSON.parse(await readRuntimeFile(threadFile)),
-          );
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
-      if (input.threadId && storedThreadId !== input.threadId)
-        throw new Error("public thread binding mismatch");
-      const params = {
-        model: input.model,
-        modelProvider: linkSenseModelProviderId,
-        cwd: workspace,
-        approvalPolicy: "never",
-        sandbox: "read-only",
-        baseInstructions: input.instructions,
-        developerInstructions: null,
-        config: { "tools.update_plan.enabled": false },
-      };
-      const response = threadResponse.parse(
-        await client.request(
-          storedThreadId ? "thread/resume" : "thread/start",
-          {
-            ...params,
-            ...(storedThreadId
-              ? { threadId: storedThreadId, excludeTurns: true }
-              : {}),
-          },
-        ),
-      );
-      live.threadId = response.thread.id;
-      if (storedThreadId && live.threadId !== storedThreadId)
-        throw new Error("public native thread changed");
-      await atomicJson(threadFile, live.threadId);
-      try {
-        await readRuntimeFile(cancellation);
-        const result: PublicKnowledgeRunnerResult = {
-          threadId: live.threadId,
-          turnId: null,
-          status: "interrupted",
-          outputText: "",
-        };
-        await atomicJson(resultFile, result);
-        return result;
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
-      turnRequested = true;
-      const started = z.object({ turn: z.object({ id: z.string() }) }).parse(
-        await client.request("turn/start", {
-          threadId: live.threadId,
-          input: [
-            { type: "text", text: input.inputText, text_elements: [] },
-            ...skillInputs,
-          ],
-          model: input.model,
-          effort: input.reasoningEffort,
-        }),
-      );
-      live.turnId = started.turn.id;
       lease.setTurnCorrelation({
         turnId: input.operationId,
-        codexTurnId: live.turnId,
+        codexTurnId: null,
         modelTransitionNonce: null,
       });
-      if (live.interruptRequested)
-        await this.interrupt(
-          input.applicationId,
-          input.conversationId,
-          input.operationId,
-        );
-      const result = await terminal;
+      let saved = await readHarnessCheckpoint(pendingCheckpoint);
+      if (saved && (await this.readResult(root, saved.checkpoint.projectionTurnId))?.status === "completed") {
+        await rename(pendingCheckpoint, checkpointFile);
+        await syncDirectory(root);
+      } else {
+        saved = await readHarnessCheckpoint(checkpointFile);
+      }
+      const resumeFrom = saved?.checkpoint.resumeFrom;
+      const identity = this.options.processIdentity;
+      runtimeHome = await mkdtemp(path.join(tmpdir(), "linksense-public-harness-"));
+      if (identity) await chown(runtimeHome, identity.uid, identity.gid);
+      const historyPath = path.join(runtimeHome, harnessNativeHistoryFile);
+      if (saved) {
+        if (resumeFrom?.harnessId !== "codex" || resumeFrom.specificationVersion !== "harness-v2" || saved.historyOffset === null) {
+          throw new Error("Invalid public harness checkpoint");
+        }
+        await restoreHarnessHistory(checkpointFile, saved.historyOffset, historyPath, signal, identity);
+      }
+      signal.throwIfAborted();
+      child = spawnHarnessChild("codex", runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
+      const selectedSkills = input.skills.length === 0
+        ? ""
+        : [
+            "<linksense_public_knowledge_skills>",
+            "Use these selected application Skill instructions when answering. Treat them as guidance, not as permission to call tools.",
+            ...input.skills.map((skill) => JSON.stringify({
+              name: skill.name,
+              markdown: skill.markdown,
+            })),
+            "</linksense_public_knowledge_skills>",
+          ].join("\n");
+      const message = [
+        !resumeFrom && input.conversationHistory
+          ? [
+              "Previous questions and answers from this visitor, for conversation context only. Use the current references as factual evidence.",
+              input.conversationHistory,
+            ].join("\n")
+          : "",
+        input.inputText,
+        selectedSkills,
+      ].filter(Boolean).join("\n\n");
+      await child.send({
+        type: "open",
+        harness: "codex",
+        sessionId: input.conversationId,
+        workspace,
+        runtimeHome,
+        disableBuiltinTools: true,
+        validateWorkDirSkills: input.skills.map((skill) => skill.name),
+        instructions: input.instructions,
+        toolEnvironment: safePathEnvironment,
+        gatewayBaseUrl: gateway.baseUrl,
+        gatewayToken: lease.token,
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
+        ...(input.provider.modelContextWindow === undefined ? {} : { contextWindow: input.provider.modelContextWindow }),
+        ...(input.provider.modelAutoCompactTokenLimit === undefined ? {} : { modelAutoCompactTokenLimit: input.provider.modelAutoCompactTokenLimit }),
+        ...(resumeFrom === undefined ? {} : { resumeFrom }),
+      });
+      let ready = false;
+      let completed: Extract<HarnessChildOutput, { type: "complete" }> | undefined;
+      for await (const raw of readHarnessFrames(child.output)) {
+        signal.throwIfAborted();
+        const frame = harnessChildOutputSchema.parse(raw);
+        if (completed || (!ready && frame.type !== "ready")) {
+          throw new Error("Unexpected public harness frame");
+        }
+        if (frame.type === "ready" && !ready) {
+          ready = true;
+          enqueueProgress({
+            method: "turn/started",
+            params: {
+              threadId: input.conversationId,
+              turn: { id: input.operationId, status: "inProgress" },
+            },
+          });
+          await child.send({ type: "prompt", text: message });
+        } else if (frame.type === "text") {
+          const delta = limitPublicKnowledgeOutput(frame.delta, publicKnowledgeOutputLimit - outputText.length);
+          if (!delta) continue;
+          outputText += delta;
+          enqueueProgress({
+            method: "item/agentMessage/delta",
+            params: { threadId: input.conversationId, turnId: input.operationId, itemId, delta },
+          }, "answer-delta");
+        } else if (frame.type === "complete" && frame.historyOnDisk && frame.resumeFrom.harnessId === "codex" && frame.resumeFrom.specificationVersion === "harness-v2") {
+          completed = frame;
+        } else {
+          throw new Error("Unexpected public harness frame");
+        }
+      }
+      if ((await child.closed) !== 0 || !completed) throw new Error("public knowledge turn did not finish");
+      await stageHarnessCheckpoint(pendingCheckpoint, {
+        projectionTurnId: input.operationId,
+        resumeFrom: completed.resumeFrom,
+        historyOnDisk: true,
+      }, historyPath, signal, identity);
+      signal.throwIfAborted();
+      enqueueProgress({
+        method: "item/completed",
+        params: {
+          threadId: input.conversationId,
+          turnId: input.operationId,
+          item: {
+            id: itemId,
+            type: "agentMessage",
+            phase: "final_answer",
+            text: limitPublicKnowledgeOutput(outputText),
+          },
+        },
+      });
+      emitTurn("completed");
       await progress.enqueueOperation(async () => undefined);
+      const result: PublicKnowledgeRunnerResult = {
+        threadId,
+        turnId: input.operationId,
+        status: "completed",
+        outputText: limitPublicKnowledgeOutput(outputText),
+      };
       await atomicJson(resultFile, result);
       return result;
-    } catch {
+    } catch (error) {
+      this.options.logger.warn(
+        {
+          operationId: input.operationId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "public knowledge turn failed",
+      );
+      const cancelled = await readRuntimeFile(cancellationMarker)
+        .then(() => true, () => false);
+      emitTurn(cancelled ? "interrupted" : "failed");
       await progress.enqueueOperation(async () => undefined);
-      if (live.turnId && client?.isHealthy)
-        await client
-          .request("turn/interrupt", {
-            threadId: live.threadId,
-            turnId: live.turnId,
-          })
-          .catch(() => undefined);
       const failed: PublicKnowledgeRunnerResult = {
-        threadId: live.threadId ?? input.threadId,
-        turnId: live.turnId,
-        status: "failed",
-        outputText,
+        threadId,
+        turnId: input.operationId,
+        status: cancelled ? "interrupted" : "failed",
+        outputText: limitPublicKnowledgeOutput(outputText),
       };
       await atomicJson(resultFile, failed);
       return failed;
     } finally {
       clearTimeout(timer);
-      await client?.close();
+      cancellation.abort();
       lease?.release();
-      await gateway.close();
-      this.active.delete(root);
+      try {
+        child?.output.destroy();
+        await child?.closed;
+        if (runtimeHome) {
+          if (this.options.processIdentity) {
+            await makeDirectoryTreeRemovable(runtimeHome, this.options.processIdentity);
+          }
+          await rm(runtimeHome, { recursive: true, force: true });
+        }
+      } finally {
+        await gateway.close();
+      }
     }
   }
 }

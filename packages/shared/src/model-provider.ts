@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import type { AlternativeAiHarness } from "./ai-harness.js"
+import type { AiHarnessKind } from "./ai-harness.js"
 import {
   modelTokenPricingSchema,
   modelTokenPricePerMillionSchema,
@@ -39,7 +39,7 @@ export type ModelReasoningProfile = {
 /** Intersect the configured model's profile with the selected Agent's limits. */
 export function alternativeHarnessReasoningProfile(
   profile: ModelReasoningProfile,
-  harness?: AlternativeAiHarness
+  harness?: AiHarnessKind
 ): {
   supported_reasoning_efforts: ReasoningEffortValue[]
   default_reasoning_effort: ReasoningEffortValue
@@ -542,7 +542,7 @@ export const modelPreferenceSchema = z.strictObject({
 
 export function modelPreferenceForAlternativeHarness(
   preference: ModelPreference,
-  harness?: AlternativeAiHarness
+  harness?: AiHarnessKind
 ): ModelPreference {
   const models = preference.models.flatMap((model) => {
     if (!model.enabled) return []
@@ -567,7 +567,6 @@ export function modelPreferenceForAlternativeHarness(
         : selectedModel?.default_reasoning_effort ?? null,
   }
 }
-
 export const updateModelPreferenceSchema = z.strictObject({
   selected_model: modelIdentifierSchema,
   selected_reasoning_effort: reasoningEffortSchema,

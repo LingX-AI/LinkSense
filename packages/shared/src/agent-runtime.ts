@@ -10,7 +10,7 @@ export const AGENT_RUNTIME_COMPATIBILITY = {
   turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION,
   runtime_layout: "shared-user-home-projects-service-sessions-agent-packages",
   tool_protocol: 1,
-  history_format: 1,
+  history_format: 2,
 } as const;
 
 export const agentRuntimeSemverSchema = z.string().max(48)
@@ -26,8 +26,9 @@ const agentVersions = z.strictObject({
   codex: componentVersion,
   pi: componentVersion,
   dsh: componentVersion,
-  // Signed releases issued before Claude support omit both component versions.
+  // Signed releases issued before these harnesses omit both component versions.
   claude: componentVersion.optional(),
+  "ai-sdk": componentVersion.optional(),
 });
 export const agentRuntimeVersionSchema = z.strictObject({
   version: agentRuntimeSemverSchema,
@@ -37,7 +38,8 @@ export const agentRuntimeVersionSchema = z.strictObject({
     runtimes: agentVersions,
     agUi: componentVersion,
   }).refine(({ adapters, runtimes }) =>
-    (adapters.claude === undefined) === (runtimes.claude === undefined)),
+    (adapters.claude === undefined) === (runtimes.claude === undefined) &&
+    (adapters["ai-sdk"] === undefined) === (runtimes["ai-sdk"] === undefined)),
 });
 export type AgentRuntimeVersion = z.infer<typeof agentRuntimeVersionSchema>;
 

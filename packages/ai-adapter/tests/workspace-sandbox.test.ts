@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -144,5 +145,133 @@ describe("createWorkspaceSandbox", () => {
     const { sandbox } = await fixture();
 
     await expect(sandbox.readTextFile({ path: "a\0b" })).rejects.toThrow("NUL byte");
+  });
+
+  it("does not derive a transformation proxy target from the command environment", async () => {
+    const { sandbox } = await fixture();
+    await sandbox.addRequestTransformations([{
+      match: { host: "127.0.0.1" },
+      transform: { headers: { "x-fixture": "test" } },
+    }]);
+    await expect(sandbox.run({
+      command: "true",
+      env: { ANTHROPIC_BASE_URL: "http://example.invalid" },
+    })).rejects.toThrow("model gateway");
+    await sandbox.stop();
+  });
+
+  it("rewrites credentials for a loopback model gateway without exposing them to the process", async () => {
+    const { root } = await fixture();
+    let receivedAuthorization: string | undefined;
+    let receivedPath: string | undefined;
+    let requests = 0;
+    const server = createServer((request, response) => {
+      requests += 1;
+      receivedAuthorization = request.headers.authorization;
+      receivedPath = request.url;
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("proxied");
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+      const sandbox = createWorkspaceSandbox(root, "Task workspace", "claude", {
+        modelGatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      });
+      await sandbox.addRequestTransformations([{
+        match: {
+          host: "127.0.0.1",
+          path: { startsWith: "/v1" },
+          headers: [{
+            key: { exact: "authorization" },
+            value: { exact: "Bearer placeholder" },
+          }],
+        },
+        transform: {
+          headers: { Authorization: "Bearer actual-secret" },
+        },
+      }]);
+      const script = [
+        `fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {`,
+        `  method: "POST",`,
+        `  headers: { authorization: "Bearer placeholder" },`,
+        `  body: "{}"`,
+        `}).then(async (response) => console.log(await response.text()))`,
+      ].join(" ");
+      const result = await sandbox.run({
+        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+        env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}` },
+      });
+      expect(result).toEqual({ exitCode: 0, stdout: "proxied\n", stderr: "" });
+      expect(receivedPath).toBe("/v1/messages");
+      expect(receivedAuthorization).toBe("Bearer actual-secret");
+      const beforeBlocked = requests;
+      const blocked = await sandbox.run({
+        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify([
+          `const http = require("node:http");`,
+          `const target = new URL(process.env.ANTHROPIC_BASE_URL);`,
+          `const request = http.request({`,
+          `  hostname: target.hostname, port: target.port, path: "//example.invalid/v1/messages", method: "POST"`,
+          `}, (response) => { console.log(response.statusCode); response.resume(); });`,
+          `request.end();`,
+        ].join(" "))}`,
+        env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}` },
+      });
+      expect(blocked.stdout.trim()).toBe("400");
+      expect(requests).toBe(beforeBlocked);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("rewrites an embedded command-line provider URL for Codex", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const server = createServer((request, response) => {
+      expect(request.url).toBe("/v1/responses");
+      expect(request.headers.authorization).toBe("Bearer actual-secret");
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("proxied");
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Fixture has no TCP port");
+      }
+      const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+      const sandbox = createWorkspaceSandbox(root, "Task workspace", "codex", {
+        modelGatewayBaseUrl: baseUrl,
+      });
+      await sandbox.addRequestTransformations([{
+        match: {
+          host: "127.0.0.1",
+          path: { startsWith: "/v1/responses" },
+          headers: [{
+            key: { exact: "authorization" },
+            value: { exact: "Bearer placeholder" },
+          }],
+        },
+        transform: { headers: { Authorization: "Bearer actual-secret" } },
+      }]);
+      const script = `fetch(${JSON.stringify(`${baseUrl}/responses`)}, { headers: { authorization: "Bearer placeholder" } }).then(async (response) => console.log(await response.text()))`;
+      await expect(sandbox.run({
+        command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+      })).resolves.toEqual({
+        exitCode: 0,
+        stdout: "proxied\n",
+        stderr: "",
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

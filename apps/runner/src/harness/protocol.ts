@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import {
-  alternativeAiHarnessSchema,
+  aiHarnessKindSchema,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -23,12 +23,26 @@ export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSche
 
 const toolActivityKinds = new Map<string, HarnessToolActivityKind>([
   ["bash", "command"],
+  ["Bash", "command"],
   ["read", "read"],
+  ["Read", "read"],
+  ["readFile", "read"],
   ["write", "write"],
+  ["Write", "write"],
+  ["writeFile", "write"],
   ["edit", "write"],
+  ["Edit", "write"],
+  ["editFile", "write"],
   ["apply_patch", "write"],
+  ["patchFiles", "write"],
+  ["deleteFile", "write"],
   ["grep", "search"],
+  ["Grep", "search"],
   ["glob", "search"],
+  ["Glob", "search"],
+  ["find", "search"],
+  ["ls", "read"],
+  ["listDirectory", "read"],
 ]);
 
 /** Only the category crosses the child pipe. Never forward tool arguments or paths. */
@@ -38,8 +52,8 @@ export function toolActivityKind(toolName: string): HarnessToolActivityKind {
 
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),
-  harnessId: alternativeAiHarnessSchema,
-  specificationVersion: z.literal("harness-v1"),
+  harnessId: aiHarnessKindSchema,
+  specificationVersion: z.enum(["harness-v1", "harness-v2"]),
   data: z.json(),
 });
 
@@ -53,7 +67,7 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     type: z.literal("open"),
     /** Destroys a fresh synthetic session instead of accepting a turn. */
     startupProbe: z.literal(true).optional(),
-    harness: alternativeAiHarnessSchema,
+    harness: aiHarnessKindSchema,
     collaborationMode: z.enum(["default", "plan"]).optional(),
     goal: turnGoalSchema.optional(),
     sessionId: z.uuid(),
@@ -83,6 +97,10 @@ export const harnessChildInputSchema = z.discriminatedUnion("type", [
     gatewayToken: z.string().regex(/^[\w-]{43}$/u),
     model: modelIdentifierSchema,
     contextWindow: modelContextWindowSchema.optional(),
+    disableBuiltinTools: z.literal(true).optional(),
+    validateWorkDirSkills: z.array(z.string().min(1).max(160)).max(20).optional(),
+    instructions: z.string().min(1).max(24_000).optional(),
+    modelAutoCompactTokenLimit: z.number().int().positive().safe().optional(),
     reasoningEffort: reasoningEffortSchema,
     resumeFrom: harnessResumeStateSchema.optional(),
   }),

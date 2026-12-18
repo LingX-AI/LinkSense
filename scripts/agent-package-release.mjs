@@ -4,7 +4,10 @@ import { createHash, verify } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
+import {
+  AGENT_RUNTIME_VERSION,
+  PACKAGED_AGENT_KINDS,
+} from "../packages/ai-adapter/src/versions.ts";
 import { releasePublicKey, signRuntimeManifest } from "./agent-runtime-release.mjs";
 
 const manifestName = "agent-packages.json";
@@ -14,7 +17,7 @@ export async function packageManifest(directory, signed = false) {
   const expected = signed ? [manifestName] : [];
   for (const arch of ["amd64", "arm64"]) {
     files[arch] = {};
-    for (const kind of Object.keys(AGENT_RUNTIME_VERSION.components.runtimes)) {
+    for (const kind of PACKAGED_AGENT_KINDS) {
       const name = `linksense-agent-${kind}-linux-${arch}.tar.gz`;
       expected.push(name);
       const source = join(directory, name);
@@ -53,7 +56,7 @@ function verifyMirror() {
   assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
   assert.deepEqual(Object.keys(files).sort(), ["amd64", "arm64"]);
   for (const platform of Object.values(files)) {
-    assert.deepEqual(Object.keys(platform).sort(), Object.keys(runtime.components.runtimes).sort());
+    assert.deepEqual(Object.keys(platform).sort(), [...PACKAGED_AGENT_KINDS].sort());
     for (const file of Object.values(platform)) {
       assert.match(file.sha256, /^[a-f0-9]{64}$/u);
       assert(Number.isSafeInteger(file.bytes) && file.bytes > 0 && file.bytes <= 512 * 1024 * 1024);
@@ -65,7 +68,7 @@ function verifyMirror() {
   assert(raw.equals(mirror), "CDN and signed GitHub package manifests differ");
 }
 
-// The protected jobs still rehash all actual archives before signing or mirroring.
+// The protected jobs still rehash every signed archive before signing or mirroring.
 if (import.meta.main && process.argv[2] === "--verify-mirror") {
   verifyMirror();
 } else if (import.meta.main) {

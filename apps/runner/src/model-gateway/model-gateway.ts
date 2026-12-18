@@ -6,7 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Duplex } from "node:stream";
-import { harnessPlanToolNames } from "../harness/plan-tools.js";
+import { codexPlanToolNames, harnessPlanToolNames } from "../harness/plan-tools.js";
 import { ClaudeMessage, claudeError, claudeMessagesRequest } from "./claude-messages.js";
 import { UpstreamLatency } from "./latency.js";
 
@@ -119,18 +119,19 @@ const CONTEXT_LENGTH_EXCEEDED_MESSAGE =
 
 type JsonObject = Record<string, unknown>;
 
-function restrictHarnessPlanTools(body: JsonObject): void {
+function restrictHarnessPlanTools(body: JsonObject, harness: ModelGatewayLeaseInput["harness"]): void {
+  const allowed = harness === "codex" ? codexPlanToolNames : harnessPlanToolNames;
   const tools = Array.isArray(body.tools) ? body.tools.filter((tool: unknown) =>
     isRecord(tool) && tool.type === "function" && typeof tool.name === "string" &&
-    harnessPlanToolNames.has(tool.name)) : [];
+    allowed.has(tool.name)) : [];
   body.tools = tools;
   if (body.tool_choice !== "none") body.tool_choice = tools.length ? "auto" : "none";
   if (!tools.length) delete body.parallel_tool_calls;
 }
 
 export type ModelGatewayLeaseInput = {
-  /** Only an explicitly issued Claude Code lease may use the Messages API. */
-  harness?: "claude";
+  /** Selects the adapter-specific protocol and tool names. */
+  harness?: "claude" | "codex";
   reasoningEffort?: ReasoningEffort;
   /**
    * `none` is for runtimes that never expose executable tools to inference.
@@ -1191,7 +1192,7 @@ export class ModelGateway implements ModelGatewayRuntime {
       source.client_metadata,
     );
     source = extractionRequestBody(source, authorizedLease, operation);
-    if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(source);
+    if (authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(source, authorizedLease.harness);
     if (authorizedLease.toolPolicy === "none") {
       source.tools = [];
       source.tool_choice = "none";
@@ -1457,7 +1458,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         ? claudeMessagesRequest(raw, countOnly, lease.toolPolicy === "harness-plan", lease.reasoningEffort)
         : extractionRequestBody(normalizeResponsesRequest(raw), authorizedLease, context.memoryOperation);
       if (!body) throw new GatewayHttpError(400, "model_provider_invalid_request");
-      if (!claude && authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body);
+      if (!claude && authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body, authorizedLease.harness);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&
           body.input.some(item => !isRecord(item) ||

@@ -116,25 +116,27 @@ test("Codex packages only the launcher and its local native platform with no glo
   assert.ok(existsSync(join(destination, "node_modules/@openai", platform, "vendor/helper")));
 });
 
-for (const deploy of ["runner", "adapter"]) {
-  test("Claude ships the original executable with platform metadata and license from the " + deploy + " deploy", t => {
-    const { root } = deploy === "runner" ? fixture(t) : directAdapterFixture(t);
-    const modules = join(root, deploy, "node_modules");
-    const sdk = join(modules, ".pnpm/sdk/node_modules/@anthropic-ai/claude-agent-sdk");
+for (const deployment of ["runner", "adapter"]) {
+  test(`${deployment} deploy separates the Claude executable, platform metadata and license`, t => {
+    const { root } = deployment === "runner" ? fixture(t) : directAdapterFixture(t);
+    const modules = join(root, deployment, "node_modules");
+    const sdk = join(modules, ".pnpm/adapter/node_modules/@anthropic-ai/claude-agent-sdk");
     const platform = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
     const vendor = join(modules, ".pnpm/native/node_modules", platform);
-    const consumer = join(deploy === "runner" ? join(modules, ".pnpm/adapter/node_modules") : modules, "@anthropic-ai");
     mkdirSync(sdk, { recursive: true });
     writeFileSync(join(sdk, "index.js"), "");
-    mkdirSync(consumer, { recursive: true });
-    symlinkSync(relative(consumer, sdk), join(consumer, "claude-agent-sdk"));
     mkdirSync(vendor, { recursive: true });
     writeFileSync(join(vendor, "package.json"), JSON.stringify({ name: platform }));
     writeFileSync(join(vendor, "LICENSE.md"), "fixture license");
     writeFileSync(join(vendor, "claude"), "fixture", { mode: 0o755 });
     symlinkSync(relative(dirname(sdk), vendor), join(dirname(sdk), platform.split("/")[1]));
+    if (deployment === "adapter") {
+      const direct = join(modules, "@anthropic-ai/claude-agent-sdk");
+      mkdirSync(dirname(direct), { recursive: true });
+      symlinkSync(relative(dirname(direct), sdk), direct);
+    }
     const destination = join(root, "agents/claude");
-    run("split-claude", join(root, deploy), destination);
+    run("split-claude", join(root, deployment), destination);
     assert.ok(!existsSync(join(vendor, "claude")));
     assert.ok(existsSync(join(sdk, "index.js")));
     assert.equal(readFileSync(join(destination, "claude"), "utf8"), "fixture");
@@ -158,8 +160,7 @@ test("packaging rejects escaping or absolute links and unsupported CPU architect
 
 test("all four independent archivers can start together and any failure blocks the package build", (t) => {
   const { root } = fixture(t);
-  const kinds = ["codex", "pi", "dsh", "claude"];
-  for (const kind of kinds) mkdirSync(join(root, kind));
+  for (const kind of ["codex", "pi", "dsh", "claude"]) mkdirSync(join(root, kind));
   writeFileSync(join(root, "tar"), `#!/usr/bin/env bash
 set -eu
 while [ "$1" != -czf ]; do shift; done
@@ -179,11 +180,11 @@ exit 8
     env: { PATH: root + ":" + process.env.PATH, OUT: join(root, arch), FAIL: fail }, stdio: "pipe", timeout: 10_000,
   });
   archive("amd64");
-  for (const kind of kinds) {
+  for (const kind of ["codex", "pi", "dsh", "claude"]) {
     const file = join(root, "amd64", `linksense-agent-${kind}-linux-amd64.tar.gz`);
     assert.equal(readFileSync(file, "utf8").trim(), join(root, kind));
   }
-  assert.throws(() => archive("arm64", "claude"), /Command failed/u);
+  assert.throws(() => archive("arm64", "pi"), /Command failed/u);
   assert(existsSync(join(root, "arm64/linksense-agent-dsh-linux-arm64.tar.gz")));
 });
 

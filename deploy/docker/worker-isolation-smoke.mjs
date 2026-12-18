@@ -114,7 +114,7 @@ export async function assertWorkerIsolation(runtimeRoot) {
   });
   assertTaskProcessStatus(stdout, identity);
   await assertCodexRuntimeVersion({ command: "codex", processIdentity: identity });
-  for (const harness of ["pi", "dsh", "claude"]) {
+  for (const harness of ["codex", "pi", "dsh", "claude"]) {
     await probeHarnessStartup({ harness, dshBootstrapDirectory, processIdentity: identity });
   }
   const dsh = isolatedChildInvocation(process.execPath, [

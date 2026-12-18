@@ -4,8 +4,10 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
-import { AGENT_RUNTIME_VERSION as runtime } from "@linksense/ai-adapter/versions";
-import { AI_HARNESS_KINDS } from "@linksense/shared";
+import {
+  AGENT_RUNTIME_VERSION as runtime,
+  PACKAGED_AGENT_KINDS,
+} from "@linksense/ai-adapter/versions";
 import { AgentPackages, agentPackageSubpath } from "./dist/controller/agent-packages.js";
 import { runtimePublicKey } from "./dist/controller/agent-runtime-images.js";
 
@@ -15,7 +17,7 @@ async function fixture() {
   const arch = process.arch === "x64" ? "amd64" : "arm64";
   const files = {};
   const paths = new Map();
-  for (const kind of AI_HARNESS_KINDS) {
+  for (const kind of PACKAGED_AGENT_KINDS) {
     const name = `linksense-agent-${kind}-linux-${arch}.tar.gz`;
     const file = "/inputs/" + name;
     const hash = createHash("sha256");
@@ -39,7 +41,7 @@ const packages = process.argv[2] === "local"
     fetch, process.arch, process.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN);
 await packages.open(runtime);
 const installed = [];
-for (const kind of AI_HARNESS_KINDS) {
+for (const kind of PACKAGED_AGENT_KINDS) {
   await packages.ensure(runtime, kind);
   installed.push(kind);
   assert.deepEqual(await packages.installed(runtime), installed);

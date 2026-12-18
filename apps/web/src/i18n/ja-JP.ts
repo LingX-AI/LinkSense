@@ -2960,8 +2960,6 @@ export const jaJP = {
       untilAutoCompact: "自動圧縮まで {{tokens}}",
       readyToCompact: "自動圧縮のしきい値に達しました",
       compactSession: "セッションを圧縮",
-      piCompactionHint:
-        "Pi は最近のメッセージを保持します。短い会話には圧縮できる内容がない場合があります。",
       compacting: "圧縮中…",
       changes: "変更",
       changedFiles_one: "{{count}} 件のファイルを変更",
@@ -5089,7 +5087,6 @@ export const jaJP = {
         "プラン、目標、ファイル、ナレッジベース、LinkSense のツール、ワークスペースでのコマンド実行に対応します。",
       unavailable: "現在の実行環境では利用できません。",
       noneAvailable: "利用できるエージェントがありません。実行サービスを確認してから、このページを再読み込みしてください。",
-      environmentOverride: "既定のエージェントは環境変数で指定されているため、ここでは変更できません。",
       selectionRequired: "LinkSense を使い始める前に、既定のエージェントを選択してください。",
       waitingForAdministrator:
         "管理者が既定のエージェントを選択すると、タスクを作成できるようになります。",

@@ -3,6 +3,7 @@ import { access, constants, mkdir } from "node:fs/promises"
 import type { Readable } from "node:stream"
 import {
   aiHarnessKindSchema,
+  DEFAULT_AI_HARNESS,
   maintenanceStatusSchema,
   unavailableDiskUsage,
   maintenanceStateSchema,
@@ -154,10 +155,8 @@ export class SystemService {
       maintenance,
       registration,
       knowledge: { enabled: this.config.knowledge.enabled },
-      ai_harness: selected ?? this.config.aiHarness,
+      ai_harness: selected ?? DEFAULT_AI_HARNESS,
       default_ai_harness_selection_required: selectionRequired,
-      // Installations predating the setup wizard inherit their configured Agent until an admin saves a choice.
-      default_ai_harness_inherited: initialized && raw.initial_setup_required == null && !selectionRequired && selected === null,
       auth: {
         password: { status: "available" },
         oidc: {
@@ -232,14 +231,12 @@ export class SystemService {
     })
   }
 
-  // An upgrade must not force a new choice or download unrelated Agents.
-  // This only schedules work. The Controller coalesces it with any first turn.
+  // Only a saved selection is prepared. The Controller coalesces it with any first turn.
   async prepareInstalledAgent(): Promise<void> {
     if (!this.runner.prepareAgentPackage) return
     const settings = await this.readCurrentSystemSettings(new Date())
-    if (settings.system_initialized !== true || settings.initial_setup_required === true ||
-      this.defaultAiHarnessSelectionRequired(settings)) return
-    const harness = selectedAiHarness(settings) ?? this.config.aiHarness
+    const harness = selectedAiHarness(settings)
+    if (settings.system_initialized !== true || settings.initial_setup_required === true || !harness) return
     const health = await this.runner.health({ includeResourceUsage: false })
     if (health.downloadable_ai_harnesses?.includes(harness)) {
       await this.runner.prepareAgentPackage({ harness, start: true })
@@ -257,10 +254,6 @@ export class SystemService {
       throw new AppError(selected ? "MODEL_PROVIDER_NOT_CONFIGURED" : "AI_HARNESS_SELECTION_REQUIRED")
     }
     if (selected) return selected
-    // An installation that chose an Agent at install time, or was initialized
-    // before this setting existed, keeps that Agent until an administrator
-    // saves a selection here.
-    if (!this.defaultAiHarnessSelectionRequired(settings)) return this.config.aiHarness
     throw new AppError("AI_HARNESS_SELECTION_REQUIRED")
   }
 
@@ -381,8 +374,7 @@ export class SystemService {
   }
 
   private defaultAiHarnessSelectionRequired(settings: Record<string, unknown>): boolean {
-    return settings.default_ai_harness_selection_required === true &&
-      selectedAiHarness(settings) === null
+    return settings.system_initialized === true && selectedAiHarness(settings) === null
   }
 
   private async readDefaultAiHarnessSelectionRequired(): Promise<boolean> {
@@ -403,9 +395,8 @@ export class SystemService {
       selected,
       available,
       ...(downloadable?.length ? { downloadable } : {}),
-      effective: selected ?? this.config.aiHarness,
+      effective: selected ?? DEFAULT_AI_HARNESS,
       selection_required: selectionRequired,
-      environment_override: this.config.aiHarnessEnvironmentOverride,
     }
   }
 

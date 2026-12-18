@@ -29,17 +29,10 @@ import {
   type ModelTokenPricing,
   type MemoryExtractionRuntime,
   type PrivacyMaskingRuntime,
-  type CodexModelReasoningCatalog,
-  type NativeUserInputResponse,
-  runnerCodexSubAgentDetailSchema,
-  runnerCodexSubAgentSummariesSchema,
-  runnerCodexGoalSchema,
   updatePersonalizationSettingsSchema,
   type ReasoningEffort,
   type PersonalizationSettings,
   type UpdatePersonalizationSettings,
-  type RunnerCodexSubAgentDetail,
-  type RunnerCodexSubAgentSummaries,
   type RunnerTurnInterruptResult,
   type RuntimeMcpServer,
   type RunnerCodexGoal,
@@ -56,7 +49,6 @@ import { fetchWithUndici } from "../lib/undici-fetch.js";
 
 const START_OPERATION_WAIT_LIMIT_MS = 60_000;
 const RUNNER_REQUEST_TIMEOUT_MS = 15_000;
-const RUNNER_RECONCILE_TIMEOUT_MS = 100_000;
 const OWNER_ID_HEADER = "x-linksense-owner-id";
 const CAPABILITY_GENERATION_PATTERN = /^[a-f0-9]{64}$/u;
 
@@ -102,27 +94,6 @@ const runnerHealthSchema = z.strictObject({
 const runnerRuntimeSchema = z.strictObject({
   agentsTemplateVersion: z.string().min(1).max(80),
   runtimeGeneration: z.uuid(),
-});
-const runnerPrewarmedRuntimeSchema = runnerRuntimeSchema.extend({
-  codexThreadId: z.string().min(1),
-});
-const runnerRecoveryConfirmationSchema = z.strictObject({
-  confirmed: z.literal(true),
-});
-const runnerGoalResponseSchema = z.strictObject({
-  goal: runnerCodexGoalSchema.nullable(),
-});
-const runnerGoalSetResponseSchema = z.strictObject({
-  goal: runnerCodexGoalSchema,
-});
-const runnerGoalClearResponseSchema = z.strictObject({ cleared: z.boolean() });
-const runnerReconcileResponseSchema = z.strictObject({
-  thread: z.unknown(),
-  goal: runnerCodexGoalSchema.nullable(),
-});
-const runnerForkResponseSchema = z.strictObject({
-  codexThreadId: z.string().min(1),
-  codexTurnIds: z.array(z.string().min(1)),
 });
 const runnerMcpStdioProbeResultSchema = z.strictObject({
   serverName: z.string().min(1).max(160),
@@ -184,7 +155,7 @@ const runnerSteerOperationBaseSchema = z.strictObject({
   conversationId: z.uuid(),
   projectionTurnId: z.uuid(),
   expectedCodexTurnId: z.string().min(1).optional(),
-  harness: z.literal("pi").optional(),
+  harness: aiHarnessKindSchema.optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -258,6 +229,7 @@ export type RunnerStartInput = {
   collaborationMode: "default" | "plan";
   context: {
     userInput: string;
+    conversationHistory?: string;
     approvedPlanImplementation?: true;
     approvedPlanText?: string;
     requireFinalResponse?: boolean;
@@ -290,7 +262,7 @@ export type RunnerSteerInput = {
   projectionTurnId: string;
   ownerId: string;
   text: string;
-} & ({ expectedCodexTurnId: string } | { harness: "pi" });
+} & ({ expectedCodexTurnId: string } | { harness: AiHarnessKind });
 
 function assertSteerOperationIdentity(input: RunnerSteerInput, operation: RunnerSteerOperation): void {
   if (
@@ -612,82 +584,6 @@ export class RunnerClient {
     ).then((result) => runnerRuntimeSchema.parse(result));
   }
 
-  async forkThread(input: RunnerForkInput & { serviceSessionId?: string }): Promise<{
-    codexThreadId: string;
-    codexTurnIds: string[];
-  }> {
-    const { conversationId, serviceSessionId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/fork`,
-      "POST",
-      body,
-      { ownerId: input.ownerId, timeoutMs: RUNNER_RECONCILE_TIMEOUT_MS, ...(serviceSessionId ? { serviceSessionId } : {}) },
-    );
-    return runnerForkResponseSchema.parse(result);
-  }
-
-  async prewarmWorker(ownerId: string): Promise<void> {
-    try {
-      const response = await fetchWithUndici(
-        new URL("/workers/prewarm", this.config.runnerUrl),
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${this.config.runnerSharedSecret}`,
-            [OWNER_ID_HEADER]: ownerId,
-            ...runnerTraceHeaders(),
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({}),
-          ...this.coldStartRequestOptions(workerColdStartTimeoutMs(this.config.runnerWorkerReadyTimeoutSeconds, 0)),
-        },
-      );
-      if (response.status !== 204) throw new Error("runner prewarm failed");
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-  }
-
-  prewarmConversation(input: RunnerStartInput, placement?: RuntimePlacement) {
-    const { conversationId, ...body } = input;
-    return this.request<unknown>(
-      `/conversations/${conversationId}/runtime/prewarm`,
-      "POST",
-      body,
-      { ownerId: input.ownerId, coldStart: true,
-        ...(placement ? { workspacePath: placement.workspacePath } : {}),
-        ...(placement?.serviceSessionId ? { serviceSessionId: placement.serviceSessionId } : {}),
-      },
-    ).then((result) => runnerPrewarmedRuntimeSchema.parse(result));
-  }
-
-  async inspectPrewarmedConversation(conversationId: string, ownerId: string) {
-    try {
-      const response = await fetchWithUndici(
-        new URL(
-          `/conversations/${conversationId}/runtime/prewarm`,
-          this.config.runnerUrl,
-        ),
-        {
-          method: "GET",
-          headers: {
-            authorization: `Bearer ${this.config.runnerSharedSecret}`,
-            [OWNER_ID_HEADER]: ownerId,
-            ...runnerTraceHeaders(),
-            ...await this.workspaceHeaders(`/conversations/${conversationId}`, ownerId),
-          },
-          ...this.coldStartRequestOptions(),
-        },
-      );
-      if (response.status === 404) return null;
-      if (!response.ok) throw new RunnerTransportError();
-      return runnerPrewarmedRuntimeSchema.parse(await response.json());
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-  }
-
   async inspectRuntime(conversationId: string, ownerId: string, placement?: RuntimePlacement) {
     try {
       const response = await fetchWithUndici(
@@ -806,23 +702,6 @@ export class RunnerClient {
     throw new AppError("TURN_STEER_REQUEST_FAILED");
   }
 
-  async interrupt(
-    conversationId: string,
-    ownerId: string,
-    turnId: string,
-    goalProjectionTurnId?: string,
-  ): Promise<RunnerTurnInterruptResult> {
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/turns/interrupt`,
-      "POST",
-      { turnId, ...(goalProjectionTurnId ? { goalProjectionTurnId } : {}) },
-      { ownerId },
-    );
-    const parsed = runnerTurnInterruptResultSchema.safeParse(result);
-    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
-    return parsed.data;
-  }
-
   async interruptStartOperation(
     conversationId: string,
     projectionTurnId: string,
@@ -857,105 +736,6 @@ export class RunnerClient {
     const failure = z.object({ error_code: z.enum(browserPanelErrorCodes) }).safeParse(response);
     if (failure.success) throw new AppError(failure.data.error_code);
     return browserPanelStateSchema.parse(response);
-  }
-
-  async respondUserInputRequest(input: {
-    conversationId: string;
-    ownerId: string;
-    requestId: number;
-    codexThreadId: string;
-    codexTurnId: string;
-    itemId: string;
-    response: NativeUserInputResponse;
-  }): Promise<{ accepted: true }> {
-    if ("method" in input.response) throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-    let response: Response;
-    try {
-      response = await fetch(
-        new URL(
-          `/conversations/${input.conversationId}/user-input/respond`,
-          this.config.runnerUrl,
-        ),
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${this.config.runnerSharedSecret}`,
-            [OWNER_ID_HEADER]: input.ownerId,
-            ...await this.workspaceHeaders(`/conversations/${input.conversationId}`, input.ownerId),
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            ownerId: input.ownerId,
-            requestId: input.requestId,
-            codexThreadId: input.codexThreadId,
-            codexTurnId: input.codexTurnId,
-            itemId: input.itemId,
-            response: input.response,
-          }),
-          signal: AbortSignal.timeout(15_000),
-        },
-      );
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-    if (response.status === 409) {
-      throw new AppError("USER_INPUT_REQUEST_UNAVAILABLE");
-    }
-    if (!response.ok) throw new AppError("RUNNER_UNAVAILABLE");
-    const parsed = z
-      .strictObject({ accepted: z.literal(true) })
-      .safeParse(await response.json().catch(() => null));
-    if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
-    return parsed.data;
-  }
-
-  async reconcile(input: RunnerReconcileInput) {
-    assertCapabilityGeneration(input.capabilityGeneration);
-    assertCapabilityGeneration(input.mcpGeneration);
-    const { conversationId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/reconcile`,
-      "POST",
-      body,
-      {
-        ownerId: input.ownerId,
-        timeoutMs: RUNNER_RECONCILE_TIMEOUT_MS,
-      },
-    );
-    return runnerReconcileResponseSchema.parse(result);
-  }
-
-  async getGoal(input: RunnerGoalRuntimeInput): Promise<RunnerCodexGoal | null> {
-    const { conversationId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/goal/get`,
-      "POST",
-      body,
-      { ownerId: input.ownerId, timeoutMs: RUNNER_RECONCILE_TIMEOUT_MS },
-    );
-    return runnerGoalResponseSchema.parse(result).goal;
-  }
-
-  async setGoal(input: RunnerGoalSetInput): Promise<RunnerCodexGoal> {
-    const { conversationId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/goal`,
-      "PATCH",
-      body,
-      { ownerId: input.ownerId, timeoutMs: RUNNER_RECONCILE_TIMEOUT_MS },
-    );
-    return runnerGoalSetResponseSchema.parse(result).goal;
-  }
-
-  async clearGoal(input: RunnerGoalClearInput): Promise<boolean> {
-    const { conversationId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/goal`,
-      "DELETE",
-      body,
-      { ownerId: input.ownerId, timeoutMs: RUNNER_RECONCILE_TIMEOUT_MS },
-    );
-    return runnerGoalClearResponseSchema.parse(result).cleared;
   }
 
   async getPersonalization(ownerId: string): Promise<PersonalizationSettings> {
@@ -996,94 +776,6 @@ export class RunnerClient {
     const parsed = resetMemoriesResultSchema.safeParse(result);
     if (!parsed.success) throw new AppError("RUNNER_UNAVAILABLE");
     return parsed.data;
-  }
-
-  async confirmRecovery(
-    input: RunnerRecoveryConfirmationInput,
-  ): Promise<{ confirmed: true }> {
-    assertCapabilityGeneration(input.capabilityGeneration);
-    const { conversationId, ...body } = input;
-    const result = await this.request<unknown>(
-      `/conversations/${conversationId}/reconcile/confirm`,
-      "POST",
-      body,
-      { ownerId: input.ownerId },
-    );
-    try {
-      return runnerRecoveryConfirmationSchema.parse(result);
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-  }
-
-  async readSubAgentDetail(
-    input: RunnerSubAgentDetailReadInput,
-  ): Promise<RunnerCodexSubAgentDetail> {
-    let response: Response;
-    try {
-      response = await fetch(
-        new URL(
-          `/conversations/${input.conversationId}/subagents/read`,
-          this.config.runnerUrl,
-        ),
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${this.config.runnerSharedSecret}`,
-            [OWNER_ID_HEADER]: input.ownerId,
-            ...await this.workspaceHeaders(`/conversations/${input.conversationId}`, input.ownerId),
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(
-            subAgentReadRequestBody(input, { agentKey: input.agentKey }),
-          ),
-          signal: AbortSignal.timeout(30_000),
-        },
-      );
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-    if (response.status === 404) throw new AppError("NOT_FOUND");
-    if (!response.ok) throw new AppError("RUNNER_UNAVAILABLE");
-    try {
-      return runnerCodexSubAgentDetailSchema.parse(await response.json());
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-  }
-
-  async readSubAgentSummaries(
-    input: RunnerSubAgentReadRuntimeInput,
-  ): Promise<RunnerCodexSubAgentSummaries> {
-    let response: Response;
-    try {
-      response = await fetch(
-        new URL(
-          `/conversations/${input.conversationId}/subagents/summaries`,
-          this.config.runnerUrl,
-        ),
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${this.config.runnerSharedSecret}`,
-            [OWNER_ID_HEADER]: input.ownerId,
-            ...await this.workspaceHeaders(`/conversations/${input.conversationId}`, input.ownerId),
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(subAgentReadRequestBody(input)),
-          signal: AbortSignal.timeout(30_000),
-        },
-      );
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
-    if (response.status === 404) throw new AppError("NOT_FOUND");
-    if (!response.ok) throw new AppError("RUNNER_UNAVAILABLE");
-    try {
-      return runnerCodexSubAgentSummariesSchema.parse(await response.json());
-    } catch {
-      throw new AppError("RUNNER_UNAVAILABLE");
-    }
   }
 
   async cleanupRuntime(conversationId: string, ownerId: string, serviceSessionId?: string, removeServiceEnvironment = false) {
@@ -1173,12 +865,6 @@ export class RunnerClient {
     return parsed.data;
   }
 
-  listCodexModels(): Promise<CodexModelReasoningCatalog> {
-    return this.request<unknown>("/model-catalog", "GET").then((result) =>
-      codexModelReasoningCatalogSchema.parse(result),
-    );
-  }
-
   probeStdioMcp(input: {
     ownerId: string;
     command: string;
@@ -1209,9 +895,6 @@ export class RunnerClient {
     await pRetry(async () => {
       const health = await this.health({ includeResourceUsage: false });
       if (health.status !== "available") throw new AppError("RUNNER_UNAVAILABLE");
-      if ((health.ai_harness ?? "codex") !== this.config.aiHarness) {
-        throw new AppError("EXECUTION_SERVICE_INCOMPATIBLE");
-      }
     }, {
       retries: 60,
       factor: 1,
@@ -1356,24 +1039,6 @@ export class RunnerClient {
 function runnerTraceHeaders(): Record<string, string> {
   const requestId = currentTaskRequestId();
   return requestId ? { [runnerRequestIdHeader]: requestId } : {};
-}
-
-function subAgentReadRequestBody(
-  input: RunnerSubAgentReadRuntimeInput,
-  extra: Record<string, unknown> = {},
-): Record<string, unknown> {
-  return {
-    ownerId: input.ownerId,
-    expectedRuntimeGeneration: input.expectedRuntimeGeneration,
-    codexThreadId: input.codexThreadId,
-    codexTurnId: input.codexTurnId,
-    authorizedAgentKeys: input.authorizedAgentKeys,
-    projectionTurnId: input.projectionTurnId,
-    model: input.model,
-    reasoningEffort: input.reasoningEffort,
-    modelProvider: input.modelProvider,
-    ...extra,
-  };
 }
 
 function assertCapabilityGeneration(generation: string): void {

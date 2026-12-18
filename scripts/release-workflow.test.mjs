@@ -737,7 +737,7 @@ test("Docling import checks configure its RQ backend without accessing external 
   assert.match(smoke.run.replaceAll("\\\n", ""), /--read-only --tmpfs \/tmp .*"\$IMAGE" - < deploy\/hardened\/verify-docling-runtime\.py/u)
 })
 
-test("publication requires all four agent runtimes in Core and Full on both native architectures", () => {
+test("publication exercises every agent runtime in Core and Full on both native architectures", () => {
   const { jobs } = parse(workflow)
   assert.ok(jobs.release.needs.includes("installation-smoke"))
   const gate = jobs["installation-smoke"]
@@ -747,12 +747,13 @@ test("publication requires all four agent runtimes in Core and Full on both nati
     { architecture: "amd64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_AMD64 || 'ubuntu-24.04' }}" },
     { architecture: "arm64", label: "ubuntu-24", runner: "${{ vars.LINKSENSE_INSTALLATION_RUNNER_ARM64 || 'ubuntu-24.04-arm' }}" },
   ])
-  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh", "claude"])
+  assert.deepEqual(gate.strategy.matrix.harness, ["codex", "pi", "dsh", "claude", "ai-sdk"])
   assert.deepEqual(gate.strategy.matrix["cpu-mode"], ["strict", "compatible"])
   assert.deepEqual(gate.strategy.matrix.exclude, [
     { harness: "pi", "cpu-mode": "compatible" },
     { harness: "dsh", "cpu-mode": "compatible" },
     { harness: "claude", "cpu-mode": "compatible" },
+    { harness: "ai-sdk", "cpu-mode": "compatible" },
   ])
   const legacyUbuntu = gate.strategy.matrix.include.find(
     entry => entry.platform?.runner === "ubuntu-22.04",
@@ -771,8 +772,10 @@ test("publication requires all four agent runtimes in Core and Full on both nati
   assert.match(smoke.run, /previous-release-assets/u)
   assert.equal(smoke.env.RELEASE_VERSION, "${{ needs.prepare.outputs.release_version }}")
   assert.equal(smoke.env.SOURCE_SHA, "${{ needs.prepare.outputs.source_sha }}")
-  assert.equal(smoke.env.LINKSENSE_AI_HARNESS, "${{ matrix.harness }}")
-  assert.match(smoke.run, /"LINKSENSE_AI_HARNESS=\$LINKSENSE_AI_HARNESS"/u)
+  assert.equal(smoke.env.LINKSENSE_SMOKE_AI_HARNESS, "${{ matrix.harness }}")
+  assert.equal(smoke.env.LINKSENSE_AI_HARNESS, undefined)
+  assert.match(smoke.run, /"LINKSENSE_SMOKE_AI_HARNESS=\$LINKSENSE_SMOKE_AI_HARNESS"/u)
+  assert.doesNotMatch(smoke.run, /"LINKSENSE_AI_HARNESS=/u)
   const upload = gate.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"))
   assert.equal(upload.if, "always()")
   assert.equal(upload.with.path, "installation-reports/")

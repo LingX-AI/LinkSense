@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const AI_HARNESS_KINDS = ["codex", "pi", "dsh", "claude"] as const;
+export const AI_HARNESS_KINDS = ["codex", "pi", "dsh", "claude", "ai-sdk"] as const;
 export const DEFAULT_AI_HARNESS = "codex";
 export const aiHarnessKindSchema = z.enum(AI_HARNESS_KINDS);
 export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"]);
@@ -20,10 +20,11 @@ export type AiHarnessCapabilities = Readonly<{
 // The harness owns native mode state. LinkSense still owns review, resource
 // authorization and admission of each round on behalf of the user.
 const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
-  codex: { plan: "native", goal: "native", steer: "native", compact: "native" },
-  pi: { plan: "managed", goal: "managed", steer: "native", compact: "native" },
+  codex: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
+  pi: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
   dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
   claude: { plan: "managed", goal: "managed", steer: "unsupported", compact: "unsupported" },
+  "ai-sdk": { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
 };
 
 export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {
@@ -55,9 +56,8 @@ export const aiHarnessSettingsSchema = z.strictObject({
   selected: aiHarnessKindSchema.nullable(),
   available: z.array(aiHarnessKindSchema),
   downloadable: z.array(aiHarnessKindSchema).optional(),
-  /** A fresh installation must choose before use; an upgrade keeps Codex until it does. */
+  /** An administrator must choose when there is no saved default. */
   selection_required: z.boolean(),
-  environment_override: z.boolean(),
 });
 export type AiHarnessSettings = z.infer<typeof aiHarnessSettingsSchema>;
 

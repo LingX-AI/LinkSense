@@ -1079,10 +1079,7 @@ trust_level = "trusted"
       }),
     );
 
-    await pool.refreshOwnerPersonalization(
-      startOperationInput().ownerId,
-      false,
-    );
+    await pool.refreshOwnerPersonalization(startOperationInput().ownerId);
     await pool.resetOwnerMemories(startOperationInput().ownerId);
     expect(controlled.requests).toContainEqual(
       expect.objectContaining({
@@ -1498,18 +1495,19 @@ trust_level = "trusted"
     await pool.closeAll();
   });
 
-  it("authorizes Pi and DSH core tool requests through their own runtime and keeps Codex tokens separate", async () => {
+  it("authorizes core tools against the active harness turn and isolates service tokens", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-harness-core-tools-"));
     roots.push(root);
     const controlled = createControlledAppServer();
     const harnessTokens = issueCoreToolTokens();
     const harnessTurnId = randomUUID();
+    const runtimeGeneration = randomUUID();
     const harnessConversationId = randomUUID();
     const authorizer: CoreToolTurnAuthorizer = {
       authorizeCoreToolTurn: (conversationId, service, token) =>
         conversationId === harnessConversationId &&
         coreToolTokenMatches(harnessTokens[service], token)
-          ? { turnId: harnessTurnId, nativeTurnId: null, collaborationMode: "default" }
+          ? { turnId: harnessTurnId, nativeTurnId: null, runtimeGeneration, collaborationMode: "default" }
           : null,
       activeDefaultCoreToolTurnIds: (conversationId) =>
         conversationId === harnessConversationId ? new Set([harnessTurnId]) : new Set(),
@@ -1523,7 +1521,15 @@ trust_level = "trusted"
     workspaceManager.bindOwner(harnessConversationId, startOperationInput().ownerId);
     await workspaceManager.ensureConversation(harnessConversationId);
 
-    // A Pi/DSH turn's artifact registration uses its projection turn id.
+    const event = { name: "change", payload: {} };
+    await expect(pool.emitInteractiveApplicationEvent(
+      harnessConversationId, harnessTokens.knowledge, event,
+    )).rejects.toThrow("unavailable");
+    expect(eventSink.emitInteractiveApplicationEvent).not.toHaveBeenCalled();
+    await pool.emitInteractiveApplicationEvent(harnessConversationId, harnessTokens.interactiveForm, event);
+    expect(eventSink.emitInteractiveApplicationEvent).toHaveBeenCalledWith({
+      ...event, conversationId: harnessConversationId, projectionTurnId: harnessTurnId, runtimeGeneration,
+    });
     await expect(
       pool.registerArtifact(harnessConversationId, harnessTokens.fileService, {
         workspaceRelativePath: "artifacts/report.txt",
@@ -1590,7 +1596,7 @@ trust_level = "trusted"
     const authorizer: CoreToolTurnAuthorizer = {
       authorizeCoreToolTurn: (id, service, presented) =>
         id === conversationId && service === "webSearch" && coreToolTokenMatches(token, presented)
-          ? { turnId, nativeTurnId: null, collaborationMode: "plan" } : null,
+          ? { turnId, runtimeGeneration: randomUUID(), nativeTurnId: null, collaborationMode: "plan" } : null,
       activeDefaultCoreToolTurnIds: () => new Set(),
     };
     const { pool, eventSink } = createStartOperationPool(
@@ -3059,15 +3065,12 @@ trust_level = "trusted"
       }),
     );
 
-    await pool.refreshOwnerPersonalization(input.ownerId, true);
+    await pool.refreshOwnerPersonalization(input.ownerId);
     expect(
       controlled.requests.filter(
         (request) => request.method === "thread/memoryMode/set",
       ),
     ).toEqual([
-      expect.objectContaining({
-        params: { threadId: "thread-native-1", mode: "disabled" },
-      }),
       expect.objectContaining({
         params: { threadId: "thread-native-1", mode: "disabled" },
       }),
@@ -13114,6 +13117,7 @@ function createStartOperationPool(
     reportProcessExit: vi.fn(async () => undefined),
     registerArtifact: vi.fn(async () => ({})),
     registerImagePreview: vi.fn<RunnerEventSink["registerImagePreview"]>(async () => ({})),
+    emitInteractiveApplicationEvent: vi.fn(async () => ({})),
     previewSkillZip: vi.fn(async () => ({})),
     applicationBuilder: vi.fn(async () => null),
     webSite: vi.fn<NonNullable<RunnerEventSink["webSite"]>>(async () => ({})),

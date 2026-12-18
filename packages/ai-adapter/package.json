@@ -17,6 +17,16 @@
       "types": "./dist/claude-session.d.ts",
       "import": "./dist/claude-session.js"
     },
+    "./codex-session": {
+      "development": "./src/codex-session.ts",
+      "types": "./dist/codex-session.d.ts",
+      "import": "./dist/codex-session.js"
+    },
+    "./ai-sdk-session": {
+      "development": "./src/ai-sdk-session.ts",
+      "types": "./dist/ai-sdk-session.d.ts",
+      "import": "./dist/ai-sdk-session.js"
+    },
     "./dsh-session": {
       "development": "./src/dsh-session.ts",
       "types": "./dist/dsh-session.d.ts",
@@ -42,17 +52,22 @@
     "typecheck": "tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.211",
-    "@ai-sdk/harness-acp": "1.0.151",
-    "@ai-sdk/harness-codex": "1.0.213",
-    "@ai-sdk/harness-pi": "1.0.214",
-    "@ai-sdk/provider-utils": "5.0.93",
-    "@anthropic-ai/claude-agent-sdk": "0.3.257",
+    "@ai-sdk/harness": "2.0.6",
+    "@ai-sdk/harness-acp": "1.0.158",
+    "@ai-sdk/harness-ai-sdk": "1.0.6",
+    "@ai-sdk/harness-claude-code": "2.0.6",
+    "@ai-sdk/harness-codex": "2.0.6",
+    "@ai-sdk/harness-pi": "2.0.6",
+    "@ai-sdk/openai": "4.0.140",
+    "@ai-sdk/provider": "4.0.43",
+    "@ai-sdk/provider-utils": "5.0.96",
+    "@anthropic-ai/claude-agent-sdk": "0.3.352",
     "@linksense/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ai": "7.1.14",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^24.19.4",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"

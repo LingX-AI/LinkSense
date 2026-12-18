@@ -8,7 +8,7 @@ import { flushCompileCache } from "node:module"
 import type { Logger } from "pino"
 import { createLogger } from "./lib/logger.js"
 
-import { alternativeAiHarnessSchema, linksenseRuntimeIdentity } from "@linksense/shared"
+import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
@@ -404,11 +404,11 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
         }
       : {}),
   })
-  const harnessEntries = alternativeAiHarnessSchema.options.flatMap((harness) => {
-    if (!isWorker && config.LINKSENSE_AI_HARNESS !== harness) return []
+  const harnessEntries = aiHarnessKindSchema.options.map((harness) => {
     const runtime = new HarnessRuntime({
       harness,
       dshBootstrapDirectory: config.LINKSENSE_DSH_BOOTSTRAP_DIR,
+      codexBin: config.CODEX_BIN,
       processLimit: Math.min(
         config.LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT,
         config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS,
@@ -426,7 +426,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
     })
     additionalCoreToolAuthorizers.push(runtime)
-    return [[harness, runtime] as const]
+    return [harness, runtime] as const
   })
   const closeHarnesses = () => harnessEntries.map(([, runtime]) => runtime.closeAll())
   try {

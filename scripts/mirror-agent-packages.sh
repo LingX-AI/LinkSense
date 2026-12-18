@@ -48,7 +48,7 @@ upload() {
   echo "Uploaded $key"
 }
 
-# Signature verification limits this batch to the declared archives. Reap every
+# Signature verification limits this batch to the signed archives. Reap every
 # transfer even on failure, and publish the manifest only after all succeed.
 if (( ${#missing[@]} )); then
   pids=()

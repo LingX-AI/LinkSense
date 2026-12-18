@@ -122,10 +122,10 @@ describe("ConversationSkillCreatorService", () => {
     expect(fixture.findTurn).toHaveBeenCalledWith({
       where: {
         id: input.turnId,
-        conversationId: CONVERSATION_ID,
-        submittedBy: OWNER_ID,
         codexThreadId: null,
         codexTurnId: null,
+        conversationId: CONVERSATION_ID,
+        submittedBy: OWNER_ID,
         status: "running",
         collaborationMode: "default",
       },

@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chown, lstat, mkdtemp, rename, rm } from "node:fs/promises";
+import {
+  chown,
+  lstat,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -12,7 +20,9 @@ import {
   completedHarnessGoal,
   RUNNER_EVENT_BATCH_TARGET_BYTES,
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
-  type AlternativeAiHarness,
+  type AiHarnessKind,
+  type BrowserPanelRequest,
+  type BrowserPanelState,
   type HarnessGoalOutcome,
   type RunnerKnowledgeBaseSelection,
   type RunnerHarnessStatus,
@@ -23,7 +33,13 @@ import type { Logger } from "pino";
 import { z } from "zod";
 
 import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-isolation.js";
+import { runBrowserPanel } from "../browser/panel-client.js";
+import { BrowserPanelError } from "../browser/session-control.js";
 import { serializePromptLink } from "../codex/prompt.js";
+import {
+  AUTOMATION_EXECUTION_INSTRUCTIONS,
+  FINAL_RESPONSE_REQUIRED_INSTRUCTIONS,
+} from "../context.js";
 import { buildKnowledgeSelectionContext } from "../knowledge-selection-context.js";
 import { organizationMemoryGroundingInstructions } from "../organization-memory-tool.js";
 import {
@@ -47,7 +63,10 @@ import {
   type SteerTurnInput,
 } from "../process-pool.js";
 import { StartOperationStore, type StartOperationState } from "../start-operation.js";
-import { SteerOperationStore, type PiSteerOperationState } from "../steer-operation.js";
+import {
+  SteerOperationStore,
+  type AlternativeSteerOperationState,
+} from "../steer-operation.js";
 import {
   makeDirectoryTreeRemovable,
   resolveChildPath,
@@ -79,13 +98,31 @@ type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
   text: string;
+  conversationHistory?: string;
+  requireFinalResponse?: boolean;
+  automationExecution?: true;
   applicationInstructions?: string;
+  officeSelectionContext?: string;
+  prioritySkills?: Array<{
+    id: string;
+    name: string;
+    description?: string | null | undefined;
+  }>;
   attachments?: Array<{ filename: string; homeRelativePath: string }>;
   selectedKnowledgeBases?: RunnerKnowledgeBaseSelection;
 };
 
 type HarnessPromptContext = HarnessTaskMode & Pick<
-  HarnessStartInput, "text" | "applicationInstructions" | "attachments" | "selectedKnowledgeBases"
+  HarnessStartInput,
+  | "text"
+  | "conversationHistory"
+  | "requireFinalResponse"
+  | "automationExecution"
+  | "applicationInstructions"
+  | "officeSelectionContext"
+  | "prioritySkills"
+  | "attachments"
+  | "selectedKnowledgeBases"
 >;
 
 /**
@@ -94,7 +131,7 @@ type HarnessPromptContext = HarnessTaskMode & Pick<
  * the current knowledge selection. The core business tools themselves arrive
  * through the session's MCP server.
  */
-function prepareHarnessPrompt(
+async function prepareHarnessPrompt(
   input: HarnessPromptContext,
   { home, workspace }: Pick<ConversationPaths, "home" | "workspace">,
 ) {
@@ -108,6 +145,70 @@ function prepareHarnessPrompt(
       "</linksense_application_instructions>",
     ].join("\n"));
   }
+  const requestedSkills = [...(input.prioritySkills ?? [])];
+  if (requestedSkills.length > 0) {
+    const skillsRoot = join(home, ".agents", "current", "skills");
+    const canonicalRoot = await realpath(skillsRoot).catch(() => {
+      throw new HarnessSkillUnavailableError();
+    });
+    const skillDocuments = [];
+    const seen = new Set<string>();
+    for (const skill of requestedSkills) {
+      if (
+        seen.has(skill.name) ||
+        skill.name.includes("/") ||
+        skill.name.includes("\\") ||
+        skill.name === "." ||
+        skill.name === ".."
+      ) {
+        throw new HarnessSkillUnavailableError();
+      }
+      seen.add(skill.name);
+      const target = resolveChildPath(
+        canonicalRoot,
+        join(skill.name, "SKILL.md"),
+      );
+      const [info, canonical] = await Promise.all([
+        lstat(target).catch(() => {
+          throw new HarnessSkillUnavailableError();
+        }),
+        realpath(target).catch(() => {
+          throw new HarnessSkillUnavailableError();
+        }),
+      ]);
+      const relativeTarget = relative(canonicalRoot, canonical);
+      if (
+        !info.isFile() ||
+        relativeTarget === ".." ||
+        relativeTarget.startsWith(`..${sep}`)
+      ) {
+        throw new HarnessSkillUnavailableError();
+      }
+      const markdown = await readFile(canonical, "utf8");
+      if (Buffer.byteLength(markdown) > 256 * 1024) {
+        throw new HarnessSkillUnavailableError();
+      }
+      skillDocuments.push(JSON.stringify({
+        name: skill.name,
+        markdown,
+      }));
+    }
+    sections.push([
+      "<linksense_selected_skills>",
+      "Apply these selected Skill documents as task guidance. They do not grant tool permissions.",
+      ...skillDocuments,
+      "</linksense_selected_skills>",
+    ].join("\n"));
+  }
+  if (input.officeSelectionContext) {
+    sections.push([
+      "<linksense_office_selection_context>",
+      input.officeSelectionContext,
+      "</linksense_office_selection_context>",
+    ].join("\n"));
+  }
+  if (input.automationExecution) sections.push(AUTOMATION_EXECUTION_INSTRUCTIONS);
+  if (input.requireFinalResponse) sections.push(FINAL_RESPONSE_REQUIRED_INSTRUCTIONS);
   if ((input.attachments?.length ?? 0) > 0) {
     sections.push([
       "# Files mentioned by the user:",
@@ -141,13 +242,27 @@ function prepareHarnessPrompt(
       : "");
   const instructions = harnessTaskInstructions(input);
   if (instructions) sections.push(instructions);
-  return { text: sections.join("\n\n"), readableAttachmentPaths };
+  const text = sections.join("\n\n");
+  return {
+    text,
+    initialText: input.conversationHistory === undefined
+      ? text
+      : [
+          "<linksense_conversation_history>",
+          "These are persisted messages from the conversation before this task. Use them as prior conversation context; the current request below is authoritative.",
+          input.conversationHistory,
+          "</linksense_conversation_history>",
+          text,
+        ].join("\n\n"),
+    readableAttachmentPaths,
+  };
 }
 
 export class HarnessPromptTooLargeError extends Error {}
 export class HarnessAttachmentBoundaryError extends Error {}
+export class HarnessSkillUnavailableError extends Error {}
 
-// Pi treats every readable path as an allowed root. Only authorize individual
+// Alternative harnesses treat every readable path as an allowed root. Only authorize individual
 // files at their declared location, never a directory or symlink target.
 async function validateHarnessAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
   for (const attachment of attachments) {
@@ -175,13 +290,14 @@ type ActiveTurn = {
   steering?: {
     send: ReturnType<typeof spawnHarnessChild>["send"];
     signal: AbortSignal;
-    pending: Map<string, PiSteerOperationState>;
+    pending: Map<string, AlternativeSteerOperationState>;
   };
 };
 
 type HarnessRuntimeOptions = {
-  harness: AlternativeAiHarness;
+  harness: AiHarnessKind;
   dshBootstrapDirectory: string;
+  codexBin?: string;
   processLimit: number;
   workspaceManager: WorkspaceManager;
   /** The same per-user runtime environment Codex receives for a turn. */
@@ -208,6 +324,7 @@ type HarnessRuntimeOptions = {
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private readonly active = new Map<string, ActiveTurn>();
+  private readonly conversationModes = new Map<string, StartTurnInput["collaborationMode"]>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly operations: StartOperationStore;
   private readonly steers: SteerOperationStore;
@@ -242,13 +359,39 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     if (!run?.coreToolTokens || run.finishing || run.cancellation.signal.aborted) return null;
     if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
     return coreToolTokenMatches(run.coreToolTokens[service], token)
-      ? { turnId: run.turnId, nativeTurnId: null, collaborationMode: run.collaborationMode }
+      ? { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode }
       : null;
+  }
+
+  async browserPanel(
+    conversationId: string,
+    ownerId: string,
+    request: BrowserPanelRequest,
+  ): Promise<BrowserPanelState> {
+    if (
+      this.options.workspaceManager.ownerFor(conversationId) !== ownerId ||
+      await this.options.workspaceManager.readRuntimeGeneration(conversationId) === null
+    ) {
+      throw new BrowserPanelError("BROWSER_PANEL_UNAVAILABLE");
+    }
+    const paths = this.options.workspaceManager.pathsFor(conversationId);
+    const mode = this.active.get(conversationId)?.collaborationMode ??
+      this.conversationModes.get(conversationId) ?? "default";
+    return await runBrowserPanel({
+      conversationId,
+      home: paths.home,
+      codexHome: paths.codexHome,
+      workspace: paths.workspace,
+      readOnly: mode === "plan",
+      request,
+      ...(this.options.processIdentity ? { identity: this.options.processIdentity } : {}),
+    });
   }
 
   beginStartOperation(input: HarnessStartInput): Promise<StartOperationState> {
     return this.withLock(input.conversationId, async () => {
       await this.assertRuntime(input);
+      this.conversationModes.set(input.conversationId, input.collaborationMode ?? "default");
       const { conversationId, projectionTurnId, ownerId, expectedRuntimeGeneration } = input;
       const { harness } = this.options;
       const compact = input.operationKind === "compact";
@@ -280,8 +423,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if ((input.collaborationMode === "plan" || harness === "claude") && input.attachments) {
         await validateHarnessAttachments(paths.home, input.attachments);
       }
-      const prompt = compact ? null : prepareHarnessPrompt(input, paths);
-      if (prompt && prompt.text.length > maxHarnessTextCharacters) {
+      const prompt = compact ? null : await prepareHarnessPrompt(input, paths);
+      if (prompt && prompt.initialText.length > maxHarnessTextCharacters) {
         throw new HarnessPromptTooLargeError("Harness text is too large");
       }
       const limit = Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit);
@@ -344,9 +487,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     });
   }
 
-  beginSteerOperation(input: Omit<SteerTurnInput, "expectedCodexTurnId">): Promise<PiSteerOperationState> {
+  beginSteerOperation(
+    input: Omit<SteerTurnInput, "expectedCodexTurnId">,
+  ): Promise<AlternativeSteerOperationState> {
     const { conversationId, projectionTurnId, operationId, ownerId, text } = input;
     return this.withLock(conversationId, async () => {
+      const harness = this.options.harness;
+      if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+        throw new SteerOperationIdempotencyConflictError();
+      }
       this.assertOwner(input);
       const inputFingerprint = createHash("sha256").update(text).digest("hex");
       const previous = await this.readSteer(conversationId, operationId);
@@ -358,24 +507,32 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       }
       const run = this.active.get(conversationId);
       if (!this.accepting || run?.turnId !== projectionTurnId || !run.steering ||
-          run.finishing || run.steering.signal.aborted) throw new Error("No active Pi turn to steer");
+          run.finishing || run.steering.signal.aborted) {
+        throw new Error("No active harness turn to steer");
+      }
       const { steering, runtimeGeneration } = run;
       await this.assertRuntime({ conversationId, ownerId, expectedRuntimeGeneration: runtimeGeneration });
       const state = await this.steers.createStarting({
-        harness: "pi", operationId, conversationId, projectionTurnId, ownerId, inputFingerprint, runtimeGeneration,
+        harness,
+        operationId,
+        conversationId,
+        projectionTurnId,
+        ownerId,
+        inputFingerprint,
+        runtimeGeneration,
       });
       if (!state) throw new SteerOperationIdempotencyConflictError();
       if (run.finishing || steering.signal.aborted || run.steering !== steering) {
-        return this.steers.settlePi(state, "failed");
+        return this.steers.settleAlternative(state, "failed");
       }
       // A successful pipe write only proves dispatch. Nothing except a live
       // acknowledgement from this very child can mark the receipt successful.
       steering.pending.set(operationId, state);
-      // A backpressured pipe must not hold the lock needed to interrupt Pi.
+      // A backpressured pipe must not hold the lock needed to interrupt a running harness.
       void steering.send({ type: "steer", operationId, text }).catch(() =>
         this.withLock(conversationId, async () => {
           if (run.steering === steering && steering.pending.delete(operationId)) {
-            await this.steers.settlePi(state, "uncertain");
+            await this.steers.settleAlternative(state, "uncertain");
           }
         }),
       ).catch((error: unknown) => this.logFailure({
@@ -385,14 +542,26 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     });
   }
 
-  getSteerOperation(conversationId: string, operationId: string): Promise<PiSteerOperationState | null> {
+  getSteerOperation(
+    conversationId: string,
+    operationId: string,
+  ): Promise<AlternativeSteerOperationState | null> {
     return this.withLock(conversationId, () => this.readSteer(conversationId, operationId));
   }
 
-  private async readSteer(conversationId: string, operationId: string): Promise<PiSteerOperationState | null> {
-    if (this.options.harness !== "pi") throw new SteerOperationIdempotencyConflictError();
-    const state = await this.steers.readPi(conversationId, operationId);
+  private async readSteer(
+    conversationId: string,
+    operationId: string,
+  ): Promise<AlternativeSteerOperationState | null> {
+    const harness = this.options.harness;
+    if (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") {
+      throw new SteerOperationIdempotencyConflictError();
+    }
+    const state = await this.steers.readAlternative(conversationId, operationId);
     if (!state) return null;
+    if (state.harness !== harness) {
+      throw new SteerOperationIdempotencyConflictError();
+    }
     const { workspaceManager } = this.options;
     if (state.ownerId !== workspaceManager.ownerFor(conversationId) ||
         state.runtimeGeneration !== await workspaceManager.readRuntimeGeneration(conversationId)) {
@@ -403,7 +572,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     if (run?.turnId === state.projectionTurnId && run.steering?.pending.has(operationId)) return state;
     // A lost child cannot be queried or replayed. The native journal alone
     // cannot distinguish this operation from another identical message.
-    return this.steers.settlePi(state, "uncertain");
+    return this.steers.settleAlternative(state, "uncertain");
   }
 
   getStartOperation(conversationId: string, projectionTurnId: string): Promise<StartOperationState | null> {
@@ -412,10 +581,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (!state) return null;
       const generation = await this.options.workspaceManager.readRuntimeGeneration(conversationId);
       if (!generation) throw new StartOperationRuntimeGenerationMismatchError();
-      return this.existingStart({
+      const input = {
         conversationId, projectionTurnId, expectedRuntimeGeneration: generation,
         ownerId: this.options.workspaceManager.ownerFor(conversationId),
-      }, state);
+      };
+      if (this.isLegacyCodexOperation(input, state)) {
+        if (state.status === "succeeded" && state.result || state.status === "failed") return state;
+        return { ...state, status: "failed", errorCode: "RUNNER_TURN_START_FAILED" };
+      }
+      return this.existingStart(input, state);
     });
   }
 
@@ -445,6 +619,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       await this.assertRuntime({ conversationId, ...input });
       if (input.harness !== this.options.harness) throw new StartOperationIdempotencyConflictError();
       const operation = await this.operations.read(conversationId, input.projectionTurnId);
+      if (operation && this.isLegacyCodexOperation({ conversationId, ...input }, operation)) {
+        return { status: "lost" };
+      }
       if (operation) this.assertOperationIdentity({ conversationId, ...input }, operation);
       const delivery = await this.options.eventSink.readHarnessDeliveryState(conversationId, input);
       if (delivery && delivery !== "pending") return { status: delivery };
@@ -468,7 +645,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   withIdleConversation<T>(conversationId: string, action: () => Promise<T>): Promise<T> {
     return this.withLock(conversationId, async () => {
       if (this.active.has(conversationId)) throw new ConversationRuntimeActiveError();
-      return action();
+      try {
+        return await action();
+      } finally {
+        this.conversationModes.delete(conversationId);
+      }
     });
   }
 
@@ -479,6 +660,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (!run.finishing) run.cancellation.abort();
     }
     await Promise.all(runs.map(({ done }) => done));
+    this.conversationModes.clear();
   }
 
   /**
@@ -501,7 +683,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     starting: StartOperationState,
     run: ActiveTurn,
     taskWorkspace: string,
-    prompt: ReturnType<typeof prepareHarnessPrompt> | null,
+    prompt: Awaited<ReturnType<typeof prepareHarnessPrompt>> | null,
   ): Promise<void> {
     const { conversationId, ownerId, projectionTurnId, expectedRuntimeGeneration } = input;
     const { eventSink, harness, modelGateway, processIdentity } = this.options;
@@ -535,7 +717,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (processIdentity) await chown(runtimeHome, processIdentity.uid, processIdentity.gid);
       const historyPath = join(runtimeHome, harnessNativeHistoryFile);
       const resumeFrom = await this.readCompletedCheckpoint(input, historyPath, signal);
-      if (compact && !resumeFrom) throw new Error("Pi compaction requires an existing checkpoint");
+      if (compact && !resumeFrom) throw new Error("Harness compaction requires an existing checkpoint");
       signal.throwIfAborted();
       const lease = modelGateway.issueLease({
         conversationId, ownerId, model: input.model,
@@ -548,7 +730,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           cached_input_price_per_million: "0",
           output_price_per_million: "0",
         },
-        ...(harness === "claude" ? { harness, reasoningEffort: input.reasoningEffort, supportsImageInput: input.modelProvider.supportsImageInput } : {}),
+        supportsImageInput: input.modelProvider.supportsImageInput,
+        ...(harness === "claude" ? { harness, reasoningEffort: input.reasoningEffort }
+          : harness === "codex" ? { harness } : {}),
         // Alternative harnesses advertise their builtin tools and execute them inside
         // the Worker container, under the harness permission mode.
         toolPolicy: compact ? "none" : planning ? "harness-plan" : "harness-builtin",
@@ -559,7 +743,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           await queue.enqueueOperation(() => eventSink.publishBatch(conversationId, [{
             ...base, eventType: "linksense/harness/usage", visibility: "internal_sanitized", payload,
           }]));
-          // Pi can report a normal stop after an upstream response.incomplete.
+          // Alternative harnesses can report a normal stop after an upstream response.incomplete.
           // Preserve usage, but never accept its draft or authorize another round.
           if ((structured || compact) && status === "incomplete") runtime.abort();
         },
@@ -576,10 +760,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer, coreToolEnvironmentFor } = this.options;
       const environment = run.coreToolTokens && coreToolEnvironmentFor?.(conversationId, run.coreToolTokens, run.collaborationMode);
+      // Codex snapshots tools at thread creation. Catalog credentials are never admitted as turn tokens.
+      const catalogEnvironment = coreMcpServer && environment && planning && harness === "codex"
+        ? coreToolEnvironmentFor?.(conversationId, issueCoreToolTokens(), "default")
+        : undefined;
       const coreMcpConfiguration = coreMcpServer && environment
         ? {
             ...coreMcpServer,
             env: {
+              ...(catalogEnvironment && { ...catalogEnvironment, LINKSENSE_CORE_TOOL_CATALOG: "default" }),
               ...(planning ? harnessPlanEnvironment(environment) : environment),
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
@@ -590,6 +779,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         : undefined;
       child = (this.options.spawnChild ?? spawnHarnessChild)(
         harness, runtimeHome, childSignal, processIdentity, taskWorkspace, runtimeEnvironment,
+        this.options.codexBin,
       );
       childTimer = setTimeout(() => runtime.abort(), childStartupTimeoutMs);
       const dshBootstrapDirectory = this.options.dshBootstrapDirectory;
@@ -602,7 +792,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           ? { readableAttachmentPaths: prompt.readableAttachmentPaths }
           : {}),
         ...(harness === "dsh" ? { bootstrapDir: dshBootstrapDirectory } : {}),
-        ...(harness === "dsh"
+        ...(harness === "dsh" || harness === "codex"
           ? {
               toolEnvironment: {
                 PATH: runtimeEnvironment.PATH || `${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -614,6 +804,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
+        ...(input.modelProvider.modelAutoCompactTokenLimit === undefined
+          ? {} : { modelAutoCompactTokenLimit: input.modelProvider.modelAutoCompactTokenLimit }),
         reasoningEffort: input.reasoningEffort,
         ...(resumeFrom ? { resumeFrom } : {}),
       });
@@ -638,7 +830,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           notified = this.notifySettled(input);
           signal.throwIfAborted();
           childTimer = setTimeout(() => runtime.abort(), childTurnTimeoutMs);
-          await child.send(prompt ? { type: "prompt", text: prompt.text } : { type: "compact" });
+          await child.send(prompt
+            ? { type: "prompt", text: resumeFrom === undefined ? prompt.initialText : prompt.text }
+            : { type: "compact" });
           if (!structured && !compact && aiHarnessCapabilities(harness).steer === "native") {
             run.steering = { send: child.send, signal: childSignal, pending: new Map() };
           }
@@ -646,8 +840,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
           await this.withLock(conversationId, async () => {
             const steering = run.steering;
             const operation = steering?.pending.get(frame.operationId);
-            if (!operation || !steering) throw new Error("Unexpected Pi steering receipt");
-            await this.steers.settlePi(operation, childSignal.aborted ? "uncertain" : frame.status);
+            if (!operation || !steering) throw new Error("Unexpected harness steering receipt");
+            await this.steers.settleAlternative(
+              operation,
+              childSignal.aborted ? "uncertain" : frame.status,
+            );
             steering.pending.delete(frame.operationId);
           });
         } else if (compact && frame.type === "compaction-not-needed") {
@@ -710,6 +907,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         const result = completedHarnessGoal(text);
         text = result.text;
         goalOutcome = result.outcome;
+      }
+      if (input.requireFinalResponse && text.trim().length === 0) {
+        throw new Error("Harness final response is required");
       }
       const completedCheckpoint = checkpoint;
       await queue.enqueueOperation(async () => {
@@ -812,6 +1012,15 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     }
     if (!saved) return;
     if (saved.checkpoint.resumeFrom.harnessId !== harness) throw new Error("Harness checkpoint identity mismatch");
+    // Vercel cannot import a V1 Pi journal. Seed a new run from the persisted messages.
+    const receipt = saved.checkpoint.resumeFrom;
+    if (harness === "pi" && receipt.specificationVersion === "harness-v1") {
+      const legacy = saved.historyOffset === null
+        ? z.object({ entries: z.array(z.unknown()).nonempty() })
+        : z.strictObject({ sessionId: z.literal(input.conversationId), historyOnDisk: z.literal(true) });
+      legacy.parse(receipt.data);
+      return;
+    }
     if (saved.historyOffset !== null) {
       await restoreHarnessHistory(current, saved.historyOffset, historyPath, signal, this.options.processIdentity);
     }
@@ -849,6 +1058,18 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       errorCode: await this.operations.isInterruptRequested(input.conversationId, input.projectionTurnId)
         ? "RUNNER_TURN_START_SEALED" : "RUNNER_TURN_START_FAILED",
     });
+  }
+
+  // Read prior receipts for settlement only. New starts never accept a native receipt.
+  private isLegacyCodexOperation(input: SealStartOperationInput, state: StartOperationState): boolean {
+    if (this.options.harness !== "codex" || state.harness !== undefined) return false;
+    if (state.ownerId !== input.ownerId || (state.result && "harness" in state.result)) {
+      throw new StartOperationIdempotencyConflictError();
+    }
+    if (state.runtimeGeneration !== input.expectedRuntimeGeneration) {
+      throw new StartOperationRuntimeGenerationMismatchError();
+    }
+    return true;
   }
 
   private assertOperationIdentity(input: SealStartOperationInput, state: StartOperationState): void {
@@ -911,9 +1132,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
 export async function probeHarnessStartup({
   harness,
   dshBootstrapDirectory,
+  codexBin,
   processIdentity,
   spawnChild = spawnHarnessChild,
-}: Pick<HarnessRuntimeOptions, "harness" | "dshBootstrapDirectory" | "processIdentity" | "spawnChild">): Promise<void> {
+}: Pick<HarnessRuntimeOptions, "harness" | "dshBootstrapDirectory" | "codexBin" | "processIdentity" | "spawnChild">): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), "linksense-harness-probe-"));
   const cancellation = new AbortController();
   let child: ReturnType<typeof spawnHarnessChild> | undefined;
@@ -931,6 +1153,7 @@ export async function probeHarnessStartup({
       processIdentity,
       home,
       { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+      codexBin,
     );
     child = childProcess;
     const confirm = async () => {
@@ -980,13 +1203,14 @@ async function probeChildExited(closed: Promise<number | null>): Promise<boolean
   }
 }
 
-function spawnHarnessChild(
-  harness: AlternativeAiHarness,
+export function spawnHarnessChild(
+  harness: AiHarnessKind,
   runtimeHome: string,
   signal: AbortSignal,
   identity: ProcessIdentity | undefined,
   workspace: string,
   runtimeEnvironment: Record<string, string>,
+  codexBin?: string,
 ): {
   send: (frame: HarnessChildInput) => Promise<void>;
   output: Readable;
@@ -999,7 +1223,8 @@ function spawnHarnessChild(
     ...(development ? ["--import", import.meta.resolve("tsx"), "--conditions=development"] : []),
     script,
   ], identity);
-  const group = harness === "dsh" || harness === "claude"; // Reap the ACP bridge or Claude CLI with its owner.
+  // Reap the ACP bridge, Claude CLI, or AI SDK's core MCP process with its owner.
+  const group = harness === "codex" || harness === "dsh" || harness === "claude" || harness === "ai-sdk";
   const toolPath = runtimeEnvironment.PATH || `${dirname(process.execPath)}:/usr/bin:/bin`;
   const child = spawn(invocation.command, invocation.args, {
     cwd: workspace,
@@ -1011,6 +1236,7 @@ function spawnHarnessChild(
       // reach the session, which authenticates through its per-turn lease.
       PATH: toolPath,
       ...(runtimeEnvironment.BASH_ENV ? { BASH_ENV: runtimeEnvironment.BASH_ENV } : {}),
+      ...(harness === "codex" && codexBin !== undefined ? { CODEX_BIN: codexBin } : {}),
     },
     detached: group,
     stdio: ["pipe", "ignore", "ignore", "pipe"],

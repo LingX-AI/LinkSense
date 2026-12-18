@@ -65,7 +65,6 @@ test("configuration errors specify the invalid option and the permitted range wi
     assert.match(cause, /LINKSENSE_HTTP_PORT/u)
     assert.match(remedy, /1.*65535/u)
     assert.match(failureAdvice(locale, "invalid_config", "public_url").join(" "), /LINKSENSE_PUBLIC_BASE_URL/u)
-    assert.match(failureAdvice(locale, "invalid_config", "ai_harness")[1], /\bclaude\b/u)
     for (const name of ["docker", "credential", "docker_context", "docker_unreachable", "docker_api"]) {
       assert.deepEqual(failureAdvice(locale, "invalid_config", name), failureAdvice(locale, name))
     }

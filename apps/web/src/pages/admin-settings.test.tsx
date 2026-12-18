@@ -4807,7 +4807,6 @@ describe("default Agent settings", () => {
     selected: null,
     available: ["codex", "pi"],
     selection_required: false,
-    environment_override: false,
   }
 
   function mockHarnessSettings(
@@ -4932,7 +4931,6 @@ describe("default Agent settings", () => {
         selected: "pi",
         available: ["codex", "pi"],
         selection_required: false,
-        environment_override: false,
       })
     )
     mockHarnessSettings((init) =>
@@ -4976,20 +4974,15 @@ describe("default Agent settings", () => {
     expect(screen.queryByText("默认 Agent 已保存，不能再次更改。")).toBeNull()
   })
 
-  it("keeps a saved choice editable when the environment also supplies a default", async () => {
+  it("keeps a saved choice editable", async () => {
     mockHarnessSettings(() =>
       envelope({
         ...initial,
         selected: "pi",
         effective: "pi",
-        environment_override: true,
       })
     )
     renderSettings("default-agent")
-    // The environment only supplies the installation default; it no longer locks the setting.
-    expect(
-      screen.queryByText("默认 Agent 由环境变量指定，不能在此修改。")
-    ).toBeNull()
     const current = (await screen.findByText("当前默认 Agent")).closest("label")
     expect(current).toContainElement(screen.getByRole("radio", { name: "Pi" }))
     expect(screen.getByRole("radiogroup")).toBeVisible()
