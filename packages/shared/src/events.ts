@@ -1935,8 +1935,17 @@ export const RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT = 32;
 export const RUNNER_EVENT_BATCH_MAX_COUNT = 64;
 export const RUNNER_EVENT_BATCH_TARGET_BYTES = 256 * 1024;
 
+const runnerTextDeltaMethods = [
+  "item/agentMessage/delta",
+  "item/plan/delta",
+  "item/reasoning/summaryTextDelta",
+  "item/reasoning/textDelta",
+] as const;
+type RunnerTextDeltaMethod = (typeof runnerTextDeltaMethods)[number];
+const runnerTextDeltaMethodSet: ReadonlySet<string> = new Set(runnerTextDeltaMethods);
+
 const runnerTextDeltaBatchIdentitySchema = z.object({
-  method: z.enum(["item/agentMessage/delta", "item/plan/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta"]),
+  method: z.enum(runnerTextDeltaMethods),
   preparation: z.never().optional(),
   params: z.object({
     ...runnerCodexDeltaParamsSchema.shape,
@@ -1957,22 +1966,13 @@ export function runnerTextDeltaBatchKey(input: unknown): string | null {
 }
 
 export type RunnerTextDeltaEvent = Extract<RunnerCodexEvent, {
-  method: "item/agentMessage/delta" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta";
+  method: RunnerTextDeltaMethod;
 }>;
 
 export function isRunnerTextDeltaEvent(input: RunnerConversationEvent): input is RunnerTextDeltaEvent {
-  if (!("method" in input) || "preparation" in input) return false;
-  switch (input.method) {
-    case "item/agentMessage/delta":
-    case "item/plan/delta":
-      return true;
-    case "item/reasoning/summaryTextDelta":
-      return input.params.summaryIndex !== undefined;
-    case "item/reasoning/textDelta":
-      return input.params.contentIndex !== undefined;
-    default:
-      return false;
-  }
+  if (!("method" in input) || "preparation" in input || !runnerTextDeltaMethodSet.has(input.method)) return false;
+  return (input.method !== "item/reasoning/summaryTextDelta" || input.params.summaryIndex !== undefined)
+    && (input.method !== "item/reasoning/textDelta" || input.params.contentIndex !== undefined);
 }
 
 export const runnerEventBatchSchema = z.strictObject({

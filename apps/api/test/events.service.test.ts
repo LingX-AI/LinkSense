@@ -566,11 +566,17 @@ describe("ConversationEventService sanitization and terminal semantics", () => {
     expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
   });
 
-  it("does not reparse a route-validated text batch inside the service", async () => {
+  it("does not reparse a route-validated multi-entry text batch inside the service", async () => {
     const fixture = eventFixture();
+    const entries = [textDeltaEntry("a", 1), textDeltaEntry("b", 2)];
+    runnerEventBatchSchema.parse({ conversationId: CONVERSATION_ID, events: entries });
     const parse = vi.spyOn(runnerEventBatchSchema, "parse");
     try {
-      await fixture.service.ingestTextDeltaBatch(CONVERSATION_ID, [textDeltaEntry("a", 1)]);
+      await fixture.service.ingestTextDeltaBatch(CONVERSATION_ID, entries);
+      expect(fixture.tx.insertTextRows).toHaveBeenCalledOnce();
+      expect(fixture.tx.insertTextRows.mock.calls[0]?.[0].map(row => row.id)).toEqual(
+        entries.map(entry => entry.deliveryId),
+      );
       expect(parse).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();

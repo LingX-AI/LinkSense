@@ -673,13 +673,27 @@ describe("runner Codex event contract", () => {
     "pk-abcdefgh",
     "export FOO=bar",
     "proto://user@host",
-    "api key = raw-secret",
-    "{\"sig\":\"raw-secret\"}",
+    "api key: abc",
+    "{\"sig\":\"abc\"}",
   ])("continues rejecting synthetic credential material %#", preview => {
     const result = runnerCodexErrorMessageSchema.safeParse(preview);
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.issues.map(issue => issue.message)).toContain("unsafe_preview_secret");
+    }
+  });
+
+  it("reports combined preview safety issues in stable order", () => {
+    const result = runnerCodexErrorMessageSchema.safeParse(
+      String.fromCharCode(1) + " token: abc /tmp/check",
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map(issue => issue.message)).toEqual([
+        "unsafe_preview_control",
+        "unsafe_preview_secret",
+        "unsafe_preview_path",
+      ]);
     }
   });
 
