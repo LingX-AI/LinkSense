@@ -189,7 +189,8 @@ export function Settings({
                 const status = statusByAgent[agent.id]
                 const issue = agentSettingsIssue(agent, isEnabled, status, defaultModelProvider)
                 const incompatible = agent.runtime?.source === 'incompatible'
-                const installed = agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
+                const builtin = agent.runtime?.source === 'builtin'
+                const installed = builtin || agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
                 const issueText = issue && t(issue.messageKey)
                 return (
                   <div className="settings-row provider-row" key={agent.id}>
@@ -200,11 +201,11 @@ export function Settings({
                           <span className="settings-badge">{t('models.defaultAgent')}</span>}
                       </span>
                       {agent.runtime?.version && <span>
-                        {t(agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
+                        {t(builtin ? 'runtimeSetup.builtin' : agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
                           { version: agent.runtime.version })}
                       </span>}
                       {!agent.available && <span className={incompatible || installed ? 'provider-error' : undefined}>
-                        {t(incompatible ? 'runtimeSetup.incompatible' : installed
+                        {t(agent.runtime?.source === 'missing-bash' ? 'runtimeSetup.gitBash' : incompatible ? 'runtimeSetup.incompatible' : installed
                           ? 'settings.localProviders.runtimeUnavailable' : 'settings.localProviders.notInstalled')}
                       </span>}
                       {agent.available && isEnabled && status?.state === 'starting' &&
@@ -236,7 +237,7 @@ export function Settings({
                       >
                         <span className="settings-switch-knob" />
                       </button>
-                    ) : (
+                    ) : builtin ? null : (
                       <button type="button" className="settings-action"
                         data-tooltip-ignore="true"
                         disabled={installed && scanning}

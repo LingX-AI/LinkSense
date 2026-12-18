@@ -6,7 +6,6 @@ import { configuredModels } from './providerForm'
 import { ReasoningModelPicker } from './ReasoningModelPicker'
 import {
   displayedCurrentModel,
-  nativeSharedModelValue,
   selectableEfforts,
 } from './modelPresentation'
 
@@ -75,11 +74,10 @@ export function ModelPicker({
   for (const item of sharedProviders) {
     const active = item.id === sharedProviderId
     for (const candidate of configuredModels(item)) {
-      const wireId = nativeSharedModelValue(agent, item.id, candidate.id)
-      const advertised = active ? model?.options.find(choice => choice.value === wireId) : undefined
-      const value = canChooseSource || !active ? JSON.stringify([item.id, candidate.id]) : wireId
+      const advertised = active ? model?.options.find(choice => choice.value === candidate.id) : undefined
+      const value = canChooseSource || !active ? JSON.stringify([item.id, candidate.id]) : candidate.id
       if (canChooseSource) sources.set(value, { provider: item.id, model: candidate.id })
-      if (active && current?.value === wireId) selected = value
+      if (active && current?.value === candidate.id) selected = value
       const reason = item.apiKeyNeedsReentry ? t('models.keyUnavailable')
         : !canChooseSource && !active ? t('models.sharedDraftOnly')
           : advertised?.disabled ? advertised.disabled_reason ?? t('models.sharedMissing')

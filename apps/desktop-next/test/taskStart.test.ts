@@ -88,9 +88,11 @@ test('a draft may override the device default, but history and unavailable selec
   assert.equal(localTaskAgent({ ...input, messages: [{ agent: 'pi' }] }), 'pi')
 })
 
-test('only an accepted running Codex response accepts text steering', () => {
+test('only running Harness sessions with native steering accept text steering', () => {
   const ready = { agent: 'codex' as const, messageId: 'current', blocked: false, attachmentCount: 0 }
-  assert.ok(canSteerLocal(ready))
+  for (const agent of ['codex', 'pi', 'ai-sdk'] as const)
+    assert.ok(canSteerLocal({ ...ready, agent }))
+  assert.equal(canSteerLocal({ ...ready, agent: 'dsh' }), false)
   for (const change of [{ agent: 'claude' as const }, { messageId: 'optimistic-assistant-4' }, { messageId: undefined }, { blocked: true }, { attachmentCount: 1 }])
     assert.equal(canSteerLocal({ ...ready, ...change }), false)
 })

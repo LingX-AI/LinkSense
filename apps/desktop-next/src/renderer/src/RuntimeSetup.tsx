@@ -22,7 +22,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
   const bytes = runtime?.downloadBytes
   const canDownload = !available && !!bytes
   const busy = percent !== null
-  const source = id === 'claude' ? 'downloads.claude.ai' : id === 'codex' ? 'GitHub · npm' : 'GitHub'
+  const source = id === 'claude' ? 'downloads.claude.ai' : 'GitHub · npm'
   const size = new Intl.NumberFormat(i18n.language, {
     style: 'unit', unit: 'megabyte', maximumFractionDigits: 1,
   }).format((bytes ?? 0) / 1_000_000)
@@ -75,9 +75,8 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
       {runtime?.source === 'incompatible' && <p className="runtime-notice">
         {t('runtimeSetup.incompatible')} {runtime.version}
       </p>}
-      <p>{available ? t('runtimeSetup.reuse') : canDownload ? t('runtimeSetup.private') :
-        id === 'dsh' ? t('runtimeSetup.dsh') : t('settings.localProviders.install', { name: agent.name })}</p>
-      {id === 'pi' && <p>{t('models.piSafety')}</p>}
+      <p>{runtime?.source === 'missing-bash' ? t('runtimeSetup.gitBash') : available ? t('runtimeSetup.reuse') : canDownload ? t('runtimeSetup.private') :
+        t('settings.localProviders.install', { name: agent.name })}</p>
       {canDownload && <>
         <div className="runtime-meta">
           <bdi>{localRuntimeCdn && 'LinkSense CDN · '}{source}</bdi>
@@ -92,7 +91,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
         </button>}
         <button type="button" className="settings-action" disabled={busy && (!canDownload || cancelling)}
           onClick={cancel}>{t('common.cancel')}</button>
-        {!busy && <button type="button" className="settings-action settings-primary" onClick={() => void proceed()}>
+        {!busy && runtime?.source !== 'missing-bash' && <button type="button" className="settings-action settings-primary" onClick={() => void proceed()}>
           {t(available ? 'common.enable' : canDownload ? 'runtimeSetup.download' : 'settings.localProviders.rescan')}
         </button>}
       </footer>

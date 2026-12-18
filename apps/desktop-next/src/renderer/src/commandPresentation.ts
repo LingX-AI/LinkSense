@@ -1,3 +1,4 @@
+import { aiHarnessCapabilities } from '@linksense/shared/ai-harness'
 import { z } from 'zod'
 import type { AgentId, AvailableCommand } from '../../shared/protocol'
 
@@ -57,7 +58,7 @@ const clientCommands: readonly ClientCommandSpec[] = [
     action: 'compact',
     preferNativeDescription: true,
     available: context => context.hasChat && !context.draft && !context.streaming &&
-      (context.agent === 'claude' || context.agent === 'codex'),
+      !!context.agent && aiHarnessCapabilities(context.agent).compact === 'native',
   },
   {
     name: 'model',
@@ -81,13 +82,6 @@ const clientCommands: readonly ClientCommandSpec[] = [
   },
   {
     name: 'context',
-    description: 'commands.context',
-    action: 'context',
-    preferNativeDescription: true,
-    available: context => context.hasContext,
-  },
-  {
-    name: 'autocompact',
     description: 'commands.context',
     action: 'context',
     preferNativeDescription: true,

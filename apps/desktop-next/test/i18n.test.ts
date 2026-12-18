@@ -58,9 +58,9 @@ test('every locale distinguishes local Magpie, DeepSeek account access and API b
     assert.match(messages.models.deepSeekApi, /API/u)
     assert.ok(messages.models.required && messages.models.selectForHistory)
     assert.match(messages.models.managed, /LinkSense/u)
-    assert.match(messages.models.piSafety, /Pi/u)
+    assert.match(messages.runtimeSetup.builtin, /{{version}}/)
     assert.ok(!('nativeSource' in messages.models || 'useServerModel' in messages.models))
-    assert.match(messages.runtimeSetup.dsh, /dsh/u)
+    assert.ok(!('dsh' in messages.runtimeSetup))
   }
 })
 

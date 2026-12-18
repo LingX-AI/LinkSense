@@ -108,11 +108,7 @@ test('desktop commands merge native metadata with working client actions', () =>
     hasContext: true,
   }
   const commands = buildDesktopCommands(native, context, key => key)
-  const compact = commands.find(command => command.name === 'compact')
-  assert.equal(compact?.action, 'compact')
-  assert.equal(compact?.description, 'Free up context')
-  assert.deepEqual(compact?.input, { hint: '<instructions>' })
-  assert.deepEqual(compact?.aliases, ['compress'])
+  assert.equal(commands.some(command => command.name === 'compact'), false)
   assert.equal(commands.find(command => command.name === 'permissions')?.action, 'permissions')
   assert.equal(commands.find(command => command.name === 'config')?.action, 'settings')
   assert.deepEqual(commands.find(command => command.name === 'config')?.aliases, ['settings'])
@@ -140,8 +136,9 @@ test('client commands only advertise actions that can run in the current session
     hasPermissions: true,
     hasContext: true,
   }
-  const codex = buildDesktopCommands([], base, key => key)
-  assert.equal(codex.find(command => command.name === 'compact')?.action, 'compact')
+  for (const agent of ['codex', 'claude', 'pi', 'ai-sdk', 'dsh'] as const)
+    assert.equal(buildDesktopCommands(native, { ...base, agent }, key => key)
+      .some(command => command.name === 'compact'), false)
   assert.equal(buildDesktopCommands(native, { ...base, draft: true }, key => key)
     .some(command => command.name === 'compact'), false)
   assert.equal(buildDesktopCommands(native, { ...base, streaming: true }, key => key)
@@ -173,6 +170,6 @@ test('command submission helpers remove the token and resolve aliases', () => {
     hasModel: true, hasEffort: true, hasPermissions: true, hasContext: true,
   }, key => key)
   assert.equal(findSubmittedCommand(commands, 'settings')?.name, 'config')
-  assert.equal(findSubmittedCommand(commands, 'compact')?.action, 'compact')
+  assert.equal(findSubmittedCommand(commands, 'compact'), undefined)
   assert.equal(findSubmittedCommand(commands, 'documents'), undefined)
 })

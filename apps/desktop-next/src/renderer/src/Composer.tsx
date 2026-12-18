@@ -475,17 +475,17 @@ export function Composer({
     return []
   })
 
-  const missingPiModel = agent === 'pi' && status?.state === 'ready' && !model
+  const missingModel = agent && status?.state === 'ready' && !model
   const idleSession = status?.state === 'exited' && !connectionIssue
   const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
     : connectionIssue ? t(connectionIssue.messageKey)
     : !sharedProviders.length ? t('models.required')
-    : missingPiModel ? t('models.piFailed')
+    : missingModel ? t('models.sharedMissing')
     : idleSession ? t('settings.localProviders.connectionIdle')
     : !draft && agentInfo && options === null && status?.state !== 'exited'
       ? t('chat.composer.startingAgent', { name: agentInfo.name }) : null
   const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
-    (!sharedProviders.length || missingPiModel ? ['models'] : idleSession ? ['retry'] : [])
+    (!sharedProviders.length || missingModel ? ['models'] : idleSession ? ['retry'] : [])
 
   const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const modeKind = currentMode?.kind ?? currentMode?.value
@@ -535,8 +535,8 @@ export function Composer({
         )}
         {hint && (
           <p
-            className={`composer-hint${connectionIssue || missingPiModel ? ' is-error' : ''}`}
-            role={connectionIssue || missingPiModel ? 'alert' : 'status'}
+            className={`composer-hint${connectionIssue || missingModel ? ' is-error' : ''}`}
+            role={connectionIssue || missingModel ? 'alert' : 'status'}
           >
             {hint}
             {noAgent && <button className="runtime-link" type="button" onClick={onManageAgents}>

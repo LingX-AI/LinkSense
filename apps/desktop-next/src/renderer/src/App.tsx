@@ -1,7 +1,7 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
-import { displayedCurrentModel, localRuntimeError, nativeSharedModelValue } from './modelPresentation'
+import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -52,7 +52,7 @@ import { forgetReviews } from './revisionHistory'
 import { useBrowserAnnotationDrafts } from './browserAnnotationBridge'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
 import { canSteerLocal, localTaskAgent } from './taskStart'
-import { localAgentIdSchema } from '../../shared/local-agents'
+import { localAgentIdSchema, requiresCli, type CliAgent } from '../../shared/local-agents'
 import { globalDesktopBrowserScope, localDesktopBrowserScope } from '../../shared/in-app-browser'
 import type {
   LinkSenseConnectionState,
@@ -154,12 +154,9 @@ const PROJECTLESS_TASKS = '__projectless'
 const SIDEBAR_KEY = 'linksense.sidebar'
 const PROVIDERS_ENABLED_KEY = 'linksense.providers.enabled'
 const DEFAULT_PROVIDER_KEY = 'linksense.providers.default'
-const DSH_DESKTOP_GUIDE = 'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md'
-const PROVIDER_SETUP_URLS: Record<AgentId, string> = {
+const PROVIDER_SETUP_URLS: Record<CliAgent, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
-  dsh: `${DSH_DESKTOP_GUIDE}#terminal-command`,
-  pi: 'https://pi.dev/',
 }
 
 function readEnabledProviders(): Record<AgentId, boolean> {
@@ -167,9 +164,9 @@ function readEnabledProviders(): Record<AgentId, boolean> {
     const value = JSON.parse(localStorage.getItem(PROVIDERS_ENABLED_KEY) ?? '{}') as Partial<
       Record<AgentId, boolean>
     >
-    return { claude: value.claude === true, codex: value.codex !== false, dsh: value.dsh === true, pi: value.pi === true }
+    return { claude: value.claude === true, codex: value.codex !== false, dsh: value.dsh === true, pi: value.pi === true, 'ai-sdk': value['ai-sdk'] === true }
   } catch {
-    return { claude: false, codex: true, dsh: false, pi: false }
+    return { claude: false, codex: true, dsh: false, pi: false, 'ai-sdk': false }
   }
 }
 
@@ -536,7 +533,9 @@ export function App() {
   }, [enabledProviders, fail, loadProviders, statuses, taskId])
 
   const openProviderSetup = useCallback(
-    (id: AgentId) => browser.open(PROVIDER_SETUP_URLS[id]),
+    async (id: AgentId) => {
+      if (requiresCli(id)) await browser.open(PROVIDER_SETUP_URLS[id])
+    },
     [browser.open],
   )
 
@@ -849,7 +848,7 @@ export function App() {
           const model = c.options.find(option => option.type === 'select' && option.category === 'model')
           if (pending && pending.providerId === providerId &&
               model?.type === 'select' &&
-                model.current_value === nativeSharedModelValue(c.agent, providerId, pending.modelId)) {
+                model.current_value === pending.modelId) {
             finishSourceSwitch(key)
           }
           return
@@ -959,9 +958,30 @@ export function App() {
   const compacting = compactionStartedAt !== undefined
   const showCompacting = compacting && (!lastCompactionAt || Date.parse(lastCompactionAt) < compactionStartedAt)
   const preferredName = agents.find(item => item.id === preferred)?.name
+  function chooseDraftAgent(next: AgentId) {
+    if (!draft || !taskId || taskRef.current !== taskId) return
+    if (agent && next !== agent && modelOption?.type === 'select') {
+      const providerId = modelSources[pairKey(taskId, agent)]
+      const provider = modelProviders?.providers.find(item => item.id === providerId)
+      const current = configuredModels(provider).find(candidate =>
+        candidate.id === modelOption.current_value)
+      if (current) void chooseModelSource(next, providerId, current.id)
+    }
+    chooseDefaultProvider(next)
+    setDraftAgent(next)
+    setPreparedTask(taskId)
+    setError(null)
+  }
+
   function showSetup(id: AgentId, draftId?: string) {
     const target = agents.find(item => item.id === id)
-    if (target?.runtime) setSetup({ agent: target, draftId })
+    if (target?.runtime?.source === 'builtin') {
+      if (!target.available) return
+      updateProviderEnabled(id, true)
+      if (draftId && taskRef.current === draftId && draft) {
+        chooseDraftAgent(id)
+      }
+    } else if (target?.runtime) setSetup({ agent: target, draftId })
     else void openProviderSetup(id).catch(fail)
   }
 
@@ -2087,7 +2107,9 @@ export function App() {
         onClose={() => setSetup(null)}
         onGuide={() => {
           const id = setup.agent.id
-          void openProviderSetup(id).then(() => setSetup(null), fail)
+          const guide = setup.agent.runtime?.source === 'missing-bash'
+            ? browser.open('https://git-scm.com/download/win') : openProviderSetup(id)
+          void guide.then(() => setSetup(null), fail)
         }}
         onReady={async rescan => {
           const id = setup.agent.id
@@ -2095,9 +2117,7 @@ export function App() {
           if (!found.some(item => item.id === id && item.available)) return false
           if (!enabledProviders[id]) updateProviderEnabled(id, true)
           if (setup.draftId && taskRef.current === setup.draftId && draft) {
-            chooseDefaultProvider(id)
-            setDraftAgent(id)
-            setPreparedTask(setup.draftId)
+            chooseDraftAgent(id)
           }
           setSetup(null)
           setError(null)
@@ -2305,20 +2325,7 @@ export function App() {
                       agent={agent}
                       preferredName={preferredName}
                       draftAgent={draft ? draftAgent ?? undefined : undefined}
-                      onChooseAgent={next => {
-                        if (!draft || !taskId || taskRef.current !== taskId || !isAvailable(next)) return
-                        if (agent && next !== agent && modelOption?.type === 'select') {
-                          const providerId = modelSources[pairKey(taskId, agent)]
-                          const provider = modelProviders?.providers.find(item => item.id === providerId)
-                          const current = configuredModels(provider).find(candidate =>
-                            nativeSharedModelValue(agent, providerId, candidate.id) === modelOption.current_value)
-                          if (current) void chooseModelSource(next, providerId, current.id)
-                        }
-                        chooseDefaultProvider(next)
-                        setDraftAgent(next)
-                        setPreparedTask(taskId)
-                        setError(null)
-                      }}
+                      onChooseAgent={next => { if (isAvailable(next)) chooseDraftAgent(next) }}
                       optionsByAgent={optionsByAgent}
                       sharedProviders={modelProviders?.providers ?? []}
                       sharedProviderId={agent && taskId ? modelSources[pairKey(taskId, agent)] : undefined}

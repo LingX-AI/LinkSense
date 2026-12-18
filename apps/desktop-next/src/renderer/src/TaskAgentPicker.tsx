@@ -28,7 +28,7 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
   const setupRows = agents.flatMap((agent): MenuEntry[] => {
     const runtime = agent.runtime
     if (agent.available || !runtime) return []
-    const installed = runtime.source === 'system' || runtime.source === 'managed'
+    const installed = runtime.source === 'builtin' || runtime.source === 'system' || runtime.source === 'managed'
     return [{
       id: agent.id,
       label: agent.name,

@@ -9,6 +9,8 @@ Source: https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9
 
 The Pi badge is from the Pi press kit: https://pi.dev/press-kit.
 
+The AI SDK icon is from https://ai-sdk.dev/icon.svg.
+
 The SerpAPI brand icon is its official favicon from https://serpapi.com/favicon.svg.
 Provider names and trademarks remain the property of their respective owners.
 

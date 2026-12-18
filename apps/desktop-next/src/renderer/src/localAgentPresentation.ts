@@ -18,11 +18,19 @@ interface AgentIssue extends Recovery {
 
 const providerKeyRecovery: Recovery = { messageKey: 'models.keyUnavailable', actions: ['models'] }
 
+const runtimeFailure: Recovery = { messageKey: 'settings.localProviders.connectionInterrupted', actions: ['retry'] }
+
 const knownFailures = new Map<string, Recovery>([
   ['MODEL_PROVIDER_REQUIRED', { messageKey: 'models.required', actions: ['models'] }],
   ['MODEL_PROVIDER_SELECTION_REQUIRED', { messageKey: 'models.selectForHistory', actions: ['models'] }],
   ['DSH_UNAVAILABLE', { messageKey: 'models.dshFailed', actions: ['retry'] }],
-  ['PI_UNAVAILABLE', { messageKey: 'models.piFailed', actions: ['retry'] }],
+  ['PI_UNAVAILABLE', runtimeFailure],
+  ['RUNTIME_CHECKPOINT_SAVE_FAILED', runtimeFailure],
+  ['RUNTIME_CHECKPOINT_INVALID', runtimeFailure],
+  ['HARNESS_WINDOWS_BASH_REQUIRED', { messageKey: 'runtimeSetup.gitBash', actions: [] }],
+  ['HARNESS_WINDOWS_PATH_UNSUPPORTED', { messageKey: 'runtimeSetup.drivePath', actions: [] }],
+  ['HARNESS_TURN_FAILED', runtimeFailure],
+  ['HARNESS_TURN_INCOMPLETE', runtimeFailure],
   ['MAGPIE_UNAVAILABLE', { messageKey: 'models.magpieOffline', actions: ['retry'] }],
   ['MAGPIE_MODEL_MISSING', { messageKey: 'models.magpieMissing', actions: ['models'] }],
   ['MODEL_PROVIDER_INCOMPATIBLE', { messageKey: 'models.sharedIncompatible', actions: ['models'] }],
@@ -32,7 +40,7 @@ const knownFailures = new Map<string, Recovery>([
   ['MODEL_PROVIDER_KEY_UNAVAILABLE', providerKeyRecovery],
   ['MODEL_PROVIDER_SAVE_FAILED', { messageKey: 'providerForm.saveFailed', actions: ['retry'] }],
   ['native runtime startup timed out', { messageKey: 'settings.localProviders.connectionTimeout', actions: ['retry'] }],
-  ['native runtime exited', { messageKey: 'settings.localProviders.connectionInterrupted', actions: ['retry'] }],
+  ['native runtime exited', runtimeFailure],
 ])
 
 export function knownAgentFailure(message: string): Recovery | undefined {

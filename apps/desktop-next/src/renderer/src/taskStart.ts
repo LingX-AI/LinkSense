@@ -1,4 +1,4 @@
-import type { AiHarnessKind } from '@linksense/shared'
+import { aiHarnessCapabilities, type AiHarnessKind } from '@linksense/shared/ai-harness'
 import type { LinkSenseCloudConversation } from '../../shared/linksense'
 import type { AgentId, Task } from '../../shared/protocol'
 
@@ -12,7 +12,7 @@ export function greetingPeriod(hour: number): GreetingPeriod {
 }
 
 export const cloudAgentName: Record<AiHarnessKind, string> = {
-  codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness', claude: 'Claude Agent',
+  codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness', claude: 'Claude Agent', 'ai-sdk': 'AI SDK',
 }
 
 export function localTaskAgent({ draft, messages, draftAgent, deviceDefault }: {
@@ -66,7 +66,7 @@ export function canSteerLocal(input: {
   blocked: boolean
   attachmentCount: number
 }): boolean {
-  return input.agent === 'codex' && !!input.messageId && !input.messageId.startsWith('optimistic-')
+  return !!input.agent && aiHarnessCapabilities(input.agent).steer === 'native' && !!input.messageId && !input.messageId.startsWith('optimistic-')
     && !input.blocked && input.attachmentCount === 0
 }
 

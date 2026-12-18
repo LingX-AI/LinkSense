@@ -1,4 +1,4 @@
-import type { AgentConfigOption, AgentId, Attachment } from '../../shared/protocol'
+import type { AgentConfigOption, Attachment } from '../../shared/protocol'
 import { knownAgentFailure } from './localAgentPresentation.ts'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
@@ -10,12 +10,6 @@ export function localRuntimeError(message: string, t: (key: string) => string): 
   if (message === 'CLAUDE_EFFORT_NOT_APPLIED') return t('chat.model.save')
   if (message === 'CONTEXT_COMPACTION_UNAVAILABLE') return t('contextUsage.updateFailed')
   return message
-}
-
-export function nativeSharedModelValue(agent: AgentId, provider: string, model: string): string {
-  if (agent === 'pi') return `linksense-${provider}/${model}`
-  if (agent === 'dsh') return JSON.stringify([`linksense-${provider}`, model])
-  return model
 }
 
 export function displayedCurrentModel(option: SelectOption): Choice | undefined {
