@@ -42,7 +42,8 @@ const inferenceSchema = z.object({
   })),
 });
 
-it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cancellation, Plan, Goal, steering and compaction", { timeout: 60_000 }, async () => {
+// CI runs the full sequence alongside other package tests, with separate deadlines for individual turns.
+it("runs real Pi turns with Codex receipt isolation, masking, cold resume, cancellation, Plan, Goal, steering and compaction", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-worker-test-"));
   const logger = pino({ enabled: false });
   const ownerId = randomUUID();
