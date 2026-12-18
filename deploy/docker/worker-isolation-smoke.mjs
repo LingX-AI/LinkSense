@@ -114,7 +114,7 @@ export async function assertWorkerIsolation(runtimeRoot) {
   });
   assertTaskProcessStatus(stdout, identity);
   await assertCodexRuntimeVersion({ command: "codex", processIdentity: identity });
-  for (const harness of ["pi", "dsh"]) {
+  for (const harness of ["codex", "pi", "dsh", "claude"]) {
     await probeHarnessStartup({ harness, dshBootstrapDirectory, processIdentity: identity });
   }
   const dsh = isolatedChildInvocation(process.execPath, [
@@ -124,7 +124,7 @@ export async function assertWorkerIsolation(runtimeRoot) {
   await assertDshRuntimeSmoke(dsh);
   console.log(JSON.stringify({ taskUid: identity.uid, taskGid: identity.gid,
     capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
-    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true }));
+    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true, claudeRuntimeVerified: true }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

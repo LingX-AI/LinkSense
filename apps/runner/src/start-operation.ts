@@ -4,9 +4,9 @@ import { dirname, join } from "node:path"
 
 import { z } from "zod"
 import {
-  alternativeAiHarnessSchema,
+  aiHarnessKindSchema,
   runnerHarnessStartResultSchema,
-  type AlternativeAiHarness,
+  type AiHarnessKind,
   type RunnerStartResult,
 } from "@linksense/shared"
 
@@ -54,7 +54,7 @@ const persistedStartOperationSchema = z.strictObject({
     ])
     .optional(),
   owner_id: uuid.optional(),
-  harness: alternativeAiHarnessSchema.optional(),
+  harness: aiHarnessKindSchema.optional(),
   runtime_generation: uuid.optional(),
   request_fingerprint: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
   correlation: z
@@ -90,7 +90,7 @@ export type StartOperationState = {
   createdAt: string
   updatedAt: string
   ownerId?: string
-  harness?: AlternativeAiHarness
+  harness?: AiHarnessKind
   runtimeGeneration?: string
   requestFingerprint?: string
   correlation?: StartOperationCorrelation
@@ -227,7 +227,7 @@ export class StartOperationStore {
     ownerId?: string,
     requestFingerprint?: string,
     runtimeGeneration?: string,
-    harness?: AlternativeAiHarness,
+    harness?: AiHarnessKind,
   ): Promise<StartOperationState | null> {
     const destination = this.operationPath(conversationId, projectionTurnId)
     const directory = dirname(destination)
@@ -257,7 +257,7 @@ export class StartOperationStore {
     projectionTurnId: string,
     ownerId: string,
     runtimeGeneration: string,
-    harness?: AlternativeAiHarness,
+    harness?: AiHarnessKind,
   ): Promise<StartOperationState | null> {
     const destination = this.operationPath(conversationId, projectionTurnId)
     const directory = dirname(destination)

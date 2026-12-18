@@ -90,6 +90,7 @@ type ConversationSlashCommandMenuProps = Readonly<{
   onSelectPanel: (panel: ConversationSlashCommandPanel) => void
   onStartNewTask: () => void
   onCompact?: () => void
+  compactSupported?: boolean
   compactAvailable?: boolean
   compacting?: boolean
   taskStartDisabled?: boolean
@@ -975,6 +976,7 @@ export const ConversationSlashCommandMenu = forwardRef<
     onSelectPanel,
     onStartNewTask,
     onCompact = () => undefined,
+    compactSupported = true,
     compactAvailable = false,
     compacting = false,
     taskStartDisabled = false,
@@ -993,14 +995,16 @@ export const ConversationSlashCommandMenu = forwardRef<
         icon: MessageSquarePlusIcon,
         disabled: taskStartDisabled,
       },
-      {
-        id: "compact",
-        label: t("conversation.slashCommands.compact"),
-        description: t("conversation.slashCommands.compactDescription"),
-        keywords: ["compact", "compress", "压缩", "上下文"],
-        icon: Minimize2Icon,
-        disabled: !compactAvailable || compacting,
-      },
+      ...(compactSupported
+        ? [{
+            id: "compact",
+            label: t("conversation.slashCommands.compact"),
+            description: t("conversation.slashCommands.compactDescription"),
+            keywords: ["compact", "compress", "压缩", "上下文"],
+            icon: Minimize2Icon,
+            disabled: !compactAvailable || compacting,
+          }]
+        : []),
       {
         id: "plugins",
         label: t("conversation.slashCommands.plugins"),
@@ -1060,6 +1064,7 @@ export const ConversationSlashCommandMenu = forwardRef<
     ],
     [
       compactAvailable,
+      compactSupported,
       compacting,
       resourcesManagedByApplication,
       taskStartDisabled,

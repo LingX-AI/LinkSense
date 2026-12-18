@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import type { AiHarnessKind } from "./ai-harness.js"
 import {
   modelTokenPricingSchema,
   modelTokenPricePerMillionSchema,
@@ -35,13 +36,17 @@ export type ModelReasoningProfile = {
   default_reasoning_effort: ReasoningEffortValue
 }
 
-/** Pi and DSH use the configured model's profile within their native limits. */
-export function alternativeHarnessReasoningProfile(profile: ModelReasoningProfile): {
+/** Intersect the configured model's profile with the selected Agent's limits. */
+export function alternativeHarnessReasoningProfile(
+  profile: ModelReasoningProfile,
+  harness?: AiHarnessKind
+): {
   supported_reasoning_efforts: ReasoningEffortValue[]
   default_reasoning_effort: ReasoningEffortValue
 } | null {
   const supported: ReasoningEffortValue[] = reasoningEffortValues.filter(
-    (effort) => effort !== "ultra" && profile.supported_reasoning_efforts.includes(effort),
+    (effort) => effort !== "ultra" && !(harness === "claude" && effort === "minimal") &&
+      profile.supported_reasoning_efforts.includes(effort),
   )
   const highest = supported[supported.length - 1]
   if (!highest) return null
@@ -534,6 +539,33 @@ export const modelPreferenceSchema = z.strictObject({
   selected_reasoning_effort: reasoningEffortSchema.nullable(),
 })
 
+export function modelPreferenceForAlternativeHarness(
+  preference: ModelPreference,
+  harness?: AiHarnessKind
+): ModelPreference {
+  const models = preference.models.flatMap((model) => {
+    if (!model.enabled) return []
+    const profile = alternativeHarnessReasoningProfile(model, harness)
+    return profile ? [{ ...model, ...profile }] : []
+  })
+  const defaultModel = models.find((model) => model.id === preference.default_model)
+  const selectedModel =
+    models.find((model) => model.id === preference.selected_model) ?? defaultModel
+  const preferredEffort =
+    selectedModel?.id === preference.selected_model
+      ? preference.selected_reasoning_effort
+      : null
+  return {
+    ...preference,
+    models,
+    default_model: defaultModel?.id ?? null,
+    selected_model: selectedModel?.id ?? null,
+    selected_reasoning_effort:
+      preferredEffort && selectedModel?.supported_reasoning_efforts.includes(preferredEffort)
+        ? preferredEffort
+        : selectedModel?.default_reasoning_effort ?? null,
+  }
+}
 export const updateModelPreferenceSchema = z.strictObject({
   selected_model: modelIdentifierSchema,
   selected_reasoning_effort: reasoningEffortSchema,

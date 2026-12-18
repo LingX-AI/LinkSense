@@ -70,7 +70,7 @@ test("the Docker check rejects a missing supervisor SETPCAP, changed image entry
 });
 test("the image check requires task isolation and all packaged harness proofs", async () => {
   const proof = { capabilitiesCleared: true, privilegeEscalationDenied: true, codexVersionVerified: true,
-    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true };
+    alternativeHarnessStartupVerified: true, dshRuntimeVerified: true, claudeRuntimeVerified: true };
   const calls = [];
   const run = async args => {
     calls.push(args);

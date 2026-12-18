@@ -25,12 +25,19 @@ import { projectRunnerUsageMeasurement } from "../usage/model-usage.js"
 import { createReplayPump } from "./replay-pump.js"
 import { projectRunnerEventBatch } from "./runner-batch.js"
 
-const interactiveApplicationCustomEventSchema = z.strictObject({
+const nativeInteractiveApplicationEventSchema = z.strictObject({
   conversationId: z.uuid(),
   codexTurnId: z.string().min(1).max(240),
   name: z.string().min(1).max(120),
   payload: z.json(),
 })
+const interactiveApplicationCustomEventSchema = z.union([
+  nativeInteractiveApplicationEventSchema,
+  nativeInteractiveApplicationEventSchema.omit({ codexTurnId: true }).extend({
+    projectionTurnId: z.uuid(),
+    runtimeGeneration: z.uuid(),
+  }),
+])
 
 const artifactSchema = z.strictObject({
   conversationId: z.string().uuid(),
@@ -97,9 +104,6 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
     app.post("/runner/events", async (request, reply) => {
       const body = runnerEventBatchSchema.parse(request.body)
       const ownerId = parseRunnerOwnerId(request)
-      if (request.headers[runtimeServiceSessionHeader] !== undefined && body.events.some(({ event }) => "harness" in event)) {
-        throw new AppError("FORBIDDEN")
-      }
       if (body.events.some(({ event }) => "method" in event && event.method === "linksense/publicKnowledge/progress")) {
         const session = request.headers[runtimeServiceSessionHeader];
         if (session !== undefined && session !== ownerId) throw new AppError("FORBIDDEN");
@@ -107,7 +111,11 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
         await services.publicKnowledge.ingestRunnerEvents(ownerId, body.conversationId, entries);
         return reply.send(ok({ accepted_delivery_ids: entries.map(({ deliveryId }) => deliveryId) }, request.id));
       }
-      await services.conversations.assertOwner(ownerId, body.conversationId)
+      const conversation = await services.conversations.assertOwner(ownerId, body.conversationId)
+      const scope = z.uuid().optional().parse(request.headers[runtimeServiceSessionHeader])
+      if (scope && body.events.some(({ event }) => "harness" in event) && scope !== conversation.applicationId) {
+        throw new AppError("FORBIDDEN")
+      }
       const acceptedDeliveryIds = await projectRunnerEventBatch(body.events,
         async (entry, textEntries) => {
           if (request.raw.aborted || reply.raw.destroyed) return false
@@ -130,12 +138,16 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
     app.post("/application-events/emit", async (request, reply) => {
       const body = interactiveApplicationCustomEventSchema.parse(request.body)
       const ownerId = parseRunnerOwnerId(request)
+      const serviceSessionId = z.uuid().optional().parse(request.headers[runtimeServiceSessionHeader])
       return reply.send(
         ok(
           await services.events.emitInteractiveApplicationCustomEvent({
             ownerId,
             conversationId: body.conversationId,
-            codexTurnId: body.codexTurnId,
+            ...("projectionTurnId" in body
+              ? { projectionTurnId: body.projectionTurnId, runtimeGeneration: body.runtimeGeneration }
+              : { codexTurnId: body.codexTurnId }),
+            ...(serviceSessionId ? { serviceSessionId } : {}),
             event: { name: body.name, payload: body.payload },
           }),
           request.id,

@@ -226,12 +226,6 @@ host_text() {
     invalid_config:pt-BR) host_message='A configuração de implantação é inválida ou conflita com a instalação existente: %s' ;;
     invalid_config:fr-FR) host_message='La configuration est invalide ou incompatible avec l’installation existante : %s' ;;
     invalid_config:ja-JP) host_message='デプロイ設定が無効か、既存のインストールと一致しません：%s' ;;
-    ai_harness_conflict:zh-CN) host_message='此安装已保存 Agent 运行时，重新运行安装器不会切换。请不指定运行时重试，或使用已保存的 %s。' ;;
-    ai_harness_conflict:en-US) host_message='This installation already has an agent runtime. Retry without an override or use the saved %s.' ;;
-    ai_harness_conflict:es-ES) host_message='Esta instalación ya tiene un entorno de ejecución para el agente. Vuelva a intentarlo sin especificarlo o use el valor guardado %s.' ;;
-    ai_harness_conflict:pt-BR) host_message='Esta instalação já tem um ambiente de execução para o agente. Tente novamente sem especificá-lo ou use o valor salvo %s.' ;;
-    ai_harness_conflict:fr-FR) host_message='Cette installation a déjà un moteur d’agent. Réessayez sans le spécifier ou utilisez la valeur enregistrée %s.' ;;
-    ai_harness_conflict:ja-JP) host_message='このインストールにはエージェントのランタイムが設定されています。指定せずに再実行するか、保存済みの %s を使用してください。' ;;
     download:zh-CN) host_message='下载失败，已达到重试或时间上限。检查网络与 HTTPS 代理后重新执行：%s' ;;
     download:en-US) host_message='Download failed within the retry/time limit. Check connectivity and the HTTPS proxy, then rerun: %s' ;;
     download:es-ES) host_message='La descarga falló dentro del límite de tiempo o reintentos. Compruebe la red y el proxy HTTPS y vuelva a ejecutar: %s' ;;
@@ -482,7 +476,7 @@ host_event() {
       [ "${#2}" -le 64 ] && [ "${#3}" -eq 64 ] || return 0 ;;
     reason:2)
       case "$2" in
-        http_port|saved_port|port_change|public_url|install_dir|release_url|image_mirror|tokenizer_mirror|cpu_mode|cpu_change|ai_harness|ai_conflict) ;;
+        http_port|saved_port|port_change|public_url|install_dir|release_url|image_mirror|tokenizer_mirror|cpu_mode|cpu_change) ;;
         missing_state|saved_state|private_file|checkpoint|version|edition|manifest|checksum|invalid_args|platform|full_cpu|launcher|cache) ;;
         resources|compose|project|volume|network|active_tasks|unhealthy|downgrade|uninstall|curl|cmp|script) ;;
         docker|credential|docker_context|docker_unreachable|docker_api) ;;
@@ -533,7 +527,6 @@ host_config_failure() {
     LINKSENSE_HUGGINGFACE_MIRRORS) host_event reason tokenizer_mirror ;;
     LINKSENSE_CPU_QUOTA_MODE) host_event reason cpu_mode ;;
     CPU_mode_change_requires_upgrade|release_has_no_CPU_compatibility_support) host_event reason cpu_change ;;
-    LINKSENSE_AI_HARNESS*|RESOURCE_AI_HARNESS_FORMAT) host_event reason ai_harness ;;
     LINKSENSE_MANAGER_MANIFEST|image_digest) host_event reason checksum ;;
     RESOURCE_*|TOKENIZER_FILE_*|image_reserve=*) host_event reason manifest ;;
     edition|LINKSENSE_EDITION) host_event reason edition ;;
@@ -559,7 +552,6 @@ host_fail() {
   if [ "${LINKSENSE_MANAGER_EVENTS:-}" = 1 ]; then
     case "$host_error:${1:-}" in
       invalid_config:*) host_config_failure "${1:-}" ;;
-      ai_harness_conflict:*) host_event reason ai_conflict; host_event failure invalid_config ;;
       required_command:*) host_event reason "${1%% *}"; host_event failure required_command ;;
       tools:DockerDesktop)
         if [ -z "$DOCKER_CLI" ]; then host_event failure docker_missing

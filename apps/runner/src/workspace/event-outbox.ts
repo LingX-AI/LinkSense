@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import {
   RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT,
-  alternativeAiHarnessSchema,
+  aiHarnessKindSchema,
   legacyRunnerConversationEventSchema,
   runnerCodexEventSchema,
   runnerHarnessTurnEventSchema,
@@ -290,7 +290,7 @@ export class RunnerEventOutboxStore {
     generation: string,
     turnId: string,
   ): string {
-    const name = `.terminal-${alternativeAiHarnessSchema.parse(harness)}-${z.uuid().parse(generation)}-${z.uuid().parse(turnId)}.json`;
+    const name = `.terminal-${aiHarnessKindSchema.parse(harness)}-${z.uuid().parse(generation)}-${z.uuid().parse(turnId)}.json`;
     return resolveChildPath(this.directoryFor(conversationId), name);
   }
 

@@ -1,10 +1,22 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type OutgoingHttpHeaders,
+  type Server,
+} from "node:http";
 import { constants } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 
+import type {
+  HarnessV2NetworkSandboxSession,
+  HarnessV2RequestTransformation,
+} from "@ai-sdk/harness";
 import type {
   Experimental_SandboxProcess,
   Experimental_SandboxSession,
@@ -13,6 +25,21 @@ import type {
 
 type ProcessOptions = Omit<Parameters<Experimental_SandboxSession["spawn"]>[0], "stdin"> & {
   stdin?: boolean;
+};
+type WorkspaceSandboxSession = HarnessV2NetworkSandboxSession & {
+  addRequestTransformations: NonNullable<
+    HarnessV2NetworkSandboxSession["addRequestTransformations"]
+  >;
+};
+
+type WorkspaceSandboxOptions = {
+  modelGatewayBaseUrl?: string;
+  /** The owner's non-secret shell environment for built-in workspace tools. */
+  toolEnvironment?: Readonly<Record<string, string>>;
+  /** Session-private environment applied before the harness overrides. */
+  processEnvironment?: Readonly<Record<string, string>>;
+  /** Keep the host environment out of an in-process, multi-session caller. */
+  inheritProcessEnvironment?: boolean;
 };
 
 const maxCommandOutputBytes = 1024 * 1024;
@@ -65,8 +92,18 @@ async function readCommandOutput(stream: ReadableStream<Uint8Array>): Promise<st
 export function createWorkspaceSandbox(
   workspace: string,
   description = "Task workspace",
-): Experimental_SandboxSession {
+  id: string = randomUUID(),
+  options: WorkspaceSandboxOptions = {},
+): WorkspaceSandboxSession {
   const root = resolve(workspace);
+  const requestTransformations: HarnessV2RequestTransformation[] = [];
+  const gateway = options.modelGatewayBaseUrl ? new URL(options.modelGatewayBaseUrl) : undefined;
+  if (gateway && (gateway.protocol !== "http:" || gateway.hostname !== "127.0.0.1" ||
+      !gateway.port || gateway.username || gateway.password || gateway.pathname !== "/v1" ||
+      gateway.search || gateway.hash)) {
+    throw new Error("Request transformations require a loopback HTTP model gateway");
+  }
+  let localProxyPromise: Promise<{ origin: string; server: Server }> | undefined;
 
   const resolvePath = (target: string): string => {
     if (target.includes("\0")) throw new Error("path contains a NUL byte");
@@ -75,11 +112,127 @@ export function createWorkspaceSandbox(
   const isMissing = (error: unknown): boolean =>
     (error as NodeJS.ErrnoException).code === "ENOENT";
 
+  const startLocalProxy = async (
+    target: URL,
+  ): Promise<{ origin: string; server: Server }> => {
+    if (localProxyPromise !== undefined) {
+      const proxy = await localProxyPromise;
+      if (proxy.server.listening) return proxy;
+    }
+    localProxyPromise = new Promise((resolveProxy, reject) => {
+      const server = createServer((incoming, response) => {
+        const requestPath = incoming.url ?? "/";
+        if (!requestPath.startsWith("/") || requestPath.startsWith("//") || requestPath.includes("\\")) {
+          response.writeHead(400).end();
+          return;
+        }
+        const upstreamUrl = new URL(requestPath, target);
+        // WHATWG URL parsing treats scheme-relative and backslash paths as
+        // another origin; the loopback proxy must only reach its gateway.
+        if (upstreamUrl.origin !== target.origin) {
+          response.writeHead(400).end();
+          return;
+        }
+        const headers: OutgoingHttpHeaders = { ...incoming.headers };
+        delete headers.host;
+        for (const transformation of requestTransformations) {
+          if (
+            matchesTransformation(
+              transformation,
+              upstreamUrl,
+              incoming.headers,
+              incoming.method,
+            )
+          ) {
+            Object.assign(headers, transformation.transform.headers);
+          }
+        }
+        const upstream = httpRequest({
+          hostname: "127.0.0.1",
+          port: Number(target.port),
+          path: upstreamUrl.pathname + upstreamUrl.search,
+          method: incoming.method,
+          headers,
+        });
+        upstream.on("error", () => {
+          if (!response.headersSent) response.writeHead(502);
+          response.end();
+        });
+        upstream.on("response", (upstreamResponse) => {
+          response.writeHead(
+            upstreamResponse.statusCode ?? 502,
+            upstreamResponse.headers,
+          );
+          upstreamResponse.pipe(response);
+        });
+        response.once("close", () => upstream.destroy());
+        incoming.pipe(upstream);
+      });
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          server.close();
+          reject(new Error("Unable to bind the local request-transformation proxy"));
+          return;
+        }
+        server.unref();
+        resolveProxy({ origin: `http://127.0.0.1:${address.port}`, server });
+      });
+      server.unref();
+    });
+    return localProxyPromise;
+  };
+
+  const prepareCommandOptions = async <T extends ProcessOptions>(
+    options: T,
+  ): Promise<T> => {
+    if (requestTransformations.length === 0) return options;
+    if (!gateway) throw new Error("Request transformations require a model gateway");
+    const targetOrigin = gateway.origin;
+    const proxy = await startLocalProxy(gateway);
+    const proxiedEnvironment = Object.fromEntries(
+      Object.entries(options.env ?? {}).map(([key, value]) => {
+        const url = URL.canParse(value) ? new URL(value) : undefined;
+        return [
+          key,
+          url !== undefined && url.origin === targetOrigin
+            ? value.replace(url.origin, proxy.origin)
+            : value,
+        ];
+      }),
+    );
+    let command = options.command;
+    command = command.replaceAll(targetOrigin, proxy.origin);
+    return {
+      ...options,
+      ...(options.env === undefined ? {} : { env: proxiedEnvironment }),
+      command,
+    };
+  };
+
+  const closeLocalProxy = async () => {
+    const pending = localProxyPromise;
+    localProxyPromise = undefined;
+    if (pending === undefined) return;
+    const proxy = await pending.catch(() => undefined);
+    if (proxy === undefined) return;
+    proxy.server.closeAllConnections();
+    await new Promise<void>((resolveClose) => {
+      proxy.server.close(() => resolveClose());
+    });
+  };
+
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
     const child = spawn("/bin/bash", ["-c", input.command], {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
-      env: { ...process.env, ...(input.env ?? {}) },
+      env: {
+        ...(options.inheritProcessEnvironment === false ? {} : process.env),
+        ...options.processEnvironment,
+        ...options.toolEnvironment,
+        ...(input.env ?? {}),
+      },
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -122,8 +275,20 @@ export function createWorkspaceSandbox(
     };
   };
 
-  return {
+  const sandbox: WorkspaceSandboxSession = {
+    id,
     description,
+    defaultWorkingDirectory: root,
+    ports: [],
+    async getPortEndpoint() {
+      throw new Error("Local workspace sandbox does not expose ports");
+    },
+    async getPortUrl() {
+      throw new Error("Local workspace sandbox does not expose ports");
+    },
+    stop: closeLocalProxy,
+    destroy: closeLocalProxy,
+    restricted: () => sandbox,
     async readFile(options) {
       options.abortSignal?.throwIfAborted();
       const path = resolvePath(options.path);
@@ -237,14 +402,16 @@ export function createWorkspaceSandbox(
       }
     },
     spawn: (async (options: ProcessOptions) => {
-      const started = startCommand(options);
+      const prepared = await prepareCommandOptions(options);
+      const started = startCommand(prepared);
       // The contract only exposes a writable stdin when the caller asked for it.
-      if (options.stdin === true) return started;
+      if (prepared.stdin === true) return started;
       const { stdin: _stdin, ...withoutStdin } = started;
       return withoutStdin;
     }) as Experimental_SandboxSession["spawn"],
     async run(options) {
-      const child = startCommand(options);
+      const prepared = await prepareCommandOptions(options);
+      const child = startCommand(prepared);
       const result = [
         child.wait(),
         readCommandOutput(child.stdout),
@@ -262,5 +429,90 @@ export function createWorkspaceSandbox(
         throw error;
       }
     },
+    async addRequestTransformations(transformations) {
+      requestTransformations.push(...transformations);
+    },
   };
+  return sandbox;
+}
+
+function matchesTransformation(
+  transformation: HarnessV2RequestTransformation,
+  url: URL,
+  headers: IncomingHttpHeaders,
+  method: string | undefined,
+): boolean {
+  if (transformation.match.host !== url.hostname) return false;
+  if (
+    transformation.match.method !== undefined &&
+    (method === undefined || !transformation.match.method.includes(method))
+  ) {
+    return false;
+  }
+  if (
+    transformation.match.path !== undefined &&
+    !matchesPart(url.pathname, transformation.match.path)
+  ) {
+    return false;
+  }
+  for (const matcher of transformation.match.queryString ?? []) {
+    const values = [...url.searchParams.entries()]
+      .filter(
+        ([key]) =>
+          matcher.key === undefined || matchesPart(key, matcher.key),
+      )
+      .map(([, value]) => value);
+    if (
+      !values.some(
+        (value) =>
+          matcher.value === undefined || matchesPart(value, matcher.value),
+      )
+    ) {
+      return false;
+    }
+  }
+  for (const matcher of transformation.match.headers ?? []) {
+    const values = Object.entries(headers).flatMap(([key, value]) => {
+      if (
+        matcher.key !== undefined &&
+        !matchesPart(key, matcher.key, true)
+      ) {
+        return [];
+      }
+      if (value === undefined) return [];
+      return Array.isArray(value) ? value : [value];
+    });
+    if (
+      !values.some(
+        (value) =>
+          matcher.value === undefined || matchesPart(value, matcher.value),
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesPart(
+  value: string,
+  matcher:
+    | { exact: string }
+    | { startsWith: string }
+    | { regex: string }
+    | undefined,
+  caseInsensitive = false,
+): boolean {
+  if (matcher === undefined) return true;
+  if ("exact" in matcher) {
+    return caseInsensitive
+      ? value.toLowerCase() === matcher.exact.toLowerCase()
+      : value === matcher.exact;
+  }
+  if ("startsWith" in matcher) {
+    return caseInsensitive
+      ? value.toLowerCase().startsWith(matcher.startsWith.toLowerCase())
+      : value.startsWith(matcher.startsWith);
+  }
+  return new RegExp(matcher.regex, caseInsensitive ? "iu" : "u").test(value);
 }

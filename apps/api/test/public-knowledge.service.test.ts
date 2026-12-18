@@ -588,6 +588,18 @@ describe("public knowledge authorization and execution", () => {
     expect(f.db.applicationRuntimeInstallation.create).not.toHaveBeenCalled();
     expect(f.release).toHaveBeenCalledOnce();
   });
+  it("supplies previous completed questions and answers to seed an upgraded public conversation", async () => {
+    const f = fixture();
+    await f.askAndRun({ input_text: "Earlier question", request_id: id(30) });
+    await f.askAndRun({ input_text: "What did you answer?", request_id: id(31) });
+
+    expect(f.runner.runPublicKnowledgeTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        threadId: "native-thread-a",
+        conversationHistory: JSON.stringify({ question: "Earlier question", answer: "Website answer [1]" }),
+      }),
+    );
+  });
   it("returns a completed idempotent request without starting another turn and rejects changed input", async () => {
     const f = fixture(),
       question = { input_text: "Question one", request_id: id(30) };

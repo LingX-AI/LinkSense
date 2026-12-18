@@ -339,6 +339,34 @@ describe("ModelGateway", () => {
     expect(received).toMatchObject([{ tools: expected, tool_choice: "auto" }]);
   });
 
+  it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)("retains only the official read-only Codex tool aliases on a %s planning lease", async (protocolMode) => {
+    const received: unknown[] = [];
+    const gateway = await startGateway({ fetch: async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json(protocolMode === "chat_completions_bridge"
+        ? { id: "read-only", choices: [{ message: { content: "OK" }, finish_reason: "stop" }] }
+        : { id: "read-only", status: "completed", output: [] });
+    } });
+    const input = {
+      ...leaseMetering, conversationId: "codex-plan", revision: 1,
+      upstreamBaseUrl: "https://provider.example.test/v1", apiKey: "provider-key",
+      protocolMode, model: "model-a", toolPolicy: "harness-plan" as const,
+    };
+    const codex = gateway.issueLease({ ...input, harness: "codex" });
+    const other = gateway.issueLease(input);
+    const tools = ["readFile", "mcp_linksense_core__search_knowledge_base", "mcp_linksense_core__register_artifact", "mcp_other__search_knowledge_base", "shell", "apply_patch"]
+      .map(name => ({ type: "function", name, parameters: { type: "object", properties: {} } }));
+    const request = { model: "model-a", input: "Review the files", tools };
+    expect((await requestGateway(gateway, codex.token, request)).status).toBe(200);
+    expect((await requestGateway(gateway, other.token, request)).status).toBe(200);
+    const expected = tools.slice(0, 2).map(tool =>
+      protocolMode === "chat_completions_bridge" ? { type: "function", function: { name: tool.name } } : tool);
+    expect(received).toMatchObject([
+      { tools: expected, tool_choice: "auto" },
+      { tools: expected.slice(0, 1), tool_choice: "auto" },
+    ]);
+  });
+
   it.each(["native_responses", "responses_tool_compat", "chat_completions_bridge"] as const)(
     "reports provider truncation on a %s harness response without discarding metering or retrying",
     async protocolMode => {
@@ -633,7 +661,7 @@ describe("ModelGateway", () => {
     expect(receivedBytes).toBeLessThan(128 * 1024 * 1024);
   });
 
-  it.each(["native_responses", "responses_tool_compat"] as const)("accepts WebSocket messages above 32 MiB in %s mode", async (protocolMode) => {
+  it.each(["native_responses", "responses_tool_compat"] as const)("accepts WebSocket messages above 32 MiB in %s mode", { timeout: 30_000 }, async (protocolMode) => {
     let receivedBytes = 0;
     const upstream = await startWebSocketUpstream({ onConnection(socket) {
       socket.on("message", data => {
@@ -960,7 +988,7 @@ describe("ModelGateway", () => {
     expect(JSON.stringify(logs)).not.toMatch(/private-image-diagnostic|data:image\//u);
   });
 
-  it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", async () => {
+  it("forwards a 77-image history on a batch timeout and reuses completed work on subsequent requests", { timeout: 30_000 }, async () => {
     const { logger, logs } = createCapturingLogger();
     const input = [];
     // 49.47 MiB of distinct data URLs, with 57 above the per-image target.

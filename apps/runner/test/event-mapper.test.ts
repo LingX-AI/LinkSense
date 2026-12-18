@@ -649,6 +649,18 @@ describe("mapCodexNotification", () => {
     }
   });
 
+  it("redacts roots with repeated internal and trailing path separators", () => {
+    const path = "/task" + "/".repeat(4096) + "project";
+    const events = mapCodexNotification({
+      method: "item/completed",
+      params: {
+        threadId: "thr_1", turnId: "turn_1",
+        item: { type: "commandExecution", id: "cmd", status: "completed", command: "ls " + path + "/src" },
+      },
+    }, { ...previewContext, workspace: path + "/\\/" });
+    expect(JSON.stringify(events)).toContain("$WORKSPACE/src");
+  });
+
   it("keeps redacted command previews while dropping cwd, output, and tool payloads", () => {
     const command = mapCodexNotification(
       {

@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { z } from "zod"
+import { aiHarnessKindSchema } from "@linksense/shared"
 
 import { resolveChildPath } from "./workspace/filesystem.js"
 import type { WorkspaceManager } from "./workspace/workspace-manager.js"
@@ -34,13 +35,17 @@ const persistedSteerOperationSchema = z.strictObject({
     .optional(),
 })
 
-// Pi returns an acknowledgement for this projection turn, never a Codex ID.
+// Native alternative harness steering returns an acknowledgement for this
+// projection turn, never a Codex ID.
 // Keep one operation-ID namespace and leave pre-existing Codex receipts intact.
-const persistedPiSteerSchema = persistedSteerOperationSchema.omit({
+const persistedAlternativeSteerSchema = persistedSteerOperationSchema.omit({
   codex_thread_id: true, expected_codex_turn_id: true, baseline_item_ids: true,
   prepared_at: true, result: true, error_code: true,
-}).extend({ harness: z.literal("pi"), runtime_generation: uuid })
-const persistedReceiptSchema = z.union([persistedSteerOperationSchema, persistedPiSteerSchema])
+}).extend({ harness: aiHarnessKindSchema, runtime_generation: uuid })
+const persistedReceiptSchema = z.union([
+  persistedSteerOperationSchema,
+  persistedAlternativeSteerSchema,
+])
 type PersistedSteerOperation = z.infer<typeof persistedReceiptSchema>
 
 export type SteerOperationState = {
@@ -62,14 +67,14 @@ export type SteerOperationState = {
     | "RUNNER_TURN_STEER_RESULT_UNCERTAIN"
 }
 
-export type PiSteerOperationState = Omit<SteerOperationState,
+export type AlternativeSteerOperationState = Omit<SteerOperationState,
   "codexThreadId" | "expectedCodexTurnId" | "baselineItemIds" | "preparedAt" | "result"
 > & {
-  harness: "pi"
+  harness: z.infer<typeof aiHarnessKindSchema>
   runtimeGeneration: string
   result?: { turnId: string }
 }
-type Receipt = SteerOperationState | PiSteerOperationState
+type Receipt = SteerOperationState | AlternativeSteerOperationState
 type Starting<T> = Omit<T, "status" | "createdAt" | "updatedAt" | "result" | "errorCode">
 
 export class CorruptSteerOperationError extends Error {
@@ -90,7 +95,10 @@ export class SteerOperationStore {
     return state && !("harness" in state) ? state : null
   }
 
-  async readPi(conversationId: string, operationId: string): Promise<PiSteerOperationState | null> {
+  async readAlternative(
+    conversationId: string,
+    operationId: string,
+  ): Promise<AlternativeSteerOperationState | null> {
     const state = await this.readReceipt(conversationId, operationId)
     return state && "harness" in state ? state : null
   }
@@ -119,8 +127,8 @@ export class SteerOperationStore {
   }
 
   async createStarting(input: Starting<SteerOperationState>): Promise<SteerOperationState | null>
-  async createStarting(input: Starting<PiSteerOperationState>): Promise<PiSteerOperationState | null>
-  async createStarting(input: Starting<SteerOperationState> | Starting<PiSteerOperationState>): Promise<Receipt | null> {
+  async createStarting(input: Starting<AlternativeSteerOperationState>): Promise<AlternativeSteerOperationState | null>
+  async createStarting(input: Starting<SteerOperationState> | Starting<AlternativeSteerOperationState>): Promise<Receipt | null> {
     const destination = this.operationPath(input.conversationId, input.operationId)
     const directory = dirname(destination)
     await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -141,11 +149,11 @@ export class SteerOperationStore {
     }
   }
 
-  async settlePi(
-    current: PiSteerOperationState,
-    status: Exclude<PiSteerOperationState["status"], "starting">,
-  ): Promise<PiSteerOperationState> {
-    const next = piReceipt({ ...current, status, updatedAt: new Date().toISOString() })
+  async settleAlternative(
+    current: AlternativeSteerOperationState,
+    status: Exclude<AlternativeSteerOperationState["status"], "starting">,
+  ): Promise<AlternativeSteerOperationState> {
+    const next = alternativeReceipt({ ...current, status, updatedAt: new Date().toISOString() })
     await this.replace(next)
     return next
   }
@@ -212,7 +220,9 @@ export class SteerOperationStore {
   }
 }
 
-function piReceipt(state: PiSteerOperationState): PiSteerOperationState {
+function alternativeReceipt(
+  state: AlternativeSteerOperationState,
+): AlternativeSteerOperationState {
   switch (state.status) {
     case "starting": return state
     case "succeeded": return { ...state, result: { turnId: state.projectionTurnId } }
@@ -233,7 +243,11 @@ function projectState(persisted: PersistedSteerOperation): Receipt {
     updatedAt: persisted.updated_at,
   }
   if ("harness" in persisted) {
-    return piReceipt({ ...common, harness: persisted.harness, runtimeGeneration: persisted.runtime_generation })
+    return alternativeReceipt({
+      ...common,
+      harness: persisted.harness,
+      runtimeGeneration: persisted.runtime_generation,
+    })
   }
   return {
     ...common,

@@ -164,18 +164,18 @@ describe("system health", () => {
   })
 
   it.each([
-    [undefined, "codex"],
-    ["pi", "pi"],
-    ["dsh", "dsh"],
+    undefined,
+    "pi",
+    "dsh",
   ] as const)(
-    "advertises the installed runtime for configuration %s",
-    async (aiHarness, expected) => {
+    "ignores legacy Agent environment configuration %s until the database selects one",
+    async (aiHarness) => {
       const { service } = createSystemService(
         directory,
         aiHarness === undefined ? {} : { aiHarness },
       )
       await expect(service.bootstrap()).resolves.toMatchObject({
-        ai_harness: expected,
+        ai_harness: "codex",
       })
     },
   )

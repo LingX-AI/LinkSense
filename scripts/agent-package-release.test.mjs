@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { AGENT_RUNTIME_VERSION } from "../packages/ai-adapter/src/versions.ts";
+import { AGENT_RUNTIME_VERSION, PACKAGED_AGENT_KINDS } from "../packages/ai-adapter/src/versions.ts";
 import {
   checkAgentPackageBuilderCompatibility,
   readAgentPackageBuilder,
@@ -50,14 +50,14 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "agent-package-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const arch of ["amd64", "arm64"]) {
-    for (const kind of ["codex", "pi", "dsh"]) {
+    for (const kind of ["codex", "pi", "dsh", "claude"]) {
       writeFileSync(join(root, `linksense-agent-${kind}-linux-${arch}.tar.gz`), kind + arch);
     }
   }
   return root;
 }
 
-test("the signing job binds the exact six files to the pinned runtime, rejecting edits", (t) => {
+test("the signing job binds the exact eight files to the pinned runtime, rejecting edits", (t) => {
   const root = fixture(t);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const run = tag => spawnSync(process.execPath, ["scripts/agent-package-release.mjs", root, tag], {
@@ -77,7 +77,8 @@ test("the signing job binds the exact six files to the pinned runtime, rejecting
   assert.deepEqual(runtime, AGENT_RUNTIME_VERSION);
   assert.equal(format, 1);
   for (const arch of ["amd64", "arm64"]) {
-    for (const kind of ["codex", "pi", "dsh"]) {
+    assert.deepEqual(Object.keys(files[arch]).sort(), ["claude", "codex", "dsh", "pi"])
+    for (const kind of ["codex", "pi", "dsh", "claude"]) {
       assert.deepEqual(files[arch][kind], {
         sha256: createHash("sha256").update(kind + arch).digest("hex"), bytes: (kind + arch).length,
       });
@@ -144,7 +145,7 @@ test("a missing, empty, linked or unexpected package is never signed", async t =
   await assert.rejects(packageManifest(root), /Unexpected Agent release files/u);
 });
 
-test("all six archives must unpack and pass Trivy before the scan job exposes any digests", t => {
+test("all eight archives must unpack and pass Trivy before the scan job exposes any digests", t => {
   const { scan } = parse(readFileSync(".github/workflows/release-agent-packages.yml", "utf8")).jobs;
   const script = scan.steps.find(step => step.run?.includes("> verified.sha256")).run;
   assert(!script.includes("curl"));
@@ -180,7 +181,7 @@ exit "$SCAN_STATUS"
   assert(existsSync(join(dir, "scanned")));
   assert(!existsSync(join(dir, "verified.sha256")));
   assert.equal(run().status, 0);
-  assert.equal(readFileSync(join(dir, "verified.sha256"), "utf8").trim().split("\n").length, 6);
+  assert.equal(readFileSync(join(dir, "verified.sha256"), "utf8").trim().split("\n").length, 8);
 });
 
 test("the publish job signs only scanned archives alongside a checkout with workspace packages", t => {
@@ -331,6 +332,16 @@ test("Agent package builds use their own pinned builder instead of product image
   ]);
   assert.doesNotMatch(archiveStages, /^COPY apps\/runner\s|@linksense\/runner/mu);
   assert.match(smokeStages, /^COPY apps\/runner apps\/runner$/mu);
+  assert.match(archiveStages, /agent-packages\.mjs split-claude \/opt\/linksense-adapter \/opt\/linksense\/agents\/claude/u);
+  assert.match(archiveStages, /^COPY --from=package-build \/opt\/linksense\/agents\/claude \/opt\/linksense\/agents\/claude$/mu);
+  assert.match(smokeStages, /agent-packages\.mjs split-claude \/opt\/linksense-runner \/opt\/linksense\/agents\/claude/u);
+  const unpacked = smokeStages.match(/for agent in ([a-z ]+); do/u)?.[1].split(" ");
+  assert.deepEqual(unpacked, [...PACKAGED_AGENT_KINDS]);
+  const startup = readFileSync("deploy/agent-packages/smoke.mjs", "utf8");
+  assert.match(startup, /for \(const harness of PACKAGED_AGENT_KINDS\) \{\s+await probeHarnessStartup\(/u);
+  const installer = readFileSync("deploy/agent-packages/install-smoke.mjs", "utf8");
+  assert.equal([...installer.matchAll(/for \(const kind of PACKAGED_AGENT_KINDS\)/gu)].length, 2);
+  assert.match(installer, /assert\.deepEqual\(await packages\.installed\(AGENT_RUNTIME_VERSION\), \[\.\.\.PACKAGED_AGENT_KINDS\]\)/u);
 });
 
 test("the Agent package builder follows the verified product Worker runtime", () => {
@@ -472,15 +483,15 @@ test("a partial mirror retries only missing archives, committing the signed mani
   const retried = actions().slice(offset);
   assert(retried.includes("get-object linksense-agent-codex-linux-amd64.tar.gz"));
   assert.equal(retried.at(-1), "put-object agent-packages.json");
-  assert.equal(new Set(actions().filter(action => action.startsWith("put-object"))).size, 7);
+  assert.equal(new Set(actions().filter(action => action.startsWith("put-object"))).size, 9);
   assert.equal(run(), 0);
-  assert.equal(actions().filter(action => action.startsWith("put-object")).length, 8);
+  assert.equal(actions().filter(action => action.startsWith("put-object")).length, 10);
   assert.equal(actions().at(-1), "get-object agent-packages.json");
 });
 
 test("the mirror refuses denied reads and never replaces a conflicting OSS object", t => {
   const { temp, run, actions } = mirrorFixture(t);
-  const asset = "linksense-agent-codex-linux-amd64.tar.gz";
+  const asset = "linksense-agent-claude-linux-amd64.tar.gz";
   assert.notEqual(run({ DENIED: asset }), 0);
   assert.notEqual(run({ TIMEOUT: "linksense-agent-pi-linux-arm64.tar.gz" }), 0);
   writeFileSync(join(temp, asset), "different");

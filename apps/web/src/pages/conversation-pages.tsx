@@ -63,7 +63,7 @@ import {
 import {
   DEFAULT_AI_HARNESS,
   aiHarnessCapabilities,
-  alternativeHarnessReasoningProfile,
+  modelPreferenceForAlternativeHarness,
   buildOfficeAnnotationDisplay,
   isMeaninglessTemporaryUploadPath,
   officeAnnotationRequestText,
@@ -75,7 +75,6 @@ import {
   webSitePublicationMutationToolNames,
   type ConversationCollaborationMode,
   type ConversationUserInputResponse,
-  type ModelPreference,
   type SideChatReference,
 } from "@linksense/shared"
 import { z } from "zod"
@@ -114,7 +113,6 @@ import {
   turnStartReceiptSchema,
   type Conversation,
   type ConversationFile,
-  type ConversationMessage,
   type ConversationTurn,
   type ConversationUserInputRequest,
   type NativeMessagePhase,
@@ -379,7 +377,6 @@ const artifactPreviewLinkSchema = z.object({
 const reconnectingConversationRefetchIntervalMs = 1_500
 const newConversationPlaceholderId = "new"
 const emptyTaskReferences: { id: string; title: string }[] = []
-const conversationForkNotificationId = "conversation-fork-loading"
 const goalClearResultSchema = z.strictObject({ cleared: z.boolean() })
 const emptyPersistedMessageRenderKeys: ReadonlyMap<string, string> = new Map()
 const nativeMessageDeltaPhaseFallbackDelayMs = 120
@@ -636,33 +633,6 @@ function isDefinitiveKnowledgeBaseSelectionError(error: unknown) {
     error instanceof ApiError &&
     (error.status === 403 || error.status === 404 || error.status === 410)
   )
-}
-
-function modelPreferenceForAlternativeHarness(
-  preference: ModelPreference
-): ModelPreference {
-  const models = preference.models.flatMap((model) => {
-    if (!model.enabled) return []
-    const profile = alternativeHarnessReasoningProfile(model)
-    return profile ? [{ ...model, ...profile }] : []
-  })
-  const defaultModel = models.find((model) => model.id === preference.default_model)
-  const selectedModel =
-    models.find((model) => model.id === preference.selected_model) ?? defaultModel
-  const preferredEffort =
-    selectedModel?.id === preference.selected_model
-      ? preference.selected_reasoning_effort
-      : null
-  return {
-    ...preference,
-    models,
-    default_model: defaultModel?.id ?? null,
-    selected_model: selectedModel?.id ?? null,
-    selected_reasoning_effort:
-      preferredEffort && selectedModel?.supported_reasoning_efforts.includes(preferredEffort)
-        ? preferredEffort
-        : selectedModel?.default_reasoning_effort ?? null,
-  }
 }
 
 export function ConversationPage({
@@ -1043,7 +1013,6 @@ export function ConversationPage({
 
   const regenerateOperationRef =
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
-  const forkOperationRef = useRef<string | null>(null)
   const invalidateTimerRef = useRef<number | null>(null)
   const pendingDetailRefreshRef = useRef(false)
   const pendingListRefreshRef = useRef(false)
@@ -1246,10 +1215,10 @@ export function ConversationPage({
   const rawModelPreference = modelPreferenceQuery.data
   // Preserve the account-wide saved preference when changing task Agent.
   const modelPreference = useMemo(
-    () => textOnly && rawModelPreference
-      ? modelPreferenceForAlternativeHarness(rawModelPreference)
+    () => rawModelPreference
+      ? modelPreferenceForAlternativeHarness(rawModelPreference, activeHarness)
       : rawModelPreference,
-    [textOnly, rawModelPreference]
+    [activeHarness, rawModelPreference]
   )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({
@@ -1626,7 +1595,7 @@ export function ConversationPage({
     goalModeAvailable &&
     goalModeState.conversationId === conversationId &&
     goalModeState.enabled
-  // Pi can steer its ordinary turn and compact an idle, completed session.
+  // Harnesses advertise whether they expose a native manual compaction control.
   // Do not confuse the current mode with a previously completed Plan turn.
   const ordinarySession =
     !sideChatReference &&
@@ -1651,12 +1620,11 @@ export function ConversationPage({
   const canGuideCurrentTurn =
     harnessCapabilities.steer === "native" &&
     running &&
-    (activeHarness === "codex" ||
-      (ordinarySession &&
-        !interrupting &&
-        !conversation?.running_turn?.interrupt_requested_at &&
-        conversation?.running_turn?.task_kind === "turn" &&
-        conversation.running_turn.collaboration_mode !== "plan"))
+    ordinarySession &&
+    !interrupting &&
+    !conversation?.running_turn?.interrupt_requested_at &&
+    conversation?.running_turn?.task_kind === "turn" &&
+    conversation.running_turn.collaboration_mode !== "plan"
   // The cloud browser preview is mounted into the shared conversation preview
   // slot and only after the current owner, conversation and surface have
   // loaded; the server still authorizes every frame and control request.
@@ -4740,119 +4708,6 @@ export function ConversationPage({
     submitOfficeQuestion,
   ])
 
-  const regenerateMutation = useMutation({
-    mutationFn: async ({
-      message: sourceMessage,
-      content,
-    }: {
-      message: ConversationMessage
-      content: string
-    }) => {
-      if (!conversationId || isNew) {
-        throw new Error("conversation id is required")
-      }
-      const idempotencyKey = await stableOperationId(regenerateOperationRef, {
-        operation: "message_regenerate",
-        conversation_id: conversationId,
-        message_id: sourceMessage.id,
-        source_created_at: sourceMessage.created_at ?? null,
-        input_text: content,
-      })
-      setPendingTurnSubmission({
-        conversationId,
-        idempotencyKey,
-        afterEventSequence: conversation?.events?.at(-1)?.sequence_no ?? 0,
-        message: {
-          ...sourceMessage,
-          content,
-          turn_id: null,
-          created_at: new Date().toISOString(),
-        },
-        ...(sourceMessage.turn_id
-          ? { replacesTurnId: sourceMessage.turn_id }
-          : {}),
-      })
-      const receipt = await requestTurnStart(
-        regenerateOperationRef,
-        `/conversations/${conversationId}/messages/${sourceMessage.id}/regenerate`,
-        {
-          input_text: content,
-          idempotency_key: idempotencyKey,
-        }
-      )
-      setPendingTurnSubmission((current) =>
-        current?.conversationId === conversationId &&
-        current.idempotencyKey === idempotencyKey
-          ? {
-              ...current,
-              turnId: receipt.turn_id,
-              status: receipt.status,
-              message: { ...current.message, turn_id: receipt.turn_id },
-            }
-          : current
-      )
-      return { id: conversationId }
-    },
-    onSuccess: ({ id }) => {
-      clearConversationLiveState(id)
-      void refreshSubmittedConversation(id).catch(() =>
-        queryClient
-          .invalidateQueries({ queryKey: ["conversation", id] })
-          .catch(() => undefined)
-      )
-      void refreshConversationList().catch(() => undefined)
-    },
-    onError: (nextError, { message: sourceMessage }) => {
-      setPendingTurnSubmission((current) => {
-        if (!current) return current
-        return current.conversationId === conversationId &&
-          current.message.id === sourceMessage.id &&
-          current.replacesTurnId === sourceMessage.turn_id
-          ? null
-          : current
-      })
-      setError(getErrorMessage(nextError, t))
-    },
-  })
-
-  const forkMutation = useMutation({
-    mutationFn: async (sourceMessage: ConversationMessage) => {
-      if (!conversationId || isNew) {
-        throw new Error("conversation id is required")
-      }
-      const idempotencyKey = operationAttemptId(forkOperationRef)
-      return apiRequest(
-        `/conversations/${conversationId}/messages/${sourceMessage.id}/fork`,
-        {
-          method: "POST",
-          body: { idempotency_key: idempotencyKey },
-          schema: conversationSchema,
-        }
-      )
-    },
-    onMutate: () => {
-      notify.loading(t("conversation.forkingMessage"), {
-        id: conversationForkNotificationId,
-      })
-    },
-    onSuccess: (forkedConversation) => {
-      forkOperationRef.current = null
-      queryClient.setQueryData(
-        ["conversations", "sidebar"],
-        (current: { pages: { items: Conversation[] }[] } | undefined) =>
-          upsertSidebarConversation(current, forkedConversation)
-      )
-      navigate(`/conversations/${forkedConversation.id}`)
-      void refreshConversationList().catch(() => undefined)
-    },
-    onError: (nextError) => {
-      setError(getErrorMessage(nextError, t))
-    },
-    onSettled: () => {
-      notify.dismiss(conversationForkNotificationId)
-    },
-  })
-
   const attachMutation = useMutation({
     mutationFn: async (files: File[]) => {
       const creationOrigin = attachmentCreationOriginRef.current
@@ -6234,28 +6089,6 @@ export function ConversationPage({
     setBrowserPanelTarget({ conversationId, ownerId: user.id })
   }
 
-  const regenerateMessage = regenerateMutation.mutateAsync
-  const handleRegenerateMessage = useCallback(
-    (sourceMessage: ConversationMessage, content: string) => {
-      setError(null)
-      scrollToBottom("auto")
-      return regenerateMessage({
-        message: sourceMessage,
-        content,
-      }).then(() => undefined)
-    },
-    [regenerateMessage, scrollToBottom]
-  )
-
-  const forkMessage = forkMutation.mutateAsync
-  const handleForkMessage = useCallback(
-    (sourceMessage: ConversationMessage) => {
-      setError(null)
-      return forkMessage(sourceMessage).then(() => undefined)
-    },
-    [forkMessage]
-  )
-
   const subAgentProjectionPendingSubmission =
     pendingSubmissionBelongsToConversation ? pendingTurnSubmission : null
   const subAgentProjectionReplacedTurnId =
@@ -6926,7 +6759,6 @@ export function ConversationPage({
             onAskSelection={textOnly ? undefined : askOfficeSelection}
             selectionDisabled={
               officeQuestionPending ||
-              regenerateMutation.isPending ||
               knowledgeBaseSelectionPending
             }
             onDownload={downloadOfficePreview}
@@ -7398,7 +7230,6 @@ export function ConversationPage({
         downloadingFileId={downloadingFileId}
         editingDisabled={
           executionBlocked ||
-          regenerateMutation.isPending ||
           Boolean(turnExecutionActive) ||
           Boolean(activeUserInputRequest) ||
           Boolean(activePlanReview) ||
@@ -7447,22 +7278,6 @@ export function ConversationPage({
         onBlockingPanelReveal={handleScrollToBottom}
         scrollContainerRef={scrollContainerRef}
         contentRef={contentRef}
-        onRegenerateMessage={textOnly ? undefined : handleRegenerateMessage}
-        onForkMessage={
-          textOnly ||
-          developmentRole === "preview" ||
-          executionBlocked ||
-          sideChatReference
-            ? undefined
-            : handleForkMessage
-        }
-        forkingDisabled={
-          forkMutation.isPending ||
-          Boolean(turnExecutionActive) ||
-          Boolean(activeUserInputRequest) ||
-          Boolean(activePlanReview) ||
-          visiblePendingRequests.length > 0
-        }
       />
 
       {showConversationComposer && (
@@ -7496,7 +7311,7 @@ export function ConversationPage({
             capabilities={availableCapabilities}
             knowledgeBases={availableKnowledgeBases}
             canGuideCurrentTurn={canGuideCurrentTurn}
-            canGuidePlanRequests={activeHarness === "codex"}
+            canGuidePlanRequests={false}
             pendingActionId={
               pendingActionId ??
               (pendingOfficeQuestion?.request.id.startsWith("optimistic-")
@@ -7532,7 +7347,7 @@ export function ConversationPage({
         {!executionBlocked && !blockingPanelActive && displayGoal && (
           <ConversationGoalBar
             goal={displayGoal}
-            editableBudget={activeHarness !== "codex"}
+            editableBudget
             turnInProgress={turnExecutionActive}
             synchronizing={displayGoalSynchronizing}
             pendingAction={

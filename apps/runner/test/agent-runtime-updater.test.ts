@@ -214,7 +214,7 @@ describe("independent Agent Runtime updates", () => {
 
   it.each([
     { field: "tool_protocol", value: 2 },
-    { field: "history_format", value: 2 },
+    { field: "history_format", value: 1 },
     { field: "turn_start_contract_version", value: "user-project-runtime-v27" },
     { field: "runtime_layout", value: "legacy" },
   ])("blocks a signed incompatible $field before touching Docker", async ({ field, value }) => {

@@ -5,12 +5,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
+import type { HarnessRuntime } from "../src/harness/runtime.js";
 import { ConversationOwnerRegistry } from "../src/owner-binding.js";
 import { AutomationRequestError } from "../src/automation-error.js";
 import {
   ConversationRuntimeActiveError,
-  SubAgentDetailNotFoundError,
-  UserInputRequestUnavailableError,
   type AppServerProcessPool,
 } from "../src/process-pool.js";
 import { buildRunnerServer } from "../src/server.js";
@@ -193,7 +192,7 @@ describe("worker owner isolation", () => {
     });
     expect(reset.statusCode).toBe(200);
     expect(reset.json()).toEqual({ reset: true });
-    expect(refreshOwnerPersonalization).toHaveBeenCalledWith(ownerId, false);
+    expect(refreshOwnerPersonalization).toHaveBeenCalledWith(ownerId);
     expect(resetOwnerMemories).toHaveBeenCalledWith(ownerId);
     expect(ensureUserRuntime).toHaveBeenCalledTimes(3);
     refreshOwnerPersonalization.mockClear();
@@ -230,66 +229,32 @@ describe("worker owner isolation", () => {
     await server.close();
   });
 
-  it("maps active and already-terminal interrupt outcomes without treating the race as an error", async () => {
+  it("removes the legacy native interrupt route without forwarding it", async () => {
     const root = await mkdtemp(
       path.join(tmpdir(), "linksense-interrupt-route-"),
     );
     roots.push(root);
     const config = createWorkerConfig(root);
     const workspaceManager = createWorkspaceManager(config, root);
-    const interrupt = vi
-      .fn()
-      .mockResolvedValueOnce("requested")
-      .mockResolvedValueOnce("not_active")
-      .mockResolvedValueOnce("requested")
-      .mockRejectedValueOnce(new Error("native request failed"));
+    const interrupt = vi.fn();
     const pool = { interrupt } as unknown as AppServerProcessPool;
     const server = buildRunnerServer(config, pool, workspaceManager);
     const conversationId = "01900000-0000-7000-8000-000000000001";
-    const request = {
-      method: "POST" as const,
-      url: `/conversations/${conversationId}/turns/interrupt`,
-      headers: {
-        authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
-        "x-linksense-owner-id": ownerId,
-      },
-      payload: { turnId: "turn-native-1" },
-    };
-
-    const invalidGoal = await server.inject({
-      ...request,
-      payload: { ...request.payload, goalProjectionTurnId: "invalid" },
-    });
-    expect(invalidGoal.statusCode).toBe(400);
-    expect(interrupt).not.toHaveBeenCalled();
-    const active = await server.inject(request);
-    expect(active.statusCode).toBe(200);
-    expect(active.json()).toEqual({ code: "TURN_INTERRUPT_REQUESTED" });
-
-    const terminal = await server.inject(request);
-    expect(terminal.statusCode).toBe(200);
-    expect(terminal.json()).toEqual({ code: "TURN_INTERRUPT_NOT_ACTIVE" });
-    expect(interrupt).toHaveBeenNthCalledWith(
-      1,
-      conversationId,
-      "turn-native-1",
-    );
-    expect(interrupt).toHaveBeenNthCalledWith(
-      2,
-      conversationId,
-      "turn-native-1",
-    );
-
-    const goalProjectionTurnId = "01900000-0000-7000-8000-000000000010";
-    const goal = await server.inject({ ...request, payload: { ...request.payload, goalProjectionTurnId } });
-    expect(goal.json()).toEqual({ code: "TURN_INTERRUPT_REQUESTED" });
-    expect(interrupt).toHaveBeenNthCalledWith(3, conversationId, "turn-native-1", goalProjectionTurnId);
-    const failed = await server.inject(request);
-    expect(failed.statusCode).toBe(409);
-    expect(failed.json()).toEqual({
-      error_code: "TURN_INTERRUPT_REQUEST_FAILED",
-    });
-    await server.close();
+    try {
+      const response = await server.inject({
+        method: "POST",
+        url: `/conversations/${conversationId}/turns/interrupt`,
+        headers: {
+          authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
+          "x-linksense-owner-id": ownerId,
+        },
+        payload: { turnId: "turn-native-1" },
+      });
+      expect(response.statusCode).toBe(404);
+      expect(interrupt).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
   });
 
   it("validates and owner-scopes startup interruption and redacts failures", async () => {
@@ -301,8 +266,20 @@ describe("worker owner isolation", () => {
       .mockResolvedValueOnce("requested")
       .mockResolvedValueOnce("not_active")
       .mockRejectedValueOnce(new Error("private native failure"));
-    const pool = { interruptStartOperation } as unknown as AppServerProcessPool;
-    const server = buildRunnerServer(config, pool, workspaceManager);
+    const pool = {} as unknown as AppServerProcessPool;
+    const codexRuntime = {
+      interruptStartOperation,
+    } as unknown as HarnessRuntime;
+    const server = buildRunnerServer(
+      config,
+      pool,
+      workspaceManager,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { codex: codexRuntime },
+    );
     const conversationId = "01900000-0000-7000-8000-000000000001";
     const projectionTurnId = "01900000-0000-7000-8000-000000000010";
     const expectedRuntimeGeneration = "01900000-0000-7000-8000-000000000011";
@@ -335,60 +312,32 @@ describe("worker owner isolation", () => {
     await server.close();
   });
 
-  it("validates and owner-scopes native user input responses while preserving transient failures", async () => {
+  it("removes the native user-input response route without invoking the process pool", async () => {
     const root = await mkdtemp(
       path.join(tmpdir(), "linksense-user-input-route-"),
     );
     roots.push(root);
     const config = createWorkerConfig(root);
     const workspaceManager = createWorkspaceManager(config, root);
-    const respondUserInputRequest = vi
-      .fn()
-      .mockResolvedValueOnce({ accepted: true })
-      .mockRejectedValueOnce(new UserInputRequestUnavailableError())
-      .mockRejectedValueOnce(new Error("transient runner failure"));
+    const respondUserInputRequest = vi.fn(async () => ({ accepted: true }));
     const pool = { respondUserInputRequest } as unknown as AppServerProcessPool;
     const server = buildRunnerServer(config, pool, workspaceManager);
     const conversationId = "01900000-0000-7000-8000-000000000001";
-    const request = {
-      method: "POST" as const,
-      url: `/conversations/${conversationId}/user-input/respond`,
-      headers: {
-        authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
-        "x-linksense-owner-id": ownerId,
-      },
-      payload: {
-        ownerId,
-        requestId: 17,
-        codexThreadId: "thread-native-1",
-        codexTurnId: "turn-native-1",
-        itemId: "request-user-input-1",
-        response: {
-          action: "accept",
-          content: { scope: "完整实现（推荐）" },
+    try {
+      const response = await server.inject({
+        method: "POST",
+        url: `/conversations/${conversationId}/user-input/respond`,
+        headers: {
+          authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
+          "x-linksense-owner-id": ownerId,
         },
-      },
-    };
-
-    const accepted = await server.inject(request);
-    const stale = await server.inject(request);
-    const unavailable = await server.inject(request);
-
-    expect(accepted.statusCode).toBe(200);
-    expect(accepted.json()).toEqual({ accepted: true });
-    expect(stale.statusCode).toBe(409);
-    expect(stale.json()).toEqual({
-      error_code: "RUNNER_USER_INPUT_REQUEST_UNAVAILABLE",
-    });
-    expect(unavailable.statusCode).toBe(503);
-    expect(unavailable.json()).toEqual({
-      error_code: "RUNNER_USER_INPUT_RESPONSE_UNAVAILABLE",
-    });
-    expect(respondUserInputRequest).toHaveBeenNthCalledWith(1, {
-      conversationId,
-      ...request.payload,
-    });
-    await server.close();
+        payload: { ownerId, requestId: 17 },
+      });
+      expect(response.statusCode).toBe(404);
+      expect(respondUserInputRequest).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
   });
 
   it("rejects missing and cross-owner headers before touching a fixed-owner runtime", async () => {
@@ -444,14 +393,15 @@ describe("worker owner isolation", () => {
     const workspaceManager = createWorkspaceManager(config, root);
     const ensureUserRuntime = vi.fn(async () => { throw new Error("execution tools must not block storage preparation"); });
     const closeConversation = vi.fn(async () => undefined);
-    const pool = {
+    const codexRuntime = {
       getStartOperation: vi.fn(async () => null),
+      withIdleConversation: async (
+        _conversationId: string,
+        action: () => Promise<void>,
+      ) => await action(),
+    } as unknown as HarnessRuntime;
+    const pool = {
       closeConversation,
-      prepareRuntime: vi.fn((conversationId: string) =>
-        workspaceManager.ensureConversation(
-          conversationId,
-        ),
-      ),
     } as unknown as AppServerProcessPool;
     const server = buildRunnerServer(
       config,
@@ -459,6 +409,9 @@ describe("worker owner isolation", () => {
       workspaceManager,
       new ConversationOwnerRegistry(ownerId),
       ensureUserRuntime,
+      undefined,
+      undefined,
+      { codex: codexRuntime },
     );
     const conversationId = "01900000-0000-7000-8000-000000000001";
     const headers = {
@@ -544,6 +497,9 @@ describe("worker owner isolation", () => {
       restartedWorkspaceManager,
       new ConversationOwnerRegistry(ownerId),
       ensureUserRuntime,
+      undefined,
+      undefined,
+      { codex: codexRuntime },
     );
     const inspectAfterRestart = await restartedServer.inject({
       method: "GET",
@@ -614,158 +570,36 @@ describe("worker owner isolation", () => {
     await server.close();
   });
 
-  it("keeps subagent detail reads owner-bound and maps the internal contract", async () => {
+  it("removes native subagent read routes without invoking the process pool", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "linksense-subagent-read-"));
     roots.push(root);
     const config = createWorkerConfig(root);
     const workspaceManager = createWorkspaceManager(config, root);
-    const agentKey = `agent_${"a".repeat(24)}`;
-    const readSubAgentDetail = vi
-      .fn()
-      .mockResolvedValueOnce({
-        agentKey,
-        status: "completed",
-        turns: [],
-      })
-      .mockRejectedValueOnce(new SubAgentDetailNotFoundError());
-    const pool = { readSubAgentDetail } as unknown as AppServerProcessPool;
+    const readSubAgentDetail = vi.fn();
+    const readSubAgentSummaries = vi.fn();
+    const pool = {
+      readSubAgentDetail,
+      readSubAgentSummaries,
+    } as unknown as AppServerProcessPool;
     const server = buildRunnerServer(config, pool, workspaceManager);
     const conversationId = "01900000-0000-7000-8000-000000000001";
-    const url = `/conversations/${conversationId}/subagents/read`;
-    const headers = {
-      authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
-      "x-linksense-owner-id": ownerId,
-    };
-    const body = {
-      ownerId,
-      codexThreadId: "thread-parent",
-      codexTurnId: "turn-parent",
-      projectionTurnId: "01900000-0000-7000-8000-000000000004",
-      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-      model: "test-model",
-      reasoningEffort: "medium",
-      modelProvider: {
-        revision: 1,
-        baseUrl: "https://models.example.test/v1",
-        protocolMode: "native_responses",
-        apiKey: "test-provider-key",
-      },
-      authorizedAgentKeys: [agentKey],
-      agentKey,
-    };
-
-    const success = await server.inject({
-      method: "POST",
-      url,
-      headers,
-      payload: body,
-    });
-    expect(success.statusCode).toBe(200);
-    expect(success.json()).toEqual({
-      agentKey,
-      status: "completed",
-      turns: [],
-    });
-    expect(readSubAgentDetail).toHaveBeenCalledWith({
-      conversationId,
-      ...body,
-    });
-
-    const crossOwner = await server.inject({
-      method: "POST",
-      url,
-      headers,
-      payload: { ...body, ownerId: otherOwnerId },
-    });
-    expect(crossOwner.statusCode).toBe(403);
-    expect(readSubAgentDetail).toHaveBeenCalledOnce();
-
-    const notFound = await server.inject({
-      method: "POST",
-      url,
-      headers,
-      payload: body,
-    });
-    expect(notFound.statusCode).toBe(404);
-    expect(notFound.json()).toEqual({
-      error_code: "RUNNER_SUBAGENT_DETAIL_NOT_FOUND",
-    });
-
-    await server.close();
-  });
-
-  it("keeps subagent summary reads owner-bound and maps the internal contract", async () => {
-    const root = await mkdtemp(
-      path.join(tmpdir(), "linksense-subagent-summaries-"),
-    );
-    roots.push(root);
-    const config = createWorkerConfig(root);
-    const workspaceManager = createWorkspaceManager(config, root);
-    const agentKey = `agent_${"b".repeat(24)}`;
-    const readSubAgentSummaries = vi.fn(async () => ({
-      agents: [
-        {
-          agentKey,
-          agentLabel: "New york overview",
-          status: "completed" as const,
-        },
-      ],
-    }));
-    const pool = { readSubAgentSummaries } as unknown as AppServerProcessPool;
-    const server = buildRunnerServer(config, pool, workspaceManager);
-    const conversationId = "01900000-0000-7000-8000-000000000001";
-    const url = `/conversations/${conversationId}/subagents/summaries`;
-    const headers = {
-      authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
-      "x-linksense-owner-id": ownerId,
-    };
-    const body = {
-      ownerId,
-      codexThreadId: "thread-parent",
-      codexTurnId: "turn-parent",
-      projectionTurnId: "01900000-0000-7000-8000-000000000004",
-      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-      model: "test-model",
-      reasoningEffort: "medium",
-      modelProvider: {
-        revision: 1,
-        baseUrl: "https://models.example.test/v1",
-        protocolMode: "native_responses",
-        apiKey: "test-provider-key",
-      },
-      authorizedAgentKeys: [agentKey],
-    };
-
-    const success = await server.inject({
-      method: "POST",
-      url,
-      headers,
-      payload: body,
-    });
-    expect(success.statusCode).toBe(200);
-    expect(success.json()).toEqual({
-      agents: [
-        {
-          agentKey,
-          agentLabel: "New york overview",
-          status: "completed",
-        },
-      ],
-    });
-    expect(readSubAgentSummaries).toHaveBeenCalledWith({
-      conversationId,
-      ...body,
-    });
-
-    const crossOwner = await server.inject({
-      method: "POST",
-      url,
-      headers,
-      payload: { ...body, ownerId: otherOwnerId },
-    });
-    expect(crossOwner.statusCode).toBe(403);
-    expect(readSubAgentSummaries).toHaveBeenCalledOnce();
-
-    await server.close();
+    try {
+      for (const route of ["subagents/read", "subagents/summaries"]) {
+        const response = await server.inject({
+          method: "POST",
+          url: `/conversations/${conversationId}/${route}`,
+          headers: {
+            authorization: `Bearer ${config.LINKSENSE_RUNNER_SHARED_SECRET}`,
+            "x-linksense-owner-id": ownerId,
+          },
+          payload: { ownerId },
+        });
+        expect(response.statusCode).toBe(404);
+      }
+      expect(readSubAgentDetail).not.toHaveBeenCalled();
+      expect(readSubAgentSummaries).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
   });
 });

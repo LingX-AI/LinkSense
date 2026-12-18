@@ -189,12 +189,16 @@ export const publicKnowledgeSkillsSchema = z
     (skills) =>
       new TextEncoder().encode(JSON.stringify(skills)).byteLength <= 512_000,
   );
+export const publicKnowledgeConversationHistoryMaxBytes = 80_000;
 export const publicKnowledgeRunnerInputSchema = z.strictObject({
   applicationId: z.uuid(),
   conversationId: z.uuid(),
   operationId: z.uuid(),
   threadId: z.string().min(1).max(200).nullable(),
   instructions: z.string().min(1).max(24_000),
+  conversationHistory: z.string().min(1).refine(value =>
+    new TextEncoder().encode(value).byteLength <= publicKnowledgeConversationHistoryMaxBytes,
+  ).optional(),
   skills: publicKnowledgeSkillsSchema.default([]),
   inputText: z.string().min(1).max(80_000),
   model: modelIdentifierSchema,

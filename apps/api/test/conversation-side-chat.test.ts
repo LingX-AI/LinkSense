@@ -7,6 +7,7 @@ import { buildOfficeAnnotationRunnerContext, OFFICE_ANNOTATION_PROMPT_MARKER, in
 const parentId = "20000000-0000-4000-8000-000000000001";
 const childId = "20000000-0000-4000-8000-000000000002";
 const messageId = "30000000-0000-4000-8000-000000000001";
+const parent = { id: parentId, title: "Task", codexThreadId: "current-thread", ownerId: "owner" };
 const reference: SideChatReference = {
   id: "40000000-0000-4000-8000-000000000001",
   source_conversation_id: parentId,
@@ -38,11 +39,10 @@ function fixture() {
 }
 
 describe("side chat context", () => {
-  it("only quotes visible messages from the current native thread after regeneration", async () => {
+  it("quotes only retained native and V2 messages after regeneration", async () => {
     const db = fixture();
-    const parent = { id: parentId, title: "Task", codexThreadId: "current-thread" };
     await buildSideChatReference(db as never, parent, sideChatSelectionSchema.parse({ source_message_id: messageId, selection_text: "quote" }));
-    expect(db.conversationTurn.findMany).toHaveBeenCalledWith({ where: { conversationId: parentId, codexThreadId: "current-thread" }, select: { id: true } });
+    expect(db.conversationTurn.findMany).toHaveBeenCalledWith({ where: { conversationId: parentId, OR: [{ codexThreadId: "current-thread" }, { codexThreadId: null, codexTurnId: null, submittedBy: "owner" }] }, select: { id: true } });
     for (const query of [db.conversationMessage.findFirst, db.conversationMessage.findMany]) {
       expect(query).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ turnId: { in: [childId] } }) }));
     }
@@ -55,11 +55,11 @@ describe("side chat context", () => {
       turnId: childId,
       payloadJson: { method: "hook/completed", params: { run: { eventName: "stop", status: "blocked" }, supersededItemId: "item-old" }, local: { superseded_item_id: "item-old", superseded_message_id: messageId } },
     }] as never);
-    await expect(buildSideChatReference(db as never, { id: parentId, title: "Task", codexThreadId: "current-thread" }, sideChatSelectionSchema.parse({ source_message_id: messageId, selection_text: "quote" }))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(buildSideChatReference(db as never, parent, sideChatSelectionSchema.parse({ source_message_id: messageId, selection_text: "quote" }))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
   it("captures at most two preceding messages and never exposes malformed internal prompts", async () => {
     const db = fixture();
-    const result = await buildSideChatReference(db as never, { id: parentId, title: "Task", codexThreadId: "current-thread" }, sideChatSelectionSchema.parse({ source_message_id: messageId, selection_text: "quote" }));
+    const result = await buildSideChatReference(db as never, parent, sideChatSelectionSchema.parse({ source_message_id: messageId, selection_text: "quote" }));
     expect(result.recent_messages).toEqual([{ id: messageId, role: "assistant", text: "a".repeat(1_000) }]);
     expect(db.conversationMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { conversationId: parentId, turnId: { in: [childId] }, id: { notIn: [] }, sequenceNo: { lt: 8 }, role: { in: ["user", "assistant"] } },
@@ -69,7 +69,7 @@ describe("side chat context", () => {
 
   it("does not read background messages when the user excludes them", async () => {
     const db = fixture();
-    const result = await buildSideChatReference(db as never, { id: parentId, title: "Task", codexThreadId: "current-thread" }, { source_message_id: messageId, selection_text: "quote", include_recent_messages: false });
+    const result = await buildSideChatReference(db as never, parent, { source_message_id: messageId, selection_text: "quote", include_recent_messages: false });
     expect(result.recent_messages).toEqual([]);
     expect(db.conversationMessage.findMany).not.toHaveBeenCalled();
   });
@@ -77,7 +77,7 @@ describe("side chat context", () => {
   it("rejects a reference to a message outside the parent task", async () => {
     const db = fixture();
     db.conversationMessage.findFirst.mockResolvedValueOnce(null as never);
-    await expect(buildSideChatReference(db as never, { id: parentId, title: "Task", codexThreadId: "current-thread" }, { source_message_id: messageId, selection_text: "quote", include_recent_messages: true })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(buildSideChatReference(db as never, parent, { source_message_id: messageId, selection_text: "quote", include_recent_messages: true })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(db.conversationMessage.findMany).not.toHaveBeenCalled();
   });
 

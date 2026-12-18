@@ -7,6 +7,7 @@ import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { inspectOfficeAnnotationPrompt, OFFICE_ANNOTATION_PROMPT_MARKER } from "./annotation-prompt.js";
 import { indexStopHookSupersededAssistantMessageIds } from "./message-visibility.js";
+import { visibleConversationTurnSql, visibleConversationTurnWhere } from "./turn-branch.js";
 
 export async function prepareTaskReferences(db: Pick<PrismaClient, "conversation">, conversationId: string, input: Extract<OfficeAnnotationInput, { kind: "task_references" }>): Promise<{ inputText: string; display: TaskReferencesDisplay }> {
   const current = await db.conversation.findUnique({ where: { id: conversationId }, select: { ownerId: true } });
@@ -39,7 +40,10 @@ export async function readTaskReferenceAfterProjection(
   return readTaskReference(db, scope.ownerId, scope.conversationId, scope.turnId, input, { ...projection, signal });
 }
 
-type TaskReferenceProjection = { generation: string; threadId: string };
+type TaskReferenceProjection = {
+  generation: string;
+  threadId: string | null;
+};
 
 async function awaitTaskReferenceProjection(
   db: PrismaClient, scope: TaskReferenceScope, sourceId: string, signal: AbortSignal,
@@ -50,10 +54,17 @@ async function awaitTaskReferenceProjection(
     // One snapshot: projection creates the turn and deletes the intent atomically.
     // Even a non-running turn rules out waiting. Stop before projection can
     // leave only an audit record, without setting the later row's interrupt flag.
-    const [state] = await db.$queryRaw<Array<{ threadId: string | null; pendingDisplay: unknown; generation: string }>>`
+    const [state] = await db.$queryRaw<Array<{
+      projected: boolean | null;
+      threadId: string | null;
+      pendingDisplay: unknown;
+      generation: string;
+    }>>`
       SELECT CASE WHEN t.status = 'running' AND t.interrupt_requested_at IS NULL AND t.completed_at IS NULL
-          AND t.codex_thread_id = c.codex_thread_id AND t.conversation_id = c.id AND t.submitted_by = c.owner_id
-        THEN c.codex_thread_id END AS "threadId",
+          AND ${visibleConversationTurnSql("c", "t")}
+          AND t.conversation_id = c.id AND t.submitted_by = c.owner_id
+        THEN TRUE END AS "projected",
+        c.codex_thread_id AS "threadId",
         i.message_display_json AS "pendingDisplay", c.runtime_generation AS generation
       FROM conversations c
       JOIN users u ON u.id = c.owner_id AND u.status = 'active'
@@ -69,7 +80,7 @@ async function awaitTaskReferenceProjection(
         )`;
     signal.throwIfAborted();
     if (!state) throw new AppError("FORBIDDEN");
-    if (state.threadId) return { threadId: state.threadId, generation: state.generation };
+    if (state.projected) return { threadId: state.threadId, generation: state.generation };
     const display = taskReferencesDisplaySchema.safeParse(state.pendingDisplay);
     if (!display.success || !display.data.conversation_ids.includes(sourceId)) throw new AppError("FORBIDDEN");
     await delay(25, undefined, { signal });
@@ -85,12 +96,21 @@ export async function readTaskReference(
   projection?.signal.throwIfAborted();
   const currentWhere = {
     id: conversationId, ownerId,
-    ...(projection && { runtimeGeneration: projection.generation, codexThreadId: projection.threadId }),
+    ...(projection
+      ? {
+          runtimeGeneration: projection.generation,
+          codexThreadId: projection.threadId,
+        }
+      : {}),
   };
   const current = await db.conversation.findFirst({ where: currentWhere, select: { codexThreadId: true } });
-  if (!current?.codexThreadId) throw new AppError("FORBIDDEN");
+  if (!current) throw new AppError("FORBIDDEN");
   const turnWhere = {
-    id: turnId, conversationId, submittedBy: ownerId, status: "running", codexThreadId: current.codexThreadId,
+    id: turnId,
+    conversationId,
+    submittedBy: ownerId,
+    status: "running",
+    ...visibleConversationTurnWhere({ ...current, ownerId }),
     interruptRequestedAt: null, completedAt: null,
   };
   const turn = await db.conversationTurn.findFirst({ where: turnWhere, select: { id: true } });
@@ -102,9 +122,24 @@ export async function readTaskReference(
   });
   if (!allowed) throw new AppError("FORBIDDEN");
   projection?.signal.throwIfAborted();
-  const source = await db.conversation.findFirst({ where: { id: input.conversation_id, ownerId, sideChatParentId: null, applicationId: null }, select: { id: true, title: true, codexThreadId: true } });
+  const source = await db.conversation.findFirst({
+    where: {
+      id: input.conversation_id,
+      ownerId,
+      sideChatParentId: null,
+      applicationId: null,
+    },
+    select: {
+      id: true,
+      title: true,
+      codexThreadId: true,
+    },
+  });
   if (!source) throw new AppError("CONVERSATION_NOT_FOUND");
-  const turns = source.codexThreadId ? await db.conversationTurn.findMany({ where: { conversationId: source.id, codexThreadId: source.codexThreadId }, select: { id: true } }) : [];
+  const turns = await db.conversationTurn.findMany({
+    where: { conversationId: source.id, ...visibleConversationTurnWhere({ ...source, ownerId }) },
+    select: { id: true },
+  });
   const turnIds = turns.map(row => row.id);
   const cursor = Number(input.cursor);
   const latestAssistant = input.mode === "latest_assistant";
@@ -139,7 +174,14 @@ export async function readTaskReference(
   if (latestAssistant && input.offset > 0 && messages.length === 0) throw new AppError("CONVERSATION_NOT_FOUND");
   const unreadRows = rows.length > 20 || (rows.length > 0 && nextCursor !== rows.at(-1)?.sequenceNo.toString());
   const hasMore = nextOffset > 0 || (unreadRows && (!latestAssistant || messages.length === 0));
-  if (!await db.conversation.findFirst({ where: { id: source.id, ownerId, codexThreadId: source.codexThreadId }, select: { id: true } })) throw new AppError("CONVERSATION_NOT_FOUND");
+  if (!await db.conversation.findFirst({
+    where: {
+      id: source.id,
+      ownerId,
+      codexThreadId: source.codexThreadId,
+    },
+    select: { id: true },
+  })) throw new AppError("CONVERSATION_NOT_FOUND");
   if (projection) {
     projection.signal.throwIfAborted();
     if (!await db.conversationTurn.findFirst({ where: turnWhere, select: { id: true } }) ||

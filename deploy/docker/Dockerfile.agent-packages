@@ -31,14 +31,16 @@ RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-ro
 FROM dependencies AS adapter-build
 COPY packages/shared packages/shared
 COPY packages/ai-adapter packages/ai-adapter
+COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN pnpm --filter '@linksense/ai-adapter...' build
 
 FROM adapter-build AS package-build
-COPY --chmod=0644 deploy/docker/agent-packages.mjs /tmp/agent-packages.mjs
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/ai-adapter deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-adapter \
   && node /tmp/agent-packages.mjs split-pi /opt/linksense-adapter /opt/linksense/agents/pi \
+  && node /tmp/agent-packages.mjs split-claude /opt/linksense-adapter /opt/linksense/agents/claude \
+  && test -s /opt/linksense/agents/claude/LICENSE.md \
   && mkdir -p /opt/linksense-adapter/node_modules/@ai-sdk \
   && rm -f /opt/linksense-adapter/node_modules/@ai-sdk/harness-pi \
   && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-adapter/node_modules/@ai-sdk/harness-pi \
@@ -82,6 +84,7 @@ FROM ${BASELINE_WORKER_IMAGE} AS packaged-agents
 ARG TARGETARCH
 COPY --from=package-build /tmp/agent-packages.mjs /tmp/agent-packages.mjs
 COPY --from=package-build /opt/linksense/agents/pi /opt/linksense/agents/pi
+COPY --from=package-build /opt/linksense/agents/claude /opt/linksense/agents/claude
 COPY --from=codex-runtime /opt/linksense/agents/codex /opt/linksense/agents/codex
 COPY --from=dsh-runtime /opt/linksense/agents/dsh /opt/linksense/agents/dsh
 RUN --network=none rm -rf /artifacts \
@@ -101,16 +104,19 @@ RUN pnpm --filter @linksense/runner build
 RUN --mount=type=cache,id=linksense-pnpm-node24-${TARGETARCH}${TARGETVARIANT}-root,target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=linksense-pnpm-metadata-root,target=/pnpm/metadata,sharing=locked \
   pnpm --filter @linksense/runner deploy --prod --legacy --frozen-lockfile --prefer-offline --cache-dir=/pnpm/metadata /opt/linksense-runner \
+  && node /tmp/agent-packages.mjs split-pi /opt/linksense-runner /opt/linksense/agents/pi \
+  && node /tmp/agent-packages.mjs split-claude /opt/linksense-runner /opt/linksense/agents/claude \
   && /usr/local/bin/prune-production-deploy /opt/linksense-runner \
-  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk \
-  && ln -sfn /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
+  && mkdir -p /opt/linksense-runner/node_modules/@ai-sdk /opt/linksense-runner/node_modules/@anthropic-ai \
+  && ln -s /opt/linksense/agents/claude "/opt/linksense-runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" \
+  && ln -s /opt/linksense/agents/pi/node_modules/@ai-sdk/harness-pi /opt/linksense-runner/node_modules/@ai-sdk/harness-pi \
   && chmod -R u=rwX,go=rX /opt/linksense-runner
 
 FROM ${BASELINE_WORKER_IMAGE} AS smoke
 ARG TARGETARCH
 RUN --network=none install -d -o root -g root -m 0755 /opt/linksense/agents
 RUN --network=none --mount=type=bind,from=packaged-agents,source=/artifacts,target=/artifacts \
-  set -eu; for agent in codex pi dsh; do \
+  set -eu; for agent in codex pi dsh claude; do \
     directory="/opt/linksense/agents/$agent"; \
     mkdir "$directory"; \
     tar -xzf "/artifacts/linksense-agent-$agent-linux-$TARGETARCH.tar.gz" -C "$directory"; \

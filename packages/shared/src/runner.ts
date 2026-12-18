@@ -1,10 +1,10 @@
 import { z } from "zod";
 
-import { alternativeAiHarnessSchema } from "./ai-harness.js";
+import { aiHarnessKindSchema } from "./ai-harness.js";
 import { runnerCodexGoalSchema } from "./events.js";
 
 export const runnerHarnessStartResultSchema = z.strictObject({
-  harness: alternativeAiHarnessSchema,
+  harness: aiHarnessKindSchema,
   codexThreadId: z.null(),
   codexTurnId: z.null(),
 });
@@ -27,7 +27,7 @@ export const runnerHarnessStatusInputSchema = z.strictObject({
   ownerId: z.uuid(),
   projectionTurnId: z.uuid(),
   expectedRuntimeGeneration: z.uuid(),
-  harness: alternativeAiHarnessSchema,
+  harness: aiHarnessKindSchema,
 });
 export type RunnerHarnessStatusInput = z.infer<typeof runnerHarnessStatusInputSchema>;
 export const runnerHarnessStatusSchema = z.strictObject({
@@ -65,7 +65,7 @@ export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boole
 
 // v31 propagates Plan permissions, approved content and Goal outcomes on Pi and DSH.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v31" as const;
+  "user-project-runtime-v32" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z

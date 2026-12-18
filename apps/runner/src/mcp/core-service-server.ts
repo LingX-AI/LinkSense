@@ -13,13 +13,17 @@ import {
   createCoreMcpRegistry,
 } from "./core-service-registry.js"
 
-// Pi and DSH have no native blocking-form channel, so their core server does
-// not advertise the form tool; a model call would otherwise wait forever.
-const registry = createCoreMcpRegistry({
-  ...(process.env.LINKSENSE_CORE_TOOL_PROFILE === "harness"
-    ? { unavailableToolNames: ["request_user_form"] }
-    : {}),
-})
+const harnessProfile = process.env.LINKSENSE_CORE_TOOL_PROFILE === "harness"
+const unavailableToolNames = harnessProfile ? ["request_user_form"] : []
+const registry = createCoreMcpRegistry({ unavailableToolNames })
+// The Codex thread needs both modes' declarations, but only the active registry handles calls.
+const tools = harnessProfile && registry.mode === "plan" && process.env.LINKSENSE_CORE_TOOL_CATALOG === "default"
+  ? createCoreMcpRegistry({
+      mode: "default",
+      environment: { ...process.env, LINKSENSE_COLLABORATION_MODE: "default" },
+      unavailableToolNames,
+    }).tools
+  : registry.tools
 const server = new Server(
   { name: coreMcpServerKey, version: "0.1.0" },
   {
@@ -29,7 +33,7 @@ const server = new Server(
 )
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [...registry.tools],
+  tools: [...tools],
 }))
 
 server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {

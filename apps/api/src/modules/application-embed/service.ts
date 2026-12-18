@@ -24,6 +24,7 @@ import { decryptJson, encryptJson, randomToken, sha256 } from "../../lib/crypto.
 import { AppError } from "../../lib/errors.js";
 import type { AuditContext, AuditService } from "../audit/service.js";
 import type { RequestActor } from "../capabilities/types.js";
+import { isVisibleConversationTurn } from "../conversations/turn-branch.js";
 
 const APP_ID_PREFIX = "lsa_";
 const APP_SECRET_PREFIX = "lss_";
@@ -903,7 +904,7 @@ export class ApplicationExternalAccessService {
         : await Promise.all([
             this.prisma.conversationTurn.findMany({
               where: { conversationId: { in: ids }, status: "running" },
-              select: { conversationId: true, codexThreadId: true },
+              select: { conversationId: true, codexThreadId: true, codexTurnId: true, submittedBy: true },
             }),
             this.prisma.pendingRequest.findMany({
               where: { conversationId: { in: ids } },
@@ -911,18 +912,14 @@ export class ApplicationExternalAccessService {
               distinct: ["conversationId"],
             }),
           ]);
-    const currentThreadIds = new Map(
-      rows.flatMap((row) =>
-        row.codexThreadId ? [[row.id, row.codexThreadId] as const] : [],
-      ),
-    );
+    const conversationsById = new Map(rows.map((row) => [row.id, row]));
     const runningIds = new Set(
       running
-        .filter(
-          (row) =>
-            currentThreadIds.get(row.conversationId) === row.codexThreadId,
-        )
-        .map((row) => row.conversationId),
+        .filter((turn) => {
+          const conversation = conversationsById.get(turn.conversationId);
+          return conversation && isVisibleConversationTurn(conversation, turn);
+        })
+        .map((turn) => turn.conversationId),
     );
     const pendingIds = new Set(pending.map((row) => row.conversationId));
     for (const row of rows) {

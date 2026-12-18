@@ -578,34 +578,6 @@ describe("RunnerClient start operation", () => {
 });
 
 describe("RunnerClient model catalog", () => {
-  it("reads and validates the dynamic Codex model catalog", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      jsonResponse({
-        models: [
-          {
-            id: "gpt-test",
-            supported_reasoning_efforts: ["low", "high"],
-            default_reasoning_effort: "high",
-          },
-        ],
-      }),
-    )
-    vi.stubGlobal("fetch", fetchMock)
-
-    await expect(new RunnerClient(testConfig()).listCodexModels()).resolves.toEqual({
-      models: [
-        {
-          id: "gpt-test",
-          supported_reasoning_efforts: ["low", "high"],
-          default_reasoning_effort: "high",
-        },
-      ],
-    })
-    expect(fetchMock.mock.calls[0]?.[0].toString()).toContain("/model-catalog")
-  })
-})
-
-describe("RunnerClient health", () => {
   it("accepts readiness from a standalone text runtime with Worker diagnostics", async () => {
     const modelCatalog = {
       models: [{ id: "gpt-test", supported_reasoning_efforts: ["medium"], default_reasoning_effort: "medium" }],
@@ -878,56 +850,24 @@ describe("RunnerClient health", () => {
   });
 });
 
-describe("RunnerClient thread fork", () => {
-  it("forwards the source boundary and validates the forked thread response", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      jsonResponse({
-        codexThreadId: "thread-forked-1",
-        codexTurnIds: ["turn-native-1", "turn-native-2"],
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      new RunnerClient(testConfig()).forkThread({
-        conversationId,
-        ownerId,
-        expectedRuntimeGeneration: runtimeGeneration,
-        sourceConversationId: "01900000-0000-7000-8000-000000000003",
-      sourceCodexThreadId: "thread-source-1",
-        throughCodexTurnId: "turn-native-2",
-        projectionTurnId,
-        ...modelRuntime,
-      }),
-    ).resolves.toEqual({
-      codexThreadId: "thread-forked-1",
-      codexTurnIds: ["turn-native-1", "turn-native-2"],
-    });
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
-      `/conversations/${conversationId}/fork`,
-    );
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      ownerId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      sourceConversationId: "01900000-0000-7000-8000-000000000003",
-      sourceCodexThreadId: "thread-source-1",
-      throughCodexTurnId: "turn-native-2",
-      projectionTurnId,
-      ...modelRuntime,
-    });
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-  });
-});
-
 describe("RunnerClient steer operation", () => {
   const piInput = {
-    harness: "pi" as const, conversationId, operationId: steerOperationId,
-    projectionTurnId, ownerId, text: "focus on the next step",
+    harness: "pi" as const,
+    conversationId,
+    operationId: steerOperationId,
+    projectionTurnId,
+    ownerId,
+    text: "focus on the next step",
   };
   const piResult = {
-    harness: "pi", conversationId, operationId: steerOperationId, projectionTurnId,
-    createdAt: "2026-07-11T00:00:00.000Z", updatedAt: "2026-07-11T00:00:01.000Z",
-    status: "succeeded", result: { turnId: projectionTurnId },
+    harness: "pi",
+    conversationId,
+    operationId: steerOperationId,
+    projectionTurnId,
+    createdAt: "2026-07-11T00:00:00.000Z",
+    updatedAt: "2026-07-11T00:00:01.000Z",
+    status: "succeeded",
+    result: { turnId: projectionTurnId },
   };
 
   it("queries a lost Pi steer by the same operation without posting again", async () => {
@@ -1043,14 +983,6 @@ describe("RunnerClient steer operation", () => {
 });
 
 describe("RunnerClient owner routing", () => {
-  it("includes the logical Goal projection when stopping a continuing Goal", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ code: "TURN_INTERRUPT_REQUESTED" }));
-    vi.stubGlobal("fetch", fetchMock);
-    await new RunnerClient(testConfig()).interrupt(conversationId, ownerId, "turn-native-1", projectionTurnId);
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ turnId: "turn-native-1", goalProjectionTurnId: projectionTurnId });
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-  });
-
   it("routes startup interruption with its owner and runtime generation and rejects invalid receipts", async () => {
     const runtimeGeneration = "01900000-0000-7000-8000-000000000010";
     const fetchMock = vi.fn<typeof fetch>()
@@ -1067,24 +999,6 @@ describe("RunnerClient owner routing", () => {
     await expect(client.interruptStartOperation(conversationId, projectionTurnId, ownerId, runtimeGeneration))
       .rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("validates both accepted and already-terminal interrupt receipts", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        jsonResponse({ code: "TURN_INTERRUPT_NOT_ACTIVE" }),
-      )
-      .mockResolvedValueOnce(jsonResponse({ code: "unexpected" }));
-    vi.stubGlobal("fetch", fetchMock);
-    const client = new RunnerClient(testConfig());
-
-    await expect(
-      client.interrupt(conversationId, ownerId, "turn-native-1"),
-    ).resolves.toEqual({ code: "TURN_INTERRUPT_NOT_ACTIVE" });
-    await expect(
-      client.interrupt(conversationId, ownerId, "turn-native-1"),
-    ).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
   });
 
   it("routes personalization and native memory reset through the owner boundary", async () => {
@@ -1205,40 +1119,12 @@ describe("RunnerClient owner routing", () => {
           runtimeGeneration: "01900000-0000-7000-8000-000000000010",
         }),
       )
-      .mockResolvedValueOnce(jsonResponse({ code: "TURN_INTERRUPT_REQUESTED" }))
-      .mockResolvedValueOnce(jsonResponse({ thread: {}, goal: null }))
       .mockResolvedValueOnce(jsonResponse({ success: true }))
       .mockResolvedValueOnce(jsonResponse({ success: true }));
     vi.stubGlobal("fetch", fetchMock);
     const client = new RunnerClient(testConfig());
 
     await client.prepareRuntime(conversationId, ownerId);
-    await client.interrupt(conversationId, ownerId, "turn-native-1");
-    await client.reconcile({
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-      capabilityGeneration,
-      mcpGeneration,
-      mcpServers: [],
-      codexThreadId: "thread-native-1",
-      codexTurnId: "turn-native-1",
-      projectionTurnId,
-      taskKind: "turn",
-      collaborationMode: "plan",
-      capabilities: [],
-      environment: {},
-      modelTransitionSource: {
-        model: "test-model-before-switch",
-        provider: {
-          revision: 2,
-          baseUrl: "https://source-models.example.test/v1",
-          protocolMode: "native_responses",
-          apiKey: "source-provider-key",
-        },
-      },
-      ...modelRuntime,
-    });
     await client.closeRuntimeProcess(conversationId, ownerId);
     await client.cleanupRuntime(conversationId, ownerId);
 
@@ -1246,36 +1132,13 @@ describe("RunnerClient owner routing", () => {
       ownerId,
       ownerId,
       ownerId,
-      ownerId,
-      ownerId,
     ]);
     expect(
-      JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)),
-    ).toMatchObject({
-      ownerId,
-      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
-      capabilityGeneration,
-      mcpGeneration,
-      mcpServers: [],
-      taskKind: "turn",
-      collaborationMode: "plan",
-      capabilities: [],
-      environment: {},
-      modelTransitionSource: {
-        model: "test-model-before-switch",
-        provider: {
-          revision: 2,
-          baseUrl: "https://source-models.example.test/v1",
-          protocolMode: "native_responses",
-          apiKey: "source-provider-key",
-        },
-      },
-      ...modelRuntime,
-    });
-    expect(String(fetchMock.mock.calls[3]?.[0])).toContain(
+      String(fetchMock.mock.calls[1]?.[0]),
+    ).toContain(
       `/conversations/${conversationId}/runtime/close`,
     );
-    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("POST");
   });
 
   it("requires an explicit environment removal acknowledgement from the controller", async () => {
@@ -1317,114 +1180,6 @@ describe("RunnerClient owner routing", () => {
     expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
   });
 
-  it("uses the dedicated recovery timeout only for reconcile and sends an exact terminal confirmation", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ thread: {}, goal: null }))
-      .mockResolvedValueOnce(jsonResponse({ confirmed: true }))
-      .mockResolvedValueOnce(
-        jsonResponse({ code: "TURN_INTERRUPT_REQUESTED" }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-    const timeout = vi.spyOn(AbortSignal, "timeout");
-    const client = new RunnerClient(testConfig());
-
-    await client.reconcile({
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      capabilityGeneration,
-      mcpGeneration,
-      mcpServers: [],
-      codexThreadId: "thread-native-1",
-      codexTurnId: "turn-native-1",
-      projectionTurnId,
-      taskKind: "turn",
-      collaborationMode: "default",
-      capabilities: [],
-      environment: {},
-      ...modelRuntime,
-    });
-    await expect(
-      client.confirmRecovery({
-        conversationId,
-        ownerId,
-        projectionTurnId,
-        capabilityGeneration,
-      }),
-    ).resolves.toEqual({ confirmed: true });
-    await client.interrupt(conversationId, ownerId, "turn-native-1");
-
-    expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([
-      100_000, 15_000, 15_000,
-    ]);
-    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).pathname).toBe(
-      `/conversations/${conversationId}/reconcile/confirm`,
-    );
-    expect(ownerHeader(fetchMock.mock.calls[1])).toBe(ownerId);
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
-      ownerId,
-      projectionTurnId,
-      capabilityGeneration,
-    });
-  });
-
-  it("prewarms one owner worker through the no-content controller endpoint", async () => {
-    const timeout = vi.spyOn(AbortSignal, "timeout");
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      new RunnerClient(testConfig()).prewarmWorker(ownerId),
-    ).resolves.toBeUndefined();
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
-      "/workers/prewarm",
-    );
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-    expect(timeout).toHaveBeenCalledWith(210_000);
-  });
-
-  it("prewarms and inspects an owner-scoped native conversation runtime", async () => {
-    const timeout = vi.spyOn(AbortSignal, "timeout");
-    const response = {
-      codexThreadId: "thread-prewarmed-1",
-      agentsTemplateVersion: "v1",
-      runtimeGeneration,
-    };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse(response))
-      .mockResolvedValueOnce(jsonResponse(response));
-    vi.stubGlobal("fetch", fetchMock);
-    const client = new RunnerClient(testConfig());
-    const input = {
-      ...startInput(),
-      context: {
-        userInput: "",
-        attachments: [],
-        priorityPlugins: [],
-        prioritySkills: [],
-      },
-    };
-
-    await expect(client.prewarmConversation(input)).resolves.toEqual(response);
-    await expect(
-      client.inspectPrewarmedConversation(conversationId, ownerId),
-    ).resolves.toEqual(response);
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
-      `/conversations/${conversationId}/runtime/prewarm`,
-    );
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).not.toHaveProperty(
-      "conversationId",
-    );
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("GET");
-    expect(timeout.mock.calls).toEqual([[270_000], [270_000]]);
-  });
-
   it.each([
     [undefined, 270_000],
     ["90", 300_000],
@@ -1458,238 +1213,6 @@ describe("RunnerClient owner routing", () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("x-linksense-request-id")).toBe("req-api-test");
   });
 
-  it("reads a strict subagent snapshot without exposing a native child thread id", async () => {
-    const agentKey = `agent_${"a".repeat(24)}`;
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      jsonResponse({
-        agentKey,
-        status: "completed",
-        turns: [
-          {
-            status: "completed",
-            items: [
-              {
-                type: "agentMessage",
-                id: "detail-1",
-                phase: "final_answer",
-                text: "审计完成。",
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      new RunnerClient(testConfig()).readSubAgentDetail({
-        conversationId,
-        ownerId,
-        codexThreadId: "thread-native-1",
-        codexTurnId: "turn-native-1",
-        projectionTurnId,
-        expectedRuntimeGeneration: runtimeGeneration,
-        ...modelRuntime,
-        authorizedAgentKeys: [agentKey],
-        agentKey,
-      }),
-    ).resolves.toMatchObject({ agentKey, status: "completed" });
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      ownerId,
-      codexThreadId: "thread-native-1",
-      codexTurnId: "turn-native-1",
-      projectionTurnId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      ...modelRuntime,
-      authorizedAgentKeys: [agentKey],
-      agentKey,
-    });
-  });
-
-  it("reads strict subagent summaries with the authorized runtime fields", async () => {
-    const agentKey = `agent_${"b".repeat(24)}`;
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      jsonResponse({
-        agents: [
-          {
-            agentKey,
-            agentLabel: "New york overview",
-            status: "completed",
-          },
-        ],
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      new RunnerClient(testConfig()).readSubAgentSummaries({
-        conversationId,
-        ownerId,
-        codexThreadId: "thread-native-1",
-        codexTurnId: "turn-native-1",
-        projectionTurnId,
-        expectedRuntimeGeneration: runtimeGeneration,
-        ...modelRuntime,
-        authorizedAgentKeys: [agentKey],
-      }),
-    ).resolves.toEqual({
-      agents: [
-        {
-          agentKey,
-          agentLabel: "New york overview",
-          status: "completed",
-        },
-      ],
-    });
-    expect(
-      new URL(String(fetchMock.mock.calls[0]?.[0])).pathname,
-    ).toBe(`/conversations/${conversationId}/subagents/summaries`);
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      ownerId,
-      codexThreadId: "thread-native-1",
-      codexTurnId: "turn-native-1",
-      projectionTurnId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      ...modelRuntime,
-      authorizedAgentKeys: [agentKey],
-    });
-  });
-
-  it("forwards native user input answers to the owner-scoped runner endpoint", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ accepted: true }));
-    vi.stubGlobal("fetch", fetchMock);
-    const response = {
-      action: "accept" as const,
-      content: { implementation_scope: "完整实现（推荐）" },
-    };
-
-    await expect(
-      new RunnerClient(testConfig()).respondUserInputRequest({
-        conversationId,
-        ownerId,
-        requestId: 17,
-        codexThreadId: "thread-native-1",
-        codexTurnId: "turn-native-1",
-        itemId: "request-user-input-1",
-        response,
-      }),
-    ).resolves.toEqual({ accepted: true });
-
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
-      `/conversations/${conversationId}/user-input/respond`,
-    );
-    expect(ownerHeader(fetchMock.mock.calls[0])).toBe(ownerId);
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      ownerId,
-      requestId: 17,
-      codexThreadId: "thread-native-1",
-      codexTurnId: "turn-native-1",
-      itemId: "request-user-input-1",
-      response,
-    });
-  });
-
-  it("maps a stale native user input request to its stable domain error", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({}, 409));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      new RunnerClient(testConfig()).respondUserInputRequest({
-        conversationId,
-        ownerId,
-        requestId: 17,
-        codexThreadId: "thread-native-1",
-        codexTurnId: "turn-native-1",
-        itemId: "request-user-input-1",
-        response: {
-          action: "accept",
-          content: { implementation_scope: "完整实现（推荐）" },
-        },
-      }),
-    ).rejects.toMatchObject({ code: "USER_INPUT_REQUEST_UNAVAILABLE" });
-  });
-
-  it("uses the authorized Goal control endpoints and validates native snapshots", async () => {
-    const goal = {
-      threadId: "thread-native-1",
-      objective: "完整实现目标功能",
-      status: "paused" as const,
-      tokenBudget: 12_000,
-      tokensUsed: 800,
-      timeUsedSeconds: 38,
-      createdAt: 1_785_996_000,
-      updatedAt: 1_785_996_038,
-    };
-    const activeGoal = { ...goal, status: "active" as const };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ goal }))
-      .mockResolvedValueOnce(jsonResponse({ goal: activeGoal }))
-      .mockResolvedValueOnce(jsonResponse({ cleared: true }));
-    vi.stubGlobal("fetch", fetchMock);
-    const client = new RunnerClient(testConfig());
-    const runtime = {
-      conversationId,
-      ownerId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      capabilityGeneration,
-      mcpGeneration,
-      mcpServers: [],
-      codexThreadId: "thread-native-1",
-      projectionTurnId,
-      capabilities: [],
-      environment: {},
-      ...modelRuntime,
-    };
-
-    await expect(client.getGoal(runtime)).resolves.toEqual(goal);
-    await expect(
-      client.setGoal({ ...runtime, status: "active" }),
-    ).resolves.toEqual(activeGoal);
-    await expect(
-      client.clearGoal({
-        conversationId: runtime.conversationId,
-        ownerId: runtime.ownerId,
-        expectedRuntimeGeneration: runtime.expectedRuntimeGeneration,
-        codexThreadId: runtime.codexThreadId,
-        projectionTurnId: runtime.projectionTurnId,
-        model: runtime.model,
-        reasoningEffort: runtime.reasoningEffort,
-        modelProvider: runtime.modelProvider,
-      }),
-    ).resolves.toBe(true);
-    expect(
-      fetchMock.mock.calls.map(([url, options]) => [
-        new URL(String(url)).pathname,
-        options?.method,
-      ]),
-    ).toEqual([
-      [`/conversations/${conversationId}/goal/get`, "POST"],
-      [`/conversations/${conversationId}/goal`, "PATCH"],
-      [`/conversations/${conversationId}/goal`, "DELETE"],
-    ]);
-    expect(fetchMock.mock.calls.map(ownerHeader)).toEqual([
-      ownerId,
-      ownerId,
-      ownerId,
-    ]);
-    expect(
-      JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)),
-    ).toMatchObject({ status: "active" });
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
-      ownerId,
-      expectedRuntimeGeneration: runtimeGeneration,
-      codexThreadId: "thread-native-1",
-      projectionTurnId,
-      ...modelRuntime,
-    });
-  });
 });
 
 function startInput(): RunnerStartInput {

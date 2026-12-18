@@ -1,16 +1,23 @@
 import metadata from "../package.json" with { type: "json" };
 
+/** Agent runtimes distributed as signed archives; AI SDK ships in the Runner. */
+export const PACKAGED_AGENT_KINDS = ["codex", "pi", "dsh", "claude"] as const;
+
 export const AI_HARNESS_VERSIONS = {
-  specification: "1.0.211",
+  specification: "2.0.6",
   adapters: {
-    codex: "1.0.213",
-    pi: "1.0.214",
-    dsh: "1.0.151",
+    codex: "2.0.6",
+    pi: "2.0.6",
+    dsh: "1.0.158",
+    claude: "2.0.6",
+    "ai-sdk": "1.0.6",
   },
   runtimes: {
-    codex: "0.178.0",
+    codex: "0.179.0",
     pi: "1.10.0",
-    dsh: "0.3.0-rc.2",
+    dsh: "0.3.0-rc.4",
+    claude: "2.1.352",
+    "ai-sdk": "7.1.14",
   },
   agUi: "1.0",
 } as const;

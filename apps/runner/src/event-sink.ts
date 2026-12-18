@@ -175,7 +175,8 @@ export interface RunnerEventSink {
   requestMonitoringStop?(input: { conversationId: string; turnId: string }): Promise<unknown>;
   emitInteractiveApplicationEvent?(input: {
     conversationId: string;
-    codexTurnId: string;
+    projectionTurnId: string;
+    runtimeGeneration: string;
     name: string;
     payload: unknown;
   }): Promise<unknown>;
@@ -722,7 +723,8 @@ export class HttpRunnerEventSink implements RunnerEventSink {
 
   async emitInteractiveApplicationEvent(input: {
     conversationId: string;
-    codexTurnId: string;
+    projectionTurnId: string;
+    runtimeGeneration: string;
     name: string;
     payload: unknown;
   }): Promise<unknown> {

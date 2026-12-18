@@ -2,7 +2,7 @@ import { createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import type { HarnessV1StreamPart } from "@linksense/ai-adapter";
+import type { HarnessTurnEvent } from "@linksense/ai-adapter";
 import { coreMcpServerKey } from "@linksense/shared";
 
 import {
@@ -39,7 +39,8 @@ try {
   if (first.type !== "open") throw new Error("Unexpected first harness frame");
   const {
     harness, contextWindow, resumeFrom, bootstrapDir, startupProbe, toolEnvironment,
-    readableAttachmentPaths, collaborationMode, goal, ...configuration
+    readableAttachmentPaths, collaborationMode, goal, disableBuiltinTools, validateWorkDirSkills,
+    instructions, modelAutoCompactTokenLimit, ...configuration
   } = first;
   void (async () => {
     let started = false;
@@ -51,10 +52,16 @@ try {
         acceptCommand(message);
         continue;
       }
-      if (message.type !== "steer" || !started || harness !== "pi" || collaborationMode === "plan" || goal) {
+      if (
+        message.type !== "steer" ||
+        !started ||
+        (harness !== "codex" && harness !== "pi" && harness !== "ai-sdk") ||
+        collaborationMode === "plan" ||
+        goal
+      ) {
         throw new Error("Unexpected harness command");
       }
-      // Pi creates its runtime asynchronously. The control alone is not
+      // Alternative harnesses create their runtime asynchronously. The control alone is not
       // evidence of an active session, and it can outlive its native turn.
       let status: "succeeded" | "failed" | "uncertain" = "failed";
       if (streaming && submitSteer && !signal.aborted) {
@@ -100,22 +107,47 @@ try {
           env: configuration.coreMcpServer.env,
         },
       };
-  const pi = harness === "pi" ? await import("@linksense/ai-adapter/pi-session") : undefined;
-  const { session, model } = pi
-    ? await pi.openPiSession({
-        ...sessionInput,
-        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
-      })
-    : await (await import("@linksense/ai-adapter/dsh-session")).openDshSession({
-        ...sessionInput,
-        bootstrapDir: bootstrapDir ?? "",
-        ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
-        ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
-      });
+  const options = {
+    ...sessionInput,
+    ...(coreMcpServers === undefined ? {} : { mcpServers: coreMcpServers }),
+  };
+  const open = async () => {
+    switch (harness) {
+      case "codex": {
+        const { openCodexSession } = await import("@linksense/ai-adapter/codex-session");
+        return openCodexSession({
+          ...options,
+          ...(disableBuiltinTools === undefined ? {} : { disableBuiltinTools }),
+          ...(validateWorkDirSkills === undefined ? {} : { validateWorkDirSkills }),
+          ...(instructions === undefined ? {} : { instructions }),
+          ...(modelAutoCompactTokenLimit === undefined ? {} : { modelAutoCompactTokenLimit }),
+          ...(toolEnvironment && { toolEnvironment: {
+            PATH: toolEnvironment.PATH,
+            ...(toolEnvironment.BASH_ENV && { BASH_ENV: toolEnvironment.BASH_ENV }),
+          } }),
+        });
+      }
+      case "pi":
+        return (await import("@linksense/ai-adapter/pi-session")).openPiSession(options);
+      case "ai-sdk":
+        return (await import("@linksense/ai-adapter/ai-sdk-session")).openAiSdkSession(options);
+      case "claude":
+        return (await import("@linksense/ai-adapter/claude-session")).openClaudeSession(options);
+      case "dsh": {
+        const { openDshTurn } = await import("@linksense/ai-adapter/dsh-session");
+        return openDshTurn({
+          ...options,
+          bootstrapDir: bootstrapDir ?? "",
+          ...(toolEnvironment && { toolEnvironment }),
+        });
+      }
+    }
+  };
+  const { session } = await open();
   if (startupProbe) {
     // A rejected probe destruction is reported as-is; retrying it would mask
     // the first failure and attempt to destroy the same session twice.
-    await session.doDestroy();
+    await session.close();
     signal.throwIfAborted();
     await writeHarnessFrame(output, { type: "ready" });
   } else {
@@ -157,7 +189,7 @@ try {
           controller.abort();
         });
       };
-      const emit = (part: HarnessV1StreamPart) => {
+      const emit = (part: HarnessTurnEvent) => {
         if (part.type === "stream-start") {
           streaming = true;
         } else if (part.type === "text-delta" && !signal.aborted && !failed) {
@@ -189,8 +221,8 @@ try {
           streaming = false;
           // A truncated draft is neither an approvable plan nor a decision
           // to authorize another Goal round, even if it contains a marker.
-          finished = part.finishReason.unified === "stop" ||
-            (part.finishReason.unified === "length" && collaborationMode !== "plan" && !goal);
+          finished = part.finishReason === "stop" ||
+            (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
           reportTool(part.toolCallId, "started", toolActivityKind(part.toolName));
         } else if (part.type === "tool-result") {
@@ -199,61 +231,31 @@ try {
             part.isError === true ? "failed" : "completed",
             toolActivityKind(part.toolName),
           );
-        } else if (
-          part.type === "tool-input-start" || part.type === "tool-input-delta" ||
-          part.type === "tool-input-end" || part.type === "file-change"
-        ) {
-          // Streaming input fragments and file-change notices carry tool
-          // content; the call lifecycle above already reports the activity.
-          return;
-        } else if (part.type === "error" || part.type === "tool-approval-request") {
-          // An approval request means the harness did not auto-allow the call;
-          // LinkSense has no interactive approval flow for these runtimes.
-          failed = true;
-          controller.abort();
         }
       };
-      let compactionNotNeeded = false;
-      if (command.type === "compact") {
-        if (!pi || !resumeFrom || collaborationMode === "plan" || goal || coreMcpServers) {
-          throw new Error("Invalid native compaction");
-        }
-        try {
-          await session.doCompact();
-        } catch (error) {
-          if (!pi.isPiCompactionNotNeeded(error)) throw error;
-          compactionNotNeeded = true;
-        }
-        finished = true;
-      } else {
-        const turn = await session.doPromptTurn({ prompt: command.text, model, tools: [], skills: [], abortSignal: signal, emit });
-        submitSteer = turn.submitUserMessage?.bind(turn);
-        try {
-          await turn.done;
-        } finally {
-          streaming = false;
-          promptEnded = true;
-          submitSteer = undefined;
-        }
-        await pendingWrites;
+      if (command.type === "compact") throw new Error("Harness compaction is not supported");
+      submitSteer = session.steer;
+      try {
+        await session.stream({ prompt: command.text, emit });
+      } finally {
+        streaming = false;
+        promptEnded = true;
+        submitSteer = undefined;
       }
+      await pendingWrites;
       signal.throwIfAborted();
       if (!finished || failed) throw new Error("Harness turn did not complete");
-      let result: HarnessChildOutput;
-      if (compactionNotNeeded) {
-        // Pi produced no new journal. Dispose without saving over the prior checkpoint.
-        stopped = true;
-        await session.doDestroy();
-        result = { type: "compaction-not-needed" };
-      } else {
-        const checkpoint = harnessResumeStateSchema.parse(await session.doStop());
-        stopped = true;
-        result = { type: "complete", resumeFrom: checkpoint, historyOnDisk: true };
-      }
+      const checkpoint = harnessResumeStateSchema.parse(await session.exportCheckpoint());
+      stopped = true;
+      const result: HarnessChildOutput = {
+        type: "complete",
+        resumeFrom: checkpoint,
+        historyOnDisk: true,
+      };
       signal.throwIfAborted();
       await writeHarnessFrame(output, result);
     } finally {
-      if (!stopped) await session.doDestroy();
+      if (!stopped) await session.close();
     }
   }
 } catch {

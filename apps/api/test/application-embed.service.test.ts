@@ -617,6 +617,27 @@ describe("ApplicationExternalAccessService", () => {
     );
   });
 
+  it.each([
+    [null, null, null, OWNER_ID, "running"],
+    ["retained-thread", null, null, OWNER_ID, "running"],
+    ["retained-thread", "replaced-thread", "native-turn", OWNER_ID, "completed"],
+    [null, null, null, APPLICATION_ID, "completed"],
+  ] as const)("projects the running state from the matching branch and owner (%s, %s, %s, %s)", async (conversationThread, codexThreadId, codexTurnId, submittedBy, executionStatus) => {
+    const service = createService({
+      conversation: { findMany: vi.fn(async () => [{
+        id: CONVERSATION_ID, ownerId: OWNER_ID, codexThreadId: conversationThread,
+        title: "Partner operations", titleSource: "manual", applicationNameSnapshot: null,
+        updatedAt: INITIAL_NOW, createdAt: INITIAL_NOW, lastTurnStatus: "completed",
+      }]) },
+      conversationTurn: { findMany: vi.fn(async () => [{ conversationId: CONVERSATION_ID, codexThreadId, codexTurnId, submittedBy }]) },
+      pendingRequest: { findMany: vi.fn(async () => []) },
+    }, () => INITIAL_NOW);
+    await expect(service.listSessionConversations({
+      sessionId: SESSION_ID, ownerId: OWNER_ID, applicationId: APPLICATION_ID, conversationId: CONVERSATION_ID,
+      externalAccessId: EXTERNAL_ACCESS_ID, origin: ORIGIN, absoluteExpiresAt: INITIAL_NOW,
+    })).resolves.toMatchObject({ items: [{ id: CONVERSATION_ID, execution_status: executionStatus }] });
+  });
+
   it("lists, creates, switches, and permanently deletes external application tasks", async () => {
     const fixture = lifecycleFixture();
     const ticket = await fixture.service.issueAuthenticatedTicket(

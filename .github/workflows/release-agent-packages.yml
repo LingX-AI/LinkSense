@@ -141,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           assets=(packages/*.tar.gz)
-          test "${#assets[@]}" = 6
+          test "${#assets[@]}" = 8
           mkdir unpacked
           for asset in "${assets[@]}"; do mkdir "unpacked/${asset##*/}"; done
           printf '%s\0' "${assets[@]#packages/}" | xargs -0 -P 3 -I{} tar -xzf 'packages/{}' --no-same-owner -C 'unpacked/{}'

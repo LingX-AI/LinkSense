@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { imageGenerationTimeouts, runtimeAiHarnessHeader, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type AiHarnessKind, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
+import { imageGenerationTimeouts, runtimeAiHarnessHeader, WEB_SITE_BACKEND_PREPARE_TIMEOUT_MS, type InternalWebSiteToolConfirm, type InternalWebSiteToolRequest } from "@linksense/shared"
 import Fastify from "fastify"
 import { Agent } from "undici"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -92,8 +92,8 @@ describe("Agent Runtime management", () => {
 })
 
 describe("published service routing", () => {
-  it("keeps public Knowledge on Codex when the installation fallback is Pi", async () => {
-    const { server, requestPublicKnowledge } = await createServer({ fallbackHarness: "pi" })
+  it("keeps public Knowledge on Codex regardless of the conversation Agent", async () => {
+    const { server, requestPublicKnowledge } = await createServer()
     try {
       const response = await server.inject({
         url: `/public-knowledge/conversations/${otherOwnerId}/operations/${ownerId}`,
@@ -1452,14 +1452,12 @@ async function createServer(
     requestError?: Error
     knowledgeSearchTimeoutMs?: number
     modelCatalog?: ReturnType<WorkerManager["getModelCatalog"]>
-    fallbackHarness?: AiHarnessKind
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-controller-server-"))
   roots.push(root)
   const config = parseRunnerConfig({
     LINKSENSE_RUNNER_MODE: "controller",
-    LINKSENSE_AI_HARNESS: options.fallbackHarness,
     LINKSENSE_USER_DATA_ROOT: path.join(root, "users"),
     LINKSENSE_RUNNER_SHARED_SECRET: secret,
     LINKSENSE_RUNNER_INSTANCE_ID: runnerInstanceId,

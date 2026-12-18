@@ -3,26 +3,18 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import {
   setupApplicationTests,
-  conversation,
-  conversations,
   installApiMock,
   json,
   renderApp,
-  seedLocalDraft,
 } from "./fixture"
 
 describe("LinkSense application", () => {
   setupApplicationTests()
   it.each(["zh-CN", "en-US"] as const)(
-    "shows the service failure and allows an explicit fork retry with the same operation in %s",
+    "does not offer message forking for a completed V2 conversation in %s",
     async (language) => {
-      let unavailable = true
       const { requests } = installApiMock({
         initialLanguage: language,
-        forkResponse: () =>
-          unavailable
-            ? json({ success: false, error_code: "RUNNER_UNAVAILABLE" }, 503)
-            : undefined,
         conversationOverride: {
           execution_status: "completed",
           messages: [
@@ -39,43 +31,27 @@ describe("LinkSense application", () => {
           pending_requests: [],
         },
       })
-      const interaction = userEvent.setup()
       renderApp()
+
+      await screen.findByText("原始风险评估。")
       const buttonName =
         language === "zh-CN" ? "分支到新聊天" : "Branch to new chat"
-      const button = await screen.findByRole("button", { name: buttonName })
-      await interaction.click(button)
-      const errorMessage =
-        language === "zh-CN"
-          ? "执行服务暂不可用，请稍后重试。"
-          : "The execution service is unavailable. Try again later."
       expect(
-        await screen.findByText(errorMessage.replace(/[。.]+$/u, ""))
-      ).toBeVisible()
-      const forkRequests = () =>
-        requests.filter(
+        screen.queryByRole("button", { name: buttonName })
+      ).not.toBeInTheDocument()
+      expect(
+        requests.some(
           (request) =>
             request.path === "/api/v1/conversations/c1/messages/m2/fork" &&
             request.method === "POST"
         )
-      expect(forkRequests()).toHaveLength(1)
-      unavailable = false
-      await interaction.click(button)
-      expect(await screen.findByText("活动风险评估(2)已加载。")).toBeVisible()
-      expect(forkRequests()).toHaveLength(2)
-      expect(forkRequests()[1]?.body).toEqual(forkRequests()[0]?.body)
-      expect(forkRequests()[0]?.body).toEqual({
-        idempotency_key: expect.any(String),
-      })
+      ).toBe(false)
     }
   )
 
-  it("regenerates from the edited latest user message without changing the composer draft", async () => {
-    seedLocalDraft("c1", { input: "输入框里保留的草稿" })
+  it("does not offer edit-and-regenerate while preserving normal follow-up submission", async () => {
     const { requests } = installApiMock({
       conversationOverride: {
-        draft_input: "输入框里保留的草稿",
-        draft_capability_ids: [],
         execution_status: "completed",
         messages: [
           {
@@ -111,428 +87,39 @@ describe("LinkSense application", () => {
     renderApp()
 
     const userMessage = await screen.findByRole("article", { name: "用户消息" })
+    expect(
+      within(userMessage).queryByRole("button", { name: "编辑消息" })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText("原始风险评估。")).toBeVisible()
+
     const composer = screen.getByRole("textbox", { name: "任务输入框" })
-    await waitFor(() => expect(composer).toHaveValue("输入框里保留的草稿"))
-    await interaction.click(
-      within(userMessage).getByRole("button", { name: "编辑消息" })
-    )
-    const editor = within(userMessage).getByRole("textbox", {
-      name: "编辑消息内容",
-    })
-    const editLabel = document.querySelector(`label[for="${editor.id}"]`)
-    expect(editLabel).toBeNull()
-    expect(within(userMessage).queryByText("编辑消息内容")).toBeNull()
-    expect(within(userMessage).queryByText("*", { exact: true })).toBeNull()
-    expect(editor).toBeRequired()
-    await interaction.clear(editor)
-    await interaction.type(editor, "请重新评估活动风险，并补充雨天预案")
-    await interaction.click(
-      within(userMessage).getByRole("button", { name: "发送" })
-    )
-
-    await waitFor(() =>
-      expect(
-        requests.find(
-          (request) =>
-            request.path ===
-              "/api/v1/conversations/c1/messages/m1/regenerate" &&
-            request.method === "POST"
-        )?.body
-      ).toEqual({
-        input_text: "请重新评估活动风险，并补充雨天预案",
-        idempotency_key: expect.any(String),
-      })
-    )
-    expect(composer).toHaveValue("输入框里保留的草稿")
-    expect(
-      requests.some(
-        (request) =>
-          request.path === "/api/v1/conversations/c1/draft" &&
-          request.method === "PUT"
-      )
-    ).toBe(false)
-  })
-
-  it("branches from an assistant message and opens the new numbered task", async () => {
-    let finishFork: (() => void) | undefined
-    const forkStart = new Promise<void>((resolve) => {
-      finishFork = resolve
-    })
-    let conversationListCalls = 0
-    let finishSidebarRefresh: ((response: Response) => void) | undefined
-    const pendingSidebarRefresh = new Promise<Response>((resolve) => {
-      finishSidebarRefresh = resolve
-    })
-    const { requests } = installApiMock({
-      forkStart,
-      conversationListResponse: (_query, state) => {
-        conversationListCalls += 1
-        if (state.forkCalls === 0) {
-          return json({
-            success: true,
-            data: {
-              items: conversations,
-              next_cursor: null,
-              total_count: conversations.length,
-            },
-          })
-        }
-        return pendingSidebarRefresh
-      },
-      conversationOverride: {
-        execution_status: "completed",
-        messages: [
-          {
-            id: "m1",
-            role: "user",
-            turn_id: "turn-1",
-            created_at: "2026-07-11T08:00:00.000Z",
-            content: "请评估活动风险",
-          },
-          {
-            id: "m2",
-            role: "assistant",
-            turn_id: "turn-1",
-            phase: "final_answer",
-            created_at: "2026-07-11T08:00:03.000Z",
-            content: "原始风险评估。",
-          },
-        ],
-        turns: [
-          {
-            id: "turn-1",
-            status: "completed",
-            started_at: "2026-07-11T08:00:00.000Z",
-            completed_at: "2026-07-11T08:00:03.000Z",
-          },
-        ],
-        running_turn: null,
-        pending_requests: [],
-      },
-    })
-    const interaction = userEvent.setup()
-    renderApp()
-
-    const assistantMessage = await screen.findByRole(
-      "article",
-      { name: "助手回复" },
-      { timeout: 5_000 }
-    )
-    await interaction.click(
-      within(assistantMessage).getByRole("button", { name: "分支到新聊天" })
-    )
-
-    await waitFor(() =>
-      expect(
-        requests.find(
-          (request) =>
-            request.path === "/api/v1/conversations/c1/messages/m2/fork" &&
-            request.method === "POST"
-        )?.body
-      ).toEqual({ idempotency_key: expect.any(String) })
-    )
-    const forkLoadingNotification = await waitFor(() => {
-      const notification = screen
-        .getAllByText("正在创建分支…", { exact: true })
-        .find((element) => element.closest("[data-sonner-toast]"))
-      expect(notification).toBeDefined()
-      return notification!
-    })
-    expect(
-      forkLoadingNotification.closest("[data-sonner-toast]")
-    ).toHaveAttribute("data-type", "loading")
-
-    finishFork?.()
-    expect(await screen.findByText("活动风险评估(2)已加载。")).toBeVisible()
-    await waitFor(() =>
-      expect(
-        screen
-          .queryAllByText("正在创建分支…", { exact: true })
-          .some((element) => element.closest("[data-sonner-toast]"))
-      ).toBe(false)
-    )
-    const sidebar = screen.getByRole("complementary", {
-      name: "LinkSense 导航",
-    })
-    expect(within(sidebar).getByText("活动风险评估(2)")).toBeVisible()
-    expect(conversationListCalls).toBeGreaterThan(1)
-
-    await interaction.click(
-      within(sidebar).getByText("活动风险评估", { exact: true })
-    )
-    const sourceAssistantMessage = await screen.findByRole("article", {
-      name: "助手回复",
-    })
-    await interaction.click(
-      within(sourceAssistantMessage).getByRole("button", {
-        name: "分支到新聊天",
-      })
-    )
-
-    expect(await screen.findByText("活动风险评估(3)已加载。")).toBeVisible()
-    expect(within(sidebar).getByText("活动风险评估(3)")).toBeVisible()
-    const forkRequests = requests.filter(
-      (request) =>
-        request.path === "/api/v1/conversations/c1/messages/m2/fork" &&
-        request.method === "POST"
-    )
-    expect(forkRequests).toHaveLength(2)
-    expect(forkRequests[0]?.body).toEqual({
-      idempotency_key: expect.any(String),
-    })
-    expect(forkRequests[1]?.body).toEqual({
-      idempotency_key: expect.any(String),
-    })
-    expect(
-      (forkRequests[1]?.body as { idempotency_key: string }).idempotency_key
-    ).not.toBe(
-      (forkRequests[0]?.body as { idempotency_key: string }).idempotency_key
-    )
-
-    finishSidebarRefresh?.(
-      json({
-        success: true,
-        data: {
-          items: [
-            {
-              ...conversations[0],
-              id: "c4",
-              title: "活动风险评估(2)",
-              execution_status: "completed",
-              updated_at: new Date().toISOString(),
-            },
-            ...conversations,
-          ],
-          next_cursor: null,
-          total_count: conversations.length + 1,
-        },
-      })
-    )
-  })
-
-  it("replaces the latest turn optimistically without waiting for regeneration admission", async () => {
-    let acceptRegeneration: ((response: Response) => void) | undefined
-    const regenerationAdmission = new Promise<Response>((resolve) => {
-      acceptRegeneration = resolve
-    })
-    installApiMock({
-      conversationOverride: {
-        execution_status: "completed",
-        messages: [
-          {
-            id: "m1",
-            role: "user",
-            turn_id: "turn-1",
-            created_at: "2026-07-11T08:00:00.000Z",
-            content: "原始请求",
-          },
-          {
-            id: "m2",
-            role: "assistant",
-            turn_id: "turn-1",
-            phase: "final_answer",
-            created_at: "2026-07-11T08:00:03.000Z",
-            content: "原始回复",
-          },
-        ],
-        turns: [
-          {
-            id: "turn-1",
-            status: "completed",
-            started_at: "2026-07-11T08:00:00.000Z",
-            completed_at: "2026-07-11T08:00:03.000Z",
-          },
-        ],
-        running_turn: null,
-        pending_requests: [],
-      },
-      regenerateResponse: () => regenerationAdmission,
-    })
-    const interaction = userEvent.setup()
-    renderApp()
-
-    const sourceMessage = await screen.findByRole("article", {
-      name: "用户消息",
-    })
-    await interaction.click(
-      within(sourceMessage).getByRole("button", { name: "编辑消息" })
-    )
-    const editor = within(sourceMessage).getByRole("textbox", {
-      name: "编辑消息内容",
-    })
-    await interaction.clear(editor)
-    await interaction.type(editor, "立即显示的新请求")
-    await interaction.click(
-      within(sourceMessage).getByRole("button", { name: "发送" })
-    )
-
-    await waitFor(() => {
-      const optimisticMessages = screen.getAllByRole("article", {
-        name: "用户消息",
-      })
-      expect(optimisticMessages).toHaveLength(1)
-      expect(
-        within(optimisticMessages[0]).getByText("立即显示的新请求")
-      ).toBeVisible()
-    })
-    expect(screen.queryByText("原始请求")).toBeNull()
-    expect(screen.queryByText("原始回复")).toBeNull()
-    expect(screen.queryByRole("button", { name: "正在发送" })).toBeNull()
-
-    await act(async () => {
-      acceptRegeneration?.(
-        json(
-          {
-            success: true,
-            data: {
-              turn_id: "00000000-0000-4000-8000-000000000099",
-              accepted: true,
-              status: "starting",
-            },
-          },
-          202
-        )
-      )
-      await regenerationAdmission
-    })
-  })
-
-  it("does not restore the optimistic source message after interrupting and regenerating an edit", async () => {
-    const originalContent =
-      "帮我制作一个AI发展的PPT。挑一个合适的主题帮我实现就行，不用再继续追问了"
-    const editedContent = "挑一个合适的主题帮我实现就行，不用再继续追问了"
-    const sourceTurnId = "00000000-0000-4000-8000-000000000011"
-    const editedTurnId = "00000000-0000-4000-8000-000000000012"
-    let phase: "idle" | "running" | "interrupted" | "regenerated" = "idle"
-    const detail = () => {
-      if (phase === "idle") {
-        return {
-          ...conversation,
-          execution_status: "idle",
-          messages: [],
-          turns: [],
-          running_turn: null,
-        }
-      }
-      if (phase === "regenerated") {
-        return {
-          ...conversation,
-          execution_status: "running",
-          messages: [
-            {
-              id: "edited-message",
-              role: "user",
-              turn_id: editedTurnId,
-              created_at: "2026-07-11T08:01:00.000Z",
-              content: editedContent,
-            },
-          ],
-          turns: [{ id: editedTurnId, status: "running" }],
-          running_turn: { id: editedTurnId, status: "running" },
-        }
-      }
-      const status = phase === "running" ? "running" : "interrupted"
-      return {
-        ...conversation,
-        execution_status: status,
-        messages: [
-          {
-            id: "source-message",
-            role: "user",
-            turn_id: sourceTurnId,
-            created_at: "2026-07-11T08:00:00.000Z",
-            content: originalContent,
-          },
-        ],
-        turns: [{ id: sourceTurnId, status }],
-        running_turn:
-          status === "running" ? { id: sourceTurnId, status } : null,
-      }
-    }
-    const { requests } = installApiMock({
-      conversationGetResponse: async () =>
-        json({ success: true, data: detail() }),
-      turnStartResponse: async () => {
-        phase = "running"
-        return json(
-          {
-            success: true,
-            data: {
-              turn_id: sourceTurnId,
-              accepted: true,
-              status: "starting",
-            },
-          },
-          202
-        )
-      },
-      interruptResponse: () => {
-        phase = "interrupted"
-        return json(
-          {
-            success: true,
-            data: { code: "TURN_INTERRUPT_REQUESTED" },
-          },
-          202
-        )
-      },
-      regenerateResponse: () => {
-        phase = "regenerated"
-        return json(
-          {
-            success: true,
-            data: {
-              turn_id: editedTurnId,
-              accepted: true,
-              status: "starting",
-            },
-          },
-          202
-        )
-      },
-    })
-    const interaction = userEvent.setup()
-    renderApp()
-
-    const composer = await screen.findByRole("textbox", { name: "任务输入框" })
-    await interaction.type(composer, originalContent)
+    await interaction.type(composer, "补充新的要求")
     await interaction.click(screen.getByRole("button", { name: "发送" }))
+
     await waitFor(() =>
       expect(
-        requests.some(
+        requests.find(
           (request) =>
             request.path === "/api/v1/conversations/c1/turns" &&
             request.method === "POST"
-        )
-      ).toBe(true)
+        )?.body
+      ).toEqual({
+        input_text: "补充新的要求",
+        priority_capability_ids: [],
+        knowledge_base_ids: [],
+        collaboration_mode: "default",
+        idempotency_key: expect.any(String),
+      })
     )
-    const sourceMessage = await screen.findByRole("article", {
-      name: "用户消息",
-    })
-    expect(within(sourceMessage).getByText(originalContent)).toBeVisible()
-
-    await interaction.click(screen.getByRole("button", { name: "停止" }))
-    const editButton = await within(sourceMessage).findByRole("button", {
-      name: "编辑消息",
-    })
-    await interaction.click(editButton)
-    const editor = within(sourceMessage).getByRole("textbox", {
-      name: "编辑消息内容",
-    })
-    await interaction.clear(editor)
-    await interaction.type(editor, editedContent)
-    await interaction.click(
-      within(sourceMessage).getByRole("button", { name: "发送" })
-    )
-
-    const userMessages = await screen.findAllByRole("article", {
-      name: "用户消息",
-    })
-    expect(userMessages).toHaveLength(1)
-    expect(within(userMessages[0]).getByText(editedContent)).toBeVisible()
     expect(
-      within(userMessages[0]).queryByText(originalContent)
-    ).not.toBeInTheDocument()
+      requests.some(
+        (request) =>
+          request.path ===
+            "/api/v1/conversations/c1/messages/m1/regenerate" &&
+          request.method === "POST"
+      )
+    ).toBe(false)
+    expect(screen.getByText("原始风险评估。")).toBeVisible()
   })
 
   it("loads a persisted draft image as a thumbnail and opens the shared preview", async () => {

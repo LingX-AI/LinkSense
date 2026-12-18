@@ -412,22 +412,6 @@ const reasons: Catalog = {
     "fr-FR": ["La version ou l’opération ne permet pas de changer le mode de quota du processeur.", "Retirez LINKSENSE_CPU_QUOTA_MODE et utilisez une mise à jour compatible avec ce mode."],
     "ja-JP": ["このバージョンまたは操作では CPU 制限モードを変更できません。", "LINKSENSE_CPU_QUOTA_MODE の上書きを解除し、対応バージョンへの更新時に指定してください。"],
   },
-  ai_harness: {
-    "zh-CN": ["当前版本不支持指定的 LINKSENSE_AI_HARNESS。", "选择该版本支持的 codex、pi 或 dsh。旧版本只支持 codex。"],
-    "en-US": ["The selected LINKSENSE_AI_HARNESS is unsupported.", "Choose codex, pi or dsh as supported by this release. Older releases only support codex."],
-    "es-ES": ["La versión no admite el valor de LINKSENSE_AI_HARNESS.", "Elige codex, pi o dsh según la versión. Las versiones antiguas solo admiten codex."],
-    "pt-BR": ["Esta versão não aceita o valor de LINKSENSE_AI_HARNESS.", "Escolha codex, pi ou dsh conforme a versão. Versões antigas só aceitam codex."],
-    "fr-FR": ["La version ne prend pas en charge ce choix de LINKSENSE_AI_HARNESS.", "Choisissez codex, pi ou dsh selon la version. Les anciennes versions acceptent uniquement codex."],
-    "ja-JP": ["このバージョンでは指定した LINKSENSE_AI_HARNESS を使えません。", "対応する codex、pi、dsh のいずれかを指定してください。旧版は codex のみ対応します。"],
-  },
-  ai_conflict: {
-    "zh-CN": ["LINKSENSE_AI_HARNESS 与已安装的运行时不一致。", "运行 unset LINKSENSE_AI_HARNESS 后重试，沿用原配置。"],
-    "en-US": ["LINKSENSE_AI_HARNESS conflicts with the installed runtime.", "Run unset LINKSENSE_AI_HARNESS and retry to keep the saved runtime."],
-    "es-ES": ["LINKSENSE_AI_HARNESS no coincide con el entorno instalado.", "Ejecuta unset LINKSENSE_AI_HARNESS y reintenta para conservar el entorno actual."],
-    "pt-BR": ["LINKSENSE_AI_HARNESS não corresponde ao ambiente instalado.", "Execute unset LINKSENSE_AI_HARNESS e tente de novo para manter a configuração salva."],
-    "fr-FR": ["LINKSENSE_AI_HARNESS diffère du moteur installé.", "Lancez unset LINKSENSE_AI_HARNESS et réessayez pour conserver le moteur existant."],
-    "ja-JP": ["LINKSENSE_AI_HARNESS が導入済みのランタイムと一致しません。", "unset LINKSENSE_AI_HARNESS を実行し、既存の設定で再試行してください。"],
-  },
   missing_state: {
     "zh-CN": ["安装目录已存在，但缺少可信的安装状态或 .env 文件。", "核对 LINKSENSE_INSTALL_DIR，从备份恢复原文件。全新安装请用未占用的目录。"],
     "en-US": ["The directory exists, but trusted installation state or .env is missing.", "Check LINKSENSE_INSTALL_DIR and restore the original files. For a new install, use an unused path."],

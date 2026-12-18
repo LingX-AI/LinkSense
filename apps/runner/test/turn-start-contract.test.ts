@@ -40,7 +40,7 @@ describe("turn-start contract diagnostics", () => {
     ).toBe(false);
   });
 
-  it("accepts only empty, existing-thread context compaction starts", () => {
+  it("rejects native and V2 compaction starts while preserving ordinary automation context", () => {
     const body = {
       ownerId: "01900000-0000-7000-8000-000000000002",
       projectionTurnId: "01900000-0000-7000-8000-000000000004",
@@ -68,11 +68,12 @@ describe("turn-start contract diagnostics", () => {
       },
     };
 
-    expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    expect(startTurnBodySchema.safeParse(body).success).toBe(false);
     const pi = { ...body, harness: "pi", codexThreadId: null };
-    expect(startTurnBodySchema.safeParse(pi).success).toBe(true);
+    expect(startTurnBodySchema.safeParse(pi).success).toBe(false);
     for (const candidate of [
       { ...pi, harness: "dsh" },
+      { ...pi, harness: "claude" },
       { ...pi, codexThreadId: "thread-native-1" },
       { ...pi, collaborationMode: "plan" },
       { ...pi, goal: { objective: "compact" } },
@@ -86,7 +87,16 @@ describe("turn-start contract diagnostics", () => {
     ]) {
       expect(startTurnBodySchema.safeParse(candidate).success).toBe(false);
     }
-    const automation = startTurnBodySchema.parse({ ...body, operationKind: "turn", context: { ...body.context, userInput: "每天整理新闻", automationExecution: true } });
+    const automation = startTurnBodySchema.parse({
+      ...body,
+      operationKind: "turn",
+      codexThreadId: undefined,
+      context: {
+        ...body.context,
+        userInput: "每天整理新闻",
+        automationExecution: true,
+      },
+    });
     expect(automation.context.automationExecution).toBe(true);
   });
 
@@ -114,14 +124,14 @@ describe("turn-start contract diagnostics", () => {
   });
 
   it.each(["max", "ultra"] as const)(
-    "accepts the native %s reasoning effort at the controller-to-worker boundary",
+    "enforces V2 adapter reasoning support for %s at the controller-to-worker boundary",
     (reasoningEffort) => {
       expect(
         startTurnBodySchema.safeParse({
+          harness: "pi",
           ownerId: "01900000-0000-7000-8000-000000000002",
           projectionTurnId: "01900000-0000-7000-8000-000000000004",
           appServerProcessLimit: 20,
-          eventProjectionTurnId: "01900000-0000-7000-8000-000000000005",
           expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
           capabilityGeneration: "a".repeat(64),
           context: {
@@ -142,11 +152,11 @@ describe("turn-start contract diagnostics", () => {
             apiKey: "test-provider-key",
           },
         }).success,
-      ).toBe(true);
+      ).toBe(reasoningEffort !== "ultra");
     },
   );
 
-  it.each(["pi", "dsh"])("accepts application development instructions for %s without enabling native-only context", (harness) => {
+  it.each(["pi", "dsh", "claude"])("accepts application development instructions for %s without enabling native-only context", (harness) => {
     const body = {
       harness,
       ownerId: "01900000-0000-7000-8000-000000000002",
@@ -173,12 +183,15 @@ describe("turn-start contract diagnostics", () => {
       },
     };
     expect(startTurnBodySchema.safeParse(body).success).toBe(true);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "max" }).success).toBe(true);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "ultra" }).success).toBe(false);
+    expect(startTurnBodySchema.safeParse({ ...body, reasoningEffort: "minimal" }).success).toBe(harness !== "claude");
     expect(startTurnBodySchema.safeParse({
       ...body, context: { ...body.context, automationExecution: true },
-    }).success).toBe(false);
+    }).success).toBe(true);
     expect(startTurnBodySchema.safeParse({
       ...body, context: { ...body.context, officeSelectionContext: "Office selection" },
-    }).success).toBe(false);
+    }).success).toBe(true);
   });
 
   it("accepts a bounded model context window at the runner boundary", () => {
@@ -285,7 +298,7 @@ describe("turn-start contract diagnostics", () => {
         codexThreadId: "thread-native-1",
         modelTransitionSource,
       }).success,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       startTurnBodySchema.safeParse({
         ...body,
@@ -346,11 +359,11 @@ describe("turn-start contract diagnostics", () => {
       appServerProcessLimit: 20,
       expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000010",
       capabilityGeneration: "a".repeat(64),
-      codexThreadId: "thread-native-1",
       collaborationMode: "default" as const,
       context: {
         userInput: "Implement the plan.",
         approvedPlanImplementation: true as const,
+        approvedPlanText: "# Approved plan",
         attachments: [],
         priorityPlugins: [],
         prioritySkills: [],
@@ -388,8 +401,11 @@ describe("turn-start contract diagnostics", () => {
       }),
     ).toContain("approved_plan_implementation_requires_canonical_input");
     expect(
-      contractMessages({ ...body, codexThreadId: undefined }),
-    ).toContain("approved_plan_implementation_requires_codex_thread");
+      contractMessages({
+        ...body,
+        context: { ...body.context, approvedPlanText: undefined },
+      }),
+    ).toContain("custom");
     expect(
       contractMessages({
         ...body,
