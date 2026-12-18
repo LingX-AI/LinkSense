@@ -11560,13 +11560,16 @@ trust_level = "trusted"
     });
     const logger = pino({ level: "warn" }, logStream);
     const controlled = createControlledAppServer();
-    const { pool, capabilityRuntimeManager } = createStartOperationPool(
+    const { pool, capabilityRuntimeManager, eventSink } = createStartOperationPool(
       root,
       controlled.factory,
       createWorkspaceManager(root),
       { logger },
     );
+    onTestFinished(() => pool.closeAll());
     const input = startOperationInput();
+    const failed = deferred<void>();
+    eventSink.reportStartSettled.mockImplementationOnce(async () => failed.resolve());
     capabilityRuntimeManager.resolvePublished.mockRejectedValueOnce(
       Object.assign(new Error("no such file or directory"), {
         code: "ENOENT",
@@ -11580,39 +11583,38 @@ trust_level = "trusted"
     await expect(pool.beginStartOperation(input)).resolves.toMatchObject({
       status: "starting",
     });
-    await waitForFast(async () => {
-      await expect(
-        pool.getStartOperation(input.conversationId, input.projectionTurnId),
-      ).resolves.toMatchObject({
-        status: "failed",
-        errorCode: "RUNNER_TURN_START_FAILED",
-      });
+    await failed.promise;
+    await expect(
+      pool.getStartOperation(input.conversationId, input.projectionTurnId),
+    ).resolves.toMatchObject({
+      status: "failed",
+      errorCode: "RUNNER_TURN_START_FAILED",
     });
-    await waitForFast(() => {
-      expect(logLines).toContainEqual(
-        expect.objectContaining({
-          msg: "runner start operation failed",
-          errorName: "Error",
-          errorCode: "ENOENT",
-          errorErrno: -2,
-          errorStage: "generation-before",
-          errorSyscall: "open",
-          errorPath: "/app/node_modules/@linksense/shared/package.json",
-        }),
-      );
-    });
-    await pool.closeAll();
+    expect(logLines).toContainEqual(
+      expect.objectContaining({
+        msg: "runner start operation failed",
+        errorName: "Error",
+        errorCode: "ENOENT",
+        errorErrno: -2,
+        errorStage: "generation-before",
+        errorSyscall: "open",
+        errorPath: "/app/node_modules/@linksense/shared/package.json",
+      }),
+    );
   });
 
   it("retries a failed start that never reached native turn preparation", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-start-retry-safe-"));
     roots.push(root);
     const controlled = createControlledAppServer();
-    const { pool, capabilityRuntimeManager } = createStartOperationPool(
+    const { pool, capabilityRuntimeManager, eventSink } = createStartOperationPool(
       root,
       controlled.factory,
     );
+    onTestFinished(() => pool.closeAll());
     const input = startOperationInput();
+    const failed = deferred<void>();
+    eventSink.reportStartSettled.mockImplementationOnce(async () => failed.resolve());
     capabilityRuntimeManager.resolvePublished.mockRejectedValueOnce(
       Object.assign(new Error("permission denied"), {
         code: "EACCES",
@@ -11622,19 +11624,14 @@ trust_level = "trusted"
     await expect(pool.beginStartOperation(input)).resolves.toMatchObject({
       status: "starting",
     });
-    await waitForFast(async () => {
-      await expect(
-        pool.getStartOperation(input.conversationId, input.projectionTurnId),
-      ).resolves.toMatchObject({
-        status: "failed",
-        errorCode: "RUNNER_TURN_START_FAILED",
-      });
+    await failed.promise;
+    await expect(
+      pool.getStartOperation(input.conversationId, input.projectionTurnId),
+    ).resolves.toMatchObject({
+      status: "failed",
+      errorCode: "RUNNER_TURN_START_FAILED",
     });
-    await waitForFast(() => {
-      expect(capabilityRuntimeManager.resolvePublished).toHaveBeenCalledTimes(
-        1,
-      );
-    });
+    expect(capabilityRuntimeManager.resolvePublished).toHaveBeenCalledTimes(1);
     await expect(
       pool.beginStartOperation({
         ...input,
@@ -11642,25 +11639,25 @@ trust_level = "trusted"
       }),
     ).rejects.toBeInstanceOf(StartOperationIdempotencyConflictError);
 
+    const retried = deferred<void>();
+    eventSink.reportStartSettled.mockImplementationOnce(async () => retried.resolve());
     await expect(pool.beginStartOperation(input)).resolves.toMatchObject({
       status: "starting",
     });
-    await waitForFast(async () => {
-      await expect(
-        pool.getStartOperation(input.conversationId, input.projectionTurnId),
-      ).resolves.toMatchObject({
-        status: "succeeded",
-        result: {
-          codexThreadId: "thread-native-1",
-          codexTurnId: "turn-native-1",
-        },
-      });
+    await retried.promise;
+    await expect(
+      pool.getStartOperation(input.conversationId, input.projectionTurnId),
+    ).resolves.toMatchObject({
+      status: "succeeded",
+      result: {
+        codexThreadId: "thread-native-1",
+        codexTurnId: "turn-native-1",
+      },
     });
     expect(capabilityRuntimeManager.resolvePublished).toHaveBeenCalledTimes(2);
     expect(
       controlled.methods.filter((method) => method === "turn/start"),
     ).toHaveLength(1);
-    await pool.closeAll();
   });
 
   it("refreshes a safely failed compaction fingerprint before retrying", async () => {
