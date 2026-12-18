@@ -42,7 +42,7 @@ try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   origin = `http://127.0.0.1:${server.address().port}`
-  const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CODEX_BIN: fixtureCodex,
+  const env = { ...process.env, HOME: directory, USERPROFILE: directory, LINKSENSE_DATA_DIR: directory, LINKSENSE_CODEX_BIN: fixtureCodex,
     CODEX_HOME: join(directory, 'codex'), CLAUDE_CONFIG_DIR: join(directory, 'claude') }
   for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_CORE_BIN', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
   for (const agent of ['CLAUDE', 'PI', 'DSH']) env[`LINKSENSE_${agent}_BIN`] = join(directory, 'missing')

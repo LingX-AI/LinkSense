@@ -1,6 +1,6 @@
-// Deterministic Core/worker integration, or opt-in live provider check.
+// Test the Core protocol in isolation or run Core through the actual desktop gateway.
 // pnpm --filter @linksense/desktop-next build
-// node scripts/native-core-smoke.mjs [fake|codex|claude]
+// node scripts/native-core-smoke.mjs [fake|codex|claude|pi|ai-sdk|dsh]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -14,7 +14,11 @@ import process from 'node:process'
 import console from 'node:console'
 
 const mode = process.argv[2] || 'fake'
-const agent = mode === 'claude' ? 'claude' : 'codex'
+if (mode !== 'fake') {
+  await import('./shared-provider-gui-smoke.mjs')
+  process.exit(0)
+}
+const agent = 'codex'
 const directory = await mkdtemp(join(tmpdir(), 'linksense-core-smoke-'))
 const root = fileURLToPath(new URL('../', import.meta.url))
 const fixture = `
@@ -50,10 +54,7 @@ rl.on('close',()=>process.exit(0));
 `
 const spec = {
   command: process.execPath,
-  args:
-    mode === 'fake'
-      ? ['-e', fixture]
-      : [join(root, 'out/main/runtime-worker.js'), agent],
+  args: ['-e', fixture],
   env: { CLAUDECODE: '' },
 }
 let child,
@@ -149,11 +150,7 @@ try {
     assert.equal(done.params.status, 'done', JSON.stringify(done.params))
     return sent
   }
-  await send(
-    mode === 'fake'
-      ? 'first'
-      : 'Reply with exactly: core-native-ok. Do not use tools or modify files.',
-  )
+  await send('first')
   let history = await request('chat.history', { task_id: task.id })
   assert.equal(history.length, 2)
   assert.ok(
@@ -169,7 +166,7 @@ try {
       (e) => e.kind !== 'provider.raw',
     ),
   )
-  if (mode === 'fake') {
+  {
     assert.equal(history[1].parts.filter(p => p.type === 'event' && p.kind === 'file.output').length, 1)
     assert.ok(notifications.some(m => m.method === 'chat.update' && m.params.part?.kind === 'file.output'))
     assert.equal(requests.length, 2)
@@ -181,14 +178,10 @@ try {
   running = false
   start()
   running = true
-  await send(
-    mode === 'fake'
-      ? 'second'
-      : 'Reply with exactly: core-native-ok. Do not use tools or modify files.',
-  )
+  await send('second')
   history = await request('chat.history', { task_id: task.id })
   assert.equal(history.length, 4)
-  if (mode === 'fake') {
+  {
     const events = await request('chat.events', { task_id: task.id })
     assert.ok(
       events.some((e) => e.kind === 'fixture.open' && e.data.resumed === true),
@@ -260,9 +253,7 @@ try {
         'raw pagination',
         'restart',
         'resume',
-        ...(mode === 'fake'
-          ? ['concurrent questions', 'cursor isolation', 'steer', 'cancel', 'crash']
-          : []),
+        'concurrent questions', 'cursor isolation', 'steer', 'cancel', 'crash',
       ],
     }),
   )

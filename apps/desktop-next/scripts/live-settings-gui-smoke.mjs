@@ -34,8 +34,6 @@ const fixtureKey = 'fixture-key-for-local-test'
 const calls = []
 const sideInputs = []
 const finishFirstReply = Promise.withResolvers()
-const finishCompaction = Promise.withResolvers()
-let holdCompaction = false
 let held
 const server = createServer(async (request, response) => {
   if (request.method !== 'POST' || request.url !== '/v1/responses') {
@@ -61,7 +59,6 @@ const server = createServer(async (request, response) => {
     const firstReply = calls.length === 2
     response.write(reply.slice(0, outputDone))
     if (firstReply) await finishFirstReply.promise
-    else if (holdCompaction) await finishCompaction.promise
     else await delay(80)
     response.end(reply.slice(outputDone))
   }
@@ -443,7 +440,7 @@ try {
   if (outputScreenshots) await page.screenshot({ path: join(outputScreenshots, 'reply-completed.png') })
   assert.deepEqual(calls, [
     { model: 'fixture-deepseek', effort: 'low' },
-    // The native server refuses an in-turn change for a custom model with fallback metadata.
+    // A running Harness turn keeps its starting model and effort.
     { model: 'fixture-deepseek', effort: 'low' },
     { model: 'fixture-gpt', effort: 'high' },
   ])
@@ -568,9 +565,10 @@ try {
   assert.equal(await chips.count(), 0)
   console.log('Side chat receives only picked references, with the main draft intact')
   const sideTools = sideInputs[0].tools ?? []
-  assert.equal(sideTools.some(tool => /exec_command|apply_patch|web_search/.test(tool.name || tool.type)), false)
-  const sideMcpNamespace = sideTools.find(tool => tool.name === 'mcp__linksense_side_chat')
-  assert.deepEqual(sideMcpNamespace?.tools?.map(tool => tool.name), ['send_to_main_chat'])
+  const toolNames = sideTools.map(tool => tool.name || tool.type)
+  assert.deepEqual(toolNames.filter(name => /shell_command|exec_command|apply_patch|web_search/.test(name)), [])
+  assert.deepEqual(sideTools.filter(tool => tool.name?.startsWith('mcp_')).map(tool => tool.name),
+    ['mcp_linksense_side_chat__send_to_main_chat'])
   assert.deepEqual(calls.at(-1), { model: 'fixture-gpt', effort: 'high' })
   await sideInput.fill('One short follow-up')
   await sideInput.press('Enter')
@@ -606,60 +604,18 @@ try {
   await preference.selectOption('steer')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'steer')
   await page.getByRole('button', { name: 'Back to app', exact: true }).click()
-  const messageCount = await page.locator('.msg').count()
-  const callsBeforeCompaction = calls.length
-  holdCompaction = true
-  await page.evaluate(() => localStorage.removeItem('linksense.recent-commands.codex'))
+  const callsBeforeCommands = calls.length
   await input.fill('/')
-  const compactOption = slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/, selected: true })
-  await compactOption.waitFor()
-  await input.press('Enter')
+  await allCommands.click()
+  await slashCommands.getByRole('option', { name: '/model', exact: true }).waitFor()
+  assert.equal(await slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/ }).count(), 0)
+  await input.press('Escape')
   await slashCommands.waitFor({ state: 'hidden' })
-  assert.equal(await input.locator('.cm-placeholder').count(), 1, 'Enter consumes the compact command')
-  assert.equal(await input.evaluate(field => field === document.activeElement), true)
-  const compactingText = 'Compacting context…'
-  const compactedText = 'Context compacted'
-  const thread = page.locator('.thread')
-  await thread.getByText(compactingText, { exact: true }).waitFor({ timeout: 3000 })
-  assert.equal(await page.locator('.composer').getByText(compactingText, { exact: true }).count(), 0)
-  await input.fill('/')
-  await compactOption.waitFor()
-  await input.press('Enter')
-  await slashCommands.waitFor({ state: 'hidden' })
-  await input.fill('Keep this draft during compaction')
-  assert.equal(await send.isEnabled(), false)
-  await input.press('Enter')
-  assert.equal(await input.innerText(), 'Keep this draft during compaction')
-  finishCompaction.resolve()
-  await thread.getByText(compactedText, { exact: true }).waitFor()
-  assert.equal(await thread.getByText(compactedText, { exact: true }).count(), 1)
-  assert.equal(await thread.getByText(compactingText, { exact: true }).count(), 0)
-  assert.equal(await page.locator('.composer').getByText(compactedText, { exact: true }).count(), 0)
-  assert.equal(await send.isEnabled(), true)
-  assert.equal(calls.length, callsBeforeCompaction + 1)
-  await page.waitForFunction(async () => {
-    const tasks = await window.linksense.request('task.list', {})
-    const task = tasks.find(item => item.message_count > 0)
-    if (!task) return false
-    const events = await window.linksense.request('chat.events', { task_id: task.id })
-    return events.some(event => event.kind === 'context.compacted')
-  }, null, { timeout: 20_000 })
-  assert.equal(await page.locator('.msg').count(), messageCount, 'Compaction adds no chat bubbles')
-  await input.press('Enter')
-  await page.waitForFunction(({ activity, draft }) => {
-    const thread = document.querySelector('.thread')
-    if (!thread) return false
-    const activities = [...thread.querySelectorAll('.tool-compaction')].filter(row => row.textContent === activity)
-    const message = [...thread.querySelectorAll('.msg-user .bubble')].find(row => row.textContent === draft)
-    return message && activities.length === 1 &&
-      Boolean(activities[0].compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING)
-  }, { activity: compactedText, draft: 'Keep this draft during compaction' })
-  console.log('Native Codex compact shows one activity in the thread without adding a chat message')
+  assert.equal(calls.length, callsBeforeCommands, 'Unsupported manual compaction never sends a request')
   console.log('Running status, queue, recall, native guidance and the default send preference passed')
   console.log('Live task controls saved the new model, effort and permissions for the next turn of a custom-provider task')
 } finally {
   finishFirstReply.resolve()
-  finishCompaction.resolve()
   if (held && !held.writableEnded) held.end(sseResponse('Fixture ended'))
   server.closeAllConnections()
   server.close()

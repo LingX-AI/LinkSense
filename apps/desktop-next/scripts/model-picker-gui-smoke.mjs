@@ -33,6 +33,7 @@ async function exercise(count) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(900, 700))
     await page.locator('.task-welcome').waitFor()
     const models = Array.from({ length: count }, (_, i) => ({
+      ...(count === 1 && { reasoning: { levels: ['none'], defaultLevel: 'none' } }),
       id: 'fixture-' + i, name: i === 2 ? 'Extended-'.repeat(8) + i : 'Workspace ' + i,
     }))
     const save = choices => page.evaluate(models => window.linksense.saveModelProviders({

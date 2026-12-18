@@ -1,30 +1,44 @@
-// Run after pnpm build on macOS or Linux. A temporary dsh speaks ACP over stdio.
+// Run the bundled DSH against a loopback model without a personal DSH installation.
 // The packaged app can be exercised by passing its executable as the first argument.
 /* global window, document, localStorage */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fixtureCodex } from './fixture-codex.mjs'
 import { _electron } from 'playwright'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { sseResponse } from '../test/responsesFixture.ts'
 
 const root = join(import.meta.dirname, '..')
 const home = await mkdtemp(join(tmpdir(), 'linksense-account-'))
 const bin = join(home, 'bin')
 const profile = join(home, 'profile')
-const cli = join(bin, 'dsh')
+const calls = []
+const server = createServer(async (req, res) => {
+  if (req.method !== 'POST' || req.url !== '/v1/responses') return res.writeHead(404).end()
+  let body = ''
+  for await (const chunk of req) body += chunk
+  const { model } = JSON.parse(body)
+  calls.push(model)
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(sseResponse('shared-reply-' + calls.length, model))
+})
 const exe = process.argv[2]
 let app
 try {
   await mkdir(bin)
   await mkdir(profile)
-  await symlink(process.execPath, join(bin, 'node'))
+  await mkdir(join(home, '.dsh'))
+  await writeFile(join(home, '.dsh/settings.json'), JSON.stringify({ model: 'personal' }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
   app = await _electron.launch({
     executablePath: exe || createRequire(import.meta.url)('electron'),
     args: exe ? [] : [root],
     env: {
-      PATH: bin, SHELL: '/usr/bin/false', HOME: home, USERPROFILE: home, CI: 'true',
+      PATH: '/usr/bin:/bin', SHELL: '/usr/bin/false', HOME: home, USERPROFILE: home, CI: 'true',
       LINKSENSE_CODEX_BIN: fixtureCodex,
       LINKSENSE_CLAUDE_BIN: join(bin, 'missing-claude'),
       LINKSENSE_PI_BIN: join(bin, 'missing-pi'),
@@ -36,15 +50,15 @@ try {
   page.on('pageerror', error => errors.push(error.name))
   page.setDefaultTimeout(15000)
   await page.locator('.task-welcome').waitFor()
-  await page.evaluate(() => {
+  await page.evaluate(port => {
     localStorage.setItem('linksense.language', 'en-US')
     localStorage.setItem('linksense.providers.enabled', JSON.stringify({ codex: true, dsh: true }))
     localStorage.setItem('linksense.providers.default', 'dsh')
     return window.linksense.saveModelProviders({ activeId: 'fixture', providers: [
-      { id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:1/v1', defaultModel: 'one',
+      { id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1', defaultModel: 'one',
         models: [{ id: 'one', name: 'Shared One' }, { id: 'two', name: 'Shared Two' }] },
     ] })
-  })
+  }, server.address().port)
   await page.reload()
   const open = page.locator('.sidebar-settings-trigger')
   const back = page.locator('.sidebar-back-to-app')
@@ -56,18 +70,10 @@ try {
   const request = (method, params) => page.evaluate(
     ([method, params]) => window.linksense.request(method, params), [method, params],
   )
-  // Losing the selected CLI must not cause a new draft to be sent to another provider.
-  await open.click()
-  await nav.nth(2).click()
-  assert.equal(await source.inputValue(), 'dsh')
-  assert.ok(await source.isEnabled())
-  await source.selectOption('codex')
-  await back.click()
+  const agents = await request('agent.list', { rescan: true })
+  assert.equal(agents.find(agent => agent.id === 'dsh').runtime.source, 'builtin')
   await input.fill('Shared provider request')
   await trigger.filter({ hasText: 'Shared One' }).waitFor()
-  await copyFile(join(root, 'test/deepseekAccountFixture.cjs'), cli)
-  await chmod(cli, 0o700)
-  await writeFile(join(bin, 'unavailable'), '')
   const rescan = async () => {
     await open.click()
     await nav.nth(2).click()
@@ -76,20 +82,11 @@ try {
     await page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' }).getByRole('switch').waitFor()
   }
   await rescan()
-  await nav.nth(2).click()
-  await source.selectOption('dsh')
-  await back.click()
-  const sourceIssue = page.locator('.composer-hint[role=alert]')
-  await sourceIssue.waitFor()
-  await sourceIssue.getByRole('button', { name: 'Manage models', exact: true }).waitFor()
-  assert.ok(await send.isDisabled())
-  assert.equal(await input.innerText(), 'Shared provider request')
-  await open.click()
-  await nav.nth(2).click()
+  assert.equal(await source.inputValue(), 'dsh')
+  assert.ok(await source.isEnabled())
   const dshRow = page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' })
   const codexRow = page.locator('.provider-row').filter({ hasText: 'Codex' })
-  await dshRow.getByRole('alert').filter({ hasText: 'Current conversation' }).waitFor()
-  await dshRow.getByRole('button', { name: 'Manage models for DeepSeek Harness', exact: true }).waitFor()
+  assert.equal(await dshRow.locator('.provider-diagnostic').count(), 0)
   assert.equal(await dshRow.getByRole('button', { name: /Sign-in/ }).count(), 0)
   assert.equal(await codexRow.locator('.provider-diagnostic').count(), 0)
   assert.equal(await page.locator('.provider-row').filter({ hasText: 'Needs attention' }).count(), 0)
@@ -116,7 +113,6 @@ try {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.locator('html[data-theme=light]').waitFor({ state: 'attached' })
   await resizeSettings(1080, 750)
-  await rm(join(bin, 'unavailable'))
   await back.click()
   await trigger.filter({ hasText: 'Shared One' }).waitFor()
   await trigger.click()
@@ -184,16 +180,16 @@ try {
   assert.match(await agentTrigger.innerText(), /DeepSeek Harness/)
   assert.equal(await input.innerText(), 'Shared provider request')
   await send.click()
-  await page.getByText('shared-reply', { exact: true }).first().waitFor()
+  await page.getByText('shared-reply-1', { exact: true }).first().waitFor()
   assert.equal(await page.locator('.session-agent').count(), 0)
   assert.equal(await agentPicker.count(), 0)
   const [task] = await request('task.list', { project_id: null })
   const current = { task_id: task.id, agent: 'dsh' }
   const choose = value => request('agent.set_config', { ...current, config_id: 'model', value })
-  await assert.rejects(choose('billed'), /DSH_UNAVAILABLE/)
-  await assert.rejects(choose('personal'), /DSH_UNAVAILABLE/)
-  await writeFile(join(bin, 'reject'), '')
-  await assert.rejects(choose(JSON.stringify(['linksense-fixture', 'one'])), /DSH_UNAVAILABLE/)
+  for (const foreign of ['billed', 'personal', JSON.stringify(['linksense-fixture', 'one'])]) {
+    await assert.rejects(choose(foreign), /MODEL_PROVIDER_MODEL_MISSING/)
+  }
+  assert.deepEqual(await request('agent.model_source', current), { provider_id: 'fixture', model_id: 'two' })
   await request('agent.disconnect', { agent: 'dsh' })
   await trigger.filter({ hasText: 'Shared Two' }).waitFor({ state: 'hidden' })
   const disconnected = page.locator('.composer-hint[role=status]').filter({ hasText: 'The session is disconnected.' })
@@ -210,14 +206,15 @@ try {
   await back.click()
   await disconnected.getByRole('button', { name: 'Reconnect', exact: true }).click()
   await trigger.filter({ hasText: 'Shared Two' }).waitFor()
-  const calls = (await readFile(join(bin, 'calls'), 'utf8')).trim().split('\n')
-  assert.equal(calls.filter(method => method === 'session/prompt').length, 1)
-  assert.ok(calls.filter(method => method === 'session/new').length >= 2)
-  assert.ok(calls.includes('session/set_config_option'))
-  assert.deepEqual(calls.slice(-2), ['initialize', 'session/resume'])
+  await input.fill('Resume the shared conversation')
+  await send.click()
+  await page.getByText('shared-reply-2', { exact: true }).waitFor()
+  assert.deepEqual(calls, ['two', 'two'])
   assert.deepEqual(errors, [])
-  console.log('DeepSeek provider selection, isolation, rescan, prompt and resume passed (ACP fixture)')
+  console.log('DeepSeek provider selection, isolation, rescan, prompt and resume passed (bundled DSH)')
 } finally {
+  server.closeAllConnections()
+  server.close()
   await app?.close()
   await rm(home, { recursive: true, force: true, maxRetries: 5 })
 }

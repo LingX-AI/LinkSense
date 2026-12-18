@@ -4,7 +4,7 @@ The LinkSense Electron/React desktop app, derived from OpenYak's Apache-2.0
 application and core. It does not wrap LinkSense Web and is the only desktop
 implementation; the earlier Go app in `apps/desktop` was removed on 2026-12-11.
 
-The desktop owns local navigation and launches compatible local agent CLIs.
+The desktop owns local navigation and runs local agents through the shared Agent Adapter.
 LinkSense API/Runner remains the authority for identity, cloud conversations,
 cloud harness selection, model credentials, and audit.
 
@@ -51,7 +51,10 @@ x64 Rust Core and Windows Electron. `electron-builder.win.yml` clears the host
 Windows app.
 
 The per-user NSIS installer in `apps/desktop-next/dist` includes the Rust Core,
-Computer Use, and the original OPPO Sans font and notice. It registers
+the Harness worker, the DSH runtime, Computer Use, and the OPPO Sans font and notice.
+Install [Git for Windows](https://git-scm.com/download/win) with Git Bash for
+local agents, then restart LinkSense. Use a workspace with a local drive letter.
+The installer registers
 the browser sign-in callback for the current user. Uninstalling leaves local
 tasks, downloaded tools and settings intact.
 Press Alt to access the Windows application menu.
@@ -122,27 +125,30 @@ swift test --package-path native/permission-guide --disable-xctest --force-resol
 
 ### Local model sources
 
-No agent CLI is inside the installer. The desktop checks local commands first.
-Choose a missing or incompatible agent in a new draft or **Device & permissions**
-to review the version, source and size. Approval downloads Codex or Pi from
-GitHub Releases (Codex can also use the identical npm archive), or Claude Code
-from Anthropic. LinkSense verifies pinned SHA-256 digests before activating a
-private copy under the desktop data directory. Cancellation leaves the draft
-and existing installations intact. Use DeepSeek Harness Desktop to install
-the `dsh` command as described below. Cloud tasks need no local CLI.
+The desktop shares the server's [Agent Adapter](../../packages/ai-adapter).
+Codex, Claude Code, Pi and AI SDK use the Vercel Harness V2 session API.
+DeepSeek Harness (DSH) uses the LinkSense ACP adapter. Pi, AI SDK and DSH
+are built in. The build verifies and bundles a pinned Node runtime for DSH's
+native modules. Build a macOS or Windows client on a supported host.
+
+For Codex and Claude Code, LinkSense checks for compatible local executables.
+Select a missing agent in a draft or **Device & permissions** to review its
+version, size and download source. LinkSense verifies the pinned SHA-256 of
+the official archive before enabling a private installation. Cancelling keeps
+your draft and previous installations intact.
 
 Desktop download targets follow the [Agent Adapter runtime versions](../../packages/ai-adapter/src/versions.ts).
 Update the platform archive pins in [runtime-catalog.ts](src/main/runtime-catalog.ts)
 when a download target changes. The local CLI compatibility minimums are
 independent of these targets and previously installed compatible CLIs can be reused.
-The pinned Codex development dependency exercises the minimum supported app-server.
+The pinned Codex development dependency exercises the managed target version.
 
 Set `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` to a bare host name at build time to
 try HTTPS `/linksense/agent-packages/desktop/<darwin-arm64|win32-x64>/<agent>/v<version>/<upstream-filename>`
 first. Missing files or connection failures fall back to the official sources.
 Size or digest mismatches stop installation. Desktop builds never upload CLI files.
 
-Enable Codex, Claude Code, DeepSeek Harness or Pi and choose the default agent
+Enable Codex, Claude Code, DeepSeek Harness, Pi or AI SDK and choose the default agent
 in **Settings → Device & permissions**. Rescan detects executables and versions.
 The desktop runs agents with private runtime directories. It leaves personal CLI
 settings and credentials untouched. Project settings and explicitly linked tools
@@ -153,7 +159,7 @@ API key (when required) and model selection. The local gateway accepts agent
 requests and speaks OpenAI Responses, Chat Completions or Anthropic Messages
 to the upstream. It keeps provider credentials in the desktop main process.
 A signed-in instance with configured models appears as a read-only LinkSense
-provider for all four agents. It uses the existing account-scoped grant relay.
+provider for all five agents. It uses the existing account-scoped grant relay.
 
 Select a model in a draft. Changing agent keeps the selected provider and model.
 With no available provider, add one or sign in to a configured instance.
@@ -167,8 +173,6 @@ the normal transcript handoff. Old multi-endpoint entries use their primary
 protocol and URL. To change either, edit the provider and re-enter its key.
 The old additional URLs are used only to open an existing encrypted key.
 
-- Pi uses the bundled [pi-acp](https://github.com/svkozak/pi-acp) adapter.
-  Pi can run commands without confirmation. Use it only in trusted projects.
 - [Local Magpie](https://usemagpie.ai/docs/integrate) in **Settings → Models**
   checks the loopback gateway and lists enabled chat models. Pick models and a
   default, then save. Each new session using Magpie checks the live catalog against that
@@ -178,23 +182,23 @@ The old additional URLs are used only to open an existing encrypted key.
   [model listing](https://api-docs.deepseek.com/api/list-models/) with a Chat
   Completions upstream. The local provider gateway makes that provider available
   to every local agent.
-- Install the [DeepSeek Harness command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
-  via **Manage dsh Command…**, rescan and enable the agent. LinkSense starts
-  `dsh --profile acp` with a per-task provider patch and private home.
 
 After a build, run `node scripts/model-picker-gui-smoke.mjs` for the empty
 state, catalog and effort controls, or `node scripts/deepseek-account-gui-smoke.mjs`
-for the isolated ACP fixture. Run `node scripts/shared-provider-gui-smoke.mjs`
-with local Claude Code and Pi binaries and set `LINKSENSE_DSH_BIN` to include
-DSH. This exercises selection, tool calls and legacy history using a loopback
-Chat Completions fixture. Set `LINKSENSE_FIXTURE_PROTOCOL` to `responses` or
-`anthropic-messages` to exercise the other two upstream protocols.
+for the bundled DSH. Run `node scripts/shared-provider-gui-smoke.mjs` with
+a local Claude Code binary to exercise all five agents. The default loopback
+Chat Completions fixture checks tool calls, cancellation, legacy history
+and restart. Set `LINKSENSE_FIXTURE_PROTOCOL` to `responses`,
+`anthropic-messages` or `server` to check other upstreams or a simulated
+signed-in server. Set `LINKSENSE_PACKAGED_EXECUTABLE` to test an installed build.
 
 ### Global skills and MCP
 
 In **Settings → Device & permissions**, filter by source or search for a skill or
-MCP server. Discovery is read-only. Import applies to new local Codex sessions,
-including empty drafts. Existing sessions retain their current connections.
+MCP server. Discovery is read-only. The four V2 agents can use enabled links
+and project skills from `.agents/skills`. DSH supports compatible MCP servers
+through ACP. It skips servers with tool filters or unsupported launch options.
+Side chats have a separate tool list.
 
 - Skills are discovered in user skill folders, including `~/.agents/skills`,
   `~/.codex/skills` and `~/.claude/skills`. LinkSense groups aliases by real
@@ -245,18 +249,16 @@ after building to exercise this flow with an isolated home and local MCP fixture
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
-- During a local run, you can change the model, effort and the permission modes
-  exposed by that Agent. Claude applies model changes from the next model call
-  and may apply effort from the next turn. Codex switches supported models and
-  effort at its next inference step, or uses the selection on the next turn
-  when the current model lacks compatible metadata. Codex permissions apply
-  from the next turn.
-- The composer shows the project, execution location, Agent, and available
-  model and permission controls. The Context ring opens a compact breakdown
-  with native categories, free space and deferred tools when the runtime
-  provides them. Local Claude Code also exposes expandable skills, memory and
-  MCP details, the session auto-compact window and the last compaction time.
-  Each reply shows the output count reported for that turn.
+- Model, effort and permission changes take effect on the next local turn.
+  Codex and Claude Code offer read-only, approval and full-access modes.
+  Other agents offer read-only and approval modes. Browser, Computer Use and
+  linked MCP tools keep their own authorization checks. Approve commands only
+  in trusted workspaces. Local tools run as the desktop user.
+- The composer shows controls supported by the selected agent. Usage appears
+  when the runtime reports it. Manual compaction is unavailable in Harness V2.
+  Completed checkpoints are encrypted in the desktop data directory and
+  removed with their task. Sessions without a compatible checkpoint use the
+  stored conversation for the next turn.
 - Type `@` in the main or side composer to browse the root, or `@name` to search
   across folders. Click a folder’s chevron, press →, or type `@folder/` to see
   its direct children. Click the path above the list or press ← after the
@@ -280,15 +282,15 @@ after building to exercise this flow with an isolated home and local MCP fixture
   each question, and messages forwarded to the main chat are marked as coming
   from side chat. Cloud Codex side chats use the LinkSense server's related
   conversations.
-- New cloud conversations use the instance default (Codex, Pi, DeepSeek
+- New cloud conversations use the instance default (Codex, Pi, AI SDK, DeepSeek
   Harness or Claude Agent). Claude requires the matching server, Runner package
   and a compatible model. A change during creation requires a draft review before upload.
   Existing conversations retain their assigned agent. Older records without
   an agent use Codex.
-- Running Codex tasks and ordinary cloud Pi turns accept text guidance.
+- Codex, Pi and AI SDK support text guidance during eligible turns.
   General settings let Enter guide the current turn or queue a follow-up.
   Ctrl+Enter guides an eligible turn and Escape stops the selected task.
-- Cloud Codex tasks can use enabled skills. All four cloud agents support
+- Cloud Codex tasks can use enabled skills. Cloud conversations support
   knowledge bases. Standard apps open cloud conversations. Interactive apps
   open in the current workspace.
 - The preview panel renders CSV, TSV and XLSX in a worker on demand. Reviews

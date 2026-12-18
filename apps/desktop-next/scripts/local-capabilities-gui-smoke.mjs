@@ -2,6 +2,9 @@
 /* global localStorage, window, Response */
 import assert from 'node:assert/strict'
 import process from 'node:process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { sseResponse } from '../test/responsesFixture.ts'
 import console from 'node:console'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -29,8 +32,16 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_A
   delete env[key]
 }
 env.LINKSENSE_CODEX_BIN = fixtureCodex
+const server = createServer((req, res) => {
+  req.resume()
+  if (req.method !== 'POST' || req.url !== '/v1/responses') return res.writeHead(404).end()
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(sseResponse('catalog-ready'))
+})
 let app
 try {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  await symlink(join(root, 'resources'), join(directory, 'resources'), 'junction')
   for (const dir of [shared, dedicated, claudeSkills, env.LINKSENSE_DATA_DIR]) await mkdir(dir, { recursive: true })
   const notes = '---\nname: organize-notes\ndescription: 将会议记录整理成要点和待办事项。\n---\n# Notes\n'
   await writeFile(join(shared, 'SKILL.md'), notes)
@@ -128,12 +139,16 @@ try {
   await assert.rejects(readFile(ready), { code: 'ENOENT' })
   const workspace = join(directory, 'workspace')
   await mkdir(workspace)
-  const id = await page.evaluate(async folder => {
+  const id = await page.evaluate(async ({ folder, port }) => {
+    await window.linksense.saveModelProviders({ activeId: 'fixture', providers: [{
+      id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
+      defaultModel: 'fixture', models: [{ id: 'fixture', name: 'Fixture' }],
+    }] })
     const project = await window.linksense.request('project.create', { name: 'Test', path: folder })
     const task = await window.linksense.request('task.create', { title: 'Capabilities', project_id: project.id })
-    await window.linksense.request('agent.connect', { task_id: task.id, agent: 'codex' })
+    await window.linksense.request('chat.send', { task_id: task.id, agent: 'codex', text: 'Show the linked tools' })
     return task.id
-  }, workspace)
+  }, { folder: workspace, port: server.address().port })
   for (let i = 0; i < 100 && !(await readFile(ready, 'utf8').catch(() => '')); i++) await delay(100)
   assert.equal(await readFile(ready, 'utf8'), 'ready')
   await page.waitForFunction(async id => {
@@ -164,6 +179,8 @@ try {
   assert.deepEqual(errors, [])
   console.log('Passed source filters, deduplication, linking, toggle, confirmation, reload, changed source and unlink')
 } finally {
+  server.closeAllConnections()
+  server.close()
   await app?.close()
   await rm(directory, { recursive: true, force: true, maxRetries: 4 })
 }
