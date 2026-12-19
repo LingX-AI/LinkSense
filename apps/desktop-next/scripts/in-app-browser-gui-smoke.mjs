@@ -47,7 +47,7 @@ try {
   const origin = 'http://127.0.0.1:' + server.address().port
   const env = { ...process.env, LINKSENSE_DATA_DIR: directory, LINKSENSE_CODEX_BIN: fixtureCodex }
   for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_CORE_BIN', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
-  for (const provider of ['CLAUDE', 'PI', 'DSH']) env['LINKSENSE_' + provider + '_BIN'] = join(directory, 'missing')
+  env.LINKSENSE_CLAUDE_BIN = join(directory, 'missing')
   app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
   const page = await app.firstWindow()
@@ -191,7 +191,7 @@ try {
   const agentMenu = page.locator('.popover[data-trigger="task-agent-picker"]')
   await agentMenu.waitFor()
 
-  await agentMenu.locator('.popover-item').filter({ hasText: 'DeepSeek Harness' }).click()
+  await agentMenu.locator('.popover-item').filter({ hasText: 'Claude' }).click()
   const setupDialog = page.locator('dialog.runtime-setup[open]')
   await setupDialog.waitFor()
   for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
@@ -201,7 +201,7 @@ try {
   await app.evaluate(({ app }) => {
     app.on('session-created', browsing => {
       browsing.webRequest.onBeforeRequest(
-        { urls: ['https://github.com/*'] },
+        { urls: ['https://docs.anthropic.com/*'] },
         (_details, callback) => callback({ cancel: true }),
       )
     })
@@ -209,8 +209,10 @@ try {
   await setupDialog.getByRole('button', { name: 'Setup guide', exact: true }).click()
   await setupDialog.waitFor({ state: 'hidden' })
   await page.waitForFunction(() => document.querySelector('.browser-address input')?.value.startsWith(
-    'https://github.com/deepseek-ai/deepseek-harness',
+    'https://docs.anthropic.com/en/docs/claude-code',
   ))
+  // Let the intentionally blocked guide finish failing before navigating the same tab.
+  await browser.getByRole('alert').filter({ hasText: 'This page couldn’t load.' }).waitFor()
   await address.fill(origin + '/isolated')
   await address.press('Enter')
   await expectTab('Isolated fixture')
