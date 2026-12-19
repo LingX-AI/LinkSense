@@ -1313,6 +1313,12 @@ export function App() {
 
 
 
+  const activeResponse = messages.findLast(message => message.status === 'streaming')
+  const canGuide = (attachmentCount: number) => canSteerLocal({
+    agent, messageId: activeResponse?.id, parts: activeResponse?.parts ?? [],
+    blocked: !!permission || !!elicitation || cancelling, attachmentCount,
+  })
+
   // Not memoized: the React Compiler lint cannot prove `agent` stable across the
   // attachment handling below, and nothing downstream is memoized anyway.
   const send = async (
@@ -1322,7 +1328,6 @@ export function App() {
   ): Promise<boolean> => {
     const id = taskRef.current
     if (!agent || !id || configRequests.current.has(pairKey(id, agent))) return false
-    const active = messages.findLast(message => message.status === 'streaming')
     if (delivery === 'queue') {
       setError(null)
       try {
@@ -1335,13 +1340,10 @@ export function App() {
       }
     }
     if (delivery === 'steer') {
-      if (!active || !canSteerLocal({
-        agent, messageId: active.id, blocked: !!permission || !!elicitation || cancelling,
-        attachmentCount: attachments.length,
-      })) return false
+      if (!activeResponse || !canGuide(attachments.length)) return false
       try {
         const update = await request<ChatUpdate>('chat.steer', {
-          task_id: id, assistant_message_id: active.id, text,
+          task_id: id, assistant_message_id: activeResponse.id, text,
         })
         if (taskRef.current === id) {
           const frame: UpdateFrame = new Map()
@@ -1355,7 +1357,7 @@ export function App() {
         return false
       }
     }
-    if (active || workingTasks.has(id)) return false
+    if (activeResponse || workingTasks.has(id)) return false
     const originalTask = currentTask()
     const firstMessage = isDraft(originalTask)
     const optimisticKey = ++optimisticSequence.current
@@ -1689,7 +1691,6 @@ export function App() {
   const defaultModelProvider = modelProviders
     ? modelProviders.providers.find(item => item.id === modelProviders.activeId) ?? null
     : undefined
-  const activeResponse = messages.findLast(message => message.status === 'streaming')
   const streaming = !!activeResponse || (!!taskId && workingTasks.has(taskId))
   useEffect(() => {
     if (taskId && !draft && messages.length > 0) setPreparedTask(taskId)
@@ -1839,17 +1840,7 @@ export function App() {
   const deliverSideChatToMain = async (text: string): Promise<boolean> => {
     const message = sideChatMessageForMain(t('conversationActions.sideChatOrigin'), text)
     if (!taskId || !agent || !message) return false
-    const active = messages.findLast(message => message.status === 'streaming')
-    const delivery = runningMessageDelivery(
-      Boolean(active) || workingTasks.has(taskId),
-      runningMessageAction,
-      canSteerLocal({
-        agent,
-        messageId: active?.id,
-        blocked: Boolean(permission) || Boolean(elicitation) || cancelling,
-        attachmentCount: 0,
-      }),
-    )
+    const delivery = runningMessageDelivery(streaming, runningMessageAction, canGuide(0))
     if (!delivery) return false
     return send(message, [], delivery)
   }
@@ -2299,9 +2290,7 @@ export function App() {
                       onRecoverAgent={recoverAgent}
                       onSetupAgent={id => showSetup(id, draft && taskId ? taskId : undefined)}
                       onPrepare={() => setPreparedTask(taskId)}
-                      canSteer={canSteerLocal({
-                        agent, messageId: activeResponse?.id, blocked: !!permission || !!elicitation || cancelling, attachmentCount: 0,
-                      })}
+                      canSteer={canGuide(0)}
                       runningMessageAction={runningMessageAction}
                       queuedMessages={localQueue && localQueue.taskId === taskId ? localQueue.items : []}
                       onRecallQueued={id => request<Part[]>('chat.queue.recall', { task_id: taskId, pending_id: id })}

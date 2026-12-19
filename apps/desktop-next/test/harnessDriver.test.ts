@@ -128,6 +128,71 @@ test('revalidates the selected authority and fails closed for unavailable or sig
   }
 })
 
+test('steering follows the running turn even after a mode change for the next prompt', async () => {
+  const f = await fixture()
+  const events: unknown[] = []
+  f.sink.event = (type, data) => { if (type === 'turn.steering') events.push(data) }
+  const guided: string[] = []
+  const driver = f.make(async (_agent, options) => {
+    const planning = options.collaborationMode === 'plan'
+    return {
+      ...(!planning && { async steer(text: string) { guided.push(text) } }),
+      async stream({ emit }) {
+        emit({ type: 'stream-start' })
+        await driver.configure('mode', planning ? 'auto' : 'read-only')
+        if (planning) await assert.rejects(driver.steer('blocked'), /STEER_UNAVAILABLE/)
+        else await driver.steer('allowed')
+        emit({ type: 'finish', finishReason: 'stop' })
+      },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'fixture')
+        return { fixture: true }
+      },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open({ ...f, config: { mode: 'read-only' } })
+    const first = await driver.prompt(input)
+    assert.deepEqual(events, [])
+    assert.ok(first._meta?.checkpointId)
+    await driver.commit(first._meta.checkpointId)
+    await driver.prompt(input)
+    assert.deepEqual(events, [true])
+    assert.deepEqual(guided, ['allowed'])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('keeps canonical tool categories on completion and classifies calls without metadata', async () => {
+  const f = await fixture()
+  const kinds: string[] = []
+  f.sink.part = (_key, part) => { if (part.type === 'tool_call') kinds.push(part.kind) }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'tool-call', toolCallId: '1', toolName: 'Read', canonicalKind: 'shell', input: {} })
+      emit({ type: 'tool-result', toolCallId: '1', toolName: 'Read', isError: false })
+      for (const toolName of ['Bash', 'Glob', 'readFile', 'writeFile', 'WebSearch', 'unknown']) {
+        emit({ type: 'tool-call', toolCallId: toolName, toolName, input: {} })
+      }
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() {
+      await writeFile(options.nativeHistoryPath!, 'fixture')
+      return { fixture: true }
+    },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(kinds, ['execute', 'execute', 'execute', 'search', 'read', 'edit', 'search', 'other'])
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('cancels a running turn without publishing a checkpoint', async () => {
   const f = await fixture()
   const streaming = Promise.withResolvers()

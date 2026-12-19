@@ -349,6 +349,13 @@ try {
     await send.click()
     const history = await completedHistory(page, task.id, 2)
     assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-complete-' + agent))
+    const parts = history.at(-1).parts
+    assert.equal(parts.some(part => part.type === 'event' && part.kind === 'turn.steering' && part.data === true),
+      agent !== 'dsh', 'Ordinary turn steering capability for ' + agent)
+    if (readResults.has(agent)) {
+      assert.ok(parts.some(part => part.type === 'tool_call' && part.status === 'completed' &&
+        (part.kind === 'read' || part.kind === 'execute')), 'Classified tool result for ' + agent)
+    }
     assert.ok(calls.has(agent), 'Selected gateway, credential, model and tool request for ' + agent)
     assert.equal(calls.get(agent), expectedRoute,
       'Upstream protocol selected through the shared gateway for ' + agent)

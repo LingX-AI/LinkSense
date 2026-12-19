@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-import type { Part } from '../../shared/protocol'
+import { localToolKind, type Part } from '../../shared/protocol.ts'
 
 export interface AssistantPartPresentation {
   workParts: Part[]
@@ -101,7 +101,11 @@ export function toolActivityKind(part: ToolPart): ToolActivityKind {
   if (isContextCompaction(part)) return 'compaction'
   const kind = part.kind.toLowerCase()
   const title = part.title.trim().toLowerCase()
-  if (kind === 'execute') return 'execute'
+  if (kind === 'execute' || kind === 'edit' || kind === 'read' || kind === 'search') return kind
+  if (kind === 'other') {
+    const native = localToolKind(title)
+    if (native !== 'other') return native
+  }
   if (kind.includes('search') || /^(search|find|grep|rg)\b/.test(title)) return 'search'
   if (kind.includes('image') || /^(view|inspect).*(image|screenshot)/.test(title)) return 'view'
   if (kind.includes('read') || /^(read|open)\b/.test(title)) return 'read'

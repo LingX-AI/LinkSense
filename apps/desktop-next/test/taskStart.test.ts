@@ -89,9 +89,15 @@ test('a draft may override the device default, but history and unavailable selec
 })
 
 test('only running Harness sessions with native steering accept text steering', () => {
-  const ready = { agent: 'codex' as const, messageId: 'current', blocked: false, attachmentCount: 0 }
-  for (const agent of ['codex', 'pi', 'ai-sdk', 'claude'] as const)
+  const ready = {
+    agent: 'codex' as const, messageId: 'current', blocked: false, attachmentCount: 0,
+    parts: [{ type: 'event' as const, kind: 'turn.steering', data: true }],
+  }
+  for (const agent of ['codex', 'pi', 'ai-sdk', 'claude'] as const) {
     assert.ok(canSteerLocal({ ...ready, agent }))
+    assert.equal(canSteerLocal({ ...ready, agent, parts: [] }), false)
+    assert.equal(canSteerLocal({ ...ready, agent, parts: [{ type: 'event', kind: 'turn.steering', data: false }] }), false)
+  }
   assert.equal(canSteerLocal({ ...ready, agent: 'dsh' }), false)
   for (const change of [{ messageId: 'optimistic-assistant-4' }, { messageId: undefined }, { blocked: true }, { attachmentCount: 1 }])
     assert.equal(canSteerLocal({ ...ready, ...change }), false)

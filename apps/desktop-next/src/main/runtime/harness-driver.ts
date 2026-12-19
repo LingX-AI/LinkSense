@@ -19,7 +19,7 @@ import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../loca
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
 import { outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
-import type { Part, PermissionDetails } from '../../shared/protocol.ts'
+import { localToolKind, turnSteeringEvent, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
 import { object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
 
@@ -205,7 +205,7 @@ export class HarnessDriver implements NativeDriver {
     }
     this.sink.event('session.capabilities', {
       transport: this.agent === 'dsh' ? 'linksense-dsh' : 'vercel-harness-v2',
-      steering: steering(this.agent),
+      steering: mode !== 'read-only' && steering(this.agent),
     }, this.sessionId)
     return { sessionId: this.persisted?.id ?? this.sessionId }
   }
@@ -283,7 +283,10 @@ export class HarnessDriver implements NativeDriver {
       let finishReason: string | undefined
       let outputTokens = 0
       await turn.stream({ prompt, emit: event => {
-        if (event.type === 'finish') finishReason = event.finishReason
+        if (event.type === 'stream-start') {
+          // A mode change applies to the next prompt. Only the open turn can grant steering.
+          if (turn.steer && steering(this.agent)) this.sink.event(turnSteeringEvent, true)
+        } else if (event.type === 'finish') finishReason = event.finishReason
         else if (event.type === 'usage') {
           const output = outputTokenCountSchema.safeParse(event.outputTokens)
           if (output.success) {
@@ -468,11 +471,13 @@ export class HarnessDriver implements NativeDriver {
     } else if (event.type === 'tool-call' || event.type === 'tool-result') {
       const key = 'tool:' + event.toolCallId
       const previous = parts.get(key)
+      const kind = previous?.type === 'tool_call' && previous.kind !== 'other' && !event.canonicalKind
+        ? previous.kind : localToolKind(event.toolName, event.canonicalKind)
       const input = event.type === 'tool-call' ? z.json().safeParse(event.input) : undefined
       const part: Part = {
         ...(previous?.type === 'tool_call' && previous),
         type: 'tool_call', id: event.toolCallId, title: event.toolName,
-        kind: 'other', status: event.type === 'tool-call' ? 'in_progress' : event.isError ? 'failed' : 'completed',
+        kind, status: event.type === 'tool-call' ? 'in_progress' : event.isError ? 'failed' : 'completed',
         ...(input?.success && { raw_input: JSON.parse(redact(JSON.stringify(input.data))) as unknown }),
         ...(event.type === 'tool-result' && event.output !== undefined && {
           output: redact((typeof event.output === 'string' ? event.output : JSON.stringify(event.output)).slice(0, 24_000)),

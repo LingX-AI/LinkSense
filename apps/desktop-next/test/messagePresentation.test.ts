@@ -20,6 +20,7 @@ import {
   shouldShowThinking,
   shouldExposeToolOutput,
   shouldShowWorkStatus,
+  toolActivityKind,
   splitStableStreamingText,
   streamingRevealStep,
   summarizeWorkDetails,
@@ -55,6 +56,15 @@ const tool = (id: string, status: string): Part => ({
   title: id,
   kind: 'execute',
   status,
+})
+
+test('older history with unclassified tools uses native names without overriding explicit categories', () => {
+  const part = { type: 'tool_call', id: '1', title: 'Bash', kind: 'other', status: 'completed' } as const
+  assert.equal(toolActivityKind(part), 'execute')
+  assert.equal(toolActivityKind({ ...part, title: 'writeFile' }), 'edit')
+  assert.equal(toolActivityKind({ ...part, title: 'mcp__private__Read' }), 'other')
+  assert.equal(toolActivityKind({ ...part, kind: 'read' }), 'read')
+  assert.equal(toolActivityKind({ ...part, kind: 'edit', title: 'Read' }), 'edit')
 })
 
 const compaction = (status: string): Part => ({

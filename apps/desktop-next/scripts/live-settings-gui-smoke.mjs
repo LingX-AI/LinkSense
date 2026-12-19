@@ -444,11 +444,26 @@ try {
     { model: 'fixture-deepseek', effort: 'low' },
     { model: 'fixture-gpt', effort: 'high' },
   ])
+  await permission.click()
+  await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).click()
+  await permission.filter({ hasText: 'Read only' }).waitFor()
   await input.fill('Test Escape outside the composer')
   await send.click()
   for (let tries = 0; calls.length < 4 && tries < 80; tries++) await delay(100)
   assert.equal(calls.length, 4)
   await stop.waitFor()
+  // The current read-only turn cannot be steered even if the next turn can.
+  await permission.click()
+  await page.getByRole('menuitemradio', { name: 'Full access', exact: true }).click()
+  await permission.filter({ hasText: 'Full access' }).waitFor()
+  await input.fill('Read-only follow-up')
+  await page.getByRole('button', { name: 'Send options', exact: true }).click()
+  assert.ok(await page.getByRole('menuitem', { name: /^Guide the current turn/ }).isDisabled())
+  await page.getByRole('menuitem', { name: /^Queue for the next turn/ }).click()
+  await queue.getByText('Read-only follow-up', { exact: true }).waitFor()
+  await queue.getByRole('button', { name: 'Return to composer' }).click()
+  await queue.waitFor({ state: 'detached' })
+  await input.fill('')
   const shortcuts = page.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
   await shortcuts.click()
   await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor()
@@ -544,7 +559,10 @@ try {
   await firstSideTurn.getByRole('button', { name: 'other.txt', exact: true }).waitFor()
   assert.equal(await firstSideTurn.locator('.msg-user .bubble').textContent(),
     'What does the sample reply say? @samples/ picked note.txt and other.txt')
-  assert.equal(await firstSideTurn.locator('.msg-assistant .msg-response-footer').count(), 1,
+  // The streamed text can be visible before the turn has finished.
+  const footer = firstSideTurn.locator('.msg-assistant .msg-response-footer')
+  await footer.waitFor()
+  assert.equal(await footer.count(), 1,
     'Side-chat replies use the main message footer')
   assert.equal(await firstSideTurn.locator('.msg-assistant .msg-actions [data-copy]').count(), 1,
     'Side-chat replies share the main chat copy action')

@@ -1,6 +1,6 @@
 import { aiHarnessCapabilities, type AiHarnessKind } from '@linksense/shared/ai-harness'
 import type { LinkSenseCloudConversation } from '../../shared/linksense'
-import type { AgentId, Task } from '../../shared/protocol'
+import { turnSteeringEvent, type AgentId, type Part, type Task } from '../../shared/protocol.ts'
 
 export type ExecutionLocation = 'local' | 'cloud'
 export type GreetingPeriod = 'morning' | 'afternoon' | 'evening'
@@ -63,11 +63,13 @@ export function appendSuggestion(text: string, prompt: string): string {
 export function canSteerLocal(input: {
   agent: AgentId | null
   messageId: string | undefined
+  parts: readonly Part[]
   blocked: boolean
   attachmentCount: number
 }): boolean {
   return !!input.agent && aiHarnessCapabilities(input.agent).steer === 'native' && !!input.messageId && !input.messageId.startsWith('optimistic-')
     && !input.blocked && input.attachmentCount === 0
+    && input.parts.some(part => part?.type === 'event' && part.kind === turnSteeringEvent && part.data === true)
 }
 
 export function preserveManualCloudTitle<T extends Pick<LinkSenseCloudConversation, 'title' | 'title_source'>>(

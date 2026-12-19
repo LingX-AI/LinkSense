@@ -1,5 +1,6 @@
 // Types copied from docs/core-protocol.md. Keep in sync with core.
 
+import { harnessToolActivityKind } from '@linksense/shared/ai-harness'
 import type { PreviewData } from './spreadsheet'
 import type { AgentId, RuntimeProgress, RuntimeResult, RuntimeSummary } from './local-agents'
 
@@ -51,6 +52,13 @@ export interface Message {
   stop_reason?: string | null
   /** ACP PromptResponse.usage verbatim, when the agent reports it. */
   usage?: unknown
+}
+
+export const turnSteeringEvent = 'turn.steering'
+
+export function localToolKind(name: string, canonicalKind?: string): 'execute' | 'edit' | 'read' | 'search' | 'other' {
+  const kind = harnessToolActivityKind(name, canonicalKind)
+  return kind === 'command' ? 'execute' : kind === 'write' ? 'edit' : kind
 }
 
 export type Part =
