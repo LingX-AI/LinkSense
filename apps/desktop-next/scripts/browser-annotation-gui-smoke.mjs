@@ -96,6 +96,11 @@ try {
   assert.equal(await browserScript("document.querySelector('#linksense-browser-annotation-root')?.dataset.mode"), 'on')
   assert.equal(await browserScript("document.querySelector('.lsa-button[data-tool=\"select\"]')?.getAttribute('data-tooltip')"), 'Select element')
   assert.equal(await browserScript("getComputedStyle(document.querySelector('.lsa-button[data-tool=\"select\"]'), '::after').content"), '"Select element"')
+  assert.ok(await browserScript(`(() => {
+    const button = document.querySelector('.lsa-button[data-tool="select"]')
+    const centerY = ({ top, height }) => top + height / 2
+    return Math.abs(centerY(button.getBoundingClientRect()) - centerY(button.querySelector('path').getBoundingClientRect())) < 0.5
+  })()`), 'The select icon should be vertically centered in the annotation button')
   await clickWeb('#heading')
   const chip = page.locator('.browser-annotation-chip')
   await chip.waitFor({ state: 'attached' })

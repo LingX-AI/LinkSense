@@ -17,7 +17,7 @@ const colors: Record<BrowserAnnotationColor, string> = {
 }
 const widths: Record<BrowserAnnotationLineWidth, number> = { thin: 2, medium: 3, thick: 5, 'extra-thick': 8 }
 const icons: Record<string, string> = {
-  select: '<path d="m5 3 13 8-5.5 1.6L10 18z"/>',
+  select: '<path d="m5 3 13 8-5.5 1.6L10 18z" transform="translate(0 1.5)"/>',
   pen: '<path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="m13.5 7.5 3 3"/>',
   shapes: '<rect x="4" y="4" width="16" height="16" rx="2"/>',
   text: '<path d="M5 5h14M12 5v14M9 19h6"/>',
@@ -45,7 +45,7 @@ let toolbar: HTMLDivElement | null = null
 let popover: HTMLDivElement | null = null
 let toast: HTMLDivElement | null = null
 let textInput: HTMLInputElement | null = null
-let active: DesktopBrowserAnnotationState = {
+const active: DesktopBrowserAnnotationState = {
   active: false, toolsVisible: true, tool: 'select', count: 0, selectedId: null,
 }
 let annotations: BrowserAnnotation[] = []
