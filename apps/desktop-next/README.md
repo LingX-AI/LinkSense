@@ -287,7 +287,9 @@ after building to exercise this flow with an isolated home and local MCP fixture
   and a compatible model. A change during creation requires a draft review before upload.
   Existing conversations retain their assigned agent. Older records without
   an agent use Codex.
-- Codex, Pi and AI SDK support text guidance during eligible turns.
+- Codex, Claude Agent, Pi and AI SDK support text guidance during eligible turns.
+  Local read-only turns and DSH accept follow-ups in the queue. Changing
+  permissions during a local turn takes effect on the next prompt.
   General settings let Enter guide the current turn or queue a follow-up.
   Ctrl+Enter guides an eligible turn and Escape stops the selected task.
 - Cloud Codex tasks can use enabled skills. Cloud conversations support
@@ -363,7 +365,12 @@ login, model settings and local tasks. Enter a previously saved provider API
 key again if Settings marks it for re-entry. Enable Web handoff again if
 prompted. Old Web copies stay with the previous offline device.
 
-The server needs the desktop handoff migration. Device authorization uses HTTPS
+Desktop login, the account model relay and Web handoff require a matching API,
+Web app and Runner. Apply the server migrations, including
+`20261201193000_add_desktop_local_model_usage` and `20261212100000_add_desktop_handoff`,
+before starting the updated services. The public `/api/v1/system/desktop-instance`
+endpoint must be reachable at the configured server address. If it is missing,
+custom providers remain available locally. Device authorization uses HTTPS
 for server connections and accepts local HTTP loopback for development.
 Managed and fixed-instance packaging is still pending. The Go migration history
 is recorded in [desktop parity](../../docs/development/linksense-desktop-parity-2026-12-11.md).

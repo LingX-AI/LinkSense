@@ -165,6 +165,7 @@ export const esES: Messages = {
   },
   providerForm: {
     accountFailed: "No se pudo consultar el estado de la sesión. Comprueba la conexión al servidor e inténtalo de nuevo.",
+    desktopUnavailable: "La API de escritorio no está disponible en esta dirección. Comprueba la dirección del servidor o pide al administrador que actualice el servidor LinkSense. Puedes seguir usando proveedores personalizados.",
     checkFailed: "No se pudo verificar la instancia de LinkSense. Comprueba la dirección y la conexión de red.",
     clearKey: "Eliminar clave guardada",
     discovering: "Obteniendo modelos…",

@@ -5,6 +5,18 @@ import {
   inspectLinkSenseInstance,
   normalizeLinkSenseOrigin,
 } from '../src/main/linksense-instance.ts'
+import { instanceFailure } from '../src/renderer/src/providerForm.ts'
+
+test('distinguishes a missing desktop endpoint from an offline or failing server', async () => {
+  for (const status of [404, 405, 501, 500, 403]) {
+    await assert.rejects(inspectLinkSenseInstance('https://linksense.example.com',
+      async () => new Response(null, { status })), error => {
+      assert.equal(instanceFailure(error).key,
+        [404, 405, 501].includes(status) ? 'providerForm.desktopUnavailable' : 'providerForm.checkFailed')
+      return true
+    })
+  }
+})
 
 const descriptor = {
   instance_id: 'a'.repeat(64),

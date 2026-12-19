@@ -165,6 +165,7 @@ export const jaJP: Messages = {
   },
   providerForm: {
     accountFailed: "ログイン状態を取得できませんでした。サーバーへの接続を確認して再試行してください。",
+    desktopUnavailable: "このアドレスではデスクトップ用 API を利用できません。サーバーのアドレスを確認するか、管理者に LinkSense サーバーの更新を依頼してください。カスタムプロバイダーは引き続き利用できます。",
     checkFailed: "LinkSense インスタンスを確認できませんでした。アドレスとネットワーク接続を確認してください。",
     clearKey: "保存済みのキーを削除",
     discovering: "モデルを取得中…",

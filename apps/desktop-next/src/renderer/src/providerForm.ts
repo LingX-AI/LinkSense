@@ -145,6 +145,7 @@ export function instanceFailure(error: unknown): { key: string; version?: string
   const message = error instanceof Error ? error.message : String(error)
   const version = /LinkSense requires desktop (\d+\.\d+\.\d+) or newer/u.exec(message)?.[1]
   if (version) return { key: 'providerForm.upgrade', version }
+  if (message.includes('DESKTOP_ENDPOINT_UNAVAILABLE')) return { key: 'providerForm.desktopUnavailable' }
   return { key: message.includes('timed out') ? 'providerForm.timeout' : 'providerForm.checkFailed' }
 }
 

@@ -165,6 +165,7 @@ export const ptBR: Messages = {
   },
   providerForm: {
     accountFailed: "Não foi possível verificar o status da sessão. Confira a conexão com o servidor e tente novamente.",
+    desktopUnavailable: "A API para desktop não está disponível neste endereço. Confira o endereço do servidor ou peça ao administrador que atualize o servidor LinkSense. Você ainda pode usar provedores personalizados.",
     checkFailed: "Não foi possível verificar a instância do LinkSense. Confira o endereço e a conexão de rede.",
     clearKey: "Remover chave salva",
     discovering: "Buscando modelos…",

@@ -165,6 +165,7 @@ export const frFR: Messages = {
   },
   providerForm: {
     accountFailed: "Impossible de vérifier votre session. Vérifiez la connexion au serveur et réessayez.",
+    desktopUnavailable: "L’API de bureau est indisponible à cette adresse. Vérifiez l’adresse du serveur ou demandez à votre administrateur de mettre à jour le serveur LinkSense. Vous pouvez toujours utiliser vos fournisseurs personnalisés.",
     checkFailed: "Impossible de vérifier l’instance LinkSense. Vérifiez l’adresse et la connexion réseau.",
     clearKey: "Supprimer la clé enregistrée",
     discovering: "Recherche des modèles…",

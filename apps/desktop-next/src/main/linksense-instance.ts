@@ -53,6 +53,7 @@ export async function inspectLinkSenseInstance(
       redirect: 'error',
       signal: controller.signal,
     })
+    if ([404, 405, 501].includes(response.status)) throw new Error('DESKTOP_ENDPOINT_UNAVAILABLE')
     if (!response.ok) {
       throw new Error(`LinkSense instance check failed (HTTP ${response.status})`)
     }

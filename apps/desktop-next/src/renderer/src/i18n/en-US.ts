@@ -164,6 +164,7 @@ export const enUS = {
   },
   providerForm: {
     accountFailed: "Couldn’t read your sign-in status. Check the server connection and try again.",
+    desktopUnavailable: "The desktop API is unavailable at this address. Check the server address or ask your administrator to update LinkSense Server. You can still use custom providers.",
     checkFailed: "Couldn’t verify the LinkSense instance. Check the address and network connection.",
     clearKey: "Remove saved key",
     discovering: "Fetching models…",

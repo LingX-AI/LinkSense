@@ -165,6 +165,7 @@ export const zhCN: Messages = {
   },
   providerForm: {
     accountFailed: "无法读取登录状态。请检查服务器连接后重试。",
+    desktopUnavailable: "此地址未提供桌面端接口。请核对服务器地址，或请管理员升级 LinkSense 服务端。你仍可使用自定义提供商。",
     checkFailed: "无法验证 LinkSense 实例。请检查服务器地址和网络。",
     clearKey: "移除已保存的 Key",
     discovering: "正在获取模型…",
