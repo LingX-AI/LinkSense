@@ -16,6 +16,7 @@ const require = createRequire(import.meta.url)
 const root = join(import.meta.dirname, '..')
 const directory = await realpath(await mkdtemp(join(tmpdir(), 'linksense-in-app-browser-')))
 const seen = []
+const longTitle = '浏览器标签页'.repeat(14)
 const server = createServer((request, response) => {
   seen.push({ path: request.url, cookie: request.headers.cookie ?? '' })
   if (request.url === '/failed') {
@@ -31,7 +32,7 @@ const server = createServer((request, response) => {
   const title = request.url === '/second' ? 'Second fixture'
     : request.url === '/popup' ? 'Popup fixture'
       : request.url === '/isolated' ? 'Isolated fixture'
-        : 'First fixture'
+        : request.url === '/long-title' ? longTitle : 'First fixture'
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': 'browsing=fixture; Path=/' })
   response.end(`<!doctype html><title>${title}</title><h1>${title}</h1>
     <a id="next" href="/second">Next</a>
@@ -361,9 +362,10 @@ try {
   await browser.waitFor({ state: 'detached' })
   assert.equal(await visibleContents(), null)
   assert.equal(await composer.innerText(), 'Keep the original composer draft')
-  await app.evaluate(({ BrowserWindow, Menu }) => {
+  const showBrowser = () => app.evaluate(({ BrowserWindow, Menu }) => {
     Menu.getApplicationMenu().getMenuItemById('in-app-browser').click(undefined, BrowserWindow.getAllWindows()[0], {})
   })
+  await showBrowser()
   await expectTab('Popup fixture')
   assert.equal(await browser.getByRole('tab').count(), 2)
   await browser.getByRole('button', { name: 'Close Popup fixture', exact: true }).click()
@@ -371,6 +373,34 @@ try {
   await browser.getByRole('button', { name: 'Close Second fixture', exact: true }).click()
   await browser.waitFor({ state: 'detached' })
   assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), 1)
+
+  await page.locator('.sidebar-settings-trigger').click()
+  await page.getByRole('navigation', { name: 'Desktop settings' }).waitFor()
+  await showBrowser()
+  const fullBrowser = page.locator('.browser-fallback')
+  const fullAddress = fullBrowser.getByRole('textbox', { name: 'Address', exact: true })
+  await fullAddress.fill(origin + '/long-title')
+  await fullAddress.press('Enter')
+  const fullTab = fullBrowser.getByRole('tab', { name: longTitle, exact: true })
+  await fullTab.waitFor()
+  const fullView = await visibleContents()
+  assert.ok(fullView)
+  const expectToolbarTip = async text => {
+    const tip = page.getByRole('tooltip').filter({ hasText: text })
+    await tip.waitFor()
+    await tip.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+    assert.deepEqual(await visibleContents(), fullView, 'Toolbar tooltips must keep the native page attached')
+    const bounds = await tip.boundingBox()
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= fullView.bounds.y &&
+      bounds.x >= 0 && bounds.x + bounds.width <= fullView.bounds.width, 'The tooltip must fit above the page')
+    await page.keyboard.press('Escape')
+    await tip.waitFor({ state: 'hidden' })
+  }
+  const externalLabel = 'Open in system browser'
+  await fullBrowser.getByRole('button', { name: externalLabel, exact: true }).hover()
+  await expectToolbarTip(externalLabel)
+  await fullTab.focus()
+  await expectToolbarTip(longTitle)
   assert.deepEqual(errors, [])
   console.log('Passed chat link, isolated session, history, reload, new tabs, download, URL validation, resize and return to draft')
 } finally {

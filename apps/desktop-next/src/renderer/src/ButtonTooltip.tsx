@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { buttonTooltipPosition, type TooltipPosition } from './browserOcclusion'
+import { measureViewBounds } from './measureViewBounds'
 
 interface ActiveTooltip {
   target: HTMLElement
   text: string
-}
-
-interface TooltipPosition {
-  left: number
-  top: number
-  side: 'top' | 'bottom'
 }
 
 const compact = (value: string) => {
@@ -160,16 +156,11 @@ export function ButtonTooltip() {
     const tooltip = tooltipRef.current
     if (!active || !tooltip || !active.target.isConnected) return
 
-    const anchor = active.target.getBoundingClientRect()
-    const width = tooltip.offsetWidth
-    const height = tooltip.offsetHeight
-    const gap = 9
-    const edge = 8
-    const centered = anchor.left + anchor.width / 2 - width / 2
-    const left = Math.min(Math.max(centered, edge), window.innerWidth - width - edge)
-    const hasRoomAbove = anchor.top >= height + gap + edge
-    const top = hasRoomAbove ? anchor.top - height - gap : anchor.bottom + gap
-    setPosition({ left, top, side: hasRoomAbove ? 'top' : 'bottom' })
+    const browser = document.querySelector<HTMLElement>('.browser-viewport')
+    setPosition(buttonTooltipPosition(
+      active.target.getBoundingClientRect(), tooltip.offsetWidth, tooltip.offsetHeight,
+      window.innerWidth, browser && measureViewBounds(browser),
+    ))
   }, [active])
 
   if (!active) return null
@@ -179,6 +170,7 @@ export function ButtonTooltip() {
       ref={tooltipRef}
       id={tooltipId}
       role="tooltip"
+      data-browser-toolbar={active.target.closest('.browser-fallback') ? '' : undefined}
       className={`button-tooltip${position ? ` is-ready is-${position.side}` : ''}`}
       style={position ? { left: position.left, top: position.top } : undefined}
     >

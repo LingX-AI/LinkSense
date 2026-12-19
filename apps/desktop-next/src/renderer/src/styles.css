@@ -192,6 +192,10 @@ textarea:focus-visible {
   opacity: 0;
   visibility: hidden;
 }
+/* Long tab titles have only the two toolbar rows above a full-width native page. */
+.button-tooltip[data-browser-toolbar] {
+  max-width: min(36em, calc(100vw - 16px));
+}
 .button-tooltip.is-ready {
   visibility: visible;
   animation: button-tooltip-in 0.13s cubic-bezier(0.2, 0.75, 0.25, 1) forwards;
