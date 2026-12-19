@@ -31,7 +31,9 @@ export {
 } from "./versions.js";
 export { openPiSession } from "./pi-session.js";
 
-export type { HarnessTurn, HarnessTurnEvent } from "./harness-v2-session.js";
+export { readLinkedHarnessSkills, readProjectHarnessSkills } from "./desktop-skills.js";
+export { connectHarnessMcpTools, type HarnessMcpServer } from "./core-mcp-tools.js";
+export type { HarnessPrompt, HarnessToolApproval, HarnessTurn, HarnessTurnEvent, SessionInput } from "./harness-v2-session.js";
 export type { HarnessV2 } from "@ai-sdk/harness";
 export type { CodexHarnessSettings } from "@ai-sdk/harness-codex";
 export type { PiHarnessSettings } from "@ai-sdk/harness-pi";

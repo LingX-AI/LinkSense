@@ -1,0 +1,28 @@
+.thread-message[data-thread-anchor] {
+  content-visibility: visible;
+}
+
+.thread-window-more {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-anchor: none;
+}
+
+.thread-window-more:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.thread-window-more:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: -2px;
+}
+.thread-shell .thread:focus { outline: none; }

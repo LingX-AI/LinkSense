@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import type { AiHarnessKind, RunnerHarnessTurnEvent } from "@linksense/shared";
+import { harnessToolActivityKind, type AiHarnessKind, type RunnerHarnessTurnEvent } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -13,7 +13,6 @@ import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   maxHarnessTextCharacters,
-  toolActivityKind,
   type HarnessChildInput,
   type HarnessChildOutput,
 } from "../src/harness/protocol.js";
@@ -380,7 +379,7 @@ it("preserves the previous completed checkpoint after rejecting a Pi compact", a
   );
 });
 
-it.each(["pi", "ai-sdk"] as const)("delivers %s steering once, guards identities, and settles the durable receipt only on a live child acknowledgement", async (harness) => {
+it.each(["pi", "ai-sdk", "claude"] as const)("delivers %s steering once, guards identities, and settles the durable receipt only on a live child acknowledgement", async (harness) => {
   const { input, runtime, children, createRuntime, workspaceManager } = await fixture({ harness });
   const operationId = randomUUID();
   const steer = { ...input, text: "private steering message", operationId };
@@ -426,8 +425,8 @@ it.each(["pi", "ai-sdk"] as const)("delivers %s steering once, guards identities
   expect(children).toHaveLength(1);
 });
 
-it("can interrupt a Pi turn while a steering write is stalled without replaying or acknowledging it", async () => {
-  const { input, runtime, children } = await fixture();
+it.each(["pi", "claude"] as const)("can interrupt a %s turn while a steering write is stalled without replaying or acknowledging it", async (harness) => {
+  const { input, runtime, children } = await fixture({ harness });
   const operationId = randomUUID();
   const blocked = deferred<void>();
   await runtime.beginStartOperation(input);
@@ -458,6 +457,8 @@ it.each([
   { harness: "pi", mode: { goal: { objective: "finish" } } },
   { harness: "ai-sdk", mode: { collaborationMode: "plan" } },
   { harness: "ai-sdk", mode: { goal: { objective: "finish" } } },
+  { harness: "claude", mode: { collaborationMode: "plan" } },
+  { harness: "claude", mode: { goal: { objective: "finish" } } },
   { harness: "dsh", mode: {} },
 ] as const)("does not steer $harness in an unsupported turn $mode", async ({ harness, mode }) => {
   const { input, runtime, children } = await fixture({ harness });
@@ -610,10 +611,21 @@ it.each([
   ["edit", "write"],
   ["grep", "search"],
   ["glob", "search"],
+  ["shell", "command"],
+  ["webSearch", "search"],
+  ["webFetch", "read"],
+  ["Bash", "command"],
+  ["listDirectory", "read"],
+  ["mcp__private__Read", "other"],
   ["unknown", "other"],
   ["constructor", "other"],
 ] as const)("classifies native %s calls as %s without exposing tool arguments", (tool, kind) => {
-  expect(toolActivityKind(tool)).toBe(kind);
+  expect(harnessToolActivityKind(tool)).toBe(kind);
+});
+
+it("prefers a known canonical tool kind and falls back to the native name", () => {
+  expect(harnessToolActivityKind("Read", "shell")).toBe("command");
+  expect(harnessToolActivityKind("Read", "unknown")).toBe("read");
 });
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {

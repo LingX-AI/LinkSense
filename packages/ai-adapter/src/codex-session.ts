@@ -22,6 +22,7 @@ import {
   type SessionInput,
 } from "./harness-v2-session.js";
 import { createWorkspaceSandbox } from "./workspace-sandbox.js";
+import { fromWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 export type CodexSessionInput = SessionInput & {
   instructions?: string;
@@ -84,7 +85,7 @@ async function createCodexFileReader(
     ...sandbox,
     async readTextFile({ path, abortSignal }) {
       abortSignal?.throwIfAborted();
-      const absolute = resolve(workspace, path);
+      const absolute = resolve(workspace, process.platform === "win32" ? fromWindowsSandboxPath(path) : path);
       const fromWorkspace = relative(workspace, absolute);
       let target = attachments.get(absolute);
       if (!target && isWithinRoot(fromWorkspace)) target = resolve(realWorkspace, fromWorkspace);
@@ -166,6 +167,7 @@ export async function openCodexSession(
         ? {}
         : {
             processEnvironment: {
+              ...input.host?.environment,
               HOME: configuration.runtimeHome,
             },
           }),
@@ -176,6 +178,7 @@ export async function openCodexSession(
               configuration.inheritProcessEnvironment,
           }),
       modelGatewayBaseUrl: gatewayBaseUrl,
+      bashPath: input.host?.bashPath,
       ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
     },
   );
@@ -197,8 +200,12 @@ export async function openCodexSession(
     (contextWindow === undefined ? undefined : modelAutoCompactTokenLimitFor(contextWindow));
   const codexSettings: CodexHarnessSettings = {
     webSearch: false,
-    ...(contextWindow === undefined && limit === undefined ? {} : {
+    ...(contextWindow === undefined && limit === undefined && !configuration.disableBuiltinTools ? {} : {
       codexConfig: {
+        ...(configuration.disableBuiltinTools && {
+          "features.shell_tool": false,
+          "features.shell_snapshot": false,
+        }),
         ...(contextWindow === undefined ? {} : { model_context_window: contextWindow }),
         ...(limit === undefined ? {} : {
           model_auto_compact_token_limit: limit,
@@ -241,10 +248,11 @@ export async function openCodexSession(
         getSandboxSession: async () => sandbox,
         ...(configuration.instructions && { instructions: configuration.instructions }),
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: { ...mcpTools, ...readTools },
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

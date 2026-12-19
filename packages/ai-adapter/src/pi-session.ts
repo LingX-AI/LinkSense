@@ -35,7 +35,11 @@ export async function openPiSession(
   if (planning && configuration.goal) {
     throw unsupported("A Pi planning turn cannot execute a goal");
   }
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), });
   return openHarnessV2Session({
     harnessId: "pi",
     configuration,
@@ -63,9 +67,9 @@ export async function openPiSession(
             models: [{
               id: model,
               name: model,
-              reasoning: true,
+              reasoning: input.host ? reasoningEffort !== undefined : true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
-              input: ["text"],
+              input: input.host?.imageInput ? ["text", "image"] : ["text"],
               contextWindow: contextWindow ?? 128_000,
               maxTokens: 16_384,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -82,11 +86,12 @@ export async function openPiSession(
           env: { OPENAI_API_KEY: gatewayToken, OPENAI_BASE_URL: gatewayBaseUrl },
         },
         model: `linksense/${model}`,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

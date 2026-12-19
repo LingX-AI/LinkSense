@@ -86,13 +86,13 @@ export async function probePersonalStdioMcp(input: {
   timeout.unref();
   try {
     await client.connect(clientTransport, { signal: controller.signal });
-    const tools = await client.listTools(undefined, {
-      signal: controller.signal,
-    });
+    const { listMcpTools } = await import("@linksense/ai-adapter/core-mcp-tools");
+    const serverName = client.getServerVersion()?.name ?? "stdio-mcp";
+    const tools = await listMcpTools(client, serverName, controller.signal);
     return {
-      serverName: client.getServerVersion()?.name ?? "stdio-mcp",
+      serverName,
       protocolVersion,
-      toolCount: tools.tools.length,
+      toolCount: tools.length,
     };
   } finally {
     clearTimeout(timeout);

@@ -20,7 +20,16 @@ export type LocalConversationDraft = Readonly<{
   idempotencyKey?: string
 }>
 
-type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
+export type ConversationDraftStorage = Pick<
+  Storage,
+  "getItem" | "setItem" | "removeItem"
+>
+
+export const browserConversationDraftStorage: ConversationDraftStorage = {
+  getItem: (key) => window.localStorage.getItem(key),
+  setItem: (key, value) => window.localStorage.setItem(key, value),
+  removeItem: (key) => window.localStorage.removeItem(key),
+}
 
 export const EMPTY_LOCAL_CONVERSATION_DRAFT: LocalConversationDraft = {
   input: "",
@@ -36,7 +45,7 @@ export function localConversationDraftStorageKey(
 }
 
 export function readLocalConversationDraft(
-  storage: DraftStorage,
+  storage: ConversationDraftStorage,
   userId: string,
   conversationScope: string
 ): LocalConversationDraft {
@@ -71,7 +80,7 @@ export function readLocalConversationDraft(
 }
 
 export function writeLocalConversationDraft(
-  storage: DraftStorage,
+  storage: ConversationDraftStorage,
   userId: string,
   conversationScope: string,
   draft: LocalConversationDraft
@@ -123,7 +132,7 @@ export function writeLocalConversationDraft(
 }
 
 export function consumeAcceptedLocalConversationDraft(
-  storage: DraftStorage,
+  storage: ConversationDraftStorage,
   userId: string,
   conversationScope: string,
   acceptedKeys: readonly (string | null | undefined)[]
@@ -136,7 +145,7 @@ export function consumeAcceptedLocalConversationDraft(
 }
 
 export function clearLocalConversationDraft(
-  storage: DraftStorage,
+  storage: ConversationDraftStorage,
   userId: string,
   conversationScope: string
 ): void {

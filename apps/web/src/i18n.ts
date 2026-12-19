@@ -1,4 +1,5 @@
 import { workspaceUiDemoMessages } from "@/features/ui-demo/messages"
+import { isDesktopEditor } from "@/app/desktop-editor"
 import { browserPanelMessages } from "@/features/browser-panel/messages"
 import { monitoringMessages } from "@/features/automations/monitoring-messages"
 import { automationNotificationMessages } from "@/features/conversations/automation-notification-messages"
@@ -27,6 +28,8 @@ import { workspaceHomeMessages } from "@/features/conversations/workspace-home-m
 import { settingsInterfaceMessages } from "@/components/settings/interface-messages"
 import { privacyMaskingRuleMessages } from "@/features/privacy-masking/rule-messages"
 import { adminConnectionMessages } from "@/features/connections/admin-messages"
+import { desktopHandoffMessages } from "@/features/desktop-handoff/messages"
+import { desktopLoginMessages } from "@/features/desktop-login/messages"
 import { organizationMemoryMessages } from "@/features/organization-memory/messages"
 
 export const supportedLanguages = supportedLocales
@@ -99,6 +102,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["zh-CN"],
         workspaceUiDemo: workspaceUiDemoMessages["zh-CN"],
         organizationMemory: organizationMemoryMessages["zh-CN"],
+        desktopHandoff: desktopHandoffMessages["zh-CN"],
+        desktopLogin: desktopLoginMessages["zh-CN"],
         auditValues: auditTranslationResource("zh-CN"),
       },
     },
@@ -121,6 +126,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["en-US"],
         workspaceUiDemo: workspaceUiDemoMessages["en-US"],
         organizationMemory: organizationMemoryMessages["en-US"],
+        desktopHandoff: desktopHandoffMessages["en-US"],
+        desktopLogin: desktopLoginMessages["en-US"],
         auditValues: auditTranslationResource("en-US"),
       },
     },
@@ -143,6 +150,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["es-ES"],
         workspaceUiDemo: workspaceUiDemoMessages["es-ES"],
         organizationMemory: organizationMemoryMessages["es-ES"],
+        desktopHandoff: desktopHandoffMessages["es-ES"],
+        desktopLogin: desktopLoginMessages["es-ES"],
         auditValues: auditTranslationResource("es-ES"),
       },
     },
@@ -165,6 +174,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["pt-BR"],
         workspaceUiDemo: workspaceUiDemoMessages["pt-BR"],
         organizationMemory: organizationMemoryMessages["pt-BR"],
+        desktopHandoff: desktopHandoffMessages["pt-BR"],
+        desktopLogin: desktopLoginMessages["pt-BR"],
         auditValues: auditTranslationResource("pt-BR"),
       },
     },
@@ -187,6 +198,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["fr-FR"],
         workspaceUiDemo: workspaceUiDemoMessages["fr-FR"],
         organizationMemory: organizationMemoryMessages["fr-FR"],
+        desktopHandoff: desktopHandoffMessages["fr-FR"],
+        desktopLogin: desktopLoginMessages["fr-FR"],
         auditValues: auditTranslationResource("fr-FR"),
       },
     },
@@ -209,6 +222,8 @@ void i18n.use(initReactI18next).init({
         onboarding: onboardingMessages["ja-JP"],
         workspaceUiDemo: workspaceUiDemoMessages["ja-JP"],
         organizationMemory: organizationMemoryMessages["ja-JP"],
+        desktopHandoff: desktopHandoffMessages["ja-JP"],
+        desktopLogin: desktopLoginMessages["ja-JP"],
         auditValues: auditTranslationResource("ja-JP"),
       },
     },
@@ -232,6 +247,14 @@ i18n.on("languageChanged", (language) => {
 document.documentElement.lang =
   normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
 
+type NativeLanguageSync = (language: SupportedLanguage) => void
+let nativeLanguageSync: NativeLanguageSync | null = null
+let appLanguageRevision = 0
+
+export function setNativeLanguageSync(handler: NativeLanguageSync | null) {
+  nativeLanguageSync = handler
+}
+
 async function changeDisplayedLanguage(language: SupportedLanguage) {
   const currentLanguage = normalizeLanguage(
     i18n.language ?? i18n.resolvedLanguage
@@ -245,15 +268,31 @@ async function changeDisplayedLanguage(language: SupportedLanguage) {
 
 export async function setAppLanguage(
   language: SupportedLanguage,
-  options: { persist?: boolean } = {}
+  options: { persist?: boolean; userInitiated?: boolean } = {}
 ) {
+  // Session restoration and background profile refreshes supply the account
+  // locale. Keep the host's language until the user explicitly picks another.
+  if (
+    options.persist !== false &&
+    !options.userInitiated &&
+    isDesktopEditor(window.location.pathname)
+  ) {
+    const preferred = getStoredLanguagePreference()
+    if (preferred) return changeDisplayedLanguage(preferred)
+  }
+  const revision =
+    options.persist === false || nativeLanguageSync === null
+      ? null
+      : ++appLanguageRevision
   await changeDisplayedLanguage(language)
   if (options.persist === false) return
+  if (revision !== null && revision !== appLanguageRevision) return
   try {
     window.localStorage?.setItem(LANGUAGE_STORAGE_KEY, language)
   } catch {
     // Language switching remains available when browser storage is disabled.
   }
+  nativeLanguageSync?.(language)
 }
 
 export function getStoredLanguagePreference(): SupportedLanguage | null {

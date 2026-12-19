@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { CodexHostClient } from '../src/main/codex-host.ts'
+import { codexHomePath, runtimeHomePath } from '../src/main/desktop-paths.ts'
+import { LocalCapabilities } from '../src/main/local-capabilities.ts'
+import { mcpConfigForSession } from '../src/main/local-mcp.ts'
+import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
+import { array, object } from '../src/main/runtime/protocol.ts'
+
+async function fixture(t: TestContext) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'linksense-sources-')))
+  const dataDir = path.join(root, 'data')
+  const home = path.join(root, 'user')
+  const paths = { dataDir, home, codex: path.join(home, '.codex'), claude: path.join(home, '.claude') }
+  const privateHome = runtimeHomePath(dataDir)
+  const privateCodex = codexHomePath(dataDir)
+  const imports = path.join(privateCodex, 'skills')
+  const config = path.join(paths.codex, 'config.toml')
+  const env = { ...process.env, HOME: privateHome, USERPROFILE: privateHome, CODEX_HOME: privateCodex }
+  delete env.LINKSENSE_CODEX_BIN
+  const host = new CodexHostClient()
+  host.setEnvironment(env)
+  t.after(async () => {
+    host.kill()
+    await rm(root, { recursive: true, force: true, maxRetries: 4 })
+  })
+  for (const dir of [home, paths.codex, paths.claude, privateHome, privateCodex]) await mkdir(dir, { recursive: true })
+  const library = new LocalCapabilities(paths, host)
+  const list = () => library.list(privateHome)
+  async function skill(folder: string, name: string) {
+    const directory = path.join(folder, 'skills', name)
+    await mkdir(directory, { recursive: true })
+    await writeFile(path.join(directory, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Local fixture\n---\n# Test\n')
+    return directory
+  }
+  return { paths, home, config, imports, library, list, skill, env, privateHome, host }
+}
+
+test('inventory can start after the missing CLI becomes available without restarting the desktop', async t => {
+  const { host, env } = await fixture(t)
+  host.setEnvironment({ ...env, LINKSENSE_MANAGED_CLIS: '1' })
+  await assert.rejects(host.request('app/installed'), /RUNTIME_UNAVAILABLE/)
+  host.setEnvironment(env)
+  assert.ok(await host.request('app/installed', { forceRefresh: false }))
+})
+
+test('global and agent skills share one row per real folder, link into the host, toggle and unlink safely', async t => {
+  const { paths, home, imports, list, skill, library, privateHome, host } = await fixture(t)
+  const global = await skill(path.join(home, '.agents'), 'shared-sample')
+  const specific = await skill(paths.codex, 'codex-sample')
+  await mkdir(path.join(paths.claude, 'skills'))
+  await symlink(global, path.join(paths.claude, 'skills', 'alias'), 'junction')
+  await symlink(path.join(home, 'missing'), path.join(paths.claude, 'skills', 'broken'), 'junction')
+  if (process.platform !== 'win32') await symlink('loop', path.join(paths.claude, 'skills', 'loop'), 'dir')
+  const before = await list()
+  assert.equal(before.incomplete, false)
+  const shared = before.skills.filter(s => s.name === 'shared-sample')
+  assert.equal(shared.length, 1)
+  assert.deepEqual(shared[0].sources, ['global', 'claude'])
+  const item = before.skills.find(s => s.name === 'codex-sample')!
+  assert.equal(item.state, 'available')
+  assert.ok(!JSON.stringify(before).includes(home))
+  const active = async () => JSON.stringify(await host.request('skills/list', { cwds: [privateHome], forceReload: true }))
+  assert.doesNotMatch(await active(), /shared-sample|codex-sample/)
+  await assert.rejects(library.setLinked('../other', true))
+  await library.setLinked(item.id, true)
+  const files = (await readdir(imports)).filter(name => name.startsWith('linksense-'))
+  assert.equal(files.length, 1)
+  const link = path.join(imports, files[0])
+  assert.equal(await realpath(link), specific)
+  assert.match(await active(), /codex-sample/)
+  const linked = (await list()).skills.find(s => s.id === item.id)!
+  assert.equal(linked.state, 'linked')
+  await library.setEnabled(item.id, false)
+  assert.equal((await list()).skills.find(s => s.id === item.id)?.enabled, false)
+  await library.setEnabled(item.id, true)
+  await library.setLinked(item.id, false)
+  assert.doesNotMatch(await active(), /codex-sample/)
+  assert.ok((await stat(path.join(specific, 'SKILL.md'))).isFile())
+  await list()
+  await library.setLinked(item.id, true)
+  await list()
+  await unlink(link)
+  await mkdir(link)
+  await assert.rejects(library.setLinked(item.id, false))
+  assert.ok((await stat(link)).isDirectory())
+})
+
+test('a missing source can be unlinked, but a native or conflicting skill is never overwritten', async t => {
+  const { paths, imports, skill, library, list } = await fixture(t)
+  await skill(paths.codex, 'taken')
+  await skill(codexHomePath(paths.dataDir), 'taken')
+  const target = await skill(paths.claude, 'temporary')
+  const before = await list()
+  const blocked = before.skills.find(s => s.name === 'taken' && s.sources.includes('codex'))!
+  assert.equal(blocked.state, 'conflict')
+  await assert.rejects(library.setLinked(blocked.id, true))
+  const id = before.skills.find(s => s.name === 'temporary')!.id
+  await library.setLinked(id, true)
+  await rm(target, { recursive: true })
+  assert.equal((await list()).skills.find(s => s.id === id)?.state, 'missing')
+  await library.setLinked(id, false)
+  assert.ok((await stat(path.join(imports, 'taken', 'SKILL.md'))).isFile())
+})
+
+test('MCP uses a per-server reference, rejects changed settings and never exports credentials', async t => {
+  const { home, config, paths, list, library } = await fixture(t)
+  const original = '[mcp_servers.local_example]\ncommand="service"\nargs=["private-argument"]\n[mcp_servers.local_example.env]\nEXAMPLE="private-value"\n'
+  await writeFile(config, original)
+  await writeFile(path.join(home, '.claude.json'), JSON.stringify({
+    mcpServers: {
+      local_example: { command: 'alternative' },
+      remote: { type: 'http', url: 'https://example.org/private-url', headers: { Authorization: 'private-header' } },
+      linksense_computer: { command: 'forbidden' }, off: { command: 'skip', disabled: true },
+      unsafe: { command: 'skip', env_vars: ['LINKSENSE_MODEL_API_KEY'] },
+      obsolete: { type: 'sse', url: 'https://example.org' },
+    },
+    projects: { other: { mcpServers: { notGlobal: { command: 'never' } } } },
+  }))
+  const before = await list()
+  assert.doesNotMatch(JSON.stringify(before), /private-|notGlobal|forbidden/)
+  assert.deepEqual(await mcpConfigForSession(paths), {})
+  for (const name of ['linksense_computer', 'off', 'unsafe', 'obsolete']) {
+    const server = before.mcpServers.find(s => s.name === name)
+    assert.notEqual(server?.state, 'available')
+    if (server) await assert.rejects(library.setLinked(server.id, true))
+  }
+  const item = before.mcpServers.find(s => s.name === 'local_example' && s.sources.includes('codex'))!
+  await library.setLinked(item.id, true)
+  const after = await list()
+  const conflict = after.mcpServers.find(s => s.name === 'local_example' && s.sources.includes('claude'))!
+  assert.equal(conflict.state, 'conflict')
+  await assert.rejects(library.setLinked(conflict.id, true))
+  const remote = after.mcpServers.find(s => s.name === 'remote')!
+  await library.setLinked(remote.id, true)
+  const resolved = await mcpConfigForSession(paths)
+  assert.equal(object(resolved['mcp_servers.remote'].http_headers).Authorization, 'private-header')
+  assert.deepEqual(resolved['mcp_servers.local_example'].args, ['private-argument'])
+  assert.equal(resolved['mcp_servers.local_example'].default_tools_approval_mode, 'prompt')
+  const stored = await readFile(path.join(paths.dataDir, 'mcp-links.json'), 'utf8')
+  assert.doesNotMatch(stored, /private-|service|example.org/)
+  await list()
+  await library.setEnabled(item.id, false)
+  const paused = await mcpConfigForSession(paths)
+  assert.ok(!('mcp_servers.local_example' in paused))
+  assert.ok('mcp_servers.remote' in paused)
+  assert.equal((await list()).mcpServers.find(s => s.id === item.id)?.enabled, false)
+  await library.setEnabled(item.id, true)
+  assert.ok('mcp_servers.local_example' in await mcpConfigForSession(paths))
+  await writeFile(config, original.replace('service', 'changed'))
+  assert.equal((await list()).mcpServers.find(s => s.id === item.id)?.state, 'changed')
+  assert.ok(!('mcp_servers.local_example' in await mcpConfigForSession(paths)))
+  await library.setLinked(item.id, false)
+  await unlink(path.join(home, '.claude.json'))
+  assert.deepEqual(await mcpConfigForSession(paths), {})
+  assert.equal((await list()).mcpServers.find(s => s.id === remote.id)?.state, 'missing')
+  await library.setLinked(remote.id, false)
+  assert.equal(await readFile(config, 'utf8'), original.replace('service', 'changed'))
+})
+
+test('invalid sources do not leak data or block other sources, and edits during review cancel the import', async t => {
+  const { paths, home, config, library, list } = await fixture(t)
+  await writeFile(config, '[malformed-private-setting')
+  const file = path.join(home, '.mcp.json')
+  await writeFile(file, JSON.stringify({ mcpServers: { global_sample: { command: 'example' } } }))
+  const data = await list()
+  assert.equal(data.incomplete, true)
+  assert.doesNotMatch(JSON.stringify(data), /malformed-private/)
+  const candidate = data.mcpServers.find(server => server.name === 'global_sample')!
+  assert.deepEqual(candidate.sources, ['global'])
+  await writeFile(file, JSON.stringify({ mcpServers: { global_sample: { command: 'different' } } }))
+  await assert.rejects(library.setLinked(candidate.id, true))
+  assert.deepEqual(await mcpConfigForSession(paths), {})
+})
+
+test('native Codex connects to an imported stdio MCP only when opening a local thread', async t => {
+  const { privateHome, env, paths, config, list, library } = await fixture(t)
+  const script = path.join(import.meta.dirname, 'localMcpFixture.mjs')
+  await writeFile(config, '[mcp_servers.sample]\ncommand=' + JSON.stringify(process.execPath) + '\nargs=[' + JSON.stringify(script) + ']\n')
+  const item = (await list()).mcpServers.find(s => s.name === 'sample')!
+  await library.setLinked(item.id, true)
+  const rpc = new JsonRpcProcess(process.execPath, ['node_modules/@openai/codex/bin/codex.js', 'app-server'], () => {}, () => {}, env)
+  t.after(() => rpc.close())
+  await rpc.request('initialize', { clientInfo: { name: 'linksense', version: '1' }, capabilities: { experimentalApi: true } })
+  rpc.send({ method: 'initialized' })
+  const { thread } = await rpc.request('thread/start', { cwd: privateHome, config: await mcpConfigForSession(paths) })
+  const result = await rpc.request('mcpServerStatus/list', { threadId: object(thread).id })
+  const sample = array(result.data).find(server => server.name === 'sample')
+  assert.equal(sample?.runtimeStatus, 'connected')
+  assert.deepEqual(Object.keys(object(sample?.tools)), ['hello'])
+})

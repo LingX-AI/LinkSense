@@ -25,6 +25,7 @@ import {
   SettingsFieldGroup,
   SettingsFieldRow,
 } from "@/components/forms/form-field";
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { SettingsSectionHeader } from "@/components/settings/settings-section-header";
 import { Button } from "@/components/ui/button";
@@ -236,6 +237,7 @@ export function PrivacyMaskingSettingsPage() {
 
   return (
     <form className="settings-page" method="post" noValidate onSubmit={save} aria-labelledby="privacy-masking-title">
+      <SettingsLeaveDialog dirty={dirty} pending={mutation.isPending} />
       <header className="settings-page-header">
         <h1 id="privacy-masking-title" className="text-pretty">{t("settings.privacyMasking")}</h1>
         <p className="text-pretty">

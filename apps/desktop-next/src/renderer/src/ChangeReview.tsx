@@ -1,0 +1,397 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowUpRight, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { artifactName } from './artifactPresentation'
+import { changeStats, reviewDiffRows, type ChangedFile, type RecordedEdit } from './fileChanges'
+import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } from './previewRevision'
+import { composerShortcut } from './useComposer'
+import './changeReview.css'
+
+const operations = { add: FilePlus2, delete: FileMinus2, rename: FileSymlink, update: FileDiff, write: FileDiff }
+const FILE_PAGE = 32
+const LINE_PAGE = 400
+type CommentTarget = Omit<DiffComment, 'feedback'> & { key: string }
+
+function displayPath(path: string, root?: string | null) {
+  const value = path.replaceAll('\\', '/')
+  const prefix = root?.replaceAll('\\', '/').replace(/\/$/, '')
+  return prefix && value.startsWith(prefix + '/') ? value.slice(prefix.length + 1) : value
+}
+
+export function ChangeCounts({ files, showPartial = false }: { files: readonly ChangedFile[]; showPartial?: boolean }) {
+  const { t, i18n } = useTranslation()
+  const stats = changeStats(files)
+  if (!stats.known) return null
+  const added = stats.added.toLocaleString(i18n.resolvedLanguage)
+  const removed = stats.removed.toLocaleString(i18n.resolvedLanguage)
+  const label = t(stats.partial ? 'changeReview.knownLineCounts' : 'changeReview.lineCounts', { added, removed })
+  return (
+    <span className="change-counts" title={label}>
+      <span className="change-sr-only">{label}</span>
+      {stats.partial && showPartial && <span className="change-counts-partial" aria-hidden="true">{t('changeReview.known')}</span>}
+      <span className="change-count-add" aria-hidden="true">+{added}</span>
+      <span className="change-count-delete" aria-hidden="true">−{removed}</span>
+    </span>
+  )
+}
+
+export function ChangedFileButton({ file, project, selected, onClick }: {
+  file: ChangedFile
+  project?: string | null
+  selected?: boolean
+  onClick: (trigger: HTMLButtonElement) => void
+}) {
+  const { t } = useTranslation()
+  const { operation } = file.latest
+  const Icon = operations[operation]
+  const name = artifactName({ path: file.path })
+  const path = displayPath(file.path, project)
+  return (
+    <button type="button" className="change-file-row" aria-current={selected || undefined}
+      title={file.path} onClick={event => onClick(event.currentTarget)}>
+      <Icon size={15} className={`change-operation-${operation}`} aria-hidden="true" />
+      <span className="change-file-label">
+        <bdi>{name}</bdi>
+        {path !== name && <bdi className="change-file-folder">{path.slice(0, path.lastIndexOf('/')) || '/'}</bdi>}
+      </span>
+      <span className="change-sr-only">{t(`changeReview.operation.${operation}`)}</span>
+      <ChangeCounts files={[file]} />
+    </button>
+  )
+}
+
+export function MessageChanges({ files, project, openable, onOpenFile, onAddReview, onOpenChanges }: {
+  files: ChangedFile[]
+  project?: string | null
+  openable: ReadonlySet<string>
+  onOpenFile?: (path: string) => void
+  onAddReview?: (request: string) => void
+  onOpenChanges?: (path: string | undefined, trigger: HTMLButtonElement) => void
+}) {
+  const { t } = useTranslation()
+  const [reviewFiles, setReviewFiles] = useState<ChangedFile[] | null>(null)
+  if (!files.length) return null
+  return (
+    <div className="message-change-review">
+      <button type="button" className="change-summary" aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
+        if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
+        else setReviewFiles(files)
+      }}>
+        <span className="change-summary-icon"><FileDiff size={16} aria-hidden="true" /></span>
+        <span className="change-summary-title">{t('changeReview.files', { count: files.length })}</span>
+        <ChangeCounts files={files} showPartial />
+        <ChevronRight size={15} className="change-summary-arrow" aria-hidden="true" />
+      </button>
+      {onOpenChanges && <div className="message-change-files">
+        {files.slice(0, 5).map(file => <ChangedFileButton key={file.path} file={file} project={project}
+          onClick={trigger => onOpenChanges(file.path, trigger)} />)}
+      </div>}
+      {reviewFiles && <ChangeReviewDialog files={reviewFiles} project={project} openable={openable}
+        onOpenFile={onOpenFile} onAddReview={onAddReview} onClose={() => setReviewFiles(null)} />}
+    </div>
+  )
+}
+
+interface ReviewProps {
+  files: ChangedFile[]
+  initialPath?: string
+  project?: string | null
+  openable: ReadonlySet<string>
+  onOpenFile?: (path: string) => void
+  onAddReview?: (request: string) => void
+}
+
+export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
+  onClose: (returnFocus: boolean) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const transferred = useRef(false)
+  // Keep the window dimensions steady while moving between files.
+  const [compact] = useState(() => props.files.length <= 5 && props.files.every(file => file.edits.every(item =>
+    (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (element && !element.open) element.showModal()
+  }, [])
+  return createPortal(
+    <dialog className="change-dialog" data-compact={compact || undefined} ref={dialog} aria-labelledby={titleId}
+      onClose={() => onClose(!transferred.current)}>
+      <ChangeReviewContent {...props} titleId={titleId} onClose={() => dialog.current?.close()}
+        onOpenFile={props.onOpenFile && (path => { dialog.current?.close(); props.onOpenFile?.(path) })}
+        onAddReview={props.onAddReview && (request => {
+          transferred.current = true
+          dialog.current?.close()
+          props.onAddReview?.(request)
+        })} />
+    </dialog>, document.body,
+  )
+}
+
+export function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, titleId, onClose }: ReviewProps & {
+  titleId?: string
+  onClose?: () => void
+}) {
+  const { t } = useTranslation()
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState(() => initialPath ??
+    files.find(file => file.latest.operation !== 'delete' && file.latest.diff?.hunks.length)?.path ?? files[0]?.path)
+  const [fileLimit, setFileLimit] = useState(() => Math.max(FILE_PAGE, files.findIndex(file => file.path === initialPath) + 1))
+  const [editOffset, setEditOffset] = useState(0)
+  const [wrap, setWrap] = useState(false)
+  const [comments, setComments] = useState(() => new Map<string, DiffComment>())
+  const [editing, setEditing] = useState<{ target: CommentTarget; button: HTMLButtonElement } | null>(null)
+  const [showFiles, setShowFiles] = useState(true)
+  const selected = files.find(file => file.path === selection) ?? files[0]
+  const editIndex = selected ? Math.max(0, selected.edits.length - editOffset - 1) : 0
+  const edit = selected?.edits[editIndex]
+  const docked = !onClose
+  useLayoutEffect(() => {
+    if (docked && !document.activeElement?.closest('.workbench-header')) {
+      contentRef.current?.focus({ preventScroll: true })
+    }
+  }, [docked])
+
+  if (!selected || !edit) return null
+  const fileTitle = displayPath(edit.path, project)
+  const sourceAvailable = selected.latest.operation !== 'delete' && openable.has(selected.path) && onOpenFile
+  const editKey = JSON.stringify([selected.path, editIndex])
+  function closeEditor() {
+    editing?.button.focus({ preventScroll: true })
+    setEditing(null)
+  }
+  function saveComment(target: CommentTarget, feedback: string | null) {
+    setComments(current => {
+      const updated = new Map(current)
+      if (feedback === null) updated.delete(target.key)
+      else updated.set(target.key, { ...target, feedback })
+      return updated
+    })
+    closeEditor()
+  }
+  function addToDraft() {
+    if (!onAddReview) return
+    const request = diffReviewRequest(comments.values(), t)
+    if (!request) return
+    onAddReview(request)
+  }
+
+  return (
+    <div className="change-review-content" ref={contentRef} tabIndex={onClose ? undefined : -1}
+      onKeyDown={event => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Escape' && editing) {
+          event.preventDefault()
+          closeEditor()
+        }
+        if (event.key === 'Enter' && !editing && comments.size && onAddReview &&
+            !event.repeat && !event.altKey && !event.shiftKey && event.metaKey !== event.ctrlKey) {
+          event.preventDefault()
+          addToDraft()
+        }
+      }}>
+      <header className="change-dialog-header">
+        <FileDiff size={17} aria-hidden="true" />
+        <h2 id={titleId}>{t('changeReview.title')}</h2>
+        <span className="change-dialog-file-count">{t('changeReview.files', { count: files.length })}</span>
+        <ChangeCounts files={files} showPartial />
+        {!onClose && <button type="button" className="icon-btn small change-toggle-files"
+          aria-label={t('changeReview.fileList')} title={t('changeReview.fileList')} aria-pressed={showFiles}
+          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></button>}
+        {onClose && <button type="button" className="icon-btn" aria-label={t('changeReview.close')} onClick={onClose}>
+          <X size={17} aria-hidden="true" />
+        </button>}
+      </header>
+      <div className="change-dialog-body" data-hide-files={!showFiles || undefined}>
+        {showFiles && <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>
+          {files.slice(0, fileLimit).map(file => (
+            <ChangedFileButton key={file.path} file={file} project={project} selected={file.path === selected.path} onClick={() => {
+              setSelection(file.path)
+              setEditOffset(0)
+            }} />
+          ))}
+          {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + FILE_PAGE)}>{t('workspace.more')}</button>}
+        </nav>}
+        <section className="change-detail" aria-label={fileTitle}>
+          <div className="change-detail-bar">
+            <div className="change-detail-heading">
+              <bdi title={`${edit.previousPath ? edit.previousPath + ' → ' : ''}${edit.path}`}>
+                {edit.previousPath && <><bdi>{displayPath(edit.previousPath, project)}</bdi> → </>}{fileTitle}
+              </bdi>
+              <span>{t(`changeReview.operation.${edit.operation}`)}</span>
+            </div>
+            {selected.edits.length > 1 && (
+              <div className="change-history-control" role="group" aria-label={t('changeReview.editHistory')}>
+                <button type="button" className="icon-btn small" aria-label={t('changeReview.previousEdit')}
+                  disabled={editIndex === 0} onClick={() => setEditOffset(offset => offset + 1)}><ChevronLeft size={15} aria-hidden="true" /></button>
+                <span aria-live="polite">{t('changeReview.editPosition', { position: editIndex + 1, total: selected.edits.length })}</span>
+                <button type="button" className="icon-btn small" aria-label={t('changeReview.nextEdit')}
+                  disabled={editIndex === selected.edits.length - 1} onClick={() => setEditOffset(offset => offset - 1)}><ChevronRight size={15} aria-hidden="true" /></button>
+              </div>
+            )}
+            {edit.diff && edit.diff.hunks.length > 0 && <button type="button" className="icon-btn small" aria-pressed={wrap}
+              aria-label={t('changeReview.wrap')} title={t('changeReview.wrap')} onClick={() => setWrap(!wrap)}>
+              <WrapText size={16} aria-hidden="true" />
+            </button>}
+            {sourceAvailable && <button type="button" className="icon-btn small"
+              aria-label={t('changeReview.openFile')} title={t('changeReview.openFile')} onClick={() =>
+                sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></button>}
+          </div>
+          <DiffContent key={editKey} editKey={editKey} edit={edit} wrap={wrap} project={project}
+            comments={comments} activeComment={editing?.target.key}
+            onComment={onAddReview && ((target, button) => { if (!editing) setEditing({ target, button }) })} />
+          {editing ? (
+            <DiffCommentEditor key={editing.target.key} target={editing.target}
+              saved={comments.get(editing.target.key)?.feedback} onCancel={closeEditor}
+              onSave={feedback => saveComment(editing.target, feedback)} />
+          ) : onAddReview && comments.size > 0 && (
+            <footer className="change-comment-footer">
+              <span role="status">{t('changeReview.comments', { count: comments.size })}</span>
+              <button type="button" className="settings-action settings-primary" aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={addToDraft}>{t('previewRevision.add')}</button>
+            </footer>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function DiffCommentEditor({ target, saved, onCancel, onSave }: {
+  target: CommentTarget
+  saved?: string
+  onCancel: () => void
+  onSave: (feedback: string | null) => void
+}) {
+  const { t } = useTranslation()
+  const input = useRef<HTMLTextAreaElement>(null)
+  const id = useId()
+  const [feedback, setFeedback] = useState(saved ?? '')
+  useLayoutEffect(() => { input.current?.focus({ preventScroll: true }) }, [])
+  return (
+    <form className="change-comment-editor" onSubmit={event => {
+      event.preventDefault()
+      if (feedback.trim()) onSave(feedback.trim())
+    }}>
+      <div className="change-comment-heading">
+        <label htmlFor={id}>{t('changeReview.commentLine', { line: diffLineLabel(target, t) })}</label>
+        <bdi title={target.file}>{target.file}</bdi>
+      </div>
+      <textarea id={id} ref={input} rows={2} required maxLength={feedbackLimit} value={feedback}
+        onChange={event => setFeedback(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (composerShortcut(event.nativeEvent) !== 'Enter') return
+          event.preventDefault()
+          event.currentTarget.form?.requestSubmit()
+        }} />
+      <div className="change-comment-actions">
+        {saved && <button type="button" className="btn change-comment-remove" onClick={() => onSave(null)}>
+          {t('changeReview.removeComment')}
+        </button>}
+        <button type="button" className="settings-action" onClick={onCancel}>{t('common.cancel')}</button>
+        <button type="submit" className="settings-action settings-primary" disabled={!feedback.trim()}>
+          {t(saved ? 'nav.save' : 'changeReview.addComment')}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function DiffContent({ editKey, edit, wrap, project, comments, activeComment, onComment }: {
+  editKey: string
+  edit: RecordedEdit
+  wrap: boolean
+  project?: string | null
+  comments: ReadonlyMap<string, DiffComment>
+  activeComment?: string
+  onComment?: (target: CommentTarget, button: HTMLButtonElement) => void
+}) {
+  const { t } = useTranslation()
+  const [limit, setLimit] = useState(LINE_PAGE)
+  const [focusedLine, setFocusedLine] = useState(0)
+  if (!edit.diff?.hunks.length) return (
+    <div className="change-diff-empty">
+      <span className="change-summary-icon"><FileDiff size={18} aria-hidden="true" /></span>
+      <p>{t(edit.diff ? 'changeReview.noLineChanges' : 'changeReview.unavailable')}</p>
+    </div>
+  )
+  let remaining = limit
+  const visible = []
+  for (const hunk of edit.diff.hunks) {
+    if (!remaining) break
+    const rows = reviewDiffRows(hunk, remaining)
+    if (rows.length) visible.push({ hunk, rows })
+    remaining -= rows.length
+  }
+  const total = edit.diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0)
+  const range = (start: number, lines: number) => lines === 0 ? `${Math.max(0, start - 1)},0` : `${start},${lines}`
+  let lineIndex = 0
+  return (
+    <div className="change-diff-scroll" tabIndex={0} role="region" aria-label={t('changeReview.diff')}
+      data-wrap={wrap ? 'on' : undefined}>
+      <table className="change-diff-table" dir="ltr" onKeyDown={event => {
+        if (!onComment || event.defaultPrevented || !(event.target instanceof HTMLButtonElement) ||
+            event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+            !event.target.classList.contains('change-comment-pick')) return
+        const direction = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+        if (!direction) return
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.change-comment-pick'))
+        event.preventDefault()
+        buttons[buttons.indexOf(event.target) + direction]?.focus()
+      }}>
+        <colgroup><col className="change-line-col" /><col className="change-line-col" /><col className="change-sign-col" /><col /></colgroup>
+        <thead className="change-sr-only"><tr>
+          <th scope="col">{t('changeReview.oldLine')}</th>
+          <th scope="col">{t('changeReview.newLine')}</th>
+          <th scope="col">{t('changeReview.change')}</th>
+          <th scope="col">{t('changeReview.code')}</th>
+        </tr></thead>
+        {visible.map(({ hunk, rows }) => (
+          <tbody key={`${hunk.oldStart}:${hunk.newStart}`}>
+            <tr className="change-diff-hunk"><td colSpan={4}>@@ -{range(hunk.oldStart, hunk.oldLines)} +{range(hunk.newStart, hunk.newLines)} @@</td></tr>
+            {rows.map((row, index) => {
+              const key = `${row.before}:${row.after}`
+              const line = row.after ?? row.before
+              const rowIndex = line === null ? -1 : lineIndex++
+              const sign = row.kind === 'add' ? '+' : row.kind === 'delete' ? '−' : row.kind === 'note' ? '\\' : ''
+              const target: CommentTarget | null = line === null || !onComment ? null : {
+                key: `${editKey}:${hunk.oldStart}:${hunk.newStart}:${key}`,
+                file: displayPath(row.after === null ? edit.previousPath ?? edit.path : edit.path, project),
+                line,
+                side: row.after === null ? 'old' : 'new',
+                text: row.text,
+              }
+              const saved = target ? comments.has(target.key) : false
+              const label = target && t(saved ? 'changeReview.editComment' : 'changeReview.commentLine',
+                { line: diffLineLabel(target, t) })
+              return (
+                <tr key={row.kind === 'note' ? `note:${index}` : key} data-kind={row.kind}>
+                  <td className="change-line-number">{row.before}</td>
+                  <td className="change-line-number">{row.after}</td>
+                  <td className="change-line-sign">
+                    {sign}
+                    {target && onComment && label && (
+                      <button type="button" className="change-comment-pick"
+                        aria-label={label} title={label} tabIndex={rowIndex === focusedLine ? 0 : -1}
+                        aria-disabled={activeComment ? target.key !== activeComment : undefined}
+                        data-marked={saved || target.key === activeComment || undefined}
+                        onFocus={() => setFocusedLine(rowIndex)}
+                        onClick={event => onComment(target, event.currentTarget)}>
+                        {saved ? <MessageSquare size={12} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                      </button>
+                    )}
+                  </td>
+                  <td className="change-line-text"><code>{row.kind === 'note' ? t('changeReview.noFinalNewline') : row.text}</code></td>
+                </tr>
+              )
+            })}
+          </tbody>
+        ))}
+      </table>
+      {limit < total && <div className="change-diff-more">
+        <button type="button" className="btn" onClick={() => setLimit(n => n + LINE_PAGE)}>{t('changeReview.moreLines')}</button>
+      </div>}
+    </div>
+  )
+}

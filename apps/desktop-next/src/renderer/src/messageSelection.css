@@ -1,0 +1,116 @@
+.popover.message-selection-popup {
+  min-width: 0;
+  padding: 4px;
+  border-radius: 10px;
+}
+.popover.message-selection-popup:has(.selection-actions) {
+  width: max-content;
+  max-width: min(320px, var(--available-width, 95vw));
+}
+.popover.message-selection-popup:has(.quote-form) {
+  width: min(320px, var(--available-width, 95vw));
+  max-width: min(320px, var(--available-width, 95vw));
+}
+.selection-actions { display: flex; gap: 2px; }
+.selection-actions > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.selection-actions > button:hover { background: var(--bg-hover); }
+.quote-form {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 5px 3px;
+}
+.quote-form blockquote,
+.sent-quote blockquote {
+  margin: 0;
+  padding: 2px 7px;
+  border-inline-start: 2px solid var(--desktop-edge);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 100px;
+  overflow: auto;
+}
+.quote-form input {
+  width: 100%;
+  height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--desktop-divider);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.quote-form input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--blue) 72%, var(--text));
+  outline-offset: 1px;
+}
+::highlight(linksense-quote-selection) {
+  background-color: color-mix(in srgb, var(--blue) 26%, transparent);
+}
+::highlight(linksense-draft-quotes) {
+  background-color: color-mix(in srgb, var(--blue) 14%, transparent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--blue) 76%, transparent);
+}
+::highlight(linksense-draft-quotes-cloud) {
+  background-color: color-mix(in srgb, var(--blue) 14%, transparent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--blue) 76%, transparent);
+}
+.quote-drafts { display: grid; gap: 4px; margin: 4px 6px 0; max-height: 136px; overflow: auto; }
+.quote-draft-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  background: var(--bg-hover);
+  border-radius: 7px;
+  padding-inline-end: 4px;
+}
+.quote-draft-trigger {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 29px;
+  padding: 4px 7px;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: start;
+}
+.quote-draft-trigger svg { flex: none; }
+.quote-draft-trigger bdi,
+.quote-draft-note,
+.sent-quote-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-draft-note { margin-inline-start: auto; max-width: 38%; font-size: 11px; }
+.sent-quote { max-width: 100%; margin-block: 3px; font-size: 12px; }
+.sent-quote summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+.sent-quote summary::-webkit-details-marker { display: none; }
+.sent-quote summary svg { flex: none; }
+.sent-quote-label { display: none; color: var(--text-tertiary); }
+.sent-quote[open] .sent-quote-preview { display: none; }
+.sent-quote[open] .sent-quote-label { display: inline; }
+.sent-quote-chevron { margin-inline-start: auto; color: var(--text-tertiary); transition: transform 0.15s ease; }
+.sent-quote[open] .sent-quote-chevron { transform: rotate(180deg); }

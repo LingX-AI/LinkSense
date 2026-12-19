@@ -52,7 +52,11 @@ export async function openClaudeSession(
   const claudeConfigDir = runtimeHome === undefined
     ? undefined
     : join(runtimeHome, ".claude");
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { modelGatewayBaseUrl: gatewayBaseUrl });
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { modelGatewayBaseUrl: gatewayBaseUrl, ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), });
   return openHarnessV2Session({
     harnessId: "claude",
     configuration,
@@ -62,7 +66,7 @@ export async function openClaudeSession(
     createAgent(mcpTools, approvalPolicy) {
       const activeTools = planning
         ? ["Read", ...Object.keys(mcpTools)]
-        : ["Read", "Write", "Edit", "Glob", "Grep", ...Object.keys(mcpTools)];
+        : ["Read", "Write", "Edit", "Glob", "Grep", ...(input.host ? ["Bash"] : []), ...Object.keys(mcpTools)];
       const harness = createClaudeCode({
         env: {
           ...(claudeConfigDir === undefined
@@ -87,11 +91,12 @@ export async function openClaudeSession(
         },
         getSandboxSession: async () => sandbox,
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

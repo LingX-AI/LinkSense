@@ -1,0 +1,721 @@
+import { aiHarnessCapabilities, aiHarnessKindSchema, DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
+import type {
+  ConversationEvent,
+  ConversationPlanReview,
+  ConversationSessionStats,
+  ConversationUserInputRequest,
+} from '@linksense/shared'
+
+import type { Message, Part } from '../../shared/protocol'
+import type {
+  CloudQueuedMessage,
+  LinkSenseCloudConversation,
+  LinkSenseCloudDetail,
+  LinkSenseCloudFile,
+  LinkSenseCloudMessage,
+  LinkSenseCloudTurn,
+  LinkSenseConversationStatus,
+} from '../../shared/linksense'
+import { cloudFilePart } from './cloudFilePresentation.ts'
+import { readCodexContextUsage, type ContextUsage } from './contextUsage.ts'
+import { preserveManualCloudTitle } from './taskStart.ts'
+
+/** Stable UI sentinel; the renderer localizes it at display time. */
+export const CLOUD_TASK_FAILED = 'cloud_task_failed'
+
+type CloudMessage = Message & { cloudTurnId?: string }
+
+export function cloudOutputByMessage(
+  messages: readonly CloudMessage[], outputs?: ConversationSessionStats['turn_outputs'],
+): ReadonlyMap<string, bigint> | undefined {
+  if (!outputs?.length) return undefined
+  const byTurn = new Map(outputs.map(row => [row.turn_id, BigInt(row.output_tokens)]))
+  const byMessage = new Map<string, bigint>()
+  // One turn can contain multiple assistant messages. Put its total on the last reply only.
+  for (let index = messages.length - 1; index >= 0 && byTurn.size; index--) {
+    const message = messages[index]
+    if (message.role !== 'assistant' || !message.cloudTurnId) continue
+    const tokens = byTurn.get(message.cloudTurnId)
+    if (tokens === undefined) continue
+    byTurn.delete(message.cloudTurnId)
+    byMessage.set(message.id, tokens)
+  }
+  return byMessage
+}
+
+type ContextUsageCursor = { sequence: number | null; observedAt: number }
+
+export interface CloudTranscript {
+  conversationId?: string
+  projectId?: string | null
+  turnModel?: string | null
+  harness?: AiHarnessKind
+  collaborationMode?: 'default' | 'plan'
+  ordinarySteerTurnId?: string | null
+  contextUsage?: ContextUsage | null
+  contextUsageCursor?: ContextUsageCursor | null
+  contextCompactedAt?: string | null
+  messages: CloudMessage[]
+  busy: boolean
+  title: string | null
+  title_source?: LinkSenseCloudConversation['title_source']
+  status: LinkSenseConversationStatus | null
+  activeTurnId: string | null
+  error: string | null
+  userInputRequests: ConversationUserInputRequest[]
+  planReviews: ConversationPlanReview[]
+  queuedMessages?: CloudQueuedMessage[]
+}
+
+export function cloudSteerTarget(transcript: CloudTranscript, harness: string | null): string | null {
+  if (!transcript.busy || transcript.status !== 'running' || !transcript.activeTurnId) return null
+  const agent = transcript.harness ?? aiHarnessKindSchema.safeParse(harness ?? DEFAULT_AI_HARNESS).data
+  if (!agent || aiHarnessCapabilities(agent).steer !== 'native' ||
+      (agent !== 'codex' && transcript.ordinarySteerTurnId !== transcript.activeTurnId) ||
+      transcript.userInputRequests.some(request => request.status === 'pending' || request.status === 'answering') ||
+      transcript.planReviews.some(review => review.status === 'pending' || review.status === 'preparing')) return null
+  return transcript.activeTurnId
+}
+
+type EventRecord = {
+  event_type: string
+  turn_id?: string | null
+  payload?: unknown
+}
+
+function messageFromCloud(
+  message: LinkSenseCloudMessage,
+  files: LinkSenseCloudFile[],
+  agent: AiHarnessKind,
+): CloudMessage {
+  const attachments =
+    message.role === 'user' && message.usage_type !== 'steer_current_turn'
+      ? files.filter(
+          file =>
+            file.kind === 'attachment' &&
+            file.turn_id !== null &&
+            file.turn_id === message.turn_id,
+        )
+      : []
+  const artifacts =
+    message.role === 'assistant'
+      ? files.filter(
+          file =>
+            file.kind === 'artifact' &&
+            file.turn_id !== null &&
+            file.turn_id === message.turn_id,
+        )
+      : []
+  return {
+    id: message.id,
+    task_id: message.conversation_id,
+    cloudTurnId: message.turn_id ?? undefined,
+    role: message.role,
+    agent,
+    parts: [
+      ...(message.content_text
+        ? [{ type: 'text' as const, text: message.content_text }]
+        : []),
+      ...attachments.map(file => cloudFilePart('cloud.attachment', file)),
+      ...artifacts.map(file => cloudFilePart('cloud.artifact', file)),
+    ],
+    created_at: message.created_at,
+    status: 'done',
+  }
+}
+
+function turnReply(
+  message: CloudMessage,
+  turn: LinkSenseCloudTurn | undefined,
+  runningTurnId: string | undefined,
+): CloudMessage {
+  if (!turn) return message
+  if (turn.id === runningTurnId) message.status = 'streaming'
+  else if (turn.status === 'interrupted') message.status = 'cancelled'
+  else if (turn.status === 'failed') message.status = 'error'
+  if (turn.completed_at) {
+    const duration = Date.parse(turn.completed_at) - Date.parse(turn.started_at)
+    if (duration >= 0) message.duration_ms = duration
+  }
+  return message
+}
+
+function cloudUsageReading(event: ConversationEvent) {
+  if (event.event_type !== 'thread/tokenUsage/updated' || event.visibility === 'internal_sanitized' || !event.turn_id) return null
+  const contextUsage = readCodexContextUsage(event.payload.params)
+  if (contextUsage === null) return null
+  return {
+    contextUsage,
+    contextUsageCursor: { sequence: event.sequence_no, observedAt: Date.parse(event.created_at) },
+  }
+}
+
+function cloudCompaction(event: ConversationEvent): string | null {
+  if (event.event_type !== 'item/completed' || !event.turn_id || event.visibility === 'internal_sanitized') return null
+  return event.payload.params.item.type === 'contextCompaction' ? event.created_at : null
+}
+
+function isNewerContextReading(next: ContextUsageCursor, previous: ContextUsageCursor | null | undefined): boolean {
+  if (!previous) return true
+  if (next.sequence !== null && previous.sequence !== null) return next.sequence > previous.sequence
+  return next.observedAt > previous.observedAt ||
+    (next.observedAt === previous.observedAt && next.sequence !== null)
+}
+
+export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: CloudTranscript): CloudTranscript {
+  const conversationId = detail.conversation.id
+  const title = preserveManualCloudTitle(detail.conversation, previous?.conversationId === conversationId ? previous : undefined)
+  const harness = detail.conversation.ai_harness ?? DEFAULT_AI_HARNESS
+  const files = detail.files ?? []
+  const tools = new Map<string, Map<string, CloudTool>>()
+  const fileChanges = new Map<string, Map<string, CloudFileChange>>()
+  const lastTurn = detail.turns.at(-1)
+  const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
+  let lastContextReading: ReturnType<typeof cloudUsageReading> = null
+  let contextCompactedAt = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
+    ? previous.contextCompactedAt ?? null : null
+  for (const event of detail.events ?? []) {
+    if (!event.turn_id || event.conversation_id !== conversationId ||
+        event.visibility === 'internal_sanitized') continue
+    if (event.event_type === 'thread/tokenUsage/updated') {
+      if (harness !== 'codex' || turns.get(event.turn_id)?.conversation_id !== conversationId) continue
+      const reading = cloudUsageReading(event)
+      if (reading && isNewerContextReading(reading.contextUsageCursor, lastContextReading?.contextUsageCursor)) {
+        lastContextReading = reading
+      }
+    } else if (event.event_type === 'conversation.tool.started' || event.event_type === 'conversation.tool.completed') {
+      const byId = tools.get(event.turn_id) ?? new Map<string, CloudTool>()
+      const tool = cloudTool(payloadRecord(event), event.event_type === 'conversation.tool.completed')
+      if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
+      tools.set(event.turn_id, byId)
+    } else if (turns.has(event.turn_id)) {
+      const at = harness === 'codex' ? cloudCompaction(event) : null
+      if (at) {
+        if (!contextCompactedAt || Date.parse(at) > Date.parse(contextCompactedAt)) contextCompactedAt = at
+        continue
+      }
+      const change = reportedFileChange(event)
+      if (!change) continue
+      const byId = fileChanges.get(event.turn_id) ?? new Map<string, CloudFileChange>()
+      byId.set(change.data.tool_call_id, change)
+      fileChanges.set(event.turn_id, byId)
+    }
+  }
+  const recordedParts = (turnId: string): Part[] => [
+    ...(tools.get(turnId)?.values() ?? []),
+    ...(fileChanges.get(turnId)?.values() ?? []),
+  ]
+  const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
+    ? lastTurn
+    : null
+  const finalAssistantByTurn = new Map<string, string>()
+  const lastMessageByTurn = new Map<string, string>()
+  for (const message of detail.messages) {
+    if (!message.turn_id || message.conversation_id !== conversationId) continue
+    lastMessageByTurn.set(message.turn_id, message.id)
+    if (message.role === 'assistant') finalAssistantByTurn.set(message.turn_id, message.id)
+  }
+  // An edit can finish before the first assistant text, even if the turn is
+  // stopped afterwards. Keep the changes next to that turn's prompt.
+  const repliesWithoutText = new Map<string, CloudMessage>()
+  for (const turn of detail.turns) {
+    if (finalAssistantByTurn.has(turn.id) || (turn.id !== running?.id && !fileChanges.has(turn.id))) continue
+    repliesWithoutText.set(turn.id, turnReply({
+      id: 'cloud-live-' + turn.id,
+      task_id: conversationId,
+      cloudTurnId: turn.id,
+      role: 'assistant',
+      agent: harness,
+      parts: recordedParts(turn.id),
+      created_at: turn.started_at,
+      status: 'done',
+    }, turn, running?.id))
+  }
+  const messages = detail.messages.flatMap(message => {
+    const turnId = message.turn_id
+    const lastAnswer = message.role === 'assistant' && turnId !== null &&
+      finalAssistantByTurn.get(turnId) === message.id
+    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [], harness)
+    if (!turnId) return [row]
+    if (lastAnswer) {
+      row.parts.unshift(...recordedParts(turnId))
+      return [turnReply(row, turns.get(turnId), running?.id)]
+    }
+    const unanswered = repliesWithoutText.get(turnId)
+    if (!unanswered || lastMessageByTurn.get(turnId) !== message.id) return [row]
+    repliesWithoutText.delete(turnId)
+    return [row, unanswered]
+  })
+  for (const unanswered of repliesWithoutText.values()) {
+    messages.push(unanswered)
+  }
+  const snapshot = harness === 'codex' ? detail.modelContextUsage : null
+  let contextUsage: ContextUsage | null = lastContextReading?.contextUsage ?? null
+  let contextUsageCursor: ContextUsageCursor | null = lastContextReading?.contextUsageCursor ?? null
+  // The snapshot covers durable usage whose native event has not arrived yet
+  // or has been paged out of conversation history.
+  if (snapshot) {
+    const observedAt = Date.parse(snapshot.updatedAt)
+    if (Number.isFinite(observedAt) && (!contextUsageCursor || observedAt > contextUsageCursor.observedAt)) {
+      contextUsage = { usedTokens: snapshot.usedTokens, modelContextWindow: snapshot.modelContextWindow, breakdown: null }
+      contextUsageCursor = { sequence: null, observedAt }
+    }
+  }
+  // An attention or terminal refresh can finish after an SSE usage update.
+  if (previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
+      previous.contextUsage && previous.contextUsageCursor &&
+      (!contextUsageCursor || !isNewerContextReading(contextUsageCursor, previous.contextUsageCursor))) {
+    contextUsage = previous.contextUsage
+    contextUsageCursor = previous.contextUsageCursor
+  }
+  return {
+    conversationId,
+    projectId: detail.conversation.project_id,
+    turnModel: (running ?? lastTurn)?.model ?? null,
+    harness,
+    contextUsage,
+    contextUsageCursor,
+    contextCompactedAt,
+    collaborationMode: detail.conversation.collaboration_mode ?? 'default',
+    // A status event alone can't identify a managed Goal, Plan or compaction.
+    ordinarySteerTurnId: running?.task_kind === 'turn' &&
+      running.collaboration_mode === 'default' && detail.conversation.collaboration_mode !== 'plan' &&
+      !running.interruptRequested && !detail.hasActiveGoal && !detail.startingTurn &&
+      !detail.conversation.modelLocked ? running.id : null,
+    messages,
+    busy:
+      detail.conversation.execution_status === 'running' ||
+      detail.conversation.execution_status === 'pending' ||
+      detail.startingTurn !== null,
+    title: title.title,
+    title_source: title.title_source,
+    status: detail.conversation.execution_status,
+    activeTurnId:
+      detail.startingTurn?.id ??
+      [...detail.turns].reverse().find(turn => turn.status === 'running')?.id ??
+      null,
+    error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
+    userInputRequests: detail.userInputRequests,
+    planReviews: detail.planReviews,
+    ...(detail.queuedMessages ? { queuedMessages: detail.queuedMessages } : {}),
+  }
+}
+
+function payloadRecord(event: EventRecord): Record<string, unknown> {
+  return event.payload && typeof event.payload === 'object'
+    ? event.payload as Record<string, unknown>
+    : {}
+}
+
+function nativeEvent(event: EventRecord): {
+  method: string
+  params: Record<string, unknown>
+  messageId: string | null
+} | null {
+  const payload = payloadRecord(event)
+  if (payload.source !== 'codex_app_server') return null
+  const params =
+    payload.params && typeof payload.params === 'object'
+      ? payload.params as Record<string, unknown>
+      : {}
+  const local =
+    payload.local && typeof payload.local === 'object'
+      ? payload.local as Record<string, unknown>
+      : {}
+  return {
+    method: typeof payload.method === 'string' ? payload.method : event.event_type,
+    params,
+    messageId: typeof local.message_id === 'string' ? local.message_id : null,
+  }
+}
+
+function streamingAssistant(messages: Message[]): number {
+  return messages.findLastIndex(
+    message => message.role === 'assistant' && message.status === 'streaming',
+  )
+}
+
+function appendText(messages: CloudMessage[], index: number, delta: string, turnId: string | null): CloudMessage[] {
+  const message = messages[index]
+  if (!message || !delta) return messages
+  const parts = message.parts.slice()
+  // A tool is a chronological boundary: joining an earlier block hides the answer
+  // in the work disclosure when the turn finishes.
+  const tail = parts.at(-1)
+  if (tail?.type === 'text') parts[parts.length - 1] = { ...tail, text: tail.text + delta }
+  else parts.push({ type: 'text', text: delta })
+  const next = messages.slice()
+  next[index] = { ...message, parts, cloudTurnId: message.cloudTurnId ?? turnId ?? undefined }
+  return next
+}
+
+function appendLiveAssistant(
+  transcript: CloudTranscript,
+  id: string,
+  turnId: string | null,
+  delta: string,
+): CloudTranscript {
+  const now = new Date().toISOString()
+  const message: CloudMessage = {
+    id,
+    task_id: transcript.conversationId ?? '',
+    cloudTurnId: turnId ?? undefined,
+    role: 'assistant',
+    agent: transcript.harness ?? DEFAULT_AI_HARNESS,
+    parts: delta ? [{ type: 'text', text: delta }] : [],
+    created_at: now,
+    status: 'streaming',
+  }
+  return {
+    ...transcript,
+    busy: true,
+    activeTurnId: turnId ?? transcript.activeTurnId,
+    messages: [...transcript.messages, message],
+  }
+}
+
+function appendDelta(
+  transcript: CloudTranscript,
+  messageId: string | null,
+  turnId: string | null,
+  delta: string,
+): CloudTranscript {
+  const current = transcript.messages
+  const direct = messageId
+    ? current.findIndex(message => message.id === messageId)
+    : -1
+  const index = direct >= 0 ? direct : streamingAssistant(current)
+  if (index < 0) {
+    return appendLiveAssistant(
+      transcript,
+      messageId ?? `cloud-live-${turnId ?? 'turn'}`,
+      turnId,
+      delta,
+    )
+  }
+  return {
+    ...transcript,
+    busy: true,
+    activeTurnId: turnId ?? transcript.activeTurnId,
+    messages: appendText(current, index, delta, turnId),
+  }
+}
+
+type CloudFileChange = {
+  type: 'event'
+  kind: 'file.change'
+  data: {
+    schema_version: 1
+    tool_call_id: string
+    files: { path: string; operation: 'add' | 'delete' | 'update' }[]
+  }
+}
+
+function reportedFileChange(event: ConversationEvent): CloudFileChange | null {
+  if (event.event_type !== 'item/completed' || event.visibility === 'internal_sanitized') return null
+  // The validated public Codex event deliberately only provides path and operation.
+  const { item } = event.payload.params
+  if (item.type !== 'fileChange' || item.status !== 'completed') return null
+  const files = item.changes.flatMap(change => change.path
+    ? [{ path: change.path, operation: change.kind.type }]
+    : [])
+  return files.length ? {
+    type: 'event', kind: 'file.change', data: { schema_version: 1, tool_call_id: item.id, files },
+  } : null
+}
+
+function fileChangeItemId(part: Part): unknown {
+  if (part.type !== 'event' || part.kind !== 'file.change') return undefined
+  const data = part.data
+  return data && typeof data === 'object' && 'tool_call_id' in data ? data.tool_call_id : undefined
+}
+
+function appendFileChange(transcript: CloudTranscript, event: ConversationEvent, change: CloudFileChange): CloudTranscript {
+  const turnId = event.turn_id
+  if (!turnId || !transcript.busy || transcript.activeTurnId !== turnId) return transcript
+  const conversationId = transcript.conversationId ?? transcript.messages.findLast(message => message.task_id)?.task_id
+  if (conversationId && conversationId !== event.conversation_id) return transcript
+  let index = -1
+  for (let at = transcript.messages.length - 1; at >= 0; at -= 1) {
+    const message = transcript.messages[at]
+    if (message.cloudTurnId && message.cloudTurnId !== turnId) break
+    if (message.role !== 'assistant' || (!message.cloudTurnId && message.status !== 'streaming')) continue
+    if (message.parts.some(part => fileChangeItemId(part) === change.data.tool_call_id)) return transcript
+    if (index < 0) index = at
+  }
+  const view = index >= 0 ? transcript
+    : appendLiveAssistant({ ...transcript, conversationId: event.conversation_id }, 'cloud-live-' + turnId, turnId, '')
+  if (index < 0) index = view.messages.length - 1
+  const messages = view.messages.slice()
+  const message = messages[index]
+  const parts = message.parts.slice()
+  // Prepending metadata preserves the contiguous text block that future deltas extend.
+  const afterPriorChanges = parts.findLastIndex(part => fileChangeItemId(part) !== undefined) + 1
+  parts.splice(afterPriorChanges, 0, change)
+  messages[index] = { ...message, task_id: event.conversation_id, cloudTurnId: turnId, parts }
+  return { ...view, messages }
+}
+
+type CloudTool = Extract<Part, { type: 'tool_call' }>
+
+// Only the public tool summary belongs in a transcript. Never render the event payload.
+function cloudTool(payload: Record<string, unknown>, completed: boolean): CloudTool | null {
+  const itemId = typeof payload.item_id === 'string' ? payload.item_id : null
+  if (!itemId) return null
+  const action =
+    typeof payload.capability_name === 'string'
+      ? payload.capability_name
+      : typeof payload.action === 'string'
+        ? payload.action
+        : ''
+  const summary = typeof payload.safe_summary === 'string' ? payload.safe_summary : ''
+  return {
+    type: 'tool_call', id: itemId, title: action,
+    kind: typeof payload.action === 'string' ? payload.action : 'tool',
+    status: completed ? 'completed' : 'in_progress', output: summary,
+  }
+}
+
+function mergedTool(previous: CloudTool | undefined, tool: CloudTool): CloudTool {
+  if (!previous) return tool
+  if (previous.status === 'completed') return previous
+  return { ...tool, title: previous.title || tool.title, output: tool.output || previous.output }
+}
+
+function appendTool(transcript: CloudTranscript, tool: CloudTool, turnId: string | null): CloudTranscript {
+  if (!transcript.busy || (turnId && transcript.activeTurnId && turnId !== transcript.activeTurnId)) return transcript
+  const view = streamingAssistant(transcript.messages) < 0
+    ? appendLiveAssistant(transcript, 'cloud-live-' + (turnId ?? 'turn'), turnId, '')
+    : transcript
+  const current = view.messages
+  const index = streamingAssistant(current)
+  const message = current[index]
+  const parts = message.parts.slice()
+  const toolIndex = parts.findIndex(
+    part => part.type === 'tool_call' && part.id === tool.id,
+  )
+  if (toolIndex >= 0) {
+    const part = parts[toolIndex]
+    if (part.type === 'tool_call') parts[toolIndex] = mergedTool(part, tool)
+  } else {
+    parts.push(tool)
+  }
+  const messages = current.slice()
+  messages[index] = { ...message, parts }
+  return { ...view, messages }
+}
+
+function finishStreaming(transcript: CloudTranscript, status: Message['status']): CloudTranscript {
+  const index = streamingAssistant(transcript.messages)
+  if (index < 0) return transcript
+  const messages = transcript.messages.slice()
+  messages[index] = { ...messages[index], status }
+  return { ...transcript, messages }
+}
+
+function terminalStatus(eventType: string): Message['status'] {
+  if (eventType === 'conversation.interrupted') return 'cancelled'
+  if (eventType === 'conversation.error') return 'error'
+  return 'done'
+}
+
+export function applyCloudEvent(
+  transcript: CloudTranscript,
+  event: ConversationEvent,
+): CloudTranscript {
+  if (event.event_type === 'thread/tokenUsage/updated') {
+    if (transcript.conversationId !== event.conversation_id ||
+        (transcript.harness ?? DEFAULT_AI_HARNESS) !== 'codex') return transcript
+    const reading = cloudUsageReading(event)
+    return reading && isNewerContextReading(reading.contextUsageCursor, transcript.contextUsageCursor)
+      ? { ...transcript, ...reading }
+      : transcript
+  }
+  if (event.event_type === 'item/completed' && transcript.conversationId === event.conversation_id &&
+      (transcript.harness ?? DEFAULT_AI_HARNESS) === 'codex') {
+    const at = cloudCompaction(event)
+    if (at && (!transcript.contextCompactedAt || Date.parse(at) > Date.parse(transcript.contextCompactedAt))) {
+      return { ...transcript, contextCompactedAt: at }
+    }
+  }
+  const record = event as unknown as EventRecord
+  const payload = payloadRecord(record)
+  const eventType = record.event_type
+
+  if (eventType === 'conversation.message.delta') {
+    return appendDelta(
+      transcript,
+      typeof payload.message_id === 'string' ? payload.message_id : null,
+      record.turn_id ?? null,
+      typeof payload.delta === 'string' ? payload.delta : '',
+    )
+  }
+
+  if (eventType === 'conversation.message.completed') {
+    const messageId = typeof payload.message_id === 'string' ? payload.message_id : null
+    if (!messageId) return transcript
+    const index = transcript.messages.findIndex(message => message.id === messageId)
+    if (index < 0) return transcript
+    const messages = transcript.messages.slice()
+    messages[index] = { ...messages[index], status: 'done' }
+    return { ...transcript, messages }
+  }
+
+  if (eventType === 'conversation.title.updated' && typeof payload.title === 'string') {
+    if (transcript.title_source === 'manual') return transcript
+    return { ...transcript, title: payload.title, title_source: 'generated' }
+  }
+
+  if (eventType === 'conversation.status.changed') {
+    const status =
+      typeof payload.conversation_execution_status === 'string'
+        ? payload.conversation_execution_status as LinkSenseConversationStatus
+        : transcript.status
+    const busy = status === 'running' || status === 'pending'
+    return {
+      ...transcript,
+      status,
+      busy,
+      activeTurnId:
+        typeof payload.turn_id === 'string'
+          ? payload.turn_id
+          : busy
+            ? transcript.activeTurnId
+            : null,
+    }
+  }
+
+  if (eventType === 'conversation.tool.started' || eventType === 'conversation.tool.completed') {
+    if (event.visibility === 'internal_sanitized') return transcript
+    const tool = cloudTool(payload, eventType === 'conversation.tool.completed')
+    return tool ? appendTool(transcript, tool, record.turn_id ?? null) : transcript
+  }
+
+  if (eventType === 'conversation.completed' ||
+      eventType === 'conversation.interrupted' ||
+      eventType === 'conversation.error') {
+    return {
+      ...finishStreaming(transcript, terminalStatus(eventType)),
+      busy: false,
+      activeTurnId: null,
+      status:
+        eventType === 'conversation.interrupted'
+          ? 'interrupted'
+          : eventType === 'conversation.error'
+            ? 'failed'
+            : 'completed',
+      error:
+        eventType === 'conversation.error'
+          ? stringValue(payload.message_key) ??
+            stringValue(payload.error_code) ??
+            CLOUD_TASK_FAILED
+          : transcript.error,
+    }
+  }
+
+  const native = nativeEvent(record)
+  if (!native) return transcript
+
+  if (native.method === 'turn/started') {
+    const turn =
+      native.params.turn && typeof native.params.turn === 'object'
+        ? native.params.turn as Record<string, unknown>
+        : {}
+    return {
+      ...transcript,
+      busy: true,
+      status: 'running',
+      activeTurnId:
+        record.turn_id ?? stringValue(turn.id) ?? transcript.activeTurnId,
+    }
+  }
+
+  if (native.method === 'item/agentMessage/delta' || native.method === 'item/plan/delta') {
+    return appendDelta(
+      transcript,
+      native.messageId,
+      record.turn_id ?? null,
+      stringValue(native.params.delta) ?? '',
+    )
+  }
+
+  if (native.method === 'item/completed') {
+    const change = reportedFileChange(event)
+    if (change) return appendFileChange(transcript, event, change)
+    const item =
+      native.params.item && typeof native.params.item === 'object'
+        ? native.params.item as Record<string, unknown>
+        : {}
+    if (item.type === 'agentMessage' || item.type === 'plan') {
+      const messageId = native.messageId
+      if (messageId) {
+        const index = transcript.messages.findIndex(message => message.id === messageId)
+        if (index >= 0) {
+          const messages = transcript.messages.slice()
+          messages[index] = { ...messages[index], status: 'done' }
+          return { ...transcript, messages }
+        }
+      }
+    }
+    return transcript
+  }
+
+  if (native.method === 'turn/completed') {
+    const turn =
+      native.params.turn && typeof native.params.turn === 'object'
+        ? native.params.turn as Record<string, unknown>
+        : {}
+    const status = stringValue(turn.status)
+    return {
+      ...finishStreaming(
+        transcript,
+        status === 'interrupted'
+          ? 'cancelled'
+          : status === 'failed'
+            ? 'error'
+            : 'done',
+      ),
+      busy: false,
+      activeTurnId: null,
+      status:
+        status === 'interrupted'
+          ? 'interrupted'
+          : status === 'failed'
+            ? 'failed'
+            : 'completed',
+    }
+  }
+
+  if (native.method === 'error') {
+    return {
+      ...transcript,
+      busy: false,
+      error: CLOUD_TASK_FAILED,
+    }
+  }
+
+  return transcript
+}
+
+export function isCloudTerminalEvent(event: ConversationEvent): boolean {
+  if (
+    event.event_type === 'conversation.completed' ||
+    event.event_type === 'conversation.interrupted' ||
+    event.event_type === 'conversation.error'
+  ) {
+    return true
+  }
+  return nativeEvent(event as unknown as EventRecord)?.method === 'turn/completed'
+}
+
+export function isCloudAttentionEvent(event: ConversationEvent): boolean {
+  return (
+    event.event_type === 'conversation.user_input_request.updated' ||
+    event.event_type === 'conversation.plan_review.updated' ||
+    event.event_type === 'linksense/form/request'
+  )
+}
+
+function stringValue(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}

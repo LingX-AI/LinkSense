@@ -1,0 +1,291 @@
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type {
+  Agent,
+  AgentId,
+  AgentStatus,
+  LinkSenseConnectionState,
+  ThemePreference,
+} from '../../shared/protocol'
+import type { DraftState } from './providerForm'
+import { ModelProviderSettings } from './ModelProviderSettings'
+import type { ModelProviderSummary } from '../../shared/model-providers'
+import { agentRecoveryLabels, agentSettingsIssue, type AgentRecoveryAction } from './localAgentPresentation'
+import { UpdateSettings } from './UpdateSettings'
+import { DesktopHandoffSettings } from './DesktopHandoffSettings'
+import { AppearanceSettings } from './AppearanceSettings'
+import { ConnectionSettings } from './ConnectionSettings'
+import { SettingsSection, SettingsSelect } from './SettingsSection'
+import { ComputerAccessSettings } from './ComputerAccess'
+import { WindowsSandboxSettings } from './WindowsSandboxSettings'
+import { LocalCapabilitySettings } from './LocalCapabilitySettings'
+import { GeneralSettings } from './GeneralSettings'
+import { AccountSettings } from './AccountSettings'
+import { InlineEditor } from './InlineEditor'
+import { cloudAccount } from './useCloudHistory'
+import type { SettingsCategory } from './SettingsNavigation'
+import { isLinkSenseAccountSettings, type RunningMessageAction } from '../../shared/linksense'
+
+interface Props {
+  agents: Agent[]
+  localDefault: AgentId | null
+  runningMessageAction: RunningMessageAction
+  onRunningMessageActionChange: (action: RunningMessageAction) => Promise<void>
+  onChooseDefault: (id: AgentId) => void
+  enabled: Record<AgentId, boolean>
+  statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
+  defaultModelProvider?: ModelProviderSummary | null
+  onRecoverAgent: (agent: AgentId, action: AgentRecoveryAction) => void
+  scanning: boolean
+  providerChangesLocked: boolean
+  theme: ThemePreference
+  onEnabledChange: (id: AgentId, enabled: boolean) => void
+  onRescan: () => void
+  onOpenSetup: (id: AgentId) => void
+  onThemeChange: (theme: ThemePreference) => void
+  projectPath: string | null
+  category: SettingsCategory
+  fallbackNavigation?: ReactNode
+  onConnect(): void
+  onDraftStateChange: (state: DraftState) => void
+}
+
+export function Settings({
+  agents,
+  localDefault,
+  runningMessageAction,
+  onRunningMessageActionChange,
+  onChooseDefault,
+  enabled,
+  statusByAgent,
+  defaultModelProvider,
+  onRecoverAgent,
+  scanning,
+  providerChangesLocked,
+  theme,
+  onEnabledChange,
+  onRescan,
+  onOpenSetup,
+  onThemeChange,
+  projectPath,
+  category,
+  fallbackNavigation,
+  onConnect,
+  onDraftStateChange,
+}: Props) {
+  const { t } = useTranslation()
+  const [connection, setConnection] = useState<LinkSenseConnectionState | null>(null)
+  const [connectionError, setConnectionError] = useState<string | null>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  const scope = cloudAccount(connection)
+  const [generalEditor, setGeneralEditor] = useState(false)
+  const webGeneral = category === 'general' && generalEditor && scope !== null
+  const inline = (isLinkSenseAccountSettings(category) && !!scope) || webGeneral
+  useEffect(() => {
+    let active = true
+    void window.linksense
+      .linksenseStatus()
+      .then((state) => {
+        if (active) setConnection(state)
+      })
+      .catch((error) => {
+        if (active) setConnectionError(error instanceof Error ? error.message : String(error))
+      })
+    const unsubscribe = window.linksense.onLinkSenseStatus(state => {
+      if (!active) return
+      setConnectionError(null)
+      setConnection(state)
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (category !== 'general' || !scope) setGeneralEditor(false)
+    pageRef.current?.scrollTo(0, 0)
+  }, [category, scope])
+
+  return (
+    <div className={`settings-page desktop-settings${inline ? ' has-inline-editor' : ''}`} ref={pageRef}>
+      <div className="settings-content">
+        {fallbackNavigation && <div className="settings-compact-nav">{fallbackNavigation}</div>}
+        {!inline && (
+          <header className="settings-page-header">
+            <h1>{t(`settings.categories.${category}`)}</h1>
+            <p>{t(`settings.categoryDescription.${category}`)}</p>
+          </header>
+        )}
+
+        {isLinkSenseAccountSettings(category) && (
+          <div className="settings-panel" id={`settings-panel-${category}`}>
+            {!connection && !connectionError
+              ? <div role="status">{t('common.loadingLinkSense')}</div>
+              : <AccountSettings target={category} connection={connection} onConnect={onConnect} />}
+          </div>
+        )}
+
+        <div className="settings-panel" id="settings-panel-general" hidden={category !== 'general'}>
+          {webGeneral && scope
+            ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
+            : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)}
+              runningMessageAction={runningMessageAction} onRunningMessageActionChange={onRunningMessageActionChange} />}
+        </div>
+
+        {category === 'connection' && (
+          <div className="settings-panel" id="settings-panel-connection">
+            <ConnectionSettings
+              onDraftStateChange={onDraftStateChange}
+              connection={connection}
+              connectionError={connectionError}
+              onConnectionChange={state => {
+                setConnectionError(null)
+                setConnection(state)
+              }}
+            />
+          </div>
+        )}
+
+        {category === 'models' && (
+          <div className="settings-panel" id="settings-panel-models">
+            <ModelProviderSettings
+              signedIn={connection?.signedIn}
+              onDraftStateChange={onDraftStateChange}
+            />
+          </div>
+        )}
+
+        <div className="settings-panel" id="settings-panel-appearance" hidden={category !== 'appearance'}>
+          <AppearanceSettings theme={theme} onThemeChange={onThemeChange} />
+        </div>
+
+        <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
+          <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
+          {category === 'device' && navigator.platform.startsWith('Win') &&
+            agents.some(agent => agent.id === 'codex' && agent.available) && <WindowsSandboxSettings />}
+          {category === 'device' && <ComputerAccessSettings />}
+
+          <SettingsSection
+            id="settings-local-heading"
+            title={t('settings.localProviders.heading')}
+          >
+            <div className="settings-card">
+              <div className="settings-row">
+                <label className="settings-copy" htmlFor="settings-default-agent">{t('models.defaultAgent')}</label>
+                <SettingsSelect id="settings-default-agent" value={localDefault ?? ''}
+                  disabled={providerChangesLocked || !agents.some(item => enabled[item.id] && item.available)}
+                  onChange={event => {
+                    const agent = agents.find(item => item.id === event.currentTarget.value && item.available)
+                    if (agent && enabled[agent.id]) onChooseDefault(agent.id)
+                  }}>
+                  {!localDefault && <option value="" disabled>{t('models.noRuntime')}</option>}
+                  {agents.filter(item => enabled[item.id] || item.id === localDefault).map(item =>
+                    <option key={item.id} value={item.id} disabled={!item.available}>{item.name}</option>)}
+                </SettingsSelect>
+              </div>
+              {agents.map(agent => {
+                const isEnabled = enabled[agent.id]
+                const status = statusByAgent[agent.id]
+                const issue = agentSettingsIssue(agent, isEnabled, status, defaultModelProvider)
+                const incompatible = agent.runtime?.source === 'incompatible'
+                const builtin = agent.runtime?.source === 'builtin'
+                const installed = builtin || agent.runtime?.source === 'system' || agent.runtime?.source === 'managed'
+                const issueText = issue && t(issue.messageKey)
+                return (
+                  <div className="settings-row provider-row" key={agent.id}>
+                    <div className="settings-copy">
+                      <span className="settings-provider-name">
+                        <strong>{agent.name}</strong>
+                        {isEnabled && agent.available && localDefault === agent.id &&
+                          <span className="settings-badge">{t('models.defaultAgent')}</span>}
+                      </span>
+                      {agent.runtime?.version && <span>
+                        {t(builtin ? 'runtimeSetup.builtin' : agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
+                          { version: agent.runtime.version })}
+                      </span>}
+                      {!agent.available && <span className={incompatible || installed ? 'provider-error' : undefined}>
+                        {t(agent.runtime?.source === 'missing-bash' ? 'runtimeSetup.gitBash' : incompatible ? 'runtimeSetup.incompatible' : installed
+                          ? 'settings.localProviders.runtimeUnavailable' : 'settings.localProviders.notInstalled')}
+                      </span>}
+                      {agent.available && isEnabled && status?.state === 'starting' &&
+                        <span role="status">{t('settings.localProviders.starting')}</span>}
+                      {issue && <div className="provider-diagnostic">
+                        <span className="provider-error" role="alert">
+                          {issue.scope === 'conversation' ? t('settings.localProviders.conversationIssue', { reason: issueText }) : issueText}
+                        </span>
+                        <div className="provider-recovery-actions">
+                          {issue.actions.map(action => (
+                            <button key={action} type="button" className="settings-action"
+                              disabled={action === 'retry' && (scanning || providerChangesLocked)}
+                              aria-label={t('settings.localProviders.agentAction', { name: agent.name, action: t(agentRecoveryLabels[action]) })}
+                              onClick={() => onRecoverAgent(agent.id, action)}>
+                              {t(agentRecoveryLabels[action])}
+                            </button>
+                          ))}
+                        </div>
+                      </div>}
+                    </div>
+                    {agent.available ? (
+                      <button type="button" role="switch"
+                        className={`settings-switch${isEnabled ? ' is-on' : ''}`}
+                        aria-label={t(isEnabled ? 'settings.localProviders.disableProvider' : 'settings.localProviders.enableProvider',
+                          { name: agent.name })}
+                        aria-checked={isEnabled}
+                        disabled={providerChangesLocked}
+                        onClick={() => onEnabledChange(agent.id, !isEnabled)}
+                      >
+                        <span className="settings-switch-knob" />
+                      </button>
+                    ) : builtin ? null : (
+                      <button type="button" className="settings-action"
+                        data-tooltip-ignore="true"
+                        disabled={installed && scanning}
+                        onClick={() => installed ? onRescan() : onOpenSetup(agent.id)}>
+                        {t(installed ? 'settings.localProviders.rescan' : agent.runtime?.downloadBytes
+                          ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide')}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+
+              <div className="settings-row">
+                <div className="settings-copy">
+                  <strong>{t('settings.localProviders.rescanHeading')}</strong>
+                  <span>{t('settings.localProviders.rescanDescription')}</span>
+                </div>
+                <button
+                  type="button"
+                  className={`settings-action settings-rescan${scanning ? ' is-loading' : ''}`}
+                  data-tooltip-ignore="true"
+                  disabled={scanning}
+                  aria-busy={scanning}
+                  aria-label={
+                    scanning
+                      ? t('settings.localProviders.rescanning')
+                      : t('settings.localProviders.rescan')
+                  }
+                  onClick={onRescan}
+                >
+                  {scanning ? (
+                    <span className="settings-action-spinner" aria-hidden="true" />
+                  ) : (
+                    t('settings.localProviders.rescan')
+                  )}
+                </button>
+              </div>
+            </div>
+          </SettingsSection>
+
+          {category === 'device' && agents.some(agent => agent.id === 'codex' && agent.available) && (
+            <LocalCapabilitySettings key={projectPath} projectPath={projectPath} />
+          )}
+        </div>
+        <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>
+          <UpdateSettings />
+        </div>
+      </div>
+    </div>
+  )
+}

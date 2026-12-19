@@ -18,8 +18,9 @@ import { conversationSchema, type Conversation } from "@/api/contracts"
 
 export const projectKeys = { all: ["projects"] as const }
 
-export function useProjects(): UseQueryResult<Project[], Error> {
+export function useProjects(enabled = true): UseQueryResult<Project[], Error> {
   return useQuery({
+    enabled,
     queryKey: projectKeys.all,
     queryFn: ({ signal }) =>
       apiRequest("/projects", {

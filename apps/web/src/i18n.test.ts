@@ -60,6 +60,19 @@ function interpolationTokens(value: string): string[] {
 
 describe("i18n resources", () => {
   it.each(supportedLanguages)(
+    "uses the same Desktop protocol error in the WebView and API in %s",
+    (locale) => {
+      const key = "errors.desktopUpdateRequired"
+      expect(i18n.getResource(locale, "translation", key)).toBe(
+        localizedErrorMessage("DESKTOP_UPDATE_REQUIRED", locale)
+      )
+      expect(i18n.t(key, { lng: "de-DE" })).toBe(
+        localizedErrorMessage("DESKTOP_UPDATE_REQUIRED", "zh-CN")
+      )
+    }
+  )
+
+  it.each(supportedLanguages)(
     "translates initial setup and keeps step interpolation and Chinese fallback in %s",
     (locale) => {
       const fallback = i18n.cloneInstance({ forkResourceStore: true })
@@ -886,7 +899,7 @@ describe("i18n resources", () => {
     }
   })
 
-  it("prefers a validated saved preference over native and browser languages", () => {
+  it("prefers a validated saved preference over browser languages", () => {
     expect(
       resolveInitialLanguage({
         stored: "fr-CA",

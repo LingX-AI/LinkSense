@@ -1,3 +1,4 @@
+import { SettingsLeaveDialog } from "@/components/settings/settings-leave-dialog"
 import { BotChannelCards } from "@/features/bot-channels/bot-channel-cards"
 import {
   useEffect,
@@ -575,6 +576,14 @@ export function WeixinChannelPage() {
             </DialogDescription>
           </DialogHeader>
 
+          <SettingsLeaveDialog
+            dirty={
+              loginOpen &&
+              loginSession?.status === "verification_required" &&
+              verifyCode !== ""
+            }
+            pending={verificationMutation.isPending}
+          />
           <div className="weixin-login-body">
             {startLoginMutation.isPending && (
               <div className="weixin-login-wait" role="status">

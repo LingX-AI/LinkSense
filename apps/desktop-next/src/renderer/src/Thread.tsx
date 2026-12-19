@@ -1,0 +1,392 @@
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useTranslation } from 'react-i18next'
+import { ListCollapseIcon } from 'lucide-react'
+import type {
+  Agent,
+  ArtifactReference,
+  Attachment,
+  ElicitationResponse,
+  Message,
+  ProjectFileReference,
+} from '../../shared/protocol'
+import type { LinkSenseCloudFile } from '../../shared/linksense'
+import type { PendingElicitation, PendingPermission } from './App'
+import { ElicitationCard } from './ElicitationCard'
+import { PermissionCard } from './PermissionCard'
+import type { ContextCompaction } from './contextUsage'
+import { MessageItem } from './Message'
+import { RuntimeActivity } from './RuntimeActivity'
+import { MessageSelection, type SideChatSource } from './MessageSelection'
+import type { DraftQuote } from './promptQuotes'
+import type { Part } from '../../shared/protocol'
+import { IconArrowDown, IconArrowUp } from './icons'
+import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threadWindow'
+import './threadWindow.css'
+
+const ThreadMessage = memo(MessageItem)
+
+interface Props {
+  backgroundParts: Part[]
+  messages: Message[]
+  contextCompactions?: readonly ContextCompaction[]
+  compacting?: boolean
+  outputTokensByMessage?: ReadonlyMap<string, bigint>
+  projectPath?: string | null
+  agents: Agent[]
+  busy: boolean
+  permission: PendingPermission | null
+  elicitation: PendingElicitation | null
+  onPermission: (optionId: string | null) => void
+  onElicitation: (response: ElicitationResponse) => void
+  editingMessage: Message | null
+  onEdit: (message: Message) => void
+  onCancelEdit: () => void
+  onSubmitEdit: (message: Message, text: string, attachments: Attachment[]) => Promise<boolean>
+  onRetry: (message: Message) => void
+  onContinue: () => void
+  hideMessageActions?: boolean
+  footerContent?: ReactNode
+  visible?: boolean
+  savedScrollTop?: ThreadPosition
+  onRememberScroll?: (position: ThreadPosition | null) => void
+  onOpenArtifact?: (artifact: ArtifactReference) => void
+  onOpenFile?: (reference: ProjectFileReference) => void
+  cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
+  onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onAddReview?: (request: string) => void
+  onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
+  onQuote?: (quote: DraftQuote) => void
+  onSideChat?: (source: SideChatSource) => void
+  /** Shown instead of the list while there are no messages. */
+  empty: ReactNode
+}
+
+export function Thread({
+  backgroundParts,
+  messages,
+  contextCompactions,
+  compacting,
+  outputTokensByMessage,
+  projectPath,
+  agents,
+  busy,
+  permission,
+  elicitation,
+  onPermission,
+  onElicitation,
+  editingMessage,
+  onEdit,
+  onCancelEdit,
+  onSubmitEdit,
+  onRetry,
+  onContinue,
+  hideMessageActions = false,
+  footerContent,
+  visible = true,
+  savedScrollTop,
+  onRememberScroll,
+  onOpenArtifact,
+  onOpenFile,
+  cloudMentionFiles,
+  onOpenCloudFile,
+  onAddReview,
+  onOpenChanges,
+  onQuote,
+  onSideChat,
+  empty,
+}: Props) {
+  const { t } = useTranslation()
+  // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
+  // completed rows memoized while clicks still use the current task and permissions.
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenChanges, onSideChat }
+  const current = useRef(handlers)
+  useLayoutEffect(() => { current.current = handlers })
+  const canOpenChanges = Boolean(onOpenChanges)
+  const canOpenSideChat = Boolean(onSideChat)
+  const actions = useMemo<typeof handlers>(() => ({
+    onEdit: message => current.current.onEdit(message),
+    onCancelEdit: () => current.current.onCancelEdit(),
+    onSubmitEdit: (message, text, files) => current.current.onSubmitEdit(message, text, files),
+    onRetry: message => current.current.onRetry(message),
+    onContinue: () => current.current.onContinue(),
+    onOpenArtifact: file => current.current.onOpenArtifact?.(file),
+    onOpenFile: file => current.current.onOpenFile?.(file),
+    onOpenCloudFile: file => current.current.onOpenCloudFile?.(file),
+    onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
+    onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
+  }), [canOpenChanges, canOpenSideChat])
+  const waiting = Boolean(permission || elicitation || footerContent)
+  const ref = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+  const nodes = useRef(new Map<string, HTMLDivElement>())
+  const rememberNode = useCallback((node: HTMLDivElement | null) => {
+    const id = node?.dataset.messageId
+    if (!node || !id) return
+    nodes.current.set(id, node)
+    return () => { nodes.current.delete(id) }
+  }, [])
+  const stick = useRef(!savedScrollTop)
+  const positioned = useRef(false)
+  const previousCount = useRef(0)
+  const lastTop = useRef(0)
+  const pending = useRef<ThreadPosition | undefined>(savedScrollTop)
+  const restoreTimer = useRef<number | undefined>(undefined)
+  const [showJump, setShowJump] = useState(false)
+  const [pages, setPages] = useState(() => new Set(savedScrollTop ? [savedScrollTop.firstId, savedScrollTop.id] : []))
+
+  const { rows } = useMemo(() => {
+    const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
+    return buildThreadWindow(messages, requested)
+  }, [messages, pages, editingMessage])
+
+  const compactionsBeforeMessage = useMemo(() => {
+    const byMessage = new Map<string | undefined, ContextCompaction[]>()
+    if (!contextCompactions?.length) return byMessage
+    let nextMessage = 0
+    for (const compaction of contextCompactions) {
+      while (nextMessage < messages.length && Date.parse(messages[nextMessage].created_at) <= compaction.at) {
+        nextMessage++
+      }
+      const before = messages[nextMessage]?.id
+      const entries = byMessage.get(before)
+      if (entries) entries.push(compaction)
+      else byMessage.set(before, [compaction])
+    }
+    return byMessage
+  }, [contextCompactions, messages])
+
+  const releaseAnchor = useCallback(() => {
+    if (pending.current) nodes.current.get(pending.current.id)?.removeAttribute('data-thread-anchor')
+    pending.current = undefined
+    window.clearTimeout(restoreTimer.current)
+    restoreTimer.current = undefined
+  }, [])
+
+  function reveal(id: string, position: ThreadPosition) {
+    releaseAnchor()
+    stick.current = false
+    pending.current = position
+    setPages(previous => new Set(previous).add(id).add(position.id))
+  }
+
+  function readPosition(scroller: HTMLDivElement): ThreadPosition | undefined {
+    if (!rows.length) return
+    const origin = scroller.getBoundingClientRect().top
+    const top = (index: number) => (nodes.current.get(messages[rows[index].index].id)?.getBoundingClientRect().top ?? origin) - origin
+    let index = messageAtHeight(rows.length, 0, top)
+    const current = nodes.current.get(messages[rows[index].index].id)
+    if (index + 1 < rows.length && current && current.getBoundingClientRect().bottom < origin) index += 1
+    const row = rows[index]
+    return { firstId: messages[rows[0].index].id, id: messages[row.index].id, offset: top(index) }
+  }
+
+  function measure(scroller: HTMLDivElement, userScroll = false) {
+    if (!visible || !positioned.current || scroller.clientHeight === 0) return
+    const upward = scroller.scrollTop < lastTop.current
+    lastTop.current = scroller.scrollTop
+    if (pending.current) return
+    stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
+    setShowJump(!stick.current)
+    const position = stick.current ? undefined : readPosition(scroller)
+    onRememberScroll?.(position ?? null)
+    const gap = rows[0]?.gap
+    if (userScroll && position && gap && upward && scroller.scrollTop < 80) {
+      reveal(gap.loadId, position)
+    }
+  }
+
+  const finishPlacement = useEffectEvent(() => {
+    releaseAnchor()
+    if (ref.current) measure(ref.current)
+  })
+
+  // Intrinsic heights change as content-visibility lays out newly revealed rows.
+  // Correct by the actual message offset, never by the height of a concurrent live reply.
+  const place = useEffectEvent(() => {
+    const el = ref.current
+    if (!el || !visible || !positioned.current || !el.clientHeight) return
+    const anchor = pending.current
+    const node = anchor && nodes.current.get(anchor.id)
+    if (anchor && node) {
+      // A negative offset can be deeper than the intrinsic placeholder height.
+      if (restoreTimer.current === undefined) {
+        node.dataset.threadAnchor = ''
+        onRememberScroll?.(anchor)
+        restoreTimer.current = window.setTimeout(finishPlacement, 250)
+      }
+      const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset
+      if (Math.abs(delta) >= 0.5) el.scrollTop += delta
+      setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80)
+    } else {
+      if (anchor) {
+        releaseAnchor()
+        stick.current = true
+      }
+      if (stick.current) el.scrollTop = el.scrollHeight
+    }
+    measure(el)
+  })
+
+  useEffect(() => () => {
+    window.clearTimeout(restoreTimer.current)
+    restoreTimer.current = undefined
+  }, [])
+
+  // The observer below handles height changes. Don't force a layout for each token.
+  const count = messages.length
+  const tailId = messages.at(-1)?.id
+  const newTurn = messages.at(-1)?.role === 'assistant' && messages.at(-2)?.role === 'user'
+  useLayoutEffect(() => {
+    if (!visible || !count) return
+    const added = count > previousCount.current
+    if (positioned.current && added && newTurn && stick.current) {
+      releaseAnchor()
+      stick.current = true
+    }
+    positioned.current = true
+    previousCount.current = count
+    place()
+  }, [count, tailId, newTurn, waiting, pages, visible, releaseAnchor])
+
+  const hasContent = messages.length > 0 || !!footerContent
+  useLayoutEffect(() => {
+    const scroller = ref.current
+    const inner = innerRef.current
+    if (!visible || !scroller || !inner) return
+    const observer = new ResizeObserver(() => place())
+    observer.observe(scroller)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [hasContent, visible])
+
+  const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id
+
+  return (
+    <div className="thread-shell">
+      {visible && (onQuote || onSideChat) && <MessageSelection scroller={ref} onQuote={onQuote} onSideChat={onSideChat} />}
+      <div
+        className={messages.length ? 'thread' : 'thread thread-empty'}
+        ref={ref}
+        tabIndex={messages.length ? 0 : undefined}
+        aria-busy={messages.some((message) => message.status === 'streaming')}
+        onWheel={releaseAnchor}
+        onTouchStart={releaseAnchor}
+        onPointerDown={releaseAnchor}
+        onKeyDown={releaseAnchor}
+        onScroll={event => measure(event.currentTarget, true)}
+      >
+        {messages.length === 0 && !footerContent ? (
+          empty
+        ) : (
+          <div className="thread-inner" ref={innerRef}>
+            {rows.map(({ index, gap }) => {
+              const m = messages[index]
+              return (
+                <Fragment key={m.id}>
+                  {gap && (
+                    <button
+                      className="thread-window-more"
+                      type="button"
+                      onClick={event => {
+                        const scroller = ref.current
+                        const position = scroller && readPosition(scroller)
+                        if (!position) return
+                        if (event.detail === 0) scroller.focus({ preventScroll: true })
+                        reveal(gap.loadId, position)
+                      }}
+                    >
+                      {rows[0].index === index && <IconArrowUp size={15} />}
+                      {t(rows[0].index === index ? 'threadWindow.earlier' : 'threadWindow.more', { remaining: gap.remaining })}
+                    </button>
+                  )}
+                  {compactionsBeforeMessage.get(m.id)?.map(entry => <CompactionActivity key={entry.id} />)}
+                  <div
+                    className="thread-message"
+                    data-message-id={m.id}
+                    data-thread-latest={index === messages.length - 1 ? '' : undefined}
+                    ref={rememberNode}
+                  >
+                    <ThreadMessage
+                      message={m}
+                      outputTokens={outputTokensByMessage?.get(m.id)}
+                      projectPath={projectPath}
+                      busy={busy}
+                      latest={index === messages.length - 1}
+                      editing={editingMessage?.id === m.id}
+                      waiting={waiting && m.status === 'streaming'}
+                      hideMessageActions={hideMessageActions}
+                      cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
+                      onAddReview={onAddReview}
+                      {...actions}
+                    />
+                  </div>
+                </Fragment>
+              )
+            })}
+            <RuntimeActivity parts={backgroundParts} />
+            {compactionsBeforeMessage.get(undefined)?.map(entry => <CompactionActivity key={entry.id} />)}
+            {compacting && <CompactionActivity pending />}
+            {permission && (
+              <PermissionCard
+                key={permission.request.request_id}
+                request={permission.request}
+                agentName={name(permission.request.agent)}
+                onChoose={onPermission}
+              />
+            )}
+            {elicitation && (
+              <ElicitationCard
+                key={elicitation.request.request_id}
+                request={elicitation.request}
+                agentName={name(elicitation.request.agent)}
+                onRespond={onElicitation}
+              />
+            )}
+            {footerContent}
+          </div>
+        )}
+      </div>
+      {showJump && (
+        <button
+          type="button"
+          className="jump-latest"
+          aria-label={t(waiting ? 'transcript.waiting' : busy ? 'transcript.progress' : 'chat.thread.jumpLatestMessage')}
+          title={t('chat.thread.jumpLatest')}
+          onClick={() => {
+            const el = ref.current
+            if (!el) return
+            releaseAnchor()
+            stick.current = true
+            el.scrollTop = el.scrollHeight
+            onRememberScroll?.(null)
+            setShowJump(false)
+          }}
+        >
+          <IconArrowDown size={20} />
+          {(waiting || busy) && <span>{t(waiting ? 'transcript.waiting' : 'transcript.progress')}</span>}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function CompactionActivity({ pending = false }: { pending?: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <div className={`tool-activity-row tool-compaction${pending ? ' is-active' : ''}`} role="status">
+      <ListCollapseIcon size={15} className="tool-icon" aria-hidden="true" />
+      <span>{t(pending ? 'commands.compactPending' : 'commands.compactDone')}</span>
+    </div>
+  )
+}

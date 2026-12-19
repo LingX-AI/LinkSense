@@ -1,0 +1,714 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { ModelProviderSummary } from '../../shared/model-providers'
+import type {
+  Agent,
+  AgentConfigOption,
+  AgentId,
+  AgentStatus,
+  Attachment,
+  AvailableCommand,
+  LocalQueuedMessage,
+  Part,
+} from '../../shared/protocol'
+import type { RunningMessageAction } from '../../shared/linksense'
+import {
+  draftsFromParts,
+  mergeDrafts,
+  toAttachment,
+  type AttachmentDraft,
+} from './attachmentDrafts'
+import {
+  ComposerAddMenu,
+  ComposerAttachments,
+  ComposerTextInput,
+  useComposerAttachments,
+} from './ComposerInput'
+import { Menu, type MenuEntry } from './Menu'
+import { ModelPicker } from './ModelPicker'
+import { blocksImageInput, selectableEfforts } from './modelPresentation'
+import { agentConnectionIssue, agentRecoveryLabels, type AgentRecoveryAction } from './localAgentPresentation'
+import { TaskSuggestions } from './TaskWelcome'
+import { TaskLocationPicker } from './ExecutionModeSwitch'
+import { TaskAgentPicker } from './TaskAgentPicker'
+import { ComposerContextBar, ComposerSessionIdentity } from './ComposerContextBar'
+import { QuoteDrafts } from './MessageSelection'
+import { BrowserAnnotations } from './BrowserAnnotations'
+import {
+  browserAnnotationAttachments, browserAnnotationPrompt, useBrowserAnnotationFocus,
+} from './browserAnnotationBridge'
+import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
+import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
+import { appendSuggestion } from './taskStart'
+import { appendRevisionRequest } from './previewRevision'
+import { combineDraftText, type MentionSpan } from './taskDrafts'
+import { useDraftStorage } from './useDraftStorage'
+import {
+  ArrowUp as IconArrowUp, Ellipsis as IconMore, Eye, Hand as IconHand,
+  CornerUpRight, ListPlus, ShieldCheck as IconShield,
+  Square as IconStop, TriangleAlert as IconWarning,
+} from 'lucide-react'
+import { useComposerCommands } from './ComposerCommands'
+import { buildDesktopCommands, type DesktopCommand } from './commandPresentation'
+import {
+  composerCanSend,
+  focusComposerFromToolbar,
+  runningMessageDelivery,
+  type MessageDelivery,
+  useComposerSubmission,
+} from './useComposer'
+import { QueuedMessages, RunningMessageMenu } from './RunningMessages'
+import './composerFeedback.css'
+
+type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
+
+// Native modes may provide only the protocol value, without an optional kind.
+function highAccess(kind: string | undefined) {
+  return kind === 'full_access' || kind === 'full-access' || kind === 'bypassPermissions'
+}
+
+function modeIcon(kind: string | undefined, size = 15) {
+  if (highAccess(kind)) return <IconWarning size={size} className="pill-warn" />
+  switch (kind) {
+    case 'read-only':
+      return <Eye size={size} />
+    case undefined:
+    case 'auto_review':
+      return <IconShield size={size} />
+    default:
+      return <IconHand size={size} />
+  }
+}
+
+function clickComposerControl(root: HTMLElement | null, selector: string) {
+  const button = root?.querySelector<HTMLButtonElement>(selector)
+  if (!button || button.disabled || !button.getClientRects().length) return false
+  button.focus({ preventScroll: true })
+  button.click()
+  return true
+}
+
+function openModelPicker(root: HTMLElement | null, effort: boolean) {
+  const trigger = root?.querySelector<HTMLButtonElement>(
+    'button[aria-keyshortcuts~="Control+Shift+I"]',
+  )
+  if (!trigger || trigger.disabled) return false
+  trigger.focus({ preventScroll: true })
+  if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click()
+  if (effort) {
+    requestAnimationFrame(() => {
+      const id = trigger.getAttribute('aria-controls')
+      const control = id ? document.getElementById(id)?.querySelector<HTMLButtonElement>(
+        '.mp-effort-trigger:enabled',
+      ) : null
+      if (!control || control.getAttribute('aria-expanded') === 'true') return
+      control.focus({ preventScroll: true })
+      control.click()
+    })
+  }
+  return true
+}
+
+export interface LocalComposerDraft {
+  agent?: AgentId
+  text: string
+  attachments: AttachmentDraft[]
+  missingFiles?: string[]
+  quotes?: DraftQuote[]
+  mentions?: MentionSpan[]
+}
+
+interface Props {
+  taskId?: string | null
+  savedDraft?: LocalComposerDraft
+  onRememberDraft?: (update: (previous: LocalComposerDraft) => LocalComposerDraft) => void
+  /** The chat has no messages yet: the project can still be changed. */
+  draft: boolean
+  /** A chat (task) exists to attach sessions to. */
+  hasChat: boolean
+  projectPicker: ReactNode
+  contextIndicator?: ReactNode
+  incomingQuote?: DraftQuote
+  onReceiveQuote?: () => void
+  projectName?: string | null
+  draftProjectId: string | null
+  agents: Agent[]
+  agent: AgentId | null
+  preferredName?: string
+  draftAgent?: AgentId
+  onChooseAgent: (id: AgentId) => void
+  draftStorageKey: string | null
+  onPrepare: () => void
+  onBrowseKnowledge: () => void
+  onManageModels: () => void
+  onManageAgents: () => void
+  onRecoverAgent: (id: AgentId, action: AgentRecoveryAction) => void
+  onSetupAgent: (id: AgentId) => void
+  onChooseCloud: (text: string) => void
+  canSteer: boolean
+  runningMessageAction: RunningMessageAction
+  queuedMessages: LocalQueuedMessage[]
+  onRecallQueued: (id: string) => Promise<Part[]>
+  incomingDraft: { text: string; revision?: boolean; append?: boolean } | null
+  onReceiveDraft: () => void
+  browserAnnotations?: BrowserAnnotationDraft[]
+  onBrowserAnnotationNote?: (id: string, note: string) => void
+  onBrowserAnnotationRemove?: (id: string) => void
+  onBrowserAnnotationIncluded?: (id: string, included: boolean) => void
+  onBrowserAnnotationsClear?: () => void
+  /** Session options per agent for this task; null until that session reports them. */
+  optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
+  sharedProviders: ModelProviderSummary[]
+  sharedProviderId?: string
+  onChooseModelSource: (agent: AgentId, providerId: string, modelId: string) => void
+  statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
+  configuring: boolean
+  onSetConfig: (agent: AgentId, configId: string, value: string | boolean) => void
+  commands: AvailableCommand[]
+  onCommand?: (command: DesktopCommand, argument: string) => boolean
+  compacting: boolean
+  streaming: boolean
+  cancelling: boolean
+  onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
+  onCancel: () => void
+}
+
+export function Composer({
+  taskId = null,
+  draft,
+  draftStorageKey,
+  onPrepare,
+  onChooseCloud,
+  onBrowseKnowledge,
+  onManageModels,
+  onManageAgents,
+  onRecoverAgent,
+  onSetupAgent,
+  canSteer,
+  runningMessageAction,
+  queuedMessages,
+  onRecallQueued,
+  savedDraft,
+  onRememberDraft,
+  hasChat,
+  projectPicker,
+  contextIndicator,
+  incomingQuote,
+  onReceiveQuote,
+  projectName,
+  draftProjectId,
+  agents,
+  agent,
+  preferredName,
+  draftAgent,
+  onChooseAgent,
+  incomingDraft,
+  onReceiveDraft,
+  browserAnnotations = [],
+  onBrowserAnnotationNote,
+  onBrowserAnnotationRemove,
+  onBrowserAnnotationIncluded,
+  onBrowserAnnotationsClear,
+  optionsByAgent,
+  sharedProviders, sharedProviderId, onChooseModelSource,
+  statusByAgent,
+  configuring,
+  onSetConfig,
+  commands,
+  onCommand,
+  compacting,
+  streaming,
+  cancelling,
+  onSend,
+  onCancel,
+}: Props) {
+  const { t } = useTranslation()
+  const [text, setText] = useState(() => savedDraft?.text ?? '')
+  const [mentions, setMentions] = useState(() => savedDraft?.mentions)
+  const [quotes, setQuotes] = useState(() => savedDraft?.quotes ?? [])
+  const options = agent ? (optionsByAgent[agent] ?? null) : null
+  const status = agent ? (statusByAgent[agent] ?? null) : null
+  const set = (configId: string, value: string | boolean) => {
+    if (agent) onSetConfig(agent, configId, value)
+  }
+  const agentInfo = agents.find((a) => a.id === agent) ?? null
+  const noAgent = !agentInfo?.available
+  const needsChat = !hasChat
+  const composerRef = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLElement>(null)
+  const {
+    attachments,
+    notice: attachmentNotice,
+    preparing,
+    dragging,
+    dragHandlers,
+    append: appendFiles,
+    addFiles,
+    pickFiles: pickAttachmentFiles,
+    pickFolder,
+    remove: removeAttachment,
+    clear: clearAttachments,
+    restore: restoreAttachments,
+    dismissNotice,
+  } = useComposerAttachments({
+    initialAttachments: savedDraft?.attachments ?? [],
+    initialNotice: savedDraft?.missingFiles?.length
+      ? t('start.reselect', { files: savedDraft.missingFiles.join(', ') }) : null,
+    dropDisabled: noAgent,
+    inputRef: textareaRef,
+  })
+  useDraftStorage(draftStorageKey, text, attachments, draftProjectId, draftAgent, quotes, mentions)
+  useBrowserAnnotationFocus(textareaRef)
+
+  useEffect(() => {
+    textareaRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  useLayoutEffect(() => {
+    onRememberDraft?.(() => ({ text, quotes, attachments, agent: draftAgent, mentions }))
+  }, [attachments, onRememberDraft, text, draftAgent, quotes, mentions])
+
+  useEffect(() => {
+    if (!incomingQuote) return
+    setQuotes(previous => previous.some(quote => quote.id === incomingQuote.id) || previous.length >= quoteCount
+      ? previous : [...previous, incomingQuote])
+    onReceiveQuote?.()
+    textareaRef.current?.focus({ preventScroll: true })
+  }, [incomingQuote, onReceiveQuote])
+
+  useEffect(() => {
+    if (!incomingDraft || (!draft && !incomingDraft.revision && !incomingDraft.append)) return
+    setText(previous => incomingDraft.revision
+      ? appendRevisionRequest(previous, incomingDraft.text)
+      : combineDraftText(previous, incomingDraft.text))
+    onReceiveDraft()
+    textareaRef.current?.focus()
+  }, [draft, incomingDraft, onReceiveDraft])
+
+  const commandPickerEnabled = !noAgent && !needsChat
+  const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
+  const annotationAttachments = browserAnnotationAttachments(includedAnnotations)
+  const hasContent = text.trim().length > 0 || attachments.length > 0 || quotes.length > 0 ||
+    includedAnnotations.length > 0
+  const select = (category: string): SelectOption | undefined =>
+    options?.find((o): o is SelectOption => o.type === 'select' && o.category === category)
+  const imageErrorId = useId()
+  const model = select('model')
+  const effortOption = select('thought_level')
+  const modeOption = select('mode')
+  const effortChoices = selectableEfforts(effortOption)
+  const effortIndex = effortChoices.findIndex(choice => choice.value === effortOption?.current_value)
+  const hasEffort = effortChoices.length > 1 || (effortIndex < 0 && effortChoices.length > 0)
+  const desktopCommands = useMemo(() => buildDesktopCommands(commands, {
+    agent, hasChat, draft, streaming,
+    hasModel: !!model,
+    hasEffort,
+    hasPermissions: !!modeOption,
+    hasContext: !!contextIndicator,
+  }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
+  const imageBlocked = blocksImageInput(model, [...attachments, ...annotationAttachments])
+  const modelPending = !sharedProviderId || !model || status?.state !== 'ready'
+  const connectionIssue = agentConnectionIssue(status)
+  const unavailable = noAgent || modelPending || needsChat || configuring || imageBlocked || cancelling
+  const steerAvailable = canSteer && !attachments.length && includedAnnotations.length === 0 &&
+    (!!text.trim() || quotes.length > 0)
+  const delivery = runningMessageDelivery(streaming, runningMessageAction, steerAvailable)
+  const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
+    : delivery === 'queue' ? 'runningMessages.queue' : 'chat.composer.sendMessage')
+  const submissionEnabled = !unavailable && hasContent && !preparing && !compacting
+
+  const pickFiles = (suggestion?: string) => {
+    void pickAttachmentFiles().then(paths => {
+      if (paths.length > 0 && suggestion) setText(previous => appendSuggestion(previous, suggestion))
+    })
+  }
+  const runComposerCommand = (command: DesktopCommand, argument: string): boolean => {
+    switch (command.action) {
+      case 'model':
+        return openModelPicker(areaRef.current, false)
+      case 'effort':
+        return openModelPicker(areaRef.current, true)
+      case 'permissions':
+        return clickComposerControl(areaRef.current, 'button[aria-keyshortcuts~="Control+Shift+M"]')
+      case 'context':
+        return clickComposerControl(areaRef.current, '.context-usage-trigger')
+      case 'add-dir':
+        void pickFolder()
+        return true
+      default:
+        return onCommand?.(command, argument) ?? false
+    }
+  }
+  const commandPicker = useComposerCommands({
+    text, onTextChange: setText, input: textareaRef, anchor: composerRef, agent,
+    commands: desktopCommands, enabled: commandPickerEnabled,
+    loading: !status || status.state === 'starting', onCommand: runComposerCommand,
+  })
+
+  const { submitting, submit: submitDraft } = useComposerSubmission({
+    enabled: submissionEnabled,
+    onSend: async (override) => {
+      const action = runningMessageDelivery(streaming, runningMessageAction, steerAvailable, override)
+      if (!action) return false
+      const draftText = text
+      const draftQuotes = quotes
+      const draftAttachments = attachments
+      const draftAnnotations = includedAnnotations
+      setText('')
+      setMentions(undefined)
+      setQuotes([])
+      commandPicker.close()
+      clearAttachments()
+      const sent = await onSend(
+        browserAnnotationPrompt(draftAnnotations, promptWithQuotes(draftQuotes, draftText)),
+        [...draftAttachments.map(toAttachment), ...browserAnnotationAttachments(draftAnnotations).map(toAttachment)],
+        action,
+      )
+      if (sent) onBrowserAnnotationsClear?.()
+      if (!sent) {
+        // A send can fail after the user has moved to a different task.
+        onRememberDraft?.(previous => ({
+          ...previous,
+          text: combineDraftText(draftText, previous.text),
+          mentions,
+          quotes: [...draftQuotes, ...(previous.quotes ?? [])],
+          attachments: mergeDrafts(previous.attachments, draftAttachments).drafts,
+        }))
+        setText(current => combineDraftText(draftText, current))
+        setMentions(mentions)
+        setQuotes(current => [...draftQuotes, ...current])
+        restoreAttachments(draftAttachments)
+      }
+      return sent
+    },
+  })
+  const canSend = composerCanSend({
+    unavailable,
+    busy: compacting,
+    submitting,
+    uploading: preparing,
+    hasContent,
+  })
+  const submit = (override?: RunningMessageAction) => {
+    if (!canSend) return
+    textareaRef.current?.focus({ preventScroll: true })
+    void submitDraft(override)
+  }
+
+  const placeholder = t('chat.composer.placeholder')
+
+  const recall = async (id: string) => {
+    const parts = await onRecallQueued(id)
+    const draft = readPromptQuotes(parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n\n'))
+    const recalled = draft.quotes.map(text => ({ id: crypto.randomUUID(), text, note: '' }))
+    const files = draftsFromParts(parts, t)
+    onRememberDraft?.(previous => ({
+      ...previous,
+      text: combineDraftText(draft.body, previous.text),
+      quotes: [...recalled, ...(previous.quotes ?? [])],
+      attachments: mergeDrafts(previous.attachments, files).drafts,
+    }))
+    setText(previous => combineDraftText(draft.body, previous))
+    setQuotes(previous => [...recalled, ...previous])
+    appendFiles(files)
+    textareaRef.current?.focus({ preventScroll: true })
+  }
+
+  // The controls send the agent's original values.
+  const modeOpt = modeOption
+  const rest = (options ?? []).filter(
+    (o) =>
+      o !== modeOpt &&
+      o.category !== 'model' &&
+      o.category !== 'thought_level' &&
+      o.category !== 'collaboration_mode' &&
+      o.category !== 'context' &&
+      !(o.category === 'model_config' && /fast/i.test(`${o.id} ${o.name}`)) &&
+      o.type !== 'unknown',
+  )
+
+  const optionLabel = (option: SelectOption, value: string, name: string) => {
+    if (option.category !== 'mode') return name
+    return t(`start.permissions.${value}`, { defaultValue: name })
+  }
+
+  const selectEntries = (o: SelectOption, icons = false): MenuEntry[] => {
+    const entries: MenuEntry[] = []
+    let group: string | undefined
+    for (const v of o.options) {
+      if (v.group !== undefined && v.group !== group) {
+        group = v.group
+        entries.push({ section: group })
+      }
+      entries.push({
+        id: o.id + ':' + v.value,
+        label: optionLabel(o, v.value, v.name),
+        description: v.description,
+        icon: icons ? modeIcon(v.kind ?? v.value, 15) : undefined,
+        checked: v.value === o.current_value,
+        disabled: v.disabled,
+        onSelect: v.value === o.current_value ? undefined : () => set(o.id, v.value),
+      })
+    }
+    return entries
+  }
+
+  const restEntries: MenuEntry[] = rest.flatMap((o): MenuEntry[] => {
+    if (o.type === 'select') return [{ section: o.name }, ...selectEntries(o)]
+    if (o.type === 'boolean')
+      return [
+        { section: o.name },
+        {
+          id: `${o.id}:on`,
+          label: t('chat.composer.on'),
+          checked: o.current_value,
+          onSelect: () => set(o.id, true),
+        },
+        {
+          id: `${o.id}:off`,
+          label: t('chat.composer.off'),
+          checked: !o.current_value,
+          onSelect: () => set(o.id, false),
+        },
+      ]
+    return []
+  })
+
+  const missingModel = agent && status?.state === 'ready' && !model
+  const idleSession = status?.state === 'exited' && !connectionIssue
+  const hint = noAgent && preferredName ? t('chat.model.unavailableAgent', { name: preferredName })
+    : connectionIssue ? t(connectionIssue.messageKey)
+    : !sharedProviders.length ? t('models.required')
+    : missingModel ? t('models.sharedMissing')
+    : idleSession ? t('settings.localProviders.connectionIdle')
+    : !draft && agentInfo && options === null && status?.state !== 'exited'
+      ? t('chat.composer.startingAgent', { name: agentInfo.name }) : null
+  const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
+    (!sharedProviders.length || missingModel ? ['models'] : idleSession ? ['retry'] : [])
+
+  const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
+  const modeKind = currentMode?.kind ?? currentMode?.value
+  const permissionLabel = t('start.permissionLabel')
+  const modeName = modeOpt && currentMode ? optionLabel(modeOpt, currentMode.value, currentMode.name) : permissionLabel
+
+  return (
+    <div className="composer-area" ref={areaRef}>
+      <QueuedMessages
+        items={queuedMessages.map(item => ({
+          id: item.id, text: item.text, attachmentCount: item.attachment_count, canRecall: true,
+          state: item.paused ? 'paused' : undefined,
+        }))}
+        disabled={submitting}
+        onRecall={recall}
+      />
+      <div
+        ref={composerRef}
+        className={`composer${dragging ? ' dragging' : ''}`}
+        {...dragHandlers}
+      >
+        <QuoteDrafts quotes={quotes} onChange={setQuotes} />
+        <BrowserAnnotations
+          annotations={browserAnnotations}
+          onUpdateNote={(id, note) => onBrowserAnnotationNote?.(id, note)}
+          onRemove={id => onBrowserAnnotationRemove?.(id)}
+          onSetIncluded={(id, included) => onBrowserAnnotationIncluded?.(id, included)}
+        />
+        <ComposerAttachments
+          attachments={attachments}
+          notice={attachmentNotice}
+          onRemove={removeAttachment}
+          onDismissNotice={dismissNotice}
+        />
+
+        {imageBlocked && (
+          <p className="composer-hint image-input-warning" id={imageErrorId} role="alert">
+            <IconWarning size={15} aria-hidden="true" />
+            {t('modelCapabilities.removeImages')}
+          </p>
+        )}
+        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
+        {streaming && hasContent && !preparing && !imageBlocked && (
+          <p className="composer-hint" role="status">
+            {unavailable ? t('start.wait') : sendLabel}
+          </p>
+        )}
+        {hint && (
+          <p
+            className={`composer-hint${connectionIssue || missingModel ? ' is-error' : ''}`}
+            role={connectionIssue || missingModel ? 'alert' : 'status'}
+          >
+            {hint}
+            {noAgent && <button className="runtime-link" type="button" onClick={onManageAgents}>
+              {t('start.manageAgents')}
+            </button>}
+            {agent && hintActions.map(action => (
+              <button key={action} className="runtime-link" type="button"
+                disabled={action === 'retry' && (configuring || submitting || streaming || cancelling)}
+                onClick={() => onRecoverAgent(agent, action)}>
+                {t(agentRecoveryLabels[action])}
+              </button>
+            ))}
+          </p>
+        )}
+
+        <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
+          <div className="composer-group">
+            <ComposerAddMenu
+              className="composer-add"
+              triggerClassName="plus composer-add-trigger"
+              disabled={noAgent}
+              commandPickerEnabled={commandPickerEnabled}
+              onPickFiles={() => pickFiles()}
+              onPickFolder={() => void pickFolder()}
+              onOpenCommands={commandPicker.openFromAdd}
+            />
+          </div>
+          <ComposerTextInput
+            inputRef={textareaRef}
+            value={text}
+            onChange={setText}
+            placeholder={placeholder}
+            ariaLabel={placeholder}
+            ariaDescribedBy={imageBlocked ? imageErrorId : undefined}
+            ariaKeyShortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}
+            commandPicker={commandPicker}
+            workspace={taskId ? { location: 'local', taskId } : null}
+            mentions={mentions}
+            onMentionsChange={setMentions}
+            commands={desktopCommands}
+            onCommand={runComposerCommand}
+            onSubmit={() => submit()}
+            onFocus={onPrepare}
+            onPasteFiles={addFiles}
+            guideShortcutEnabled={streaming}
+            onGuideShortcut={() => {
+              if (steerAvailable) submit('steer')
+            }}
+          />
+          <div className="composer-group">
+            {streaming && (
+              <button
+                type="button"
+                className={`send stop${cancelling ? ' is-cancelling' : ''}`}
+                onClick={onCancel}
+                disabled={cancelling}
+                aria-busy={cancelling}
+                aria-keyshortcuts="Escape"
+                title={
+                  cancelling
+                    ? t('chat.composer.stopping')
+                    : t('chat.composer.stopResponse')
+                }
+                aria-label={
+                  cancelling
+                    ? t('chat.composer.stoppingResponseAria')
+                    : t('chat.composer.stopResponseAria')
+                }
+              >
+                {cancelling ? <span className="cloud-spinner" aria-hidden="true" />
+                  : <IconStop size={13} fill="currentColor" />}
+              </button>
+            )}
+            {(!streaming || hasContent) && (
+              <button
+                type="button"
+                className="send"
+                disabled={!canSend}
+                aria-busy={submitting}
+                onClick={() => submit()}
+                title={needsChat ? t('chat.composer.startNewChat') : sendLabel}
+                aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
+              >
+                {submitting ? <span className="cloud-spinner" aria-hidden="true" />
+                  : delivery === 'queue' ? <ListPlus size={16} />
+                    : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
+              </button>
+            )}
+            {streaming && hasContent && <RunningMessageMenu
+              disabled={!canSend} canSteer={steerAvailable} onSend={submit}
+            />}
+          </div>
+        </div>
+      </div>
+      <ComposerContextBar
+        agent={draft ? null : agent}
+        agentName={preferredName ?? agents.find(item => item.id === agent)?.name}
+        onPrepare={onPrepare}
+        context={draft ? (
+          <>
+            {projectPicker}
+            <TaskLocationPicker location="local" onChange={() => onChooseCloud(text)} disabled={submitting || preparing || !hasChat} />
+            <TaskAgentPicker
+              agents={agents}
+              selected={agent}
+              preferredName={preferredName}
+              disabled={submitting || preparing || !hasChat || streaming || configuring}
+              inputRef={textareaRef}
+              onChoose={id => { onChooseAgent(id); commandPicker.close() }}
+              onSetup={onSetupAgent}
+              onManage={onManageAgents}
+            />
+          </>
+        ) : <ComposerSessionIdentity project={projectName} />}
+      >
+        {contextIndicator}
+        <ModelPicker
+          agents={agents}
+          agent={agent}
+          draft={draft}
+          sharedProviders={sharedProviders}
+          sharedProviderId={sharedProviderId}
+          onChooseModelSource={onChooseModelSource}
+          optionsByAgent={optionsByAgent}
+          statusByAgent={statusByAgent}
+          hasChat={hasChat}
+          busy={configuring || submitting || cancelling}
+          running={streaming}
+          onSetConfig={onSetConfig}
+          onManage={onManageModels}
+        />
+        {modeOpt && (
+          <Menu
+            className="permission-menu"
+            align="end"
+            ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
+            triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
+            trigger={<>{modeIcon(modeKind)}<span className="pill-label">{modeName}</span></>}
+            entries={streaming && agent === 'codex'
+              ? [{ section: t('start.permissionNextTurn') }, ...selectEntries(modeOpt, true)]
+              : selectEntries(modeOpt, true)}
+            disabled={configuring || submitting || cancelling}
+            ariaLabel={currentMode ? permissionLabel + ' · ' + modeName : permissionLabel}
+            title={permissionLabel}
+          />
+        )}
+        {restEntries.length > 0 && (
+          <Menu
+            align="end"
+            plain
+            triggerClassName="composer-more"
+            trigger={<IconMore size={16} />}
+            entries={restEntries}
+            disabled={configuring || streaming || submitting}
+            ariaLabel={t('chat.composer.moreOptions')}
+            title={t('chat.composer.moreOptions')}
+          />
+        )}
+      </ComposerContextBar>
+      {draft && (
+        <TaskSuggestions
+          onBrowseKnowledge={onBrowseKnowledge}
+          onPrompt={(prompt, needsFile) => {
+            if (needsFile && !attachments.length) {
+              pickFiles(prompt)
+              return
+            }
+            setText(previous => appendSuggestion(previous, prompt))
+            textareaRef.current?.focus()
+          }}
+        />
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,238 @@
+import { useId, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { ElicitationRequest, ElicitationResponse } from '../../shared/protocol'
+import { IconHand } from './icons'
+import { elicitationFields } from './elicitationPresentation'
+import './decisionCards.css'
+
+type FormValue = string | number | boolean | string[]
+
+export function ElicitationCard({
+  request,
+  agentName,
+  onRespond,
+}: {
+  request: ElicitationRequest
+  agentName: string
+  onRespond: (response: ElicitationResponse) => void
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const sent = useRef(false)
+  const [pending, setPending] = useState(false)
+  const respond = (response: ElicitationResponse) => {
+    if (sent.current) return
+    sent.current = true
+    setPending(true)
+    onRespond(response)
+  }
+  const fields = useMemo(
+    () => (request.mode === 'form' ? elicitationFields(request) : []),
+    [request],
+  )
+  const [values, setValues] = useState<Record<string, FormValue>>(() =>
+    Object.fromEntries(
+      fields.flatMap((field) =>
+        field.defaultValue === undefined ? [] : [[field.key, field.defaultValue]],
+      ),
+    ),
+  )
+
+  const setValue = (key: string, value: FormValue) =>
+    setValues((current) => ({ ...current, [key]: value }))
+  const missingRequired = fields.some((field) => {
+    if (!field.required) return false
+    const value = values[field.key]
+    return value === undefined || value === '' || (Array.isArray(value) && value.length === 0)
+  })
+
+  const submit = () => {
+    const content = Object.fromEntries(
+      Object.entries(values).filter(
+        ([, value]) => value !== '' && (!Array.isArray(value) || value.length > 0),
+      ),
+    )
+    respond({ action: 'accept', content })
+  }
+
+  if (request.mode === 'url') {
+    let host = request.url
+    try {
+      host = new URL(request.url).host
+    } catch {
+      // The main process validates the URL again before opening it.
+    }
+    return (
+      <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}>
+        <div className="permission-head">
+          <IconHand size={15} />
+          <span>{t('permission.question.securePage', { agent: agentName })}</span>
+        </div>
+        <div id={id} className="permission-title">{request.message}</div>
+        <div className="elicitation-url-host">{host}</div>
+        <div className="permission-actions">
+          <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+            {t('common.cancel')}
+          </button>
+          <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
+            {t('permission.question.notNow')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={pending}
+            onClick={() => {
+              if (sent.current) return
+              sent.current = true
+              setPending(true)
+              void window.linksense
+                .openExternal(request.url)
+                .then(
+                  () => onRespond({ action: 'accept' }),
+                  () => onRespond({ action: 'cancel' }),
+                )
+            }}
+          >
+            {t('permission.question.openPage')}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      className="permission elicitation"
+      aria-labelledby={id}
+      aria-busy={pending}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!missingRequired) submit()
+      }}
+    >
+      <div className="permission-head">
+        <IconHand size={15} />
+        <span>{t('permission.question.hasQuestion', { agent: agentName })}</span>
+      </div>
+      <div id={id} className="permission-title">
+        {request.presentation === 'linksense'
+          ? t('permission.question.defaultMessage')
+          : request.message}
+      </div>
+      <div className="elicitation-fields">
+        {fields.map((field) => (
+          <fieldset key={field.key} className="elicitation-field" disabled={pending}>
+            <legend>
+              {field.label}
+              {field.required && <span aria-label={t('permission.question.required')}> *</span>}
+            </legend>
+            {field.description && <div className="elicitation-description">{field.description}</div>}
+            {field.kind === 'single-select' &&
+              field.choices.map((choice) => (
+                <label key={String(choice.value)} className="elicitation-choice">
+                  <input
+                    type="radio"
+                    name={field.key}
+                    checked={values[field.key] === choice.value}
+                    onChange={() => setValue(field.key, choice.value)}
+                  />
+                  <span>
+                    <strong>{choice.label}</strong>
+                    {choice.description && <small>{choice.description}</small>}
+                  </span>
+                </label>
+              ))}
+            {field.kind === 'multi-select' &&
+              field.choices.map((choice) => {
+                const current = Array.isArray(values[field.key]) ? (values[field.key] as string[]) : []
+                const value = String(choice.value)
+                return (
+                  <label key={value} className="elicitation-choice">
+                    <input
+                      type="checkbox"
+                      checked={current.includes(value)}
+                      onChange={(event) =>
+                        setValue(
+                          field.key,
+                          event.target.checked
+                            ? [...current, value]
+                            : current.filter((item) => item !== value),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{choice.label}</strong>
+                      {choice.description && <small>{choice.description}</small>}
+                    </span>
+                  </label>
+                )
+              })}
+            {field.kind === 'boolean' && field.required && (
+              <div className="elicitation-boolean">
+                {[true, false].map(answer => (
+                  <label className="elicitation-choice" key={String(answer)}>
+                    <input
+                      type="radio"
+                      name={field.key}
+                      value={String(answer)}
+                      checked={values[field.key] === answer}
+                      onChange={() => setValue(field.key, answer)}
+                    />
+                    <span>{t(answer ? 'permission.question.yes' : 'decisionForm.no')}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {field.kind === 'boolean' && !field.required && (
+              <label className="elicitation-choice">
+                <input
+                  type="checkbox"
+                  checked={values[field.key] === true}
+                  onChange={(event) => setValue(field.key, event.target.checked)}
+                />
+                <span>{t('permission.question.yes')}</span>
+              </label>
+            )}
+            {field.kind === 'text' && (
+              <input
+                className="elicitation-input"
+                aria-label={field.label}
+                value={
+                  typeof values[field.key] === 'string' ? (values[field.key] as string) : ''
+                }
+                required={field.required}
+                onChange={(event) => setValue(field.key, event.target.value)}
+              />
+            )}
+            {field.kind === 'number' && (
+              <input
+                className="elicitation-input"
+                aria-label={field.label}
+                type="number"
+                step={request.requestedSchema.properties?.[field.key]?.type === 'integer' ? 1 : 'any'}
+                value={
+                  typeof values[field.key] === 'number' ? (values[field.key] as number) : ''
+                }
+                required={field.required}
+                onChange={(event) =>
+                  setValue(field.key, event.target.value === '' ? '' : Number(event.target.value))
+                }
+              />
+            )}
+          </fieldset>
+        ))}
+      </div>
+      <div className="permission-actions">
+        <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+          {t('common.cancel')}
+        </button>
+        <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
+          {t('permission.question.skip')}
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={pending || missingRequired}>
+          {t(pending ? 'permission.card.submitting' : 'permission.question.submit')}
+        </button>
+      </div>
+    </form>
+  )
+}

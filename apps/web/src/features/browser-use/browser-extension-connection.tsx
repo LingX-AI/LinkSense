@@ -23,7 +23,7 @@ export function BrowserExtensionConnection() {
       const detected = await browserExtensionRequest(
         "detect",
         undefined,
-        options
+        { ...options, signal }
       )
       if (
         !detected.detected ||
@@ -37,16 +37,21 @@ export function BrowserExtensionConnection() {
         signal,
       })
       if (signal.aborted) return null
-      await browserExtensionRequest("pair", pairing, options)
-      return browserExtensionRequest("detect", undefined, { owner_id: ownerId })
+      await browserExtensionRequest("pair", pairing, { ...options, signal })
+      return browserExtensionRequest("detect", undefined, {
+        owner_id: ownerId,
+        signal,
+      })
     },
   })
   useEffect(() => {
     if (!ownerId || !supportedBrowser) return
+    const controller = new AbortController()
     const resume = () => {
       void browserExtensionRequest("detect", undefined, {
         owner_id: ownerId,
         resume: true,
+        signal: controller.signal,
       })
     }
     const requested = (event: MessageEvent<unknown>) => {
@@ -69,6 +74,7 @@ export function BrowserExtensionConnection() {
     window.addEventListener("focus", resume)
     window.addEventListener("message", requested)
     return () => {
+      controller.abort()
       window.removeEventListener("online", resume)
       window.removeEventListener("focus", resume)
       window.removeEventListener("message", requested)

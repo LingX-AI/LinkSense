@@ -393,6 +393,16 @@ export async function verifyHarnessTurns(request, token, harness, id, { afterFir
   }
 }
 
+export function startModelFixture(docker, { name, env, image, id, key }) {
+  return docker(["run", "--detach", "--pull", "never", "--name", name,
+    "--read-only", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--network", env.LINKSENSE_INTERNAL_NETWORK, "--network", env.LINKSENSE_WORKER_EGRESS_NETWORK,
+    "--mount", "type=bind,source=./scripts/fixtures/installed-harness-model.mjs,target=/tmp/model.mjs,readonly",
+    "--env", "LINKSENSE_FIXTURE_ID", "--env", "LINKSENSE_FIXTURE_KEY",
+    "--entrypoint", "node", image, "/tmp/model.mjs"],
+  { cwd: root, env: { LINKSENSE_FIXTURE_ID: id, LINKSENSE_FIXTURE_KEY: key } })
+}
+
 export function runSmokeCommand(command, args, { input, cwd, env = {}, timeout = 120000, interruptAfterImage = false } = {}) {
   return new Promise((resolve, reject) => {
     const childEnvironment = { ...process.env, ...env }
@@ -621,13 +631,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     const name = `linksense-model-fixture-${fixture.id}`
     const key = randomBytes(32).toString("hex")
     secrets.add(key)
-    const id = await docker(["run", "--detach", "--pull", "never", "--name", name,
-      "--read-only", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-      "--network", env.LINKSENSE_INTERNAL_NETWORK, "--network", env.LINKSENSE_WORKER_EGRESS_NETWORK,
-      "--mount", `type=bind,source=${path.join(root, "scripts/fixtures/installed-harness-model.mjs")},target=/tmp/model.mjs,readonly`,
-      "--env", "LINKSENSE_FIXTURE_ID", "--env", "LINKSENSE_FIXTURE_KEY",
-      "--entrypoint", "node", previous.IMAGE_LINKSENSE_API, "/tmp/model.mjs"],
-    { env: { LINKSENSE_FIXTURE_ID: fixture.id, LINKSENSE_FIXTURE_KEY: key } })
+    const id = await startModelFixture(docker, { name, env, image: previous.IMAGE_LINKSENSE_API, id: fixture.id, key })
     try {
       const deadline = performance.now() + 15000
       for (;;) {

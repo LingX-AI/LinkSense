@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ const requestSchema = z.object({
   model: z.literal(model),
   stream: z.literal(true),
   input: z.array(z.json()),
+  reasoning: z.object({ effort: z.string() }).optional(),
   tools: z.array(z.object({ name: z.string() })).optional(),
 });
 
@@ -126,6 +127,7 @@ it("streams, resumes, steers, and aborts a Vercel Pi session", {
     expect(fixtureError).toBeUndefined();
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("reply-1");
+    expect(requests[0]?.reasoning?.effort).toBe("max");
     expect(requests[0]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "read",
       "write",
@@ -284,23 +286,6 @@ it("restricts Plan file reads to the workspace and named attachments", {
   timeout: 15_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "linksense-pi-plan-"));
-  let restorePath = () => {};
-  if (process.platform === "darwin") {
-    const bin = join(root, "bin");
-    await mkdir(bin);
-    const shim = join(bin, "base64");
-    await writeFile(shim, `#!/bin/sh
-if [ "$#" -eq 0 ]; then exec /usr/bin/base64; fi
-exec /usr/bin/base64 < "$1"
-`, { mode: 0o755 });
-    await chmod(shim, 0o755);
-    const previous = process.env.PATH;
-    process.env.PATH = bin + ":" + (previous ?? "");
-    restorePath = () => {
-      if (previous === undefined) delete process.env.PATH;
-      else process.env.PATH = previous;
-    };
-  }
   const workspace = join(root, "workspace");
   const attachmentPath = join(root, "attachment.txt");
   const privateText = `private-${randomUUID()}`;
@@ -363,7 +348,6 @@ exec /usr/bin/base64 < "$1"
     expect(parts).not.toContainEqual(expect.objectContaining({ type: "tool-approval-request" }));
     await expect(readFile(join(workspace, "created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    restorePath();
     server.closeAllConnections();
     await Promise.all([
       session?.close(),

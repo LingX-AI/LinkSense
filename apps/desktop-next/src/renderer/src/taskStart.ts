@@ -1,0 +1,99 @@
+import { aiHarnessCapabilities, type AiHarnessKind } from '@linksense/shared/ai-harness'
+import type { LinkSenseCloudConversation } from '../../shared/linksense'
+import { turnSteeringEvent, type AgentId, type Part, type Task } from '../../shared/protocol.ts'
+
+export type ExecutionLocation = 'local' | 'cloud'
+export type GreetingPeriod = 'morning' | 'afternoon' | 'evening'
+
+export function greetingPeriod(hour: number): GreetingPeriod {
+  if (hour >= 5 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 18) return 'afternoon'
+  return 'evening'
+}
+
+export const cloudAgentName: Record<AiHarnessKind, string> = {
+  codex: 'Codex', pi: 'Pi', dsh: 'DeepSeek Harness', claude: 'Claude Agent', 'ai-sdk': 'AI SDK',
+}
+
+export function localTaskAgent({ draft, messages, draftAgent, deviceDefault }: {
+  draft: boolean
+  messages: readonly { agent: AgentId | null }[]
+  draftAgent: AgentId | null
+  deviceDefault: AgentId | null
+}): AgentId | null {
+  // During a history load the original runtime is unknown. Never start the default in its place.
+  return messages.findLast(message => message.agent !== null)?.agent ??
+    (draft ? draftAgent ?? deviceDefault : null)
+}
+
+type RecentTask =
+  | { key: string; location: 'local'; task: Task; time: number }
+  | { key: string; location: 'cloud'; task: LinkSenseCloudConversation; time: number }
+
+export function mergeRecentTasks(
+  local: Record<string, Task[]>,
+  cloud: LinkSenseCloudConversation[],
+  search: string,
+  sort: 'recent' | 'name',
+): RecentTask[] {
+  const query = search.trim().toLowerCase()
+  const rows: RecentTask[] = []
+  for (const tasks of Object.values(local)) {
+    for (const task of tasks) {
+      if (task.message_count === 0 || !task.title.toLowerCase().includes(query)) continue
+      rows.push({ key: 'local:' + task.id, location: 'local', task, time: Date.parse(task.updated_at) })
+    }
+  }
+  for (const task of cloud) {
+    // The server also finds matches inside cloud conversations.
+    rows.push({ key: 'cloud:' + task.id, location: 'cloud', task, time: Date.parse(task.updated_at) })
+  }
+  return rows.sort((left, right) => {
+    if (sort === 'name') return left.task.title.localeCompare(right.task.title, undefined, { sensitivity: 'base' })
+    return right.time - left.time || left.key.localeCompare(right.key)
+  })
+}
+
+export function appendSuggestion(text: string, prompt: string): string {
+  if (!text.trim()) return prompt
+  if (text.trimEnd().endsWith(prompt)) return text
+  return text + '\n\n' + prompt
+}
+
+export function canSteerLocal(input: {
+  agent: AgentId | null
+  messageId: string | undefined
+  parts: readonly Part[]
+  blocked: boolean
+  attachmentCount: number
+}): boolean {
+  return !!input.agent && aiHarnessCapabilities(input.agent).steer === 'native' && !!input.messageId && !input.messageId.startsWith('optimistic-')
+    && !input.blocked && input.attachmentCount === 0
+    && input.parts.some(part => part?.type === 'event' && part.kind === turnSteeringEvent && part.data === true)
+}
+
+export function preserveManualCloudTitle<T extends Pick<LinkSenseCloudConversation, 'title' | 'title_source'>>(
+  incoming: T,
+  previous: { title: string | null; title_source?: LinkSenseCloudConversation['title_source'] } | undefined,
+): T {
+  return previous?.title && previous.title_source === 'manual' && incoming.title_source !== 'manual'
+    ? { ...incoming, title: previous.title, title_source: previous.title_source }
+    : incoming
+}
+
+export function mergeCloudPage(
+  previous: LinkSenseCloudConversation[],
+  page: LinkSenseCloudConversation[],
+  append: boolean,
+  keepPages: boolean,
+): LinkSenseCloudConversation[] {
+  const loaded = new Map(previous.map(item => [item.id, item]))
+  const latest = page.map(item => preserveManualCloudTitle(item, loaded.get(item.id)))
+  if (!append && !keepPages) return latest
+  // A new task can push the last item of the first page into the next one.
+  // Reconcile by id rather than dropping a fixed number of rows on focus.
+  const fresh = new Map(latest.map(item => [item.id, item]))
+  if (!append) return [...fresh.values(), ...previous.filter(item => !fresh.has(item.id))]
+  for (const [id, task] of fresh) loaded.set(id, task)
+  return [...loaded.values()]
+}

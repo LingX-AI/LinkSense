@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { HarnessDriver, type openDesktopHarness } from '../src/main/runtime/harness-driver.ts'
+import { forgetHarnessCheckpoints, harnessCheckpointDirectory } from '../src/main/harness-checkpoints.ts'
+import type { RuntimeSink } from '../src/main/runtime/protocol.ts'
+
+const local = {
+  providerId: 'local', name: 'Local', protocol: 'responses',
+  baseUrl: 'http://127.0.0.1:4321/v1', apiKey: 'a'.repeat(43),
+  defaultModel: 'vendor/model',
+  models: [{ id: 'vendor/model', name: 'Local model', reasoning: { levels: ['low', 'high'], defaultLevel: 'high' } }],
+} as const
+const server = {
+  ...local, providerId: 'server', name: 'LinkSense', apiKey: 'b'.repeat(43),
+}
+const input = [{ type: 'text', text: 'test' }]
+
+async function fixture() {
+  const dataDir = await mkdtemp(join(tmpdir(), 'linksense-harness-test-'))
+  const cwd = join(dataDir, 'workspace')
+  await mkdir(cwd)
+  const taskId = randomUUID()
+  let config: unknown
+  let provider: unknown = local
+  let calls = 0
+  const sink: RuntimeSink = {
+    part: () => {},
+    event: () => {},
+    config: value => { config = value },
+    async request(method, params) {
+      assert.equal(method, 'shared-model-provider.resolve')
+      assert.deepEqual(params, {})
+      calls += 1
+      return provider
+    },
+  }
+  const make = (open: typeof openDesktopHarness) => new HarnessDriver(
+    'codex', sink, { dataDir, mcp: {}, environment: {} }, open,
+  )
+  return {
+    dataDir, cwd, taskId, make, sink,
+    route(value: unknown) { provider = value },
+    config: () => config,
+    calls: () => calls,
+    cleanup: () => rm(dataDir, { recursive: true, force: true }),
+  }
+}
+
+test('commits a completed checkpoint with stable native identity and rejects another task or provider', async () => {
+  const f = await fixture()
+  let observed: string | undefined
+  let resumptions = 0
+  const make = () => f.make(async (_agent, options) => {
+    observed ??= options.sessionId
+    assert.equal(options.sessionId, observed)
+    assert.equal(options.gatewayToken, resumptions ? 'c'.repeat(43) : local.apiKey)
+    assert.equal(options.model, local.defaultModel)
+    assert.equal(options.reasoningEffort, 'high')
+    assert.equal(options.host?.policy?.status, 'user-approval')
+    if (options.resumeFrom) {
+      assert.deepEqual(options.resumeFrom, { cursor: 'opaque-sdk-cursor' })
+      assert.equal(await readFile(options.nativeHistoryPath!, 'utf8'), 'native transcript')
+    }
+    resumptions += 1
+    return {
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'native transcript')
+        return { cursor: 'opaque-sdk-cursor' }
+      },
+      async close() {},
+    }
+  })
+  try {
+    const first = make()
+    const original = await first.open(f)
+    const result = await first.prompt(input)
+    assert.equal(result.stopReason, 'end_turn')
+    const id = result._meta?.checkpointId
+    assert.ok(id)
+    const file = await readFile(join(harnessCheckpointDirectory(f.dataDir, f.taskId), 'codex', id + '.json'), 'utf8')
+    assert.ok(!file.includes('native transcript'))
+    assert.ok(!file.includes(local.apiKey))
+    assert.ok(!file.includes('opaque-sdk-cursor'))
+    assert.notEqual(id, original.sessionId)
+    await assert.rejects(first.prompt(input), /HARNESS_CHECKPOINT_AWAITING_COMMIT/)
+    await first.commit(id)
+
+    f.route({ ...local, apiKey: 'c'.repeat(43) })
+    const second = make()
+    assert.equal((await second.open({ ...f, sessionId: id })).sessionId, id)
+    assert.ok((await second.prompt(input))._meta?.checkpointId)
+    assert.equal(f.calls(), 4)
+
+    const foreignTask = make()
+    assert.notEqual((await foreignTask.open({ ...f, sessionId: id, taskId: randomUUID() })).sessionId, id)
+    f.route(server)
+    const signedIn = make()
+    assert.notEqual((await signedIn.open({ ...f, sessionId: id })).sessionId, id)
+    await assert.rejects(second.prompt(input), /HARNESS_CHECKPOINT_AWAITING_COMMIT/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('revalidates the selected authority and fails closed for unavailable or signed-out providers', async () => {
+  const f = await fixture()
+  const driver = () => f.make(async () => { throw new Error('must not start a turn') })
+  try {
+    for (const error of ['MODEL_PROVIDER_REQUIRED', 'MODEL_PROVIDER_SETTINGS_UNREADABLE']) {
+      f.route({ error })
+      await assert.rejects(driver().open(f), new RegExp(error))
+    }
+    f.route(server)
+    const signedIn = driver()
+    await signedIn.open(f)
+    f.route(local)
+    await assert.rejects(signedIn.prompt(input), /MODEL_PROVIDER_SELECTION_REQUIRED/)
+
+    f.route({ ...local, baseUrl: 'https://invalid.example/v1' })
+    await assert.rejects(driver().open(f), /MODEL_PROVIDER_INCOMPATIBLE/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('steering follows the running turn even after a mode change for the next prompt', async () => {
+  const f = await fixture()
+  const events: unknown[] = []
+  f.sink.event = (type, data) => { if (type === 'turn.steering') events.push(data) }
+  const guided: string[] = []
+  const driver = f.make(async (_agent, options) => {
+    const planning = options.collaborationMode === 'plan'
+    return {
+      ...(!planning && { async steer(text: string) { guided.push(text) } }),
+      async stream({ emit }) {
+        emit({ type: 'stream-start' })
+        await driver.configure('mode', planning ? 'auto' : 'read-only')
+        if (planning) await assert.rejects(driver.steer('blocked'), /STEER_UNAVAILABLE/)
+        else await driver.steer('allowed')
+        emit({ type: 'finish', finishReason: 'stop' })
+      },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'fixture')
+        return { fixture: true }
+      },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open({ ...f, config: { mode: 'read-only' } })
+    const first = await driver.prompt(input)
+    assert.deepEqual(events, [])
+    assert.ok(first._meta?.checkpointId)
+    await driver.commit(first._meta.checkpointId)
+    await driver.prompt(input)
+    assert.deepEqual(events, [true])
+    assert.deepEqual(guided, ['allowed'])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('keeps canonical tool categories on completion and classifies calls without metadata', async () => {
+  const f = await fixture()
+  const kinds: string[] = []
+  f.sink.part = (_key, part) => { if (part.type === 'tool_call') kinds.push(part.kind) }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'tool-call', toolCallId: '1', toolName: 'Read', canonicalKind: 'shell', input: {} })
+      emit({ type: 'tool-result', toolCallId: '1', toolName: 'Read', isError: false })
+      for (const toolName of ['Bash', 'Glob', 'readFile', 'writeFile', 'WebSearch', 'unknown']) {
+        emit({ type: 'tool-call', toolCallId: toolName, toolName, input: {} })
+      }
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() {
+      await writeFile(options.nativeHistoryPath!, 'fixture')
+      return { fixture: true }
+    },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(kinds, ['execute', 'execute', 'execute', 'search', 'read', 'edit', 'search', 'other'])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('cancels a running turn without publishing a checkpoint', async () => {
+  const f = await fixture()
+  const streaming = Promise.withResolvers()
+  let closed = false
+  const driver = f.make(async (_agent, { signal }) => ({
+    async stream() {
+      streaming.resolve(undefined)
+      const aborted = Promise.withResolvers()
+      signal.addEventListener('abort', () => aborted.reject(signal.reason), { once: true })
+      await aborted.promise
+    },
+    async exportCheckpoint() { throw new Error('cancelled turn must not be committed') },
+    async close() { closed = true },
+  }))
+  try {
+    const original = await driver.open(f)
+    const turn = driver.prompt(input)
+    await streaming.promise
+    await driver.cancel()
+    assert.deepEqual(await turn, { stopReason: 'cancelled' })
+    assert.equal(closed, true)
+    assert.notEqual((await f.make(async () => { throw new Error('unused') }).open({ ...f, sessionId: original.sessionId })).sessionId, original.sessionId)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('model changes preserve explicitly selected reasoning without treating fallback as a preference', async () => {
+  const f = await fixture()
+  const models = [
+    { id: 'fixed', name: 'Fixed', reasoning: { levels: ['low'], defaultLevel: 'low' } },
+    { id: 'flexible', name: 'Flexible', reasoning: { levels: ['low', 'medium', 'high'], defaultLevel: 'medium' } },
+    { id: 'plain', name: 'Plain', reasoning: { levels: ['none'], defaultLevel: 'none' } },
+  ]
+  f.route({ ...local, defaultModel: 'fixed', models })
+  const driver = f.make(async () => { throw new Error('unused') })
+  const effort = () => (f.config() as { id: string; currentValue: string }[])
+    .find(option => option.id === 'thought_level')?.currentValue
+  try {
+    await driver.open(f)
+    assert.equal(effort(), 'low')
+    await driver.configure('model', 'flexible')
+    assert.equal(effort(), 'medium')
+    await driver.configure('thought_level', 'high')
+    await driver.configure('model', 'fixed')
+    assert.equal(effort(), 'low')
+    await driver.configure('model', 'plain')
+    assert.equal(effort(), undefined)
+    await driver.configure('model', 'flexible')
+    assert.equal(effort(), 'high')
+
+    f.route({ ...local, defaultModel: 'flexible', models })
+    const reopened = f.make(async () => { throw new Error('unused') })
+    await reopened.open({ ...f, config: { thought_level: 'high' } })
+    assert.equal(effort(), 'high')
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('task deletion erases only that task and a late turn cannot recreate its checkpoint directory', async () => {
+  const f = await fixture()
+  const otherTask = '../../other'
+  const otherDirectory = harnessCheckpointDirectory(f.dataDir, otherTask)
+  const ownDirectory = harnessCheckpointDirectory(f.dataDir, f.taskId)
+  assert.equal(dirname(otherDirectory), dirname(ownDirectory))
+  const otherFile = join(otherDirectory, 'other.json')
+  await mkdir(otherDirectory, { recursive: true })
+  await writeFile(otherFile, 'keep')
+  const completed = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() {
+      assert.ok(options.nativeHistoryPath)
+      await writeFile(options.nativeHistoryPath, 'native transcript')
+      completed.resolve(undefined)
+      await resume.promise
+      return { completed: true }
+    },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    const turn = driver.prompt(input)
+    await completed.promise
+    await forgetHarnessCheckpoints(f.dataDir, f.taskId)
+    resume.resolve(undefined)
+    await assert.rejects(turn, /HARNESS_TURN_FAILED/)
+    await assert.rejects(access(ownDirectory), { code: 'ENOENT' })
+    assert.equal(await readFile(otherFile, 'utf8'), 'keep')
+
+    const second = f.make(async (_agent, options) => ({
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'native transcript')
+        return { completed: true }
+      },
+      async close() {},
+    }))
+    await second.open(f)
+    const checkpoint = (await second.prompt(input))._meta?.checkpointId
+    assert.ok(checkpoint)
+    await second.commit(checkpoint)
+    const receipt = join(ownDirectory, 'codex', checkpoint + '.json')
+    await access(receipt)
+    await forgetHarnessCheckpoints(f.dataDir, f.taskId)
+    await assert.rejects(access(receipt), { code: 'ENOENT' })
+    assert.equal(await readFile(otherFile, 'utf8'), 'keep')
+  } finally {
+    resume.resolve(undefined)
+    await f.cleanup()
+  }
+})
+
+test('advertises project and explicitly linked skills, and loads only one copy of each enabled skill', async () => {
+  const f = await fixture()
+  const { symlink } = await import('node:fs/promises')
+  const { codexHomePath } = await import('../src/main/desktop-paths.ts')
+  const { changeSkillLink } = await import('../src/main/local-skills.ts')
+  const { realpath } = await import('node:fs/promises')
+  const events: unknown[] = []
+  f.sink.event = (kind, data) => { if (kind === 'available_commands_update') events.push(data) }
+  const paths = { dataDir: f.dataDir, home: f.dataDir, codex: f.dataDir, claude: f.dataDir }
+  const personal = join(f.dataDir, 'personal')
+  const add = async (root: string, name: string, description: string) => {
+    const folder = join(root, name)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nUse this fixture.\n`)
+    return realpath(folder)
+  }
+  try {
+    const project = join(f.cwd, '.agents', 'skills')
+    await add(project, 'project-skill', 'Project description')
+    await add(project, 'same-name', 'Project copy')
+    const linked = await add(personal, 'same-name', 'Linked copy')
+    const disabled = await add(personal, 'disabled-skill', 'Disabled')
+    const unlinked = await add(personal, 'unlinked-skill', 'Personal')
+    for (const folder of [linked, disabled]) {
+      await changeSkillLink(paths, {
+        folder, summary: {
+          id: 'fixture', name: folder, description: '', sources: ['global'], state: 'available', enabled: null,
+        },
+      }, true)
+    }
+    await writeFile(join(codexHomePath(f.dataDir), 'config.toml'),
+      '[[skills.config]]\npath = ' + JSON.stringify(join(disabled, 'SKILL.md')) + '\nenabled = false\n')
+    await writeFile(join(linked, 'reference.md'), 'Authorized reference')
+    await symlink(join(unlinked, 'SKILL.md'), join(linked, 'private-link.md'))
+    const driver = f.make(async (_agent, options) => {
+      assert.deepEqual(options.host?.skills?.map(({ name, description }) => ({ name, description })), [
+        { name: 'project-skill', description: 'Project description' },
+        { name: 'same-name', description: 'Linked copy' },
+      ])
+      assert.deepEqual(options.host?.skills?.find(skill => skill.name === 'same-name')?.files,
+        [{ path: 'reference.md', content: 'Authorized reference' }])
+      return {
+        async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+        async exportCheckpoint() {
+          await writeFile(options.nativeHistoryPath!, 'fixture')
+          return { fixture: true }
+        },
+        async close() {},
+      }
+    })
+    await driver.open(f)
+    const expected = {
+      availableCommands: [
+        { name: '$project-skill', description: 'Project description' },
+        { name: '$same-name', description: 'Linked copy' },
+      ],
+    }
+    assert.deepEqual(events.at(-1), expected)
+    const result = await driver.prompt(input)
+    assert.equal(result.stopReason, 'end_turn')
+    assert.deepEqual(events.at(-1), expected)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('explicit full access restores only for Codex and Claude, keeping MCP approval separate', async () => {
+  const f = await fixture()
+  const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
+    .find(option => option.id === 'mode')
+  const sink: RuntimeSink = {
+    ...f.sink,
+    request(method, params, signal) {
+      if (method === 'permission.request') return Promise.resolve({ option_id: 'deny' })
+      return f.sink.request(method, params, signal)
+    },
+  }
+  try {
+    for (const agent of ['codex', 'claude'] as const) {
+      const driver = new HarnessDriver(agent, sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
+        async (_agent, options, { approve }) => {
+          assert.equal(options.host?.policy?.status, 'approved')
+          assert.equal(await approve({ toolCallId: 'tool', toolName: 'mcp__linksense_browser__fixture', input: {} }, options.signal), false)
+          return {
+            async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+            async exportCheckpoint() {
+              await writeFile(options.nativeHistoryPath!, 'fixture')
+              return { fixture: true }
+            },
+            async close() {},
+          }
+        })
+      await driver.open({ ...f, config: { mode: agent === 'claude' ? 'bypassPermissions' : 'full-access' } })
+      assert.equal(choices()?.currentValue, 'full-access')
+      const result = await driver.prompt(input)
+      assert.ok(result._meta?.checkpointId)
+      await driver.commit(result._meta.checkpointId)
+      await driver.configure('mode', agent === 'claude' ? 'default' : 'auto')
+      assert.equal(choices()?.currentValue, agent === 'claude' ? 'default' : 'auto')
+    }
+    const pi = new HarnessDriver('pi', sink, { dataDir: f.dataDir, mcp: {}, environment: {} })
+    await pi.open({ ...f, config: { mode: 'full-access' } })
+    assert.equal(choices()?.currentValue, 'auto')
+    assert.ok(!choices()?.options.some(option => option.value === 'full-access'))
+    await assert.rejects(pi.configure('mode', 'full-access'), /HARNESS_CONFIG_UNAVAILABLE/)
+  } finally {
+    await f.cleanup()
+  }
+})

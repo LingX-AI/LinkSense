@@ -4,7 +4,8 @@ import {
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
   type ResponsesStreamEvent,
-} from "../src/model-gateway/chat-completions-bridge.js";
+} from "@linksense/shared/model-gateway";
+import { parseSseStream } from "../src/model-gateway/sse.js";
 
 describe("structured output protocol conversion", () => {
   it.each([false, true])("preserves the complete strict JSON schema when streaming is %s", (stream) => {
@@ -216,7 +217,8 @@ describe("assistant tool-call history conversion", () => {
     const chunks = textFirst ? [text, tool] : [tool, text];
     const upstream = new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n");
     const events = [];
-    for await (const event of chatCompletionStreamToResponses(upstream, "test")) events.push(event);
+    if (!upstream.body) throw new Error("Missing fixture stream");
+    for await (const event of chatCompletionStreamToResponses(parseSseStream(upstream.body), "test")) events.push(event);
     const completed = events.find((event) => event.event === "response.completed")?.data.response;
     if (typeof completed !== "object" || completed === null || !("output" in completed) || !Array.isArray(completed.output)) {
       throw new Error("Missing completed response output");
@@ -247,7 +249,8 @@ describe("bridged completion termination", () => {
     const upstream = new Response(frames.map((frame) =>
       `data: ${frame === done ? done : JSON.stringify(frame)}\n\n`,
     ).join(""));
-    for await (const event of chatCompletionStreamToResponses(upstream, "test")) {
+    if (!upstream.body) throw new Error("Missing fixture stream");
+    for await (const event of chatCompletionStreamToResponses(parseSseStream(upstream.body), "test")) {
       events.push(event);
     }
     return events;

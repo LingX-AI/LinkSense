@@ -1,0 +1,127 @@
+.desktop-settings .model-provider-add {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.desktop-settings .provider-reload {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.provider-key-options,
+.provider-model-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--ls-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.provider-key-options > span {
+  flex: 1 1 160px;
+}
+.provider-text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  margin-block: -3px;
+  color: var(--ls-primary);
+  font-weight: 500;
+  text-align: start;
+}
+.provider-text-action:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.provider-text-action:disabled {
+  opacity: 0.5;
+}
+.provider-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.provider-notice > svg {
+  flex: none;
+  color: var(--success);
+}
+.confirm-dialog.provider-remove {
+  animation: none;
+  border: 1px solid var(--desktop-edge);
+  border-radius: var(--ls-card-radius);
+  color: var(--ls-heading);
+  overflow-wrap: anywhere;
+}
+.desktop-settings .model-provider-form .linksense-warning {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+}
+.desktop-settings .model-provider-field .settings-inline-error {
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.provider-key-field { grid-column: 1 / -1; }
+.provider-key-control {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.desktop-settings .provider-key-control .settings-text-input {
+  padding-inline-end: 38px;
+}
+.provider-key-control .icon-btn {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  outline-offset: 0;
+}
+/* Reserve space for two rows of sticky actions only once results are shown.
+   Applying this when the form first opens would push the page title offscreen. */
+.desktop-settings:has(.provider-catalog, .provider-discovery .settings-inline-error) {
+  scroll-padding-block-end: 96px;
+}
+.provider-discovery {
+  scroll-margin-block-start: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.provider-discovery .provider-model-heading {
+  justify-content: flex-start;
+  min-height: 28px;
+}
+.provider-model-heading strong {
+  font-size: var(--desktop-ui-size);
+  font-weight: 500;
+  color: var(--ls-heading);
+}
+.provider-model-heading [role='status'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.provider-model-heading .provider-text-action { margin-inline-start: auto; }
+.provider-discovery-hint {
+  color: var(--ls-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.provider-discovery .settings-inline-error { margin: 0; }
+.desktop-settings .settings-provider-card { overflow: clip; }
+.desktop-settings .model-provider-form .settings-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px;
+  margin-block: -4px calc(-1 * var(--section-space));
+  border-block-start: 1px solid var(--desktop-divider);
+  background: var(--desktop-group);
+}

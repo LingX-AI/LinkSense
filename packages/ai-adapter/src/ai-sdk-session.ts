@@ -5,6 +5,7 @@ import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createAiSdk } from "@ai-sdk/harness-ai-sdk";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
 import { createOpenAI } from "@ai-sdk/openai";
+import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 
 import {
   openHarnessV2Session,
@@ -29,6 +30,7 @@ export async function openAiSdkSession(
     gatewayBaseUrl,
     gatewayToken,
     model,
+    contextWindow,
     reasoningEffort,
   } = configuration;
   if (reasoningEffort === "ultra") {
@@ -39,32 +41,41 @@ export async function openAiSdkSession(
     throw unsupported("An AI SDK planning turn cannot execute a goal");
   }
 
-  const provider = createOpenAI({
+  const reserveTokens = contextWindow === undefined ? 0 : contextWindow - modelAutoCompactTokenLimitFor(contextWindow);
+  const languageModel = createOpenAI({
     name: "linksense",
     baseURL: gatewayBaseUrl,
     apiKey: gatewayToken,
-  });
-  // AI SDK resolves string models through the default provider in this single-turn child.
-  const previousProvider = globalThis.AI_SDK_DEFAULT_PROVIDER;
-  globalThis.AI_SDK_DEFAULT_PROVIDER = provider;
-  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
+  }).languageModel(model);
+  const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
+    inheritProcessEnvironment: false,
+    bashPath: input.host.bashPath,
+    processEnvironment: input.host.environment,
+  }), });
   return openHarnessV2Session({
     harnessId: "ai-sdk",
     configuration,
     input,
     sandbox,
-    onClose() {
-      if (globalThis.AI_SDK_DEFAULT_PROVIDER === provider) {
-        globalThis.AI_SDK_DEFAULT_PROVIDER = previousProvider;
-      }
-    },
     createAgent(mcpTools, approvalPolicy) {
       const builtinTools = createAiSdkBuiltinTools();
       const activeTools = planning
         ? ["readFile", ...Object.keys(mcpTools)]
-        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools)];
+        : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools),
+          ...(input.host?.skills?.length ? ["loadSkill"] : [])];
       return new HarnessAgent<HarnessV2, ToolSet>({
+        // Scope even the fallback to this loopback route. Never inherit host Gateway credentials.
+        auth: { mode: "ai-gateway", env: { AI_GATEWAY_BASE_URL: gatewayBaseUrl, AI_GATEWAY_API_KEY: gatewayToken } },
         harness: createAiSdk({
+          prepareStep: () => ({ model: languageModel }),
+          ...(contextWindow && {
+            compaction: {
+              maxContextTokens: contextWindow,
+              reserveTokens,
+              // Cap the SDK's default recent history budget for smaller models.
+              keepRecentTokens: Math.min(20_000, reserveTokens),
+            },
+          }),
           tools: {
             bash: builtinTools.bash,
             readFile: builtinTools.readFile,
@@ -73,11 +84,12 @@ export async function openAiSdkSession(
         }),
         getSandboxSession: async () => sandbox,
         model,
-        reasoning: reasoningEffort,
+        ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
+        ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
-        sandboxConfig: { workDir: "." },
+        sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },
   });

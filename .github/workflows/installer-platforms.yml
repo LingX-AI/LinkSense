@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           zig_dir="$RUNNER_TEMP/zig-aarch64-macos-0.14.1"
-          curl --fail --silent --show-error --location --proto '=https' --retry 2 --retry-all-errors --connect-timeout 15 --max-time 120 \
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 600 \
             https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz -o "$zig_dir.tar.xz"
           printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_dir.tar.xz" | shasum -a 256 -c -
           tar -xf "$zig_dir.tar.xz" -C "$RUNNER_TEMP"

@@ -212,6 +212,9 @@ it("keeps workspace patching available with an external attachment and omits the
     try {
       expect(mockState.agentOptions).toMatchObject({ tools: {}, builtinToolApprovalPolicy: { status: "denied" } });
       expect(mockState.agentOptions).not.toHaveProperty("tools.readFile");
+      expect(mockState.codexSettings).toMatchObject({
+        webSearch: false, codexConfig: { "features.shell_tool": false, "features.shell_snapshot": false },
+      });
     } finally {
       await publicTurn.session.close();
     }

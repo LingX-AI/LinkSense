@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   rewriteResponsesPayload,
   translateResponsesRequest,
-} from "../src/model-gateway/tool-compat.js";
+} from "@linksense/shared/model-gateway";
 
 describe("model gateway tool compatibility", () => {
   it("round-trips namespaced custom code tools independently from same-named root tools", () => {

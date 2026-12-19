@@ -1,0 +1,274 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { Menu as Dropdown } from '@base-ui/react/menu'
+import { Check, ChevronDown } from 'lucide-react'
+
+export interface MenuItem {
+  id: string
+  label: string
+  description?: string
+  icon?: ReactNode
+  endIcon?: ReactNode
+  checked?: boolean
+  disabled?: boolean
+  danger?: boolean
+  onSelect?: () => void
+}
+
+export type MenuEntry = MenuItem | { section: string } | { separator: string }
+
+export function menuEntryKey(entry: MenuEntry): string {
+  if ('separator' in entry) return `separator:${entry.separator}`
+  if ('section' in entry) return `section:${entry.section}`
+  return `item:${entry.id}`
+}
+
+/** Close a popover on outside click or Escape while it is open. */
+export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) close()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      close()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [ref, open, close])
+}
+
+interface Props {
+  /** Contents of the trigger pill. */
+  trigger: ReactNode
+  entries: MenuEntry[]
+  /** Which edge of the trigger the popover aligns to. */
+  align?: 'start' | 'end'
+  /** Popover opens above the trigger (composer) or below it (elsewhere). */
+  side?: 'top' | 'bottom'
+  className?: string
+  /** Class for the trigger button; defaults to a pill. */
+  triggerClassName?: string
+  disabled?: boolean
+  title?: string
+  ariaLabel?: string
+  ariaKeyShortcuts?: string
+  /** Hide the chevron (icon-only triggers). */
+  plain?: boolean
+  /** Put each item's description on the same line as its label. */
+  inlineDesc?: boolean
+  /** Use the denser menu treatment for short action lists. */
+  compact?: boolean
+  finalFocus?: Dropdown.Popup.Props['finalFocus']
+  onOpenChange?: (open: boolean) => void
+}
+
+function MenuContents({ entry }: { entry: MenuItem }) {
+  return (
+    <>
+      {entry.icon && <span className="popover-item-icon">{entry.icon}</span>}
+      <span className="popover-item-body">
+        <span className="popover-item-label">{entry.label}</span>
+        {entry.description && <span className="popover-item-desc">{entry.description}</span>}
+      </span>
+      {entry.checked ? <Check size={15} aria-hidden="true" className="popover-item-check" /> : entry.endIcon}
+    </>
+  )
+}
+
+interface MenuSurfaceProps {
+  entries: MenuEntry[]
+  className?: string
+  inlineDesc?: boolean
+  compact?: boolean
+  style?: CSSProperties
+  surfaceRef?: RefObject<HTMLDivElement | null>
+  autoFocus?: boolean
+  onSelect?: () => void
+}
+
+export function MenuSurface({
+  entries,
+  className,
+  inlineDesc,
+  compact,
+  style,
+  surfaceRef,
+  autoFocus,
+  onSelect,
+}: MenuSurfaceProps) {
+  useEffect(() => {
+    if (!autoFocus) return
+    surfaceRef?.current?.querySelector<HTMLButtonElement>('.popover-item:not(:disabled)')?.focus()
+  }, [autoFocus, surfaceRef])
+
+  return (
+    <div
+      ref={surfaceRef}
+      className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}${className ? ` ${className}` : ''}`}
+      data-browser-occluder=""
+      role="menu"
+      style={style}
+    >
+      {entries.map(entry => {
+        if ('separator' in entry)
+          return <div key={menuEntryKey(entry)} className="popover-separator" role="separator" />
+        if ('section' in entry)
+          return (
+            <div key={menuEntryKey(entry)} className="popover-section">
+              {entry.section}
+            </div>
+          )
+        return (
+          <button
+            key={menuEntryKey(entry)}
+            type="button"
+            role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={entry.checked === undefined ? undefined : entry.checked}
+            className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+            disabled={entry.disabled}
+            onClick={() => {
+              onSelect?.()
+              entry.onSelect?.()
+            }}
+          >
+            <MenuContents entry={entry} />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+interface ContextMenuProps {
+  entries: MenuEntry[]
+  x: number
+  y: number
+  className?: string
+  compact?: boolean
+  autoFocus?: boolean
+  onClose: () => void
+}
+
+/** A menu surface positioned at the pointer and kept inside the viewport. */
+export function ContextMenu({
+  entries,
+  x,
+  y,
+  className,
+  compact,
+  autoFocus,
+  onClose,
+}: ContextMenuProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState({ left: x, top: y })
+  useDismiss(ref, true, onClose)
+
+  useLayoutEffect(() => {
+    const rect = ref.current?.getBoundingClientRect()
+    if (!rect) return
+    const gutter = 8
+    setPosition({
+      left: Math.max(gutter, Math.min(x, window.innerWidth - rect.width - gutter)),
+      top: Math.max(gutter, Math.min(y, window.innerHeight - rect.height - gutter)),
+    })
+  }, [x, y])
+
+  useEffect(() => {
+    const dismiss = () => onClose()
+    window.addEventListener('resize', dismiss)
+    window.addEventListener('scroll', dismiss, true)
+    return () => {
+      window.removeEventListener('resize', dismiss)
+      window.removeEventListener('scroll', dismiss, true)
+    }
+  }, [onClose])
+
+  return createPortal(
+    <MenuSurface
+      entries={entries}
+      compact={compact}
+      className={`popover-context${className ? ` ${className}` : ''}`}
+      style={position}
+      surfaceRef={ref}
+      autoFocus={autoFocus}
+      onSelect={onClose}
+    />,
+    document.body,
+  )
+}
+
+export function Menu({
+  trigger,
+  entries,
+  align = 'start',
+  side = 'top',
+  className,
+  triggerClassName = 'pill',
+  disabled,
+  title,
+  ariaLabel,
+  ariaKeyShortcuts,
+  plain,
+  inlineDesc,
+  compact,
+  finalFocus,
+  onOpenChange,
+}: Props) {
+  return (
+    <div className={`menu${className ? ` ${className}` : ''}`}>
+      <Dropdown.Root modal={false} onOpenChange={onOpenChange}>
+        <Dropdown.Trigger
+          className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`}
+          title={title} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
+        >
+          {trigger}
+          {!plain && <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />}
+        </Dropdown.Trigger>
+        <Dropdown.Portal>
+          <Dropdown.Positioner align={align} side={side} sideOffset={6} collisionPadding={8}
+            className="menu-position">
+            <Dropdown.Popup
+              className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}`}
+              data-browser-occluder=""
+              data-trigger={className}
+              finalFocus={finalFocus}
+            >
+              {entries.map(entry => {
+                if ('separator' in entry) return <Dropdown.Separator
+                  key={menuEntryKey(entry)}
+                  className="popover-separator" />
+                if ('section' in entry) return <div key={menuEntryKey(entry)} className="popover-section">
+                  {entry.section}
+                </div>
+                return (
+                  <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
+                    role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                    aria-checked={entry.checked} label={entry.label}
+                    className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+                    disabled={entry.disabled} onClick={entry.onSelect}>
+                    <MenuContents entry={entry} />
+                  </Dropdown.Item>
+                )
+              })}
+            </Dropdown.Popup>
+          </Dropdown.Positioner>
+        </Dropdown.Portal>
+      </Dropdown.Root>
+    </div>
+  )
+}

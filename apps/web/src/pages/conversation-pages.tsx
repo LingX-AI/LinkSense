@@ -228,6 +228,7 @@ import {
   type PendingConversationTurnSubmission,
 } from "@/features/conversations/conversation-pending-turn-submission"
 import {
+  browserConversationDraftStorage,
   clearLocalConversationDraft,
   consumeAcceptedLocalConversationDraft,
   readLocalConversationDraft,
@@ -678,6 +679,7 @@ export function ConversationPage({
   const { user, refreshUser } = useAuth()
   const isActiveAdmin = user?.role === "admin" && user.status === "active"
   const personalizationQuery = usePersonalization()
+  const draftStorage = browserConversationDraftStorage
   const navigate = useNavigate()
   const location = useLocation()
   const [newTaskResetVersion, setNewTaskResetVersion] = useState(0)
@@ -690,7 +692,7 @@ export function ConversationPage({
     isResolving: newProjectResolving,
     chooseProject: chooseNewProject,
     resetProject: resetNewProject,
-  } = useNewProject({ userId: user?.id, isNew })
+  } = useNewProject({ userId: user?.id, isNew, enabled: true })
   const [taskOverviewOpen, setTaskOverviewOpen] = useState(() =>
     embedded ? false : readTaskOverviewOpenPreference()
   )
@@ -1183,8 +1185,7 @@ export function ConversationPage({
         signal,
       }),
     enabled:
-      isNew ||
-      (conversationQuery.isSuccess && !isManagedApplicationConversation),
+      isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation),
   })
 
   const modelPreferenceScope = isNew ? "new" : conversationId
@@ -1288,8 +1289,7 @@ export function ConversationPage({
     },
     {
       enabled:
-        isNew ||
-        (conversationQuery.isSuccess && !isManagedApplicationConversation),
+        isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation),
     }
   )
   const knowledgeSearchCapability = useKnowledgeSearchCapability(
@@ -1737,7 +1737,7 @@ export function ConversationPage({
     setPendingFirstMessageConversationId(null)
     resetPrewarm()
     setNewTaskPromotionConversationId(null)
-    if (user) clearLocalConversationDraft(window.localStorage, user.id, "new")
+    if (user) clearLocalConversationDraft(draftStorage, user.id, "new")
     hydratedDraftScopeRef.current = null
     setValue("")
     resetNewProject()
@@ -1758,6 +1758,7 @@ export function ConversationPage({
     navigate,
     resetPrewarm,
     resetNewProject,
+    draftStorage,
     setGoalMode,
     setNewTaskResetVersion,
     user,
@@ -1791,7 +1792,7 @@ export function ConversationPage({
       ),
     ]
     const acceptedDraft = consumeAcceptedLocalConversationDraft(
-      window.localStorage,
+      draftStorage,
       user.id,
       localDraftScope,
       keys
@@ -1805,7 +1806,7 @@ export function ConversationPage({
     )
       return
     const draft = readLocalConversationDraft(
-      window.localStorage,
+      draftStorage,
       user.id,
       localDraftScope
     )
@@ -1822,6 +1823,7 @@ export function ConversationPage({
     conversationId,
     isNewTaskPromotion,
     localDraftScope,
+    draftStorage,
     newTaskResetVersion,
     user,
     composerValue,
@@ -1851,7 +1853,7 @@ export function ConversationPage({
         skipUnchanged &&
         localConversationDraftMatches(
           readLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             localDraftScope
           ),
@@ -1860,7 +1862,7 @@ export function ConversationPage({
       )
         return
       writeLocalConversationDraft(
-        window.localStorage,
+        draftStorage,
         user.id,
         localDraftScope,
         draft
@@ -1873,6 +1875,7 @@ export function ConversationPage({
     isNew,
     isNewTaskPromotion,
     localDraftScope,
+    draftStorage,
     selectedCapabilityIds,
     selectedKnowledgeBaseIds,
     taskReferenceSelection.scope,
@@ -1882,10 +1885,10 @@ export function ConversationPage({
   ])
 
   const scheduleConversationRefresh = useCallback(
-    (scope: ConversationQueryRefreshScope) => {
+    (scope: ConversationQueryRefreshScope | "list") => {
       if (!conversationId || isNew || scope === "none") return
-      pendingDetailRefreshRef.current = true
-      if (scope === "detail-and-list") {
+      if (scope !== "list") pendingDetailRefreshRef.current = true
+      if (scope === "detail-and-list" || scope === "list") {
         pendingListRefreshRef.current = true
       }
       if (invalidateTimerRef.current) return
@@ -1901,7 +1904,9 @@ export function ConversationPage({
           })
         }
         if (refreshList) {
-          void queryClient.invalidateQueries({ queryKey: ["conversations"] })
+          void queryClient.invalidateQueries({
+            queryKey: ["conversations"],
+          })
         }
       }, 180)
     },
@@ -2809,7 +2814,8 @@ export function ConversationPage({
       return
     }
     const previewFile =
-      reconciliation.status === "completed" && conversationQuery.data
+      reconciliation.status === "completed" &&
+      conversationQuery.data
         ? findFirstCompletedTurnPreviewFile(
             conversationQuery.data,
             reconciliation.turnId
@@ -3046,10 +3052,11 @@ export function ConversationPage({
   // MutationObserver.setOptions can replace that mutationFn after the route or
   // account changed. Capture the submission origin before the pause so a
   // resumed fresh Mac create cannot reuse a new route ID or POST elsewhere.
-  const captureConversationCreationOrigin = (): ConversationCreationOrigin => ({
+  const captureConversationOrigin = (): ConversationCreationOrigin => ({
     routeEpoch: routeEpochRef.current,
     executionOwnerId: executionOwnerIdRef.current,
-    // The browser product has no local execution target to gate.
+    // Submissions are no longer created from a desktop-hosted cloud task, so
+    // the gated origin checks stay available but never engage.
     gated: false,
     routeConversationId: routeConversationIdRef.current,
     loginSessionBoundary: getLoginSessionBoundary(),
@@ -3064,7 +3071,7 @@ export function ConversationPage({
       (targetConversationId
         ? routeConversationIdRef.current === targetConversationId
         : routeEpochRef.current === origin.routeEpoch))
-  const isConversationCreationOriginCurrent = (
+  const isConversationOriginCurrent = (
     origin: ConversationCreationOrigin | null | undefined
   ) =>
     !origin?.gated ||
@@ -3073,7 +3080,7 @@ export function ConversationPage({
   const assertConversationCreationOriginCurrent = (
     origin: ConversationCreationOrigin | null | undefined
   ) => {
-    if (isConversationCreationOriginCurrent(origin)) return
+    if (isConversationOriginCurrent(origin)) return
     throw new ApiError({
       status: 409,
       errorCode: "DESKTOP_EXECUTION_REQUEST_SUPERSEDED",
@@ -3140,7 +3147,7 @@ export function ConversationPage({
       ? (freshSendPlaceholder?.draft ??
         (user && user.id === creationOwnerId
           ? readLocalConversationDraft(
-              window.localStorage,
+              draftStorage,
               user.id,
               newConversationPlaceholderId
             )
@@ -3213,7 +3220,7 @@ export function ConversationPage({
           freshSendPlaceholder.optimisticId
       if (localDraftOwnerId) {
         writeLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           localDraftOwnerId,
           createdConversationId,
           {
@@ -3229,7 +3236,7 @@ export function ConversationPage({
             routeConversationIdRef.current ===
               creationOrigin.routeConversationId)
         const placeholderDraft = readLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           localDraftOwnerId,
           newConversationPlaceholderId
         )
@@ -3255,7 +3262,7 @@ export function ConversationPage({
               ))
         if (clearsPlaceholderDraft)
           clearLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             localDraftOwnerId,
             newConversationPlaceholderId
           )
@@ -3597,7 +3604,7 @@ export function ConversationPage({
 
   const sendMutation = useMutation({
     onMutate: async (submission): Promise<OptimisticTurnStart> => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       sendCreationOriginRef.current = creationOrigin
       const freshSendOptimisticId =
         isNew && submission.optimisticId ? submission.optimisticId : undefined
@@ -3656,7 +3663,7 @@ export function ConversationPage({
               : null,
           draft: user
             ? readLocalConversationDraft(
-                window.localStorage,
+                draftStorage,
                 user.id,
                 newConversationPlaceholderId
               )
@@ -3805,7 +3812,7 @@ export function ConversationPage({
         idempotencyKey,
       }))
       if (user) {
-        writeLocalConversationDraft(window.localStorage, user.id, id, {
+        writeLocalConversationDraft(draftStorage, user.id, id, {
           ...submission,
           idempotencyKey,
         })
@@ -3870,7 +3877,7 @@ export function ConversationPage({
         setPendingFirstMessageConversationId(null)
         if (user)
           consumeAcceptedLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             result.id,
             [result.idempotencyKey]
@@ -3881,7 +3888,7 @@ export function ConversationPage({
       sendSubmissionConversationIdRef.current = null
       if (user)
         consumeAcceptedLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           result.id,
           [result.idempotencyKey]
@@ -4120,13 +4127,13 @@ export function ConversationPage({
         if (currentInput === result.commandValue) setValue("")
         if (user) {
           const draft = readLocalConversationDraft(
-            window.localStorage,
+            draftStorage,
             user.id,
             result.conversationId
           )
           if (draft.input === result.commandValue) {
             writeLocalConversationDraft(
-              window.localStorage,
+              draftStorage,
               user.id,
               result.conversationId,
               {
@@ -4157,7 +4164,7 @@ export function ConversationPage({
 
   const goalStartMutation = useMutation({
     onMutate: async (submission: ComposerSubmission) => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       goalCreationOriginRef.current = creationOrigin
       responseLatency.begin(
         isNew
@@ -4260,7 +4267,7 @@ export function ConversationPage({
         },
       })
       if (user)
-        writeLocalConversationDraft(window.localStorage, user.id, id, {
+        writeLocalConversationDraft(draftStorage, user.id, id, {
           ...submission,
           idempotencyKey,
         })
@@ -4333,14 +4340,14 @@ export function ConversationPage({
         }
         goalStartSubmissionConversationIdRef.current = null
         if (user)
-          clearLocalConversationDraft(window.localStorage, user.id, result.id)
+          clearLocalConversationDraft(draftStorage, user.id, result.id)
         void refreshConversationList()
         return
       }
       setGoalMode(false)
       goalStartOperationRef.current = null
       if (user)
-        clearLocalConversationDraft(window.localStorage, user.id, result.id)
+        clearLocalConversationDraft(draftStorage, user.id, result.id)
       goalStartSubmissionConversationIdRef.current = null
       void refreshConversationList()
     },
@@ -4507,7 +4514,7 @@ export function ConversationPage({
     isPending: officeQuestionPending,
   } = useMutation({
     onMutate: () => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       officeCreationOriginRef.current = creationOrigin
       return {
         loginSessionBoundary: creationOrigin.gated
@@ -4758,7 +4765,7 @@ export function ConversationPage({
       return { id, previewResources }
     },
     onMutate: (files) => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       attachmentCreationOriginRef.current = creationOrigin
       const pendingUploads = files
         .filter(isMeaningfulComposerUploadFile)
@@ -4806,7 +4813,7 @@ export function ConversationPage({
 
   const referenceFileMutation = useMutation({
     onMutate: () => {
-      const creationOrigin = captureConversationCreationOrigin()
+      const creationOrigin = captureConversationOrigin()
       referenceCreationOriginRef.current = creationOrigin
       return {
         loginSessionBoundary: creationOrigin.gated
@@ -5086,10 +5093,23 @@ export function ConversationPage({
     },
   })
   const requestTurnInterrupt = interruptMutation.mutate
+  const interruptTargetStatus =
+    interruptTarget && interruptTarget.conversationId === conversation?.id
+      ? conversation.turns?.find((turn) => turn.id === interruptTarget.turnId)
+          ?.status
+      : undefined
 
   useEffect(() => {
     if (!interruptTarget) return
     const { conversationId: targetConversationId, turnId } = interruptTarget
+    if (isTerminalConversationExecutionStatus(interruptTargetStatus)) {
+      // Detail can confirm the stop before the terminal SSE event is delivered.
+      const settled = window.setTimeout(
+        () => clearInterruptingConversation(targetConversationId, turnId),
+        0
+      )
+      return () => window.clearTimeout(settled)
+    }
     const poll =
       turnId && targetConversationId !== newConversationPlaceholderId
         ? window.setInterval(() => {
@@ -5120,6 +5140,7 @@ export function ConversationPage({
     }
   }, [
     interruptTarget,
+    interruptTargetStatus,
     clearInterruptingConversation,
     clearPendingInterruptRequest,
     queryClient,
@@ -5170,7 +5191,7 @@ export function ConversationPage({
     onSuccess: async (result) => {
       composerSubmissionInFlightRef.current = false
       if (user)
-        clearLocalConversationDraft(window.localStorage, user.id, result.id)
+        clearLocalConversationDraft(draftStorage, user.id, result.id)
       if (routeConversationIdRef.current !== result.id) {
         steerOperationRef.current = null
         steerSubmissionConversationIdRef.current = null
@@ -5222,7 +5243,7 @@ export function ConversationPage({
       })
       if (user)
         writeLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           targetConversationId,
           {
@@ -5252,7 +5273,7 @@ export function ConversationPage({
       composerSubmissionInFlightRef.current = false
       if (user)
         consumeAcceptedLocalConversationDraft(
-          window.localStorage,
+          draftStorage,
           user.id,
           result.id,
           [result.idempotencyKey]
@@ -5379,29 +5400,69 @@ export function ConversationPage({
   })
 
   const restorePendingMutation = useMutation({
-    mutationFn: async (request: PendingRequest) => {
-      if (!conversationId) throw new Error("conversation id is required")
+    mutationFn: ({
+      request,
+      origin,
+    }: {
+      request: PendingRequest
+      origin: ConversationCreationOrigin
+    }) => {
+      const targetId = origin.routeConversationId
+      if (!targetId) throw new Error("conversation id is required")
+      assertConversationCreationOriginCurrent(origin)
       setError(null)
       setPendingActionId(request.id)
-      const restored = await apiRequest(
-        `/conversations/${conversationId}/pending-requests/${request.id}/restore-input`,
+      return apiRequest(
+        `/conversations/${targetId}/pending-requests/${request.id}/restore-input`,
         {
           method: "POST",
           schema: pendingRequestRestoreResultSchema,
+          loginSessionBoundary: origin.loginSessionBoundary,
+          beforeAttempt: () => assertConversationCreationOriginCurrent(origin),
         }
       )
-      await refreshSubmittedConversation(conversationId)
-      return restored
     },
-    onSettled: () => setPendingActionId(undefined),
-    onSuccess: async (restored) => {
-      setValue(restored.input_text)
-      setSelectedCapabilityIds(restored.priority_capability_ids)
-      setSelectedKnowledgeBaseIds(restored.knowledge_base_ids)
-      await refreshConversationList()
-      window.setTimeout(() => composerRef.current?.focus(), 0)
+    onSettled: (_result, _error, { request }) => {
+      setPendingActionId((current) =>
+        current === request.id ? undefined : current
+      )
     },
-    onError: (nextError) => setError(getErrorMessage(nextError, t)),
+    onSuccess: async (restored, { origin }) => {
+      const targetId = origin.routeConversationId
+      if (!targetId || !isLoginSessionCurrent(origin.loginSessionBoundary)) return
+      if (isConversationOriginCurrent(origin)) {
+        setValue(restored.input_text)
+        setSelectedCapabilityIds(restored.priority_capability_ids)
+        setSelectedKnowledgeBaseIds(restored.knowledge_base_ids)
+        window.setTimeout(() => {
+          if (
+            isConversationOriginCurrent(origin) &&
+            isLoginSessionCurrent(origin.loginSessionBoundary)
+          )
+            composerRef.current?.focus()
+        }, 0)
+      } else if (origin.executionOwnerId) {
+        // The server has removed the queue entry. Keep its text with the task that owned it.
+        writeLocalConversationDraft(
+          draftStorage,
+          origin.executionOwnerId,
+          targetId,
+          {
+            input: restored.input_text,
+            capabilityIds: restored.priority_capability_ids,
+            knowledgeBaseIds: restored.knowledge_base_ids,
+          }
+        )
+      }
+      await refreshAfterMutation(targetId)
+    },
+    onError: (nextError, { origin }) => {
+      if (
+        isConversationOriginCurrent(origin) &&
+        isLoginSessionCurrent(origin.loginSessionBoundary)
+      )
+        setError(getErrorMessage(nextError, t))
+    },
   })
 
   const showArchiveNotification = useConversationArchiveNotification()
@@ -7333,7 +7394,12 @@ export function ConversationPage({
               scrollToBottom("auto")
               pendingActionMutation.mutate({ request, action: "start" })
             }}
-            onEdit={(request) => restorePendingMutation.mutate(request)}
+            onEdit={(request) => {
+              restorePendingMutation.mutate({
+                request,
+                origin: captureConversationOrigin(),
+              })
+            }}
             onCancel={(request) =>
               pendingActionMutation.mutate({ request, action: "cancel" })
             }

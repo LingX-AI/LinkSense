@@ -86,7 +86,7 @@ describe("harness turn events", () => {
   it("only offers native session controls exposed by the selected adapter", () => {
     expect(aiHarnessCapabilities("codex")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
     expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
-    expect(aiHarnessCapabilities("claude")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "unsupported" });
+    expect(aiHarnessCapabilities("claude")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
     expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
     expect(aiHarnessCapabilities("ai-sdk")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
   });

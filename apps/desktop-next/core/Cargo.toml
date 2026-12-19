@@ -1,0 +1,24 @@
+[package]
+name = "linksense-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+
+[[bin]]
+name = "linksense-core"
+path = "src/main.rs"
+
+[dependencies]
+# `unstable_end_turn_token_usage` exposes `PromptResponse.usage`, which chat.done passes through.
+agent-client-protocol = { version = "2.0.0", features = ["unstable_elicitation", "unstable_end_turn_token_usage"] }
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ulid = "1"
+which = "8"

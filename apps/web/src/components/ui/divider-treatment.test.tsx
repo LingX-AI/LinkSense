@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
 import appStyles from "@/index.css?raw"
+import { expectThemeColor } from "@/test/theme-color"
 import { Button } from "@/components/ui/button"
 import { Card, CardFooter, CardHeader } from "@/components/ui/card"
 import { Command, CommandList, CommandSeparator } from "@/components/ui/command"
@@ -37,8 +38,8 @@ describe("divider treatment", () => {
   })
 
   it("uses the same lighter divider color in light and dark themes", () => {
-    expect(appStyles).toContain("--app-divider: #e7eaf1;")
-    expect(appStyles).toContain("--app-divider: #383e4b;")
+    expectThemeColor("light", "--app-divider", "--ls-divider", "#e7eaf1")
+    expectThemeColor("dark", "--app-divider", "--ls-divider", "#383e4b")
     expect(appStyles).toContain("--color-divider: var(--app-divider);")
   })
 

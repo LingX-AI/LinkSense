@@ -16,6 +16,18 @@ import { packageManifest } from "./agent-package-release.mjs";
 
 const { parse, parseAllDocuments } = createRequire(new URL("../apps/api/package.json", import.meta.url))("yaml");
 
+test("the API and Agent runtimes resolve one version of each AI SDK package", () => {
+  const { packages } = parseAllDocuments(readFileSync("pnpm-lock.yaml", "utf8")).at(-1).toJS();
+  const versions = new Map();
+  for (const key of Object.keys(packages)) {
+    if (!key.startsWith("ai@") && !key.startsWith("@ai-sdk/")) continue;
+    const name = key.slice(0, key.lastIndexOf("@"));
+    assert(!versions.has(name), `Duplicate AI SDK versions: ${versions.get(name)}, ${key}`);
+    versions.set(name, key);
+  }
+  assert.equal(versions.get("ai"), `ai@${AGENT_RUNTIME_VERSION.components.runtimes["ai-sdk"]}`);
+});
+
 test("the DeepSeek Harness lock keeps ACP and MCP without bundling standalone apps, Office or speech engines", () => {
   const lock = readFileSync("packages/ai-adapter/src/dsh-bridge/pnpm-lockfile.yaml", "utf8");
   const { packages } = parseAllDocuments(lock).at(-1).toJS();

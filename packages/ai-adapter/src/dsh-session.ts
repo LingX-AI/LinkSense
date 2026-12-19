@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import {
   mkdir,
   open,
@@ -12,7 +14,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, posix } from "node:path";
 
 import {
   HarnessCapabilityUnsupportedError,
@@ -33,8 +35,9 @@ import {
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
-import type { HarnessTurn } from "./harness-v2-session.js";
+import type { HarnessToolApproval, HarnessTurn } from "./harness-v2-session.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
+import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const profileName = "linksense";
 const providerName = "linksense";
@@ -71,7 +74,7 @@ const settingsSchema = z.object({
   gatewayToken: z.string().regex(/^[\w-]{43}$/u),
   model: modelIdentifierSchema,
   contextWindow: modelContextWindowSchema.optional(),
-  reasoningEffort: reasoningEffortSchema,
+  reasoningEffort: reasoningEffortSchema.optional(),
   /** The owner's toolchain for DSH's builtin bash, read, write, and search tools. */
   toolEnvironment: z.strictObject({
     PATH: z.string().min(1),
@@ -85,16 +88,24 @@ const settingsSchema = z.object({
    */
   mcpServers: z.record(
     z.string().regex(/^[A-Za-z0-9_-]{1,32}$/u),
-    z.strictObject({
-      command: z.string().min(1),
-      args: z.array(z.string()),
-      env: z.record(z.string().min(1), z.string()),
-    }),
+    z.union([
+      z.strictObject({
+        command: z.string().min(1),
+        args: z.array(z.string()),
+        env: z.record(z.string().min(1), z.string()),
+      }),
+      z.strictObject({
+        url: z.url({ protocol: /^https?$/u }),
+        headers: z.record(z.string().min(1), z.string()),
+      }),
+    ]),
   ).optional(),
 });
-type Settings = z.infer<typeof settingsSchema>;
+type ApprovalEndpoint = { url: string; token: string };
+type Settings = z.infer<typeof settingsSchema> & { desktopApproval?: ApprovalEndpoint };
 type OpenDshSessionInput = Settings & {
   resumeFrom?: unknown;
+  approveTool?: (tool: HarnessToolApproval, signal: AbortSignal) => Promise<boolean>;
   signal: AbortSignal;
 };
 
@@ -130,22 +141,40 @@ const nativeHeaderSchema = z.looseObject({
 
 // The ACP adapter still speaks V1. Keep that protocol inside the DSH integration.
 export async function openDshTurn(input: OpenDshSessionInput) {
-  const { session, model } = await openDshSession(input);
+  const approval = input.approveTool && await serveToolApproval(input.approveTool, input.signal);
+  let active: Awaited<ReturnType<typeof openDshSession>>;
+  try {
+    active = await openDshSession(input, approval?.endpoint);
+  } catch (error) {
+    approval?.close();
+    throw error;
+  }
+  const { session, model } = active;
+  let stopped = false;
   return {
     session: {
       steer: undefined,
       async stream({ prompt, emit }: Parameters<HarnessTurn["stream"]>[0]) {
+        if (typeof prompt !== "string") throw unsupported("DSH accepts text prompts only");
         const turn = await session.doPromptTurn({
           prompt, model, tools: [], skills: [], abortSignal: input.signal,
           emit(part) {
             switch (part.type) {
               case "stream-start":
               case "text-delta":
+              case "reasoning-delta":
               case "tool-call":
                 emit(part);
                 break;
               case "tool-result":
                 emit({ ...part, isError: part.isError === true });
+                break;
+              case "finish-step":
+                if (approval) emit({
+                  type: "usage",
+                  ...(part.usage.inputTokens.total === undefined ? {} : { inputTokens: part.usage.inputTokens.total }),
+                  ...(part.usage.outputTokens.total === undefined ? {} : { outputTokens: part.usage.outputTokens.total }),
+                });
                 break;
               case "finish":
                 emit({ type: "finish", finishReason: part.finishReason.unified });
@@ -158,14 +187,80 @@ export async function openDshTurn(input: OpenDshSessionInput) {
         });
         await turn.done;
       },
-      exportCheckpoint: () => session.doStop(),
-      close: () => session.doDestroy(),
+      async exportCheckpoint() {
+        try {
+          const checkpoint = await session.doStop();
+          stopped = true;
+          return checkpoint;
+        } finally {
+          approval?.close();
+        }
+      },
+      async close() {
+        approval?.close();
+        if (!stopped) await session.doDestroy();
+      },
+    },
+  };
+}
+
+const approvalRequest = z.strictObject({
+  toolCallId: z.string().min(1).max(512),
+  toolName: z.string().min(1).max(512),
+  input: z.json(),
+});
+
+async function serveToolApproval(
+  approve: NonNullable<OpenDshSessionInput["approveTool"]>,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const token = randomBytes(32).toString("base64url");
+  const server = createServer((request, response) => {
+    void (async () => {
+      if (request.method !== "POST" || request.url !== "/" || request.headers.origin ||
+        request.headers.host !== new URL(endpoint.url).host || request.headers.authorization !== `Bearer ${token}`) {
+        response.writeHead(403).end();
+        return;
+      }
+      let body = "";
+      request.setEncoding("utf8");
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 256 * 1024) {
+          response.writeHead(413).end();
+          return;
+        }
+      }
+      const call = approvalRequest.parse(JSON.parse(body));
+      const closed = new AbortController();
+      response.once("close", () => closed.abort());
+      const allowed = await approve(call, AbortSignal.any([signal, closed.signal]));
+      response.writeHead(allowed ? 204 : 403).end();
+    })().catch(() => {
+      if (!response.headersSent) response.writeHead(403);
+      response.end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  server.unref();
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("DSH approval host unavailable");
+  const endpoint = { url: `http://127.0.0.1:${address.port}/`, token };
+  return {
+    endpoint,
+    close() {
+      server.close();
+      server.closeAllConnections();
     },
   };
 }
 
 export async function openDshSession(
-  input: OpenDshSessionInput,
+  input: OpenDshSessionInput, desktopApproval?: ApprovalEndpoint,
 ): Promise<{ session: HarnessV1Session; model: string }> {
   input.signal.throwIfAborted();
   const parsed = settingsSchema.safeParse(input);
@@ -187,6 +282,7 @@ export async function openDshSession(
     ...parsed.data,
     workspace: await realpath(parsed.data.workspace),
     runtimeHome,
+    ...(desktopApproval && { desktopApproval }),
   };
   const resume = input.resumeFrom === undefined ? undefined : resumeSchema.safeParse(input.resumeFrom);
   if (
@@ -205,12 +301,15 @@ export async function openDshSession(
     reconnect: { maxElapsedMs: disconnectTimeoutMs },
     ...(settings.mcpServers === undefined ? {} : {
       mcpServers: Object.fromEntries(Object.entries(settings.mcpServers).map(
-        ([name, server]) => [name, {
-          command: server.command,
-          args: server.args,
-          // ACP carries env as ordered name/value entries.
-          env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
-        }],
+        ([name, server]) => [name, "url" in server
+          ? {
+              type: "http" as const, url: server.url,
+              headers: Object.entries(server.headers).map(([key, value]) => ({ name: key, value })),
+            }
+          : {
+              command: server.command, args: server.args,
+              env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
+            }],
       )),
     }),
   }, profileName);
@@ -341,21 +440,24 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   const toolEnvironment = settings.toolEnvironment ?? {
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
   };
-  const harnessHome = harnessStateDirectoryPath({ sandboxHomeDir: runtimeHome });
+  const windows = process.platform === "win32";
+  const sandboxHome = windows ? toWindowsSandboxPath(runtimeHome) : runtimeHome;
+  const native = (path: string) => windows ? fromWindowsSandboxPath(path) : path;
+  const harnessHome = harnessStateDirectoryPath({ sandboxHomeDir: sandboxHome });
   const profile = join(runtimeHome, "profiles", profileName);
   const sessionsRoot = join(runtimeHome, "sessions");
   const temp = join(runtimeHome, "tmp");
-  const stateDirectory = join(harnessSessionDataDirectoryPath({ stateDirectory: harnessHome, sessionId }), "bridge");
-  const skills = join(runtimeHome, ".agents", "skills");
-  const logicalBootstrap = join(harnessHome, ".harness-bootstrap", "dsh");
-  const metadataFile = join(stateDirectory, "bridge-meta.json");
-  const manifestFile = join(skills, ".ai-sdk-harness-skills.json");
+  const stateDirectory = posix.join(harnessSessionDataDirectoryPath({ stateDirectory: harnessHome, sessionId }), "bridge");
+  const skills = posix.join(sandboxHome, ".agents", "skills");
+  const logicalBootstrap = posix.join(harnessHome, ".harness-bootstrap", "dsh");
+  const metadataFile = posix.join(stateDirectory, "bridge-meta.json");
+  const manifestFile = posix.join(skills, ".ai-sdk-harness-skills.json");
   const manifestTemp = `${manifestFile}.tmp`;
   await Promise.all([mkdir(profile, { recursive: true, mode: 0o700 }),
-    mkdir(join(harnessHome, ".harness-bootstrap"), { recursive: true, mode: 0o700 }),
+    mkdir(native(posix.join(harnessHome, ".harness-bootstrap")), { recursive: true, mode: 0o700 }),
     mkdir(temp, { mode: 0o700 })]);
   await Promise.all([
-    symlink(bootstrapDir, logicalBootstrap, "dir"),
+    symlink(bootstrapDir, native(logicalBootstrap), windows ? "junction" : "dir"),
     writeFile(join(profile, "package.json"), JSON.stringify({
       name: "dsh-profile-linksense",
       private: true,
@@ -369,10 +471,10 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
 
   type Sandbox = Extract<HarnessV1StartOptions["sandboxSession"], { getPortEndpoint: unknown }>;
   type SpawnInput = Parameters<Sandbox["spawn"]>[0];
-  const bridgePath = join(logicalBootstrap, "bridge.mjs");
-  const closeReceipt = join(stateDirectory, dshCloseReceiptName);
+  const bridgePath = posix.join(logicalBootstrap, "bridge.mjs");
+  const closeReceipt = native(posix.join(stateDirectory, dshCloseReceiptName));
   const bridgeArgs = [
-    "--workdir", workspace, "--bridge-state-dir", stateDirectory, "--bridge-type", "dsh",
+    "--workdir", workspace, "--bridge-state-dir", native(stateDirectory), "--bridge-type", "dsh",
     "--host-disconnect-timeout-ms", String(disconnectTimeoutMs),
   ];
   let terminate = async () => {};
@@ -390,20 +492,26 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     const bridgeEnvironment = bridgeEnvironmentSchema.parse(options.env);
     z.strictObject({
       agent: z.strictObject({
-        command: z.literal(join(logicalBootstrap, "node_modules", ".bin", "dsh")),
+        command: z.literal(posix.join(logicalBootstrap, "node_modules", ".bin", "dsh")),
         args: z.tuple([z.literal("--profile"), z.literal(profileName)]),
       }),
       hostToolMcpTransport: z.literal(hostToolMcpTransport),
     }).parse(JSON.parse(bridgeEnvironment.AI_SDK_ACP_BRIDGE_CONFIGURATION));
-    const child = spawn(process.execPath, [bridgePath, ...bridgeArgs], {
+    const child = spawn(process.execPath, [native(bridgePath), ...bridgeArgs], {
       cwd: workspace,
+      windowsHide: true,
       env: {
         HOME: runtimeHome,
         TMPDIR: temp,
         // DSH's builtin tools inherit this environment; the owner's toolchain
         // makes the same programs available that Codex can run. No LinkSense
         // secret is passed: the gateway token is scoped to this one session.
-        PATH: [dirname(process.execPath), toolEnvironment.PATH].join(":"),
+        PATH: [dirname(process.execPath), toolEnvironment.PATH].join(delimiter),
+        ...(settings.desktopApproval && {
+          LINKSENSE_DSH_DESKTOP: "1",
+          ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
+          ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
+        }),
         ...(toolEnvironment.BASH_ENV ? { BASH_ENV: toolEnvironment.BASH_ENV } : {}),
         DSH_HOME: runtimeHome,
         DSH_TELEMETRY_DISABLED: "1",
@@ -424,8 +532,13 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     terminate = () => stopped ??= (async () => {
       detachStartAbort();
       let deadline: ReturnType<typeof setTimeout> | undefined;
-      child.kill("SIGTERM");
-      const escalation = setTimeout(() => child.kill("SIGKILL"), 500);
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      if (windows) await killWindowsProcessTree(child);
+      else {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        child.kill("SIGTERM");
+        escalation = setTimeout(() => child.kill("SIGKILL"), 500);
+      }
       try {
         await Promise.race([
           closed,
@@ -477,13 +590,13 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     spawn: spawnBridge,
     run: async ({ command, abortSignal }) => {
       abortSignal?.throwIfAborted();
-      if (command === 'printf "%s" "$HOME"') return { exitCode: 0, stdout: runtimeHome, stderr: "" };
+      if (command === 'printf "%s" "$HOME"') return { exitCode: 0, stdout: sandboxHome, stderr: "" };
       if (command === `mkdir -p ${shellQuote(workspace)} ${shellQuote(stateDirectory)}`) {
-        await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+        await mkdir(native(stateDirectory), { recursive: true, mode: 0o700 });
       } else if (command === `mkdir -p ${shellQuote(skills)}`) {
-        await mkdir(skills, { recursive: true, mode: 0o700 });
+        await mkdir(native(skills), { recursive: true, mode: 0o700 });
       } else if (command === `mv -f ${shellQuote(manifestTemp)} ${shellQuote(manifestFile)}`) {
-        await rename(manifestTemp, manifestFile);
+        await rename(native(manifestTemp), native(manifestFile));
       } else {
         return denied();
       }
@@ -493,7 +606,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
       abortSignal?.throwIfAborted();
       if (path !== metadataFile && path !== manifestFile) return denied();
       try {
-        return await readFile(path, "utf8");
+        return await readFile(native(path), "utf8");
       } catch (error) {
         if (isMissing(error)) return null;
         throw error;
@@ -502,7 +615,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     writeTextFile: async ({ path, content, abortSignal }) => {
       abortSignal?.throwIfAborted();
       if (path !== metadataFile && path !== manifestTemp) return denied();
-      await writeFile(path, content, { mode: 0o600, flag: "wx" });
+      await writeFile(native(path), content, { mode: 0o600, flag: "wx" });
     },
     readFile: denied,
     readBinaryFile: denied,
@@ -519,7 +632,8 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
-  const reasoningEfforts = Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
+  const reasoningEfforts = settings.desktopApproval && reasoningEffort === undefined
+    ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
     name: id,
@@ -576,6 +690,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       // Keep arbitrary goal text and paths out of profile expression evaluation.
       config: { settings: Buffer.from(JSON.stringify({
         plan, workspace, attachments: settings.readableAttachmentPaths ?? [], objective: settings.goal?.objective,
+        desktopApproval: settings.desktopApproval,
       })).toString("base64url") },
     },
     {

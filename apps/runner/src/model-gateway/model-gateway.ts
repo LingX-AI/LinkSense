@@ -54,8 +54,11 @@ import {
   buildChatCompletionRequest,
   chatCompletionStreamToResponses,
   chatCompletionToResponse,
+  rewriteResponsesPayload,
+  translateResponsesRequest,
   type ResponsesStreamEvent,
-} from "./chat-completions-bridge.js";
+  type ToolCompatibilityContext,
+} from "@linksense/shared/model-gateway";
 import {
   ModelRequestBodyTooLargeError,
   ModelRequestImageError,
@@ -68,11 +71,6 @@ import {
   writeResponseChunk,
   writeSseEvent,
 } from "./sse.js";
-import {
-  rewriteResponsesPayload,
-  translateResponsesRequest,
-  type ToolCompatibilityContext,
-} from "./tool-compat.js";
 import {
   PrivacyMasker,
   PrivacyRestorer,
@@ -1652,9 +1650,7 @@ export class ModelGateway implements ModelGatewayRuntime {
     // The Chat parser closes its reader at [DONE], before it yields the metered
     // terminal. Release the body without cancelling the pending Claude message.
     const stream = withIdleTimeout(upstream.body, timeout, abort, { abortOnCancel: !chat });
-    const events = chat
-      ? chatCompletionStreamToResponses(new Response(stream), lease.model)
-      : responsesEvents(stream);
+    const events = chat ? chatCompletionStreamToResponses(parseSseStream(stream), lease.model) : responsesEvents(stream);
     const restorer = masker ? new PrivacyRestorer(masker) : null;
     for await (const { event, data } of events) {
       await this.captureHarnessEventUsage(lease, body, data, context, event);
@@ -2061,6 +2057,9 @@ export class ModelGateway implements ModelGatewayRuntime {
         ),
         { headers: upstream.headers, status: upstream.status },
       );
+      if (!timedResponse.body) {
+        throw new Error("model provider returned an empty stream");
+      }
       const restorer = masker ? new PrivacyRestorer(masker) : null;
       const writeEvents = async (events: readonly RestoredEvent[]) => {
         for (const event of events) {
@@ -2084,7 +2083,7 @@ export class ModelGateway implements ModelGatewayRuntime {
         }
       };
       for await (const event of chatCompletionStreamToResponses(
-        timedResponse,
+        parseSseStream(timedResponse.body),
         lease.model,
       )) {
         const rewritten = rewriteResponsesPayload(event.data, context);

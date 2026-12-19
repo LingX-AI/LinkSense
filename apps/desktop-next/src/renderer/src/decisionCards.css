@@ -1,0 +1,269 @@
+/* Approval and question cards share the transcript gutter and LinkSense tokens. */
+.thread-inner .cloud-attention-stack {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.permission:is(.permission-approval, .elicitation),
+.cloud-attention-card[aria-labelledby] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--desktop-group-edge);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--desktop-group);
+  box-shadow: none;
+  font-size: var(--desktop-ui-size);
+  line-height: 1.5;
+}
+
+.cloud-attention-card[aria-labelledby],
+.cloud-attention-card :is(.cloud-form-grid, .cloud-question-list, .cloud-choice-list) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cloud-attention-card .cloud-attention-head {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-attention-head > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.cloud-attention-card .cloud-attention-kicker,
+.cloud-question-list .cloud-question-header,
+.permission .permission-head {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.permission .permission-head svg {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.cloud-attention-card .cloud-attention-status {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  color: var(--brand);
+  background: var(--bg-selected);
+}
+
+.permission.elicitation .permission-title,
+.cloud-attention-card .cloud-attention-head h2 {
+  font: 600 14px/1.5 var(--font);
+  white-space: pre-wrap;
+}
+
+.permission .approval-reason,
+.permission .approval-detail-label,
+.permission .approval-option small,
+.cloud-form-grid .cloud-form-field > small,
+.cloud-choice-list .cloud-choice small,
+.cloud-checkbox-list small,
+.cloud-form-grid .cloud-form-error {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.approval-access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-hover);
+  padding: 8px 10px;
+  margin-top: 8px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.approval-access > svg {
+  flex: none;
+  color: var(--brand);
+}
+.approval-access > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.approval-access strong {
+  display: block;
+  font-weight: 500;
+  color: var(--text);
+}
+.approval-access [role='alert'] {
+  color: var(--danger);
+}
+.approval-access .computer-guide-action {
+  min-height: 30px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  color: var(--brand);
+  background: var(--bg-selected);
+  font-size: 13px;
+}
+.approval-access .computer-guide-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 15%, transparent);
+}
+
+.permission .approval-context {
+  font-size: 12px;
+}
+
+.permission .approval-detail-label,
+.cloud-checkbox-list small {
+  color: var(--text-secondary);
+}
+
+.permission .approval-detail-label {
+  max-width: 40%;
+}
+
+.approval-file > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin-right: 4px;
+}
+
+.approval-file[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.permission .approval-file summary,
+.permission .approval-input summary {
+  min-height: 26px;
+}
+
+.permission .approval-file summary:hover,
+.permission .approval-input summary:hover {
+  color: var(--brand);
+}
+
+.cloud-attention-card .cloud-form-field,
+.cloud-attention-card .cloud-checkbox-list .cloud-checkbox,
+.cloud-attention-card .cloud-choice strong,
+.permission .elicitation-choice strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.elicitation .elicitation-boolean {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.elicitation .elicitation-boolean label {
+  flex: 1 1 80px;
+}
+
+:is(.permission, .cloud-attention-card) :is(.approval-option, .cloud-choice, .cloud-checkbox, .elicitation-choice) {
+  max-width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+:is(.permission, .cloud-attention-card) :is(.approval-option, .cloud-choice, .cloud-checkbox, .elicitation-choice):has(input:checked) {
+  background: var(--bg-selected);
+  border-color: color-mix(in srgb, var(--brand) 35%, var(--border));
+}
+
+:is(.permission, .cloud-attention-card) :is(input[type='radio'], input[type='checkbox']) {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin: 2px 0 0;
+  accent-color: var(--brand);
+}
+
+.elicitation .elicitation-url-host {
+  max-width: 100%;
+  background: var(--bg-hover);
+}
+
+.elicitation .elicitation-input,
+.cloud-attention-card .cloud-form-input {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  font-size: var(--desktop-ui-size);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  line-height: 1.5;
+}
+
+.elicitation .elicitation-input:focus,
+.cloud-attention-card .cloud-form-input:focus {
+  border-color: var(--text-secondary);
+  outline: 0;
+}
+
+.cloud-attention-card .cloud-form-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.cloud-plan-review .cloud-plan-excerpt {
+  max-height: min(32vh, 320px);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--bg-hover);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.permission .permission-actions,
+.cloud-attention-card .cloud-attention-actions {
+  justify-content: flex-end;
+  gap: 6px;
+  border-top: 1px solid var(--desktop-divider);
+  padding-top: 8px;
+}
+
+:is(.approval-footer, .cloud-attention-actions, .permission-actions) button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+  border-radius: var(--r-sm);
+}
+
+.approval-footer .approval-submit,
+.cloud-attention-actions .cloud-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+:is(.permission, .cloud-attention-card) :is(button, summary, input[type='radio'], input[type='checkbox'], .cloud-plan-excerpt):focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  :is(.permission, .cloud-attention-card) :is(.approval-option, .cloud-choice, .cloud-checkbox, .elicitation-choice, button) {
+    min-height: 40px;
+  }
+}

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>LinkSense app icon</title>
+  <defs>
+    <linearGradient id="linksense-blue" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3F8CFF"/>
+      <stop offset="0.45" stop-color="#2878F2"/>
+      <stop offset="1" stop-color="#1866E1"/>
+    </linearGradient>
+    <linearGradient id="linksense-star" x1="318" y1="238" x2="720" y2="744" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E7F1FF"/>
+    </linearGradient>
+    <linearGradient id="linksense-edge" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#0A3F9A" stop-opacity="0.24"/>
+    </linearGradient>
+    <filter id="linksense-shadow" x="40" y="52" width="944" height="956" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0B2E66" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <g filter="url(#linksense-shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#linksense-blue)"/>
+    <rect x="101" y="101" width="822" height="822" rx="183" stroke="url(#linksense-edge)" stroke-width="2"/>
+  </g>
+  <path
+    transform="translate(35.9111 77.1111) scale(4.57778)"
+    d="M104.119 146.753C104.06 143.669 101.409 136.242 97.718 128.816C93.859 121.053 84.7707 111.316 77.1458 106.778C70.823 103.016 59.0133 98.8738 51.5678 97.8082C45.9246 97 46.7977 96.2585 55.463 94.4967C73.4411 90.8425 88.9966 78.7651 97.4524 61.8982C99.9923 56.8318 102.698 50.2559 103.465 47.2852C104.794 42.146 104.895 42.0272 105.559 44.83C105.944 46.4504 107.176 50.6487 108.298 54.1596C114.879 74.7573 129.648 88.4649 151.688 94.4309C156.099 95.6251 159.837 96.7172 159.994 96.8576C160.151 96.998 157.219 97.8593 153.479 98.7697C142.719 101.39 131.031 107.422 123.712 114.129C115.371 121.774 111.465 127.858 107.433 139.49C105.633 144.681 104.142 147.949 104.119 146.753Z"
+    fill="url(#linksense-star)"
+  />
+</svg>

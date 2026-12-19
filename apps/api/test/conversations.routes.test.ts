@@ -23,6 +23,28 @@ const PROJECT_ID = "40000000-0000-4000-8000-000000000003";
 const AGENT_KEY = `agent_${"a".repeat(24)}`;
 const apps: Array<ReturnType<typeof Fastify>> = [];
 
+describe("conversation session stats route", () => {
+  it("returns exact session usage for the authenticated owner's conversation", async () => {
+    const { app, sessionStats } = await conversationRouteFixture();
+    const response = await app.inject(`/conversations/${CONVERSATION_ID}/session-stats`);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({
+      project_name: "Fixture project",
+      tokens: { input_tokens: "9007199254740993", output_tokens: "48" },
+    });
+    expect(sessionStats).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID);
+  });
+
+  it("requires authentication before requesting session usage", async () => {
+    const { app, sessionStats } = await conversationRouteFixture(null, false, { authenticated: false });
+    const response = await app.inject(`/conversations/${CONVERSATION_ID}/session-stats`);
+
+    expect(response.statusCode).toBe(401);
+    expect(sessionStats).not.toHaveBeenCalled();
+  });
+});
+
 describe("side chat routes", () => {
   it("accepts explicit task references through the ordinary turn route and rejects duplicate sources", async () => {
     const { app, startTurn } = await conversationRouteFixture();
@@ -156,6 +178,35 @@ describe("conversation list route", () => {
     expect(response.statusCode).toBe(404);
     expect(response.json()).not.toHaveProperty("data.messages");
   });
+
+  it("keeps ordinary authenticated list and history reads valid", async () => {
+    const { app, list, get } = await conversationRouteFixture();
+    const page = await app.inject({
+      method: "GET", url: "/conversations?archived=true&search=meeting&limit=1",
+    });
+    expect(page.statusCode).toBe(200);
+    expect(list).toHaveBeenCalledExactlyOnceWith(OWNER_ID, {
+      archived: true, search: "meeting", limit: 1,
+    });
+    const detail = await app.inject({
+      method: "GET", url: `/conversations/${CONVERSATION_ID}?around_turn=26`,
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(get).toHaveBeenCalledExactlyOnceWith(OWNER_ID, CONVERSATION_ID, { around_turn: 26 });
+  });
+
+  it("rejects the removed execution target query before reading conversations", async () => {
+    const authenticated = await conversationRouteFixture();
+    for (const path of ["/conversations", `/conversations/${CONVERSATION_ID}`]) {
+      expect((await authenticated.app.inject({
+        method: "GET",
+        url: `${path}?execution_target=cloud`,
+      })).statusCode).toBe(400);
+    }
+    expect(authenticated.list).not.toHaveBeenCalled();
+    expect(authenticated.get).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["缺省值", "/conversations", false],
     ["false 字面量", "/conversations?archived=false", false],
@@ -1443,6 +1494,10 @@ async function conversationRouteFixture(
   const list = vi.fn(async () => ({ items: [], next_cursor: null }));
   const getInteractiveTaskState = vi.fn(async () => ({ status: "idle", turn_id: null, file_ids: [], can_submit: true, interrupt_requested: false }));
   const get = vi.fn(async () => ({ conversation: { id: CONVERSATION_ID }, messages: [] }));
+  const sessionStats = vi.fn(async () => ({
+    project_name: "Fixture project",
+    tokens: { input_tokens: "9007199254740993", output_tokens: "48" },
+  }));
   const getReferencedSources = vi.fn(async () => ({ items: [{ url: "https://example.test/guide", title: "Guide" }] }));
   const create = vi.fn(async () => ({ id: CONVERSATION_ID }));
   const clearArchived = vi.fn(async () => ({ deleted_count: 2, failed_tasks: [] }));
@@ -1690,6 +1745,7 @@ async function conversationRouteFixture(
         getReferencedSources,
         list,
         get,
+        sessionStats,
         create,
         clearArchived,
         reorder,
@@ -1732,6 +1788,7 @@ async function conversationRouteFixture(
     getReferencedSources,
     list,
     get,
+    sessionStats,
     create,
     clearArchived,
     reorder,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { aiHarnessKindSchema, harnessGoalOutcomeSchema } from "./ai-harness.js";
+import { aiHarnessKindSchema, harnessGoalOutcomeSchema, harnessToolActivityKindSchema } from "./ai-harness.js";
 import { timestampSchema, uuidSchema } from "./common.js";
 import {
   conversationFormWaitingPolicySchema,
@@ -403,22 +403,10 @@ const runnerProgressPayloadSchema = z.strictObject({
   capability_fallback_reference: z.string().min(1).max(240).optional(),
 });
 
-/**
- * A Pi or DSH builtin tool call (read, write, edit, bash, search). Only the
- * sanitized category crosses the boundary: never the tool name, arguments,
- * paths, or results.
- */
-const runnerHarnessToolActivitySchema = z.enum([
-  "command",
-  "read",
-  "write",
-  "search",
-  "other",
-]);
 const runnerHarnessToolPayloadSchema = z.strictObject({
   ...runnerSchemaVersionShape,
   item_id: z.string().min(1).max(160),
-  activity: runnerHarnessToolActivitySchema,
+  activity: harnessToolActivityKindSchema,
 });
 
 /**

@@ -318,7 +318,7 @@ function fixture() {
     ),
     conversation: {
       findFirst: vi.fn(async () => ({ id: conversationId, runtimeGeneration })),
-      findMany: vi.fn(async () => [] as Array<{ id: string; executionTarget: string | null }>),
+      findMany: vi.fn(async () => [] as Array<{ id: string }>),
     },
     conversationTurn: {
       findFirst: vi.fn(async () => ({ capabilityGeneration })),

@@ -53,7 +53,7 @@ export function InitialSetupPage() {
         <ProductLogo productName={productName} className="h-6 max-w-36" />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <LanguageSwitcher />
-          <Button variant="ghost" onClick={openSignOutConfirmation}>
+          <Button variant="ghost" onClick={() => openSignOutConfirmation()}>
             {t("common.signOut")}
           </Button>
         </div>

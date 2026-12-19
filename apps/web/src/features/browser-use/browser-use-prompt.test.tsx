@@ -40,7 +40,11 @@ const browserRequest: Messages = [
   },
 ]
 const ordinaryRequest: Messages = [
-  { id: "message-ordinary", role: "user", content: "google 搜搜看看 guygubaby" },
+  {
+    id: "message-ordinary",
+    role: "user",
+    content: "google 搜搜看看 guygubaby",
+  },
 ]
 
 function Destination() {
@@ -135,9 +139,11 @@ it("offers installation for a manually selected Browser Use skill without an API
   expect(browserExtensionRequest).toHaveBeenCalledExactlyOnceWith(
     "detect",
     undefined,
-    { owner_id: "user-1" }
+    { owner_id: "user-1", signal: expect.any(AbortSignal) }
   )
-  expect(screen.getByText(browserUseMessages["zh-CN"].setupMissing)).toBeVisible()
+  expect(
+    screen.getByText(browserUseMessages["zh-CN"].setupMissing)
+  ).toBeVisible()
 })
 
 it("triggers for a manually selected Browser Use skill even without text", async () => {
@@ -238,9 +244,7 @@ it("does not re-check on assistant streaming, extension polling or refocus; each
       selected_capabilities: [selectedBrowserUse],
     },
   ])
-  await waitFor(() =>
-    expect(browserExtensionRequest).toHaveBeenCalledTimes(2)
-  )
+  await waitFor(() => expect(browserExtensionRequest).toHaveBeenCalledTimes(2))
   expect(await screen.findByRole("link", { name: "前往安装" })).toBeVisible()
 })
 

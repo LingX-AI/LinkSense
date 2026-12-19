@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import type { HarnessAgentNonDurableCheckpoint } from "@ai-sdk/harness/agent";
@@ -71,7 +71,7 @@ export async function writeSessionHistory(
         if (!info.isFile() || info.nlink !== 1 || bytes > maxTranscriptBytes) {
           throw new Error("Invalid session transcript");
         }
-        files.push({ path: relative(transcriptDir, source), data: await handle.readFile("base64") });
+        files.push({ path: relative(transcriptDir, source).replaceAll(sep, "/"), data: await handle.readFile("base64") });
       } finally {
         await handle.close();
       }

@@ -259,7 +259,8 @@ export function isDefinitiveAuthenticationError(error: unknown) {
 
 export function isRetryableApiError(error: unknown) {
   return (
-    error instanceof ApiError && (error.status === 0 || error.status >= 500)
+    error instanceof ApiError &&
+    (error.status >= 500 || error.status === 0)
   )
 }
 
@@ -1185,7 +1186,7 @@ export function apiEventStreamRequest(
       )
       // The response belongs to the login that sent the request. Checking
       // first also prevents a stale response from triggering the global
-      // build/desktop-update side effects of validateResponseBuild.
+      // build side effects of validateResponseBuild.
       assertResponseLoginSessionCurrent(response, loginSessionBoundary)
       validateResponseBuild(response.headers)
       if (response.status === 401) {
@@ -1231,7 +1232,7 @@ export async function downloadApiFile(
     // Check ownership before the build observer or a retry can act on A's
     // response after a replacement login owns the session.
     if (!isLoginSessionCurrent(loginSessionBoundary)) {
-      // Cancel the unread body so native fetch can close its channel.
+      // Cancel the unread body so the connection can be released.
       void response.body?.cancel().catch(() => undefined)
       throw createSupersededLoginError()
     }

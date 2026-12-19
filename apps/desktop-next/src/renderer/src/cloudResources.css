@@ -1,0 +1,139 @@
+.cloud-resource-picker {
+  flex: none;
+}
+.cloud-resource-trigger,
+.cloud-resource-chips button,
+.cloud-resource-choices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cloud-resource-trigger:hover:not(:disabled),
+.cloud-resource-types button:hover,
+.cloud-resource-choices button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.cloud-resource-trigger[data-popup-open],
+.cloud-resource-types button[aria-pressed='true'],
+.cloud-resource-choices button[aria-pressed='true'],
+.cloud-resource-chips button {
+  color: var(--accent);
+  background: var(--bg-selected);
+}
+.cloud-resource-picker button:disabled {
+  opacity: 0.55;
+}
+.cloud-resource-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 78px;
+  overflow-y: auto;
+}
+.cloud-resource-chips button {
+  min-width: 0;
+  max-width: min(100%, 220px);
+  font-size: 12px;
+}
+.cloud-resource-chips button:hover:not(:disabled) {
+  color: var(--text);
+}
+.cloud-resource-chips button.is-unavailable {
+  color: var(--danger);
+  background: var(--bg-hover);
+}
+.cloud-resource-chips span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popover.cloud-resource-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(320px, var(--available-width));
+  padding: 8px;
+}
+.cloud-resource-trigger {
+  height: 32px;
+}
+.cloud-resource-types {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border-radius: 10px;
+}
+.cloud-resource-types button[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+.cloud-resource-types,
+.cloud-resource-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+}
+.cloud-resource-types button {
+  flex: 1;
+  padding: 7px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.cloud-resource-search {
+  gap: 7px;
+  margin: 4px 0;
+  padding: 8px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--desktop-divider);
+}
+.cloud-resource-search:focus-within {
+  border-bottom-color: var(--text-secondary);
+}
+.cloud-resource-search input:focus {
+  outline: none;
+}
+.cloud-resource-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.cloud-resource-choices {
+  min-height: 40px;
+  display: grid;
+  gap: 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cloud-resource-choices p {
+  padding: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cloud-resource-choices button {
+  min-height: 34px;
+  justify-content: space-between;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cloud-resource-choices button > span {
+  min-width: 0;
+  flex: 1;
+}
+.cloud-resource-choices button:disabled { opacity: 0.5; }
+.cloud-resource-choices svg,
+.cloud-resource-chips svg {
+  flex: none;
+}
+.cloud-composer-footer:has(.cloud-resource-picker) {
+  gap: 6px;
+}
+.cloud-composer-footer .cloud-composer-actions {
+  margin-left: auto;
+}
