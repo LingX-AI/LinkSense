@@ -295,14 +295,22 @@ export class ConversationEventService {
     conversationId: string,
     input: readonly TextDeltaDelivery[],
   ): Promise<{ accepted: boolean; ignored?: boolean; reason_code?: string }> {
-    const entries = runnerEventBatchSchema.parse({ conversationId, events: input }).events.map(entry => {
+    // The HTTP route has already parsed the complete runnerEventBatchSchema.
+    // Re-parsing the full event union here repeats every preview safety scan.
+    const entries = input;
+    for (const entry of entries) {
       if (!isRunnerTextDeltaEvent(entry.event)) throw new Error("runner text batch contains a non-text event");
-      return { deliveryId: entry.deliveryId, event: entry.event };
-    });
+    }
     const first = entries[0];
     const key = first ? runnerTextDeltaBatchKey(first.event) : null;
-    if (!first || !key || entries.some(entry => runnerTextDeltaBatchKey(entry.event) !== key)) {
+    if (!first || !key) {
       throw new Error("runner text batch spans native streams");
+    }
+    for (let index = 1; index < entries.length; index++) {
+      const entry = entries[index];
+      if (!entry || runnerTextDeltaBatchKey(entry.event) !== key) {
+        throw new Error("runner text batch spans native streams");
+      }
     }
     const { threadId, turnId } = first.event.params;
     const projection = await this.resolveTurnProjection(conversationId, threadId, turnId);
