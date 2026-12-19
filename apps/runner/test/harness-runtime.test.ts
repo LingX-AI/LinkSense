@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import type { AiHarnessKind, RunnerHarnessTurnEvent } from "@linksense/shared";
+import { harnessToolActivityKind, type AiHarnessKind, type RunnerHarnessTurnEvent } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -13,7 +13,6 @@ import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
 import {
   maxHarnessTextCharacters,
-  toolActivityKind,
   type HarnessChildInput,
   type HarnessChildOutput,
 } from "../src/harness/protocol.js";
@@ -621,12 +620,12 @@ it.each([
   ["unknown", "other"],
   ["constructor", "other"],
 ] as const)("classifies native %s calls as %s without exposing tool arguments", (tool, kind) => {
-  expect(toolActivityKind(tool)).toBe(kind);
+  expect(harnessToolActivityKind(tool)).toBe(kind);
 });
 
 it("prefers a known canonical tool kind and falls back to the native name", () => {
-  expect(toolActivityKind("Read", "shell")).toBe("command");
-  expect(toolActivityKind("Read", "unknown")).toBe("read");
+  expect(harnessToolActivityKind("Read", "shell")).toBe("command");
+  expect(harnessToolActivityKind("Read", "unknown")).toBe("read");
 });
 
 it("reports harness tool calls as sanitized activity events and completes the turn", async () => {

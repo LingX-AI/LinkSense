@@ -3,6 +3,7 @@ import type { Readable, Writable } from "node:stream";
 
 import {
   aiHarnessKindSchema,
+  harnessToolActivityKindSchema,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -16,22 +17,6 @@ export const maxHarnessDeltaCharacters = 16 * 1024;
 /** Bounds tool activity per turn so a looping agent cannot flood the event log. */
 export const maxHarnessToolEvents = 2_000;
 const maxFrameBytes = maxHarnessStateBytes + 1024;
-
-/** Sanitized activity category; never derived from tool arguments or results. */
-export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
-export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
-
-/** Accept canonical kinds and names from tools without metadata, including DSH. */
-export function toolActivityKind(toolName: string, canonicalKind?: string): HarnessToolActivityKind {
-  switch ((canonicalKind ?? toolName).toLowerCase()) {
-    case "shell": case "bash": return "command";
-    case "read": case "readfile": case "ls": case "listdirectory": case "webfetch": return "read";
-    case "write": case "writefile": case "edit": case "editfile":
-    case "apply_patch": case "patchfiles": case "deletefile": return "write";
-    case "grep": case "glob": case "find": case "websearch": return "search";
-    default: return canonicalKind ? toolActivityKind(toolName) : "other";
-  }
-}
 
 export const harnessResumeStateSchema = z.strictObject({
   type: z.literal("resume-session"),

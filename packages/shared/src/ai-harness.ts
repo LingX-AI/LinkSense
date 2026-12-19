@@ -31,6 +31,22 @@ export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabili
   return capabilities[harness];
 }
 
+/** Sanitized activity category; never derived from tool arguments or results. */
+export const harnessToolActivityKindSchema = z.enum(["command", "read", "write", "search", "other"]);
+export type HarnessToolActivityKind = z.infer<typeof harnessToolActivityKindSchema>;
+
+/** Accept canonical kinds and names from tools without metadata, including DSH. */
+export function harnessToolActivityKind(toolName: string, canonicalKind?: string): HarnessToolActivityKind {
+  switch ((canonicalKind ?? toolName).toLowerCase()) {
+    case "shell": case "bash": return "command";
+    case "read": case "readfile": case "ls": case "listdirectory": case "webfetch": return "read";
+    case "write": case "writefile": case "edit": case "editfile":
+    case "apply_patch": case "patchfiles": case "deletefile": return "write";
+    case "grep": case "glob": case "find": case "websearch": return "search";
+    default: return canonicalKind ? harnessToolActivityKind(toolName) : "other";
+  }
+}
+
 export const harnessGoalOutcomeSchema = z.enum(["continue", "complete", "blocked"]);
 export type HarnessGoalOutcome = z.infer<typeof harnessGoalOutcomeSchema>;
 

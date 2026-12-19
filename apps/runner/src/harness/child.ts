@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { HarnessTurnEvent } from "@linksense/ai-adapter";
-import { aiHarnessCapabilities, coreMcpServerKey } from "@linksense/shared";
+import {
+  aiHarnessCapabilities,
+  coreMcpServerKey,
+  harnessToolActivityKind,
+  type HarnessToolActivityKind,
+} from "@linksense/shared";
 
 import {
   harnessChildInputSchema,
@@ -13,11 +18,9 @@ import {
   maxHarnessToolEvents,
   maxHarnessTextCharacters,
   readHarnessFrames,
-  toolActivityKind,
   writeHarnessFrame,
   type HarnessChildInput,
   type HarnessChildOutput,
-  type HarnessToolActivityKind,
 } from "./protocol.js";
 
 const controller = new AbortController();
@@ -224,12 +227,12 @@ try {
           finished = part.finishReason === "stop" ||
             (part.finishReason === "length" && collaborationMode !== "plan" && !goal);
         } else if (part.type === "tool-call") {
-          reportTool(part.toolCallId, "started", toolActivityKind(part.toolName, part.canonicalKind));
+          reportTool(part.toolCallId, "started", harnessToolActivityKind(part.toolName, part.canonicalKind));
         } else if (part.type === "tool-result") {
           reportTool(
             part.toolCallId,
             part.isError === true ? "failed" : "completed",
-            toolActivityKind(part.toolName, part.canonicalKind),
+            harnessToolActivityKind(part.toolName, part.canonicalKind),
           );
         }
       };
