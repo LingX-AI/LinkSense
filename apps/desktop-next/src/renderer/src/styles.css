@@ -5076,6 +5076,11 @@ body.workbench-resize-active * {
   background: var(--accent);
   color: var(--accent-fg);
 }
+.composer-mention-status {
+  padding: 8px 9px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
 .composer-mention[aria-selected='true'] small { color: inherit; }
 .composer-mention-editor .cm-editor.cm-focused { outline: none; }
 .composer-mention-editor .cm-editor .cm-scroller {

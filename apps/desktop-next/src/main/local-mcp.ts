@@ -119,7 +119,7 @@ export async function listMcpSources(paths: CapabilityPaths, native: Set<string>
       const state = current
         ? current.digest === entry.digest && server && !native.has(name) ? 'linked' : 'changed'
         : !server ? 'unsupported' : claimed.has(name) ? 'conflict' : 'available'
-      if (state === 'available') candidates.set(id, entry)
+      if (state === 'available' || state === 'changed') candidates.set(id, entry)
       items.push({
         id, name, sources: [origin], state, toolCount: null, detail: server?.detail ?? '',
         enabled: state === 'linked' ? current?.enabled : undefined,
@@ -132,7 +132,11 @@ export async function listMcpSources(paths: CapabilityPaths, native: Set<string>
   return { items, candidates, incomplete }
 }
 
-type LinkChange = { action: 'import'; candidate: Link } | { action: 'toggle'; enabled: boolean } | { action: 'unlink' }
+type LinkChange =
+  | { action: 'import'; candidate: Link }
+  | { action: 'reimport'; candidate: Link }
+  | { action: 'toggle'; enabled: boolean }
+  | { action: 'unlink' }
 
 export async function changeMcpLink(paths: CapabilityPaths, id: string, change: LinkChange): Promise<void> {
   const links = await references(paths)
@@ -141,13 +145,17 @@ export async function changeMcpLink(paths: CapabilityPaths, id: string, change: 
     const existing = links.find(link => idOf(link) === id)
     if (!existing) throw new Error('Missing link')
     next.push({ ...existing, enabled: change.enabled })
-  } else if (change.action === 'import') {
+  } else if (change.action === 'import' || change.action === 'reimport') {
     const { candidate } = change
     const { name, source } = candidate
     const current = (await servers(files(paths)[source]))[name]
     const local = await servers(path.join(codexHomePath(paths.dataDir), 'config.toml'))
+    const sameId = links.some(link => idOf(link) === id)
+    const nameConflict = links.some(link => link.name === name && idOf(link) !== id)
     if (!normalize(current) || candidate.digest !== digest(current) || idOf(candidate) !== id ||
-        links.some(link => link.name === name) || Object.hasOwn(local, name)) throw new Error('MCP conflict')
+        nameConflict || Object.hasOwn(local, name) || (change.action === 'reimport' && !sameId)) {
+      throw new Error('MCP conflict')
+    }
     next.push(candidate)
   } else if (next.length === links.length) throw new Error('Missing link')
   const file = fileFor(paths)

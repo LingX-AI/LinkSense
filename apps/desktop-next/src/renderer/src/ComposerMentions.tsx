@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight, File, Folder } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { cloudMentionResults } from './cloudFilePresentation'
+import { cloudMentionIndex, cloudMentionResultsFromIndex } from './cloudFilePresentation'
 import { sideChatMentionLimit } from '../../shared/project-mentions'
 import type { Message, ProjectFileSearchResult } from '../../shared/protocol'
 import type { MentionSpan } from './taskDrafts'
@@ -33,30 +33,60 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
   const { t } = useTranslation()
   const listId = useId()
   const selectedRow = useRef<HTMLButtonElement>(null)
+  const requestId = useRef(0)
+  const cache = useRef(new Map<string, ProjectFileSearchResult[]>())
   const [draft, setDraft] = useState<{ text: string; taskId: string; trigger: MentionTrigger } | null>(null)
   const [matches, setMatches] = useState<{ trigger: MentionTrigger; items: ProjectFileSearchResult[] }>()
+  const [pending, setPending] = useState(false)
+  const [searchError, setSearchError] = useState(false)
   const [index, setActive] = useState(0)
   const trigger = draft?.text === text && draft.taskId === taskId ? draft.trigger : null
-  const cloudItems = useMemo(() => messages && taskId && trigger
-    ? cloudMentionResults(taskId, messages, trigger.query) : null, [messages, taskId, trigger])
+  const cloudIndex = useMemo(() => messages && taskId ? cloudMentionIndex(taskId, messages) : null, [messages, taskId])
+  const cloudItems = useMemo(() => cloudIndex && trigger
+    ? cloudMentionResultsFromIndex(cloudIndex, trigger.query) : null, [cloudIndex, trigger])
   const items = cloudItems ?? (trigger && matches?.trigger === trigger ? matches.items : [])
   const active = index < items.length ? index : 0
-  const open = items.length > 0
+  const localSearchVisible = !messages && !!trigger && (pending || searchError || matches?.trigger === trigger)
+  const open = items.length > 0 || localSearchVisible
   const folder = trigger?.query.slice(0, trigger.query.lastIndexOf('/') + 1) ?? ''
   const parent = folder.slice(0, folder.lastIndexOf('/', folder.length - 2) + 1)
 
   useEffect(() => {
-    if (!trigger || !taskId || messages) return
+    if (!trigger || !taskId || messages) {
+      setPending(false)
+      setSearchError(false)
+      return
+    }
     let cancelled = false
+    const currentRequest = ++requestId.current
+    const cacheKey = taskId + '\0' + trigger.query
+    const cached = cache.current.get(cacheKey)
+    if (cached) {
+      setMatches({ trigger, items: cached })
+      setPending(false)
+      setSearchError(false)
+      return
+    }
+    setPending(true)
+    setSearchError(false)
     const timer = window.setTimeout(() => {
       void window.linksense.searchProjectFiles(taskId, trigger.query).then(result => {
-        if (cancelled) return
+        if (cancelled || currentRequest !== requestId.current) return
+        cache.current.set(cacheKey, result)
         setMatches({ trigger, items: result })
+        setPending(false)
       }).catch(() => {
-        if (!cancelled) setMatches({ trigger, items: [] })
+        if (cancelled || currentRequest !== requestId.current) return
+        setMatches({ trigger, items: [] })
+        setPending(false)
+        setSearchError(true)
       })
     }, trigger.query && !trigger.query.endsWith('/') ? 90 : 0)
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => {
+      cancelled = true
+      requestId.current += 1
+      window.clearTimeout(timer)
+    }
   }, [taskId, trigger, messages])
 
   useEffect(() => {
@@ -115,6 +145,15 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
     const atEnd = trigger.start + 1 + trigger.query.length === trigger.end
     if (key === 'Escape') close()
     else if (key === 'ArrowLeft' && atEnd && folder && trigger.query === folder) browse(parent)
+    else if (!items.length) {
+      const unresolved = !messages && !searchError && (pending || matches?.trigger !== trigger)
+      if (unresolved && (key === 'Enter' || key === 'Tab')) {
+        event.preventDefault()
+        event.stopPropagation()
+        return true
+      }
+      return false
+    }
     else if (!open) {
       // Don't send an unfinished path while its candidates are still loading.
       if (messages || key !== 'Enter' || matches?.trigger === trigger) return false
@@ -151,7 +190,7 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
               onMouseDown={event => event.preventDefault()} onClick={() => browse(parent)}>
               <ArrowLeft size={14} aria-hidden="true" /><span>{folder}</span>
             </button>}
-            <div id={listId} className="composer-mention-list" role="listbox" aria-label={t('chat.composer.mentionsAria')}>
+            <div id={listId} className="composer-mention-list" role="listbox" aria-label={t('chat.composer.mentionsAria')} aria-busy={pending}>
               {items.map((item, index) => {
                 const selected = index === active
                 const Icon = item.directory ? Folder : File
@@ -173,6 +212,9 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
                 </div>
               })}
             </div>
+            {pending && <div className="composer-mention-status" role="status">{t('chat.composer.loadingMentions')}</div>}
+            {!pending && searchError && <div className="composer-mention-status" role="alert">{t('chat.composer.mentionsError')}</div>}
+            {!pending && !searchError && !items.length && <div className="composer-mention-status" role="status">{t('chat.composer.noMentions')}</div>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

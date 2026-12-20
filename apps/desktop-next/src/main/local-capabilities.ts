@@ -38,6 +38,7 @@ export class LocalCapabilities {
   private skills = new Map<string, SkillEntry>()
   private mcp: Awaited<ReturnType<typeof listMcpSources>> | undefined
   private queue = Promise.resolve()
+  private inventoryGeneration = 0
 
   constructor(paths: CapabilityPaths, host: CodexHostClient) {
     this.paths = paths
@@ -51,7 +52,9 @@ export class LocalCapabilities {
   }
 
   list(project: string | null): Promise<CodexHostCapabilities> {
+    const generation = ++this.inventoryGeneration
     return this.serial(async () => {
+      if (generation !== this.inventoryGeneration) throw new Error('STALE_CAPABILITY_REQUEST')
       const [skills, native, apps] = await Promise.allSettled([
         listLocalSkills(this.paths, this.host, project),
         nativeServers(this.host),
@@ -79,7 +82,7 @@ export class LocalCapabilities {
     return this.serial(async () => {
       const skill = this.skills.get(id)
       const item = skill?.summary ?? this.mcp?.items.find(entry => entry.id === id)
-      if (!item || (linked ? item.state !== 'available' : !['linked', 'missing', 'changed'].includes(item.state))) {
+      if (!item || (linked ? !['available', 'changed'].includes(item.state) : !['linked', 'missing', 'changed'].includes(item.state))) {
         throw new Error('Unavailable capability')
       }
       if (skill) {
@@ -89,7 +92,9 @@ export class LocalCapabilities {
         if (linked) {
           const candidate = this.mcp?.candidates.get(id)
           if (!candidate) throw new Error('Unavailable MCP')
-          await changeMcpLink(this.paths, id, { action: 'import', candidate })
+          await changeMcpLink(this.paths, id, {
+            action: item.state === 'changed' ? 'reimport' : 'import', candidate,
+          })
         } else await changeMcpLink(this.paths, id, { action: 'unlink' })
         this.mcp = undefined
       }

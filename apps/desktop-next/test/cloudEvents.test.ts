@@ -14,7 +14,9 @@ import {
   isCloudTerminalEvent,
   transcriptFromCloud,
 } from '../src/renderer/src/cloudEvents.ts'
-import { cloudFilePart, cloudFilesFromParts, cloudMentionResults } from '../src/renderer/src/cloudFilePresentation.ts'
+import {
+  cloudFilePart, cloudFilesFromParts, cloudMentionIndex, cloudMentionResults, cloudMentionResultsFromIndex,
+} from '../src/renderer/src/cloudFilePresentation.ts'
 
 test('a manual cloud title survives a delayed naming event and a pre-rename snapshot', () => {
   const stale = runningDetail()
@@ -374,6 +376,8 @@ test('cloud transcript attaches persisted files to the correct messages', () => 
   assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'output/rep').map(item => item.path), ['output/report.md'])
   assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'input/report'), [])
   assert.deepEqual(cloudMentionResults(conversationId, transcript.messages, 'bri').map(item => item.path), ['input/brief.md'])
+  const index = cloudMentionIndex(conversationId, transcript.messages)
+  assert.deepEqual(cloudMentionResultsFromIndex(index, 'output/rep').map(item => item.path), ['output/report.md'])
   const mixed = { ...transcript.messages[0], parts: [
     cloudFilePart('cloud.attachment', { ...attachment, conversation_id: 'another' }),
     ...['../secret', '/root/test', '.private/file', 'a\\b', undefined].map(workspacePath =>

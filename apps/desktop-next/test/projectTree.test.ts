@@ -124,6 +124,17 @@ test('searches visible workspace files for mention autocomplete without followin
   assert.deepEqual(await search('../private'), [])
 })
 
+test('cancels an obsolete mention scan before reading the workspace', async t => {
+  const { context } = await project(t)
+  let requests = 0
+  const result = await searchProjectFiles(context.task_id, '', async () => {
+    requests++
+    return context
+  }, () => true)
+  assert.deepEqual(result, [])
+  assert.equal(requests, 0)
+})
+
 test('folder completion goes directly to the requested level, including deep paths with spaces', async t => {
   const { cwd, context } = await project(t)
   const folder = 'docs and notes/' + 'level/'.repeat(9)

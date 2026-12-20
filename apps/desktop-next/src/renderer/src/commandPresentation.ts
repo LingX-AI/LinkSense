@@ -164,6 +164,11 @@ function bareCommandName(command: AvailableCommand): string {
   return command.name.replace(/^[/$]/u, '').toLowerCase()
 }
 
+function commandKey(command: AvailableCommand): string {
+  const prefix = /^[/$]/u.test(command.name) ? command.name[0] : '/'
+  return prefix + bareCommandName(command)
+}
+
 function mergeAliases(
   nativeAliases: readonly string[] | undefined,
   clientAliases: readonly string[] | undefined,
@@ -183,7 +188,8 @@ export function buildDesktopCommands(
   const nativeByName = new Map<string, AvailableCommand>()
   for (const command of nativeCommands) {
     const name = bareCommandName(command)
-    if (!hiddenNativeCommands.has(name) && !nativeByName.has(name)) nativeByName.set(name, command)
+    const key = commandKey(command)
+    if (!hiddenNativeCommands.has(name) && !nativeByName.has(key)) nativeByName.set(key, command)
   }
   const clientByName = new Map(
     clientCommands
@@ -194,7 +200,7 @@ export function buildDesktopCommands(
   const merged: DesktopCommand[] = []
   for (const spec of clientCommands) {
     if (!clientByName.has(spec.name)) continue
-    const native = nativeByName.get(spec.name)
+    const native = nativeByName.get('/' + spec.name)
     const description = spec.preferNativeDescription && native?.description
       ? native.description
       : describe(spec.description)
@@ -208,7 +214,7 @@ export function buildDesktopCommands(
     })
   }
   for (const [name, command] of nativeByName) {
-    if (clientSpecsByName.has(name)) continue
+    if (clientSpecsByName.has(name.slice(1))) continue
     merged.push(command)
   }
   return merged

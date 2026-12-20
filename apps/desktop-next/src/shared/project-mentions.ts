@@ -55,7 +55,7 @@ function searchRank(item: ProjectFileSearchResult, query: string, scoped: boolea
   return 6
 }
 
-export function matchingProjectFiles(entries: ProjectFileSearchResult[], query: string): ProjectFileSearchResult[] {
+export function matchingProjectFiles(entries: readonly ProjectFileSearchResult[], query: string): ProjectFileSearchResult[] {
   const prefix = query.slice(0, query.lastIndexOf('/') + 1)
   const scoped = !query || !!prefix
   const term = searchText(query.slice(prefix.length).trim())

@@ -1223,14 +1223,23 @@ const requestFileContext: TaskContextRequest = (method, params) => {
   return core.request(method, params)
 }
 const fileRoot = (task: unknown) => taskFileRoot(task, requestFileContext)
+const fileSearchGeneration = new Map<number, number>()
 
 ipcMain.handle('file:list-directory', (event, task: unknown, directory: unknown) => {
   assertBrowserSender(event)
   return listProjectDirectory(task, directory, requestFileContext)
 })
-ipcMain.handle('file:search', (event, task: unknown, query: unknown) => {
+ipcMain.handle('file:search', async (event, task: unknown, query: unknown) => {
   assertBrowserSender(event)
-  return searchProjectFiles(task, query, requestFileContext)
+  const senderId = event.sender.id
+  const generation = (fileSearchGeneration.get(senderId) ?? 0) + 1
+  fileSearchGeneration.set(senderId, generation)
+  try {
+    return await searchProjectFiles(task, query, requestFileContext,
+      () => generation !== fileSearchGeneration.get(senderId))
+  } finally {
+    if (fileSearchGeneration.get(senderId) === generation) fileSearchGeneration.delete(senderId)
+  }
 })
 
 ipcMain.handle('file:resolve', async (_event, task: unknown, reference: unknown) =>

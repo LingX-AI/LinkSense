@@ -41,13 +41,12 @@ function CapabilityList({ items, title, busy, change }: {
   useEffect(() => { if (review) dialog.current?.showModal() }, [review])
   useEffect(() => { list.current?.scrollTo(0, 0) }, [search, filter])
 
-  if (!items.length) return null
   return (
     <details className="capability-details" onToggle={e => setExpanded(e.currentTarget.open)}>
       <summary>{title}<ChevronDownIcon size={16} aria-hidden="true" /></summary>
       {expanded && (
         <>
-          <div className="capability-filters">
+          {items.length > 0 && <div className="capability-filters">
             <input type="search" className="settings-text-input" aria-label={t(prefix + 'search')}
               value={search} placeholder={t(prefix + 'search')} onChange={e => setSearch(e.target.value)} />
             <SettingsSelect aria-label={t(prefix + 'allSources')} value={filter} onChange={e => setSource(e.target.value)}>
@@ -55,9 +54,10 @@ function CapabilityList({ items, title, busy, change }: {
               <option value="linked">{t(prefix + 'linked')}</option>
               {sources.map(id => <option key={id} value={id}>{label(id)}</option>)}
             </SettingsSelect>
-          </div>
+          </div>}
           <div className="capability-card" ref={list}>
-            {!visible.length && <div className="capability-empty" role="status">{t(prefix + 'empty')}</div>}
+            {!items.length && <div className="capability-empty" role="status">{t(prefix + 'none')}</div>}
+            {!!items.length && !visible.length && <div className="capability-empty" role="status">{t(prefix + 'empty')}</div>}
             {visible.map(item => {
               const isSkill = 'description' in item
               const detail = isSkill ? item.description : [
@@ -79,12 +79,12 @@ function CapabilityList({ items, title, busy, change }: {
                       <span className="capability-state">{t(prefix + item.state)}</span>
                     )}
                   </div>
-                  {item.state === 'available' && (
+                  {(item.state === 'available' || item.state === 'changed') && (
                     <button type="button" className="settings-action" disabled={!!busy} aria-busy={busy === item.id}
-                      aria-label={t(prefix + 'importName', { name: item.name })}
+                      aria-label={t(prefix + (item.state === 'changed' ? 'reimportName' : 'importName'), { name: item.name })}
                       onClick={() => isSkill ? change({ action: 'import', id: item.id }) : setReview(item)}>
                       {busy === item.id ? <span className="settings-action-spinner" /> : <Link2Icon size={14} aria-hidden="true" />}
-                      {t(prefix + 'import')}
+                      {t(prefix + (item.state === 'changed' ? 'reimport' : 'import'))}
                     </button>
                   )}
                   {linked && (

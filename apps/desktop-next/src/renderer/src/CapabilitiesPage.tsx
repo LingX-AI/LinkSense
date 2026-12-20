@@ -83,6 +83,8 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
       setApplications([])
       setInstalled([])
       setMarketplace([])
+      setError(null)
+      setLoading(false)
       return
     }
     setLoading(true)

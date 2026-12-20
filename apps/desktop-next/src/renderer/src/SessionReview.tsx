@@ -30,6 +30,7 @@ interface Props {
 }
 
 const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause, stopped: CirclePause }
+const emptyBackgroundEvents: readonly AgentEvent[] = []
 
 type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
 const sections = ['environment', 'outputs', 'changes', 'devServers', 'activity'] as const
@@ -98,13 +99,14 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer } = props
   const { t } = useTranslation()
   const current = useDeferredValue(messages)
+  const currentBackgroundEvents = useDeferredValue(backgroundEvents ?? emptyBackgroundEvents)
   const { files, tools, changes, devServers, openable } = useMemo(() => {
-    const result = sessionReview(current, taskId, source, backgroundEvents)
+    const result = sessionReview(current, taskId, source, currentBackgroundEvents)
     return {
       ...result,
       openable: new Set(result.files.flatMap(file => file.kind === 'file' ? [file.path] : [])),
     }
-  }, [current, taskId, source, backgroundEvents])
+  }, [current, taskId, source, currentBackgroundEvents])
   const [fileLimit, setFileLimit] = useState(24)
   const [changeLimit, setChangeLimit] = useState(24)
   const [toolLimit, setToolLimit] = useState(12)

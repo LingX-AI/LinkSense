@@ -61,7 +61,7 @@ export function cloudWorkspaceFiles(taskId: string, messages: readonly Message[]
 }
 
 // Cloud transcripts expose known files, not a local working directory.
-export function cloudMentionResults(taskId: string, messages: readonly Message[], query: string): ProjectFileSearchResult[] {
+export function cloudMentionIndex(taskId: string, messages: readonly Message[]): ProjectFileSearchResult[] {
   const entries = new Map<string, ProjectFileSearchResult>()
   for (const file of cloudWorkspaceFiles(taskId, messages).keys()) {
     let path = ''
@@ -70,5 +70,16 @@ export function cloudMentionResults(taskId: string, messages: readonly Message[]
       entries.set(path, { name, path, directory: path !== file })
     }
   }
-  return matchingProjectFiles([...entries.values()], query)
+  return [...entries.values()]
+}
+
+export function cloudMentionResultsFromIndex(
+  index: readonly ProjectFileSearchResult[],
+  query: string,
+): ProjectFileSearchResult[] {
+  return matchingProjectFiles(index, query)
+}
+
+export function cloudMentionResults(taskId: string, messages: readonly Message[], query: string): ProjectFileSearchResult[] {
+  return cloudMentionResultsFromIndex(cloudMentionIndex(taskId, messages), query)
 }

@@ -47,6 +47,23 @@ test('inventory can start after the missing CLI becomes available without restar
   assert.ok(await host.request('app/installed', { forceRefresh: false }))
 })
 
+test('skips a queued capability inventory after a newer refresh is requested', async t => {
+  const { host, library } = await fixture(t)
+  let requests = 0
+  host.request = async method => {
+    requests++
+    if (method === 'skills/list') return { data: [{ skills: [], errors: [] }] }
+    if (method === 'mcpServerStatus/list') return { data: [], nextCursor: null }
+    if (method === 'app/installed') return { apps: [] }
+    throw new Error('Unexpected request')
+  }
+  const first = library.list(null)
+  const second = library.list(null)
+  await assert.rejects(first, /STALE_CAPABILITY_REQUEST/)
+  await second
+  assert.equal(requests, 3)
+})
+
 test('global and agent skills share one row per real folder, link into the host, toggle and unlink safely', async t => {
   const { paths, home, imports, list, skill, library, privateHome, host } = await fixture(t)
   const global = await skill(path.join(home, '.agents'), 'shared-sample')
@@ -153,6 +170,9 @@ test('MCP uses a per-server reference, rejects changed settings and never export
   await writeFile(config, original.replace('service', 'changed'))
   assert.equal((await list()).mcpServers.find(s => s.id === item.id)?.state, 'changed')
   assert.ok(!('mcp_servers.local_example' in await mcpConfigForSession(paths)))
+  await library.setLinked(item.id, true)
+  assert.equal((await list()).mcpServers.find(s => s.id === item.id)?.state, 'linked')
+  assert.equal(object((await mcpConfigForSession(paths))['mcp_servers.local_example']).command, 'changed')
   await library.setLinked(item.id, false)
   await unlink(path.join(home, '.claude.json'))
   assert.deepEqual(await mcpConfigForSession(paths), {})

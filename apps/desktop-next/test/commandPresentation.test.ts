@@ -120,6 +120,17 @@ test('desktop commands merge native metadata with working client actions', () =>
     commandPriority({ name: 'usage', description: '' }))
 })
 
+test('keeps slash commands and skills with the same bare name separate', () => {
+  const commands = buildDesktopCommands([
+    { name: '$same', description: 'Skill with this name' },
+    { name: '/same', description: 'Command with this name' },
+  ], {
+    agent: 'codex', hasChat: false, draft: true, streaming: false,
+    hasModel: false, hasEffort: false, hasPermissions: false, hasContext: false,
+  }, key => key)
+  assert.deepEqual(commands.filter(command => command.name.endsWith('same')).map(command => command.name), ['$same', '/same'])
+})
+
 test('client commands only advertise actions that can run in the current session', () => {
   const native = [
     { name: 'compact', description: 'Free up context' },

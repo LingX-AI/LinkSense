@@ -160,21 +160,27 @@ export async function searchProjectFiles(
   task: unknown,
   query: unknown,
   request: TaskContextRequest,
+  cancelled: () => boolean = () => false,
 ): Promise<ProjectFileSearchResult[]> {
   try {
     const taskId = z.string().max(128).regex(/\S/u).parse(task)
     const term = z.string().max(4096).parse(query)
+    if (cancelled()) return []
     const segments = term.split('/').slice(0, -1)
     if (segments.length >= 64 || !segments.every(visible)) return []
     const root = await workspaceRoot(taskId, request)
+    if (cancelled()) return []
     const folder = await checkedFolder(root, segments)
+    if (cancelled()) return []
     const recursive = term !== '' && !segments.length
     const results: ProjectFileSearchResult[] = []
     const pending = [{ directory: folder, relative: segments.join('/'), depth: 0 }]
     let scanned = 0
     while (pending.length && scanned < searchScanLimit) {
+      if (cancelled()) return []
       const current = pending.shift()!
       for await (const item of await opendir(current.directory)) {
+        if (cancelled()) return []
         if (++scanned > searchScanLimit) break
         if (!visible(item.name)) continue
         const relative = current.relative ? `${current.relative}/${item.name}` : item.name
