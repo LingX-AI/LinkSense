@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftIcon, ChevronRight, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
   FolderPlus as IconFolderPlus,
-  Clock3, ListFilter,
+  Clock3, ListFilter, ListChecks,
   MessageSquare as IconChat, Monitor as IconDesktop, Pencil as IconEdit, Plus as IconPlus,
   Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
 } from 'lucide-react'
@@ -35,7 +35,10 @@ import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { TaskSearch } from './TaskSearch'
 
 type SortMode = 'recent' | 'name'
-type Confirming = { type: 'project' | 'task'; id: string; name: string }
+type Confirming =
+  | { type: 'project'; id: string; name: string }
+  | { type: 'task'; id: string; name: string }
+  | { type: 'tasks'; ids: string[] }
 type ProjectEditor = { project: Project; name: string; path: string; saving: boolean }
 type ItemContextMenu = {
   type: 'project' | 'task'
@@ -241,6 +244,8 @@ export function Sidebar({
   const [projectEditor, setProjectEditor] = useState<ProjectEditor | null>(null)
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(() => new Set())
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   const [resizing, setResizing] = useState(false)
   const [itemContextMenu, setItemContextMenu] = useState<ItemContextMenu | null>(null)
@@ -482,6 +487,17 @@ export function Sidebar({
     ? workingTaskIds.has(row.task.id) || waitingTaskIds.has(row.task.id)
     : row.task.needs_attention || row.task.execution_status === 'running' || row.task.execution_status === 'pending') : recents
   const visibleRecents = filteredRecents.slice(0, recentLimit)
+  const selectableTaskIds = useMemo(
+    () => new Set(recents.filter(item => item.location === 'local').map(item => item.task.id)),
+    [recents],
+  )
+  useEffect(() => {
+    setSelectedTaskIds(current => {
+      const next = new Set([...current].filter(id => selectableTaskIds.has(id)))
+      return next.size === current.size ? current : next
+    })
+    if (selectableTaskIds.size === 0) setSelectionMode(false)
+  }, [selectableTaskIds])
   const selectedInRecents = recentsExpanded && visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
   const goTo = (item: typeof recents[number]) => {
     hideSidebarPreview()
@@ -493,6 +509,58 @@ export function Sidebar({
     const target = nextRecentTask(visibleRecents, selected, direction)
     if (target) goTo(target)
   }
+  const toggleSelectionMode = () => {
+    hideSidebarPreview()
+    setItemContextMenu(null)
+    if (selectionMode) {
+      setSelectionMode(false)
+      setSelectedTaskIds(new Set())
+    } else {
+      setSelectionMode(true)
+      if (!recentsExpanded) toggleSection('recents')
+    }
+  }
+  const toggleTaskSelection = (id: string) => {
+    setSelectedTaskIds(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const selectAllTasks = () => setSelectedTaskIds(new Set(selectableTaskIds))
+  const requestDeleteSelected = () => {
+    if (selectedTaskIds.size === 0) return
+    hideSidebarPreview()
+    setConfirming({ type: 'tasks', ids: [...selectedTaskIds] })
+  }
+  const selectionCheckbox = (task: Task) => selectionMode ? (
+    <input
+      type="checkbox"
+      className="nav-selection-checkbox"
+      checked={selectedTaskIds.has(task.id)}
+      aria-label={t('nav.selectChat', { title: task.title })}
+      onChange={() => toggleTaskSelection(task.id)}
+    />
+  ) : null
+  const quickDeleteButton = (task: Task) => (
+    <button
+      type="button"
+      className="nav-more nav-quick-delete"
+      aria-label={t('nav.quickDeleteChat', { title: task.title })}
+      title={t('nav.quickDeleteChat', { title: task.title })}
+      onMouseEnter={hideSidebarPreview}
+      onFocus={hideSidebarPreview}
+      onClick={(event) => {
+        event.stopPropagation()
+        hideSidebarPreview()
+        closeItemContextMenu()
+        setConfirming({ type: 'task', id: task.id, name: task.title })
+      }}
+    >
+      <IconTrash size={14} aria-hidden="true" />
+    </button>
+  )
   const navItems = [
     { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, active: capabilitiesOpen },
     { label: t('nav.websites'), action: onOpenSites, icon: <IconDesktop size={16} aria-hidden="true" />, active: sitesOpen },
@@ -601,6 +669,7 @@ export function Sidebar({
   const handleChatActionKey = (event: ReactKeyboardEvent<HTMLElement>, location: 'local' | 'cloud', id: string, title: string) => {
     if (event.key === 'F2') {
       event.preventDefault()
+      if (selectionMode) return
       startChatRename(location, id, title)
     } else if (location === 'local') {
       openKeyboardItemMenu(event, 'task', id, title)
@@ -614,6 +683,12 @@ export function Sidebar({
     id: string,
     title: string,
   ) => {
+    if (selectionMode) {
+      event.preventDefault()
+      event.stopPropagation()
+      toggleTaskSelection(id)
+      return
+    }
     if (!selected) return
     event.preventDefault()
     event.stopPropagation()
@@ -699,7 +774,12 @@ export function Sidebar({
     setDeleting(true)
     try {
       if (confirming.type === 'project') await onDeleteProject(confirming.id)
-      else await onDeleteTask(confirming.id)
+      else if (confirming.type === 'task') await onDeleteTask(confirming.id)
+      else {
+        for (const id of confirming.ids) await onDeleteTask(id)
+        setSelectedTaskIds(new Set())
+        setSelectionMode(false)
+      }
       if (confirming.type === 'project' && projectEditor?.project.id === confirming.id) {
         setProjectEditor(null)
       }
@@ -817,19 +897,55 @@ export function Sidebar({
               {(recents.length > 0 || cloudHistory.failed || cloudHistory.hasMore) && (
                 <SidebarSection label={t('nav.recents')} className="recent-tasks"
                   expanded={recentsExpanded} onToggle={() => toggleSection('recents')}
-                  actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
-                    triggerClassName={`nav-more${activeOnly ? ' recent-filter-active' : ''}`}
-                    trigger={<ListFilter size={14} aria-hidden="true" />}
-                    title={t('runningMessages.filter')}
-                    ariaLabel={t('runningMessages.filter')}
-                    entries={[
-                      { id: 'all', label: t('runningMessages.all'), checked: !activeOnly, onSelect: () => setActiveOnly(false) },
-                      { id: 'active', label: t('runningMessages.active'), checked: activeOnly, onSelect: () => {
-                        if (!recentsExpanded) toggleSection('recents')
-                        setActiveOnly(true)
-                      } },
-                    ]}
-                  />}>
+                  actions={<div className="section-actions">
+                    {selectableTaskIds.size > 0 && <button
+                      type="button"
+                      className={`icon-btn small${selectionMode ? ' recent-filter-active' : ''}`}
+                      aria-label={t(selectionMode ? 'nav.exitSelection' : 'nav.selectChats')}
+                      title={t(selectionMode ? 'nav.exitSelection' : 'nav.selectChats')}
+                      aria-pressed={selectionMode}
+                      onClick={toggleSelectionMode}
+                    >
+                      {selectionMode ? <IconClose size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
+                    </button>}
+                    <Menu plain compact side="bottom" align="end" className="recent-filter"
+                      triggerClassName={`nav-more${activeOnly ? ' recent-filter-active' : ''}`}
+                      trigger={<ListFilter size={14} aria-hidden="true" />}
+                      title={t('runningMessages.filter')}
+                      ariaLabel={t('runningMessages.filter')}
+                      entries={[
+                        { id: 'all', label: t('runningMessages.all'), checked: !activeOnly, onSelect: () => setActiveOnly(false) },
+                        { id: 'active', label: t('runningMessages.active'), checked: activeOnly, onSelect: () => {
+                          if (!recentsExpanded) toggleSection('recents')
+                          setActiveOnly(true)
+                        } },
+                      ]}
+                    />
+                  </div>}>
+                  {recentsExpanded && selectionMode && (
+                    <div className="sidebar-selection-toolbar" role="toolbar" aria-label={t('nav.chatSelection')}>
+                      <span className="sidebar-selection-count">
+                        {t('nav.selectedChats', { count: selectedTaskIds.size })}
+                      </span>
+                      <button
+                        type="button"
+                        className="sidebar-selection-action"
+                        disabled={selectedTaskIds.size === selectableTaskIds.size}
+                        onClick={selectAllTasks}
+                      >
+                        {t('nav.selectAllChats')}
+                      </button>
+                      <button
+                        type="button"
+                        className="sidebar-selection-action sidebar-selection-delete"
+                        disabled={selectedTaskIds.size === 0}
+                        onClick={requestDeleteSelected}
+                      >
+                        <IconTrash size={13} aria-hidden="true" />
+                        <span>{t('nav.deleteSelectedChats')}</span>
+                      </button>
+                    </div>
+                  )}
                   {recentsExpanded && visibleRecents.map(row => {
                     const { task, location } = row
                     const local = row.location === 'local' ? row.task : null
@@ -847,12 +963,13 @@ export function Sidebar({
                     return (
                       <div
                         key={row.key}
-                        className="nav-row nav-task-row recent-task"
+                        className={`nav-row nav-task-row recent-task${selectionMode && local ? ' selection-mode' : ''}`}
                         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
                       >
+                        {local && selectionCheckbox(local)}
                         {rename ? (
                           <div
-                            className={`nav-item is-editing${selected ? ' selected' : ''}`}
+                            className={`nav-item is-editing${selected ? ' selected' : ''}${selectionMode && local ? ' with-selection-toggle' : ''}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                           >
@@ -867,13 +984,20 @@ export function Sidebar({
                         ) : (
                           <button
                             type="button"
-                            className={`nav-item${selected ? ' selected' : ''}`}
+                            className={`nav-item${selected ? ' selected' : ''}${selectionMode && local ? ' with-selection-toggle' : ''}`}
                             data-location={location}
                             data-tooltip-ignore="true"
                             aria-current={selected ? 'page' : undefined}
                             aria-label={title}
                             aria-keyshortcuts="F2"
-                            onClick={event => { if (event.detail <= 1) goTo(row) }}
+                            onClick={event => {
+                              if (event.detail > 1) return
+                              if (selectionMode && local) {
+                                toggleTaskSelection(task.id)
+                                return
+                              }
+                              goTo(row)
+                            }}
                             onMouseEnter={local ? event => showSidebarPreview(
                               event.currentTarget, { kind: 'task', task: local, project }, 360, 76,
                             ) : undefined}
@@ -904,6 +1028,8 @@ export function Sidebar({
                           <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                         ) : null}
                         {local && (
+                          <>
+                            {quickDeleteButton(local)}
                           <Menu
                             plain compact side="bottom" align="end"
                             className="nav-actions"
@@ -919,6 +1045,7 @@ export function Sidebar({
                               }
                             }}
                           />
+                          </>
                         )}
                       </div>
                     )
@@ -1102,14 +1229,15 @@ export function Sidebar({
                     return (
                     <div
                       key={task.id}
-                      className="nav-row nav-task-row"
+                      className={`nav-row nav-task-row${selectionMode ? ' selection-mode' : ''}`}
                       onContextMenu={(event) =>
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
                     >
+                      {selectionCheckbox(task)}
                       {rename ? (
                         <div
-                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''}`}
+                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''}${selectionMode ? ' with-selection-toggle' : ''}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
@@ -1123,13 +1251,17 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`nav-item nav-task${selected ? ' selected' : ''}`}
+                          className={`nav-item nav-task${selected ? ' selected' : ''}${selectionMode ? ' with-selection-toggle' : ''}`}
                           data-tooltip-ignore="true"
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
                             if (event.detail > 1) return
                             hideSidebarPreview()
+                            if (selectionMode) {
+                              toggleTaskSelection(task.id)
+                              return
+                            }
                             onSelectTask(task.id)
                           }}
                           onMouseEnter={(event) =>
@@ -1182,6 +1314,7 @@ export function Sidebar({
                       ) : unreadTaskIds.has(task.id) && task.id !== selectedTaskId ? (
                         <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                       ) : null}
+                      {quickDeleteButton(task)}
                       <Menu
                           plain
                           side="bottom"
@@ -1467,12 +1600,16 @@ export function Sidebar({
               <h2 id="delete-title">
                 {confirming.type === 'project'
                   ? t('nav.deleteProjectQuestion')
-                  : t('nav.deleteChatQuestion')}
+                  : confirming.type === 'tasks'
+                    ? t('nav.deleteChatsQuestion', { count: confirming.ids.length })
+                    : t('nav.deleteChatQuestion')}
               </h2>
               <p id="delete-description">
                 {confirming.type === 'project'
                   ? `“${confirming.name}” and all of its chats will be removed from LinkSense. Files on disk stay unchanged.`
-                  : `“${confirming.name}” and its conversation history will be removed.`}
+                  : confirming.type === 'tasks'
+                    ? t('nav.deleteChatsDescription', { count: confirming.ids.length })
+                    : `“${confirming.name}” and its conversation history will be removed.`}
               </p>
               <div className="confirm-actions">
                 <button
@@ -1493,6 +1630,8 @@ export function Sidebar({
                     ? t('nav.deleting')
                     : confirming.type === 'project'
                       ? t('nav.deleteProject')
+                      : confirming.type === 'tasks'
+                        ? t('nav.deleteSelectedChats')
                       : t('nav.deleteChat')}
                 </button>
               </div>
