@@ -25,6 +25,7 @@ import type {
   ConversationPlanReview,
   ConversationUserInputRequest,
   ConversationUserInputResponse,
+  PublicKnowledgeCitation,
 } from '@linksense/shared'
 import type { ArtifactPreview } from '../../shared/protocol'
 import type {
@@ -865,6 +866,8 @@ export function CloudWorkspace({
           task_id: conversationId ?? '',
           role: 'user',
           agent: harness,
+          selected_capabilities: resources?.filter(item => item.kind === 'skill').map(item => ({ id: item.id, name: item.name, type: 'skill' })),
+          selected_knowledge_base_ids: resources?.filter(item => item.kind === 'knowledge').map(item => item.id),
           parts: [
             ...(text ? [{ type: 'text' as const, text }] : []),
             ...outgoingAttachments.map(attachment => ({
@@ -1221,6 +1224,12 @@ export function CloudWorkspace({
     })
   }, [connection?.origin])
 
+  const openCitation = useCallback((citation: PublicKnowledgeCitation) => {
+    if (!connection?.origin) return
+    const url = `${connection.origin.replace(/\/$/u, '')}/knowledge-citations/${encodeURIComponent(citation.citation_id)}`
+    void window.linksense.openExternal(url).catch(error => setError(readableError(error)))
+  }, [connection?.origin])
+
   const summary = items.find(item => item.id === selectedId)
   const manualTitle = summary?.title_source === 'manual' ? summary.title : null
   useEffect(() => {
@@ -1481,6 +1490,7 @@ export function CloudWorkspace({
                       onContinue={() => void send()}
                       cloudMentionFiles={cloudMentionFiles}
                       onOpenCloudFile={openCloudFile}
+                      onOpenCitation={openCitation}
                       onAddReview={composerBlocker || !selectedId ? undefined : addReviewDraft}
                       hideMessageActions
                       footerContent={attentionContent}

@@ -15,6 +15,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { Components } from 'react-markdown'
+import { interactiveHtmlPreviewSandbox } from '@linksense/shared'
 import { IconCheck, IconClose, IconCopy, IconWarning } from './icons'
 import {
   diagramOverflows,
@@ -25,6 +26,35 @@ import {
 import { codeBlockPresentation, type CodeBlockPresentation } from './markdownPresentation'
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
+import { RichOutput, RichOutputProvider } from './RichOutput'
+import type { LinkSenseCloudFile } from '../../shared/linksense'
+import type { PublicKnowledgeCitation } from '@linksense/shared'
+import type { CitationForMarkdown } from './knowledgeCitationMarkdown'
+
+const KnowledgeCitationContext = createContext<{ render: ((number: number) => ReactNode) | null; citations: readonly CitationForMarkdown[] }>({ render: null, citations: [] })
+
+export function KnowledgeCitationProvider({
+  renderCitation,
+  citations = [],
+  children,
+}: {
+  renderCitation?: (number: number) => ReactNode
+  citations?: readonly CitationForMarkdown[]
+  children: ReactNode
+}) {
+  const value = useMemo(() => ({ render: renderCitation ?? null, citations }), [citations, renderCitation])
+  return <KnowledgeCitationContext.Provider value={value}>{children}</KnowledgeCitationContext.Provider>
+}
+
+export function useKnowledgeCitationNumbers(): ReadonlySet<number> {
+  return new Set(useContext(KnowledgeCitationContext).citations.map(citation => citation.citation_no))
+}
+
+export function useKnowledgeCitations(): readonly CitationForMarkdown[] {
+  return useContext(KnowledgeCitationContext).citations
+}
+
+export { remarkKnowledgeCitations } from './knowledgeCitationMarkdown'
 
 interface ProjectFileReferenceContextValue {
   taskId: string
@@ -71,6 +101,9 @@ function MarkdownFileLink({
   children,
   ...props
 }: Omit<React.ComponentPropsWithoutRef<'a'>, 'href'> & { href?: string }) {
+  const renderCitation = useContext(KnowledgeCitationContext).render
+  const citation = href?.match(/^#linksense-citation-(\d+)$/u)
+  if (citation && renderCitation) return <>{renderCitation(Number(citation[1]))}</>
   const context = useContext(ProjectFileReferenceContext)
   const reference = href ? markdownFileReference(href) : null
   if (!reference) {
@@ -631,6 +664,38 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   )
 }
 
+function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: boolean }) {
+  const { t } = useTranslation()
+  const [preview, setPreview] = useState(!codeOnly)
+  return (
+    <figure className="markdown-html-block">
+      {codeOnly && (
+        <div className="markdown-html-actions">
+          <button type="button" className="markdown-block-action" onClick={() => setPreview(value => !value)}>
+            {preview ? t('richOutput.showCode') : t('richOutput.previewHtml')}
+          </button>
+          <ClipboardButton value={source} />
+        </div>
+      )}
+      {preview ? <iframe title={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} /> : <pre><code>{source}</code></pre>}
+    </figure>
+  )
+}
+
+function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode }) {
+  const block = codeBlockFromPre(node as HastNode | undefined)
+  if (!block) return <pre>{children}</pre>
+  if (block.presentation.language === 'json-render') return <RichOutput source={block.source} />
+  if (block.presentation.language === 'html-preview') return <HtmlPreviewBlock source={block.source} codeOnly={false} />
+  if (block.presentation.language === 'html' || block.presentation.language === 'htm') return <HtmlPreviewBlock source={block.source} codeOnly />
+  if (block.presentation.diagram) return <MermaidDiagram source={block.source} />
+  return (
+    <CodeBlock source={block.source} presentation={block.presentation}>
+      <pre>{children}</pre>
+    </CodeBlock>
+  )
+}
+
 export const markdownComponents: Components = {
   table: MarkdownTable,
   a: ({ node, ...props }) => {
@@ -641,14 +706,27 @@ export const markdownComponents: Components = {
     void node
     return <MarkdownInlineCode {...props} />
   },
-  pre: ({ node, children }) => {
-    const block = codeBlockFromPre(node as HastNode | undefined)
-    if (!block) return <pre>{children}</pre>
-    if (block.presentation.diagram) return <MermaidDiagram source={block.source} />
-    return (
-      <CodeBlock source={block.source} presentation={block.presentation}>
-        <pre>{children}</pre>
-      </CodeBlock>
-    )
-  },
+  pre: MarkdownPre,
+}
+
+export function AssistantRichOutputContext({
+  files,
+  onOpenFile,
+  renderCitation,
+  citations = [],
+  children,
+}: {
+  files: readonly LinkSenseCloudFile[]
+  onOpenFile?: (file: LinkSenseCloudFile) => void
+  renderCitation?: (number: number) => ReactNode
+  citations?: readonly PublicKnowledgeCitation[]
+  children: ReactNode
+}) {
+  return (
+    <KnowledgeCitationProvider renderCitation={renderCitation} citations={citations}>
+      <RichOutputProvider files={files} onOpenFile={onOpenFile} renderCitation={renderCitation}>
+        {children}
+      </RichOutputProvider>
+    </KnowledgeCitationProvider>
+  )
 }

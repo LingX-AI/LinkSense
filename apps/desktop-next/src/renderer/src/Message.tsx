@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { localRuntimeError } from './modelPresentation'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
+import type { PublicKnowledgeCitation } from '@linksense/shared'
 import { RuntimeActivity } from './RuntimeActivity'
 import thinkingOrb from '../../../../web/src/assets/figma/thinking-orb.webp'
 import thinkingStill from '../../../../web/src/assets/figma/thinking-orb.svg'
@@ -27,7 +28,8 @@ import {
   toAttachment,
   type AttachmentDraft,
 } from './attachmentDrafts'
-import { markdownComponents } from './MarkdownBlocks'
+import { AssistantRichOutputContext, markdownComponents, remarkKnowledgeCitations, useKnowledgeCitations } from './MarkdownBlocks'
+import { RichOutputResourcePreview } from './RichOutput'
 import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
 import { AttachmentImage } from './AttachmentImage'
@@ -108,6 +110,7 @@ interface Props {
   onOpenFile?: (reference: ProjectFileReference) => void
   cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onOpenCitation?: (citation: PublicKnowledgeCitation) => void
   onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onSideChat?: (source: SideChatSource) => void
@@ -165,6 +168,7 @@ export function MessageItem({
   onOpenFile,
   cloudMentionFiles,
   onOpenCloudFile,
+  onOpenCitation,
   onAddReview,
   onOpenChanges,
   onSideChat,
@@ -197,6 +201,16 @@ export function MessageItem({
           ) : (
             <>
               <div className="msg-user-stack">
+                {(message.selected_capabilities?.length || message.selected_knowledge_base_ids?.length) ? (
+                  <div className="message-selected-resources" aria-label={t('chat.message.selectedResources')}>
+                    {message.selected_capabilities?.map(capability => (
+                      <span className="message-resource-chip" key={capability.id}>{capability.name}</span>
+                    ))}
+                    {message.selected_knowledge_base_ids?.map(id => (
+                      <span className="message-resource-chip" key={id}>{t('chat.message.knowledgeBase')} · {id.slice(0, 8)}</span>
+                    ))}
+                  </div>
+                ) : null}
                 {images.length > 0 && (
                   <div className="attach-images">
                     {images.map((p, i) => (
@@ -271,6 +285,22 @@ export function MessageItem({
     )
   }
 
+  const citations = message.knowledge_citations ?? []
+  const citationsByNumber = new Map(citations.map(citation => [citation.citation_no, citation]))
+  const renderCitation = (number: number): ReactNode => {
+    const citation = citationsByNumber.get(number)
+    if (!citation) return <span className="rich-output-citation">{number}</span>
+    return (
+      <button
+        type="button"
+        className="knowledge-citation-badge"
+        title={`${citation.summary.knowledge_base_name} · ${citation.summary.document_name}`}
+        onClick={() => onOpenCitation?.(citation)}
+      >
+        {number}
+      </button>
+    )
+  }
   const streaming = message.status === 'streaming'
   const { workParts, visibleParts } = partitionAssistantParts(parts, streaming)
   const showWorkStatus = shouldShowWorkStatus(workParts, streaming)
@@ -288,13 +318,20 @@ export function MessageItem({
     .join('\n\n')
   const artifacts = fileOutputsFromParts(parts)
   const cloudArtifacts = cloudFilesFromParts(parts, 'cloud.artifact')
+  const cloudImageArtifacts = cloudArtifacts.filter(file => file.mime_type?.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|svg)$/iu.test(file.filename))
   const changes = changeGroups(messageFileEdits(message))
   const changedPaths = changes.flatMap(({ edits }) =>
     edits.flatMap(edit => edit.previousPath ? [edit.path, edit.previousPath] : [edit.path]))
   const visibleArtifacts = withoutChangedFileOutputs(artifacts, changedPaths)
   return (
-    <div className={`msg msg-assistant status-${message.status}`}>
-      <div className="msg-body">
+    <AssistantRichOutputContext
+      files={cloudArtifacts}
+      onOpenFile={onOpenCloudFile}
+      renderCitation={renderCitation}
+      citations={citations}
+    >
+      <div className={`msg msg-assistant status-${message.status}`}>
+        <div className="msg-body">
         {showWorkStatus && (
           <WorkDetails
             message={message}
@@ -342,6 +379,11 @@ export function MessageItem({
                 />
               )
             })}
+          </div>
+        )}
+        {cloudImageArtifacts.length > 0 && (
+          <div className="message-generated-images" aria-label={t('chat.message.generatedImages')}>
+            {cloudImageArtifacts.map(file => <RichOutputResourcePreview key={file.id} file={file} description={file.filename} />)}
           </div>
         )}
         {cloudArtifacts.length > 0 && (
@@ -430,8 +472,9 @@ export function MessageItem({
             </div>
           </div>
         )}
+        </div>
       </div>
-    </div>
+    </AssistantRichOutputContext>
   )
 }
 
@@ -713,11 +756,12 @@ const partialMarkdown = {
 }
 
 const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false }: { text: string; partial?: boolean }) {
+  const citations = useKnowledgeCitations()
   if (!text) return null
   return (
     <Markdown
       urlTransform={markdownUrlTransform}
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, ...(citations.length ? [remarkKnowledgeCitations(citations)] : [])]}
       rehypePlugins={partial ? [] : [rehypeHighlight]}
       components={partial ? partialMarkdown : markdownComponents}
     >

@@ -499,6 +499,32 @@ function fileChange(
   })
 }
 
+function nativeItem(item: Record<string, unknown>, method: 'item/started' | 'item/completed'): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: method,
+    payload: {
+      schema_version: 2,
+      source: 'codex_app_server',
+      method,
+      params: { threadId: 'thread-native', turnId: 'turn-native', item },
+    },
+  })
+}
+
+test('cloud native activities restore safe command and reasoning parts', () => {
+  const detail = runningDetail()
+  detail.messages.push({ ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Done' })
+  detail.events.push(
+    nativeItem({ type: 'commandExecution', id: 'command-1', status: 'completed', commandActions: [], command: 'pwd' }, 'item/completed'),
+    nativeItem({ type: 'reasoning', id: 'reasoning-1', summary: ['Checked the workspace'] }, 'item/completed'),
+  )
+  const assistant = transcriptFromCloud(detail).messages.at(-1)
+  assert.ok(assistant)
+  assert.ok(assistant.parts.some(part => part.type === 'tool_call' && part.title === 'pwd' && part.kind === 'execute'))
+  assert.ok(assistant.parts.some(part => part.type === 'thought' && part.text === 'Checked the workspace'))
+})
+
 function changedFiles(message: Message | undefined): unknown[] {
   return (message?.parts ?? []).flatMap(
     part => part.type === 'event' && part.kind === 'file.change' ? [part.data] : [],

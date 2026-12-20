@@ -245,6 +245,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   implement/revise/skip/exit, rendered as native desktop attention cards.
 - Staged cloud attachments, streamed upload, persisted attachment restore,
   authenticated preview/download, and artifact preview in the task workbench.
+- Assistant messages render the shared `json-render` rich-output contract with
+  panels, grids, tabs, disclosures, checklists, comparisons, metrics, tables,
+  charts, evidence, image galleries and resource lists. Markdown citations,
+  HTML previews, generated cloud images and safe native cloud activities are
+  preserved in reopened conversations and live streams.
 - A single recent task list spans both locations. Choose the execution location
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped

@@ -112,6 +112,10 @@ function messageFromCloud(
     cloudTurnId: message.turn_id ?? undefined,
     role: message.role,
     agent,
+    selected_capabilities: message.selected_capabilities,
+    selected_knowledge_base_ids: message.selected_knowledge_base_ids,
+    knowledge_citations: message.knowledge_citations,
+    display: message.display,
     parts: [
       ...(message.content_text
         ? [{ type: 'text' as const, text: message.content_text }]
@@ -169,6 +173,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const files = detail.files ?? []
   const tools = new Map<string, Map<string, CloudTool>>()
   const fileChanges = new Map<string, Map<string, CloudFileChange>>()
+  const nativeParts = new Map<string, Map<string, Part>>()
   const lastTurn = detail.turns.at(-1)
   const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
   let lastContextReading: ReturnType<typeof cloudUsageReading> = null
@@ -189,6 +194,21 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
       if (tool) byId.set(tool.id, mergedTool(byId.get(tool.id), tool))
       tools.set(event.turn_id, byId)
     } else if (turns.has(event.turn_id)) {
+      const native = nativeEvent(event as unknown as EventRecord)
+      if (native && (native.method === 'item/started' || native.method === 'item/completed')) {
+        const item = native.params.item && typeof native.params.item === 'object'
+          ? native.params.item as Record<string, unknown>
+          : null
+        if (item) {
+          const part = nativeItemPart(item, native.method === 'item/completed')
+          const id = part ? (nativePartId(part) ?? (typeof item.id === 'string' ? item.id : null)) : null
+          if (part && id) {
+            const byId = nativeParts.get(event.turn_id) ?? new Map<string, Part>()
+            byId.set(id, part)
+            nativeParts.set(event.turn_id, byId)
+          }
+        }
+      }
       const at = harness === 'codex' ? cloudCompaction(event) : null
       if (at) {
         if (!contextCompactedAt || Date.parse(at) > Date.parse(contextCompactedAt)) contextCompactedAt = at
@@ -204,6 +224,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const recordedParts = (turnId: string): Part[] => [
     ...(tools.get(turnId)?.values() ?? []),
     ...(fileChanges.get(turnId)?.values() ?? []),
+    ...(nativeParts.get(turnId)?.values() ?? []),
   ]
   const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
     ? lastTurn
@@ -327,6 +348,71 @@ function nativeEvent(event: EventRecord): {
     params,
     messageId: typeof local.message_id === 'string' ? local.message_id : null,
   }
+}
+
+function nativeStatus(value: unknown, completed: boolean): string {
+  if (completed) return value === 'failed' || value === 'error' ? 'failed' : 'completed'
+  if (value === 'failed' || value === 'error') return 'failed'
+  return 'in_progress'
+}
+
+/** Convert the public native activity projection into the desktop transcript contract. */
+function nativeItemPart(item: Record<string, unknown>, completed: boolean): Part | null {
+  const id = typeof item.id === 'string' ? item.id : null
+  if (!id || typeof item.type !== 'string') return null
+  if (item.type === 'agentMessage' || item.type === 'plan') return null
+  if (item.type === 'reasoning') {
+    const summary = Array.isArray(item.summary)
+      ? item.summary.filter((value): value is string => typeof value === 'string').join('\n\n')
+      : ''
+    return summary ? { type: 'thought', text: summary } : null
+  }
+  if (item.type === 'subAgentActivity') {
+    return {
+      type: 'event',
+      kind: 'agent.updated',
+      data: {
+        id: typeof item.agentKey === 'string' ? item.agentKey : id,
+        name: typeof item.agentLabel === 'string' ? item.agentLabel : undefined,
+        status: typeof item.kind === 'string' ? item.kind : undefined,
+      },
+    }
+  }
+  if (item.type === 'fileChange') return null
+  let title = item.type
+  let kind = 'other'
+  if (item.type === 'commandExecution') {
+    kind = 'execute'
+    title = typeof item.command === 'string' ? item.command : 'command'
+  } else if (item.type === 'webSearch') {
+    kind = 'search'
+    title = typeof item.query === 'string' ? item.query : 'web search'
+  } else if (item.type === 'mcpToolCall') {
+    const server = typeof item.server === 'string' ? item.server : 'MCP'
+    const tool = typeof item.tool === 'string' ? item.tool : 'tool'
+    title = `${server} · ${tool}`
+  } else if (item.type === 'dynamicToolCall') {
+    title = typeof item.tool === 'string' ? item.tool : 'dynamic tool'
+  } else if (item.type === 'collabAgentToolCall') {
+    title = typeof item.tool === 'string' ? item.tool : 'sub-agent'
+  } else if (item.type === 'imageGeneration') {
+    kind = 'view'
+    title = 'image generation'
+  } else if (item.type === 'imageView') {
+    kind = 'view'
+    title = typeof item.path === 'string' ? item.path : 'image'
+  } else if (item.type === 'sleep') {
+    title = 'sleep'
+  } else if (item.type === 'contextCompaction') {
+    return { type: 'tool_call', id, title: 'context compaction', kind: 'compaction', status: completed ? 'completed' : 'in_progress', _meta: { contextCompaction: true } }
+  }
+  return { type: 'tool_call', id, title, kind, status: nativeStatus(item.status, completed) }
+}
+
+function nativePartId(part: Part): string | null {
+  if (part.type === 'tool_call') return part.id
+  if (part.type === 'event' && part.kind === 'agent.updated' && part.data && typeof part.data === 'object' && 'id' in part.data && typeof part.data.id === 'string') return part.data.id
+  return null
 }
 
 function streamingAssistant(messages: Message[]): number {
@@ -505,6 +591,24 @@ function appendTool(transcript: CloudTranscript, tool: CloudTool, turnId: string
   return { ...view, messages }
 }
 
+function appendNativePart(transcript: CloudTranscript, part: Part, turnId: string | null): CloudTranscript {
+  if (!transcript.busy || (turnId && transcript.activeTurnId && turnId !== transcript.activeTurnId)) return transcript
+  const view = streamingAssistant(transcript.messages) < 0
+    ? appendLiveAssistant(transcript, 'cloud-live-' + (turnId ?? 'turn'), turnId, '')
+    : transcript
+  const index = streamingAssistant(view.messages)
+  if (index < 0) return view
+  const current = view.messages[index]
+  const parts = current.parts.slice()
+  const id = nativePartId(part)
+  const existing = id ? parts.findIndex(candidate => nativePartId(candidate) === id) : -1
+  if (existing >= 0) parts[existing] = part
+  else parts.push(part)
+  const messages = view.messages.slice()
+  messages[index] = { ...current, parts }
+  return { ...view, messages }
+}
+
 function finishStreaming(transcript: CloudTranscript, status: Message['status']): CloudTranscript {
   const index = streamingAssistant(transcript.messages)
   if (index < 0) return transcript
@@ -639,25 +743,37 @@ export function applyCloudEvent(
     )
   }
 
+  if (native.method === 'item/started') {
+    const item = native.params.item && typeof native.params.item === 'object'
+      ? native.params.item as Record<string, unknown>
+      : null
+    if (item?.type === 'contextCompaction') return transcript
+    const part = item ? nativeItemPart(item, false) : null
+    return part ? appendNativePart(transcript, part, record.turn_id ?? null) : transcript
+  }
+
   if (native.method === 'item/completed') {
+    const item = native.params.item && typeof native.params.item === 'object'
+      ? native.params.item as Record<string, unknown>
+      : null
+    if (item?.type === 'contextCompaction') return transcript
+    const part = item ? nativeItemPart(item, true) : null
+    const updated = part ? appendNativePart(transcript, part, record.turn_id ?? null) : transcript
     const change = reportedFileChange(event)
-    if (change) return appendFileChange(transcript, event, change)
-    const item =
-      native.params.item && typeof native.params.item === 'object'
-        ? native.params.item as Record<string, unknown>
-        : {}
-    if (item.type === 'agentMessage' || item.type === 'plan') {
+    if (change) return appendFileChange(updated, event, change)
+    const completedItem = item ?? {}
+    if (completedItem.type === 'agentMessage' || completedItem.type === 'plan') {
       const messageId = native.messageId
       if (messageId) {
-        const index = transcript.messages.findIndex(message => message.id === messageId)
+        const index = updated.messages.findIndex(message => message.id === messageId)
         if (index >= 0) {
-          const messages = transcript.messages.slice()
+          const messages = updated.messages.slice()
           messages[index] = { ...messages[index], status: 'done' }
-          return { ...transcript, messages }
+          return { ...updated, messages }
         }
       }
     }
-    return transcript
+    return updated
   }
 
   if (native.method === 'turn/completed') {

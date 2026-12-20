@@ -136,6 +136,10 @@ export interface LinkSenseCloudMessage {
   sequence_no: number
   role: 'user' | 'assistant'
   content_text: string
+  selected_capabilities?: { id: string; name: string; type: string }[]
+  selected_knowledge_base_ids?: string[]
+  knowledge_citations?: import('@linksense/shared').PublicKnowledgeCitation[]
+  display?: unknown
   created_at: string
   updated_at: string
 }

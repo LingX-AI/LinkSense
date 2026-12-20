@@ -30,6 +30,7 @@ import { RuntimeActivity } from './RuntimeActivity'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
 import type { DraftQuote } from './promptQuotes'
 import type { Part } from '../../shared/protocol'
+import type { PublicKnowledgeCitation } from '@linksense/shared'
 import { IconArrowDown, IconArrowUp } from './icons'
 import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threadWindow'
 import './threadWindow.css'
@@ -64,6 +65,7 @@ interface Props {
   onOpenFile?: (reference: ProjectFileReference) => void
   cloudMentionFiles?: ReadonlyMap<string, LinkSenseCloudFile | null>
   onOpenCloudFile?: (file: LinkSenseCloudFile) => void
+  onOpenCitation?: (citation: PublicKnowledgeCitation) => void
   onAddReview?: (request: string) => void
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onQuote?: (quote: DraftQuote) => void
@@ -100,6 +102,7 @@ export function Thread({
   onOpenFile,
   cloudMentionFiles,
   onOpenCloudFile,
+  onOpenCitation,
   onAddReview,
   onOpenChanges,
   onQuote,
@@ -109,7 +112,7 @@ export function Thread({
   const { t } = useTranslation()
   // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
   // completed rows memoized while clicks still use the current task and permissions.
-  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenChanges, onSideChat }
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat }
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
   const canOpenChanges = Boolean(onOpenChanges)
@@ -123,6 +126,7 @@ export function Thread({
     onOpenArtifact: file => current.current.onOpenArtifact?.(file),
     onOpenFile: file => current.current.onOpenFile?.(file),
     onOpenCloudFile: file => current.current.onOpenCloudFile?.(file),
+    onOpenCitation: citation => current.current.onOpenCitation?.(citation),
     onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
     onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
   }), [canOpenChanges, canOpenSideChat])

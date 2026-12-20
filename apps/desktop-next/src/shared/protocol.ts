@@ -52,6 +52,13 @@ export interface Message {
   stop_reason?: string | null
   /** ACP PromptResponse.usage verbatim, when the agent reports it. */
   usage?: unknown
+  /** Structured resources selected for a cloud turn, preserved for transcript display. */
+  selected_capabilities?: { id: string; name: string; type: string }[]
+  selected_knowledge_base_ids?: string[]
+  /** Provider-neutral knowledge citations attached to an assistant reply. */
+  knowledge_citations?: import('@linksense/shared').PublicKnowledgeCitation[]
+  /** User-message display metadata from the cloud conversation contract. */
+  display?: unknown
 }
 
 export const turnSteeringEvent = 'turn.steering'

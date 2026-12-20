@@ -168,6 +168,10 @@ function projectMessage(
     role: value.role,
     usage_type: value.usage_type,
     content_text: value.content_text,
+    selected_capabilities: value.selected_capabilities,
+    selected_knowledge_base_ids: value.selected_knowledge_base_ids,
+    knowledge_citations: value.knowledge_citations,
+    display: value.display,
     created_at: value.created_at,
     updated_at: value.updated_at,
   }
