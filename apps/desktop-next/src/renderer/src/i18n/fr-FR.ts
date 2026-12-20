@@ -67,6 +67,7 @@ export const frFR: Messages = {
     environment: "Environnement",
     outputs: "Résultats",
     changes: "Modifications",
+    devServers: "Serveurs de développement",
     agent: "Agent",
     currentAgent: "Agent actuel : {{name}}",
     project: "Projet",
@@ -215,6 +216,10 @@ export const frFR: Messages = {
     settings: 'Réglages',
     newChat: 'Nouveau chat',
     chat: 'Chat',
+  },
+  nextStepSuggestions: {
+    title: 'Suggestions pour la suite',
+    description: 'Suggère une action utile après chaque tour terminé. Utilise le fournisseur sélectionné et ne sauvegarde rien dans le chat.',
   },
   runningMessages: {
     sendOptions: "Options d’envoi",
@@ -1396,6 +1401,12 @@ export const frFR: Messages = {
     },
   },
   chat: {
+    devServer: {
+      aria: 'Serveur de développement', actions: 'Actions du serveur', open: 'Ouvrir', viewLogs: 'Voir les journaux', hideLogs: 'Masquer les journaux',
+      stop: 'Arrêter le serveur', running: 'En cours', stopped: 'Arrêté', failed: 'Échec',
+      noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
+    },
+    nextStepSuggestion: { label: 'Étape suivante', key: 'Tab pour ajouter' },
     welcome: {
       title: "Que faisons-nous ensemble dans {{productName}} ?",
       suggestions: "Suggestions de tâches courantes",
@@ -1530,6 +1541,7 @@ export const frFR: Messages = {
     thread: {
       jumpLatestMessage: 'Aller au dernier message',
       jumpLatest: 'Aller en bas',
+      newMessages: 'Nouveaux messages',
     },
     message: {
       copyMessage: 'Copier le message',
@@ -1574,6 +1586,17 @@ export const frFR: Messages = {
       copied: 'Copié',
       selectedResources: "Ressources sélectionnées",
       knowledgeBase: "Base de connaissances",
+      devServer: {
+        aria: 'Serveur de développement',
+        open: 'Ouvrir',
+        viewLogs: 'Voir les journaux',
+        hideLogs: 'Masquer les journaux',
+        stop: 'Arrêter le serveur',
+        running: 'En cours',
+        stopped: 'Arrêté',
+        failed: 'Échec',
+        noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
+      },
     },
     activity: {
       separator: ', ',

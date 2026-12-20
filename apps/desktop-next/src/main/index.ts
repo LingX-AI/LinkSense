@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual, promisify } from 'node:util'
+import { generateNextStepSuggestion, type SuggestionMessage } from '@linksense/ai-adapter'
 import { existsSync, mkdirSync } from 'node:fs'
 import { realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -138,11 +139,18 @@ import {
   resolveArtifactPath,
 } from './artifact-host'
 import type { Task } from '../shared/protocol'
+import {
+  messagesThroughCloudTurn,
+  nextStepSuggestionInputSchema,
+  type NextStepSuggestionInput,
+  type NextStepSuggestionResult,
+} from '../shared/next-step-suggestion'
 
 let win: BrowserWindow | null = null
 let inAppBrowser: InAppBrowsers | null = null
 let core: CoreClient | null = null
 const sideChatRuns = new Map<string, AbortController>()
+const nextStepSuggestionRuns = new Map<string, AbortController>()
 const pendingSideChatActions = new Map<string, {
   senderId: number
   requestId: string
@@ -326,6 +334,148 @@ async function withLinkSenseSession<T>(operation: () => Promise<T>): Promise<T> 
     throw error
   }
 }
+
+const suggestionTextLimit = 12_000
+const suggestionContextLimit = 24_000
+
+function boundSuggestionMessages(messages: SuggestionMessage[]): SuggestionMessage[] {
+  const result: SuggestionMessage[] = []
+  let remaining = suggestionContextLimit
+  for (let index = messages.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    const message = messages[index]
+    if (!message) continue
+    const text = message.text.slice(0, remaining)
+    if (!text) continue
+    result.unshift({ ...message, text })
+    remaining -= text.length
+  }
+  return result
+}
+
+function suggestionMessages(messages: unknown): SuggestionMessage[] {
+  if (!Array.isArray(messages)) return []
+  const result = messages.flatMap((message): SuggestionMessage[] => {
+    if (!message || typeof message !== 'object') return []
+    const record = message as Record<string, unknown>
+    if (record.role !== 'user' && record.role !== 'assistant') return []
+    const parts = Array.isArray(record.parts) ? record.parts : []
+    const text = parts.flatMap(part => {
+      if (!part || typeof part !== 'object') return []
+      const value = part as Record<string, unknown>
+      return value.type === 'text' && typeof value.text === 'string' ? [value.text] : []
+    }).join('\n').trim().slice(0, suggestionTextLimit)
+    return text ? [{ role: record.role, text }] : []
+  })
+  return boundSuggestionMessages(result)
+}
+
+function cloudSuggestionMessages(
+  messages: readonly { role: 'user' | 'assistant'; content_text: string; turn_id: string | null }[],
+  turns: readonly { id: string; sequence_no: number }[],
+  turnId: string,
+): SuggestionMessage[] {
+  const result = messagesThroughCloudTurn(messages, turns, turnId).flatMap(message => {
+    const text = message.content_text.trim().slice(0, suggestionTextLimit)
+    return text ? [{ role: message.role, text }] : []
+  })
+  return boundSuggestionMessages(result)
+}
+
+async function runNextStepSuggestion(
+  input: NextStepSuggestionInput,
+  signal: AbortSignal,
+): Promise<NextStepSuggestionResult> {
+  if (!localProviderGateway) return { suggestion: null }
+  if (input.location === 'local') {
+    if (!core || !input.agent) return { suggestion: null }
+    const client = core
+    const history = await client.request('chat.history', { task_id: input.targetId })
+    const historyMessages = Array.isArray(history) ? history : []
+    const completedIndex = historyMessages.findIndex(message =>
+      message && typeof message === 'object' &&
+      (message as Record<string, unknown>).id === input.turnId)
+    const completed = completedIndex >= 0 ? historyMessages[completedIndex] : undefined
+    if (!completed || typeof completed !== 'object' ||
+        (completed as Record<string, unknown>).role !== 'assistant' ||
+        (completed as Record<string, unknown>).status !== 'done' ||
+        historyMessages.slice(completedIndex + 1).some(message => {
+          if (!message || typeof message !== 'object') return false
+          const role = (message as Record<string, unknown>).role
+          return role === 'user' || role === 'assistant'
+        })) return { suggestion: null }
+    const source = taskModelSource.parse(await client.request('agent.model_source', {
+      task_id: input.targetId,
+      agent: input.agent,
+    }))
+    if (client !== core) return { suggestion: null }
+    const model = await resolveSharedModelConfig(
+      capabilityDirs.dataDir,
+      input.agent,
+      source.provider_id ?? undefined,
+      localProviderGateway,
+      currentServerProvider(),
+      source.model_id ?? undefined,
+    )
+    return {
+      suggestion: await generateNextStepSuggestion({
+        baseUrl: model.baseUrl,
+        apiKey: model.apiKey,
+        model: model.defaultModel,
+        messages: suggestionMessages(history),
+        signal,
+      }),
+    }
+  }
+
+  const scope = linkSenseAccountScope(linkSenseStatus())
+  const client = linkSenseCloud
+  const server = currentServerProvider()
+  if (!scope || !client || !server) return { suggestion: null }
+  const detail = await withLinkSenseSession(() => client.get(input.targetId, scope, signal))
+  if (linkSenseAccountScope(linkSenseStatus()) !== scope) return { suggestion: null }
+  const turn = detail.turns.find(candidate => candidate.id === input.turnId)
+  if (!turn || turn.status !== 'completed' || !turn.model) return { suggestion: null }
+  const agent = localAgentIdSchema.safeParse(detail.conversation.ai_harness ?? input.agent).data
+  if (!agent) return { suggestion: null }
+  const model = await resolveSharedModelConfig(
+    capabilityDirs.dataDir,
+    agent,
+    server.id,
+    localProviderGateway,
+    server,
+    turn.model,
+  )
+  const suggestion = await generateNextStepSuggestion({
+    baseUrl: model.baseUrl,
+    apiKey: model.apiKey,
+    model: model.defaultModel,
+    messages: cloudSuggestionMessages(detail.messages, detail.turns, turn.id),
+    signal,
+  })
+  if (linkSenseAccountScope(linkSenseStatus()) !== scope) return { suggestion: null }
+  return { suggestion }
+}
+
+ipcMain.handle('next-step-suggestion:generate', async (event, value: unknown) => {
+  assertBrowserSender(event)
+  const input = nextStepSuggestionInputSchema.parse(value)
+  nextStepSuggestionRuns.get(input.requestId)?.abort()
+  const controller = new AbortController()
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+  nextStepSuggestionRuns.set(input.requestId, controller)
+  try {
+    return await runNextStepSuggestion(input, signal)
+  } catch {
+    return { suggestion: null } satisfies NextStepSuggestionResult
+  } finally {
+    if (nextStepSuggestionRuns.get(input.requestId) === controller) nextStepSuggestionRuns.delete(input.requestId)
+  }
+})
+
+ipcMain.handle('next-step-suggestion:cancel', (event, requestId: unknown) => {
+  assertBrowserSender(event)
+  if (typeof requestId === 'string') nextStepSuggestionRuns.get(requestId)?.abort()
+})
 
 async function refreshServerModel(): Promise<LinkSenseServerModel | null> {
   const scope = linkSenseAccountScope(linkSenseStatus())
@@ -2055,6 +2205,7 @@ app.on('before-quit', createQuitHandler({
   },
   cleanup: () => [
     () => runtimes.cancel(),
+    () => { for (const controller of nextStepSuggestionRuns.values()) controller.abort(); nextStepSuggestionRuns.clear() },
     () => computerGuide.dismiss(),
     () => { desktopShell?.dispose(); desktopShell = null },
     () => { notifications?.closeAll(); notifications = null },

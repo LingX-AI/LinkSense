@@ -104,6 +104,14 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('side-chat:stop', requestId)
   },
 
+  nextStepSuggestion(input) {
+    return ipcRenderer.invoke('next-step-suggestion:generate', input)
+  },
+
+  cancelNextStepSuggestion(requestId) {
+    return ipcRenderer.invoke('next-step-suggestion:cancel', requestId)
+  },
+
   onSideChatReply(callback) {
     const listener = (_event: Electron.IpcRendererEvent, reply: Parameters<typeof callback>[0]) => callback(reply)
     ipcRenderer.on('side-chat:reply', listener)

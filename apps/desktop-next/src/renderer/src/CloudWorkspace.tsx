@@ -82,6 +82,7 @@ import {
   type WorkbenchState,
 } from './workbenchTabs'
 import { useWorkspaceSplit } from './workspaceSplit'
+import { useNextStepSuggestion } from './useNextStepSuggestion'
 import {
   cloudAttachmentDraft,
   mergeCloudAttachments,
@@ -93,6 +94,7 @@ import {
   cloudOutputByMessage,
   cloudSteerTarget,
   CLOUD_TASK_FAILED,
+  cloudUnreadMessageId,
   isCloudAttentionEvent,
   isCloudTerminalEvent,
   transcriptFromCloud,
@@ -103,6 +105,7 @@ import {
   IconSidebarToggle,
 } from './icons'
 import { Thread } from './Thread'
+import { findNewMessageBoundary, snapshotMessages, type MessageSnapshot } from './newMessageBoundary'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
   messages: [],
@@ -143,6 +146,7 @@ interface Props {
   onSidebarOpenChange: (open: boolean) => void
   connection: LinkSenseConnectionState | null
   runningMessageAction?: RunningMessageAction
+  nextStepSuggestionsEnabled: boolean
   history: CloudHistory
   onCreated: (id: string) => void
   onChooseLocal: (text: string) => void
@@ -162,6 +166,7 @@ export function CloudWorkspace({
   onSidebarOpenChange,
   connection,
   runningMessageAction = 'queue',
+  nextStepSuggestionsEnabled,
   history,
   onCreated,
   onChooseLocal,
@@ -176,6 +181,7 @@ export function CloudWorkspace({
   const { t } = useTranslation()
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const { items, refresh: refreshList, updateSummary, add } = history
+  const nextStepSuggestion = useNextStepSuggestion(nextStepSuggestionsEnabled)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRef = useRef<string | null>(null)
   const [transcript, setTranscript] = useState<CloudTranscript>(EMPTY_TRANSCRIPT)
@@ -203,6 +209,11 @@ export function CloudWorkspace({
   const queueActionInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
+  const cloudMessageSnapshots = useRef(new Map<string, { snapshot: MessageSnapshot; initialized: boolean }>())
+  const cloudVisibleKey = useRef<string | null>(null)
+  const cloudVisibleMessages = useRef<readonly CloudTranscript['messages'][number][]>([])
+  const cloudUnreadBoundaries = useRef(new Map<string, string>())
+  const [newMessageBoundary, setNewMessageBoundary] = useState<string | null>(null)
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
@@ -239,6 +250,67 @@ export function CloudWorkspace({
   const signedIn =
     connection?.signedIn === true && connection.user !== null && connection.origin !== null
   const connectionScope = cloudAccount(connection)
+  useEffect(() => {
+    nextStepSuggestion.clear()
+  }, [connectionScope, nextStepSuggestion.clear, selectedId])
+  useLayoutEffect(() => {
+    const key = visible && connectionScope && selectedId
+      ? `${connectionScope}:${selectedId}`
+      : null
+    if (key !== cloudVisibleKey.current) {
+      const previousKey = cloudVisibleKey.current
+      if (previousKey) {
+        const previous = cloudMessageSnapshots.current.get(previousKey)
+        const previousMessages = transcript.messages.length > 0 ? transcript.messages : cloudVisibleMessages.current
+        if (previous && previousMessages.length > 0) {
+          previous.snapshot = snapshotMessages(previousMessages)
+          previous.initialized = true
+        }
+      }
+      if (!key) {
+        cloudVisibleKey.current = null
+        setNewMessageBoundary(null)
+        return
+      }
+      const state = cloudMessageSnapshots.current.get(key)
+      // Conversation details replace the transcript with an empty value while loading.
+      if (state?.initialized && state.snapshot.size > 0 && transcript.messages.length === 0) {
+        cloudVisibleKey.current = null
+        return
+      }
+      cloudVisibleKey.current = key
+      cloudVisibleMessages.current = transcript.messages
+      if (!state) {
+        cloudMessageSnapshots.current.set(key, {
+          snapshot: snapshotMessages(transcript.messages),
+          initialized: transcript.messages.length > 0,
+        })
+        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? null)
+        cloudUnreadBoundaries.current.delete(key)
+      } else if (!state.initialized) {
+        if (transcript.messages.length > 0) {
+          state.snapshot = snapshotMessages(transcript.messages)
+          state.initialized = true
+        }
+        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? null)
+        cloudUnreadBoundaries.current.delete(key)
+      } else {
+        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? findNewMessageBoundary(transcript.messages, state.snapshot))
+        cloudUnreadBoundaries.current.delete(key)
+      }
+      return
+    }
+    if (!key) return
+    cloudVisibleMessages.current = transcript.messages
+    const state = cloudMessageSnapshots.current.get(key)
+    if (!state) return
+    if (!state.initialized) {
+      if (transcript.messages.length > 0) {
+        state.snapshot = snapshotMessages(transcript.messages)
+        state.initialized = true
+      }
+    }
+  }, [connectionScope, selectedId, transcript.messages, visible])
   const browserScope = cloudDesktopBrowserScope(connectionScope, selectedId)
   useLayoutEffect(() => {
     if (!visible) return
@@ -359,6 +431,10 @@ export function CloudWorkspace({
     restoredScope.current = connectionScope
     const saved = connectionScope ? readDraft(localStorage, draftKey('cloud', null, connectionScope)) : null
     if (previous !== connectionScope) {
+      cloudMessageSnapshots.current.clear()
+      cloudUnreadBoundaries.current.clear()
+      cloudVisibleKey.current = null
+      setNewMessageBoundary(null)
       pendingGuidance.current.clear()
       setResources(undefined)
       setManagedApplication(false)
@@ -457,11 +533,23 @@ export function CloudWorkspace({
       terminalTimer.current = window.setTimeout(() => {
         terminalTimer.current = null
         if (selectedRef.current !== conversationId) return
-        void refreshDetail(conversationId, true).catch(() => undefined)
+        void refreshDetail(conversationId, true).then(() => {
+          const current = transcriptRef.current
+          const reply = current.messages.findLast(message =>
+            message.role === 'assistant' && message.status === 'done' && message.cloudTurnId)
+          if (current.status === 'completed' && !current.busy && reply?.cloudTurnId) {
+            nextStepSuggestion.request({
+              location: 'cloud',
+              targetId: conversationId,
+              turnId: reply.cloudTurnId,
+              agent: current.harness,
+            })
+          }
+        }).catch(() => undefined)
         void refreshList(false)
       }, 220)
     },
-    [refreshDetail, refreshList],
+    [nextStepSuggestion.request, refreshDetail, refreshList],
   )
 
   const scheduleAttentionRefresh = useCallback(
@@ -594,6 +682,10 @@ export function CloudWorkspace({
       try {
         const detail = await window.linksense.linksenseCloudGet(conversationId)
         if (generation !== detailGeneration.current) return
+        const unreadBoundary = cloudUnreadMessageId(detail)
+        if (connectionScope && unreadBoundary) {
+          cloudUnreadBoundaries.current.set(`${connectionScope}:${conversationId}`, unreadBoundary)
+        }
         commitTranscript(transcriptFromCloud(detail))
         const managed = detail.conversation.managedApplication === true
         setModelLocked(detail.conversation.modelLocked === true)
@@ -762,6 +854,7 @@ export function CloudWorkspace({
   }
 
   const steer = useCallback(async (turnId: string): Promise<boolean> => {
+    nextStepSuggestion.clear()
     const conversationId = selectedRef.current
     if (browserAnnotationDrafts.annotations.some(annotation => annotation.included !== false)) return false
     const text = promptWithQuotes(quotes, draft)
@@ -805,9 +898,10 @@ export function CloudWorkspace({
     } finally {
       setSending(false)
     }
-  }, [browserAnnotationDrafts, commitTranscript, connectionScope, draft, harness, quotes, t])
+  }, [browserAnnotationDrafts, commitTranscript, connectionScope, draft, harness, nextStepSuggestion.clear, quotes, t])
 
   const send = useCallback(async (delivery: MessageDelivery = 'send'): Promise<boolean> => {
+    nextStepSuggestion.clear()
     const includedAnnotations = browserAnnotationDrafts.annotations.filter(annotation => annotation.included !== false)
     const text = browserAnnotationPrompt(includedAnnotations, promptWithQuotes(quotes, draft))
     const outgoingAttachments = [
@@ -1065,6 +1159,7 @@ export function CloudWorkspace({
     startStream,
     t,
     updateSummary,
+    nextStepSuggestion.clear,
   ])
 
   const handleQueueAction = async (pendingId: string, action: 'recall' | 'start') => {
@@ -1475,6 +1570,7 @@ export function CloudWorkspace({
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
                       messages={transcript.messages}
+                      newMessageBoundary={newMessageBoundary}
                       outputTokensByMessage={outputTokensByMessage}
                       agents={[]}
                       busy={transcript.busy}
@@ -1488,6 +1584,7 @@ export function CloudWorkspace({
                       onSubmitEdit={async () => false}
                       onRetry={() => undefined}
                       onContinue={() => void send()}
+                      onOpenUrl={(url) => browser.open(url)}
                       cloudMentionFiles={cloudMentionFiles}
                       onOpenCloudFile={openCloudFile}
                       onOpenCitation={openCitation}
@@ -1547,6 +1644,9 @@ export function CloudWorkspace({
                     attachments={attachments}
                     placeholder={t('cloud.composer.placeholder')}
                     onChange={setDraft}
+                    suggestion={nextStepSuggestion.suggestion}
+                    onSuggestionDismiss={nextStepSuggestion.clear}
+                    onSuggestionAccepted={nextStepSuggestion.clear}
                     onAddFiles={addDroppedFiles}
                     onRemoveAttachment={removeAttachment}
                     onSend={send}

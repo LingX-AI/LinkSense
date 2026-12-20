@@ -67,6 +67,7 @@ export const zhCN: Messages = {
     environment: "运行环境",
     outputs: "产物",
     changes: "变更",
+    devServers: "开发服务",
     agent: "Agent",
     currentAgent: "当前使用的 Agent：{{name}}",
     project: "项目",
@@ -215,6 +216,10 @@ export const zhCN: Messages = {
     settings: '设置',
     newChat: '新建任务',
     chat: '对话',
+  },
+  nextStepSuggestions: {
+    title: '下一步建议',
+    description: '每轮完成后建议一个有用的后续操作。建议使用当前 Provider，不会写入聊天记录。',
   },
   runningMessages: {
     sendOptions: "发送方式",
@@ -1370,6 +1375,12 @@ export const zhCN: Messages = {
     },
   },
   chat: {
+    devServer: {
+      aria: '开发服务', actions: '服务操作', open: '打开', viewLogs: '查看日志', hideLogs: '隐藏日志',
+      stop: '停止服务', running: '运行中', stopped: '已停止', failed: '失败',
+      noUrl: '服务没有报告浏览器地址，请查看下面的服务日志。',
+    },
+    nextStepSuggestion: { label: '下一步', key: '按 Tab 添加' },
     welcome: {
       title: "我们一起在 {{productName}} 中做些什么？",
       suggestions: "常见任务建议",
@@ -1501,6 +1512,7 @@ export const zhCN: Messages = {
     thread: {
       jumpLatestMessage: '跳到最新消息',
       jumpLatest: '跳到最新',
+      newMessages: '新消息',
     },
     message: {
       copyMessage: '复制消息',
@@ -1542,6 +1554,17 @@ export const zhCN: Messages = {
       copied: '已复制',
       selectedResources: "已选资源",
       knowledgeBase: "知识库",
+      devServer: {
+        aria: '开发服务',
+        open: '打开',
+        viewLogs: '查看日志',
+        hideLogs: '隐藏日志',
+        stop: '停止服务',
+        running: '运行中',
+        stopped: '已停止',
+        failed: '失败',
+        noUrl: '服务没有报告浏览器地址，请查看下面的服务日志。',
+      },
     },
     activity: {
       separator: '，',

@@ -121,6 +121,15 @@ test('stored-only event parts never count as visible content while streaming', (
   })
 })
 
+test('development server event parts remain visible for the chat card', () => {
+  const server: Part = { type: 'event', kind: 'dev_server', data: { schema_version: 1 } }
+  const answer = text('Ready.')
+  assert.deepEqual(partitionAssistantParts([server, answer], false), {
+    workParts: [],
+    visibleParts: [server, answer],
+  })
+})
+
 test('event parts are neither work rows nor a boundary between adjacent tools', () => {
   const readA: Part = { ...tool('Read a.ts', 'completed'), kind: 'read' }
   const readB: Part = { ...tool('Read b.ts', 'completed'), kind: 'read' }

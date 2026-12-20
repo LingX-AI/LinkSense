@@ -193,6 +193,81 @@ test('keeps canonical tool categories on completion and classifies calls without
   }
 })
 
+test('stops a detached development server without cancelling the completed turn', async () => {
+  const f = await fixture()
+  let stopCalls = 0
+  let latest: unknown
+  f.sink.part = (_key, part) => {
+    if (part.type === 'event' && part.kind === 'dev_server') latest = part.data
+  }
+  const driver = f.make(async (_agent, options) => {
+    const observer = options.host?.devServer
+    if (!observer) throw new Error('missing dev server observer')
+    observer.started({
+      id: 'detached-1', command: 'npm run dev', title: 'dev server',
+      async stop() {
+        stopCalls += 1
+        observer.exited('detached-1', 137)
+      },
+    })
+    return {
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open(f)
+    const result = await driver.prompt(input)
+    assert.equal(result.stopReason, 'end_turn')
+    await driver.command('dev_server.stop', 'detached-1')
+    assert.equal(stopCalls, 1)
+    assert.equal((latest as { status: string }).status, 'stopped')
+  } finally {
+    driver.close()
+    await f.cleanup()
+  }
+})
+
+test('merges detached output when the tool result arrives before the server callback', async () => {
+  const f = await fixture()
+  const parts: unknown[] = []
+  f.sink.part = (_key, part) => {
+    if (part.type === 'event' && part.kind === 'dev_server') parts.push(part.data)
+  }
+  const driver = f.make(async (_agent, options) => {
+    const observer = options.host?.devServer
+    if (!observer) throw new Error('missing dev server observer')
+    return {
+      async stream({ emit }) {
+        emit({ type: 'tool-call', toolCallId: 'tool-1', toolName: 'Bash', input: { command: 'pnpm dev' } })
+        emit({ type: 'tool-result', toolCallId: 'tool-1', toolName: 'Bash', output: 'tool result', isError: false })
+        observer.output('detached-1', '\u001b[32mLocal: http://localhost:5173/\u001b[39m\n')
+        observer.started({
+          id: 'detached-1', command: 'pnpm dev', title: 'dev server',
+          async stop() { observer.exited('detached-1', 137) },
+        })
+        emit({ type: 'finish', finishReason: 'stop' })
+      },
+      async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    const latest = parts.at(-1) as { id: string; status: string; url?: string; logs?: string }
+    assert.equal(latest.id, 'tool-1')
+    assert.equal(latest.status, 'running')
+    assert.equal(latest.url, 'http://localhost:5173/')
+    assert.match(latest.logs ?? '', /tool result/)
+    assert.match(latest.logs ?? '', /Local: http:\/\/localhost:5173\//)
+  } finally {
+    driver.close()
+    await f.cleanup()
+  }
+})
+
 test('cancels a running turn without publishing a checkpoint', async () => {
   const f = await fixture()
   const streaming = Promise.withResolvers()

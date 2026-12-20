@@ -1,9 +1,10 @@
 import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
-import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, List, X } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, List, SquareTerminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { Message } from '../../shared/protocol'
+import type { AgentEvent, Message } from '../../shared/protocol'
+import { devServerStatusKey, type DevServerPartData } from '../../shared/dev-server'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
@@ -20,15 +21,17 @@ interface Props {
   agentName?: string | null
   modelName?: string | null
   messages: Message[]
+  backgroundEvents?: readonly AgentEvent[]
   onOpen: (file: ReviewFile) => void
   onOpenChanges?: (path?: string) => void
   onAddReview?: (request: string) => void
+  onStopDevServer?: (id: string) => void
 }
 
-const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause }
+const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause, stopped: CirclePause }
 
 type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
-const sections = ['environment', 'outputs', 'changes', 'activity'] as const
+const sections = ['environment', 'outputs', 'changes', 'devServers', 'activity'] as const
 type ReviewSectionId = typeof sections[number]
 type ReviewLayout = { dockOpen: boolean; folded: ReviewSectionId[] }
 
@@ -91,16 +94,16 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen } = props
+  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer } = props
   const { t } = useTranslation()
   const current = useDeferredValue(messages)
-  const { files, tools, changes, openable } = useMemo(() => {
-    const result = sessionReview(current, taskId, source)
+  const { files, tools, changes, devServers, openable } = useMemo(() => {
+    const result = sessionReview(current, taskId, source, backgroundEvents)
     return {
       ...result,
       openable: new Set(result.files.flatMap(file => file.kind === 'file' ? [file.path] : [])),
     }
-  }, [current, taskId, source])
+  }, [current, taskId, source, backgroundEvents])
   const [fileLimit, setFileLimit] = useState(24)
   const [changeLimit, setChangeLimit] = useState(24)
   const [toolLimit, setToolLimit] = useState(12)
@@ -133,6 +136,9 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
         </div>
         {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
       </ReviewSection>}
+      {devServers.length > 0 && <ReviewSection label={t('sessionDetails.devServers')} summary={devServers.length} {...section('devServers')}>
+        {devServers.map(server => <DevelopmentServerEntry key={server.id} server={server} onStop={onStopDevServer} />)}
+      </ReviewSection>}
       {tools.length > 0 && <ReviewSection label={t('workspace.activity')} summary={tools.length} {...section('activity')}>
         {tools.slice(0, toolLimit).map(tool => {
           const Icon = statusIcons[tool.status]
@@ -147,6 +153,24 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       </ReviewSection>}
     </div>
   )
+}
+
+function DevelopmentServerEntry({ server, onStop }: { server: DevServerPartData; onStop?: (id: string) => void }) {
+  const { t } = useTranslation()
+  const [stopping, setStopping] = useState(false)
+  const Icon = statusIcons[server.status]
+  return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
+    <SquareTerminal size={14} aria-hidden="true" />
+    <bdi title={server.command}>{server.title}</bdi>
+    <small>{t(`chat.devServer.${devServerStatusKey(server.status)}`, {
+      defaultValue: server.status === 'running' ? 'Running' : server.status === 'failed' ? 'Failed' : 'Stopped',
+    })}</small>
+    {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
+      disabled={stopping} onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
+      {t('chat.devServer.stop', { defaultValue: 'Stop server' })}
+    </button>}
+    <Icon size={13} aria-hidden="true" />
+  </div>
 }
 
 export function SessionReview(props: Props) {

@@ -179,6 +179,7 @@ export async function openCodexSession(
           }),
       modelGatewayBaseUrl: gatewayBaseUrl,
       bashPath: input.host?.bashPath,
+      ...(input.host?.devServer ? { devServer: input.host.devServer } : {}),
       ...(toolEnvironment === undefined ? {} : { toolEnvironment }),
     },
   );

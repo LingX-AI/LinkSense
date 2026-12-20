@@ -25,7 +25,8 @@ import type { PendingElicitation, PendingPermission } from './App'
 import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
 import type { ContextCompaction } from './contextUsage'
-import { MessageItem } from './Message'
+import { DevServerCard, MessageItem } from './Message'
+import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
 import type { DraftQuote } from './promptQuotes'
@@ -70,6 +71,9 @@ interface Props {
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onQuote?: (quote: DraftQuote) => void
   onSideChat?: (source: SideChatSource) => void
+  onOpenUrl?: (url: string) => Promise<void> | void
+  onStopDevServer?: (id: string) => void
+  newMessageBoundary?: string | null
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
 }
@@ -107,16 +111,21 @@ export function Thread({
   onOpenChanges,
   onQuote,
   onSideChat,
+  onOpenUrl,
+  onStopDevServer,
+  newMessageBoundary,
   empty,
 }: Props) {
   const { t } = useTranslation()
   // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
   // completed rows memoized while clicks still use the current task and permissions.
-  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat }
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat, onOpenUrl, onStopDevServer }
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
   const canOpenChanges = Boolean(onOpenChanges)
   const canOpenSideChat = Boolean(onSideChat)
+  const canOpenUrl = Boolean(onOpenUrl)
+  const canStopDevServer = Boolean(onStopDevServer)
   const actions = useMemo<typeof handlers>(() => ({
     onEdit: message => current.current.onEdit(message),
     onCancelEdit: () => current.current.onCancelEdit(),
@@ -129,7 +138,9 @@ export function Thread({
     onOpenCitation: citation => current.current.onOpenCitation?.(citation),
     onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
     onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
-  }), [canOpenChanges, canOpenSideChat])
+    onOpenUrl: canOpenUrl ? url => current.current.onOpenUrl?.(url) : undefined,
+    onStopDevServer: canStopDevServer ? id => current.current.onStopDevServer?.(id) : undefined,
+  }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer])
   const waiting = Boolean(permission || elicitation || footerContent)
   const ref = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
@@ -153,6 +164,22 @@ export function Thread({
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
     return buildThreadWindow(messages, requested)
   }, [messages, pages, editingMessage])
+  const backgroundDevServers = useMemo(() => {
+    const latest = new Map<string, ReturnType<typeof parseDevServerPart>>()
+    for (const part of backgroundParts) {
+      if (part.type !== 'event' || part.kind !== 'dev_server') continue
+      const data = parseDevServerPart(part.data)
+      if (data) latest.set(data.id, data)
+    }
+    return [...latest.values()].filter((data): data is NonNullable<typeof data> => data !== null)
+  }, [backgroundParts])
+  const backgroundDevServerIds = useMemo(() => new Set(backgroundDevServers.map(server => server.id)), [backgroundDevServers])
+  const newMarkerIndex = useMemo(() => {
+    if (!newMessageBoundary) return null
+    const boundary = messages.findIndex(message => message.id === newMessageBoundary)
+    if (boundary < 0) return null
+    return rows.find(row => row.index === boundary)?.index ?? null
+  }, [messages, newMessageBoundary, rows])
 
   const compactionsBeforeMessage = useMemo(() => {
     const byMessage = new Map<string | undefined, ContextCompaction[]>()
@@ -314,6 +341,11 @@ export function Thread({
                       {t(rows[0].index === index ? 'threadWindow.earlier' : 'threadWindow.more', { remaining: gap.remaining })}
                     </button>
                   )}
+                  {newMarkerIndex === index && (
+                    <div className="thread-new-marker" role="separator" aria-label={t('chat.thread.newMessages')}>
+                      <span>{t('chat.thread.newMessages')}</span>
+                    </div>
+                  )}
                   {compactionsBeforeMessage.get(m.id)?.map(entry => <CompactionActivity key={entry.id} />)}
                   <div
                     className="thread-message"
@@ -331,6 +363,7 @@ export function Thread({
                       waiting={waiting && m.status === 'streaming'}
                       hideMessageActions={hideMessageActions}
                       cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
+                      hiddenDevServerIds={backgroundDevServerIds}
                       onAddReview={onAddReview}
                       {...actions}
                     />
@@ -338,6 +371,8 @@ export function Thread({
                 </Fragment>
               )
             })}
+            {backgroundDevServers.map(data => <DevServerCard key={`background-dev-server:${data.id}`} data={data}
+              onOpenUrl={onOpenUrl} onStop={onStopDevServer} />)}
             <RuntimeActivity parts={backgroundParts} />
             {compactionsBeforeMessage.get(undefined)?.map(entry => <CompactionActivity key={entry.id} />)}
             {compacting && <CompactionActivity pending />}

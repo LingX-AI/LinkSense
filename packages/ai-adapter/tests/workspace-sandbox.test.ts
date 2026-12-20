@@ -111,6 +111,30 @@ describe("createWorkspaceSandbox", () => {
     await expect(child.wait()).resolves.toEqual({ exitCode: 143 });
   });
 
+  it("detaches development servers and stops them through the observer", async () => {
+    const { root, sandbox } = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify({
+      scripts: { dev: "node -e \\\"setInterval(() => {}, 1000)\\\"" },
+    }));
+    let started: { id: string; stop(): Promise<void> } | undefined;
+    let exited: Promise<number> | undefined;
+    let resolveExit: ((code: number) => void) | undefined;
+    exited = new Promise(resolve => { resolveExit = resolve; });
+    const detached = createWorkspaceSandbox(root, "Task workspace", "dev-server-test", {
+      devServer: {
+        started(server) { started = server; },
+        output() {},
+        exited(_id, code) { resolveExit?.(code); },
+      },
+    });
+
+    const result = await detached.run({ command: "npm run dev" });
+    expect(result.exitCode).toBe(0);
+    expect(started?.id).toBeTruthy();
+    await started?.stop();
+    await expect(exited).resolves.toBeGreaterThan(0);
+  });
+
   it("kills a running command when its abort signal fires", async () => {
     const { sandbox } = await fixture();
     const abort = new AbortController();

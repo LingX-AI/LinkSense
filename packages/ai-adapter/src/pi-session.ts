@@ -39,7 +39,7 @@ export async function openPiSession(
     inheritProcessEnvironment: false,
     bashPath: input.host.bashPath,
     processEnvironment: input.host.environment,
-  }), });
+  }), ...(input.host?.devServer ? { devServer: input.host.devServer } : {}) });
   return openHarnessV2Session({
     harnessId: "pi",
     configuration,

@@ -332,9 +332,8 @@ export function partitionAssistantParts(
   allParts: Part[],
   streaming: boolean,
 ): AssistantPartPresentation {
-  // Event parts (plan, usage, commands, …) are stored but not presented yet; they must not
-  // count as visible content or end the Thinking state.
-  const parts = allParts.filter((part) => part.type !== 'event')
+  // Most event parts are stored metadata. Development-server parts are durable UI content.
+  const parts = allParts.filter((part) => part.type !== 'event' || part.kind === 'dev_server')
   const finalAnswerIndex = parts.findIndex((part) => textPhase(part) === 'final_answer')
   if (finalAnswerIndex >= 0) {
     return {

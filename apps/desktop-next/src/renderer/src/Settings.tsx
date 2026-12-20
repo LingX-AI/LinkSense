@@ -31,6 +31,8 @@ interface Props {
   localDefault: AgentId | null
   runningMessageAction: RunningMessageAction
   onRunningMessageActionChange: (action: RunningMessageAction) => Promise<void>
+  nextStepSuggestionsEnabled: boolean
+  onNextStepSuggestionsChange: (enabled: boolean) => void
   onChooseDefault: (id: AgentId) => void
   enabled: Record<AgentId, boolean>
   statusByAgent: Partial<Record<AgentId, AgentStatus | null>>
@@ -55,6 +57,8 @@ export function Settings({
   localDefault,
   runningMessageAction,
   onRunningMessageActionChange,
+  nextStepSuggestionsEnabled,
+  onNextStepSuggestionsChange,
   onChooseDefault,
   enabled,
   statusByAgent,
@@ -130,7 +134,9 @@ export function Settings({
           {webGeneral && scope
             ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
             : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)}
-              runningMessageAction={runningMessageAction} onRunningMessageActionChange={onRunningMessageActionChange} />}
+              runningMessageAction={runningMessageAction} onRunningMessageActionChange={onRunningMessageActionChange}
+              nextStepSuggestionsEnabled={nextStepSuggestionsEnabled}
+              onNextStepSuggestionsChange={onNextStepSuggestionsChange} />}
         </div>
 
         {category === 'connection' && (

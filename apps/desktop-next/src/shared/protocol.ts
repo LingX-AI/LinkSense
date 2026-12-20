@@ -478,6 +478,10 @@ export interface LinkSenseApi {
   pickFiles(filesOnly?: boolean): Promise<string[]>
   askSideChat(input: import('./side-chat').SideChatRequest): Promise<string>
   stopSideChat(requestId: string): Promise<void>
+  nextStepSuggestion(
+    input: import('./next-step-suggestion').NextStepSuggestionInput,
+  ): Promise<import('./next-step-suggestion').NextStepSuggestionResult>
+  cancelNextStepSuggestion(requestId: string): Promise<void>
   onSideChatReply(callback: (reply: { requestId: string; text: string }) => void): () => void
   onSideChatAction(
     callback: (action: import('./side-chat').SideChatAction) => Promise<{ ok: boolean } | null>,

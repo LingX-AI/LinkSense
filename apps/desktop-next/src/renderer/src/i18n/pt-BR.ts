@@ -67,6 +67,7 @@ export const ptBR: Messages = {
     environment: "Ambiente",
     outputs: "Resultados",
     changes: "Alterações",
+    devServers: "Servidores de desenvolvimento",
     agent: "Agente",
     currentAgent: "Agente atual: {{name}}",
     project: "Projeto",
@@ -215,6 +216,10 @@ export const ptBR: Messages = {
     settings: 'Configurações',
     newChat: 'Novo chat',
     chat: 'Chat',
+  },
+  nextStepSuggestions: {
+    title: 'Sugestões do próximo passo',
+    description: 'Sugere uma ação útil após cada turno concluído. Usa o provedor selecionado e não salva nada no histórico.',
   },
   runningMessages: {
     sendOptions: "Opções de envio",
@@ -1390,6 +1395,12 @@ export const ptBR: Messages = {
     },
   },
   chat: {
+    devServer: {
+      aria: 'Servidor de desenvolvimento', actions: 'Ações do servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
+      stop: 'Parar servidor', running: 'Em execução', stopped: 'Parado', failed: 'Falhou',
+      noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
+    },
+    nextStepSuggestion: { label: 'Próximo passo', key: 'Tab para adicionar' },
     welcome: {
       title: "O que vamos fazer juntos no {{productName}}?",
       suggestions: "Sugestões de tarefas comuns",
@@ -1524,6 +1535,7 @@ export const ptBR: Messages = {
     thread: {
       jumpLatestMessage: 'Ir para a mensagem mais recente',
       jumpLatest: 'Ir para o fim',
+      newMessages: 'Novas mensagens',
     },
     message: {
       copyMessage: 'Copiar mensagem',
@@ -1566,6 +1578,17 @@ export const ptBR: Messages = {
       copied: 'Copiado',
       selectedResources: "Recursos selecionados",
       knowledgeBase: "Base de conhecimento",
+      devServer: {
+        aria: 'Servidor de desenvolvimento',
+        open: 'Abrir',
+        viewLogs: 'Ver registros',
+        hideLogs: 'Ocultar registros',
+        stop: 'Parar servidor',
+        running: 'Em execução',
+        stopped: 'Parado',
+        failed: 'Falhou',
+        noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
+      },
     },
     activity: {
       separator: ', ',

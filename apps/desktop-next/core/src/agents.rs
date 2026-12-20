@@ -567,7 +567,7 @@ impl AgentPool {
         command: &str,
         arguments: &str,
     ) -> Result<(), String> {
-        if command != "compact" {
+        if !matches!(command, "compact" | "dev_server.stop") {
             return Err("COMMAND_UNAVAILABLE".into());
         }
         let key = (task_id.to_string(), agent.to_string());

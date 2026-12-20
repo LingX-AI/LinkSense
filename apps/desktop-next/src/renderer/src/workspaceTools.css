@@ -271,6 +271,17 @@
 .session-review .session-entry svg { color: var(--text-secondary); }
 .session-review .state-failed svg { color: var(--danger); }
 .session-review .state-running svg { color: var(--brand); }
+.session-review .session-dev-server-entry { gap: 6px; }
+.session-review .session-dev-server-entry small { margin-inline-start: auto; max-width: 34%; }
+.session-review .session-dev-server-stop {
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: var(--danger);
+  font-size: 11px;
+}
+.session-review .session-dev-server-stop:hover,
+.session-review .session-dev-server-stop:focus-visible { background: var(--bg-hover); }
 .session-review bdi, .session-review small {
   white-space: nowrap;
   text-overflow: ellipsis;

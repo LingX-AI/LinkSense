@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
-import type { createWorkspaceSandbox } from "./workspace-sandbox.js";
+import type { createWorkspaceSandbox, DevServerObserver } from "./workspace-sandbox.js";
 import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const absolutePath = z.string().refine(isAbsolute);
@@ -55,6 +55,7 @@ export type SessionInput = Omit<Configuration, "readableAttachmentPaths" | "mcpS
     environment: Readonly<Record<string, string>>;
     bashPath?: string;
     approve: (tool: HarnessToolApproval, signal: AbortSignal) => Promise<boolean>;
+    devServer?: DevServerObserver;
   };
   signal: AbortSignal;
 };

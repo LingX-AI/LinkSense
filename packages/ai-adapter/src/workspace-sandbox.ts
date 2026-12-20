@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
@@ -42,7 +42,32 @@ type WorkspaceSandboxOptions = {
   /** Keep the host environment out of an in-process, multi-session caller. */
   inheritProcessEnvironment?: boolean;
   bashPath?: string | undefined;
+  devServer?: DevServerObserver;
 };
+
+export interface DetachedDevServer {
+  id: string;
+  command: string;
+  title: string;
+  stop(): Promise<void>;
+}
+
+export interface DevServerObserver {
+  started(server: DetachedDevServer): void;
+  output(id: string, chunk: string): void;
+  exited(id: string, exitCode: number): void;
+}
+
+const developmentCommandPattern = /(?:\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)\b|\b(?:vite|next|astro|webpack(?:-dev-server)?|parcel|uvicorn|flask|http\.server|php\s+-S|go\s+run|cargo\s+run|dotnet\s+run|rails\s+server|docker\s+compose\s+up)\b)/iu;
+
+function isDevelopmentServerCommand(command: string): boolean {
+  return developmentCommandPattern.test(command) && !/\b(?:kill|pkill|stop)\b/iu.test(command);
+}
+
+function developmentServerTitle(command: string): string {
+  const match = command.match(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([^\s;&|]+)/iu);
+  return match?.[1] ? `${match[1]} server` : "Development server";
+}
 
 const maxCommandOutputBytes = 1024 * 1024;
 
@@ -243,7 +268,7 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
-    const child = spawn(shell, ["-c", input.command], {
+    const spawnOptions: SpawnOptions = {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
       env: {
         ...(options.inheritProcessEnvironment === false ? {} : process.env),
@@ -255,7 +280,52 @@ export function createWorkspaceSandbox(
       windowsHide: true,
       detached: !windows,
       stdio: ["pipe", "pipe", "pipe"],
-    });
+    };
+    if (options.devServer && isDevelopmentServerCommand(input.command)) {
+      const child = spawn(shell, ["-c", input.command], spawnOptions);
+      const id = randomUUID();
+      let closed = false;
+      let stopping: Promise<void> | undefined;
+      const kill = async (): Promise<void> => {
+        if (closed || child.pid === undefined) return;
+        if (windows) return stopping ??= killWindowsProcessTree(child);
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+        }
+      };
+      const sendOutput = (chunk: Buffer) => options.devServer?.output(id, chunk.toString("utf8"));
+      child.stdout?.on("data", sendOutput);
+      child.stderr?.on("data", sendOutput);
+      child.once("close", () => { closed = true; });
+      child.once("exit", (code, signal) => {
+        const signalNumber = signal === null ? undefined : constants.signals[signal];
+        options.devServer?.exited(id, code ?? (signalNumber === undefined ? 1 : 128 + signalNumber));
+      });
+      options.devServer.started({
+        id,
+        command: input.command,
+        title: developmentServerTitle(input.command),
+        stop: kill,
+      });
+      const output = new TextEncoder().encode(`Development server started in the background (${id}).`);
+      const stream = () => new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(output);
+          controller.close();
+        },
+      });
+      return {
+        ...(child.pid === undefined ? {} : { pid: child.pid }),
+        stdout: stream(),
+        stderr: new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }),
+        stdin: new WritableStream<Uint8Array>(),
+        wait: async () => ({ exitCode: 0 }),
+        kill: async () => undefined,
+      };
+    }
+    const child = spawn(shell, ["-c", input.command], spawnOptions);
     let closed = false;
     let stopping: Promise<void> | undefined;
     const killGroup = async (): Promise<void> => {
@@ -292,7 +362,7 @@ export function createWorkspaceSandbox(
       ...(child.pid === undefined ? {} : { pid: child.pid }),
       stdout: Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
       stderr: Readable.toWeb(child.stderr!) as ReadableStream<Uint8Array>,
-      stdin: Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      stdin: Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
       wait: () => exited,
       kill: killGroup,
     };

@@ -66,6 +66,7 @@ export const enUS = {
     environment: "Environment",
     outputs: "Outputs",
     changes: "Changes",
+    devServers: "Development servers",
     agent: "Agent",
     currentAgent: "Current agent: {{name}}",
     project: "Project",
@@ -214,6 +215,10 @@ export const enUS = {
     settings: 'Settings',
     newChat: 'New chat',
     chat: 'Chat',
+  },
+  nextStepSuggestions: {
+    title: 'Next-step suggestions',
+    description: 'Suggest a useful follow-up after each completed turn. Suggestions use the selected provider and stay out of the chat history.',
   },
   runningMessages: {
     sendOptions: "Send options",
@@ -1382,6 +1387,12 @@ export const enUS = {
     },
   },
   chat: {
+    devServer: {
+      aria: 'Development server', actions: 'Server actions', open: 'Open', viewLogs: 'View logs', hideLogs: 'Hide logs',
+      stop: 'Stop server', running: 'Running', stopped: 'Stopped', failed: 'Failed',
+      noUrl: 'No browser URL was reported. View the server logs below.',
+    },
+    nextStepSuggestion: { label: 'Next step', key: 'Tab to add' },
     welcome: {
       title: "What should we do together in {{productName}}?",
       suggestions: "Common task suggestions",
@@ -1514,6 +1525,7 @@ export const enUS = {
     thread: {
       jumpLatestMessage: 'Jump to latest message',
       jumpLatest: 'Jump to latest',
+      newMessages: 'New',
     },
     message: {
       copyMessage: 'Copy message',
@@ -1556,6 +1568,17 @@ export const enUS = {
       copied: 'Copied',
       selectedResources: 'Selected resources',
       knowledgeBase: 'Knowledge base',
+      devServer: {
+        aria: 'Development server',
+        open: 'Open',
+        viewLogs: 'View logs',
+        hideLogs: 'Hide logs',
+        stop: 'Stop server',
+        running: 'Running',
+        stopped: 'Stopped',
+        failed: 'Failed',
+        noUrl: 'No browser URL was reported. View the server logs below.',
+      },
     },
     activity: {
       separator: ', ',

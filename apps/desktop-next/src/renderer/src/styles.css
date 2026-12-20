@@ -3019,6 +3019,26 @@ body.workbench-resize-active * {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
+.thread-new-marker {
+  --new-marker-color: #d9785b;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0 2px;
+  color: var(--new-marker-color);
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 600;
+}
+.thread-new-marker::before,
+.thread-new-marker::after {
+  content: '';
+  flex: 1;
+  min-width: 24px;
+  height: 9px;
+  background: radial-gradient(ellipse at center, transparent 57%, currentColor 60% 72%, transparent 75%) 0 50% / 16px 9px repeat-x;
+  opacity: .9;
+}
 
 .thread {
   height: 100%;
@@ -4265,6 +4285,106 @@ body.workbench-resize-active * {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.dev-server-card {
+  width: min(100%, 560px);
+  margin: 6px 0 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-elevated) 88%, var(--bg-bubble));
+}
+.dev-server-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.dev-server-running .dev-server-heading > svg { color: var(--brand); }
+.dev-server-failed .dev-server-heading > svg { color: var(--danger); }
+.dev-server-heading-text {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.dev-server-heading-text strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dev-server-heading-text span {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.dev-server-url,
+.dev-server-no-url {
+  display: block;
+  min-width: 0;
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font: 12px/18px var(--mono);
+  overflow-wrap: anywhere;
+}
+.dev-server-no-url { font-family: var(--font); }
+.dev-server-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.dev-server-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text-secondary);
+  background: var(--bg-bubble);
+  font-size: 12px;
+}
+.dev-server-action:hover,
+.dev-server-action:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.dev-server-open { color: var(--text); }
+.dev-server-stop { color: var(--danger); }
+.dev-server-more {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: var(--bg-bubble);
+  place-items: center;
+}
+.dev-server-more:hover,
+.dev-server-more:focus-visible,
+.dev-server-more.pill-open { color: var(--text); background: var(--bg-hover); }
+.dev-server-more .pill-chevron { display: none; }
+.dev-server-logs {
+  max-height: min(280px, 35vh);
+  overflow: auto;
+  margin: 10px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-bubble);
+  color: var(--text-secondary);
+  font: 11px/17px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tool-rich-images,
 .tool-rich-resources {
   display: flex;
@@ -4663,6 +4783,25 @@ body.workbench-resize-active * {
   flex-shrink: 0;
 }
 .composer-row .composer-add { margin-inline-start: -10px; }
+.next-step-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.next-step-suggestion:hover { color: var(--text); }
+.next-step-suggestion-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.next-step-suggestion kbd { margin-left: auto; flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-tertiary); font-size: 10px; }
 .permission-menu .pill {
   max-width: min(172px, 31cqi);
 }

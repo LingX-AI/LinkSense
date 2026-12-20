@@ -108,6 +108,8 @@ import {
   savePreferredProjectId,
   type AgentConfigCategory,
 } from './newChatPreferences'
+import { findNewMessageBoundary, snapshotMessages, type MessageSnapshot } from './newMessageBoundary'
+import { useNextStepSuggestion } from './useNextStepSuggestion'
 
 export interface PendingPermission {
   request: PermissionRequest
@@ -154,6 +156,7 @@ const PROJECTLESS_TASKS = '__projectless'
 const SIDEBAR_KEY = 'linksense.sidebar'
 const PROVIDERS_ENABLED_KEY = 'linksense.providers.enabled'
 const DEFAULT_PROVIDER_KEY = 'linksense.providers.default'
+export const NEXT_STEP_SUGGESTIONS_KEY = 'linksense.next-step-suggestions'
 const PROVIDER_SETUP_URLS: Record<CliAgent, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
@@ -176,6 +179,14 @@ function readDefaultProvider(): AgentId {
     return localAgentIdSchema.safeParse(saved).data ?? 'codex'
   } catch {
     return 'codex'
+  }
+}
+
+function readNextStepSuggestionsEnabled(): boolean {
+  try {
+    return localStorage.getItem(NEXT_STEP_SUGGESTIONS_KEY) !== 'false'
+  } catch {
+    return true
   }
 }
 
@@ -246,6 +257,12 @@ export function App() {
       return 'steer'
     }
   })
+  const [nextStepSuggestionsEnabled, setNextStepSuggestionsEnabled] = useState(readNextStepSuggestionsEnabled)
+  const nextStepSuggestion = useNextStepSuggestion(nextStepSuggestionsEnabled)
+  const changeNextStepSuggestions = (enabled: boolean) => {
+    try { localStorage.setItem(NEXT_STEP_SUGGESTIONS_KEY, String(enabled)) } catch { /* local preference is best effort */ }
+    setNextStepSuggestionsEnabled(enabled)
+  }
   const runningMessageAction = (account ? connection?.user?.runningMessageAction : undefined) ?? deviceMessageAction
   const changeRunningMessageAction = async (action: RunningMessageAction) => {
     if (account) {
@@ -304,7 +321,13 @@ export function App() {
   const [elicitations, setElicitations] = useState<PendingElicitation[]>([])
   const [backgroundEvents, setBackgroundEvents] = useState<AgentEvent[]>([])
   const backgroundParts = useMemo(() => backgroundEvents.filter(event => event.task_id === taskId)
-    .map(event => ({ type: 'event' as const, kind: event.kind, data: event.data })), [backgroundEvents, taskId])
+    .map(event => {
+      if (event.kind === 'runtime.part' && event.data && typeof event.data === 'object' &&
+          'part' in event.data && event.data.part && typeof event.data.part === 'object') {
+        return event.data.part as Part
+      }
+      return { type: 'event' as const, kind: event.kind, data: event.data }
+    }), [backgroundEvents, taskId])
   const permission = permissions.find(p => p.request.task_id === taskId) ?? null
   const elicitation = elicitations.find(p => p.request.task_id === taskId) ?? null
   const [cancelling, setCancelling] = useState(false)
@@ -363,6 +386,10 @@ export function App() {
   // Latest values, readable from handlers and callbacks without re-creating them.
   const taskRef = useRef<string | null>(null)
   const visibleTask = useRef<string | null>(null)
+  const localMessageSnapshots = useRef(new Map<string, { snapshot: MessageSnapshot; initialized: boolean }>())
+  const localVisibleKey = useRef<string | null>(null)
+  const localVisibleMessages = useRef<readonly Message[]>([])
+  const [newMessageBoundary, setNewMessageBoundary] = useState<string | null>(null)
   useLayoutEffect(() => {
     const id = activeView === 'chat' && !cloudOpen ? taskId : null
     visibleTask.current = id
@@ -373,6 +400,61 @@ export function App() {
       return next
     })
   }, [activeView, taskId, cloudOpen])
+  useLayoutEffect(() => {
+    const key = activeView === 'chat' && !cloudOpen && taskId ? taskId : null
+    if (key !== localVisibleKey.current) {
+      const previousKey = localVisibleKey.current
+      if (previousKey) {
+        const previous = localMessageSnapshots.current.get(previousKey)
+        const previousMessages = messages.length > 0 ? messages : localVisibleMessages.current
+        if (previous && previousMessages.length > 0) {
+          previous.snapshot = snapshotMessages(previousMessages)
+          previous.initialized = true
+        }
+      }
+      if (!key) {
+        localVisibleKey.current = null
+        setNewMessageBoundary(null)
+        return
+      }
+      const state = localMessageSnapshots.current.get(key)
+      // Selecting a previously viewed task clears the transcript before history arrives.
+      // Wait for that history instead of replacing the saved view with an empty snapshot.
+      if (state?.initialized && state.snapshot.size > 0 && messages.length === 0) {
+        localVisibleKey.current = null
+        return
+      }
+      localVisibleKey.current = key
+      localVisibleMessages.current = messages
+      if (!state) {
+        localMessageSnapshots.current.set(key, {
+          snapshot: snapshotMessages(messages),
+          initialized: messages.length > 0,
+        })
+        setNewMessageBoundary(null)
+      } else if (!state.initialized) {
+        if (messages.length > 0) {
+          state.snapshot = snapshotMessages(messages)
+          state.initialized = true
+        }
+        setNewMessageBoundary(null)
+      } else {
+        setNewMessageBoundary(findNewMessageBoundary(messages, state.snapshot))
+        state.snapshot = snapshotMessages(messages)
+      }
+      return
+    }
+    if (!key) return
+    localVisibleMessages.current = messages
+    const state = localMessageSnapshots.current.get(key)
+    if (!state) return
+    if (!state.initialized) {
+      if (messages.length > 0) {
+        state.snapshot = snapshotMessages(messages)
+        state.initialized = true
+      }
+    }
+  }, [activeView, cloudOpen, messages, taskId])
   const setPermission = useCallback((pending: PendingPermission | null) => {
     setPermissions(previous => pending
       ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
@@ -391,6 +473,9 @@ export function App() {
   useEffect(() => {
     taskRef.current = taskId
   }, [taskId])
+  useEffect(() => {
+    nextStepSuggestion.clear()
+  }, [nextStepSuggestion.clear, taskId])
   useEffect(() => {
     tasksRef.current = tasksByProject
   }, [tasksByProject])
@@ -594,6 +679,7 @@ export function App() {
     if (!task || !isDraft(task)) return
     unsent.current = composerDrafts.current.get(task.id) ?? null
     composerDrafts.current.delete(task.id)
+    localMessageSnapshots.current.delete(task.id)
     threadPositions.current.delete(task.id)
     const bucket = taskBucket(task.project_id)
     setTasksByProject((prev) => ({
@@ -669,7 +755,7 @@ export function App() {
     request<AgentEvent[]>('chat.events', { task_id: taskId })
       .then((events) => {
         if (!live) return
-        const activity = events.filter(event => isRuntimeActivity(event.kind) || isContextUsageEvent(event.kind))
+        const activity = events.filter(event => isRuntimeActivity(event.kind) || isContextUsageEvent(event.kind) || event.kind === 'runtime.part')
         setBackgroundEvents(previous => [...new Map([...activity, ...previous].map(event => [event.id, event])).values()])
         for (const event of events) applyCommandEvent(event)
       })
@@ -796,12 +882,23 @@ export function App() {
           if (d.task_id !== taskRef.current) return
           setCancelling(false)
           setMessages((prev) => applyDone(prev, d, agentRef.current))
+          if (d.status === 'done') {
+            window.setTimeout(() => {
+              if (taskRef.current !== d.task_id) return
+              nextStepSuggestion.request({
+                location: 'local',
+                targetId: d.task_id,
+                turnId: d.message_id,
+                agent: agentRef.current ?? undefined,
+              })
+            }, 0)
+          }
           return
         }
         case 'chat.event': {
           const e = n.params as AgentEvent
           applyCommandEvent(e)
-          if (e.task_id === taskRef.current && (isRuntimeActivity(e.kind) || isContextUsageEvent(e.kind))) {
+          if (e.task_id === taskRef.current && (isRuntimeActivity(e.kind) || isContextUsageEvent(e.kind) || e.kind === 'runtime.part')) {
             setBackgroundEvents(previous => [...previous, e])
           }
           if (import.meta.env.DEV) {
@@ -894,7 +991,8 @@ export function App() {
       offElicitation()
       offExit()
     }
-  }, [applyCommandEvent, bumpTask, fail, finishSourceSwitch, markTaskWorking, refreshLocalQueue, setPermission, setElicitation])
+  }, [applyCommandEvent, bumpTask, fail, finishSourceSwitch, markTaskWorking, nextStepSuggestion.request,
+    refreshLocalQueue, setPermission, setElicitation])
 
   const task = taskId
     ? (Object.values(tasksByProject)
@@ -1230,6 +1328,7 @@ export function App() {
         for (const deletedId of deletedIds) {
           localStorage.removeItem(draftKey('local', deletedId))
           composerDrafts.current.delete(deletedId)
+          localMessageSnapshots.current.delete(deletedId)
           threadPositions.current.delete(deletedId)
         }
 
@@ -1286,6 +1385,7 @@ export function App() {
         void forgetReviews(new Set([id])).catch(fail)
         localStorage.removeItem(draftKey('local', id))
         composerDrafts.current.delete(id)
+        localMessageSnapshots.current.delete(id)
         threadPositions.current.delete(id)
         if (permission?.request.task_id === id) {
           permission.resolve(null)
@@ -1326,6 +1426,7 @@ export function App() {
     attachments: Attachment[],
     delivery: MessageDelivery = 'send',
   ): Promise<boolean> => {
+    nextStepSuggestion.clear()
     const id = taskRef.current
     if (!agent || !id || configRequests.current.has(pairKey(id, agent))) return false
     if (delivery === 'queue') {
@@ -1454,6 +1555,7 @@ export function App() {
     text: string,
     attachments: Attachment[],
   ): Promise<boolean> => {
+    nextStepSuggestion.clear()
     const id = taskRef.current
     if (!agent || !id || source.task_id !== id || configRequests.current.has(pairKey(id, agent))) return false
     const index = messages.findIndex((message) => message.id === source.id)
@@ -1529,6 +1631,7 @@ export function App() {
   }
 
   const retry = async (source: Message): Promise<void> => {
+    nextStepSuggestion.clear()
     const id = taskRef.current
     const targetAgent = agent
     if (!targetAgent || !id || source.task_id !== id || source.role !== 'assistant' ||
@@ -2056,7 +2159,7 @@ export function App() {
           {t('nav.backToApp')}
         </button>
       ) : activeView === 'chat' && <>
-        {taskId && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages}
+        {taskId && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages} backgroundEvents={backgroundEvents}
           host={reviewHost} previewOpen={workbenchOpen}
           projectPath={projectPath} projectName={project?.name} agentName={preferredName}
           modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
@@ -2064,6 +2167,12 @@ export function App() {
           onOpen={file => {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })
+          }}
+          onStopDevServer={id => {
+            if (!taskId || !agent) return
+            void request('chat.command', {
+              task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
+            }).catch(fail)
           }}
           onAddReview={editingMessage ? undefined : addLocalReview} />}
         <button
@@ -2173,6 +2282,8 @@ export function App() {
               localDefault={localDefault}
               runningMessageAction={runningMessageAction}
               onRunningMessageActionChange={changeRunningMessageAction}
+              nextStepSuggestionsEnabled={nextStepSuggestionsEnabled}
+              onNextStepSuggestionsChange={changeNextStepSuggestions}
               onChooseDefault={chooseDefaultProvider}
               enabled={enabledProviders}
               category={settingsCategory}
@@ -2264,6 +2375,14 @@ export function App() {
                     }
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
+                    onOpenUrl={(url) => browser.open(url).catch(fail)}
+                    onStopDevServer={id => {
+                      if (!taskId || !agent) return
+                      void request('chat.command', {
+                        task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
+                      }).catch(fail)
+                    }}
+                    newMessageBoundary={newMessageBoundary}
                     onOpenChanges={openChanges}
                     onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}
                     onQuote={taskId && !editingMessage ? quote => {
@@ -2306,6 +2425,9 @@ export function App() {
                       onBrowserAnnotationRemove={browserAnnotationDrafts.remove}
                       onBrowserAnnotationIncluded={browserAnnotationDrafts.setIncluded}
                       onBrowserAnnotationsClear={browserAnnotationDrafts.clear}
+                      suggestion={nextStepSuggestion.suggestion}
+                      onSuggestionDismiss={nextStepSuggestion.clear}
+                      onSuggestionAccepted={nextStepSuggestion.clear}
                       contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage} catalogWindow={sessionModel?.contextWindow}
                         lastCompactedAt={lastCompactionAt}
                         compaction={compaction} />}
@@ -2407,6 +2529,7 @@ export function App() {
           }}
           connection={connection}
           runningMessageAction={runningMessageAction}
+          nextStepSuggestionsEnabled={nextStepSuggestionsEnabled}
           history={cloudHistory}
           incomingDraft={cloudDraftTransfer?.account === account ? cloudDraftTransfer : null}
           onReceiveDraft={consumeCloudDraft}

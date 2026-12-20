@@ -11,11 +11,14 @@ import { SettingsSection, SettingsSelect } from './SettingsSection'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { runningMessageActions } from './useComposer'
 
-export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunningMessageActionChange }: {
+export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunningMessageActionChange,
+  nextStepSuggestionsEnabled, onNextStepSuggestionsChange }: {
   signedIn: boolean
   onOpen(): void
   runningMessageAction: RunningMessageAction
   onRunningMessageActionChange: (action: RunningMessageAction) => Promise<void>
+  nextStepSuggestionsEnabled: boolean
+  onNextStepSuggestionsChange: (enabled: boolean) => void
 }) {
   const { t } = useTranslation()
   const [notifications, setNotifications] = useState<NotificationPreferences | null>(null)
@@ -89,6 +92,21 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
         title={t('app.chat')}
       >
         <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong id="settings-next-step-suggestions">{t('nextStepSuggestions.title')}</strong>
+              <span id="settings-next-step-suggestions-description">{t('nextStepSuggestions.description')}</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="settings-switch"
+              aria-checked={nextStepSuggestionsEnabled}
+              aria-labelledby="settings-next-step-suggestions"
+              aria-describedby="settings-next-step-suggestions-description"
+              onClick={() => onNextStepSuggestionsChange(!nextStepSuggestionsEnabled)}
+            ><span className="settings-switch-knob" /></button>
+          </div>
           <div className="settings-row">
             <div className="settings-copy">
               <label htmlFor="settings-running-message-action"><strong>{t('runningMessages.preference')}</strong></label>

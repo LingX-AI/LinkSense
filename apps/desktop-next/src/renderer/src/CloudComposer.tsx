@@ -72,6 +72,9 @@ interface Props extends ComposerMentionProps {
   onRemoveAttachment: (id: string) => void | Promise<void>
   onSend: (delivery: MessageDelivery) => Promise<boolean>
   onCancel: () => void
+  suggestion?: string | null
+  onSuggestionDismiss?: () => void
+  onSuggestionAccepted?: () => void
 }
 
 export function CloudComposer({
@@ -112,6 +115,9 @@ export function CloudComposer({
   onRemoveAttachment,
   onSend,
   onCancel,
+  suggestion,
+  onSuggestionDismiss,
+  onSuggestionAccepted,
 }: Props) {
   const { t } = useTranslation()
   const ownInput = useRef<HTMLElement>(null)
@@ -184,6 +190,13 @@ export function CloudComposer({
     // Restore focus on activation only. Finishing an async submit must never steal focus.
     textareaRef.current?.focus({ preventScroll: true })
     void submitDraft(override)
+  }
+
+  const acceptSuggestion = () => {
+    if (!suggestion) return
+    onChange(value.trim() ? `${value}\n\n${suggestion}` : suggestion)
+    onSuggestionAccepted?.()
+    textareaRef.current?.focus({ preventScroll: true })
   }
 
   const formSubmit = (event: FormEvent) => {
@@ -283,6 +296,13 @@ export function CloudComposer({
         {busy && hasContent && !preparing && (
           <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
+        {suggestion && !value.trim() && (
+          <button type="button" className="next-step-suggestion" onClick={acceptSuggestion}>
+            <span>{t('chat.nextStepSuggestion.label')}</span>
+            <span className="next-step-suggestion-text">{suggestion}</span>
+            <kbd>{t('chat.nextStepSuggestion.key')}</kbd>
+          </button>
+        )}
         <div className="cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <button
             type="button"
@@ -306,11 +326,13 @@ export function CloudComposer({
             ariaLabel={t('cloud.composer.messageAria')}
             ariaKeyShortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
             ariaDescribedBy={disabledReason ? 'cloud-composer-warning' : undefined}
-            onChange={onChange}
+            onChange={value => { onSuggestionDismiss?.(); onChange(value) }}
             onSubmit={() => submit()}
             guideShortcutEnabled={busy}
             onGuideShortcut={() => { if (steerAvailable) submit('steer') }}
             onPasteFiles={allowFiles && !submitting ? addFiles : undefined}
+            suggestion={suggestion && !value.trim() ? suggestion : null}
+            onAcceptSuggestion={acceptSuggestion}
           />
           {dragging && (
             <span className="cloud-composer-hint" aria-hidden="true">

@@ -67,6 +67,7 @@ export const jaJP: Messages = {
     environment: "実行環境",
     outputs: "成果物",
     changes: "変更",
+    devServers: "開発サーバー",
     agent: "エージェント",
     currentAgent: "現在のエージェント：{{name}}",
     project: "プロジェクト",
@@ -215,6 +216,10 @@ export const jaJP: Messages = {
     settings: '設定',
     newChat: '新しいチャット',
     chat: 'チャット',
+  },
+  nextStepSuggestions: {
+    title: '次のステップの提案',
+    description: '各ターンの完了後に役立つ次の操作を提案します。選択中の Provider を使い、チャット履歴には保存しません。',
   },
   runningMessages: {
     sendOptions: "送信方法",
@@ -1392,6 +1397,12 @@ export const jaJP: Messages = {
     },
   },
   chat: {
+    devServer: {
+      aria: '開発サーバー', actions: 'サーバー操作', open: '開く', viewLogs: 'ログを表示', hideLogs: 'ログを隠す',
+      stop: 'サーバーを停止', running: '実行中', stopped: '停止済み', failed: '失敗',
+      noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
+    },
+    nextStepSuggestion: { label: '次のステップ', key: 'Tab で追加' },
     welcome: {
       title: "{{productName}} で何を一緒に進めましょうか？",
       suggestions: "よく使うタスクの例",
@@ -1526,6 +1537,7 @@ export const jaJP: Messages = {
     thread: {
       jumpLatestMessage: '最新のメッセージへ移動',
       jumpLatest: '最新へ移動',
+      newMessages: '新着メッセージ',
     },
     message: {
       copyMessage: 'メッセージをコピー',
@@ -1568,6 +1580,17 @@ export const jaJP: Messages = {
       copied: 'コピーしました',
       selectedResources: "選択したリソース",
       knowledgeBase: "ナレッジベース",
+      devServer: {
+        aria: '開発サーバー',
+        open: '開く',
+        viewLogs: 'ログを表示',
+        hideLogs: 'ログを隠す',
+        stop: 'サーバーを停止',
+        running: '実行中',
+        stopped: '停止済み',
+        failed: '失敗',
+        noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
+      },
     },
     activity: {
       separator: '、',

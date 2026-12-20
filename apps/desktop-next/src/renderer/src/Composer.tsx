@@ -171,6 +171,9 @@ interface Props {
   cancelling: boolean
   onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
   onCancel: () => void
+  suggestion?: string | null
+  onSuggestionDismiss?: () => void
+  onSuggestionAccepted?: () => void
 }
 
 export function Composer({
@@ -221,6 +224,9 @@ export function Composer({
   cancelling,
   onSend,
   onCancel,
+  suggestion,
+  onSuggestionDismiss,
+  onSuggestionAccepted,
 }: Props) {
   const { t } = useTranslation()
   const [text, setText] = useState(() => savedDraft?.text ?? '')
@@ -396,6 +402,13 @@ export function Composer({
     void submitDraft(override)
   }
 
+  const acceptSuggestion = () => {
+    if (!suggestion) return
+    setText(previous => appendSuggestion(previous, suggestion))
+    onSuggestionAccepted?.()
+    textareaRef.current?.focus({ preventScroll: true })
+  }
+
   const placeholder = t('chat.composer.placeholder')
 
   const recall = async (id: string) => {
@@ -552,6 +565,13 @@ export function Composer({
           </p>
         )}
 
+        {suggestion && !text.trim() && (
+          <button type="button" className="next-step-suggestion" onClick={acceptSuggestion}>
+            <span>{t('chat.nextStepSuggestion.label')}</span>
+            <span className="next-step-suggestion-text">{suggestion}</span>
+            <kbd>{t('chat.nextStepSuggestion.key')}</kbd>
+          </button>
+        )}
         <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <div className="composer-group">
             <ComposerAddMenu
@@ -567,7 +587,7 @@ export function Composer({
           <ComposerTextInput
             inputRef={textareaRef}
             value={text}
-            onChange={setText}
+            onChange={value => { onSuggestionDismiss?.(); setText(value) }}
             placeholder={placeholder}
             ariaLabel={placeholder}
             ariaDescribedBy={imageBlocked ? imageErrorId : undefined}
@@ -581,6 +601,8 @@ export function Composer({
             onSubmit={() => submit()}
             onFocus={onPrepare}
             onPasteFiles={addFiles}
+            suggestion={suggestion && !text.trim() ? suggestion : null}
+            onAcceptSuggestion={acceptSuggestion}
             guideShortcutEnabled={streaming}
             onGuideShortcut={() => {
               if (steerAvailable) submit('steer')

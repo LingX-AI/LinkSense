@@ -275,6 +275,8 @@ export function ComposerTextInput({
   onSubmit,
   onFocus,
   onPasteFiles,
+  suggestion,
+  onAcceptSuggestion,
   guideShortcutEnabled = false,
   onGuideShortcut,
 }: ComposerMentionProps & {
@@ -294,6 +296,8 @@ export function ComposerTextInput({
   onSubmit: () => void
   onFocus?: () => void
   onPasteFiles?: (files: File[]) => void
+  suggestion?: string | null
+  onAcceptSuggestion?: () => void
   guideShortcutEnabled?: boolean
   onGuideShortcut?: () => void
 }) {
@@ -303,6 +307,11 @@ export function ComposerTextInput({
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (disabled || mentionPicker.handleKeyDown(event) || commandPicker?.handleKeyDown(event)) return
+    if (composerShortcut(event.nativeEvent) === 'Tab' && suggestion) {
+      event.preventDefault()
+      onAcceptSuggestion?.()
+      return
+    }
     if (guideShortcutEnabled && !commandPicker?.open && composerGuideShortcut(event.nativeEvent)) {
       event.preventDefault()
       onGuideShortcut?.()

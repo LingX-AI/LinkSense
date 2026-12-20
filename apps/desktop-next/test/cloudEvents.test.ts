@@ -10,6 +10,7 @@ import {
   applyCloudEvent,
   cloudOutputByMessage,
   cloudSteerTarget,
+  cloudUnreadMessageId,
   isCloudTerminalEvent,
   transcriptFromCloud,
 } from '../src/renderer/src/cloudEvents.ts'
@@ -39,6 +40,16 @@ test('cloud usage follows the turn and appears once on its latest assistant mess
   assert.deepEqual(cloudOutputByMessage([earlier, live, other], [{ turn_id: turnId, output_tokens: exact }]),
     new Map([[live.id, BigInt(exact)]]))
   assert.equal(cloudOutputByMessage(transcript.messages), undefined)
+})
+
+test('server unread completion points to the latest completed assistant reply', () => {
+  const detail = runningDetail()
+  detail.conversation.has_unread_completion = true
+  detail.turns[0] = { ...detail.turns[0], status: 'completed', completed_at: '2026-12-10T12:00:09.000Z' }
+  detail.messages.push({ ...detail.messages[0], id: 'assistant-unread', sequence_no: 2, role: 'assistant', content_text: 'Done' })
+  assert.equal(cloudUnreadMessageId(detail), 'assistant-unread')
+  detail.conversation.has_unread_completion = false
+  assert.equal(cloudUnreadMessageId(detail), null)
 })
 
 function runningDetail(): LinkSenseCloudDetail {

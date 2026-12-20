@@ -20,6 +20,8 @@ import { sharedModelConfigSchema, type SharedModelConfig } from '../model-provid
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
 import { outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
 import { localToolKind, turnSteeringEvent, type Part, type PermissionDetails } from '../../shared/protocol.ts'
+import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
+import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
 import { object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
 
@@ -160,6 +162,11 @@ export class HarnessDriver implements NativeDriver {
   private readonly sink: RuntimeSink
   private readonly options: DriverOptions
   private readonly openTurn: typeof openDesktopHarness
+  private readonly devServers = new Map<string, DevServerPartData>()
+  private readonly devServerStops = new Map<string, () => Promise<void>>()
+  private readonly devServerAliases = new Map<string, string>()
+  private readonly devServerStopping = new Set<string>()
+  private readonly devServerPendingOutput = new Map<string, string>()
 
   constructor(agent: Agent, sink: RuntimeSink, options: DriverOptions, openTurn = openDesktopHarness) {
     this.agent = agent
@@ -275,6 +282,11 @@ export class HarnessDriver implements NativeDriver {
           tools: mcp?.tools ?? {}, skills, approve, imageInput, bashPath: this.options.bashPath,
           policy: this.options.sideChat ? { status: 'denied' } : readOnly ? undefined : { status: builtInPermission },
           environment,
+          devServer: this.options.sideChat ? undefined : {
+            started: server => this.onDevServerStarted(server),
+            output: (id, chunk) => this.onDevServerOutput(id, chunk),
+            exited: (id, exitCode) => this.onDevServerExited(id, exitCode),
+          },
         },
       }, { sideChat: this.options.sideChat === true, bootstrapDir: this.options.bootstrapDir, approve, servers })
       this.turn = turn
@@ -334,7 +346,20 @@ export class HarnessDriver implements NativeDriver {
   }
 
   async cancel() { this.running?.abort() }
-  close() { this.controller.abort() }
+  async command(command: string, argument: string): Promise<ObjectValue> {
+    if (command !== 'dev_server.stop') throw new Error('COMMAND_UNAVAILABLE')
+    const stop = this.devServerStops.get(argument)
+    if (!stop) throw new Error('DEV_SERVER_NOT_FOUND')
+    this.devServerStopping.add(argument)
+    await stop()
+    return {}
+  }
+  close() {
+    this.controller.abort()
+    for (const stop of this.devServerStops.values()) void stop().catch(() => undefined)
+    this.devServerStops.clear()
+    this.devServerPendingOutput.clear()
+  }
 
   async commit(checkpointId: string) {
     if (!this.staged || checkpointId !== this.staged.id) throw new Error('HARNESS_CHECKPOINT_INVALID')
@@ -484,6 +509,105 @@ export class HarnessDriver implements NativeDriver {
       }
       parts.set(key, part)
       this.sink.part(key, part)
+      this.emitDevServerPart(event, gatewayToken)
     }
   }
+
+  private emitDevServerPart(event: Extract<HarnessTurnEvent, { type: 'tool-call' | 'tool-result' }>, gatewayToken: string) {
+    const id = event.toolCallId
+    const previous = this.devServers.get(id)
+    const input = event.type === 'tool-call'
+      ? event.input
+      : previous
+        ? { command: previous.command, title: previous.title }
+        : undefined
+    const output = event.type === 'tool-result' && event.output !== undefined
+      ? redactToolOutput(event.output, gatewayToken)
+      : ''
+    const value = devServerToolData(
+      typeof input === 'string' ? { command: input } : input,
+      appendDevServerLogs(previous?.logs, output),
+      id,
+      event.type === 'tool-call'
+        ? 'running'
+        : this.devServerStops.has(id)
+          ? previous?.status ?? 'running'
+          : event.isError ? 'failed' : 'completed',
+    )
+    if (!value) return
+    this.devServers.set(id, value)
+    this.sink.part('dev-server:' + id, { type: 'event', kind: 'dev_server', data: value })
+  }
+
+  private onDevServerStarted(server: DetachedDevServer) {
+    const existing = [...this.devServers.entries()].find(([id, value]) =>
+      (value.status === 'running' || value.status === 'completed') &&
+      value.command === server.command && !this.devServerStops.has(id))
+    const id = existing?.[0] ?? server.id
+    this.devServerAliases.set(server.id, id)
+    this.devServerStops.set(id, server.stop)
+    const previous = this.devServers.get(id)
+    const pending = this.devServerPendingOutput.get(server.id)
+    this.devServerPendingOutput.delete(server.id)
+    const value = devServerToolData(
+      { command: server.command, title: previous?.title && previous.title !== 'Development server' ? previous.title : server.title },
+      appendDevServerLogs(previous?.logs, pending),
+      id,
+      'running',
+    )
+    if (value) this.publishDevServer(value)
+  }
+
+  private onDevServerOutput(sourceId: string, chunk: string) {
+    const id = this.devServerAliases.get(sourceId) ?? sourceId
+    const previous = this.devServers.get(id)
+    if (!previous) {
+      const logs = appendDevServerLogs(this.devServerPendingOutput.get(sourceId), chunk)
+      if (logs !== undefined) this.devServerPendingOutput.set(sourceId, logs)
+      return
+    }
+    const logs = appendDevServerLogs(previous.logs, chunk)
+    const value = devServerToolData(
+      { command: previous.command, title: previous.title },
+      logs,
+      id,
+      previous.status,
+    )
+    if (value) this.publishDevServer(value)
+  }
+
+  private onDevServerExited(sourceId: string, exitCode: number) {
+    const id = this.devServerAliases.get(sourceId) ?? sourceId
+    const previous = this.devServers.get(id)
+    if (!previous) return
+    const status = this.devServerStopping.has(id) ? 'stopped' : exitCode === 0 ? 'completed' : 'failed'
+    this.devServerStopping.delete(id)
+    this.devServerStops.delete(id)
+    this.devServerAliases.delete(sourceId)
+    this.devServerPendingOutput.delete(sourceId)
+    const value = devServerToolData(
+      { command: previous.command, title: previous.title },
+      previous.logs,
+      id,
+      status,
+    )
+    if (value) this.publishDevServer(value)
+  }
+
+  private publishDevServer(value: DevServerPartData) {
+    this.devServers.set(value.id, value)
+    this.sink.part('dev-server:' + value.id, { type: 'event', kind: 'dev_server', data: value })
+  }
+}
+
+function redactToolOutput(output: unknown, token: string): string {
+  const text = typeof output === 'string' ? output : JSON.stringify(output) ?? ''
+  return text.replaceAll(token, '[redacted]').slice(-24_000)
+}
+
+function appendDevServerLogs(previous: string | undefined, next: string | undefined): string | undefined {
+  if (!next) return previous
+  if (!previous) return next.slice(-24_000)
+  if (previous.endsWith(next)) return previous
+  return `${previous}\n${next}`.slice(-24_000)
 }
