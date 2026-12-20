@@ -250,8 +250,8 @@ after building to exercise this flow with an isolated home and local MCP fixture
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
 - Model, effort and permission changes take effect on the next local turn.
-  Codex and Claude Code offer read-only, approval and full-access modes.
-  Other agents offer read-only and approval modes. Browser, Computer Use and
+  Codex, Claude Code, Pi, AI SDK and DeepSeek Harness offer read-only, approval
+  and full-access modes. Browser, Computer Use and
   linked MCP tools keep their own authorization checks. Approve commands only
   in trusted workspaces. Local tools run as the desktop user.
 - The composer shows controls supported by the selected agent. Usage appears

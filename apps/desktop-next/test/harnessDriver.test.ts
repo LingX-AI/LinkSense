@@ -376,7 +376,7 @@ test('advertises project and explicitly linked skills, and loads only one copy o
   }
 })
 
-test('explicit full access restores only for Codex and Claude, keeping MCP approval separate', async () => {
+test('every agent exposes full access while keeping MCP approval separate', async () => {
   const f = await fixture()
   const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
     .find(option => option.id === 'mode')
@@ -388,7 +388,7 @@ test('explicit full access restores only for Codex and Claude, keeping MCP appro
     },
   }
   try {
-    for (const agent of ['codex', 'claude'] as const) {
+    for (const agent of ['codex', 'claude', 'pi', 'ai-sdk', 'dsh'] as const) {
       const driver = new HarnessDriver(agent, sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
         async (_agent, options, { approve }) => {
           assert.equal(options.host?.policy?.status, 'approved')
@@ -402,19 +402,15 @@ test('explicit full access restores only for Codex and Claude, keeping MCP appro
             async close() {},
           }
         })
-      await driver.open({ ...f, config: { mode: agent === 'claude' ? 'bypassPermissions' : 'full-access' } })
+      await driver.open({ ...f, config: { mode: 'full-access' } })
       assert.equal(choices()?.currentValue, 'full-access')
       const result = await driver.prompt(input)
       assert.ok(result._meta?.checkpointId)
       await driver.commit(result._meta.checkpointId)
-      await driver.configure('mode', agent === 'claude' ? 'default' : 'auto')
-      assert.equal(choices()?.currentValue, agent === 'claude' ? 'default' : 'auto')
+      const defaultMode = agent === 'claude' ? 'default' : 'auto'
+      await driver.configure('mode', defaultMode)
+      assert.equal(choices()?.currentValue, defaultMode)
     }
-    const pi = new HarnessDriver('pi', sink, { dataDir: f.dataDir, mcp: {}, environment: {} })
-    await pi.open({ ...f, config: { mode: 'full-access' } })
-    assert.equal(choices()?.currentValue, 'auto')
-    assert.ok(!choices()?.options.some(option => option.value === 'full-access'))
-    await assert.rejects(pi.configure('mode', 'full-access'), /HARNESS_CONFIG_UNAVAILABLE/)
   } finally {
     await f.cleanup()
   }

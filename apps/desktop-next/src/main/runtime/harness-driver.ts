@@ -29,7 +29,6 @@ const persistedSession = z.strictObject({
   resume: z.json(),
   native: z.string(),
 })
-const supportsFullAccess = (agent: Agent) => agent === 'codex' || agent === 'claude'
 type Agent = AiHarnessKind
 type ActiveTurn = Pick<HarnessTurn, 'stream' | 'steer' | 'close'> & {
   exportCheckpoint(): PromiseLike<unknown>
@@ -38,7 +37,7 @@ const steering = (agent: Agent) => aiHarnessCapabilities(agent).steer === 'nativ
 
 function permissionModeFor(agent: Agent, value: unknown): 'auto' | 'read-only' | 'full-access' | undefined {
   if (value === 'read-only' || value === 'auto') return value
-  if (value === 'full-access' && supportsFullAccess(agent)) return value
+  if (value === 'full-access') return value
   if (agent === 'codex' && (value === 'agent' || value === 'provider-default')) return 'auto'
   if (agent === 'claude') {
     if (value === 'bypassPermissions' || value === 'bypass-permissions') return 'full-access'
@@ -428,7 +427,7 @@ export class HarnessDriver implements NativeDriver {
       selectOption('mode', 'Permissions', 'mode', this.values.mode === 'auto' ? defaultMode : string(this.values.mode), [
         { value: 'read-only', name: 'Read only' },
         { value: defaultMode, name: 'Ask for approval' },
-        ...(supportsFullAccess(this.agent) ? [{ value: 'full-access', name: 'Full access' }] : []),
+        { value: 'full-access', name: 'Full access' },
       ]),
     ])
   }
