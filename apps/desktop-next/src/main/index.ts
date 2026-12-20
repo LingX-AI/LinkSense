@@ -407,7 +407,7 @@ async function runNextStepSuggestion(
       task_id: input.targetId,
       agent: input.agent,
     }))
-    if (client !== core) return { suggestion: null }
+    if (client !== core || !source.provider_id || !source.model_id) return { suggestion: null }
     const model = await resolveSharedModelConfig(
       capabilityDirs.dataDir,
       input.agent,

@@ -883,13 +883,14 @@ export function App() {
           setCancelling(false)
           setMessages((prev) => applyDone(prev, d, agentRef.current))
           if (d.status === 'done') {
+            const completedAgent = agentRef.current
             window.setTimeout(() => {
               if (taskRef.current !== d.task_id) return
               nextStepSuggestion.request({
                 location: 'local',
                 targetId: d.task_id,
                 turnId: d.message_id,
-                agent: agentRef.current ?? undefined,
+                agent: completedAgent ?? undefined,
               })
             }, 0)
           }
