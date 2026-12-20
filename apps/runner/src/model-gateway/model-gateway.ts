@@ -10,7 +10,9 @@ import { codexPlanToolNames, harnessPlanToolNames } from "../harness/plan-tools.
 import { ClaudeMessage, claudeError, claudeMessagesRequest } from "./claude-messages.js";
 import { UpstreamLatency } from "./latency.js";
 
+import { createOpenAI } from "@ai-sdk/openai";
 import { countTokens } from "gpt-tokenizer/encoding/cl100k_base";
+import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import type { Logger } from "pino";
 import { ProxyAgent } from "proxy-agent";
 import { getProxyForUrl } from "proxy-from-env";
@@ -103,6 +105,10 @@ const responseInterruptSchema = z.strictObject({
 });
 const MODEL_GATEWAY_ENV_KEY = "LINKSENSE_MODEL_GATEWAY_TOKEN";
 const RESPONSE_PATHS = new Set(["/responses", "/v1/responses"]);
+const AI_SDK_LANGUAGE_MODEL_PATHS = new Set([
+  "/v4/ai/language-model",
+  "/v1/v4/ai/language-model",
+]);
 const CHAT_STREAM_USAGE_ENDPOINTS = new Set([
   "https://api.openai.com/v1/chat/completions",
   "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
@@ -1403,11 +1409,12 @@ export class ModelGateway implements ModelGatewayRuntime {
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
     const countOnly = requestUrl.pathname === "/v1/messages/count_tokens";
     const claude = countOnly || requestUrl.pathname === "/v1/messages";
+    const aiSdkLanguageModel = AI_SDK_LANGUAGE_MODEL_PATHS.has(requestUrl.pathname);
     context.claudeMessages = claude;
     if (claude) response.setHeader("request-id", context.requestId);
     if (
       request.method !== "POST" ||
-      (!claude && !RESPONSE_PATHS.has(requestUrl.pathname)) ||
+      (!claude && !aiSdkLanguageModel && !RESPONSE_PATHS.has(requestUrl.pathname)) ||
       (requestUrl.search !== "" && !(claude && requestUrl.search === "?beta=true"))
     ) {
       throw new GatewayHttpError(404, "not_found");
@@ -1442,17 +1449,38 @@ export class ModelGateway implements ModelGatewayRuntime {
     try {
       const raw = await readJsonRequest(request, this.incomingRequestBodyLimit);
       upstreamAbort.controller.signal.throwIfAborted();
-      const requestedModel = stringValue(raw.model);
+      const requestedModel = aiSdkLanguageModel
+        ? singleHeaderValue(request.headers["ai-language-model-id"])
+        : stringValue(raw.model);
+      if (aiSdkLanguageModel && requestedModel === null) {
+        throw new GatewayHttpError(400, "model_provider_invalid_request");
+      }
       let authorizedLease = requestedModel
         ? authorizeModelRequest(
             lease,
             requestedModel,
-            claude ? null : modelTransitionCompactionFromHttpRequest(request.headers, raw),
+            claude || aiSdkLanguageModel
+              ? null
+              : modelTransitionCompactionFromHttpRequest(request.headers, raw),
             context.memoryOperation,
           )
         : null;
       if (!authorizedLease) {
         throw new GatewayHttpError(403, "model_not_authorized");
+      }
+      if (aiSdkLanguageModel) {
+        if (requestedModel === null) {
+          throw new GatewayHttpError(400, "model_provider_invalid_request");
+        }
+        await this.forwardAiSdkLanguageModel(
+          raw,
+          response,
+          upstreamAbort,
+          context,
+          requestedModel,
+          token,
+        );
+        return;
       }
       let body = claude
         ? claudeMessagesRequest(raw, countOnly, lease.toolPolicy === "harness-plan", lease.reasoningEffort)
@@ -1606,6 +1634,33 @@ export class ModelGateway implements ModelGatewayRuntime {
       lease.claudeLifetime?.signal.removeEventListener("abort", abortOnRelease);
       request.off("aborted", abortOnRequest);
       response.off("close", abortOnResponse);
+    }
+  }
+
+  private async forwardAiSdkLanguageModel(
+    raw: JsonObject,
+    response: ServerResponse,
+    abort: ModelGatewayRequestAbort,
+    context: ModelGatewayRequestContext,
+    model: string,
+    token: string,
+  ): Promise<void> {
+    const provider = createOpenAI({
+      apiKey: token,
+      baseURL: this.baseUrl,
+      headers: { "x-linksense-request-id": context.requestId },
+    });
+    const result = await provider(model).doStream({
+      ...(raw as unknown as LanguageModelV4CallOptions),
+      abortSignal: abort.controller.signal,
+    });
+    beginSseResponse(response);
+    try {
+      for await (const part of result.stream) {
+        await writeSseEvent(response, "message", part);
+      }
+    } finally {
+      response.end();
     }
   }
 

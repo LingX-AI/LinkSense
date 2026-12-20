@@ -94,6 +94,7 @@ import { MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
 import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '../../shared/dev-server'
+import { devServerText } from './devServerPresentation'
 import { Menu } from './Menu'
 
 interface Props {
@@ -743,15 +744,13 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
     if (data?.status !== 'running') setStopping(false)
   }, [data?.id, data?.status])
   if (!data) return null
-  const statusLabel = t(`chat.devServer.${devServerStatusKey(data.status)}`, {
-    defaultValue: data.status === 'running' ? 'Running' : data.status === 'failed' ? 'Failed' : 'Stopped',
-  })
+  const statusLabel = devServerText(t, devServerStatusKey(data.status), data.status === 'running' ? 'Running' : data.status === 'failed' ? 'Failed' : 'Stopped')
   const open = () => {
     if (!data.url || !onOpenUrl) return
     void Promise.resolve(onOpenUrl(data.url))
   }
   return (
-    <section className={`dev-server-card dev-server-${data.status}`} aria-label={t('chat.devServer.aria', { defaultValue: 'Development server' })}>
+    <section className={`dev-server-card dev-server-${data.status}`} aria-label={devServerText(t, 'aria', 'Development server')}>
       <div className="dev-server-heading">
         <SquareTerminalIcon size={17} aria-hidden="true" />
         <div className="dev-server-heading-text">
@@ -762,13 +761,13 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
       {data.url ? (
         <code className="dev-server-url">{data.url}</code>
       ) : (
-        <span className="dev-server-no-url">{t('chat.devServer.noUrl', { defaultValue: 'No browser URL was reported. View the server logs below.' })}</span>
+        <span className="dev-server-no-url">{devServerText(t, 'noUrl', 'No browser URL was reported. View the server logs below.')}</span>
       )}
       <div className="dev-server-actions">
         {data.url && onOpenUrl && (
           <button type="button" className="dev-server-action dev-server-open" onClick={open}>
             <ExternalLinkIcon size={14} aria-hidden="true" />
-            {t('chat.devServer.open', { defaultValue: 'Open' })}
+            {devServerText(t, 'open', 'Open')}
           </button>
         )}
         <Menu
@@ -778,21 +777,21 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
           side="bottom"
           trigger={<EllipsisIcon size={17} aria-hidden="true" />}
           triggerClassName="dev-server-more"
-          ariaLabel={t('chat.devServer.actions', { defaultValue: 'Server actions' })}
-          title={t('chat.devServer.actions', { defaultValue: 'Server actions' })}
+          ariaLabel={devServerText(t, 'actions', 'Server actions')}
+          title={devServerText(t, 'actions', 'Server actions')}
           entries={[
             {
               id: 'logs',
               label: logsOpen
-                ? t('chat.devServer.hideLogs', { defaultValue: 'Hide logs' })
-                : t('chat.devServer.viewLogs', { defaultValue: 'View logs' }),
+                ? devServerText(t, 'hideLogs', 'Hide logs')
+                : devServerText(t, 'viewLogs', 'View logs'),
               disabled: !data.logs,
               onSelect: () => setLogsOpen(value => !value),
             },
             { separator: 'dev-server-stop' },
             {
               id: 'stop',
-              label: t('chat.devServer.stop', { defaultValue: 'Stop server' }),
+              label: devServerText(t, 'stop', 'Stop server'),
               danger: true,
               disabled: data.status !== 'running' || !onStop || stopping,
               onSelect: () => {

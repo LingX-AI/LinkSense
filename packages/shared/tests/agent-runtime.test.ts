@@ -14,7 +14,7 @@ describe("optional Agent runtime components", () => {
 
   it.each([
     ["claude", "0.3.257", "2.1.257"],
-    ["ai-sdk", "1.0.6", "7.1.14"],
+    ["ai-sdk", "1.0.8", "7.1.15"],
   ] as const)("requires complete %s metadata when present", (kind, adapter, runtime) => {
     const adapters = { ...agents, [kind]: adapter };
     const runtimes = { ...agents, [kind]: runtime };

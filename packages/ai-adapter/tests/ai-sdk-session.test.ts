@@ -15,22 +15,21 @@ import { openAiSdkSession } from "../src/ai-sdk-session.js";
 const model = "fixture-model";
 const mockState = vi.hoisted(() => ({
   provider: undefined as MockProviderV4 | undefined,
-  calls: [] as unknown[],
 }));
 
-vi.mock("@ai-sdk/openai", () => ({
-  createOpenAI: (options: unknown) => {
-    mockState.calls.push(options);
-    if (mockState.provider === undefined) {
-      throw new Error("No test provider configured");
-    }
-    return mockState.provider;
-  },
-}));
+vi.mock("ai", async () => {
+  const actual = await vi.importActual<typeof import("ai")>("ai");
+  return {
+    ...actual,
+    createGateway: () => {
+      if (mockState.provider === undefined) throw new Error("No test provider configured");
+      return (modelId: string) => mockState.provider!.languageModel(modelId);
+    },
+  };
+});
 
 beforeEach(() => {
   mockState.provider = undefined;
-  mockState.calls.length = 0;
 });
 
 function mockSteps(...steps: (string | Extract<LanguageModelV4StreamPart, { type: "tool-call" }>)[]) {
@@ -117,11 +116,6 @@ it("runs the AI SDK harness with core MCP tools and leaves the global provider u
         },
       },
     })).session;
-    expect(mockState.calls).toEqual([{
-      name: "linksense",
-      baseURL: "http://127.0.0.1:4321/v1",
-      apiKey: token,
-    }]);
     expect(globalThis.AI_SDK_DEFAULT_PROVIDER).toBe(previous);
     await session.stream({
       prompt: "use the core tool",

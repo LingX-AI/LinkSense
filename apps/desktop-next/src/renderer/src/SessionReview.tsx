@@ -5,6 +5,7 @@ import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2,
 import { useTranslation } from 'react-i18next'
 import type { AgentEvent, Message } from '../../shared/protocol'
 import { devServerStatusKey, type DevServerPartData } from '../../shared/dev-server'
+import { devServerText } from './devServerPresentation'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
@@ -162,12 +163,10 @@ function DevelopmentServerEntry({ server, onStop }: { server: DevServerPartData;
   return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
     <SquareTerminal size={14} aria-hidden="true" />
     <bdi title={server.command}>{server.title}</bdi>
-    <small>{t(`chat.devServer.${devServerStatusKey(server.status)}`, {
-      defaultValue: server.status === 'running' ? 'Running' : server.status === 'failed' ? 'Failed' : 'Stopped',
-    })}</small>
+    <small>{devServerText(t, devServerStatusKey(server.status), server.status === 'running' ? 'Running' : server.status === 'failed' ? 'Failed' : 'Stopped')}</small>
     {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
       disabled={stopping} onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
-      {t('chat.devServer.stop', { defaultValue: 'Stop server' })}
+      {devServerText(t, 'stop', 'Stop server')}
     </button>}
     <Icon size={13} aria-hidden="true" />
   </div>

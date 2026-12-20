@@ -4,7 +4,6 @@ import type { ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createAiSdk } from "@ai-sdk/harness-ai-sdk";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
-import { createOpenAI } from "@ai-sdk/openai";
 import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 
 import {
@@ -42,11 +41,6 @@ export async function openAiSdkSession(
   }
 
   const reserveTokens = contextWindow === undefined ? 0 : contextWindow - modelAutoCompactTokenLimitFor(contextWindow);
-  const languageModel = createOpenAI({
-    name: "linksense",
-    baseURL: gatewayBaseUrl,
-    apiKey: gatewayToken,
-  }).languageModel(model);
   const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
     inheritProcessEnvironment: false,
     bashPath: input.host.bashPath,
@@ -64,15 +58,11 @@ export async function openAiSdkSession(
         : ["bash", "readFile", "writeFile", ...Object.keys(mcpTools),
           ...(input.host?.skills?.length ? ["loadSkill"] : [])];
       return new HarnessAgent<HarnessV2, ToolSet>({
-        // Scope even the fallback to this loopback route. Never inherit host Gateway credentials.
-        auth: { mode: "ai-gateway", env: { AI_GATEWAY_BASE_URL: gatewayBaseUrl, AI_GATEWAY_API_KEY: gatewayToken } },
         harness: createAiSdk({
-          prepareStep: () => ({ model: languageModel }),
           ...(contextWindow && {
             compaction: {
               maxContextTokens: contextWindow,
               reserveTokens,
-              // Cap the SDK's default recent history budget for smaller models.
               keepRecentTokens: Math.min(20_000, reserveTokens),
             },
           }),
@@ -86,6 +76,13 @@ export async function openAiSdkSession(
         model,
         ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
         ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
+        auth: {
+          mode: "ai-gateway",
+          env: {
+            AI_GATEWAY_BASE_URL: gatewayBaseUrl,
+            AI_GATEWAY_API_KEY: gatewayToken,
+          },
+        },
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,

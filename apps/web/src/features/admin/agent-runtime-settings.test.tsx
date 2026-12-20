@@ -28,14 +28,14 @@ const latest = {
     ...installed.current.components,
     adapters: {
       ...installed.current.components.adapters,
-      claude: "2.0.6",
-      "ai-sdk": "1.0.6",
+      claude: "2.0.8",
+      "ai-sdk": "1.0.8",
     },
     runtimes: {
       ...installed.current.components.runtimes,
       pi: "1.10.0",
-      claude: "2.1.352",
-      "ai-sdk": "7.1.14",
+      claude: "2.1.353",
+      "ai-sdk": "7.1.15",
     },
   },
 }
@@ -177,13 +177,13 @@ describe("Agent runtime updates", () => {
     expect(table.queryByRole("rowheader", { name: "DeepSeek Harness" })).toBeNull()
     expect(table.getByText("1.10.0")).toBeVisible()
     expect(table.getByRole("rowheader", { name: "Claude Agent" })).toBeVisible()
-    expect(table.getByText("2.1.352")).toBeVisible()
+    expect(table.getByText("2.1.353")).toBeVisible()
     expect(table.getByText("@ai-sdk/harness-claude-code")).toBeVisible()
-    expect(table.getByText("2.0.6")).toBeVisible()
+    expect(table.getByText("2.0.8")).toBeVisible()
     expect(table.getByRole("rowheader", { name: "AI SDK" })).toBeVisible()
-    expect(table.getByText("7.1.14")).toBeVisible()
+    expect(table.getByText("7.1.15")).toBeVisible()
     expect(table.getByText("@ai-sdk/harness-ai-sdk")).toBeVisible()
-    expect(table.getByText("1.0.6")).toBeVisible()
+    expect(table.getByText("1.0.8")).toBeVisible()
     await user.click(
       screen.getByRole("button", { name: i18n.t("admin.agentRuntime.install") })
     )
