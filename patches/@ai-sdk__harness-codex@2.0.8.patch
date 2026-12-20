@@ -1,15 +1,15 @@
 diff --git a/dist/index.js b/dist/index.js
-index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf93b15cc46 100644
+index d0b90a0fbde99ef89692e8b150415f3bc54cfb86..0a776b623199b866a234d00879613dacf5c8f427 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,5 +1,5 @@
  import { HARNESS_V2_QUESTIONS_TOOL, HARNESS_V2_QUESTIONS_TOOL_NAME, HarnessCapabilityUnsupportedError, createEmptyHarnessV2Usage, harnessV2BuiltinTool, mergeHarnessV2Usage } from "@ai-sdk/harness";
--import { createCredentialRequestTransformation, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, harnessStateDirectoryPath, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
-+import { createCredentialRequestTransformation, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
+-import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, harnessStateDirectoryPath, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
++import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
  import { convertUint8ArrayToBase64, isRecord, jsonSchema, safeParseJSON, secureJsonParse } from "@ai-sdk/provider-utils";
  import { spawn } from "node:child_process";
  import { createHash, randomUUID } from "node:crypto";
-@@ -558,35 +558,31 @@ function readCredentialPlaceholder(options) {
+@@ -571,35 +571,31 @@ function readCredentialPlaceholder(options) {
  * Version of Codex that runs in the sandbox. The adapter speaks the
  * app-server protocol of this release.
  */
@@ -24,8 +24,8 @@ index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf9
 -* Bootstrap recipe that prepares a sandbox for Codex. It installs Codex's
 -* official npm package, whose optional dependencies carry the native binary of
 -* the sandbox's platform, then checks that the binary runs.
-+ * LinkSense mounts the pinned Codex binary with its worker. The adapter must
-+ * not install another copy from the network inside the task sandbox.
++* LinkSense mounts the pinned Codex binary with its worker. The adapter must
++* not install another copy from the network inside the task sandbox.
  */
  const CODEX_BOOTSTRAP = {
  	harnessId: "codex",
@@ -44,9 +44,9 @@ index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf9
  /**
 -* Returns the absolute path of the `codex` binary that the bootstrap recipe
 -* installed in a sandbox with the given home directory.
-+ * Uses the worker's pinned executable. `CODEX_BIN` covers both packaged Docker
-+ * workers and developer installations; the packaged default covers Linux
-+ * workers launched without an explicit environment override.
++* Uses the worker's pinned executable. `CODEX_BIN` covers both packaged Docker
++* workers and developer installations; the packaged default covers Linux
++* workers launched without an explicit environment override.
  */
 -function getCodexExecutablePath(options) {
 -	return posix.join(harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }), CODEX_BOOTSTRAP_DIR, "node_modules/.bin/codex");
@@ -57,13 +57,17 @@ index d45fca96a5140746af80deb289efe03fe2e2d881..8d22877c19f8dc4ad809ad17bd392bf9
  }
  //#endregion
  //#region src/codex-builtin-tools.ts
-@@ -1170,3 +1166,3 @@
+@@ -1181,7 +1177,7 @@ function getCodexCommand(options) {
+ 			...disabledFeatures.map((feature) => [`features.${feature}`, false]),
+ 			["features.default_mode_request_user_input", true],
  			["project_root_markers", []],
 -			[`projects.${toToml(workDir)}.trust_level`, "untrusted"],
 +			["projects", { [workDir]: { trust_level: "untrusted" } }],
  			["notify", []],
+ 			["project_doc_max_bytes", 0],
+ 			["log_dir", `${codexHome}/log`]
 diff --git a/src/codex-binary.ts b/src/codex-binary.ts
-index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28fb05334c 100644
+index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..4889a1a1ee34fa3b2481f22435f41ffd0b2d23ca 100644
 --- a/src/codex-binary.ts
 +++ b/src/codex-binary.ts
 @@ -1,12 +1,10 @@
@@ -80,7 +84,7 @@ index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28
  
  /**
   * Directory of the bootstrap recipe, relative to the sandbox's harness state
-@@ -15,41 +13,30 @@ export const CODEX_BINARY_VERSION = '0.172.0';
+@@ -15,41 +13,29 @@ export const CODEX_BINARY_VERSION = '0.172.0';
  export const CODEX_BOOTSTRAP_DIR = '.harness-bootstrap/codex';
  
  /**
@@ -111,11 +115,8 @@ index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28
  };
  
  /**
-- * Returns the absolute path of the `codex` binary that the bootstrap recipe
-- * installed in a sandbox with the given home directory.
-+ * Uses the worker's pinned executable. `CODEX_BIN` covers both packaged Docker
-+ * workers and developer installations; the packaged default covers Linux
-+ * workers launched without an explicit environment override.
+  * Returns the absolute path of the `codex` binary that the bootstrap recipe
+  * installed in a sandbox with the given home directory.
   */
 -export function getCodexExecutablePath(options: {
 +export function getCodexExecutablePath(_options: {
@@ -136,10 +137,15 @@ index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..8de097130673d400e1f11b108d2bcc28
 +    : 'codex';
  }
 diff --git a/src/codex-command.ts b/src/codex-command.ts
+index d02ccdaf3f835f1d019ef9c0230458dc117f84b7..8015f5b3cdaec8efd03f6f89249b713af3136cad 100644
 --- a/src/codex-command.ts
 +++ b/src/codex-command.ts
-@@ -147,3 +147,3 @@
+@@ -145,7 +145,7 @@ export function getCodexCommand(options: {
+     ]),
+     ['features.default_mode_request_user_input', true],
      ['project_root_markers', []],
 -    [`projects.${toToml(workDir)}.trust_level`, 'untrusted'],
 +    ['projects', { [workDir]: { trust_level: 'untrusted' } }],
      ['notify', []],
+     ['project_doc_max_bytes', 0],
+     ['log_dir', `${codexHome}/log`],

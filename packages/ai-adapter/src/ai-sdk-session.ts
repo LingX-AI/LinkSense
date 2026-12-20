@@ -4,7 +4,6 @@ import type { ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createAiSdk } from "@ai-sdk/harness-ai-sdk";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
-import { createOpenAI } from "@ai-sdk/openai";
 
 import {
   openHarnessV2Session,
@@ -39,25 +38,12 @@ export async function openAiSdkSession(
     throw unsupported("An AI SDK planning turn cannot execute a goal");
   }
 
-  const provider = createOpenAI({
-    name: "linksense",
-    baseURL: gatewayBaseUrl,
-    apiKey: gatewayToken,
-  });
-  // AI SDK resolves string models through the default provider in this single-turn child.
-  const previousProvider = globalThis.AI_SDK_DEFAULT_PROVIDER;
-  globalThis.AI_SDK_DEFAULT_PROVIDER = provider;
   const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId);
   return openHarnessV2Session({
     harnessId: "ai-sdk",
     configuration,
     input,
     sandbox,
-    onClose() {
-      if (globalThis.AI_SDK_DEFAULT_PROVIDER === provider) {
-        globalThis.AI_SDK_DEFAULT_PROVIDER = previousProvider;
-      }
-    },
     createAgent(mcpTools, approvalPolicy) {
       const builtinTools = createAiSdkBuiltinTools();
       const activeTools = planning
@@ -74,6 +60,13 @@ export async function openAiSdkSession(
         getSandboxSession: async () => sandbox,
         model,
         reasoning: reasoningEffort,
+        auth: {
+          mode: "ai-gateway",
+          env: {
+            AI_GATEWAY_BASE_URL: gatewayBaseUrl,
+            AI_GATEWAY_API_KEY: gatewayToken,
+          },
+        },
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,

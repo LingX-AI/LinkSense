@@ -1,12 +1,12 @@
 diff --git a/dist/index.js b/dist/index.js
-index c36aed9e7723e91b28bfc4b103a50c17c6f0cb28..bbbeb67eecb59096774ef471cbc2004131f677dd 100644
+index 07a40ee7a52c3c16401ca12a20b3a66b07a3760c..65334a70ceb8f18ffc3e021b74a304c1d317c327 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -2721,6 +2721,7 @@ function applyCustomProviders(options) {
+@@ -2722,6 +2722,7 @@ function applyCustomProviders(options) {
  				provider: providerId,
  				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
  				reasoning: entry.reasoning,
-+			thinkingLevelMap: entry.thinkingLevelMap,
++				thinkingLevelMap: entry.thinkingLevelMap,
  				input: entry.input,
  				cost: entry.cost,
  				contextWindow: entry.contextWindow,
