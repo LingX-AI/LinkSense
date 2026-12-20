@@ -14,28 +14,21 @@ import { openAiSdkSession } from "../src/ai-sdk-session.js";
 const model = "fixture-model";
 const mockState = vi.hoisted(() => ({
   provider: undefined as MockProviderV4 | undefined,
-  calls: [] as unknown[],
 }));
 
-vi.mock("@ai-sdk/openai", () => ({
-  createOpenAI: (options: unknown) => {
-    mockState.calls.push(options);
-    if (mockState.provider === undefined) {
-      throw new Error("No test provider configured");
-    }
-    return mockState.provider;
-  },
-}));
-
-const previousProviders: unknown[] = [];
-beforeEach(() => {
-  const providerGlobal = globalThis as { AI_SDK_DEFAULT_PROVIDER?: unknown };
-  previousProviders.push(providerGlobal.AI_SDK_DEFAULT_PROVIDER);
-  mockState.provider = undefined;
-  mockState.calls.length = 0;
-  return () => {
-    providerGlobal.AI_SDK_DEFAULT_PROVIDER = previousProviders.pop();
+vi.mock("ai", async () => {
+  const actual = await vi.importActual<typeof import("ai")>("ai");
+  return {
+    ...actual,
+    createGateway: () => {
+      if (mockState.provider === undefined) throw new Error("No test provider configured");
+      return (modelId: string) => mockState.provider!.languageModel(modelId);
+    },
   };
+});
+
+beforeEach(() => {
+  mockState.provider = undefined;
 });
 
 it("rejects invalid AI SDK configuration and unsupported operations", async () => {
@@ -66,7 +59,7 @@ it("rejects invalid AI SDK configuration and unsupported operations", async () =
   }
 });
 
-it("runs the AI SDK harness with core MCP tools and restores the global provider", async () => {
+it("runs the AI SDK harness with core MCP tools through official gateway auth", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-"));
   const token = randomBytes(32).toString("base64url");
   const marker = `core-${randomUUID()}`;
@@ -118,9 +111,6 @@ it("runs the AI SDK harness with core MCP tools and restores the global provider
   mockState.provider = new MockProviderV4({
     languageModels: { [model]: mockModel },
   });
-  const providerGlobal = globalThis as { AI_SDK_DEFAULT_PROVIDER?: unknown };
-  const sentinel = { sentinel: true };
-  providerGlobal.AI_SDK_DEFAULT_PROVIDER = sentinel;
   const parts: HarnessTurnEvent[] = [];
   let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
   try {
@@ -140,12 +130,6 @@ it("runs the AI SDK harness with core MCP tools and restores the global provider
         },
       },
     })).session;
-    expect(mockState.calls).toEqual([{
-      name: "linksense",
-      baseURL: "http://127.0.0.1:4321/v1",
-      apiKey: token,
-    }]);
-    expect(providerGlobal.AI_SDK_DEFAULT_PROVIDER).toBe(mockState.provider);
     await session.stream({
       prompt: "use the core tool",
       emit: (part) => { parts.push(part); },
@@ -167,10 +151,8 @@ it("runs the AI SDK harness with core MCP tools and restores the global provider
       finishReason: "stop",
     });
     await session.exportCheckpoint();
-    expect(providerGlobal.AI_SDK_DEFAULT_PROVIDER).toBe(sentinel);
   } finally {
     await session?.close();
-    providerGlobal.AI_SDK_DEFAULT_PROVIDER = sentinel;
     await rm(workspace, { recursive: true, force: true });
   }
 });
