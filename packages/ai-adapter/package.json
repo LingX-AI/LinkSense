@@ -42,6 +42,11 @@
       "types": "./dist/versions.d.ts",
       "import": "./dist/versions.js"
     },
+    "./next-step-suggestion": {
+      "development": "./src/next-step-suggestion.ts",
+      "types": "./dist/next-step-suggestion.d.ts",
+      "import": "./dist/next-step-suggestion.js"
+    },
     ".": {
       "development": "./src/index.ts",
       "types": "./dist/index.d.ts",
