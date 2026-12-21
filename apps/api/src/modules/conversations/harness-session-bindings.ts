@@ -222,7 +222,9 @@ export class HarnessSessionBindingService {
         };
         const result = await tx.harnessSessionBinding.updateMany({
           where: {
-            ...key,
+            conversationId: input.conversationId,
+            runtimeGeneration: input.runtimeGeneration,
+            harness: input.harness,
             revision: existing.revision,
             phase: existing.phase,
           },
@@ -336,7 +338,9 @@ export class HarnessSessionBindingService {
       };
       const result = await tx.harnessSessionBinding.updateMany({
         where: {
-          ...key,
+          conversationId: input.conversationId,
+          runtimeGeneration: input.runtimeGeneration,
+          harness: input.harness,
           revision: existing.revision,
           phase: existing.phase,
           runId: existing.runId,

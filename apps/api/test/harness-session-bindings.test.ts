@@ -133,15 +133,21 @@ class FakePrisma {
         where,
         data,
       }: {
-        where: Parameters<typeof bindingKey>[0] & {
+        where: {
+          conversationId: string;
+          runtimeGeneration: string;
+          harness: string;
           revision: number;
           phase: string;
-          runId: string | null;
+          runId?: string | null;
         };
         data: Partial<BindingRow>;
       }) => {
         this.updateManyCalls.push({ where, data });
-        const key = bindingKey(where);
+        if ("conversationId_runtimeGeneration_harness" in where) {
+          throw new Error("Prisma updateMany does not accept compound unique selectors");
+        }
+        const key = `${where.conversationId}|${where.runtimeGeneration}|${where.harness}`;
         const row = this.bindings.get(key);
         if (
           !row ||
