@@ -386,7 +386,7 @@ export function MessageItem({
             />
           )
         })}
-        {changes.length > 0 && <MessageChanges files={changes} project={projectPath}
+        {!streaming && changes.length > 0 && <MessageChanges files={changes} project={projectPath}
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
           onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
           onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))}
