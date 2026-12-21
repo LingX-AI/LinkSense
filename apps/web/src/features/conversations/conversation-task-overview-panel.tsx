@@ -227,7 +227,7 @@ export function ConversationTaskOverviewPanel({
       <PopoverContent
         ref={panelRef}
         anchor={anchor}
-        portalContainer={workspace}
+        portalContainer={workspace ?? undefined}
         role="region"
         aria-label={t("conversation.taskOverview.title")}
         positionerClassName="z-40"

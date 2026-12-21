@@ -1149,7 +1149,7 @@ describe("office preview annotation batch tray layout", () => {
 describe("conversation execution plan layout", () => {
   it("centers status banners below the top bar", () => {
     const overlayRule = conversationStyles.match(
-      /\.conversation-top-overlay-stack\s*\{([^}]*)\}/u
+      /^\.conversation-top-overlay-stack\s*\{([^}]*)\}/mu
     )?.[1]
     const bannerRule = conversationStyles.match(
       /\.conversation-banner-stack\s*\{([^}]*)\}/u
@@ -1226,7 +1226,7 @@ describe("conversation execution plan layout", () => {
 
   it("stacks multiple top banners without overlap", () => {
     const overlayRule = conversationStyles.match(
-      /\.conversation-top-overlay-stack\s*\{([^}]*)\}/u
+      /^\.conversation-top-overlay-stack\s*\{([^}]*)\}/mu
     )?.[1]
     const bannerRule = conversationStyles.match(
       /\.conversation-banner-stack\s*\{([^}]*)\}/u
