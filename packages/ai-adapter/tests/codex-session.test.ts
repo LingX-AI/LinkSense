@@ -37,6 +37,15 @@ vi.mock("@ai-sdk/harness/agent", () => ({
         fullStream: (async function* () {
           yield { type: "text-delta", id: "answer", text: "codex-answer" };
           yield {
+            type: "finish-step",
+            response: { modelId: "provider-reported-alias" },
+            usage: {
+              inputTokens: 2, outputTokens: 1, raw: { totalTokens: 4, apiKey: "unexpected-private-field" },
+              inputTokenDetails: { cacheReadTokens: 1 },
+              outputTokenDetails: { reasoningTokens: 1 },
+            },
+          };
+          yield {
             type: "finish",
             finishReason: "stop",
             rawFinishReason: "stop",
@@ -93,6 +102,7 @@ it("runs the official Codex V2 harness with gateway auth, tools, and steering", 
     session = (await openCodexSession(input(workspace, {
       contextWindow: 100000,
       toolEnvironment: { PATH: "/usr/bin:/bin", BASH_ENV: "/tmp/bash-env" },
+      host: { tools: {}, environment: {}, imageInput: true, approve: async () => false },
     }))).session;
     const agent = mockState.agentOptions as {
       auth: unknown;
@@ -129,6 +139,11 @@ it("runs the official Codex V2 harness with gateway auth, tools, and steering", 
       id: "answer",
       delta: "codex-answer",
     });
+    expect(parts).toContainEqual({
+      type: "usage", inputTokens: 2, outputTokens: 1,
+      cachedInputTokens: 1, reasoningOutputTokens: 1, requestTotalTokens: 4,
+    });
+    expect(JSON.stringify(parts)).not.toMatch(/provider-reported-alias|unexpected-private-field/u);
     expect(await session.exportCheckpoint()).toMatchObject({
       harnessId: "codex",
       data: { runId: "codex-run", data: { cursor: 1 } },

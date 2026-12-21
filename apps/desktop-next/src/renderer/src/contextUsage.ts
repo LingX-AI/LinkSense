@@ -1,6 +1,8 @@
+import type { ModelPreference } from '@linksense/shared'
 import { z } from 'zod'
 import {
-  claudeContextUsageSchema, contextCompactedEvent, contextCompactedSchema, type ContextDetails,
+  contextBreakdownSchema, contextCompactedEvent, contextCompactedSchema, contextUsageEvent,
+  contextUsageSchema, type ContextDetails, type ContextUsage,
 } from '../../shared/context-usage.ts'
 import type { AgentEvent, AgentId, Message } from '../../shared/protocol'
 
@@ -12,21 +14,16 @@ const codexUsageSchema = z.object({
     modelContextWindow: contextWindow.nullish().catch(null),
   }),
 })
-const breakdownSchema = z.object({
-  inputTokens: tokenCount,
-  cachedInputTokens: tokenCount,
-  outputTokens: tokenCount,
-  reasoningOutputTokens: tokenCount,
-}).refine(usage => usage.cachedInputTokens <= usage.inputTokens &&
-  usage.reasoningOutputTokens <= usage.outputTokens)
 const acpUsageSchema = z.object({ used: tokenCount, size: contextWindow })
 
-export type ContextUsage = Readonly<{
-  usedTokens: number
-  modelContextWindow: number | null
-  breakdown: Readonly<z.infer<typeof breakdownSchema>> | null
-  details?: ContextDetails
-}>
+export type { ContextUsage }
+export type ContextModel = Pick<ModelPreference['models'][number], 'id' | 'display_name' | 'context_window'>
+
+export function contextUsageCapacity(usage: ContextUsage, catalog?: readonly ContextModel[]) {
+  const model = usage.model ? catalog?.find(candidate => candidate.id === usage.model) : undefined
+  const total = usage.modelContextWindow ?? model?.context_window
+  return { modelName: model?.display_name ?? usage.model, total: total && total > 0 ? total : null }
+}
 
 export type ContextPanelRow = ContextDetails['categories'][number] | {
   id: 'used' | 'input' | 'cached' | 'output' | 'reasoning'
@@ -34,16 +31,17 @@ export type ContextPanelRow = ContextDetails['categories'][number] | {
   tokens: number
 }
 
-export function contextPanelRows(usage: ContextUsage, total: number): ContextPanelRow[] {
+export function contextPanelRows(usage: ContextUsage, total: number | null): ContextPanelRow[] {
   const categories = usage.details?.categories ?? []
   const used: ContextPanelRow[] = categories.filter(row => row.kind === 'used' && row.tokens > 0)
     .sort((left, right) => right.tokens - left.tokens)
   if (!used.length) {
     const counts = usage.breakdown
     if (counts) {
+      const cached = counts.cachedInputTokens ?? 0
       used.push(
-        { id: 'input', kind: 'used', tokens: counts.inputTokens - counts.cachedInputTokens },
-        { id: 'cached', kind: 'used', tokens: counts.cachedInputTokens },
+        { id: 'input', kind: 'used', tokens: counts.inputTokens - cached },
+        { id: 'cached', kind: 'used', tokens: cached },
         { id: 'output', kind: 'used', tokens: counts.outputTokens },
       )
       if (counts.reasoningOutputTokens) {
@@ -51,16 +49,16 @@ export function contextPanelRows(usage: ContextUsage, total: number): ContextPan
       }
     } else used.push({ id: 'used', kind: 'used', tokens: usage.usedTokens })
   }
-  const attributed = used.reduce((sum, row) => sum + row.tokens, 0)
+  const attributed = used.reduce((sum, row) => row.kind === 'used' ? sum + row.tokens : sum, 0)
   if (attributed < usage.usedTokens) {
     used.push({ id: 'other', kind: 'used', tokens: usage.usedTokens - attributed })
   }
   const buffers = categories.filter(row => row.kind === 'buffer' && row.tokens > 0)
   const reserved = buffers.reduce((sum, row) => sum + row.tokens, 0)
-  const free = categories.find(row => row.kind === 'free') ?? {
+  const free = total === null ? [] : [categories.find(row => row.kind === 'free') ?? {
     id: 'free_space' as const, kind: 'free' as const, tokens: Math.max(0, total - usage.usedTokens - reserved),
-  }
-  return [...used.filter(row => row.tokens > 0 || row.id === 'used'), ...buffers, free,
+  }]
+  return [...used.filter(row => row.tokens > 0 || row.id === 'used'), ...buffers, ...free,
     ...categories.filter(row => row.kind === 'deferred' && row.tokens > 0)]
 }
 
@@ -71,12 +69,12 @@ export function readCodexContextUsage(data: unknown): ContextUsage | null {
   return {
     usedTokens: last.totalTokens,
     modelContextWindow: modelContextWindow ?? null,
-    breakdown: breakdownSchema.safeParse(last).data ?? null,
+    breakdown: contextBreakdownSchema.safeParse(last).data ?? null,
   }
 }
 
 export function isContextUsageEvent(kind: string): boolean {
-  return kind === 'usage.updated' || kind === 'usage_update' || kind === 'context.usage' || kind === contextCompactedEvent
+  return kind === 'usage.updated' || kind === 'usage_update' || kind === contextUsageEvent || kind === contextCompactedEvent
 }
 
 function readLocalContextUsage(agent: AgentId, kind: string, data: unknown): ContextUsage | null {
@@ -85,10 +83,7 @@ function readLocalContextUsage(agent: AgentId, kind: string, data: unknown): Con
     const { data: usage } = acpUsageSchema.safeParse(data)
     return usage ? { usedTokens: usage.used, modelContextWindow: usage.size, breakdown: null } : null
   }
-  if (kind === 'context.usage' && agent === 'claude') {
-    const { data: usage } = claudeContextUsageSchema.safeParse(data)
-    return usage ? { ...usage, breakdown: null } : null
-  }
+  if (kind === contextUsageEvent) return contextUsageSchema.safeParse(data).data ?? null
   return null
 }
 

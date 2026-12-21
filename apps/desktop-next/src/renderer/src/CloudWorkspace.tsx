@@ -316,13 +316,15 @@ export function CloudWorkspace({
         : selectionRequired
           ? t('cloud.blocker.selectHarness')
           : null
-  const showModels = visible && cloudTasksAvailable && !selectionRequired && !detailLoading && !modelLocked
+  const canReadModels = visible && cloudTasksAvailable && !selectionRequired && !detailLoading
+  const showModels = canReadModels && !modelLocked
   const models = useCloudModelPreference({
     harness,
     accountScope: connectionScope,
     conversationId: selectedId,
-    enabled: showModels,
+    enabled: canReadModels,
     locked: modelLocked,
+    readContextWindow: modelLocked && !!transcript.contextUsage?.model && transcript.contextUsage.modelContextWindow === null,
     busy: sending,
   })
   const { isSaving: isSavingModel } = models
@@ -1564,7 +1566,7 @@ export function CloudWorkspace({
                     modelRequired={needsModel}
                     checkingModel={checkingModel}
                     contextIndicator={selectedId && <ContextUsageIndicator usage={transcript.contextUsage}
-                      catalogWindow={sessionModel?.context_window} onOpenUsage={onOpenUsage}
+                      catalog={models.catalog} onOpenUsage={onOpenUsage}
                       lastCompactedAt={transcript.contextCompactedAt} />}
                     sessionContext={selectedId === null && !detailLoading && !sending ? (
                       <>

@@ -35,7 +35,7 @@ import {
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
-import type { HarnessToolApproval, HarnessTurn } from "./harness-v2-session.js";
+import type { HarnessToolApproval, HarnessTurn, HarnessTurnEvent } from "./harness-v2-session.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
 import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
@@ -139,6 +139,17 @@ const nativeHeaderSchema = z.looseObject({
   delegationDepth: z.literal(0),
 });
 
+const dshContextUpdateSchema = z.object({
+  sessionUpdate: z.literal("usage_update"),
+  used: z.int().nonnegative(),
+  size: z.int().positive(),
+});
+
+export function readDshContextUsage(value: unknown): Extract<HarnessTurnEvent, { type: "context-usage" }> | null {
+  const update = dshContextUpdateSchema.safeParse(value).data;
+  return update ? { type: "context-usage", usedTokens: update.used, modelContextWindow: update.size } : null;
+}
+
 // The ACP adapter still speaks V1. Keep that protocol inside the DSH integration.
 export async function openDshTurn(input: OpenDshSessionInput) {
   const approval = input.approveTool && await serveToolApproval(input.approveTool, input.signal);
@@ -168,6 +179,12 @@ export async function openDshTurn(input: OpenDshSessionInput) {
                 break;
               case "tool-result":
                 emit({ ...part, isError: part.isError === true });
+                break;
+              case "raw":
+                if (approval) {
+                  const contextUsage = readDshContextUsage(part.rawValue);
+                  if (contextUsage) emit(contextUsage);
+                }
                 break;
               case "finish-step":
                 if (approval) emit({
@@ -632,7 +649,8 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
-  const reasoningEfforts = settings.desktopApproval && reasoningEffort === undefined
+  const desktop = settings.desktopApproval !== undefined;
+  const reasoningEfforts = desktop && reasoningEffort === undefined
     ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
@@ -651,6 +669,8 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       "llm",
       "session-data-persisted",
       "session-projection",
+      // ACP only reports context usage when the native meter is mounted.
+      ...(desktop ? ["token-meter"] : []),
       "agent",
       "system-prompt",
       "tools",
@@ -715,7 +735,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
     {
       id: "acp",
       name: "@deepseek-ai/dsh-acp",
-      inject: ["acpAppStartup", "linksenseModes"],
+      inject: ["acpAppStartup", "linksenseModes", ...(desktop ? ["tokenMeter"] : [])],
       config: { provider: providerName, model, streamAssistantText: true },
     },
   ] }]);

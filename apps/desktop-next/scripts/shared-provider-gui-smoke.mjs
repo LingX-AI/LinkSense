@@ -82,6 +82,7 @@ function chatReply(text, toolName, toolInput) {
   const chunk = (delta, finish_reason = null) => 'data: ' + JSON.stringify({
     id: 'chatcmpl-fixture', object: 'chat.completion.chunk', created: 1, model: modelId,
     choices: [{ index: 0, delta, finish_reason }],
+    ...(finish_reason && { usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
   }) + '\n\n'
   return chunk({ role: 'assistant' }) +
     (toolName ? chunk({ tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
@@ -116,7 +117,7 @@ const server = createServer(async (request, response) => {
       })
       if (url.pathname === '/api/v1/me/model-preference') return json({
         configured: true, default_model: modelId, selected_model: modelId, selected_reasoning_effort: 'medium',
-        models: [{ id: modelId, display_name: 'Shared fixture', enabled: true,
+        models: [{ id: modelId, display_name: 'Shared fixture', enabled: true, context_window: 200000,
           supported_reasoning_efforts: ['medium', 'high'], default_reasoning_effort: 'medium' }],
       })
       if (url.pathname === '/api/v1/desktop/local-model/grant') {
@@ -137,7 +138,7 @@ const server = createServer(async (request, response) => {
   }
   if (url.pathname.endsWith('/models')) {
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-      data: [{ id: modelId, name: 'Shared fixture' }],
+      data: [{ id: modelId, name: 'Shared fixture', contextWindow: 200000 }],
     }))
   }
   if (url.pathname.endsWith('/count_tokens')) {
@@ -246,7 +247,7 @@ try {
     localStorage.setItem('linksense.language', 'en-US')
     localStorage.setItem('linksense.providers.enabled', JSON.stringify(Object.fromEntries(agents.map(agent => [agent, true]))))
     localStorage.setItem('linksense.providers.default', agents[0])
-    const models = [{ id: modelId, name: 'Shared fixture' }]
+    const models = [{ id: modelId, name: 'Shared fixture', contextWindow: 200000 }]
     return window.linksense.saveModelProviders({ activeId: 'b', providers: [
       { id: 'b', name: 'Gateway B', apiKey: key, baseUrl: origin + '/b/v1', protocol,
         defaultModel: 'alternate-fixture', models: [{ id: 'alternate-fixture', name: 'Alternate fixture',
@@ -351,6 +352,15 @@ try {
     const history = await completedHistory(page, task.id, 2)
     assert.ok(history.at(-1).parts.some(part => part.type === 'text' && part.text === 'shared-complete-' + agent))
     const parts = history.at(-1).parts
+    const reading = parts.findLast(part => part.type === 'event' && part.kind === 'context.usage')?.data
+    assert.equal(reading?.model, modelId, 'Context belongs to the model that ran for ' + agent)
+    assert.equal(reading.measurementMethod, agent === 'dsh' ? 'estimated' : 'provider')
+    if (agent !== 'dsh') {
+      assert.equal(reading.usedTokens, protocol === 'responses' ? 12 : 25, 'Last request, excluding earlier tool calls')
+      assert.equal(reading.modelContextWindow, 200000)
+    }
+    await page.locator('.composer-context-agent img[data-agent="' + agent + '"]').waitFor()
+    await page.locator('.context-usage-trigger').waitFor()
     assert.equal(parts.some(part => part.type === 'event' && part.kind === 'turn.steering' && part.data === true),
       agent !== 'dsh', 'Ordinary turn steering capability for ' + agent)
     if (readResults.has(agent)) {
@@ -428,6 +438,7 @@ try {
       const task_id = 'legacy-' + agent
       await reopened.locator('.sidebar .nav-item').filter({ hasText: task_id }).click()
       await reopened.getByText('shared-complete-' + agent, { exact: true }).first().waitFor()
+      await reopened.locator('.context-usage-trigger').waitFor()
       await reopened.locator('.pill-model').filter({ hasText: 'Shared fixture' }).filter({ hasText: providerName }).waitFor()
       await reopened.locator('.composer-command-input [role="textbox"]').fill('shared-provider-fixture-' + agent + ' resumed-' + agent)
       await reopened.locator('.composer-area .send:enabled').click()

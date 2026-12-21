@@ -20,6 +20,7 @@ import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../loca
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
 import { outputTokenCountSchema, turnOutputEvent, turnUsageEvent } from '../../shared/output-sample.ts'
+import { contextBreakdownSchema, contextUsageEvent } from '../../shared/context-usage.ts'
 import { toolOutputText } from '../../shared/tool-output.ts'
 import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPermissionMode, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
@@ -341,7 +342,13 @@ export class HarnessDriver implements NativeDriver {
           // A mode change applies to the next prompt. Only the open turn can grant steering.
           if (turn.steer && steering(this.agent)) this.sink.event(turnSteeringEvent, true)
         } else if (event.type === 'finish') finishReason = event.finishReason
-        else if (event.type === 'usage') {
+        else if (event.type === 'context-usage') {
+          // DSH measures its live context with a provider baseline and heuristic deltas.
+          this.sink.event(contextUsageEvent, {
+            usedTokens: event.usedTokens, modelContextWindow: event.modelContextWindow,
+            model: provider.defaultModel, measurementMethod: 'estimated',
+          })
+        } else if (event.type === 'usage') {
           const output = outputTokenCountSchema.safeParse(event.outputTokens)
           const input = outputTokenCountSchema.safeParse(event.inputTokens)
           const cached = outputTokenCountSchema.safeParse(event.cachedInputTokens)
@@ -354,8 +361,20 @@ export class HarnessDriver implements NativeDriver {
           if (input.success) { inputTokens += input.data; hasInputTokens = true }
           if (cached.success) { cachedInputTokens += cached.data; hasCachedInputTokens = true }
           if (cacheWrite.success) { cacheWriteTokens += cacheWrite.data; hasCacheWriteTokens = true }
-          if (input.success && output.success && model?.contextWindow) {
-            this.sink.event('usage_update', { used: input.data + output.data, size: model.contextWindow })
+          if (input.success && output.success && input.data > 0) {
+            const used = outputTokenCountSchema.safeParse(event.requestTotalTokens ?? input.data + output.data)
+            if (used.success) {
+              // This turn keeps its authorized model even if a reply uses a provider alias.
+              this.sink.event(contextUsageEvent, {
+                usedTokens: used.data, modelContextWindow: model?.contextWindow ?? null,
+                model: provider.defaultModel, request: true, measurementMethod: 'provider',
+                breakdown: contextBreakdownSchema.safeParse({
+                  inputTokens: input.data, outputTokens: output.data,
+                  ...(cached.success && { cachedInputTokens: cached.data }),
+                  ...(event.reasoningOutputTokens !== undefined && { reasoningOutputTokens: event.reasoningOutputTokens }),
+                }).data ?? null,
+              })
+            }
           }
           if (output.success || input.success || cached.success || cacheWrite.success) {
             this.sink.event(turnUsageEvent, {

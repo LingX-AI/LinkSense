@@ -811,6 +811,29 @@ mod tests {
                 Some("alternate")
             );
             assert!(conn.live.lock().unwrap().is_some());
+            let usage = json!({
+                "model": "original", "usedTokens": 52_000, "modelContextWindow": 200_000,
+                "request": true, "measurementMethod": "provider",
+                "breakdown": { "inputTokens": 40_000, "cachedInputTokens": 10_000, "outputTokens": 12_000 }
+            });
+            conn.on_native(
+                "runtime.event",
+                json!({ "type": "context.usage", "data": usage }),
+            );
+            loop {
+                let event: Value = serde_json::from_str(&notices.recv().await.unwrap()).unwrap();
+                if event["method"] == "chat.update" {
+                    assert_eq!(event["params"]["part"]["kind"], "context.usage");
+                    assert_eq!(event["params"]["part"]["data"], usage);
+                    break;
+                }
+            }
+            let history = ctx.store.list_messages(&task.id).unwrap();
+            let expected = Part::Event {
+                kind: "context.usage".into(),
+                data: usage,
+            };
+            assert!(history.iter().any(|message| message.parts.contains(&expected)));
 
             drop(config("mode", "full-access"));
             let rejected = config("mode", "read-only");

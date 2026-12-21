@@ -295,6 +295,29 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.deepEqual(errors, [])
 })
 
+test('Pi context uses the historical model window in a fixed-model task and keeps estimates legible without a window', async t => {
+  const { app, page, open, errors } = await startPreview(t)
+  const fixture = 'server=pi&legacy&request-usage'
+  await open(fixture)
+  await page.getByRole('button', { name: 'Last request · 52k / 200k (26%) · Provider-reported' }).click()
+  const context = page.getByRole('dialog', { name: 'Last request', exact: true })
+  await context.getByText('Historical model · Provider-reported', { exact: true }).waitFor()
+  await context.getByText('Cached input', { exact: true }).waitFor()
+  assert.equal(await page.locator('.pill-model').count(), 0)
+  await open(fixture + '&missing-context-window')
+  const window = await app.browserWindow(page)
+  await window.evaluate(win => win.setSize(730, 650))
+  await page.getByRole('button', { name: 'Last request · 52k tokens · Estimated' }).click()
+  await context.getByText('retired-model · Estimated', { exact: true }).waitFor()
+  assert.equal(await context.getByText('Free space').count(), 0)
+  assert.doesNotMatch(await context.innerText(), /%/u)
+  assert.ok(await context.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    return bounds.left >= 0 && bounds.right <= innerWidth
+  }))
+  assert.deepEqual(errors, [])
+})
+
 test('cloud review waits for a turn’s final changes and exports persisted history', async t => {
   const { page, open, errors } = await startPreview(t)
   const dock = page.locator('.workspace-shell > .docked-review')

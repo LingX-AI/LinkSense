@@ -247,7 +247,9 @@ const api = {
       configured: true, selected_model: 'preview', default_model: 'preview', selected_reasoning_effort: 'medium',
       models: [{ id: 'preview', display_name: 'Preview', enabled: true, context_window: 128000,
         supported_reasoning_efforts: [query.has('minimal') ? 'minimal' : 'medium'],
-        default_reasoning_effort: query.has('minimal') ? 'minimal' : 'medium' }],
+        default_reasoning_effort: query.has('minimal') ? 'minimal' : 'medium' },
+      ...(query.has('request-usage') ? [{ id: 'historical', display_name: 'Historical model', enabled: true,
+        context_window: 200_000, supported_reasoning_efforts: ['medium'], default_reasoning_effort: 'medium' }] : [])],
     },
   }),
   linksenseCloudList: async () => ({
@@ -269,12 +271,25 @@ const api = {
         turn_outputs: [{ turn_id: turnId, output_tokens: '42' }] }
       : null
   },
-  linksenseCloudGet: async (id: string) => id === conversationId ? query.has('review-history') ? reviewDetail : detail : {
-    ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [],
-    turns: detail.turns.map(turn => ({
-      ...turn, conversation_id: secondId, status: 'running', completed_at: null,
-      collaboration_mode: query.has('plan') ? 'plan' : 'default',
-    })),
+  linksenseCloudGet: async (id: string) => {
+    if (id !== conversationId) return {
+      ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], modelContextUsage: null,
+      turns: detail.turns.map(turn => ({
+        ...turn, conversation_id: secondId, status: 'running', completed_at: null,
+        collaboration_mode: query.has('plan') ? 'plan' : 'default',
+      })),
+    }
+    if (!query.has('request-usage')) return query.has('review-history') ? reviewDetail : detail
+    const missingModel = query.has('missing-context-window')
+    return {
+      ...detail, conversation: { ...detail.conversation, ai_harness: assigned, modelLocked: true },
+      modelContextUsage: {
+        model: missingModel ? 'retired-model' : 'historical',
+        measurementMethod: missingModel ? 'estimated' : 'provider',
+        modelContextWindow: null, usedTokens: 52_000, updatedAt: '2026-12-10T11:56:00.000Z',
+        breakdown: { inputTokens: 40_000, cachedInputTokens: 10_000, outputTokens: 12_000, reasoningOutputTokens: 2_000 },
+      },
+    }
   },
   linksenseCloudInspectFile: async () => ({
     name: report.filename, extension: 'md', content: '# Reviewed desktop design',

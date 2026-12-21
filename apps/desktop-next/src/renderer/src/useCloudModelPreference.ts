@@ -9,11 +9,13 @@ interface CloudModelView {
   conversationId: string | null
   enabled: boolean
   locked: boolean
+  readContextWindow?: boolean
   busy?: boolean
 }
 
 export interface CloudModelPreference {
   preference: ModelPreference | null
+  catalog?: ModelPreference['models']
   loading: boolean
   saving: boolean
   error: 'load' | 'save' | 'denied' | null
@@ -30,7 +32,8 @@ interface ScopedPreference {
 }
 
 export function cloudModelTarget(view: CloudModelView): LinkSenseCloudModelTarget | null {
-  if (!view.accountScope || !view.enabled || view.locked) return null
+  if (!view.accountScope || !view.enabled ||
+      (view.locked && (!view.conversationId || !view.readContextWindow))) return null
   return { accountScope: view.accountScope, conversationId: view.conversationId }
 }
 
@@ -51,12 +54,12 @@ export function cloudModelSelection(
 }
 
 export function useCloudModelPreference({
-  accountScope, conversationId, enabled, locked, harness, busy = false,
+  accountScope, conversationId, enabled, locked, readContextWindow, harness, busy = false,
 }: CloudModelView): CloudModelPreference {
   // Identity changes on every transition, including A → B → A. Late results
   // cannot be displayed in a different account, task, or fresh draft.
-  const target = useMemo(() => cloudModelTarget({ accountScope, conversationId, enabled, locked }),
-    [accountScope, conversationId, enabled, locked, harness])
+  const target = useMemo(() => cloudModelTarget({ accountScope, conversationId, enabled, locked, readContextWindow }),
+    [accountScope, conversationId, enabled, locked, readContextWindow, harness])
   const active = useRef<LinkSenseCloudModelTarget | null>(null)
   const pending = useRef<LinkSenseCloudModelTarget | null>(null)
   const generation = useRef(0)
@@ -97,7 +100,7 @@ export function useCloudModelPreference({
   }, [target, reload])
 
   const select = useCallback(async (modelId: string, effort?: ReasoningEffort): Promise<boolean> => {
-    if (busy || !target || active.current !== target || isSaving()) return false
+    if (locked || busy || !target || active.current !== target || isSaving()) return false
     const selection = cloudModelSelection(preference, modelId, effort)
     if (!selection) return false
     ++generation.current
@@ -119,10 +122,10 @@ export function useCloudModelPreference({
     } finally {
       if (pending.current === target) pending.current = null
     }
-  }, [target, preference, raw, busy, isSaving])
+  }, [target, preference, raw, locked, busy, isSaving])
 
   return {
-    preference, loading: target !== null && current === null,
+    preference, catalog: raw?.models, loading: target !== null && current === null,
     saving: current?.saving ?? false, error: current?.error ?? null, select, reload, isSaving,
   }
 }

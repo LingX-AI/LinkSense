@@ -5885,6 +5885,7 @@ body.workbench-resize-active * {
   color: var(--text-tertiary);
   font-size: 10.5px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .context-usage-breakdown {
   display: flex;

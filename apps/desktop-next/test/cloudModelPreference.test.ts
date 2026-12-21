@@ -96,6 +96,8 @@ test('hidden, signed-out and locked views have no preference target and never fa
   assert.deepEqual(cloudModelTarget({ ...view, conversationId: null }), draft)
   assert.equal(cloudModelTarget({ ...view, enabled: false }), null)
   assert.equal(cloudModelTarget({ ...view, locked: true }), null)
+  assert.deepEqual(cloudModelTarget({ ...view, locked: true, readContextWindow: true }), task)
+  assert.equal(cloudModelTarget({ ...view, conversationId: null, locked: true, readContextWindow: true }), null)
   assert.equal(cloudModelTarget({ ...view, accountScope: null }), null)
 })
 

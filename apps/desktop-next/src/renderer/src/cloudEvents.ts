@@ -164,12 +164,12 @@ function turnReply(
   return message
 }
 
-function cloudUsageReading(event: ConversationEvent) {
+function cloudUsageReading(event: ConversationEvent, model?: string | null) {
   if (event.event_type !== 'thread/tokenUsage/updated' || event.visibility === 'internal_sanitized' || !event.turn_id) return null
   const contextUsage = readCodexContextUsage(event.payload.params)
   if (contextUsage === null) return null
   return {
-    contextUsage,
+    contextUsage: { ...contextUsage, ...(model && { model }) },
     contextUsageCursor: { sequence: event.sequence_no, observedAt: Date.parse(event.created_at) },
   }
 }
@@ -219,7 +219,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
         event.visibility === 'internal_sanitized') continue
     if (event.event_type === 'thread/tokenUsage/updated') {
       if (harness !== 'codex' || turns.get(event.turn_id)?.conversation_id !== conversationId) continue
-      const reading = cloudUsageReading(event)
+      const reading = cloudUsageReading(event, turns.get(event.turn_id)?.model)
       if (reading && isNewerContextReading(reading.contextUsageCursor, lastContextReading?.contextUsageCursor)) {
         lastContextReading = reading
       }
@@ -318,7 +318,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     messages.sort((a, b) => (turns.get(a.cloudTurnId ?? '')?.sequence_no ?? 0) -
       (turns.get(b.cloudTurnId ?? '')?.sequence_no ?? 0))
   }
-  const snapshot = harness === 'codex' ? detail.modelContextUsage : null
+  const snapshot = detail.modelContextUsage
   let contextUsage: ContextUsage | null = lastContextReading?.contextUsage ?? null
   let contextUsageCursor: ContextUsageCursor | null = lastContextReading?.contextUsageCursor ?? null
   // The snapshot covers durable usage whose native event has not arrived yet
@@ -326,7 +326,12 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   if (snapshot) {
     const observedAt = Date.parse(snapshot.updatedAt)
     if (Number.isFinite(observedAt) && (!contextUsageCursor || observedAt > contextUsageCursor.observedAt)) {
-      contextUsage = { usedTokens: snapshot.usedTokens, modelContextWindow: snapshot.modelContextWindow, breakdown: null }
+      const { model, measurementMethod, breakdown, usedTokens, modelContextWindow } = snapshot
+      const request = harness !== 'codex' || model !== undefined || measurementMethod !== undefined || breakdown != null
+      contextUsage = {
+        usedTokens, modelContextWindow, breakdown: breakdown ?? null,
+        ...(model && { model }), ...(measurementMethod && { measurementMethod }), ...(request && { request: true }),
+      }
       contextUsageCursor = { sequence: null, observedAt }
     }
   }
@@ -334,7 +339,11 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   if (previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
       previous.contextUsage && previous.contextUsageCursor &&
       (!contextUsageCursor || !isNewerContextReading(contextUsageCursor, previous.contextUsageCursor))) {
-    contextUsage = previous.contextUsage
+    // Details can name the settled model for a native reading that arrived before its turn.
+    if (contextUsageCursor?.sequence != null && contextUsageCursor.sequence === previous.contextUsageCursor.sequence &&
+        contextUsage?.model && !previous.contextUsage.model) {
+      contextUsage = { ...previous.contextUsage, model: contextUsage.model }
+    } else contextUsage = previous.contextUsage
     contextUsageCursor = previous.contextUsageCursor
   }
   return {
@@ -685,7 +694,7 @@ export function applyCloudEvent(
   if (event.event_type === 'thread/tokenUsage/updated') {
     if (transcript.conversationId !== event.conversation_id ||
         (transcript.harness ?? DEFAULT_AI_HARNESS) !== 'codex') return transcript
-    const reading = cloudUsageReading(event)
+    const reading = cloudUsageReading(event, transcript.turns?.find(turn => turn.id === event.turn_id)?.model)
     return reading && isNewerContextReading(reading.contextUsageCursor, transcript.contextUsageCursor)
       ? { ...transcript, ...reading }
       : transcript

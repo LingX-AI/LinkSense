@@ -243,6 +243,16 @@ test('cloud detail projects optional context usage without invalidating legacy o
   assert.equal((await client.get(conversationId)).modelContextUsage, null)
   modelContextUsage = { ...snapshot, model_context_window: null }
   assert.equal((await client.get(conversationId)).modelContextUsage?.modelContextWindow, null)
+  modelContextUsage = {
+    ...snapshot, used_tokens: 52_000, model_context_window: null,
+    model: 'model-a', measurement_method: 'provider',
+    input_tokens: 40_000, cached_input_tokens: 10_000, output_tokens: 12_000, reasoning_output_tokens: 2_000,
+  }
+  assert.deepEqual((await client.get(conversationId)).modelContextUsage, {
+    usedTokens: 52_000, modelContextWindow: null, updatedAt: snapshot.updated_at,
+    model: 'model-a', measurementMethod: 'provider',
+    breakdown: { inputTokens: 40_000, cachedInputTokens: 10_000, outputTokens: 12_000, reasoningOutputTokens: 2_000 },
+  })
 })
 
 test('the persisted harness survives list, create, detail and read receipts, including legacy snapshots', async () => {

@@ -268,7 +268,9 @@ after building to exercise this flow with an isolated home and local MCP fixture
   linked MCP tools keep their own authorization checks. Approve commands only
   in trusted workspaces. Local tools run as the desktop user.
 - The composer shows controls supported by the selected agent. Usage appears
-  when the runtime reports it. Manual compaction is unavailable in Harness V2.
+  when the runtime reports it. The context indicator uses the model from the
+  measured request. If the context window is unknown it shows only the token
+  count. Estimates are labeled. Manual compaction is unavailable in Harness V2.
   Completed checkpoints are encrypted in the desktop data directory and
   removed with their task. Sessions without a compatible checkpoint use the
   stored conversation for the next turn.

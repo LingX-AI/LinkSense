@@ -14,10 +14,12 @@ import {
   DEFAULT_AI_HARNESS,
   threadGoalSchema,
   knowledgeBaseIdsSchema,
+  modelIdentifierSchema,
   pendingRequestSchema,
   priorityCapabilityIdsSchema,
   sideChatSchema,
   sideChatSelectionSchema,
+  usageMeasurementMethodSchema,
   type ConversationUserInputResponse,
   type ConversationEvent,
   type ConversationSessionStats,
@@ -27,6 +29,7 @@ import { openAsBlob } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
+import { contextBreakdownSchema } from '../shared/context-usage.ts'
 import { sideChatReplyLimit, type SideChatRequest } from '../shared/side-chat.ts'
 
 import {
@@ -86,6 +89,12 @@ const conversationDetailSchema = z
       used_tokens: z.int().nonnegative(),
       model_context_window: z.int().nonnegative().nullable(),
       updated_at: z.iso.datetime({ offset: true }),
+      model: modelIdentifierSchema.optional().catch(undefined),
+      measurement_method: usageMeasurementMethodSchema.optional().catch(undefined),
+      input_tokens: z.int().nonnegative().optional().catch(undefined),
+      cached_input_tokens: z.int().nonnegative().optional().catch(undefined),
+      output_tokens: z.int().nonnegative().optional().catch(undefined),
+      reasoning_output_tokens: z.int().nonnegative().optional().catch(undefined),
     }).nullish().catch(null),
     last_event_id: z.string().min(1).max(160).optional(),
   })
@@ -402,6 +411,12 @@ export class LinkSenseCloudClient {
     )
     if (detail.conversation.id !== id) throw new Error('Invalid conversation detail')
     const usage = detail.model_context_usage
+    const breakdown = usage && contextBreakdownSchema.safeParse({
+      inputTokens: usage.input_tokens,
+      ...(usage.cached_input_tokens !== undefined && { cachedInputTokens: usage.cached_input_tokens }),
+      outputTokens: usage.output_tokens,
+      ...(usage.reasoning_output_tokens !== undefined && { reasoningOutputTokens: usage.reasoning_output_tokens }),
+    }).data
     const attachmentsByRequest = new Map<string, number>()
     for (const file of detail.files) {
       if (file.pending_request_id && file.status === 'pending' && file.kind === 'attachment') {
@@ -437,6 +452,9 @@ export class LinkSenseCloudClient {
         usedTokens: usage.used_tokens,
         modelContextWindow: usage.model_context_window || null,
         updatedAt: usage.updated_at,
+        ...(usage.model && { model: usage.model }),
+        ...(usage.measurement_method && { measurementMethod: usage.measurement_method }),
+        ...(breakdown && { breakdown }),
       } : null,
       lastEventId: detail.last_event_id ?? null,
     }

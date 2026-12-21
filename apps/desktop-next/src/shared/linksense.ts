@@ -224,6 +224,9 @@ export interface LinkSenseCloudDetail {
     usedTokens: number
     modelContextWindow: number | null
     updatedAt: string
+    model?: string
+    measurementMethod?: import('@linksense/shared').UsageMeasurementMethod
+    breakdown?: import('./context-usage').ContextUsage['breakdown']
   } | null
 }
 

@@ -335,16 +335,20 @@ test('persists plain tool JSON and the literal text inside a result wrapper', as
 
 test('emits cumulative turn usage events with cache details and ignores malformed values', async () => {
   const f = await fixture()
+  f.route({ ...local, models: [{ ...local.models[0], contextWindow: 200_000 }] })
   const usage: unknown[] = []
   const output: unknown[] = []
+  const context: unknown[] = []
   f.sink.event = (type, data) => {
     if (type === 'model.usage') usage.push(data)
     if (type === 'model.output.tokens') output.push(data)
+    if (type === 'context.usage') context.push(data)
   }
   const driver = f.make(async (_agent, options) => ({
     async stream({ emit }) {
       emit({ type: 'usage', inputTokens: 100, outputTokens: 5 })
-      emit({ type: 'usage', inputTokens: 1000, outputTokens: 20, cachedInputTokens: 900, cacheWriteTokens: 100 })
+      emit({ type: 'usage', inputTokens: 1000, outputTokens: 20, cachedInputTokens: 900,
+        cacheWriteTokens: 100, reasoningOutputTokens: 10, requestTotalTokens: 1021 })
       emit({ type: 'usage', inputTokens: -1, outputTokens: 2.5, cachedInputTokens: -5 })
       emit({ type: 'finish', finishReason: 'stop' })
     },
@@ -359,6 +363,37 @@ test('emits cumulative turn usage events with cache details and ignores malforme
       { inputTokens: 1100, outputTokens: 25, cachedInputTokens: 900, cacheWriteTokens: 100 },
     ])
     assert.deepEqual(output, [{ outputTokens: 5 }, { outputTokens: 25 }])
+    assert.deepEqual(context, [
+      { model: local.defaultModel, modelContextWindow: 200_000, request: true, usedTokens: 105, measurementMethod: 'provider',
+        breakdown: { inputTokens: 100, outputTokens: 5 } },
+      { model: local.defaultModel, modelContextWindow: 200_000, request: true, usedTokens: 1021, measurementMethod: 'provider',
+        breakdown: { inputTokens: 1000, outputTokens: 20, cachedInputTokens: 900, reasoningOutputTokens: 10 } },
+    ])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('keeps a DSH context estimate separate from provider request and turn totals', async () => {
+  const f = await fixture()
+  const events: { kind: string; data: unknown }[] = []
+  f.sink.event = (kind, data) => {
+    if (kind === 'context.usage' || kind === 'model.usage') events.push({ kind, data })
+  }
+  const driver = new HarnessDriver('dsh', f.sink, { dataDir: f.dataDir, mcp: {}, environment: {} }, async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'context-usage', usedTokens: 1234, modelContextWindow: 128_000 })
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(events, [{ kind: 'context.usage', data: {
+      usedTokens: 1234, modelContextWindow: 128_000, model: local.defaultModel, measurementMethod: 'estimated',
+    } }])
   } finally {
     await f.cleanup()
   }

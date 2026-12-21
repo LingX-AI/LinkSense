@@ -163,6 +163,7 @@ it("emits a file change for an AI SDK writeFile tool", async () => {
       gatewayBaseUrl: "http://127.0.0.1:4321/v1",
       gatewayToken: randomBytes(32).toString("base64url"),
       reasoningEffort: "max",
+      host: { tools: {}, environment: {}, imageInput: true, approve: async () => false },
     })).session;
     await session.stream({ prompt: "update the version", emit: part => parts.push(part) });
     expect(await access(join(workspace, path))).toBeUndefined();
@@ -172,6 +173,11 @@ it("emits a file change for an AI SDK writeFile tool", async () => {
       }],
     });
     expect(mockModel.doStreamCalls).toHaveLength(2);
+    const requestUsage = {
+      type: "usage", inputTokens: 6, outputTokens: 3,
+      cachedInputTokens: 0, cacheWriteTokens: 0, reasoningOutputTokens: 0,
+    };
+    expect(parts.filter(part => part.type === "usage")).toEqual([requestUsage, requestUsage]);
     await session.exportCheckpoint();
   } finally {
     await session?.close();

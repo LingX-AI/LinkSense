@@ -14,7 +14,7 @@ import type { createWorkspaceSandbox, DevServerObserver, WorkspaceFileChange } f
 import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const absolutePath = z.string().refine(isAbsolute);
-const tokenCount = z.number().nonnegative();
+const tokenCount = z.int().nonnegative();
 const inputTokensSchema = z.union([
   tokenCount,
   z.object({
@@ -26,7 +26,7 @@ const inputTokensSchema = z.union([
 ]);
 const outputTokensSchema = z.union([
   tokenCount,
-  z.object({ total: tokenCount.optional() }).partial(),
+  z.object({ total: tokenCount.optional(), reasoning: tokenCount.optional() }),
 ]);
 const stepUsageSchema = z.object({
   inputTokens: inputTokensSchema.optional(),
@@ -36,9 +36,13 @@ const stepUsageSchema = z.object({
     cacheReadTokens: tokenCount.optional(),
     cacheWriteTokens: tokenCount.optional(),
   }).partial().optional(),
+  outputTokenDetails: z.object({ reasoningTokens: tokenCount.optional() }).optional(),
+  raw: z.object({ totalTokens: tokenCount.optional() }).optional().catch(undefined),
 }).partial();
 
-function stepUsageEvent(usage: unknown): Extract<HarnessTurnEvent, { type: "usage" }> | null {
+function stepUsageEvent(
+  usage: unknown, harnessId: V2Kind,
+): Extract<HarnessTurnEvent, { type: "usage" }> | null {
   const parsed = stepUsageSchema.safeParse(usage);
   if (!parsed.success) return null;
   const value = parsed.data;
@@ -48,6 +52,10 @@ function stepUsageEvent(usage: unknown): Extract<HarnessTurnEvent, { type: "usag
   const output = typeof value.outputTokens === "number" ? value.outputTokens : value.outputTokens?.total;
   const cached = value.inputTokenDetails?.cacheReadTokens ?? value.cachedInputTokens ?? detail?.cacheRead;
   const cacheWrite = value.inputTokenDetails?.cacheWriteTokens ?? detail?.cacheWrite;
+  const reasoning = value.outputTokenDetails?.reasoningTokens ??
+    (typeof value.outputTokens === "object" ? value.outputTokens.reasoning : undefined);
+  // Codex's raw data is the native `last` usage, including its total.
+  const requestTotal = harnessId === "codex" ? value.raw?.totalTokens : undefined;
   if (input === undefined && output === undefined && cached === undefined && cacheWrite === undefined) return null;
   return {
     type: "usage",
@@ -55,6 +63,8 @@ function stepUsageEvent(usage: unknown): Extract<HarnessTurnEvent, { type: "usag
     ...(output === undefined ? {} : { outputTokens: output }),
     ...(cached === undefined ? {} : { cachedInputTokens: cached }),
     ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+    ...(reasoning === undefined ? {} : { reasoningOutputTokens: reasoning }),
+    ...(requestTotal === undefined ? {} : { requestTotalTokens: requestTotal }),
   };
 }
 const mcpServerSchema = z.strictObject({
@@ -132,7 +142,10 @@ export type HarnessTurnEvent =
       outputTokens?: number;
       cachedInputTokens?: number;
       cacheWriteTokens?: number;
+      reasoningOutputTokens?: number;
+      requestTotalTokens?: number;
     }
+  | { type: "context-usage"; usedTokens: number; modelContextWindow: number }
   | { type: "finish"; finishReason: FinishReason };
 
 export type HarnessTurn = {
@@ -316,8 +329,9 @@ export async function openHarnessV2Session(options: {
                   case "abort":
                     throw new Error("Harness turn aborted");
                   case "finish-step": {
-                    const usage = stepUsageEvent(part.usage);
-                    if (input.host && usage) emit(usage);
+                    if (!input.host) break;
+                    const usage = stepUsageEvent(part.usage, options.harnessId);
+                    if (usage) emit(usage);
                     break;
                   }
                   case "finish":

@@ -1,10 +1,10 @@
 import { Popover } from '@base-ui/react/popover'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Hash } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ContextDetails } from '../../shared/context-usage'
 import type { AgentConfigOption } from '../../shared/protocol'
-import { contextPanelRows, type ContextPanelRow, type ContextUsage } from './contextUsage'
+import { contextPanelRows, contextUsageCapacity, type ContextModel, type ContextPanelRow, type ContextUsage } from './contextUsage'
 import { Menu } from './Menu'
 
 interface CompactionControl {
@@ -115,10 +115,10 @@ function AutoCompactionSetting({ status, control, tokens }: {
 }
 
 export const ContextUsageIndicator = memo(function ContextUsageIndicator({
-  usage, catalogWindow, onOpenUsage, compaction, lastCompactedAt,
+  usage, catalog, onOpenUsage, compaction, lastCompactedAt,
 }: {
   usage: ContextUsage | null | undefined
-  catalogWindow?: number | null
+  catalog?: readonly ContextModel[]
   onOpenUsage?: () => void
   compaction?: CompactionControl
   lastCompactedAt?: string | null
@@ -129,34 +129,40 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   const numbers = useMemo(() => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }), [locale])
   const rounded = useMemo(() => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }), [locale])
   const fractional = useMemo(() => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }), [locale])
-  const total = usage?.modelContextWindow ?? catalogWindow
-  if (!usage || !total || total <= 0) return null
+  if (!usage) return null
 
-  const { usedTokens, details } = usage
+  const { usedTokens, details, measurementMethod } = usage
+  const { modelName, total } = contextUsageCapacity(usage, catalog)
   const tokens = (value: number) => numbers.format(value).replace(/K$/u, 'k')
-  const progress = Math.min(100, usedTokens / total * 100)
-  const percent = rounded.format(usedTokens / total)
-  const summary = t('contextUsage.summary', { used: tokens(usedTokens), total: tokens(total), percent })
-  const label = t('contextUsage.aria', { summary })
+  const progress = total === null ? 0 : Math.min(100, usedTokens / total * 100)
+  const percent = total === null ? null : rounded.format(usedTokens / total)
+  const amount = t('contextUsage.tokenCount', { used: tokens(usedTokens) })
+  const summary = total === null ? amount :
+    t('contextUsage.summary', { used: tokens(usedTokens), total: tokens(total), percent })
+  const title = t(usage.request ? 'contextUsage.lastRequest' : 'contextUsage.title')
+  const measurement = measurementMethod ? t('contextUsage.measurement.' + measurementMethod) : null
+  const label = [usage.request ? [title, summary].join(' · ') : t('contextUsage.aria', { summary }), measurement]
+    .filter(Boolean).join(' · ')
   const rows = open ? contextPanelRows(usage, total) : []
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger className="icon-btn context-usage-trigger" aria-label={label} data-tooltip={label}>
-        <svg className="context-usage-ring" viewBox="0 0 20 20" aria-hidden="true">
+        {total === null ? <Hash size={14} aria-hidden="true" /> : <svg className="context-usage-ring" viewBox="0 0 20 20" aria-hidden="true">
           <circle className="context-usage-track" cx="10" cy="10" r="7" fill="none" strokeWidth="3" />
           {progress > 0 && <circle className="context-usage-arc" cx="10" cy="10" r="7" fill="none"
             strokeWidth="3" strokeLinecap="round" pathLength={100} strokeDasharray={progress + ' ' + (100 - progress)} />}
-        </svg>
+        </svg>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="menu-position" side="top" align="end" sideOffset={8} collisionPadding={10}>
           <Popover.Popup className="popover context-usage-popup" data-browser-occluder="">
-            <Popover.Title className="context-usage-title">{t('contextUsage.title')}</Popover.Title>
+            <Popover.Title className="context-usage-title">{title}</Popover.Title>
             <div className="context-usage-overview">
-              <strong>{t('contextUsage.percentUsed', { percent })}</strong>
-              <span>{t('contextUsage.capacity', { used: tokens(usedTokens), total: tokens(total) })}</span>
+              <strong>{percent === null ? amount : t('contextUsage.percentUsed', { percent })}</strong>
+              {total !== null && <span>{t('contextUsage.capacity', { used: tokens(usedTokens), total: tokens(total) })}</span>}
             </div>
-            <ContextBar rows={rows} total={total} progress={progress} />
+            {(modelName || measurement) && <p className="context-usage-note">{[modelName, measurement].filter(Boolean).join(' · ')}</p>}
+            {total !== null && <ContextBar rows={rows} total={total} progress={progress} />}
             <AutoCompactionSetting status={details?.autoCompact} control={compaction} tokens={tokens} />
             <dl className="context-usage-breakdown">
               {rows.map(row => (
@@ -165,8 +171,8 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
                     <span className="context-usage-dot" data-category={row.id} aria-hidden="true" />
                     <span>{t('contextUsage.' + row.id)}</span>
                   </dt>
-                  <dd>{tokens(row.tokens)}<span>{row.kind === 'deferred' || row.kind === 'included'
-                    ? '—' : fractional.format(row.tokens / total)}</span></dd>
+                  <dd>{tokens(row.tokens)}{total !== null && <span>{row.kind === 'deferred' || row.kind === 'included'
+                    ? '—' : fractional.format(row.tokens / total)}</span>}</dd>
                 </div>
               ))}
             </dl>

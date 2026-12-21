@@ -450,6 +450,7 @@ function contextUsageEvent(
   sequence: number,
   usedTokens: number,
   changes: Partial<Pick<ConversationEvent, 'conversation_id' | 'turn_id' | 'created_at' | 'visibility'>> = {},
+  modelContextWindow: number | null = 200_000,
 ): ConversationEvent {
   return nativeConversationEventSchema.parse({
     ...eventBase,
@@ -464,7 +465,7 @@ function contextUsageEvent(
       params: { threadId: 'thread-codex', turnId: 'turn-codex', tokenUsage: {
         total: { totalTokens: 50_000, inputTokens: 45_000, cachedInputTokens: 2000, outputTokens: 5000, reasoningOutputTokens: 500 },
         last: { totalTokens: usedTokens, inputTokens: usedTokens, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
-        modelContextWindow: 200_000,
+        modelContextWindow,
       } },
     },
   })
@@ -480,6 +481,39 @@ test('cloud context snapshot restores scope and confirmed usage even when detail
   assert.deepEqual(fromEvent.contextUsage, { usedTokens: 20_000, modelContextWindow: 200_000,
     breakdown: { inputTokens: 20_000, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 } })
   assert.equal(transcriptFromCloud(runningDetail()).contextUsage, null)
+})
+
+test('all cloud agents restore request usage and ignore stale detail responses', () => {
+  for (const harness of ['codex', 'pi', 'claude', 'ai-sdk', 'dsh'] as const) {
+    const existing = runningDetail()
+    const detail = { ...existing, conversation: { ...existing.conversation, ai_harness: harness } }
+    const breakdown = { inputTokens: 40_000, cachedInputTokens: 10_000, outputTokens: 12_000, reasoningOutputTokens: 2000 }
+    const reading = { model: 'model-a', measurementMethod: 'provider' as const, usedTokens: 52_000,
+      modelContextWindow: null, breakdown }
+    const reopened = transcriptFromCloud({
+      ...detail, modelContextUsage: { ...reading, updatedAt: '2026-12-10T12:00:00.000Z' },
+    })
+    assert.deepEqual(reopened.contextUsage, { ...reading, request: true })
+    assert.deepEqual(transcriptFromCloud({
+      ...detail, modelContextUsage: { usedTokens: 123, modelContextWindow: null, updatedAt: '2026-12-10T11:59:00.000Z' },
+    }, reopened).contextUsage, reopened.contextUsage)
+    assert.equal(transcriptFromCloud({ ...detail, conversation: { ...detail.conversation, id: messageId } }, reopened).contextUsage, null)
+    assert.equal(transcriptFromCloud(detail).contextUsage, null)
+  }
+})
+
+test('an earlier Codex usage event gains model identity from its own settled turn on refresh', () => {
+  const detail = runningDetail()
+  const reading = contextUsageEvent(8, 20_000, {}, null)
+  const live = applyCloudEvent(transcriptFromCloud(detail), reading)
+  assert.equal(live.contextUsage?.model, undefined)
+  const refreshed = transcriptFromCloud({
+    ...detail,
+    turns: detail.turns.map(turn => ({ ...turn, model: 'model-a' })),
+    events: [reading],
+  }, live)
+  assert.equal(refreshed.contextUsage?.model, 'model-a')
+  assert.equal(refreshed.contextUsage?.modelContextWindow, null)
 })
 
 test('cloud meter ignores replays, other conversations, redacted events and superseded snapshots', () => {

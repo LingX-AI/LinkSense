@@ -2393,7 +2393,7 @@ export function App() {
                       suggestion={nextStepSuggestion.suggestion}
                       onSuggestionDismiss={nextStepSuggestion.clear}
                       onSuggestionAccepted={nextStepSuggestion.clear}
-                      contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage} catalogWindow={sessionModel?.contextWindow}
+                      contextIndicator={!draft && <ContextUsageIndicator usage={contextUsage}
                         lastCompactedAt={lastCompactionAt}
                         compaction={compaction} />}
                       draftProjectId={draftProjectId}

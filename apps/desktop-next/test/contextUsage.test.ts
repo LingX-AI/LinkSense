@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AgentEvent, AgentId, Message, Part } from '../src/shared/protocol'
 import {
-  contextPanelRows, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions,
+  contextPanelRows, contextUsageCapacity, isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions,
 } from '../src/renderer/src/contextUsage.ts'
 import { normalizeClaudeContext } from '../src/main/runtime/claude-context.ts'
 
@@ -85,6 +85,30 @@ test('only the dedicated Claude context event produces a meter, including after 
   assert.equal(selectLocalContextUsage([], [claudeUsage], taskId, 'codex'), null)
   assert.equal(isContextUsageEvent(claudeUsage.kind), true)
   assert.equal(isContextUsageEvent('provider.raw'), false)
+})
+
+test('request usage follows the measured model across a selection change and reopen', () => {
+  const data = {
+    model: 'model-a', request: true as const, measurementMethod: 'provider' as const, usedTokens: 52_000,
+    modelContextWindow: null, breakdown: {
+      inputTokens: 40_000, cachedInputTokens: 10_000, outputTokens: 12_000, reasoningOutputTokens: 2_000,
+    },
+  }
+  const catalog = [
+    { id: 'model-b', display_name: 'Model B', context_window: 32_000 },
+    { id: 'model-a', display_name: 'Model A', context_window: 200_000 },
+  ]
+  for (const agent of ['codex', 'pi', 'claude', 'ai-sdk'] as const) {
+    const latest = reply(agent, [{ type: 'event', kind: 'context.usage', data }])
+    const usage = selectLocalContextUsage([latest], [], taskId, agent)
+    assert.deepEqual(usage, data)
+  }
+  assert.deepEqual(contextUsageCapacity(data, catalog), { modelName: 'Model A', total: 200_000 })
+  assert.deepEqual(contextUsageCapacity(data, catalog.slice(0, 1)), { modelName: 'model-a', total: null })
+  assert.deepEqual(contextUsageCapacity({ ...data, model: undefined }, catalog), { modelName: undefined, total: null })
+  assert.deepEqual(contextPanelRows(data, null).map(row => [row.id, row.tokens]), [
+    ['input', 30_000], ['cached', 10_000], ['output', 12_000], ['reasoning', 2_000],
+  ])
 })
 
 test('Claude usage keeps native category totals and expandable attribution after reopening the task', () => {

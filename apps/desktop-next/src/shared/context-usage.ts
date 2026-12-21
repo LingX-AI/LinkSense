@@ -1,6 +1,15 @@
+import { modelIdentifierSchema, usageMeasurementMethodSchema } from '@linksense/shared'
 import { z } from 'zod'
 
 const tokens = z.int().nonnegative()
+export const contextBreakdownSchema = z.object({
+  inputTokens: tokens,
+  cachedInputTokens: tokens.optional(),
+  outputTokens: tokens,
+  reasoningOutputTokens: tokens.optional(),
+}).refine(usage => (usage.cachedInputTokens ?? 0) <= usage.inputTokens &&
+  (usage.reasoningOutputTokens ?? 0) <= usage.outputTokens)
+
 export const contextCategoryId = z.enum([
   'messages', 'skills', 'system_prompt', 'system_tools', 'mcp_tools', 'memory_files',
   'mcp_instructions', 'custom_agents', 'free_space', 'autocompact_buffer', 'compact_buffer',
@@ -34,6 +43,15 @@ export const claudeContextUsageSchema = z.object({
   details: detailsSchema.optional().catch(undefined),
 })
 export type ClaudeContextUsage = z.infer<typeof claudeContextUsageSchema>
+export const contextUsageEvent = 'context.usage'
+export const contextUsageSchema = claudeContextUsageSchema.extend({
+  modelContextWindow: z.int().positive().nullable(),
+  model: modelIdentifierSchema.optional(),
+  measurementMethod: usageMeasurementMethodSchema.optional(),
+  request: z.literal(true).optional(),
+  breakdown: contextBreakdownSchema.nullable().default(null).catch(null),
+})
+export type ContextUsage = Readonly<z.infer<typeof contextUsageSchema>>
 export const contextCompactedEvent = 'context.compacted'
 export const contextCompactedSchema = z.object({ at: z.iso.datetime() })
 
