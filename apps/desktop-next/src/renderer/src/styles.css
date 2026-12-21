@@ -438,9 +438,6 @@ body.sidebar-resize-active * {
 .nav-item:is(.selected, [aria-current='page']) {
   background: color-mix(in srgb, var(--ls-text) 8%, transparent);
 }
-:is(.workspace-navigation, .settings-category-list) .nav-item[aria-current='page'] {
-  font-weight: 500;
-}
 .nav-item:focus-visible {
   outline: 2px solid var(--ls-muted);
   outline-offset: -2px;

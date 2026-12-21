@@ -137,6 +137,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
                     key={id}
                     type="button"
                     className="nav-item"
+                    data-tooltip-ignore="true"
                     aria-current={category === id ? 'page' : undefined}
                     ref={category === id ? currentRef : undefined}
                     aria-controls={category === id ? `settings-panel-${id}` : undefined}
