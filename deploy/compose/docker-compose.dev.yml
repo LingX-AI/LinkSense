@@ -91,6 +91,9 @@ services:
           path: ./apps/web/src/index.css
           target: /workspace/apps/web/src/index.css
         - action: sync+restart
+          path: ./apps/web/src/styles/linksense-tokens.css
+          target: /workspace/apps/web/src/styles/linksense-tokens.css
+        - action: sync+restart
           path: ./apps/api/scripts
           target: /workspace/apps/api/scripts
         - action: sync+restart

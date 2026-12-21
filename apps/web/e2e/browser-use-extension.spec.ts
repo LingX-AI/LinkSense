@@ -261,6 +261,10 @@ test("an isolated Chrome extension pairs over non-localhost HTTP and lets a task
     await expect(popup.locator("#page-shared")).toBeVisible()
     for (const colorScheme of ["light", "dark"] as const) {
       await popup.emulateMedia({ colorScheme })
+      await expect(popup.locator("body")).toHaveCSS(
+        "background-color",
+        colorScheme === "dark" ? "rgb(20, 20, 20)" : "rgb(255, 255, 255)"
+      )
       await popup.evaluate(() =>
         Promise.all(
           document.getAnimations().map((animation) => animation.finished)
