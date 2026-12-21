@@ -14,6 +14,49 @@ import type { createWorkspaceSandbox, DevServerObserver, WorkspaceFileChange } f
 import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const absolutePath = z.string().refine(isAbsolute);
+const tokenCount = z.number().nonnegative();
+const inputTokensSchema = z.union([
+  tokenCount,
+  z.object({
+    total: tokenCount.optional(),
+    noCache: tokenCount.optional(),
+    cacheRead: tokenCount.optional(),
+    cacheWrite: tokenCount.optional(),
+  }).partial(),
+]);
+const outputTokensSchema = z.union([
+  tokenCount,
+  z.object({ total: tokenCount.optional() }).partial(),
+]);
+const stepUsageSchema = z.object({
+  inputTokens: inputTokensSchema.optional(),
+  outputTokens: outputTokensSchema.optional(),
+  cachedInputTokens: tokenCount.optional(),
+  inputTokenDetails: z.object({
+    cacheReadTokens: tokenCount.optional(),
+    cacheWriteTokens: tokenCount.optional(),
+  }).partial().optional(),
+}).partial();
+
+function stepUsageEvent(usage: unknown): Extract<HarnessTurnEvent, { type: "usage" }> | null {
+  const parsed = stepUsageSchema.safeParse(usage);
+  if (!parsed.success) return null;
+  const value = parsed.data;
+  // Older harness streams summarize input as an object with total/cache counts.
+  const detail = typeof value.inputTokens === "object" ? value.inputTokens : undefined;
+  const input = typeof value.inputTokens === "number" ? value.inputTokens : detail?.total;
+  const output = typeof value.outputTokens === "number" ? value.outputTokens : value.outputTokens?.total;
+  const cached = value.inputTokenDetails?.cacheReadTokens ?? value.cachedInputTokens ?? detail?.cacheRead;
+  const cacheWrite = value.inputTokenDetails?.cacheWriteTokens ?? detail?.cacheWrite;
+  if (input === undefined && output === undefined && cached === undefined && cacheWrite === undefined) return null;
+  return {
+    type: "usage",
+    ...(input === undefined ? {} : { inputTokens: input }),
+    ...(output === undefined ? {} : { outputTokens: output }),
+    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
+    ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+  };
+}
 const mcpServerSchema = z.strictObject({
   [coreMcpServerKey]: z.strictObject({
     command: absolutePath,
@@ -83,7 +126,13 @@ export type HarnessTurnEvent =
   | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
   | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; isError: boolean; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
-  | { type: "usage"; inputTokens?: number; outputTokens?: number }
+  | {
+      type: "usage";
+      inputTokens?: number;
+      outputTokens?: number;
+      cachedInputTokens?: number;
+      cacheWriteTokens?: number;
+    }
   | { type: "finish"; finishReason: FinishReason };
 
 export type HarnessTurn = {
@@ -266,13 +315,11 @@ export async function openHarnessV2Session(options: {
                     throw part.error instanceof Error ? part.error : new Error("Harness stream failed");
                   case "abort":
                     throw new Error("Harness turn aborted");
-                  case "finish-step":
-                    if (input.host) emit({
-                      type: "usage",
-                      ...(part.usage.inputTokens === undefined ? {} : { inputTokens: part.usage.inputTokens }),
-                      ...(part.usage.outputTokens === undefined ? {} : { outputTokens: part.usage.outputTokens }),
-                    });
+                  case "finish-step": {
+                    const usage = stepUsageEvent(part.usage);
+                    if (input.host && usage) emit(usage);
                     break;
+                  }
                   case "finish":
                     finishReason = part.finishReason;
                     break;

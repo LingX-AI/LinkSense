@@ -1,10 +1,19 @@
 import type { Message } from '../../shared/protocol'
+import { turnUsageEvent, turnUsageSchema } from '../../shared/output-sample.ts'
 import { readMessageOutput } from './messageOutput.ts'
 
 export interface SessionUsageSummary {
   durationMs: number | null
+  requests: number
+  succeeded: number
+  failed: number
+  cancelled: number
   inputTokens: bigint | null
+  uncachedInputTokens: bigint | null
+  cachedInputTokens: bigint | null
+  cacheWriteTokens: bigint | null
   outputTokens: bigint | null
+  timedReplies: number
 }
 
 export type SessionTokenTotals = { input_tokens: string; output_tokens: string } | null | undefined
@@ -13,21 +22,80 @@ function parseTokenCount(value: string | undefined): bigint | null {
   return value && /^\d{1,30}$/.test(value) ? BigInt(value) : null
 }
 
+function lastTurnUsage(message: Message) {
+  for (let index = message.parts.length - 1; index >= 0; index--) {
+    const part = message.parts[index]
+    if (part.type !== 'event' || part.kind !== turnUsageEvent) continue
+    const parsed = turnUsageSchema.safeParse(part.data)
+    if (parsed.success) return parsed.data
+  }
+  return null
+}
+
 /** Session totals: reported cloud token stats first, otherwise summed per-message readings. */
 export function sessionUsage(messages: readonly Message[], tokens?: SessionTokenTotals): SessionUsageSummary {
   let durationMs: number | null = null
-  const reportedOutput = parseTokenCount(tokens?.output_tokens)
-  let outputTokens = reportedOutput
-  const inputTokens = parseTokenCount(tokens?.input_tokens)
+  let requests = 0
+  let succeeded = 0
+  let failed = 0
+  let cancelled = 0
+  let timedReplies = 0
+  let input = 0n
+  let cached = 0n
+  let cacheWrite = 0n
+  let output = 0n
+  let hasInput = false
+  let hasCached = false
+  let hasCacheWrite = false
+  let hasOutput = false
   for (const message of messages) {
     if (message.role !== 'assistant') continue
+    if (message.status === 'done') { requests++; succeeded++ }
+    else if (message.status === 'error') { requests++; failed++ }
+    else if (message.status === 'cancelled') { requests++; cancelled++ }
     if (typeof message.duration_ms === 'number' && Number.isFinite(message.duration_ms) && message.duration_ms >= 0) {
       durationMs = (durationMs ?? 0) + message.duration_ms
+      timedReplies++
     }
-    if (reportedOutput === null) {
-      const output = readMessageOutput(message)
-      if (output?.kind === 'tokens') outputTokens = (outputTokens ?? 0n) + output.count
+    const usage = lastTurnUsage(message)
+    if (usage) {
+      if (usage.inputTokens !== undefined) { input += BigInt(usage.inputTokens); hasInput = true }
+      if (usage.cachedInputTokens !== undefined) { cached += BigInt(usage.cachedInputTokens); hasCached = true }
+      if (usage.cacheWriteTokens !== undefined) { cacheWrite += BigInt(usage.cacheWriteTokens); hasCacheWrite = true }
+      if (usage.outputTokens !== undefined) { output += BigInt(usage.outputTokens); hasOutput = true }
+    } else {
+      const reading = readMessageOutput(message)
+      if (reading?.kind === 'tokens') { output += reading.count; hasOutput = true }
     }
   }
-  return { durationMs, inputTokens, outputTokens }
+  const reportedInput = parseTokenCount(tokens?.input_tokens)
+  const reportedOutput = parseTokenCount(tokens?.output_tokens)
+  if (reportedInput !== null) {
+    input = reportedInput
+    hasInput = true
+    cached = 0n
+    cacheWrite = 0n
+    hasCached = false
+    hasCacheWrite = false
+  }
+  if (reportedOutput !== null) { output = reportedOutput; hasOutput = true }
+  const inputTokens = hasInput ? input : null
+  const cachedInputTokens = hasCached ? cached : null
+  const cacheWriteTokens = hasCacheWrite ? cacheWrite : null
+  const uncached = inputTokens === null
+    ? null
+    : inputTokens - (cachedInputTokens ?? 0n) - (cacheWriteTokens ?? 0n)
+  return {
+    durationMs,
+    requests,
+    succeeded,
+    failed,
+    cancelled,
+    inputTokens,
+    uncachedInputTokens: uncached === null ? null : uncached < 0n ? 0n : uncached,
+    cachedInputTokens,
+    cacheWriteTokens,
+    outputTokens: hasOutput ? output : null,
+    timedReplies,
+  }
 }

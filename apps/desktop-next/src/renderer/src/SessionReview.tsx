@@ -107,8 +107,24 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const current = useDeferredValue(messages)
   const currentBackgroundEvents = useDeferredValue(backgroundEvents ?? emptyBackgroundEvents)
   const usage = useMemo(() => sessionUsage(current, tokenUsage), [current, tokenUsage])
-  const tokenCount = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
   const { files, tools, changes, devServers, openable } = useMemo(() => {
+  const formats = useMemo(() => ({
+    compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
+    exact: new Intl.NumberFormat(i18n.language),
+    decimal: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }),
+    percent: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }),
+    rate: new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  }), [i18n.language])
+  const totalTokens = usage.inputTokens === null && usage.outputTokens === null
+    ? null
+    : (usage.inputTokens ?? 0n) + (usage.outputTokens ?? 0n)
+  const outputSpeed = usage.durationMs && usage.durationMs > 0 && usage.outputTokens && usage.outputTokens > 0n
+    ? Number(usage.outputTokens) * 1000 / usage.durationMs
+    : null
+  const cacheHitRate = usage.cachedInputTokens !== null && usage.inputTokens !== null && usage.inputTokens > 0n
+    ? Number(usage.cachedInputTokens) * 100 / Number(usage.inputTokens)
+    : null
+  const hasUsage = usage.durationMs !== null || totalTokens !== null || usage.requests > 0
     const result = sessionReview(current, taskId, source, currentBackgroundEvents)
     return {
       ...result,
@@ -124,12 +140,61 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       <ReviewSection label={t('sessionDetails.environment')} {...section('environment')}>
         <SessionEnvironment {...props} />
       </ReviewSection>
-      {(usage.durationMs !== null || usage.inputTokens !== null || usage.outputTokens !== null) && (
+      {hasUsage && (
         <ReviewSection label={t('sessionDetails.usage')} {...section('usage')}>
           <dl className="session-environment">
-            {usage.durationMs !== null && <div><dt>{t('sessionDetails.responseTime')}</dt><dd>{formatWorkDuration(usage.durationMs, t)}</dd></div>}
-            {usage.inputTokens !== null && <div><dt>{t('sessionDetails.inputTokens')}</dt><dd>{tokenCount.format(usage.inputTokens)}</dd></div>}
-            {usage.outputTokens !== null && <div><dt>{t('sessionDetails.outputTokens')}</dt><dd>{tokenCount.format(usage.outputTokens)}</dd></div>}
+            {totalTokens !== null && (
+              <div className="session-usage-item">
+                <dt>{t('sessionDetails.tokens')}</dt>
+                <dd title={formats.exact.format(totalTokens)}>{formats.compact.format(totalTokens)}</dd>
+                {usage.inputTokens !== null && (
+                  <dd className="session-usage-detail">
+                    {usage.cachedInputTokens !== null
+                      ? t('sessionDetails.tokensInOutCache', {
+                          input: formats.compact.format(usage.uncachedInputTokens ?? 0n),
+                          output: formats.compact.format(usage.outputTokens ?? 0n),
+                          cache: formats.compact.format(usage.cachedInputTokens + (usage.cacheWriteTokens ?? 0n)),
+                        })
+                      : t('sessionDetails.tokensInOut', {
+                          input: formats.compact.format(usage.inputTokens),
+                          output: formats.compact.format(usage.outputTokens ?? 0n),
+                        })}
+                  </dd>
+                )}
+              </div>
+            )}
+            {usage.requests > 0 && (
+              <div className="session-usage-item">
+                <dt>{t('sessionDetails.requests')}</dt>
+                <dd title={formats.exact.format(usage.requests)}>{formats.compact.format(usage.requests)}</dd>
+                <dd className="session-usage-detail">
+                  {[
+                    usage.failed > 0 ? t('sessionDetails.requestsFailed', { count: usage.failed }) : null,
+                    t('sessionDetails.requestsSucceeded', { rate: formats.rate.format(usage.succeeded * 100 / usage.requests) }),
+                    usage.cancelled > 0 ? t('sessionDetails.requestsCancelled', { count: usage.cancelled }) : null,
+                  ].filter(Boolean).join(' · ')}
+                </dd>
+              </div>
+            )}
+            {cacheHitRate !== null && (
+              <div>
+                <dt>{t('sessionDetails.cacheHitRate')}</dt>
+                <dd>{formats.percent.format(cacheHitRate)}%</dd>
+              </div>
+            )}
+            {outputSpeed !== null && (
+              <div className="session-usage-item">
+                <dt>{t('sessionDetails.outputSpeed')}</dt>
+                <dd>{t('sessionDetails.outputSpeedValue', { value: formats.decimal.format(outputSpeed) })}</dd>
+                <dd className="session-usage-detail">{t('sessionDetails.timedReplies', { count: usage.timedReplies })}</dd>
+              </div>
+            )}
+            {usage.durationMs !== null && (
+              <div>
+                <dt>{t('sessionDetails.responseTime')}</dt>
+                <dd>{formatWorkDuration(usage.durationMs, t)}</dd>
+              </div>
+            )}
           </dl>
         </ReviewSection>
       )}

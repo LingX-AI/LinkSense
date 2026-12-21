@@ -259,6 +259,17 @@
   margin: 0;
   justify-content: flex-end;
 }
+.session-environment .session-usage-item { flex-wrap: wrap; row-gap: 0; }
+.session-environment .session-usage-detail {
+  flex: 1 1 100%;
+  justify-content: flex-start;
+  margin-top: -2px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .session-change-summary .change-counts { margin-inline-start: auto; }
 .session-review .session-entry {
   width: 100%;

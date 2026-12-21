@@ -18,7 +18,7 @@ import { enabledLinkedSkillFolders } from '../local-skills.ts'
 import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../local-credentials.ts'
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
-import { outputTokenCountSchema, turnOutputEvent } from '../../shared/output-sample.ts'
+import { outputTokenCountSchema, turnOutputEvent, turnUsageEvent } from '../../shared/output-sample.ts'
 import { localToolKind, turnSteeringEvent, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
@@ -293,6 +293,13 @@ export class HarnessDriver implements NativeDriver {
       const parts = new Map<string, Part>()
       let finishReason: string | undefined
       let outputTokens = 0
+      let inputTokens = 0
+      let cachedInputTokens = 0
+      let cacheWriteTokens = 0
+      let hasInputTokens = false
+      let hasOutputTokens = false
+      let hasCachedInputTokens = false
+      let hasCacheWriteTokens = false
       await turn.stream({ prompt, emit: event => {
         if (event.type === 'stream-start') {
           // A mode change applies to the next prompt. Only the open turn can grant steering.
@@ -300,13 +307,27 @@ export class HarnessDriver implements NativeDriver {
         } else if (event.type === 'finish') finishReason = event.finishReason
         else if (event.type === 'usage') {
           const output = outputTokenCountSchema.safeParse(event.outputTokens)
+          const input = outputTokenCountSchema.safeParse(event.inputTokens)
+          const cached = outputTokenCountSchema.safeParse(event.cachedInputTokens)
+          const cacheWrite = outputTokenCountSchema.safeParse(event.cacheWriteTokens)
           if (output.success) {
             outputTokens += output.data
+            hasOutputTokens = true
             this.sink.event(turnOutputEvent, { outputTokens })
           }
-          const input = outputTokenCountSchema.safeParse(event.inputTokens)
+          if (input.success) { inputTokens += input.data; hasInputTokens = true }
+          if (cached.success) { cachedInputTokens += cached.data; hasCachedInputTokens = true }
+          if (cacheWrite.success) { cacheWriteTokens += cacheWrite.data; hasCacheWriteTokens = true }
           if (input.success && output.success && model?.contextWindow) {
             this.sink.event('usage_update', { used: input.data + output.data, size: model.contextWindow })
+          }
+          if (output.success || input.success || cached.success || cacheWrite.success) {
+            this.sink.event(turnUsageEvent, {
+              ...(hasInputTokens ? { inputTokens } : {}),
+              ...(hasOutputTokens ? { outputTokens } : {}),
+              ...(hasCachedInputTokens ? { cachedInputTokens } : {}),
+              ...(hasCacheWriteTokens ? { cacheWriteTokens } : {}),
+            })
           }
         } else this.emitPart(parts, event, provider.apiKey)
       } })

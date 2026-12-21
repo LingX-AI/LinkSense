@@ -224,6 +224,37 @@ test('persists captured harness file changes as review events and redacts gatewa
   }
 })
 
+test('emits cumulative turn usage events with cache details and ignores malformed values', async () => {
+  const f = await fixture()
+  const usage: unknown[] = []
+  const output: unknown[] = []
+  f.sink.event = (type, data) => {
+    if (type === 'model.usage') usage.push(data)
+    if (type === 'model.output.tokens') output.push(data)
+  }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'usage', inputTokens: 100, outputTokens: 5 })
+      emit({ type: 'usage', inputTokens: 1000, outputTokens: 20, cachedInputTokens: 900, cacheWriteTokens: 100 })
+      emit({ type: 'usage', inputTokens: -1, outputTokens: 2.5, cachedInputTokens: -5 })
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(usage, [
+      { inputTokens: 100, outputTokens: 5 },
+      { inputTokens: 1100, outputTokens: 25, cachedInputTokens: 900, cacheWriteTokens: 100 },
+    ])
+    assert.deepEqual(output, [{ outputTokens: 5 }, { outputTokens: 25 }])
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('stops a detached development server without cancelling the completed turn', async () => {
   const f = await fixture()
   let stopCalls = 0
