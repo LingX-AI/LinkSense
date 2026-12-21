@@ -2083,7 +2083,7 @@ export const enUS = {
     clearArchivedSuccess: "Cleared {{count}} archived tasks.",
     searchTitle: "Search",
     searchPlaceholder:
-      "Search titles, messages, attachments, artifacts, plugins, or Skills…",
+      "Search tasks, apps, knowledge, automations, settings…",
     archivedSearchPlaceholder:
       "Search archived task titles, messages, or attachments…",
     archivedSortLabel: "Sort archived tasks",

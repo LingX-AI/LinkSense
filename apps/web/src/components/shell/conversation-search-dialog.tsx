@@ -1,22 +1,36 @@
 import type { ReactNode } from "react"
-import { useDeferredValue, useRef, useState } from "react"
+import { useDeferredValue, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { LoaderCircleIcon } from "lucide-react"
+import { connectionListSchema, projectListSchema } from "@linksense/shared"
+import type { Connection, Project } from "@linksense/shared"
+import { LoaderCircleIcon, PlugIcon, ServerCogIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useLocation, useNavigate } from "react-router-dom"
+import { z } from "zod"
 
 import { apiRequest } from "@/api/client"
 import {
+  applicationSchema,
+  automationListSchema,
   capabilitySummarySchema,
   conversationSchema,
+  mcpServerSchema,
   paginatedSchema,
+  type Application,
+  type Automation,
   type CapabilitySummary,
   type Conversation,
 } from "@/api/contracts"
+import { useAuth } from "@/app/auth-state"
 import { useProductName } from "@/app/product-branding"
 import { CapabilityIcon } from "@/components/capabilities/capability-icon"
 import { ConversationDevelopmentIcon } from "@/components/shell/conversation-development-icon"
 import { FileTypeIcon } from "@/components/media/file-type-icon"
+import {
+  administratorItems,
+  personalSettingsItems,
+  type SettingsNavigationItem,
+} from "@/components/shell/settings-navigation-items"
 import { Button } from "@/components/ui/button"
 import { DesignIcon } from "@/components/ui/design-icon"
 import { HeaderIcon } from "@/components/ui/header-icon-button"
@@ -30,11 +44,14 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
+import { ApplicationIconDisplay } from "@/features/applications/application-icon"
+import { defaultApplicationIcon } from "@/features/applications/application-icon-default"
 import { capabilityPresentation } from "@/features/capabilities/built-in-presentation"
 import { capabilityCenterPath } from "@/features/capabilities/capability-center-navigation"
 import { conversationPath } from "@/features/conversations/conversation-navigation"
 import { listKnowledgeBases } from "@/features/knowledge-bases/knowledge-base-api"
 import type { KnowledgeBase } from "@/features/knowledge-bases/knowledge-base-contracts"
+import { ProjectIcon } from "@/features/projects/project-icon"
 import {
   getTaskArtifacts,
   type TaskArtifact,
@@ -44,18 +61,37 @@ import { formatFileSize, formatRelativeDate } from "@/i18n/date"
 import { shouldAutoFocusOnDesktop } from "@/lib/responsive"
 import { cn } from "@/lib/utils"
 
+type McpServerSummary = z.infer<typeof mcpServerSchema>
+
 type GlobalSearchResults = {
   conversations: Conversation[]
+  applications: Application[]
+  automations: Automation[]
+  projects: Project[]
   knowledgeBases: KnowledgeBase[]
   artifacts: TaskArtifact[]
   plugins: CapabilitySummary[]
   skills: CapabilitySummary[]
+  mcpServers: McpServerSummary[]
+  connections: Connection[]
 }
 
 const searchResultLimit = 6
 const searchResultLineIconClassName = "size-4 shrink-0"
 const searchResultMediaIconClassName = "size-4 shrink-0"
 const searchResultCapabilityIconClassName = "size-4 shrink-0 rounded"
+const mcpServerListSchema = z.strictObject({
+  items: z.array(mcpServerSchema),
+})
+
+function matchesSearch(
+  query: string,
+  ...values: Array<string | null | undefined>
+) {
+  const normalized = query.toLocaleLowerCase()
+  if (!normalized) return true
+  return values.some((value) => value?.toLocaleLowerCase().includes(normalized))
+}
 
 export function ConversationSearchDialog({
   open,
@@ -69,6 +105,7 @@ export function ConversationSearchDialog({
   focusOnOpen?: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const { user } = useAuth()
   const productName = useProductName()
   const location = useLocation()
   const navigate = useNavigate()
@@ -89,12 +126,62 @@ export function ConversationSearchDialog({
       }),
   })
 
+  const data = results.data
+  const isActiveAdmin = user?.role === "admin" && user.status === "active"
+  const settingsResults = useMemo(() => {
+    const normalized = deferredQuery.toLocaleLowerCase()
+    if (!normalized) return []
+    const items: SettingsNavigationItem[] = isActiveAdmin
+      ? [...personalSettingsItems, ...administratorItems]
+      : personalSettingsItems
+    return items
+      .filter((item) =>
+        `${t(item.labelKey)} ${t(item.descriptionKey)}`
+          .toLocaleLowerCase()
+          .includes(normalized)
+      )
+      .slice(0, searchResultLimit)
+  }, [deferredQuery, isActiveAdmin, t])
+  const automationResults = (data?.automations ?? [])
+    .filter((automation) =>
+      matchesSearch(deferredQuery, automation.title, automation.instruction)
+    )
+    .slice(0, searchResultLimit)
+  const projectResults = (data?.projects ?? [])
+    .filter((project) => matchesSearch(deferredQuery, project.name))
+    .slice(0, searchResultLimit)
+  const mcpServerResults = (data?.mcpServers ?? [])
+    .filter((server) =>
+      matchesSearch(
+        deferredQuery,
+        server.name,
+        server.transport === "streamable_http" ? server.url : server.command
+      )
+    )
+    .slice(0, searchResultLimit)
+  const connectionResults = (data?.connections ?? [])
+    .filter((connection) =>
+      matchesSearch(
+        deferredQuery,
+        t(`connections.${connection.provider}`),
+        t(`connections.${connection.provider}Description`),
+        connection.account_name
+      )
+    )
+    .slice(0, searchResultLimit)
+
   const hasResults =
-    (results.data?.conversations.length ?? 0) > 0 ||
-    (results.data?.knowledgeBases.length ?? 0) > 0 ||
-    (results.data?.artifacts.length ?? 0) > 0 ||
-    (results.data?.plugins.length ?? 0) > 0 ||
-    (results.data?.skills.length ?? 0) > 0
+    (data?.conversations.length ?? 0) > 0 ||
+    (data?.applications.length ?? 0) > 0 ||
+    automationResults.length > 0 ||
+    projectResults.length > 0 ||
+    (data?.knowledgeBases.length ?? 0) > 0 ||
+    (data?.artifacts.length ?? 0) > 0 ||
+    (data?.plugins.length ?? 0) > 0 ||
+    (data?.skills.length ?? 0) > 0 ||
+    mcpServerResults.length > 0 ||
+    connectionResults.length > 0 ||
+    settingsResults.length > 0
 
   const closeSearch = () => {
     onOpenChange(false)
@@ -317,6 +404,177 @@ export function ConversationSearchDialog({
                   }}
                 />
               )}
+
+              {results.data.applications.length > 0 && (
+                <SearchResultGroup
+                  heading={t("marketplace.catalogTabs.application")}
+                >
+                  {results.data.applications.map((application) => (
+                    <SearchResultItem
+                      key={`application:${application.id}`}
+                      value={`application:${application.id}`}
+                      title={application.name}
+                      description={application.description}
+                      metadata={application.owner.name}
+                      icon={
+                        <ApplicationIconDisplay
+                          icon={application.icon ?? defaultApplicationIcon}
+                          compact
+                          className={searchResultLineIconClassName}
+                        />
+                      }
+                      onSelect={() => {
+                        navigate(
+                          `/capabilities?section=application&scope=personal&app_search=${encodeURIComponent(application.name)}`
+                        )
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {automationResults.length > 0 && (
+                <SearchResultGroup heading={t("nav.automations")}>
+                  {automationResults.map((automation) => (
+                    <SearchResultItem
+                      key={`automation:${automation.id}`}
+                      value={`automation:${automation.id}`}
+                      title={automation.title}
+                      description={automation.instruction}
+                      metadata=""
+                      icon={
+                        <DesignIcon
+                          name="automations"
+                          className={searchResultLineIconClassName}
+                        />
+                      }
+                      onSelect={() => {
+                        navigate("/automations")
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {projectResults.length > 0 && (
+                <SearchResultGroup heading={t("nav.projects")}>
+                  {projectResults.map((project) => (
+                    <SearchResultItem
+                      key={`project:${project.id}`}
+                      value={`project:${project.id}`}
+                      title={project.name}
+                      metadata=""
+                      icon={
+                        <ProjectIcon
+                          icon={project.icon}
+                          color={project.color}
+                          open
+                          className={searchResultLineIconClassName}
+                        />
+                      }
+                      onSelect={() => {
+                        navigate("/conversations/new", {
+                          state: { newTaskProjectId: project.id },
+                        })
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {mcpServerResults.length > 0 && (
+                <SearchResultGroup heading={t("marketplace.catalogTabs.mcp")}>
+                  {mcpServerResults.map((server) => (
+                    <SearchResultItem
+                      key={`mcp-server:${server.id}`}
+                      value={`mcp-server:${server.id}`}
+                      title={server.name}
+                      description={
+                        server.transport === "streamable_http"
+                          ? server.url
+                          : [server.command, ...server.args].join(" ")
+                      }
+                      metadata={
+                        server.transport === "streamable_http"
+                          ? "HTTP"
+                          : "stdio"
+                      }
+                      icon={
+                        <ServerCogIcon
+                          className={searchResultLineIconClassName}
+                          aria-hidden="true"
+                        />
+                      }
+                      onSelect={() => {
+                        navigate(
+                          `/capabilities?section=mcp&scope=personal&search=${encodeURIComponent(server.name)}`
+                        )
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {connectionResults.length > 0 && (
+                <SearchResultGroup
+                  heading={t("marketplace.catalogTabs.connector")}
+                >
+                  {connectionResults.map((connection) => (
+                    <SearchResultItem
+                      key={`connection:${connection.provider}`}
+                      value={`connection:${connection.provider}`}
+                      title={t(`connections.${connection.provider}`)}
+                      description={t(
+                        `connections.${connection.provider}Description`
+                      )}
+                      metadata={t(`connections.${connection.status}`)}
+                      icon={
+                        <PlugIcon
+                          className={searchResultLineIconClassName}
+                          aria-hidden="true"
+                        />
+                      }
+                      onSelect={() => {
+                        navigate(
+                          "/capabilities?section=connector&scope=personal"
+                        )
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {settingsResults.length > 0 && (
+                <SearchResultGroup heading={t("common.settings")}>
+                  {settingsResults.map((item) => {
+                    const Icon = item.icon
+                    return (
+                      <SearchResultItem
+                        key={`settings:${item.to}`}
+                        value={`settings:${item.to}`}
+                        title={t(item.labelKey)}
+                        description={t(item.descriptionKey)}
+                        metadata=""
+                        icon={
+                          <Icon
+                            className={searchResultLineIconClassName}
+                            aria-hidden="true"
+                          />
+                        }
+                        onSelect={() => {
+                          navigate(item.to)
+                          closeSearch()
+                        }}
+                      />
+                    )
+                  })}
+                </SearchResultGroup>
+              )}
             </>
           )}
         </CommandList>
@@ -474,46 +732,65 @@ async function getGlobalSearchResults({
   signal?: AbortSignal
 }): Promise<GlobalSearchResults> {
   const searchQuery = search || undefined
-  const [conversations, knowledgeBases, artifacts, plugins, skills] =
-    await Promise.allSettled([
-      apiRequest("/conversations", {
-        schema: paginatedSchema(conversationSchema),
-        query: { archived, search: searchQuery, limit: searchResultLimit },
-        signal,
-      }),
-      listKnowledgeBases({
-        lifecycle: "active",
-        scope: "all",
+  const [
+    conversations,
+    applications,
+    automations,
+    projects,
+    knowledgeBases,
+    artifacts,
+    plugins,
+    skills,
+    mcpServers,
+    connections,
+  ] = await Promise.allSettled([
+    apiRequest("/conversations", {
+      schema: paginatedSchema(conversationSchema),
+      query: { archived, search: searchQuery, limit: searchResultLimit },
+      signal,
+    }),
+    apiRequest("/applications", {
+      schema: paginatedSchema(applicationSchema),
+      query: { scope: "all", search: searchQuery, limit: searchResultLimit },
+      signal,
+    }),
+    apiRequest("/automations", { schema: automationListSchema, signal }),
+    apiRequest("/projects", { schema: projectListSchema, signal }),
+    listKnowledgeBases({
+      lifecycle: "active",
+      scope: "all",
+      search: searchQuery,
+      limit: searchResultLimit,
+      signal,
+    }),
+    getTaskArtifacts({
+      search: searchQuery,
+      limit: searchResultLimit,
+      signal,
+    }),
+    apiRequest("/capabilities", {
+      schema: paginatedSchema(capabilitySummarySchema),
+      query: {
+        view: "managed",
+        type: "plugin",
         search: searchQuery,
         limit: searchResultLimit,
-        signal,
-      }),
-      getTaskArtifacts({
+      },
+      signal,
+    }),
+    apiRequest("/capabilities", {
+      schema: paginatedSchema(capabilitySummarySchema),
+      query: {
+        view: "managed",
+        type: "skill",
         search: searchQuery,
         limit: searchResultLimit,
-        signal,
-      }),
-      apiRequest("/capabilities", {
-        schema: paginatedSchema(capabilitySummarySchema),
-        query: {
-          view: "managed",
-          type: "plugin",
-          search: searchQuery,
-          limit: searchResultLimit,
-        },
-        signal,
-      }),
-      apiRequest("/capabilities", {
-        schema: paginatedSchema(capabilitySummarySchema),
-        query: {
-          view: "managed",
-          type: "skill",
-          search: searchQuery,
-          limit: searchResultLimit,
-        },
-        signal,
-      }),
-    ])
+      },
+      signal,
+    }),
+    apiRequest("/mcp-servers", { schema: mcpServerListSchema, signal }),
+    apiRequest("/connections", { schema: connectionListSchema, signal }),
+  ])
 
   if (
     conversations.status === "rejected" &&
@@ -527,10 +804,15 @@ async function getGlobalSearchResults({
 
   return {
     conversations: pageItems(conversations),
+    applications: pageItems(applications),
+    automations: pageItems(automations),
+    projects: projects.status === "fulfilled" ? projects.value : [],
     knowledgeBases: pageItems(knowledgeBases),
     artifacts: pageItems(artifacts),
     plugins: pageItems(plugins),
     skills: pageItems(skills),
+    mcpServers: pageItems(mcpServers),
+    connections: pageItems(connections),
   }
 }
 

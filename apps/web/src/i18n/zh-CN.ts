@@ -1929,7 +1929,7 @@ export const zhCN = {
     clearArchivedBusy: "任务正在处理或停止中，请稍后重试。",
     clearArchivedSuccess: "已清除 {{count}} 个已归档任务。",
     searchTitle: "搜索",
-    searchPlaceholder: "搜索标题、消息、附件、产物、插件或 Skill…",
+    searchPlaceholder: "搜索任务、应用、知识库、自动化、设置…",
     archivedSearchPlaceholder: "搜索已归档任务的标题、消息或附件…",
     archivedSortLabel: "归档任务排序",
     archivedSortNewest: "最近更新",

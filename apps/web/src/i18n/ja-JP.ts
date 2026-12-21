@@ -2359,7 +2359,7 @@ export const jaJP = {
     clearArchivedSuccess: "アーカイブ済みタスク {{count}} 件を消去しました。",
     searchTitle: "検索",
     searchPlaceholder:
-      "タイトル、メッセージ、添付ファイル、成果物、プラグイン、スキルを検索…",
+      "タスク、アプリ、ナレッジ、自動化、設定を検索…",
     archivedSearchPlaceholder:
       "アーカイブ済みタスクのタイトル、メッセージ、添付ファイルを検索…",
     archivedSortLabel: "アーカイブ済みタスクを並べ替え",

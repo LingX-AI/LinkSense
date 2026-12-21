@@ -79,7 +79,7 @@ export const conversationMessages = {
     clearArchivedSuccess: "Se han borrado {{count}} tareas archivadas.",
     searchTitle: "Buscar",
     searchPlaceholder:
-      "Buscar títulos, mensajes, adjuntos, archivos generados, plugins o Skills…",
+      "Buscar tareas, aplicaciones, conocimiento, automatizaciones, ajustes…",
     archivedSearchPlaceholder:
       "Buscar títulos, mensajes o archivos adjuntos de tareas archivadas…",
     archivedSortLabel: "Ordenar tareas archivadas",

@@ -12,7 +12,9 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, useLocation } from "react-router-dom"
 
+import { userSchema, type User } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
+import { AuthContext } from "@/app/auth-state"
 import { ConversationSearchDialog } from "@/components/shell/conversation-search-dialog"
 import i18n from "@/i18n"
 
@@ -74,7 +76,7 @@ function SearchDialogHarness() {
   )
 }
 
-function renderSearchDialog() {
+function renderSearchDialog(user: User | null = null) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -82,10 +84,31 @@ function renderSearchDialog() {
   return render(
     <MemoryRouter initialEntries={["/conversations/conversation-1"]}>
       <QueryClientProvider client={queryClient}>
-        <SearchDialogHarness />
+        <AuthContext.Provider
+          value={{
+            status: "authenticated",
+            user,
+            acceptSession: vi.fn(async () => {}),
+            refreshUser: vi.fn(async () => {}),
+            signOut: vi.fn(async () => {}),
+          }}
+        >
+          <SearchDialogHarness />
+        </AuthContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
   )
+}
+
+function adminUserFixture() {
+  return userSchema.parse({
+    id: "20000000-0000-4000-8000-000000000009",
+    name: "管理员",
+    email: "admin@example.com",
+    role: "admin",
+    status: "active",
+    registration_source: "organization_invitation",
+  })
 }
 
 describe("conversation search dialog", () => {
@@ -170,10 +193,15 @@ describe("conversation search dialog", () => {
         "fetch",
         createSearchFetchMock({
           conversations: hasResults ? [searchResults[1]] : [],
+          applications: [],
+          automations: [],
+          projects: [],
           knowledgeBases: [],
           artifacts: [],
           plugins: [],
           skills: [],
+          mcpServers: [],
+          connections: [],
         })
       )
       const interaction = userEvent.setup()
@@ -233,7 +261,7 @@ describe("conversation search dialog", () => {
     )
 
     const input = within(dialog).getByPlaceholderText(
-      "搜索标题、消息、附件、产物、插件或 Skill…"
+      "搜索任务、应用、知识库、自动化、设置…"
     )
     await waitFor(() => expect(input).toHaveFocus())
     expect(input).toHaveClass("border-0", "bg-transparent", "outline-none")
@@ -307,7 +335,7 @@ describe("conversation search dialog", () => {
     renderSearchDialog()
 
     const input = await screen.findByPlaceholderText(
-      "搜索标题、消息、附件、产物、插件或 Skill…"
+      "搜索任务、应用、知识库、自动化、设置…"
     )
     await interaction.type(input, "总结")
 
@@ -354,7 +382,7 @@ describe("conversation search dialog", () => {
     )
     expect(
       await screen.findByPlaceholderText(
-        "搜索标题、消息、附件、产物、插件或 Skill…"
+        "搜索任务、应用、知识库、自动化、设置…"
       )
     ).toHaveValue("")
 
@@ -364,15 +392,118 @@ describe("conversation search dialog", () => {
     )
   })
 
+  it("searches applications, automations, projects, MCP servers, and connectors", async () => {
+    const interaction = userEvent.setup()
+    renderSearchDialog()
+
+    const dialog = await screen.findByRole("dialog", { name: "搜索" })
+    for (const heading of ["应用", "自动化", "项目", "MCP", "连接器"]) {
+      expect(
+        await within(dialog).findByText(heading, {
+          selector: "[cmdk-group-heading]",
+        })
+      ).toBeVisible()
+    }
+    expect(within(dialog).getByText("合同审查应用")).toBeVisible()
+    expect(within(dialog).getByText("每日晨报")).toBeVisible()
+    expect(within(dialog).getByText("日常工作")).toBeVisible()
+    expect(within(dialog).getByText("代码检索 MCP")).toBeVisible()
+    expect(within(dialog).getByText("Gmail")).toBeVisible()
+
+    await interaction.click(within(dialog).getByText("合同审查应用"))
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/capabilities?section=application&scope=personal&app_search="
+    )
+
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await within(
+        await screen.findByRole("dialog", { name: "搜索" })
+      ).findByText("每日晨报")
+    )
+    expect(screen.getByTestId("location")).toHaveTextContent("/automations")
+
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await within(
+        await screen.findByRole("dialog", { name: "搜索" })
+      ).findByText("代码检索 MCP")
+    )
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/capabilities?section=mcp&scope=personal&search="
+    )
+
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await within(
+        await screen.findByRole("dialog", { name: "搜索" })
+      ).findByText("日常工作")
+    )
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/conversations/new"
+    )
+
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await within(
+        await screen.findByRole("dialog", { name: "搜索" })
+      ).findByText("Gmail")
+    )
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/capabilities?section=connector&scope=personal"
+    )
+  })
+
+  it("searches settings pages for administrators but hides admin pages from members", async () => {
+    const interaction = userEvent.setup()
+    const view = renderSearchDialog(adminUserFixture())
+    const input = await screen.findByRole("combobox")
+    await interaction.type(input, "角色")
+    expect(
+      await screen.findByRole("option", { name: "角色与权限" })
+    ).toBeVisible()
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/conversations/conversation-1"
+    )
+    await interaction.click(screen.getByRole("option", { name: "角色与权限" }))
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/roles")
+    view.unmount()
+
+    renderSearchDialog()
+    const memberInput = await screen.findByRole("combobox")
+    await interaction.type(memberInput, "角色")
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("dialog", { name: "搜索" })).queryByRole(
+          "option",
+          { name: "角色与权限" }
+        )
+      ).not.toBeInTheDocument()
+    )
+  })
+
   it("keeps the empty result message visible outside hidden groups", async () => {
     vi.stubGlobal(
       "fetch",
       createSearchFetchMock({
         conversations: [],
+        applications: [],
+        automations: [],
+        projects: [],
         knowledgeBases: [],
         artifacts: [],
         plugins: [],
         skills: [],
+        mcpServers: [],
+        connections: [],
       })
     )
 
@@ -389,13 +520,23 @@ describe("conversation search dialog", () => {
 function createSearchFetchMock(
   overrides: Partial<{
     conversations: unknown[]
+    applications: unknown[]
+    automations: unknown[]
+    projects: unknown[]
     knowledgeBases: unknown[]
     artifacts: unknown[]
     plugins: unknown[]
     skills: unknown[]
+    mcpServers: unknown[]
+    connections: unknown[]
   }> = {}
 ) {
   const conversations = overrides.conversations ?? searchResults
+  const applications = overrides.applications ?? [applicationFixture()]
+  const automations = overrides.automations ?? [automationFixture()]
+  const projects = overrides.projects ?? [projectFixture()]
+  const mcpServers = overrides.mcpServers ?? [mcpServerFixture()]
+  const connections = overrides.connections ?? [connectionFixture()]
   const knowledgeBases = overrides.knowledgeBases ?? [knowledgeBaseFixture()]
   const artifacts = overrides.artifacts ?? [artifactFixture()]
   const plugins = overrides.plugins ?? [
@@ -424,6 +565,23 @@ function createSearchFetchMock(
       return Promise.resolve(
         envelope({ items: conversations, next_cursor: null })
       )
+    }
+    if (url.pathname === "/api/v1/applications") {
+      return Promise.resolve(
+        envelope({ items: applications, next_cursor: null })
+      )
+    }
+    if (url.pathname === "/api/v1/automations") {
+      return Promise.resolve(envelope({ items: automations }))
+    }
+    if (url.pathname === "/api/v1/projects") {
+      return Promise.resolve(envelope(projects))
+    }
+    if (url.pathname === "/api/v1/mcp-servers") {
+      return Promise.resolve(envelope({ items: mcpServers }))
+    }
+    if (url.pathname === "/api/v1/connections") {
+      return Promise.resolve(envelope({ items: connections }))
     }
     if (url.pathname === "/api/v1/knowledge-bases") {
       return Promise.resolve(
@@ -518,6 +676,118 @@ function capabilityFixture(overrides: Record<string, unknown> = {}) {
     risk_summary: {},
     created_at: now,
     updated_at: now,
+    ...overrides,
+  }
+}
+
+
+function applicationFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "60000000-0000-4000-8000-000000000001",
+    owner: { id: "20000000-0000-4000-8000-000000000001", name: "林晓" },
+    name: "合同审查应用",
+    icon: { type: "preset", preset: "scale" },
+    description: "审查合同的条款风险",
+    kind: "standard",
+    instructions: null,
+    model: null,
+    reasoning_effort: null,
+    status: "active",
+    is_owner: true,
+    can_manage: true,
+    access_source: "owner",
+    capability_count: 0,
+    knowledge_base_count: 0,
+    mcp_server_count: 0,
+    share_targets: [],
+    dependencies_available: true,
+    capabilities: [],
+    knowledge_bases: [],
+    mcp_servers: [],
+    interactive_package: null,
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  }
+}
+
+function automationFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "70000000-0000-4000-8000-000000000001",
+    title: "每日晨报",
+    instruction: "汇总昨天的行业新闻",
+    status: "active",
+    conversation: {
+      id: "40000000-0000-4000-8000-000000000002",
+      title: "整理项目会议纪要",
+      pinned_at: now,
+    },
+    schedule: {
+      frequency: "daily",
+      interval: 1,
+      time_zone: "Asia/Shanghai",
+      time: "09:00",
+    },
+    next_run_at: null,
+    expires_on: null,
+    last_run_at: null,
+    last_run_status: null,
+    last_error_code: null,
+    model_preference: null,
+    notification_target: null,
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  }
+}
+
+function projectFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "90000000-0000-4000-8000-000000000001",
+    name: "日常工作",
+    icon: "folder",
+    color: "blue",
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  }
+}
+
+function mcpServerFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "80000000-0000-4000-8000-000000000001",
+    is_builtin: false,
+    name: "代码检索 MCP",
+    status: "active",
+    startup_timeout_seconds: 60,
+    tool_timeout_seconds: 600,
+    last_test_status: null,
+    last_test_error_code: null,
+    last_tested_at: null,
+    last_used_at: null,
+    created_at: now,
+    updated_at: now,
+    transport: "streamable_http",
+    url: "https://mcp.example.com/mcp",
+    command: null,
+    args: [],
+    environment_keys: [],
+    auth_type: "none",
+    api_key_header: null,
+    has_credential: false,
+    insecure_http_acknowledged: false,
+    ...overrides,
+  }
+}
+
+function connectionFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    provider: "gmail",
+    configured: true,
+    status: "connected",
+    access_mode: "read",
+    account_name: "alice@example.com",
+    connected_at: now,
     ...overrides,
   }
 }

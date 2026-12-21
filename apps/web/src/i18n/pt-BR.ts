@@ -2393,7 +2393,7 @@ export const ptBR = {
     clearArchivedSuccess: "{{count}} tarefas arquivadas limpas.",
     searchTitle: "Pesquisar",
     searchPlaceholder:
-      "Pesquisar títulos, mensagens, anexos, arquivos gerados, plugins ou habilidades…",
+      "Pesquisar tarefas, aplicativos, conhecimento, automações, configurações…",
     archivedSearchPlaceholder:
       "Pesquisar títulos, mensagens ou anexos de tarefas arquivadas…",
     archivedSortLabel: "Ordenar tarefas arquivadas",
