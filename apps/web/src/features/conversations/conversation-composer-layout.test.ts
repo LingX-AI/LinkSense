@@ -280,6 +280,12 @@ describe("conversation composer capability chips", () => {
     const iconRule = composerStyles.match(
       /\.composer-url-highlight-icon\s*\{([^}]*)\}/u
     )?.[1]
+    const nativeSelectionLayerRule = composerStyles.match(
+      /\.composer-input-layer-native-selection \.composer-input-highlight\s*\{([^}]*)\}/u
+    )?.[1]
+    const nativeSelectionInputRule = composerStyles.match(
+      /\.composer-input\.composer-input-native-selection\s*\{([^}]*)\}/u
+    )?.[1]
 
     expect(layerRule).toMatch(/position:\s*relative;/u)
     expect(highlightRule).toMatch(/position:\s*absolute;/u)
@@ -292,6 +298,13 @@ describe("conversation composer capability chips", () => {
     expect(iconRule).toMatch(/top:\s*2px;/u)
     expect(iconRule).toMatch(/width:\s*14px;/u)
     expect(iconRule).toMatch(/height:\s*14px;/u)
+    expect(nativeSelectionLayerRule).toMatch(/visibility:\s*hidden;/u)
+    expect(nativeSelectionInputRule).toMatch(
+      /color:\s*var\(--app-text\);/u
+    )
+    expect(nativeSelectionInputRule).toMatch(
+      /-webkit-text-fill-color:\s*var\(--app-text\);/u
+    )
   })
 
   it("uses compact thumbnails that fill their boxes when files share the context row", () => {

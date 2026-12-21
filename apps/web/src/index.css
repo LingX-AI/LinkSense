@@ -1027,6 +1027,15 @@
   -webkit-text-fill-color: transparent;
 }
 
+.composer-input-layer-native-selection .composer-input-highlight {
+  visibility: hidden;
+}
+
+.composer-input.composer-input-native-selection {
+  color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
+}
+
 .composer-url-highlight {
   color: var(--app-link);
 }

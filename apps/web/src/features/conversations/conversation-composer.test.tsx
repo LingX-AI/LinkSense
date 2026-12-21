@@ -797,6 +797,37 @@ describe("conversation voice input", () => {
     expect(highlights.scrollTop).toBe(36)
   })
 
+  it("uses the native text layer while a pasted URL is selected", async () => {
+    const interaction = userEvent.setup()
+    renderStatefulComposer()
+    const input = screen.getByRole("textbox", {
+      name: "任务输入框",
+    }) as HTMLTextAreaElement
+    const value = "https://www.infocare.org.cn/后续说明"
+
+    await interaction.click(input)
+    await interaction.paste(value)
+    const highlights = screen.getByTestId("composer-url-highlights")
+
+    input.setSelectionRange(0, value.length)
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+
+    expect(input).toHaveClass("composer-input-native-selection")
+    expect(highlights.parentElement).toHaveClass(
+      "composer-input-layer-native-selection"
+    )
+
+    input.setSelectionRange(value.length, value.length)
+    fireEvent.click(input)
+
+    expect(input).not.toHaveClass("composer-input-native-selection")
+    expect(highlights.parentElement).not.toHaveClass(
+      "composer-input-layer-native-selection"
+    )
+  })
+
   it("opens the screenshot-style action menu after a slash", async () => {
     const interaction = userEvent.setup()
     renderStatefulComposer()

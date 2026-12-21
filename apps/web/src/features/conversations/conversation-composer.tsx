@@ -704,6 +704,8 @@ export const ConversationComposer = forwardRef<
   const [taskReferenceCaret, setTaskReferenceCaret] = useState<number | null>(
     null
   )
+  const [hasComposerInputSelection, setHasComposerInputSelection] =
+    useState(false)
   const [dismissedTaskReferenceValue, setDismissedTaskReferenceValue] =
     useState<string | null>(null)
   const taskReferenceMenuId = useId()
@@ -760,10 +762,20 @@ export const ConversationComposer = forwardRef<
     // Restore the caret with the committed value, before typing can resume.
     textareaRef.current?.focus({ preventScroll: true })
     textareaRef.current?.setSelectionRange(selection.caret, selection.caret)
+    setHasComposerInputSelection(false)
   }, [value])
 
   useEffect(() => {
     latestValueRef.current = value
+  }, [value])
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    const nextHasSelection = textarea.selectionStart !== textarea.selectionEnd
+    setHasComposerInputSelection((current) =>
+      current === nextHasSelection ? current : nextHasSelection
+    )
   }, [value])
 
   const composerInputSegments = useMemo(
@@ -774,6 +786,8 @@ export const ConversationComposer = forwardRef<
     (segment) => segment.kind === "url"
   )
   const hasLeadingComposerInputUrl = composerInputSegments[0]?.kind === "url"
+  const nativeSelectionVisible =
+    hasComposerInputUrl && hasComposerInputSelection
 
   useEffect(() => {
     const highlight = composerInputHighlightRef.current
@@ -827,12 +841,42 @@ export const ConversationComposer = forwardRef<
   )
   const commandMenuOpen =
     slashMenuOpen || skillMenuOpen || taskReferenceMenuOpen
-  const handleInputSelection = useCallback(
-    (event: SyntheticEvent<HTMLTextAreaElement>) => {
-      setTaskReferenceCaret(event.currentTarget.selectionStart)
+  const updateComposerInputSelection = useCallback(
+    (textarea: HTMLTextAreaElement) => {
+      setHasComposerInputSelection(
+        textarea.selectionStart !== textarea.selectionEnd
+      )
     },
     []
   )
+  const handleInputSelection = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      const textarea = event.currentTarget
+      setTaskReferenceCaret(textarea.selectionStart)
+      updateComposerInputSelection(textarea)
+    },
+    [updateComposerInputSelection]
+  )
+  const handleInputSelectionState = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      updateComposerInputSelection(event.currentTarget)
+    },
+    [updateComposerInputSelection]
+  )
+
+  useEffect(() => {
+    const handleDocumentSelectionChange = () => {
+      const textarea = textareaRef.current
+      if (!textarea || document.activeElement !== textarea) return
+      updateComposerInputSelection(textarea)
+    }
+    document.addEventListener("selectionchange", handleDocumentSelectionChange)
+    return () =>
+      document.removeEventListener(
+        "selectionchange",
+        handleDocumentSelectionChange
+      )
+  }, [updateComposerInputSelection])
 
   const dismissSlashMenu = useCallback(() => {
     setSlashPanel(null)
@@ -2058,7 +2102,12 @@ export const ConversationComposer = forwardRef<
           {submissionHint}
         </FieldDescription>
       )}
-      <div className="composer-input-layer -mr-3">
+      <div
+        className={cn(
+          "composer-input-layer -mr-3",
+          nativeSelectionVisible && "composer-input-layer-native-selection"
+        )}
+      >
         {hasComposerInputUrl && (
           <ConversationComposerUrlHighlightLayer
             ref={composerInputHighlightRef}
@@ -2071,6 +2120,7 @@ export const ConversationComposer = forwardRef<
           value={value}
           onChange={(event) => {
             const nextValue = event.target.value
+            setHasComposerInputSelection(false)
             setSlashPanel(null)
             setDismissedSlashValue(null)
             setDismissedSkillValue(null)
@@ -2095,6 +2145,9 @@ export const ConversationComposer = forwardRef<
           }}
           onKeyDown={handleKeyDown}
           onSelect={handleInputSelection}
+          onClick={handleInputSelectionState}
+          onKeyUp={handleInputSelectionState}
+          onBlur={handleInputSelectionState}
           onPaste={handlePaste}
           onScroll={(event) => {
             const highlight = composerInputHighlightRef.current
@@ -2135,7 +2188,8 @@ export const ConversationComposer = forwardRef<
           className={cn(
             "composer-input composer-input-textarea min-h-10 border-0 bg-transparent p-0 pr-3 text-[length:var(--app-font-13)] leading-5 shadow-none focus-visible:bg-transparent focus-visible:ring-0",
             hasComposerInputUrl && "composer-input-has-url",
-            hasLeadingComposerInputUrl && "composer-input-has-leading-url"
+            hasLeadingComposerInputUrl && "composer-input-has-leading-url",
+            nativeSelectionVisible && "composer-input-native-selection"
           )}
         />
       </div>
