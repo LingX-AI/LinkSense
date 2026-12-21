@@ -13,6 +13,7 @@ import type {
 import { Button } from "@/components/ui/button"
 import { DesignIcon } from "@/components/ui/design-icon"
 import { HeaderIcon } from "@/components/ui/header-icon-button"
+import { ConversationAgentIcon } from "@/components/shell/conversation-agent-icon"
 import {
   Popover,
   PopoverContent,
@@ -272,11 +273,15 @@ export function ConversationTaskOverviewPanel({
                 type="button"
                 variant="ghost"
                 aria-expanded={!contextCollapsed}
+                aria-label={t("conversation.taskOverview.context")}
                 className="h-auto w-full min-w-0 justify-between gap-2 rounded-none px-0 py-0 text-left font-normal hover:bg-transparent aria-expanded:bg-transparent"
                 onClick={() => setContextCollapsed((value) => !value)}
               >
-                <span className="text-sm leading-[var(--app-line-20)] font-medium text-foreground">
-                  {t("conversation.taskOverview.context")}
+                <span className="flex min-w-0 items-center gap-2">
+                  <ConversationAgentIcon harness={harness} />
+                  <span className="text-sm leading-[var(--app-line-20)] font-medium text-foreground">
+                    {t("conversation.taskOverview.context")}
+                  </span>
                 </span>
                 <span className="flex min-w-0 items-center gap-1 text-xs text-(--app-task-overview-muted) tabular-nums">
                   {contextCollapsed ? (
@@ -359,9 +364,12 @@ export function ConversationTaskOverviewPanel({
               className="flex flex-col gap-1.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
-                  {t("conversation.taskOverview.context")}
-                </h3>
+                <span className="flex min-w-0 items-center gap-2">
+                  <ConversationAgentIcon harness={harness} />
+                  <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
+                    {t("conversation.taskOverview.context")}
+                  </h3>
+                </span>
                 {compactButton}
               </div>
             </section>

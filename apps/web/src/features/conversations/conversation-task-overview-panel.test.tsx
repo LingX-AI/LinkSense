@@ -422,6 +422,33 @@ describe("ConversationTaskOverviewPanel", () => {
     )
   })
 
+  it("shows the conversation Agent icon beside the Context heading", async () => {
+    render(
+      <ConversationTaskOverviewPanel
+        events={[]}
+        files={[artifact]}
+        harness="pi"
+        contextUsage={{
+          turnId: "turn-1",
+          usedTokens: 600_000,
+          modelContextWindow: 1_000_000,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+
+    const panel = await screen.findByRole("region", { name: "会话侧栏" })
+    const contextButton = within(panel).getByRole("button", { name: "上下文" })
+    const icon = within(contextButton).getByRole("img", {
+      name: "会话 Agent · Pi",
+    })
+    expect(icon).toHaveAttribute("src", "/provider-logos/pi.svg")
+    expect(icon).toHaveAttribute("title", "会话 Agent · Pi")
+    expect(icon).toHaveAttribute("width", "20")
+    expect(icon).toHaveAttribute("height", "20")
+    expect(icon.title).toBe("会话 Agent · Pi")
+  })
+
   it("hides the subagent section when no subagents were used", async () => {
     render(
       <ConversationTaskOverviewPanel

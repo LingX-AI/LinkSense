@@ -492,37 +492,22 @@ describe("archived conversation pagination", () => {
     expect(screen.queryByRole("link", { name: "去选择" })).toBeNull()
   })
 
-  it.each([
-    ["codex", "Codex", "pi", "Pi"],
-    ["pi", "Pi", "dsh", "DeepSeek Harness"],
-    ["dsh", "DeepSeek Harness", "codex", "Codex"],
-    ["claude", "Claude Agent", "pi", "Pi"],
-    ["codex", "Codex", "claude", "Claude Agent"],
-  ] as const)(
-    "switches the header icon from the %s default to the saved task's Agent",
-    async (initial, initialName, saved, savedName) => {
-      renderPrewarmPage(initial, saved)
-      const user = userEvent.setup()
-      const expectAgent = async (kind: AiHarnessKind, name: string) => {
-        const banner = within(await screen.findByRole("banner"))
-        const badge = banner.getByRole("img", { name: `会话 Agent · ${name}` })
-        expect(banner.getAllByRole("img", { name: /会话 Agent/ })).toHaveLength(1)
-        expect(badge).toHaveAttribute("src", `/provider-logos/${kind}.svg`)
-        expect(badge).toHaveAttribute("width", "20")
-        expect(badge).toHaveAttribute("height", "20")
-        expect(
-          badge.compareDocumentPosition(banner.getByRole("heading")) &
-            Node.DOCUMENT_POSITION_FOLLOWING
-        ).toBeTruthy()
-      }
-      await expectAgent(initial, initialName)
-      await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
-      await screen.findByRole("heading", { name: "已有任务" })
-      await expectAgent(saved, savedName)
-      await user.click(screen.getByRole("button", { name: "测试切换新任务" }))
-      await expectAgent(initial, initialName)
+  it("does not show the conversation Agent badge in the task header", async () => {
+    renderPrewarmPage("codex", "pi")
+    const user = userEvent.setup()
+    const expectNoAgentBadge = async () => {
+      const banner = within(await screen.findByRole("banner"))
+      expect(
+        banner.queryByRole("img", { name: /会话 Agent/ })
+      ).not.toBeInTheDocument()
     }
-  )
+    await expectNoAgentBadge()
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    await screen.findByRole("heading", { name: "已有任务" })
+    await expectNoAgentBadge()
+    await user.click(screen.getByRole("button", { name: "测试切换新任务" }))
+    await expectNoAgentBadge()
+  })
 
   it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
     "shows the effective effort for a new %s task and filters unsupported ultra in an existing Codex task",

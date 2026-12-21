@@ -773,13 +773,9 @@ describe("LinkSense application", () => {
       titleActions?.querySelector(".conversation-title-application-icon")
     ).toBeNull()
     expect(within(banner).getAllByRole("button")).toHaveLength(3)
-    const agent = within(banner).getByRole("img", {
-      name: "会话 Agent · Codex",
-    })
-    expect(titleActions).toContainElement(agent)
-    expect(agent).not.toHaveAttribute("title")
-    await interaction.hover(agent)
-    expect(screen.queryByRole("tooltip")).toBeNull()
+    expect(
+      within(banner).queryByRole("img", { name: /会话 Agent/ })
+    ).not.toBeInTheDocument()
     const sidebar = await screen.findByRole("complementary", {
       name: "LinkSense 导航",
     })

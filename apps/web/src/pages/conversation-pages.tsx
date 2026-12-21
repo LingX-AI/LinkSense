@@ -185,7 +185,6 @@ import { Separator } from "@/components/ui/separator"
 import { useProjects } from "@/features/projects/project-api"
 import { ApplicationIconDisplay } from "@/features/applications/application-icon"
 import { defaultApplicationIcon } from "@/features/applications/application-icon-default"
-import { ConversationAgentIcon } from "@/components/shell/conversation-agent-icon"
 import { ConversationDevelopmentIcon } from "@/components/shell/conversation-development-icon"
 import {
   type ConversationComposerHandle,
@@ -6806,9 +6805,6 @@ export function ConversationPage({
         role="banner"
       >
         <div className="conversation-title-actions flex min-w-0 items-center gap-1">
-          {showHeader && !defaultAgentSelectionRequired && (
-            <ConversationAgentIcon harness={activeHarness} />
-          )}
           <ConversationDevelopmentIcon role={developmentRole} />
           {displayConversation.application && !developmentRole && (
             <ApplicationIconDisplay
