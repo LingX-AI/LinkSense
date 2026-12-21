@@ -5,6 +5,9 @@ import dayjs from "dayjs"
 import { jsPDF } from "jspdf"
 import JSZip from "jszip"
 import {
+  DESKTOP_HANDOFF_PATH,
+  desktopHandoffFollowupSchema,
+  type DesktopHandoffTask,
   type BrowserPanelRequest,
   updateVoiceTranscriptionSettingsSchema,
   voiceTranscriptionProviderDefinitions,
@@ -67,17 +70,22 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page)
 })
 
-test("desktop control returns after sign-in and fits narrow and wide browsers", async ({ page }) => {
-  const connection = {
+test("desktop handoff returns after sign-in and fits narrow and wide browsers", async ({
+  page,
+}) => {
+  const task: DesktopHandoffTask = {
     id: "30000000-0000-4000-8000-000000000001",
-    platform: "darwin",
-    folder_name: "Project".repeat(16),
+    title: "整理选中文件夹",
+    device_name: "Project".repeat(16),
+    status: "interrupted",
+    online: true,
+    updated_at: NOW,
   }
-  const threadId = "30000000-0000-4000-8000-000000000002"
-  const turnId = "turn-remote"
-  let status: unknown = { connection: null, task: null, request: null }
+  let synced = false
   let signedIn = false
-  let anonymousConnectionRequests = 0
+  let anonymousRequests = 0
+  const followups: string[] = []
+  const tasks = `**${DESKTOP_HANDOFF_PATH}/tasks`
   await mockTaskHomeApi(page, "Long model name ".repeat(4).trim())
   await page.route("**/api/v1/auth/refresh", (route) =>
     signedIn
@@ -91,57 +99,81 @@ test("desktop control returns after sign-in and fits narrow and wide browsers", 
     signedIn = true
     return ok(route, createE2EAuthSession())
   })
-  await page.route("**/api/v1/desktop/remote/connection", (route) => {
-    if (!signedIn) anonymousConnectionRequests++
-    return ok(route, status)
+  await page.route(tasks, (route) => {
+    if (!signedIn) anonymousRequests++
+    return ok(route, { items: synced ? [task] : [] })
   })
-  await page.route("**/api/v1/desktop/remote/commands", (route) => {
-    const { command } = route.request().postDataJSON()
-    status = {
-      connection,
-      task: { thread_id: threadId, turn_id: turnId, status: command.kind === "stop" ? "interrupted" : "running" },
-      request: { id: command.id, status: "accepted" },
-    }
-    return ok(route, status)
+  await page.route(`${tasks}/${task.id}`, (route) =>
+    ok(route, {
+      ...task,
+      history_truncated: false,
+      messages: [{ id: "initial", role: "user", text: "先列出文件" }],
+    })
+  )
+  await page.route(`${tasks}/${task.id}/events`, (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" })
+  )
+  await page.route(`${tasks}/${task.id}/messages`, (route) => {
+    expect(route.request().method()).toBe("POST")
+    const { request_id, text } = desktopHandoffFollowupSchema.parse(
+      route.request().postDataJSON()
+    )
+    followups.push(text)
+    task.status = "running"
+    return ok(route, { request_id, status: "accepted" })
   })
 
   await page.setViewportSize({ width: 320, height: 568 })
   await page.emulateMedia({ reducedMotion: "reduce" })
-  await page.goto("/desktop/remote")
+  await page.goto("/desktop-tasks")
   await expect(page).toHaveURL(/\/login$/u)
   await expectNoHorizontalOverflow(page)
   await page.getByLabel(/^邮箱\s*\*?$/u).fill(ADMIN.email)
   await page.getByLabel(/^密码\s*\*?$/u).fill("test-password")
   await page.getByRole("button", { name: "登录", exact: true }).click()
-  await expect(page).toHaveURL(/\/desktop\/remote$/u)
-  await expect(page.getByText("尚未连接电脑")).toBeVisible()
-  expect(anonymousConnectionRequests).toBe(0)
+  await expect(page).toHaveURL(/\/desktop-tasks$/u)
+  await expect(page.getByText("没有已同步的本机任务")).toBeVisible()
+  expect(anonymousRequests).toBe(0)
   await page.getByRole("button", { name: "打开导航" }).click()
-  await page.getByRole("link", { name: "远程控制" }).click()
-  await expect(page.getByRole("heading", { name: "远程控制" })).toBeVisible()
-  await expect(page.getByRole("link", { name: "远程控制" })).toBeHidden()
-  status = { connection, task: null, request: null }
+  const localTasks = page.getByRole("link", { name: "本机任务", exact: true })
+  await localTasks.click()
+  await expect(localTasks).toBeHidden()
+
+  synced = true
   await page.reload()
-  const prompt = page.getByRole("textbox", { name: "任务要求" })
-  await prompt.fill("整理选中文件夹")
-  const start = page.getByRole("button", { name: "开始任务" })
-  await expect(start).toBeEnabled()
-  await start.scrollIntoViewIfNeeded()
-  await expect(start).toBeInViewport()
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /整理选中文件夹/u })
+    .click()
+  await expect(page.getByText("先列出文件")).toBeVisible()
+  const prompt = page.getByRole("textbox", { name: "续聊消息" })
+  const send = page.getByRole("button", { name: "发送", exact: true })
+  await prompt.fill("继续整理")
+  await expect(send).toBeEnabled()
+  await expect(send).toBeInViewport({ ratio: 1 })
+  await expect(
+    page.getByRole("link", { name: "Powered by LinkSense" })
+  ).toBeInViewport({ ratio: 1 })
   await expectNoHorizontalOverflow(page)
-  expect((await createAxeBuilder(page).include('[data-slot="desktop-remote-web"]').analyze()).violations).toEqual([])
-  await start.click()
-  await expect(page.getByText("正在电脑上运行")).toBeVisible()
-  await page.getByRole("button", { name: "停止任务" }).click()
-  await expect(page.getByText("已停止")).toBeVisible()
+  const { violations } = await createAxeBuilder(page).include("main").analyze()
+  expect(violations).toEqual([])
+  await send.click()
+  await expect(page.getByText("原电脑已接收消息。")).toBeVisible()
+  await expect(page.getByText("运行中", { exact: true })).toBeVisible()
   await expect(prompt).toHaveValue("")
+  await prompt.fill("等待完成")
+  await expect(send).toBeDisabled()
+
+  task.status = "interrupted"
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await expect(page.getByText("已中断", { exact: true })).toBeVisible()
   await prompt.fill("继续处理剩下的文件")
-  const followUp = page.getByRole("button", { name: "继续任务" })
-  await expect(followUp).toBeInViewport()
+  await expect(send).toBeInViewport()
   await expectNoHorizontalOverflow(page)
-  await followUp.click()
-  await expect(page.getByText("正在电脑上运行")).toBeVisible()
+  await send.click()
+  await expect(page.getByText("原电脑已接收消息。")).toBeVisible()
+  expect(followups).toEqual(["继续整理", "继续处理剩下的文件"])
 })
 
 test("goal-based application creation stays accessible on desktop and mobile", async ({

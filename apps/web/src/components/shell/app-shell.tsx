@@ -1604,6 +1604,7 @@ function AppShellContent() {
     setMobileOpen(false)
     setSearchActivation("keyboard")
   })
+  const desktopTask = useMatch("/desktop-tasks/:taskId?")
   const usesCompactTopBar =
     location.pathname === "/conversations" ||
     location.pathname.startsWith("/conversations/") ||
@@ -1658,7 +1659,9 @@ function AppShellContent() {
           <SystemUpdateNotice />
           <Outlet />
         </main>
-        {!usesCompactTopBar && <PoweredByLinkSense />}
+        {!usesCompactTopBar && (
+          <PoweredByLinkSense placement={desktopTask ? "page" : "shell"} />
+        )}
       </div>
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent
