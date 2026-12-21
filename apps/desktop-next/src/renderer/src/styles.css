@@ -5077,6 +5077,7 @@ body.workbench-resize-active * {
   color: var(--text-tertiary);
 }
 .composer-highlighted-command,
+.composer-highlighted-url,
 .composer-mention-token,
 .message-mention-token { color: var(--brand); }
 :is(.composer-mention-token, .message-mention-token) {

@@ -1,6 +1,13 @@
 import { history, historyKeymap, insertNewline, standardKeymap } from '@codemirror/commands'
 import { Compartment, EditorState, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, placeholder, WidgetType, type DecorationSet } from '@codemirror/view'
+import {
+  getConversationComposerInputSegments,
+  getConversationComposerPastedUrlLocks,
+  limitConversationComposerUrlSegments,
+  shiftConversationComposerUrlLocks,
+  type ConversationComposerUrlLock,
+} from '@linksense/shared'
 import { File, Folder } from 'lucide-react'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ComposerCommandController } from './ComposerCommands'
@@ -43,6 +50,25 @@ const references = StateField.define<DecorationSet>({
   provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))],
 })
 
+const urls = StateField.define<{ locks: readonly ConversationComposerUrlLock[]; marks: DecorationSet }>({
+  create: state => urlMarks(state.doc.toString(), []),
+  update(current, tr) {
+    if (!tr.docChanged) return current
+    const value = tr.newDoc.toString()
+    const previous = tr.startState.doc.toString()
+    const locks = shiftConversationComposerUrlLocks(current.locks, previous, value)
+    return urlMarks(value, tr.isUserEvent('input.paste')
+      ? [...locks, ...getConversationComposerPastedUrlLocks(previous, value)] : locks)
+  },
+  provide: field => EditorView.decorations.from(field, item => item.marks),
+})
+
+function urlMarks(value: string, locks: readonly ConversationComposerUrlLock[]) {
+  const segments = limitConversationComposerUrlSegments(value, getConversationComposerInputSegments(value), locks)
+  return { locks, marks: Decoration.set(segments.filter(item => item.kind === 'url').map(item =>
+    Decoration.mark({ class: 'composer-highlighted-url' }).range(item.start, item.end))) }
+}
+
 interface Props {
   inputRef: RefObject<HTMLElement | null>
   value: string
@@ -80,7 +106,14 @@ export function ComposerMentionEditor(props: Props) {
       selection: { anchor: initial.value.length },
       extensions: [
         mentionSpans.init(() => validMentions(initial.value, initial.picker.mentions ?? [])),
-        references, history(), EditorView.lineWrapping, options.of(editorOptions(initial)),
+        references, urls, history(), EditorView.lineWrapping, options.of(editorOptions(initial)),
+        EditorView.clipboardInputFilter.of((text, state) => {
+          const { from, to } = state.selection.main
+          const limit = latest.current.maxLength
+          if ((limit && state.doc.length - (to - from) + text.length >= limit) ||
+              /\s/u.test(state.sliceDoc(to, to + 1))) return text
+          return getConversationComposerInputSegments(text).at(-1)?.kind === 'url' ? text + ' ' : text
+        }),
         EditorState.changeFilter.of(tr => {
           const limit = latest.current.maxLength
           return !limit || !tr.docChanged || tr.newDoc.length <= limit || tr.newDoc.length < tr.startState.doc.length
