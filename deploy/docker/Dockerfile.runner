@@ -123,6 +123,10 @@ COPY --chmod=0444 LICENSE-EXCEPTIONS.md ATTRIBUTION.md TRADEMARK.md NOTICE /usr/
 ENV LINKSENSE_PNPM_VERSION=${PNPM_VERSION}
 WORKDIR /app
 COPY --link --from=build --chown=root:root /opt/linksense-runner /app/
+# Durable Harness V2 runs the official Pi and Claude adapters in the trusted
+# Controller. The Runner deploy resolves their fixed packages from these paths.
+COPY --link --from=build --chown=root:root /opt/linksense/agents/pi /opt/linksense/agents/pi
+COPY --link --from=build --chown=root:root /opt/linksense/agents/claude /opt/linksense/agents/claude
 RUN --network=none tar --version | grep -F 'GNU tar' && gzip --version >/dev/null
 ENV NODE_ENV=production
 ENV HOME=/home/node
