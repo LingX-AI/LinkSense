@@ -1309,6 +1309,12 @@ export const ptBR: Messages = {
       command: 'Comando',
       network: 'Acesso à rede',
       permission: 'Permissão',
+      question: 'Pergunta',
+      securePage: 'Página segura',
+    },
+    status: {
+      waiting: 'Aguardando sua resposta',
+      waitingDetail: 'Aguardando sua resposta: {{category}}',
     },
     title: {
       operation: 'Permitir esta operação?',

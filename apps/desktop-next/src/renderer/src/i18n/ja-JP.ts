@@ -1307,6 +1307,12 @@ export const jaJP: Messages = {
       command: 'コマンド',
       network: 'ネットワーク アクセス',
       permission: '権限',
+      question: '質問',
+      securePage: '安全なページ',
+    },
+    status: {
+      waiting: '入力待ち',
+      waitingDetail: '入力待ち: {{category}}',
     },
     title: {
       operation: 'この操作を許可しますか？',

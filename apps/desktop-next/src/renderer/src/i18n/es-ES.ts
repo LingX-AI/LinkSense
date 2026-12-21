@@ -1309,6 +1309,12 @@ export const esES: Messages = {
       command: 'Comando',
       network: 'Acceso a la red',
       permission: 'Permiso',
+      question: 'Pregunta',
+      securePage: 'Página segura',
+    },
+    status: {
+      waiting: 'Esperando tu respuesta',
+      waitingDetail: 'Esperando tu respuesta: {{category}}',
     },
     title: {
       operation: '¿Permitir esta operación?',

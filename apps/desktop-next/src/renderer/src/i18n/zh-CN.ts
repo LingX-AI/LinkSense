@@ -1295,6 +1295,12 @@ export const zhCN: Messages = {
       command: '命令',
       network: '网络访问',
       permission: '权限',
+      question: '问题',
+      securePage: '安全页面',
+    },
+    status: {
+      waiting: '等待你的输入',
+      waitingDetail: '等待你的输入：{{category}}',
     },
     title: {
       operation: '允许此操作？',

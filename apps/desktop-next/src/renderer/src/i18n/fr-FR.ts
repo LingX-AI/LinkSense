@@ -1310,6 +1310,12 @@ export const frFR: Messages = {
       command: 'Commande',
       network: 'Accès réseau',
       permission: 'Autorisation',
+      question: 'Question',
+      securePage: 'Page sécurisée',
+    },
+    status: {
+      waiting: 'En attente de votre réponse',
+      waitingDetail: 'En attente de votre réponse : {{category}}',
     },
     title: {
       operation: 'Autoriser cette opération ?',

@@ -23,6 +23,7 @@ import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PendingElicitation, PendingPermission } from './App'
 import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
+import { pendingRequestPresentation } from './pendingRequestPresentation'
 import type { ContextCompaction } from './contextUsage'
 import { DevServerCard, MessageItem } from './Message'
 import { CompactionActivity } from './CompactionActivity'
@@ -143,7 +144,13 @@ export function Thread({
     onOpenUrl: canOpenUrl ? url => current.current.onOpenUrl?.(url) : undefined,
     onStopDevServer: canStopDevServer ? id => current.current.onStopDevServer?.(id) : undefined,
   }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer])
+  const pendingView = useMemo(() => permission
+    ? pendingRequestPresentation({ kind: 'permission', request: permission.request }, t)
+    : elicitation
+      ? pendingRequestPresentation({ kind: 'elicitation', request: elicitation.request }, t)
+      : null, [permission, elicitation, t])
   const waiting = Boolean(permission || elicitation || footerContent)
+  const waitingLabel = pendingView?.status ?? t('transcript.waiting')
   const ref = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -421,7 +428,7 @@ export function Thread({
         <button
           type="button"
           className="jump-latest"
-          aria-label={t(waiting ? 'transcript.waiting' : busy ? 'transcript.progress' : 'chat.thread.jumpLatestMessage')}
+          aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
           title={t('chat.thread.jumpLatest')}
           onClick={() => {
             const el = ref.current
@@ -434,7 +441,7 @@ export function Thread({
           }}
         >
           <IconArrowDown size={20} />
-          {(waiting || busy) && <span>{t(waiting ? 'transcript.waiting' : 'transcript.progress')}</span>}
+          {(waiting || busy) && <span>{waiting ? waitingLabel : t('transcript.progress')}</span>}
         </button>
       )}
     </div>

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { ElicitationRequest, ElicitationResponse } from '../../shared/protocol'
 import { IconHand } from './icons'
 import { elicitationFields } from './elicitationPresentation'
+import { pendingRequestPresentation } from './pendingRequestPresentation'
 import './decisionCards.css'
 
 type FormValue = string | number | boolean | string[]
@@ -29,6 +30,10 @@ export function ElicitationCard({
   const fields = useMemo(
     () => (request.mode === 'form' ? elicitationFields(request) : []),
     [request],
+  )
+  const pendingView = useMemo(
+    () => pendingRequestPresentation({ kind: 'elicitation', request }, t),
+    [request, t],
   )
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     Object.fromEntries(
@@ -63,7 +68,9 @@ export function ElicitationCard({
       // The main process validates the URL again before opening it.
     }
     return (
-      <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}>
+      <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}
+        aria-describedby={`${id}-status`} data-request-kind={pendingView.kind}>
+        <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
         <div className="permission-head">
           <IconHand size={15} />
           <span>{t('permission.question.securePage', { agent: agentName })}</span>
@@ -104,12 +111,15 @@ export function ElicitationCard({
     <form
       className="permission elicitation"
       aria-labelledby={id}
+      aria-describedby={`${id}-status`}
       aria-busy={pending}
+      data-request-kind={pendingView.kind}
       onSubmit={(event) => {
         event.preventDefault()
         if (!missingRequired) submit()
       }}
     >
+      <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
       <div className="permission-head">
         <IconHand size={15} />
         <span>{t('permission.question.hasQuestion', { agent: agentName })}</span>

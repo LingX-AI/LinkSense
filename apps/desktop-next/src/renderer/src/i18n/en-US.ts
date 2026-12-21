@@ -1306,6 +1306,12 @@ export const enUS = {
       command: 'Command',
       network: 'Network access',
       permission: 'Permission',
+      question: 'Question',
+      securePage: 'Secure page',
+    },
+    status: {
+      waiting: 'Waiting for your input',
+      waitingDetail: 'Waiting for your input: {{category}}',
     },
     title: {
       operation: 'Allow this operation?',

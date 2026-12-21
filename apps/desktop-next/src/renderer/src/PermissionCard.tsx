@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { PermissionDetails, PermissionRequest } from '../../shared/protocol'
 import { IconFile, IconHand, IconTerminal } from './icons'
 import { approvalDiffRuns, permissionPresentation } from './permissionPresentation'
+import { pendingRequestPresentation } from './pendingRequestPresentation'
 import { ComputerApprovalAccess } from './ComputerAccess'
 import { useComputerAccess } from './useComputerAccess'
 import { computerPermissionReady } from '../../shared/computer-permissions'
@@ -40,6 +41,10 @@ export function PermissionCard({ request, agentName, onChoose }: {
 }) {
   const { t } = useTranslation()
   const model = useMemo(() => permissionPresentation(request, t), [request, t])
+  const pendingView = useMemo(
+    () => pendingRequestPresentation({ kind: 'permission', request }, t, { category: model.category }),
+    [request, t, model.category],
+  )
   const [showInput, setShowInput] = useState(false)
   const { details, computerPermission } = model
   const access = useComputerAccess(computerPermission)
@@ -64,13 +69,15 @@ export function PermissionCard({ request, agentName, onChoose }: {
 
   return (
     <form className="permission permission-approval" aria-busy={pending} aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-status`}
       onSubmit={event => { event.preventDefault(); if (valid && !pending) choose(selected) }}
       onKeyDown={event => {
         // Scoped to this card: typing in the composer must not authorize a request.
         if (event.key === 'Escape' && !pending) { event.preventDefault(); event.stopPropagation(); choose(model.cancelOptionId) }
       }}>
+      <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
       <div className="approval-body">
-        <div className="permission-head"><Icon size={15} /><span>{agentName} · {model.category}</span></div>
+        <div className="permission-head"><Icon size={15} /><span>{agentName} · {pendingView.category}</span></div>
         <div id={`${id}-title`} className="permission-title">{model.title}</div>
         {model.reason && model.reason !== model.title && <p className="approval-reason">{model.reason}</p>}
         {details.command && <pre className="approval-command"><code>{details.command}</code></pre>}
