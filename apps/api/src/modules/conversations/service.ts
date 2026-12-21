@@ -133,6 +133,7 @@ import {
   type PresentationAnnotationInput,
   type SpreadsheetAnnotation,
   type SpreadsheetChartElementSelection,
+  type TaskReferencesDisplay,
   type UserMessageDisplay,
   type UserMessageCapability,
   type WordAnnotation,
@@ -3851,32 +3852,24 @@ export class ConversationService {
         : "";
     const preservesStagedAttachments =
       Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
+    const lockAndFindReplay = async (tx: Prisma.TransactionClient) => {
+      // Serialize retries with queue promotion, which takes the same row lock.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
+      `;
+      if (!input.idempotencyKey) return null;
+      const where = { conversationId, idempotencyKey: input.idempotencyKey };
+      // Older versions could queue a key that already belongs to a turn.
+      if ((await tx.conversationTurn.count({ where })) > 0) throw new AppError("CONFLICT");
+      const replay = await tx.pendingRequest.findFirst({ where });
+      if (replay) await assertPendingRequestReplay(tx, replay, ownerId, input, inputText);
+      return replay;
+    };
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
-        // Serialize retries with queue promotion, which takes the same row lock.
-        await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
-        `;
-        const replay = await findPendingRequestReplay(
-          tx,
-          ownerId,
-          conversationId,
-          input,
-          inputText,
-        );
+        const replay = await lockAndFindReplay(tx);
         if (replay) return { pending: replay, event: null };
-        if (input.idempotencyKey) {
-          const materialized = await tx.conversationTurn.count({
-            where: {
-              conversationId,
-              idempotencyKey: input.idempotencyKey,
-            },
-          });
-          // The pending projection is gone after promotion. Never queue a second
-          // turn when the original create response was lost.
-          if (materialized > 0) throw new AppError("CONFLICT");
-        }
         const running = await tx.conversationTurn.findFirst({
           where: { conversationId, status: "running" },
         });
@@ -3986,13 +3979,7 @@ export class ConversationService {
           error instanceof Prisma.PrismaClientKnownRequestError &&
           error.code === "P2002"
         ) {
-          const replay = await findPendingRequestReplay(
-            this.prisma,
-            ownerId,
-            conversationId,
-            input,
-            inputText,
-          );
+          const replay = await this.prisma.$transaction(lockAndFindReplay);
           if (replay) return { pending: replay, event: null };
         }
         throw error;
@@ -9801,13 +9788,9 @@ export class ConversationService {
         await validateApplicationAnnotationSnapshot(this.prisma, this.workspaceRoot, conversationId, queuedDisplay);
       }
       if (queuedDisplay?.kind === "task_references") {
-        if (!pendingId) throw new AppError("FORBIDDEN");
-        const selected = await this.prisma.conversationEvent.findFirst({ where: {
-          conversationId, eventType: "conversation.references.pending",
-          payloadJson: { path: ["pending_request_id"], equals: pendingId },
-        }, select: { payloadJson: true } });
-        const grant = z.object({ display: userMessageDisplaySchema }).safeParse(selected?.payloadJson);
-        if (!grant.success || JSON.stringify(grant.data.display) !== JSON.stringify(queuedDisplay)) throw new AppError("FORBIDDEN");
+        if (!pendingId || !await hasPendingTaskSelection(this.prisma, conversationId, pendingId, queuedDisplay)) {
+          throw new AppError("FORBIDDEN");
+        }
         await prepareTaskReferences(this.prisma, conversationId, queuedDisplay);
       }
       const input: PreparedTurnSubmission = {
@@ -10864,30 +10847,31 @@ function projectPending(
   };
 }
 
-async function findPendingRequestReplay(
-  db: Pick<PrismaClient, "pendingRequest">,
-  ownerId: string,
+async function hasPendingTaskSelection(
+  db: Pick<PrismaClient, "conversationEvent">,
   conversationId: string,
-  input: PendingTurnSubmission,
-  inputText: string,
-): Promise<Parameters<typeof projectPending>[0] | null> {
-  if (!input.idempotencyKey) return null;
-  const replay = await db.pendingRequest.findFirst({
+  pendingId: string,
+  display: TaskReferencesDisplay,
+): Promise<boolean> {
+  const selected = await db.conversationEvent.findFirst({
     where: {
       conversationId,
-      idempotencyKey: input.idempotencyKey,
+      eventType: "conversation.references.pending",
+      visibility: "internal_sanitized",
+      payloadJson: { path: ["pending_request_id"], equals: pendingId },
     },
+    select: { payloadJson: true },
   });
-  if (!replay) return null;
-  assertPendingRequestReplay(replay, ownerId, input, inputText);
-  return replay;
+  const grant = z.object({ display: userMessageDisplaySchema }).safeParse(selected?.payloadJson);
+  return grant.success && JSON.stringify(grant.data.display) === JSON.stringify(display);
 }
 
-function pendingInputTextMatches(
+async function pendingInputTextMatches(
+  db: Pick<PrismaClient, "conversationEvent">,
   row: Parameters<typeof projectPending>[0],
   input: PendingTurnSubmission,
   inputText: string,
-): boolean {
+): Promise<boolean> {
   const annotation = submissionOfficeAnnotation(input);
   if (annotation?.kind === "task_references") {
     const stored = inspectOfficeAnnotationPrompt(row.inputText);
@@ -10896,7 +10880,8 @@ function pendingInputTextMatches(
       stored.display?.kind === "task_references" &&
       stored.display.request === annotation.request &&
       JSON.stringify(stored.display.conversation_ids) ===
-        JSON.stringify(annotation.conversation_ids)
+        JSON.stringify(annotation.conversation_ids) &&
+      hasPendingTaskSelection(db, row.conversationId, row.id, stored.display)
     );
   }
   if (annotation?.kind === "conversation_reference") {
@@ -10911,12 +10896,13 @@ function pendingInputTextMatches(
   return row.inputText === inputText;
 }
 
-function assertPendingRequestReplay(
+async function assertPendingRequestReplay(
+  db: Pick<PrismaClient, "conversationEvent">,
   row: Parameters<typeof projectPending>[0],
   ownerId: string,
   input: PendingTurnSubmission,
   inputText: string,
-) {
+): Promise<void> {
   const priorityCapabilityIds = priorityCapabilityIdsSchema.safeParse(
     row.priorityCapabilityIdsJson,
   );
@@ -10925,7 +10911,7 @@ function assertPendingRequestReplay(
   );
   if (
     row.submittedBy !== ownerId ||
-    !pendingInputTextMatches(row, input, inputText) ||
+    !await pendingInputTextMatches(db, row, input, inputText) ||
     row.collaborationMode !== (input.collaborationMode ?? "default") ||
     !priorityCapabilityIds.success ||
     JSON.stringify(priorityCapabilityIds.data) !==

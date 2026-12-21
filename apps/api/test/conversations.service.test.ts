@@ -11058,7 +11058,11 @@ describe("ConversationService pending and turn materialization", () => {;;;
     expect(fixture.audit.write).not.toHaveBeenCalled();
   });
 
-  it("replays the same structured task reference after its source is renamed", async () => {
+  it.each([
+    { scenario: "replays the same structured task reference after its source is renamed", selection: "matching" },
+    { scenario: "rejects a pasted task reference prompt without a selection event", selection: "missing" },
+    { scenario: "rejects a stored task reference that differs from its selection event", selection: "mismatched" },
+  ])("$scenario", async ({ selection }) => {
     const fixture = await conversationFixture();
     const idempotencyKey = "pending-renamed-reference-operation";
     const storedDisplay = {
@@ -11083,30 +11087,51 @@ describe("ConversationService pending and turn materialization", () => {;;;
         idempotencyKey,
       }),
     );
+    if (selection !== "missing") {
+      const display = selection === "matching" ? storedDisplay : {
+        ...storedDisplay,
+        sources: [{ id: SECOND_CONVERSATION_ID, title: "Renamed task" }],
+      };
+      transaction.conversationEvent.findFirst.mockResolvedValueOnce({
+        payloadJson: { pending_request_id: PENDING_ID, display },
+      });
+    }
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
         action(transaction),
     );
 
-    await expect(
-      fixture.service.createPending(
-        OWNER_ID,
-        CONVERSATION_ID,
-        {
-          officeAnnotation: {
-            kind: "task_references",
-            request: "Compare the findings",
-            conversation_ids: [SECOND_CONVERSATION_ID],
-          },
-          priorityCapabilityIds: [],
-          idempotencyKey,
+    const replay = fixture.service.createPending(
+      OWNER_ID,
+      CONVERSATION_ID,
+      {
+        officeAnnotation: {
+          kind: "task_references",
+          request: "Compare the findings",
+          conversation_ids: [SECOND_CONVERSATION_ID],
         },
-        {},
-      ),
-    ).resolves.toMatchObject({
-      id: PENDING_ID,
-      idempotency_key: idempotencyKey,
-      display: { sources: [{ title: "Original title" }] },
+        priorityCapabilityIds: [],
+        idempotencyKey,
+      },
+      {},
+    );
+    if (selection === "matching") {
+      await expect(replay).resolves.toMatchObject({
+        id: PENDING_ID,
+        idempotency_key: idempotencyKey,
+        display: { sources: [{ title: "Original title" }] },
+      });
+    } else {
+      await expect(replay).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    expect(transaction.conversationEvent.findFirst).toHaveBeenCalledWith({
+      where: {
+        conversationId: CONVERSATION_ID,
+        eventType: "conversation.references.pending",
+        visibility: "internal_sanitized",
+        payloadJson: { path: ["pending_request_id"], equals: PENDING_ID },
+      },
+      select: { payloadJson: true },
     });
 
     // Current ownership and access are still checked before replay; only the
@@ -11120,10 +11145,55 @@ describe("ConversationService pending and turn materialization", () => {;;;
       },
       select: { id: true, title: true },
     });
-    expect(transaction.conversationTurn.count).not.toHaveBeenCalled();
+    expect(transaction.conversationTurn.count).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, idempotencyKey },
+    });
     expect(transaction.pendingRequest.create).not.toHaveBeenCalled();
     expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
     expect(fixture.audit.write).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(["on retry", "after P2002"])("rejects a legacy pending and turn key collision %s and leaves the queued text recoverable", async (when) => {
+    const fixture = await conversationFixture();
+    const idempotencyKey = "pending-legacy-collision";
+    const pending = pendingRow({ idempotencyKey });
+    const transaction = fixture.defaultTransaction;
+    transaction.pendingRequest.findFirst.mockResolvedValue(pending);
+    transaction.conversationTurn.count.mockResolvedValue(1);
+    if (when === "after P2002") {
+      fixture.prisma.$transaction.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("duplicate idempotency key", {
+          code: "P2002", clientVersion: "test",
+        }),
+      );
+    }
+
+    await expect(fixture.service.createPending(
+      OWNER_ID,
+      CONVERSATION_ID,
+      { inputText: pending.inputText, priorityCapabilityIds: [], idempotencyKey },
+      {},
+    )).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(transaction.conversationTurn.count).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID, idempotencyKey },
+    });
+    expect(transaction.pendingRequest.create).not.toHaveBeenCalled();
+    expect(transaction.pendingRequest.delete).not.toHaveBeenCalled();
+    expect(transaction.conversationFile.updateMany).not.toHaveBeenCalled();
+    expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.audit.write).not.toHaveBeenCalled();
+    expect(fixture.redis.publishConversationEvent).not.toHaveBeenCalled();
+
+    transaction.conversationEvent.create.mockImplementationOnce(async ({ data }) => eventRow(data));
+    await expect(fixture.service.restorePendingToInput(
+      OWNER_ID, CONVERSATION_ID, PENDING_ID, {},
+    )).resolves.toMatchObject({
+      pending_request_id: PENDING_ID,
+      input_text: pending.inputText,
+    });
+    expect(transaction.pendingRequest.delete).toHaveBeenCalledWith({ where: { id: PENDING_ID } });
   });
 
   it("does not recreate a queue item when a lost response is retried after promotion", async () => {
@@ -11182,7 +11252,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
         clientVersion: "test",
       }),
     );
-    fixture.prisma.pendingRequest.findFirst.mockResolvedValueOnce(pending);
+    fixture.defaultTransaction.pendingRequest.findFirst.mockResolvedValueOnce(pending);
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
         action(transaction),
@@ -11204,7 +11274,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       idempotency_key: idempotencyKey,
     });
 
-    expect(fixture.prisma.pendingRequest.findFirst).toHaveBeenCalledWith({
+    expect(fixture.defaultTransaction.pendingRequest.findFirst).toHaveBeenCalledWith({
       where: { conversationId: CONVERSATION_ID, idempotencyKey },
     });
     expect(transaction.conversationEvent.create).not.toHaveBeenCalled();
@@ -11223,7 +11293,7 @@ describe("ConversationService pending and turn materialization", () => {;;;
       id: "running-turn",
     });
     transaction.pendingRequest.create.mockRejectedValueOnce(duplicate);
-    fixture.prisma.pendingRequest.findFirst.mockResolvedValueOnce(null);
+    fixture.defaultTransaction.pendingRequest.findFirst.mockResolvedValueOnce(null);
     fixture.prisma.$transaction.mockImplementationOnce(
       async (action: (tx: typeof transaction) => Promise<unknown>) =>
         action(transaction),
