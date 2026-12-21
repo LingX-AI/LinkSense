@@ -1007,16 +1007,23 @@ function AppSidebarContent({
           aria-label={t("nav.navigationLabel", { productName })}
           className="sidebar-primary-navigation mt-3 mb-3 shrink-0"
         >
-          {userItems.slice(0, 1).map(({ to, labelKey }) => (
+          {userItems.slice(0, 1).map(({ to, labelKey, activeClassName }) => (
             <NavLink
               key={to}
               to={to}
               state={newTaskNavigationState}
               onClick={onNavigate}
-              className="flex h-(--app-sidebar-row-height) min-w-0 items-center justify-center gap-2 rounded-full border border-border bg-card px-3 text-sm text-foreground shadow-[var(--app-sidebar-primary-shadow)] transition-[background-color,border-color,box-shadow] hover:border-input-hover hover:bg-[var(--app-sidebar-primary-hover-bg)] hover:shadow-[var(--app-sidebar-primary-hover-shadow)] focus-visible:border-ring focus-visible:outline-none"
+              className={({ isActive }) =>
+                cn(
+                  "sidebar-link h-(--app-sidebar-row-height) gap-2 bg-card font-normal ring-1 ring-border hover:ring-input-hover focus-visible:ring-2 focus-visible:ring-ring",
+                  isActive && activeClassName
+                )
+              }
             >
-              <DesignIcon name="plus" />
-              <span>{t(labelKey)}</span>
+              <DesignIcon name="plus" className="size-(--app-ui-font-size)" />
+              <span className="text-[length:var(--app-ui-font-size)]">
+                {t(labelKey)}
+              </span>
             </NavLink>
           ))}
         </nav>
