@@ -1459,13 +1459,15 @@ test("catalog scope follows the Figma geometry and installed rows remain continu
     await page.goto("/capabilities?section=application&scope=personal")
     const list = page.getByRole("tablist", { name: "应用范围" })
     const indicator = list.locator('[data-slot="tabs-indicator"]')
-    await expect(list).toHaveCSS("height", "40px")
-    await expect(list).toHaveCSS("padding", "4px")
-    await expect(list.getByRole("tab").first()).toHaveCSS("height", "32px")
-    await expect(indicator).toHaveCSS("border-radius", "6px")
+    await expect(list).toHaveCSS("height", "37px")
+    await expect(list).toHaveCSS("padding-block", "0px")
+    await expect(list).toHaveCSS("padding-inline-start", "0px")
+    await expect(list.getByRole("tab").first()).toHaveCSS("height", "36px")
+    await expect(indicator).toHaveCSS("height", "2px")
+    await expect(indicator).toHaveCSS("border-radius", "0px")
     await expect(indicator).toHaveCSS(
       "background-color",
-      theme === "light" ? "rgb(233, 241, 255)" : "rgb(41, 51, 71)"
+      theme === "light" ? "rgb(8, 116, 255)" : "rgb(139, 182, 255)"
     )
     const [frames] = await Promise.all([
       list.evaluate(async (list) => {
@@ -1511,7 +1513,11 @@ test("catalog scope follows the Figma geometry and installed rows remain continu
 
     await page.goto("/capabilities?section=skill&scope=personal")
     const scope = page.getByRole("tablist", { name: "内容范围" })
-    await expect(scope).toHaveCSS("height", "40px")
+    await expect(scope).toHaveCSS("height", "37px")
+    await expect(scope.locator('[data-slot="tabs-indicator"]')).toHaveCSS(
+      "height",
+      "2px"
+    )
     const rows = page.locator(
       ".capability-center-installed-grid .capability-library-row"
     )
@@ -2271,7 +2277,7 @@ test("design icon controls and selected navigation survive forced colors", async
   ).toHaveCSS("forced-color-adjust", "none")
   await page.keyboard.press("Escape")
   await sidebar.getByRole("link", { name: "应用与工具" }).click()
-  for (const variant of ["navigation", "segmented"]) {
+  for (const variant of ["navigation", "subnavigation"]) {
     const list = page.locator(`[role="tablist"][data-variant="${variant}"]`)
     const selected = list.getByRole("tab", { selected: true })
     const inactive = list.getByRole("tab", { selected: false }).first()
@@ -2315,6 +2321,8 @@ test("application segments remain reachable by keyboard at 390px", async ({
 
   await page.keyboard.press("End")
   await expect(center).toBeFocused()
+  await expect(center).toBeInViewport({ ratio: 1 })
+  await expect(center).toHaveCSS("outline-offset", "-1px")
   await page.keyboard.press("Space")
   await expect(center).toHaveAttribute("aria-selected", "true")
   await expect(center).toBeInViewport({ ratio: 1 })
@@ -6945,7 +6953,15 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await page.emulateMedia({ reducedMotion })
     await page.goto("/admin/users")
     const list = page.locator("#admin-users-groups-tabs")
+    await expect(list).toHaveCSS("padding", "4px")
     await expect(list.locator('[data-slot="tabs-indicator"]')).toBeVisible()
+    const tabPositions = await list.evaluate((track) => {
+      const left = track.getBoundingClientRect().left
+      return Array.from(
+        track.querySelectorAll('[role="tab"]'),
+        (tab) => tab.getBoundingClientRect().left - left
+      )
+    })
     await page.addStyleTag({
       content:
         '#admin-users-groups-tabs:has(> [role="tab"]:nth-child(2)[aria-selected="true"]) { margin-top: 120px; }',
@@ -6998,10 +7014,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       })(),
     ])
     await expect(page).toHaveURL(/\/admin\/groups$/u)
-    const first = frames[0]
     const last = frames.at(-1)
-    if (first === undefined || last === undefined)
-      throw new Error("Missing route animation frames")
+    if (!last) throw new Error("Missing route animation frames")
     expect(frames.length).toBeGreaterThanOrEqual(30)
     expect(frames.filter((frame) => !frame.inBounds)).toEqual([])
     expect(frames.every((frame) => Math.abs(frame.y - last.y) < 1)).toBe(true)
@@ -7017,9 +7031,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         Math.min(...frames.map((frame) => frame.listY))
     ).toBeGreaterThan(80)
     expect(
-      frames.some(
-        (frame) =>
-          Math.abs(frame.x - first.x) > 2 && Math.abs(frame.x - last.x) > 2
+      frames.some(({ x }) =>
+        tabPositions.every((position) => Math.abs(x - position) > 2)
       )
     ).toBe(reducedMotion === "no-preference")
   })

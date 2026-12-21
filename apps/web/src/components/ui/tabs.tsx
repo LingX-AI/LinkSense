@@ -68,7 +68,9 @@ function TabsList({
       data-variant={variant}
       className={cn(
         "group/tabs-list relative isolate inline-flex w-fit max-w-full items-center justify-start gap-2 overflow-x-auto overflow-y-hidden bg-transparent text-muted-foreground [scrollbar-width:none] group-data-horizontal/tabs:min-h-9 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col [&::-webkit-scrollbar]:hidden",
-        !underline && "rounded-xl",
+        underline
+          ? "pe-1 scroll-pe-1 [&_[data-slot=tabs-trigger]:focus-visible]:-outline-offset-1 [&_[data-slot=tabs-trigger]:focus-visible]:ring-inset"
+          : "rounded-xl p-1",
         navigation &&
           "w-full gap-4 border-b border-border group-data-horizontal/tabs:min-h-11",
         variant === "subnavigation" &&
