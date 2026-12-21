@@ -1,4 +1,4 @@
-export type AppHistoryPage = 'capabilities' | 'sites' | 'automations' | 'knowledge'
+export type AppHistoryPage = 'capabilities' | 'automations' | 'knowledge'
 
 export type AppHistoryDestination =
   | { kind: 'local-task'; taskId: string }

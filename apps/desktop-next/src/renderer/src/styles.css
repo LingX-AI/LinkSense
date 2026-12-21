@@ -622,71 +622,6 @@ body.sidebar-resize-active * {
 .popover[data-trigger="nav-actions"] {
   min-width: 148px;
 }
-.nav-task-preview {
-  position: fixed;
-  z-index: 90;
-  width: 320px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  color: var(--text);
-  background: color-mix(in srgb, var(--bg-elevated) 98%, transparent);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.3),
-    0 0 0 1px var(--border);
-  pointer-events: none;
-  animation: nav-task-preview-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.nav-task-preview-title-row,
-.nav-task-preview-project {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-}
-.nav-task-preview-title-row {
-  gap: 7px;
-}
-.nav-task-preview-title {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--desktop-section-title);
-  font-weight: 500;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nav-task-preview-title-row > svg {
-  flex: none;
-  color: var(--text-tertiary);
-}
-.nav-task-preview-title-row time {
-  flex: none;
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-size: 13px;
-}
-.nav-task-preview-project {
-  gap: 8px;
-  margin-top: 7px;
-  color: var(--text-secondary);
-  font-size: var(--desktop-ui-size);
-  line-height: 18px;
-}
-.nav-task-preview-project svg {
-  flex: none;
-  color: var(--text-tertiary);
-}
-.nav-task-preview-project span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@keyframes nav-task-preview-in {
-  from {
-    opacity: 0;
-    transform: translateX(-4px) scale(0.99);
-  }
-}
 .nav-project-preview {
   position: fixed;
   z-index: 90;
@@ -698,7 +633,13 @@ body.sidebar-resize-active * {
   box-shadow:
     0 14px 36px rgba(0, 0, 0, 0.32),
     0 0 0 1px var(--border);
-  animation: nav-task-preview-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: nav-project-preview-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes nav-project-preview-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.99);
+  }
 }
 .nav-project-preview-heading,
 .nav-project-preview-stat,
@@ -6756,6 +6697,14 @@ body.workbench-resize-active * {
   min-height: 30px;
   padding: 4px 10px;
   font-size: 13px;
+}
+.workspace-heading {
+  margin: 10px 0 3px;
+  padding: 0 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 .workspace-navigation,
 .settings-category-list {

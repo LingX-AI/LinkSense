@@ -6,7 +6,7 @@ import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon, Globe, Monitor } from 'lucide-react'
+import { ArrowLeftIcon, Globe } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -68,7 +68,6 @@ import type { CloudResource } from './cloudResources'
 import { HandoffStatus } from './HandoffStatus'
 import { CloudWorkspace } from './CloudWorkspace'
 import { CapabilitiesPage } from './CapabilitiesPage'
-import { SitesPage } from './SitesPage'
 import { AutomationsPage } from './AutomationsPage'
 import { KnowledgePage } from './KnowledgePage'
 import { readThemePreference, resolveThemePreference, THEME_KEY } from './theme'
@@ -223,7 +222,7 @@ export function App() {
   const [defaultProvider, setDefaultProvider] = useState<AgentId>(readDefaultProvider)
   const [draftAgent, setDraftAgent] = useState<AgentId | null>(null)
   const [activeView, setActiveView] = useState<
-    'chat' | 'settings' | 'capabilities' | 'sites' | 'automations' | 'knowledge'
+    'chat' | 'settings' | 'capabilities' | 'automations' | 'knowledge'
   >('chat')
   const [appHistory, setAppHistory] = useState<AppHistory>(emptyAppHistory)
   const historyRef = useRef(appHistory)
@@ -2095,10 +2094,9 @@ export function App() {
     onChoose={selectProject} onAdd={addProject} />
   const mainTitle = activeView === 'settings' ? t('app.settings')
     : activeView === 'capabilities' ? t('capabilities.title')
-      : activeView === 'sites' ? t('sites.title')
-        : activeView === 'automations' ? t('automations.title')
-          : activeView === 'knowledge' ? t('knowledge.title')
-            : task && !draft ? task.title : t('app.newChat')
+      : activeView === 'automations' ? t('automations.title')
+        : activeView === 'knowledge' ? t('knowledge.title')
+          : task && !draft ? task.title : t('app.newChat')
   const canGoBack = findAppHistoryStep(appHistory, -1, destinationIsAvailable) !== null
   const canGoForward = findAppHistoryStep(appHistory, 1, destinationIsAvailable) !== null
   const titlebarNavigation = {
@@ -2203,11 +2201,9 @@ export function App() {
           <SettingsNavigation category={settingsCategory} onChange={changeSettings} searchInput={settingsSearch} />
         )}
         capabilitiesOpen={activeView === 'capabilities'}
-        sitesOpen={activeView === 'sites'}
         automationsOpen={activeView === 'automations'}
         knowledgeOpen={activeView === 'knowledge'}
         onOpenCapabilities={() => openPage('capabilities')}
-        onOpenSites={() => openPage('sites')}
         onOpenAutomations={() => openPage('automations')}
         onOpenKnowledge={browseKnowledge}
         onOpenSettings={() => openDesktopSettings(settingsCategory)}
@@ -2281,14 +2277,6 @@ export function App() {
               key={account ?? 'signed-out'}
               onOpenCloudTask={openCloud}
               onUseInCloud={useInCloud}
-              onOpenSettings={openConnectionSettings}
-            />
-          </>
-        ) : activeView === 'sites' ? (
-          <>
-            <SitesPage
-              key={account ?? 'signed-out'}
-              onOpenCloudTask={openCloud}
               onOpenSettings={openConnectionSettings}
             />
           </>
@@ -2563,9 +2551,8 @@ export function App() {
         projects={projects}
         navigation={[
           { label: t('nav.newChat'), icon: <span className="nav-glyph nav-plus" aria-hidden="true" />, action: () => leaveSettings(startTask) },
-          { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
-          { label: t('nav.websites'), icon: <Monitor size={16} aria-hidden="true" />, action: () => leaveSettings(() => openPage('sites')) },
           { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
+          { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
           { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
           { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
           ...[...desktopSettings, ...personalSettings].map(id => {

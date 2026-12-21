@@ -503,11 +503,12 @@ export const jaJP: Messages = {
     cloud: 'クラウド',
   },
   nav: {
-    newChat: '新しいチャット',
+    newChat: '新しいタスク',
     appsAndTools: 'アプリとツール',
     websites: 'ウェブサイト',
     automations: '自動化',
-    knowledge: 'ナレッジ',
+    knowledge: 'リソースライブラリ',
+    workspace: 'ワークスペース',
     cloudTasks: 'クラウドタスク',
     recents: '最近',
     projects: 'プロジェクト',
@@ -690,7 +691,7 @@ export const jaJP: Messages = {
     },
   },
   knowledge: {
-    title: 'ナレッジ',
+    title: 'リソースライブラリ',
     scopeAria: 'ナレッジの範囲',
     lifecycleAria: 'ナレッジのライフサイクル',
     searchPlaceholder: 'ナレッジベースを検索',

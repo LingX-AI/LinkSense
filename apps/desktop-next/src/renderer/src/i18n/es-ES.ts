@@ -503,11 +503,12 @@ export const esES: Messages = {
     cloud: 'Nube',
   },
   nav: {
-    newChat: 'Nuevo chat',
+    newChat: 'Nueva tarea',
     appsAndTools: 'Apps y herramientas',
     websites: 'Sitios web',
     automations: 'Automatizaciones',
-    knowledge: 'Conocimiento',
+    knowledge: 'Biblioteca de recursos',
+    workspace: 'Espacio de trabajo',
     cloudTasks: 'Tareas en la nube',
     recents: 'Recientes',
     projects: 'Proyectos',
@@ -690,7 +691,7 @@ export const esES: Messages = {
     },
   },
   knowledge: {
-    title: 'Conocimiento',
+    title: 'Biblioteca de recursos',
     scopeAria: 'Ámbito del conocimiento',
     lifecycleAria: 'Ciclo de vida del conocimiento',
     searchPlaceholder: 'Buscar bases de conocimiento',

@@ -11,8 +11,9 @@ import type {
   LinkSenseMarketplaceItem,
 } from '../../shared/capabilities'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
-import { errorMessage as message } from './format'
-import { BlocksIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
+import type { LinkSenseSite, LinkSenseSiteStatus } from '../../shared/sites'
+import { errorMessage as message, formatBytes, formatDate } from './format'
+import { BlocksIcon, GlobeIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
 
 interface Props {
   onOpenSettings: () => void
@@ -20,8 +21,9 @@ interface Props {
   onUseInCloud?: (resource: CloudResource) => void
 }
 
-type Tab = 'applications' | 'installed' | 'marketplace'
+type Tab = 'applications' | 'sites' | 'installed' | 'marketplace'
 type TypeFilter = 'all' | CapabilityType
+type SiteFilter = 'all' | LinkSenseSiteStatus
 
 export function CapabilitySummary({ item, badges }: {
   item: LinkSenseCapability | LinkSenseMarketplaceItem
@@ -49,13 +51,16 @@ export function CapabilitySummary({ item, badges }: {
 }
 
 export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
   const [tab, setTab] = useState<Tab>('applications')
   const [type, setType] = useState<TypeFilter>('all')
+  const [siteStatus, setSiteStatus] = useState<SiteFilter>('all')
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search.trim())
   const [applications, setApplications] = useState<LinkSenseApplication[]>([])
+  const [sites, setSites] = useState<LinkSenseSite[]>([])
+  const [confirmingSite, setConfirmingSite] = useState<string | null>(null)
   const [installed, setInstalled] = useState<LinkSenseCapability[]>([])
   const skills = useMemo(() => new Map(cloudSkills(installed).map(item => [item.id, item])), [installed])
   const [marketplace, setMarketplace] = useState<LinkSenseMarketplaceItem[]>([])
@@ -81,6 +86,7 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
     const request = ++generation.current
     if (!account) {
       setApplications([])
+      setSites([])
       setInstalled([])
       setMarketplace([])
       setError(null)
@@ -97,6 +103,13 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
       if (tab === 'applications') {
         const apps = await window.linksense.linksenseApplications(account)
         if (generation.current === request) setApplications(apps)
+      } else if (tab === 'sites') {
+        const result = await window.linksense.linksenseSites({
+          limit: 50,
+          ...(siteStatus === 'all' ? {} : { status: siteStatus }),
+          ...(query ? { search: query } : {}),
+        })
+        if (generation.current === request) setSites(result.items)
       } else if (tab === 'installed') {
         const managed = await window.linksense.linksenseCapabilities({ view: 'managed', ...filter })
         if (generation.current === request) setInstalled(managed.items)
@@ -107,11 +120,12 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
     } catch (loadError) {
       if (generation.current !== request) return
       if (tab === 'applications') setApplications([])
+      if (tab === 'sites') setSites([])
       setError(tab === 'applications' ? t('resourceActions.loadFailed') : message(loadError))
     } finally {
       if (generation.current === request) setLoading(false)
     }
-  }, [account, tab, type, query, t])
+  }, [account, tab, type, siteStatus, query, t])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), query ? 250 : 0)
@@ -147,6 +161,29 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
       window.linksense.linksenseRemoveCapability(capability.id),
     )
 
+  const openSite = (site: LinkSenseSite) => {
+    const url = site.url ?? (status?.origin ? new URL(site.url_path, status.origin).toString() : null)
+    if (!url) {
+      setError(t('sites.publicUrlMissing'))
+      return
+    }
+    void window.linksense.openWebPage(url).catch(openError => setError(message(openError)))
+  }
+
+  const toggleSite = (site: LinkSenseSite) =>
+    run(site.id, () =>
+      window.linksense.linksenseSetSiteStatus(
+        site.id,
+        site.status === 'published' ? 'disabled' : 'published',
+      ),
+    )
+
+  const removeSite = (site: LinkSenseSite) =>
+    run(site.id, async () => {
+      await window.linksense.linksenseRemoveSite(site.id)
+      setConfirmingSite(null)
+    })
+
   const install = (item: LinkSenseMarketplaceItem) =>
     run(item.listing_id, async () => {
       if (item.installed_capability_id) {
@@ -160,7 +197,10 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
   const visibleApps = !searchTerm ? applications : applications.filter(app =>
     [app.name, app.description, app.ownerName].some(value => value?.toLowerCase().includes(searchTerm)),
   )
-  const items = tab === 'applications' ? visibleApps : tab === 'installed' ? installed : marketplace
+  const items = tab === 'applications' ? visibleApps
+    : tab === 'sites' ? sites
+      : tab === 'installed' ? installed : marketplace
+  const filtered = Boolean(deferredSearch || (tab === 'sites' ? siteStatus !== 'all' : tab !== 'applications' && type !== 'all'))
   const typeLabel = (capabilityType: CapabilityType) =>
     capabilityType === 'skill'
       ? t('capabilities.skill')
@@ -179,8 +219,8 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
   return (
     <LinkSenseManagementPage
       title={t('capabilities.title')}
-      description={t('capabilities.signInDescription')}
-      editor="applications"
+      description={tab === 'sites' ? t('sites.signInDescription') : t('capabilities.signInDescription')}
+      editor={tab === 'sites' ? 'sites' : 'applications'}
       status={status}
       icon={BlocksIcon}
       onConnect={onOpenSettings}
@@ -193,7 +233,7 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
               role="group"
               aria-label={t('capabilities.viewsAria')}
             >
-              {(['applications', 'installed', 'marketplace'] as const).map(value => (
+              {(['applications', 'sites', 'installed', 'marketplace'] as const).map(value => (
                 <button
                   type="button"
                   key={value}
@@ -204,22 +244,45 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
                     if (tab === value) return
                     setError(null)
                     setSearch('')
+                    setConfirmingSite(null)
                     setLoading(true)
                     setTab(value)
                   }}
                 >
-                  {t(`resourceActions.${value}`)}
+                  {value === 'sites' ? t('nav.websites') : t(`resourceActions.${value}`)}
                 </button>
               ))}
             </div>
             <ResourceSearch
               value={search}
               onChange={setSearch}
-              placeholder={t('capabilities.searchPlaceholder')}
-              label={t('capabilities.searchAria')}
+              placeholder={tab === 'sites' ? t('sites.searchPlaceholder') : t('capabilities.searchPlaceholder')}
+              label={tab === 'sites' ? t('sites.searchAria') : t('capabilities.searchAria')}
             />
           </div>
-          {tab !== 'applications' && <div
+          {tab === 'sites' ? <div
+            className="capabilities-filters"
+            role="group"
+            aria-label={t('sites.statusAria')}
+          >
+            {(
+              [
+                ['all', t('common.all')],
+                ['published', t('common.published')],
+                ['disabled', t('common.disabled')],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                type="button"
+                key={value}
+                className={siteStatus === value ? 'is-active' : ''}
+                aria-pressed={siteStatus === value}
+                onClick={() => setSiteStatus(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div> : tab !== 'applications' && <div
             className="capabilities-filters"
             role="group"
             aria-label={t('capabilities.typeAria')}
@@ -255,17 +318,19 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
           </div>
         )}
         {loading && items.length === 0 && (
-          <ResourceState loading>{t('capabilities.loading')}</ResourceState>
+          <ResourceState loading>{tab === 'sites' ? t('sites.loading') : t('capabilities.loading')}</ResourceState>
         )}
         {!loading && !error && items.length === 0 && (
-          <ResourceState filtered={Boolean(deferredSearch || (tab !== 'applications' && type !== 'all'))}>
-            {deferredSearch || (tab !== 'applications' && type !== 'all')
-              ? t('capabilities.noMatches')
-              : tab === 'applications'
-                ? t('resourceActions.empty')
-                : tab === 'installed'
-                  ? t('resourceActions.emptyTools')
-                  : t('capabilities.emptyMarketplace')}
+          <ResourceState filtered={filtered}>
+            {tab === 'sites'
+              ? filtered ? t('sites.noMatches') : t('sites.empty')
+              : filtered
+                ? t('capabilities.noMatches')
+                : tab === 'applications'
+                  ? t('resourceActions.empty')
+                  : tab === 'installed'
+                    ? t('resourceActions.emptyTools')
+                    : t('capabilities.emptyMarketplace')}
           </ResourceState>
         )}
         {tab === 'applications' && account && status && (
@@ -278,6 +343,60 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
             onOpenCloudTask={onOpenCloudTask}
           />
         )}
+        {tab === 'sites' && sites.map(site => (
+          <article className="resource-row" key={site.id} aria-label={site.name}>
+            <ResourceSummary
+              title={site.name}
+              icon={GlobeIcon}
+              badges={
+                <span className={`resource-status status-${site.status}`}>
+                  {site.status === 'published' ? t('common.published') : t('common.disabled')}
+                </span>
+              }
+            >
+              <span>{site.description || site.source_task_title || site.slug}</span>
+              <span className="resource-meta">
+                {t('sites.meta', {
+                  slug: site.slug,
+                  files: t('common.files', { count: site.file_count }),
+                  size: formatBytes(site.size_bytes),
+                  date: formatDate(site.updated_at, i18n.language),
+                })}
+              </span>
+            </ResourceSummary>
+            {confirmingSite === site.id ? (
+              <div className="resource-actions">
+                <button type="button" className="settings-action capability-danger"
+                  disabled={busy === site.id} onClick={() => void removeSite(site)}>
+                  {t('common.confirmDelete')}
+                </button>
+                <button type="button" className="settings-action" onClick={() => setConfirmingSite(null)}>
+                  {t('common.cancel')}
+                </button>
+              </div>
+            ) : (
+              <div className="resource-actions">
+                {onOpenCloudTask && status?.bootstrap?.desktopCloudTasks && site.conversation_id && (
+                  <button type="button" className="settings-action" disabled={loading || busy === site.id}
+                    onClick={() => site.conversation_id && onOpenCloudTask(site.conversation_id)}>
+                    {t('resourceActions.sourceTask')}
+                  </button>
+                )}
+                <button type="button" className="settings-action" onClick={() => openSite(site)}>
+                  {t('common.open')}
+                </button>
+                <button type="button" className="settings-action" disabled={busy === site.id}
+                  onClick={() => void toggleSite(site)}>
+                  {site.status === 'published' ? t('common.disable') : t('common.publish')}
+                </button>
+                <button type="button" className="settings-action capability-danger" disabled={busy === site.id}
+                  onClick={() => setConfirmingSite(site.id)}>
+                  {t('common.delete')}
+                </button>
+              </div>
+            )}
+          </article>
+        ))}
         {tab === 'installed' && installed.map((capability) => {
           const skill = skills.get(capability.id)
           return (

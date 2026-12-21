@@ -503,11 +503,12 @@ export const zhCN: Messages = {
     cloud: '云端',
   },
   nav: {
-    newChat: '新建任务',
+    newChat: '新任务',
     appsAndTools: '应用与工具',
     websites: '网站',
     automations: '自动化',
-    knowledge: '知识库',
+    knowledge: '资料库',
+    workspace: '工作区',
     cloudTasks: '云端任务',
     recents: '最近任务',
     projects: '项目',
@@ -690,7 +691,7 @@ export const zhCN: Messages = {
     },
   },
   knowledge: {
-    title: '知识库',
+    title: '资料库',
     scopeAria: '知识库范围',
     lifecycleAria: '知识库生命周期',
     searchPlaceholder: '搜索知识库',

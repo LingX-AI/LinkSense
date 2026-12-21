@@ -503,11 +503,12 @@ export const ptBR: Messages = {
     cloud: 'Nuvem',
   },
   nav: {
-    newChat: 'Novo chat',
+    newChat: 'Nova tarefa',
     appsAndTools: 'Apps e ferramentas',
     websites: 'Sites',
     automations: 'Automações',
-    knowledge: 'Conhecimento',
+    knowledge: 'Biblioteca de recursos',
+    workspace: 'Espaço de trabalho',
     cloudTasks: 'Tarefas na nuvem',
     recents: 'Recentes',
     projects: 'Projetos',
@@ -690,7 +691,7 @@ export const ptBR: Messages = {
     },
   },
   knowledge: {
-    title: 'Conhecimento',
+    title: 'Biblioteca de recursos',
     scopeAria: 'Escopo do conhecimento',
     lifecycleAria: 'Ciclo de vida do conhecimento',
     searchPlaceholder: 'Pesquisar bases de conhecimento',
