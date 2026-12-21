@@ -312,6 +312,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [tasksByProject, setTasksByProject] = useState<Record<string, Task[]>>({})
   const [taskId, setTaskId] = useState<string | null>(null)
+  const [recentProjectId, setRecentProjectId] = useState<string | null>(() => readPreferredProjectId(localStorage))
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(activeView === 'chat' && !cloudOpen, taskId)
   const [messages, setMessages] = useState<Message[]>([])
   const promptHistory = useMemo(() => promptHistoryFromMessages(messages, taskId), [messages, taskId])
@@ -715,7 +716,7 @@ export function App() {
           .map((t) =>
             t.id === id ? { ...t, updated_at: now, message_count: t.message_count + added } : t,
           )
-          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+          .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at))
       }
       return next
     })
@@ -739,7 +740,7 @@ export function App() {
                 }
               : t,
           )
-          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+          .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at))
       }
       return next
     })
@@ -1152,6 +1153,7 @@ export function App() {
       setActiveView('chat')
       if (!fromHistory) {
         savePreferredProjectId(localStorage, pid)
+        setRecentProjectId(pid)
         recordNavigation({ kind: 'local-new', projectId: pid })
       }
       const current = currentTask()
@@ -1176,6 +1178,7 @@ export function App() {
       dropIfDraft(taskRef.current)
       await openDraft(p.id, [])
       savePreferredProjectId(localStorage, p.id)
+      setRecentProjectId(p.id)
       recordNavigation({ kind: 'local-new', projectId: p.id })
     } catch (err) {
       fail(err)
@@ -1215,6 +1218,29 @@ export function App() {
     }))
   }
 
+  const setPinned = useCallback(async (location: 'local' | 'cloud', id: string, pinned: boolean) => {
+    try {
+      if (location === 'cloud') {
+        if (!account) return
+        const updated = await window.linksense.linksenseCloudSetPinned(id, pinned, account)
+        cloudHistory.updateSummary(id, { pinned_at: updated.pinned_at ?? null })
+        return
+      }
+      const updated = await request<Task>('task.set_pinned', { task_id: id, pinned })
+      setTasksByProject(previous => {
+        const bucket = taskBucket(updated.project_id)
+        return {
+          ...previous,
+          [bucket]: (previous[bucket] ?? [])
+            .map(task => task.id === updated.id ? { ...task, pinned: updated.pinned } : task)
+            .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at)),
+        }
+      })
+    } catch (err) {
+      fail(err)
+    }
+  }, [account, cloudHistory.updateSummary, fail])
+
   const persistAutomaticTitle = async (id: string, title: string, expectedTitle: string): Promise<void> => {
     const renamed = await request<Task>('task.rename', { task_id: id, title, expected_title: expectedTitle })
     const bucket = taskBucket(renamed.project_id)
@@ -1233,7 +1259,10 @@ export function App() {
       try {
         setError(null)
         await request('project.delete', { project_id: id })
-        if (readPreferredProjectId(localStorage) === id) savePreferredProjectId(localStorage, null)
+        if (readPreferredProjectId(localStorage) === id) {
+          savePreferredProjectId(localStorage, null)
+          setRecentProjectId(null)
+        }
 
         const remainingProjects = projectsRef.current.filter((project) => project.id !== id)
         const nextTasks = { ...tasksRef.current }
@@ -2198,6 +2227,7 @@ export function App() {
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
+        recentProjectId={recentProjectId}
         onRenameChat={async (location, id, nextTitle) => {
           if (location === 'cloud') {
             if (!account) throw new Error(t('nav.renameChatFailed'))
@@ -2206,6 +2236,7 @@ export function App() {
             await saveChatTitle({ location, id, title: nextTitle }, nextTitle)
           }
         }}
+        onSetPinned={setPinned}
         onDeleteTask={deleteTask}
       />
       {!cloudVisible && (

@@ -111,6 +111,11 @@ struct TaskRename {
     expected_title: Option<String>,
 }
 #[derive(Deserialize)]
+struct TaskPin {
+    task_id: String,
+    pinned: bool,
+}
+#[derive(Deserialize)]
 struct TaskAgent {
     task_id: String,
     agent: String,
@@ -310,6 +315,13 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let p: TaskRename = parse(params)?;
             let task = store
                 .rename_task(&p.task_id, &p.title, p.expected_title.as_deref())?
+                .ok_or_else(|| RpcError::invalid_params("unknown task_id"))?;
+            json!(task)
+        }
+        "task.set_pinned" => {
+            let p: TaskPin = parse(params)?;
+            let task = store
+                .set_task_pinned(&p.task_id, p.pinned)?
                 .ok_or_else(|| RpcError::invalid_params("unknown task_id"))?;
             json!(task)
         }

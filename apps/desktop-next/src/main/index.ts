@@ -1817,6 +1817,13 @@ ipcMain.handle('linksense:cloud:rename', (event, conversationId: unknown, title:
   return withLinkSenseSession(() => client.rename(conversationId, title, accountScope))
 })
 
+ipcMain.handle('linksense:cloud:set-pinned', (event, conversationId: unknown, pinned: unknown, accountScope: unknown) => {
+  assertBrowserSender(event)
+  const client = linkSenseCloud
+  if (!client) throw new Error('LinkSense client is not ready')
+  return withLinkSenseSession(() => client.setPinned(conversationId, pinned, accountScope))
+})
+
 ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')

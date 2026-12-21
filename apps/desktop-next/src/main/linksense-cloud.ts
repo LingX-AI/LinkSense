@@ -151,6 +151,7 @@ function projectConversation(
     last_turn_status: value.last_turn_status,
     has_unread_completion: value.has_unread_completion,
     needs_attention: value.needs_attention,
+    pinned_at: value.pinned_at,
     last_run_at: value.last_run_at,
     created_at: value.created_at,
     updated_at: value.updated_at,
@@ -367,6 +368,22 @@ export class LinkSenseCloudClient {
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
     const task = conversationSchema.parse(envelopeSchema.parse(await readJson(response)).data)
     if (task.id !== id) throw new Error('Invalid conversation rename response')
+    return projectConversation(task)
+  }
+
+  async setPinned(conversationId: unknown, pinned: unknown, accountScope: unknown): Promise<LinkSenseCloudConversation> {
+    const id = UUID.parse(conversationId)
+    const value = z.boolean().parse(pinned)
+    const scope = z.string().min(1).parse(accountScope)
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`, {
+      method: 'PATCH',
+      signal: AbortSignal.timeout(10_000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pinned: value }),
+    }, scope)
+    if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
+    const task = conversationSchema.parse(envelopeSchema.parse(await readJson(response)).data)
+    if (task.id !== id) throw new Error('Invalid conversation pin response')
     return projectConversation(task)
   }
 

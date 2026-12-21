@@ -35,6 +35,10 @@ export interface Task {
   updated_at: string
   /** Messages in the chat; 0 is a new chat that has not started. */
   message_count: number
+  /** Pinned chats stay above the others in task lists. */
+  pinned: boolean
+  /** Agent that produced the latest message; used to filter task lists. */
+  agent?: AgentId | null
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'cancelled'
@@ -614,6 +618,11 @@ export interface LinkSenseApi {
   linksenseCloudRename(
     conversationId: string,
     title: string,
+    accountScope: string,
+  ): Promise<import('./linksense').LinkSenseCloudConversation>
+  linksenseCloudSetPinned(
+    conversationId: string,
+    pinned: boolean,
     accountScope: string,
   ): Promise<import('./linksense').LinkSenseCloudConversation>
   linksenseCloudGet(

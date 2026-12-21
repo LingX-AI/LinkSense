@@ -447,6 +447,10 @@ const api: LinkSenseApi = {
   linksenseCloudRename(conversationId, title, accountScope) {
     return ipcRenderer.invoke('linksense:cloud:rename', conversationId, title, accountScope)
   },
+
+  linksenseCloudSetPinned(conversationId, pinned, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:set-pinned', conversationId, pinned, accountScope)
+  },
   linksenseCloudGet(conversationId) {
     return ipcRenderer.invoke('linksense:cloud:get', conversationId)
   },

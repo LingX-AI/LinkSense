@@ -22,10 +22,11 @@ import {
   FolderPlus as IconFolderPlus,
   Clock3, ListFilter,
   MessageSquare as IconChat, Monitor as IconDesktop, Pencil as IconEdit, Plus as IconPlus,
-  Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
+  Pin, PinOff, Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
 } from 'lucide-react'
+import { DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
 import type { Project, Task } from '../../shared/protocol'
-import { mergeRecentTasks } from './taskStart'
+import { cloudAgentName, mergeRecentTasks } from './taskStart'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
@@ -189,6 +190,8 @@ interface Props {
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
   onDeleteProject: (id: string) => Promise<void>
   onRenameChat: (location: 'local' | 'cloud', id: string, title: string) => Promise<void>
+  recentProjectId?: string | null
+  onSetPinned: (location: 'local' | 'cloud', id: string, pinned: boolean) => void | Promise<void>
   onDeleteTask: (id: string) => Promise<void>
 }
 
@@ -227,6 +230,8 @@ export function Sidebar({
   onUpdateProject,
   onDeleteProject,
   onRenameChat,
+  recentProjectId = null,
+  onSetPinned,
   onDeleteTask,
 }: Props) {
   const { t } = useTranslation()
@@ -452,28 +457,69 @@ export function Sidebar({
     )
     return latest || project.created_at
   }
-  const orderedProjects = [...projects].sort((a, b) =>
-    sort === 'name'
-      ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-      : projectActivity(b).localeCompare(projectActivity(a)),
-  )
+  const orderedProjects = [...projects].sort((a, b) => {
+    if (sort === 'name') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    const recent = Number(b.id === recentProjectId) - Number(a.id === recentProjectId)
+    return recent || projectActivity(b).localeCompare(projectActivity(a))
+  })
   const orderedTasks = (projectId: string) =>
     [...(tasksByProject[projectId] ?? [])]
       .filter((task) => task.message_count > 0)
       .sort((a, b) =>
-        sort === 'name'
+        (Number(b.pinned) - Number(a.pinned)) ||
+        (sort === 'name'
           ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
-          : b.updated_at.localeCompare(a.updated_at),
+          : b.updated_at.localeCompare(a.updated_at)),
       )
   const [recentLimit, setRecentLimit] = useState(12)
-  const [activeOnly, setActiveOnly] = useState(false)
+  const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'needs-input' | 'unread'>('all')
+  const [agentFilter, setAgentFilter] = useState<AiHarnessKind | null>(null)
   const recents = useMemo(
     () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
     [tasksByProject, cloudHistory.items, sort],
   )
-  const filteredRecents = activeOnly ? recents.filter(row => row.location === 'local'
-    ? workingTaskIds.has(row.task.id) || waitingTaskIds.has(row.task.id)
-    : row.task.needs_attention || row.task.execution_status === 'running' || row.task.execution_status === 'pending') : recents
+  const agentChoices = useMemo(() => {
+    const seen = new Set<AiHarnessKind>()
+    for (const row of recents) {
+      const agent = row.location === 'local' ? row.task.agent : row.task.ai_harness ?? DEFAULT_AI_HARNESS
+      if (agent) seen.add(agent)
+    }
+    return [...seen].sort((a, b) => cloudAgentName[a].localeCompare(cloudAgentName[b]))
+  }, [recents])
+  const filteredRecents = recents.filter(row => {
+    const local = row.location === 'local' ? row.task : null
+    const cloud = row.location === 'cloud' ? row.task : null
+    const agent = local ? local.agent : cloud?.ai_harness ?? DEFAULT_AI_HARNESS
+    if (agentFilter && agent !== agentFilter) return false
+    switch (taskFilter) {
+      case 'all': return true
+      case 'active': return local
+        ? workingTaskIds.has(local.id) || waitingTaskIds.has(local.id)
+        : Boolean(cloud && (cloud.needs_attention || cloud.execution_status === 'running' || cloud.execution_status === 'pending'))
+      case 'needs-input': return local ? waitingTaskIds.has(local.id) : Boolean(cloud?.needs_attention)
+      case 'unread': return local ? unreadTaskIds.has(local.id) : Boolean(cloud?.has_unread_completion)
+    }
+  })
+  const chooseTaskFilter = (next: typeof taskFilter) => {
+    if (!recentsExpanded) toggleSection('recents')
+    setTaskFilter(next)
+  }
+  const filterEntries: MenuEntry[] = [
+    { id: 'all', label: t('runningMessages.all'), checked: taskFilter === 'all', onSelect: () => setTaskFilter('all') },
+    { id: 'active', label: t('runningMessages.active'), checked: taskFilter === 'active', onSelect: () => chooseTaskFilter('active') },
+    { id: 'needs-input', label: t('runningMessages.needsInput'), checked: taskFilter === 'needs-input', onSelect: () => chooseTaskFilter('needs-input') },
+    { id: 'unread', label: t('runningMessages.unread'), checked: taskFilter === 'unread', onSelect: () => chooseTaskFilter('unread') },
+    ...(agentChoices.length ? [
+      { section: t('runningMessages.agentFilter') },
+      { id: 'agent:all', label: t('runningMessages.allAgents'), checked: agentFilter === null, onSelect: () => setAgentFilter(null) },
+      ...agentChoices.map(agent => ({
+        id: 'agent:' + agent,
+        label: cloudAgentName[agent],
+        checked: agentFilter === agent,
+        onSelect: () => setAgentFilter(current => current === agent ? null : agent),
+      })),
+    ] : []),
+  ]
   const visibleRecents = filteredRecents.slice(0, recentLimit)
   const selectedInRecents = recentsExpanded && visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
   const goTo = (item: typeof recents[number]) => {
@@ -672,8 +718,8 @@ export function Sidebar({
     })
   }
 
-  const itemEntries = (type: ItemContextMenu['type'], id: string, name: string): MenuEntry[] => [
-    {
+  const itemEntries = (type: ItemContextMenu['type'], id: string, name: string): MenuEntry[] => {
+    const entries: MenuEntry[] = [{
       id: 'rename',
       label: type === 'project' ? t('nav.edit') : t('nav.rename'),
       icon: <IconEdit size={14} />,
@@ -685,16 +731,28 @@ export function Sidebar({
           startChatRename('local', id, name)
         }
       },
-    },
-    { separator: 'before-delete' },
-    {
-      id: 'delete',
-      label: type === 'project' ? t('nav.deleteProject') : t('nav.deleteChat'),
-      icon: <IconTrash size={14} />,
-      danger: true,
-      onSelect: () => setConfirming({ type, id, name }),
-    },
-  ]
+    }]
+    if (type === 'task') {
+      const pinned = Object.values(tasksByProject).flat().find(task => task.id === id)?.pinned === true
+      entries.push({
+        id: pinned ? 'unpin' : 'pin',
+        label: t(pinned ? 'nav.unpinChat' : 'nav.pinChat'),
+        icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
+        onSelect: () => void onSetPinned('local', id, !pinned),
+      })
+    }
+    entries.push(
+      { separator: 'before-delete' },
+      {
+        id: 'delete',
+        label: type === 'project' ? t('nav.deleteProject') : t('nav.deleteChat'),
+        icon: <IconTrash size={14} />,
+        danger: true,
+        onSelect: () => setConfirming({ type, id, name }),
+      },
+    )
+    return entries
+  }
 
   const confirmDelete = async () => {
     if (!confirming || deleting) return
@@ -820,17 +878,11 @@ export function Sidebar({
                 <SidebarSection label={t('nav.recents')} className="recent-tasks"
                   expanded={recentsExpanded} onToggle={() => toggleSection('recents')}
                   actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
-                    triggerClassName={`nav-more${activeOnly ? ' recent-filter-active' : ''}`}
+                    triggerClassName={`nav-more${taskFilter !== 'all' || agentFilter ? ' recent-filter-active' : ''}`}
                     trigger={<ListFilter size={14} aria-hidden="true" />}
                     title={t('runningMessages.filter')}
                     ariaLabel={t('runningMessages.filter')}
-                    entries={[
-                      { id: 'all', label: t('runningMessages.all'), checked: !activeOnly, onSelect: () => setActiveOnly(false) },
-                      { id: 'active', label: t('runningMessages.active'), checked: activeOnly, onSelect: () => {
-                        if (!recentsExpanded) toggleSection('recents')
-                        setActiveOnly(true)
-                      } },
-                    ]}
+                    entries={filterEntries}
                   />}>
                   {recentsExpanded && visibleRecents.map(row => {
                     const { task, location } = row
@@ -841,6 +893,7 @@ export function Sidebar({
                     const working = local ? workingTaskIds.has(task.id) : cloud?.execution_status === 'running'
                     const scheduled = cloud?.execution_status === 'pending'
                     const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
+                    const pinned = local ? local.pinned : cloud?.pinned_at != null
                     const label = t(`mode.${location}`)
                     const title = [task.title, label, project?.name].filter(Boolean).join(' · ')
                     const rename = renamingChat?.location === location && renamingChat.id === task.id
@@ -889,6 +942,7 @@ export function Sidebar({
                               ? 'sidebar-task-preview' : undefined}
                           >
                             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
+                            {pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
                             <span className={`nav-label${selected ? ' is-renameable' : ''}`}
                               data-tooltip={selected ? t('nav.rename') : undefined}
                               onClick={event => startChatRenameFromLabel(
@@ -928,6 +982,28 @@ export function Sidebar({
                           />
                           </>
                         )}
+                        {cloud && (
+                          <Menu
+                            plain compact side="bottom" align="end"
+                            className="nav-actions"
+                            triggerClassName="nav-more"
+                            trigger={<IconMore size={14} />}
+                            ariaLabel={t('nav.chatItemActions', { title: task.title })}
+                            title={t('nav.chatActions')}
+                            entries={[{
+                              id: cloud.pinned_at ? 'unpin' : 'pin',
+                              label: t(cloud.pinned_at ? 'nav.unpinChat' : 'nav.pinChat'),
+                              icon: cloud.pinned_at ? <PinOff size={14} /> : <Pin size={14} />,
+                              onSelect: () => void onSetPinned('cloud', cloud.id, !cloud.pinned_at),
+                            }]}
+                            onOpenChange={isOpen => {
+                              if (isOpen) {
+                                hideSidebarPreview()
+                                closeItemContextMenu()
+                              }
+                            }}
+                          />
+                        )}
                       </div>
                     )
                   })}
@@ -948,8 +1024,8 @@ export function Sidebar({
                     >
                       {t(cloudHistory.loading ? 'cloud.list.loadingMore' : 'cloud.list.loadMore')}
                     </button>
-                  ) : activeOnly && visibleRecents.length === 0 ? (
-                    <p className="recent-empty">{t('runningMessages.emptyActive')}</p>
+                  ) : (taskFilter !== 'all' || agentFilter) && visibleRecents.length === 0 ? (
+                    <p className="recent-empty">{t('runningMessages.emptyFiltered')}</p>
                   ) : null)}
                 </SidebarSection>
               )}
@@ -1168,6 +1244,7 @@ export function Sidebar({
                           }
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
+                          {task.pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
                           <span className={`nav-label${selected ? ' is-renameable' : ''}`}
                             data-tooltip={selected ? t('nav.rename') : undefined}
                             onClick={event => startChatRenameFromLabel(

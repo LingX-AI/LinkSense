@@ -33,6 +33,10 @@ pub struct Task {
     pub updated_at: String,
     /// Messages in the Chat. Zero means a chat that has not started (a draft).
     pub message_count: i64,
+    /// Pinned chats stay above the others in task lists.
+    pub pinned: bool,
+    /// Agent that produced the latest message; used to filter task lists.
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,7 +157,8 @@ CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id),
-    title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '');
+    title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
     role TEXT NOT NULL, agent TEXT, parts TEXT NOT NULL, status TEXT NOT NULL,
@@ -297,6 +302,15 @@ fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;
              PRAGMA foreign_keys=ON;",
         )?;
+    }
+
+    let task_columns: Vec<String> = conn
+        .prepare("PRAGMA table_info(tasks)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .collect();
+    if !task_columns.iter().any(|name| name == "pinned") {
+        conn.execute_batch("ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")?;
     }
 
     let has_duration_ms = conn
@@ -496,9 +510,10 @@ impl Store {
         self.with(|c| {
             c.prepare(
                 "SELECT id, project_id, title, created_at, updated_at, \
-                 (SELECT COUNT(*) FROM messages m WHERE m.task_id = t.id) \
+                 (SELECT COUNT(*) FROM messages m WHERE m.task_id = t.id), COALESCE(pinned, 0), \
+                 (SELECT m.agent FROM messages m WHERE m.task_id = t.id AND m.agent IS NOT NULL ORDER BY m.rowid DESC LIMIT 1) \
                  FROM tasks t WHERE project_id = ?1 OR (project_id IS NULL AND ?1 IS NULL) \
-                 ORDER BY updated_at DESC, rowid DESC",
+                 ORDER BY pinned DESC, updated_at DESC, rowid DESC",
             )?
             .query_map([project_id], |r| {
                 Ok(Task {
@@ -508,6 +523,8 @@ impl Store {
                     created_at: r.get(3)?,
                     updated_at: r.get(4)?,
                     message_count: r.get(5)?,
+                    pinned: r.get::<_, i64>(6)? != 0,
+                    agent: r.get(7)?,
                 })
             })?
             .collect()
@@ -523,6 +540,8 @@ impl Store {
             updated_at: created_at.clone(),
             created_at,
             message_count: 0,
+            pinned: false,
+            agent: None,
         };
         self.with(|c| {
             c.execute(
@@ -538,7 +557,8 @@ impl Store {
         self.with(|c| {
             c.query_row(
                 "SELECT id, project_id, title, created_at, updated_at, \
-                 (SELECT COUNT(*) FROM messages m WHERE m.task_id = t.id) \
+                 (SELECT COUNT(*) FROM messages m WHERE m.task_id = t.id), COALESCE(pinned, 0), \
+                 (SELECT m.agent FROM messages m WHERE m.task_id = t.id AND m.agent IS NOT NULL ORDER BY m.rowid DESC LIMIT 1) \
                  FROM tasks t WHERE id = ?1",
                 [id],
                 |r| {
@@ -549,6 +569,8 @@ impl Store {
                         created_at: r.get(3)?,
                         updated_at: r.get(4)?,
                         message_count: r.get(5)?,
+                        pinned: r.get::<_, i64>(6)? != 0,
+                        agent: r.get(7)?,
                     })
                 },
             )
@@ -567,6 +589,16 @@ impl Store {
             c.execute(
                 "UPDATE tasks SET title = ?1 WHERE id = ?2 AND (?3 IS NULL OR title = ?3)",
                 params![title, id, expected_title],
+            )
+        })?;
+        self.get_task(id)
+    }
+
+    pub fn set_task_pinned(&self, id: &str, pinned: bool) -> Result<Option<Task>> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE tasks SET pinned = ?1 WHERE id = ?2",
+                params![pinned, id],
             )
         })?;
         self.get_task(id)
@@ -1597,6 +1629,7 @@ mod tests {
             .unwrap();
         let listed = s.list_tasks(Some(&p.id)).unwrap();
         assert_eq!(listed[0].id, a.id);
+        assert_eq!(listed[0].agent.as_deref(), Some("codex"));
         assert!(listed[0].updated_at > listed[0].created_at);
         // Finishing a reply bumps it too.
         let reply = s
@@ -1617,6 +1650,38 @@ mod tests {
         .unwrap();
         assert_eq!(s.list_tasks(Some(&p.id)).unwrap()[0].id, b.id);
         assert_eq!(s.list_messages(&b.id).unwrap()[0].duration_ms, Some(1_234));
+    }
+
+    #[test]
+    fn pinned_tasks_stay_first_and_can_be_toggled() {
+        let s = Store::in_memory().unwrap();
+        let p = s.create_project("demo", "/tmp/demo").unwrap();
+        let pinned = s.create_task(Some(&p.id), "pinned").unwrap();
+        let recent = s.create_task(Some(&p.id), "recent").unwrap();
+        assert!(!pinned.pinned);
+        assert!(s.set_task_pinned("missing", true).unwrap().is_none());
+
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        s.insert_message(&recent.id, "user", Some("codex"), &text("hi"), "done")
+            .unwrap();
+        let updated = s.set_task_pinned(&pinned.id, true).unwrap().unwrap();
+        assert!(updated.pinned);
+        let ids: Vec<String> = s
+            .list_tasks(Some(&p.id))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, [pinned.id.clone(), recent.id.clone()]);
+
+        s.set_task_pinned(&pinned.id, false).unwrap();
+        let ids: Vec<String> = s
+            .list_tasks(Some(&p.id))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, [recent.id, pinned.id]);
     }
 
     #[test]
@@ -1680,6 +1745,7 @@ mod tests {
         let t = s.get_task("t").unwrap().unwrap();
         assert_eq!(t.updated_at, "2026-01-02T00:00:00.000Z");
         assert_eq!(t.message_count, 1);
+        assert!(!t.pinned);
         assert_eq!(s.list_messages("t").unwrap()[0].duration_ms, None);
         assert_eq!(s.list_tasks(Some("p")).unwrap().len(), 1);
 

@@ -1310,6 +1310,11 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   color: var(--text-secondary);
   font-size: 12px;
 }
+.task-pin {
+  flex: none;
+  margin-inline-end: -2px;
+  color: var(--text-tertiary);
+}
 .recent-task .nav-item[data-location='cloud'] svg {
   color: var(--brand);
 }

@@ -123,6 +123,7 @@ export interface LinkSenseCloudConversation {
   last_turn_status: 'running' | 'completed' | 'failed' | 'interrupted' | null
   has_unread_completion: boolean
   needs_attention?: boolean
+  pinned_at?: string | null
   last_run_at: string | null
   created_at: string
   updated_at: string

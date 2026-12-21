@@ -48,7 +48,10 @@ export function mergeRecentTasks(
     // The server also finds matches inside cloud conversations.
     rows.push({ key: 'cloud:' + task.id, location: 'cloud', task, time: Date.parse(task.updated_at) })
   }
+  const pinned = (row: RecentTask) => row.location === 'local' ? row.task.pinned : row.task.pinned_at != null
   return rows.sort((left, right) => {
+    const pinOrder = Number(pinned(right)) - Number(pinned(left))
+    if (pinOrder) return pinOrder
     if (sort === 'name') return left.task.title.localeCompare(right.task.title, undefined, { sensitivity: 'base' })
     return right.time - left.time || left.key.localeCompare(right.key)
   })

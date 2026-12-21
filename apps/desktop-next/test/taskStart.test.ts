@@ -7,12 +7,23 @@ import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspace
 const local = {
   id: 'same', title: 'Budget', project_id: 'team',
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T02:00:00+02:00', message_count: 2,
+  pinned: false, agent: null,
 }
 const cloud = {
   id: 'same', title: 'Report', project_id: null, has_unread_completion: false,
   execution_status: 'idle' as const, last_turn_status: null, last_run_at: null,
   created_at: local.created_at, updated_at: '2026-01-01T00:01:00.000Z',
 }
+
+test('pinned local and cloud chats stay above newer unpinned ones in every sort', () => {
+  const pinnedLocal = { ...local, id: 'pinned', pinned: true, updated_at: '2026-01-01T00:00:00Z' }
+  const newerLocal = { ...local, id: 'newer', updated_at: '2026-01-03T00:00:00Z' }
+  const pinnedCloud = { ...cloud, id: 'pinned-cloud', pinned_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }
+  const recents = mergeRecentTasks({ team: [pinnedLocal, newerLocal] }, [pinnedCloud, cloud], '', 'recent')
+  assert.deepEqual(recents.map(item => item.key), ['cloud:pinned-cloud', 'local:pinned', 'local:newer', 'cloud:same'])
+  const byName = mergeRecentTasks({ team: [pinnedLocal, newerLocal] }, [pinnedCloud, cloud], '', 'name')
+  assert.deepEqual(byName.map(item => item.key), ['local:pinned', 'cloud:pinned-cloud', 'local:newer', 'cloud:same'])
+})
 
 test('cycling between recent tasks respects source, sort order, wraparound and empty lists', () => {
   const items = mergeRecentTasks({ team: [local] }, [cloud], '', 'recent')
