@@ -205,13 +205,7 @@ export function CloudComposer({
     textareaRef.current?.focus({ preventScroll: true })
   }
 
-  const editorPlaceholder = suggestion && !value.trim()
-    ? t('chat.nextStepSuggestion.placeholder', {
-        label: t('chat.nextStepSuggestion.label'),
-        suggestion,
-        key: t('chat.nextStepSuggestion.key'),
-      })
-    : placeholder
+  const editorPlaceholder = suggestion && !value.trim() ? suggestion : placeholder
 
   const formSubmit = (event: FormEvent) => {
     event.preventDefault()

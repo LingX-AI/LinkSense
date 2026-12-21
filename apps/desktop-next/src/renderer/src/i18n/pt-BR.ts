@@ -1479,7 +1479,6 @@ export const ptBR: Messages = {
       noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
       command: 'Comando', logs: 'Registros', noOutput: 'Nenhuma saída ainda',
     },
-    nextStepSuggestion: { label: 'Próximo passo', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para adicionar' },
     welcome: {
       title: "O que vamos fazer juntos no {{productName}}?",
       suggestions: "Sugestões de tarefas comuns",

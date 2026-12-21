@@ -1459,7 +1459,6 @@ export const zhCN: Messages = {
       noUrl: '服务没有报告浏览器地址，请查看下面的服务日志。',
       command: '命令', logs: '日志', noOutput: '暂无输出',
     },
-    nextStepSuggestion: { label: '下一步', placeholder: '{{label}}：{{suggestion}} · {{key}}', key: '按 Tab 添加' },
     welcome: {
       title: "我们一起在 {{productName}} 中做些什么？",
       suggestions: "常见任务建议",

@@ -1485,7 +1485,6 @@ export const frFR: Messages = {
       noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
       command: 'Commande', logs: 'Journaux', noOutput: 'Aucune sortie pour le moment',
     },
-    nextStepSuggestion: { label: 'Étape suivante', placeholder: '{{label}} : {{suggestion}} · {{key}}', key: 'Tab pour ajouter' },
     welcome: {
       title: "Que faisons-nous ensemble dans {{productName}} ?",
       suggestions: "Suggestions de tâches courantes",

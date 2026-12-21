@@ -146,6 +146,7 @@ export function ComposerMentionEditor(props: Props) {
         current.at(-end - 1) === value.at(-end - 1)) end++
       view.dispatch({
         changes: { from, to: current.length - end, insert: value.slice(from, value.length - end) },
+        selection: view.hasFocus ? { anchor: value.length } : undefined,
         effects: !current && picker.mentions ? setMentionSpans.of(picker.mentions) : [],
         annotations: Transaction.addToHistory.of(false),
       })

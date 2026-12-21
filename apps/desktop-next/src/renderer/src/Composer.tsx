@@ -416,13 +416,7 @@ export function Composer({
   }
 
   const placeholder = t('chat.composer.placeholder')
-  const editorPlaceholder = suggestion && !text.trim()
-    ? t('chat.nextStepSuggestion.placeholder', {
-        label: t('chat.nextStepSuggestion.label'),
-        suggestion,
-        key: t('chat.nextStepSuggestion.key'),
-      })
-    : placeholder
+  const editorPlaceholder = suggestion && !text.trim() ? suggestion : placeholder
 
   const recall = async (id: string) => {
     const parts = await onRecallQueued(id)

@@ -1471,7 +1471,6 @@ export const enUS = {
       noUrl: 'No browser URL was reported. View the server logs below.',
       command: 'Command', logs: 'Logs', noOutput: 'No output yet',
     },
-    nextStepSuggestion: { label: 'Next step', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab to add' },
     welcome: {
       title: "What should we do together in {{productName}}?",
       suggestions: "Common task suggestions",

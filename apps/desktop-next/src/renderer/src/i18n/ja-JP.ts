@@ -1481,7 +1481,6 @@ export const jaJP: Messages = {
       noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
       command: 'コマンド', logs: 'ログ', noOutput: '出力はまだありません',
     },
-    nextStepSuggestion: { label: '次のステップ', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab で追加' },
     welcome: {
       title: "{{productName}} で何を一緒に進めましょうか？",
       suggestions: "よく使うタスクの例",

@@ -1480,7 +1480,6 @@ export const esES: Messages = {
       noUrl: 'El servidor no informó de una URL del navegador. Consulta los registros.',
       command: 'Comando', logs: 'Registros', noOutput: 'Aún no hay salida',
     },
-    nextStepSuggestion: { label: 'Siguiente paso', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para añadir' },
     welcome: {
       title: "¿Qué hacemos juntos en {{productName}}?",
       suggestions: "Sugerencias de tareas habituales",

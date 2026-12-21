@@ -5063,7 +5063,7 @@ body.workbench-resize-active * {
 }
 .composer-mention-editor .cm-editor .cm-line { padding: 0; }
 .composer-mention-editor .cm-placeholder {
-  max-width: 100%;
+  display: inline;
   color: var(--text-tertiary);
   white-space: normal;
   overflow-wrap: anywhere;
