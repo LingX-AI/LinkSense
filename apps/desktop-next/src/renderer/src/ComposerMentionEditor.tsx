@@ -7,6 +7,7 @@ import type { ComposerCommandController } from './ComposerCommands'
 import { commandInputSegments } from './commandPresentation'
 import { mentionSpans, setMentionSpans, validMentions } from './ComposerMentionPresentation'
 import type { ComposerMentionController } from './ComposerMentions'
+import type { PromptHistoryDirection } from './promptHistory'
 
 class MentionWidget extends WidgetType {
   readonly path: string
@@ -54,6 +55,7 @@ interface Props {
   maxLength?: number
   commands?: ComposerCommandController
   picker: ComposerMentionController
+  onHistoryNavigate?: (direction: PromptHistoryDirection, state: EditorState) => boolean
 }
 
 const options = new Compartment()
@@ -65,6 +67,7 @@ export function ComposerMentionEditor(props: Props) {
   const { inputRef, value, commands, picker, ariaLabel, ariaKeyShortcuts, ariaDescribedBy } = props
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
+  const composing = useRef(false)
   const latest = useRef(props)
   useLayoutEffect(() => { latest.current = props })
 
@@ -83,8 +86,18 @@ export function ComposerMentionEditor(props: Props) {
           return !limit || !tr.docChanged || tr.newDoc.length <= limit || tr.newDoc.length < tr.startState.doc.length
         }),
         // File drops belong to the composer's attachment handler, never the text editor.
-        EditorView.domEventHandlers({ drop: event => !!event.dataTransfer?.files.length }),
-        keymap.of([{ key: 'Shift-Enter', run: insertNewline }, ...historyKeymap, ...standardKeymap]),
+        EditorView.domEventHandlers({
+          drop: event => !!event.dataTransfer?.files.length,
+          compositionstart: () => { composing.current = true; return false },
+          compositionend: () => { composing.current = false; return false },
+        }),
+        keymap.of([
+          { key: 'ArrowUp', run: view => composing.current ? false : latest.current.onHistoryNavigate?.('up', view.state) ?? false },
+          { key: 'ArrowDown', run: view => composing.current ? false : latest.current.onHistoryNavigate?.('down', view.state) ?? false },
+          { key: 'Shift-Enter', run: insertNewline },
+          ...historyKeymap,
+          ...standardKeymap,
+        ]),
         EditorView.decorations.of(view => {
           const text = view.state.doc.toString()
           if (!latest.current.commands || !/(^|\s)[/$]/u.test(text)) return Decoration.none

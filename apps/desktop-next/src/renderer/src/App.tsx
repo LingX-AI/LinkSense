@@ -78,6 +78,7 @@ import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
 import { WorkbenchPanel } from './WorkbenchPanel'
 import { quoteCount, type DraftQuote } from './promptQuotes'
+import { promptHistoryFromMessages } from './promptHistory'
 import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatSource } from './MessageSelection'
 import {
@@ -306,6 +307,7 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(null)
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(activeView === 'chat' && !cloudOpen, taskId)
   const [messages, setMessages] = useState<Message[]>([])
+  const promptHistory = useMemo(() => promptHistoryFromMessages(messages, taskId), [messages, taskId])
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [modelProviders, setModelProviders] = useState<ModelProviderSettingsSummary | null>(null)
@@ -2413,6 +2415,7 @@ export function App() {
                       canSteer={canGuide(0)}
                       runningMessageAction={runningMessageAction}
                       queuedMessages={localQueue && localQueue.taskId === taskId ? localQueue.items : []}
+                      promptHistory={promptHistory}
                       onRecallQueued={id => request<Part[]>('chat.queue.recall', { task_id: taskId, pending_id: id })}
                       incomingDraft={localDraftTransfer}
                       onReceiveDraft={consumeLocalDraftTransfer}

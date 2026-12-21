@@ -106,6 +106,7 @@ import {
 } from './icons'
 import { Thread } from './Thread'
 import { findNewMessageBoundary, snapshotMessages, type MessageSnapshot } from './newMessageBoundary'
+import { promptHistoryFromMessages } from './promptHistory'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
   messages: [],
@@ -185,6 +186,7 @@ export function CloudWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRef = useRef<string | null>(null)
   const [transcript, setTranscript] = useState<CloudTranscript>(EMPTY_TRANSCRIPT)
+  const promptHistory = useMemo(() => promptHistoryFromMessages(transcript.messages, selectedId), [selectedId, transcript.messages])
   const transcriptRef = useRef<CloudTranscript>(EMPTY_TRANSCRIPT)
   const [detailLoading, setDetailLoading] = useState(false)
   const [sending, setSending] = useState(false)
@@ -1628,6 +1630,7 @@ export function CloudWorkspace({
                       <TaskSuggestions onPrompt={suggestTask} onBrowseKnowledge={onBrowseKnowledge} />
                     ) : null}
                     value={draft}
+                    promptHistory={promptHistory}
                     resources={resources ?? []}
                     resourcePickerAvailable={visible && !managedApplication && !detailLoading}
                     skillsAvailable={harness === 'codex'}

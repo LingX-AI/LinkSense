@@ -55,6 +55,7 @@ interface Props extends ComposerMentionProps {
   modelRequired?: boolean
   checkingModel?: boolean
   value: string
+  promptHistory?: readonly string[]
   busy: boolean
   cancelling: boolean
   disabledReason: string | null
@@ -98,6 +99,7 @@ export function CloudComposer({
   modelRequired = false,
   checkingModel = false,
   value,
+  promptHistory = [],
   busy,
   cancelling,
   disabledReason,
@@ -150,6 +152,7 @@ export function CloudComposer({
   const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
   const hasContent = value.trim().length > 0 || attachments.length > 0 || !!quotes?.length ||
     includedAnnotations.length > 0
+  const promptHistoryEnabled = attachments.length === 0 && !quotes?.length && includedAnnotations.length === 0
   const savingModel = models?.saving === true
   const steerAvailable = canSteer && includedAnnotations.length === 0 && (!!value.trim() || !!quotes?.length)
   const delivery = runningMessageDelivery(busy, runningMessageAction, steerAvailable)
@@ -331,6 +334,8 @@ export function CloudComposer({
             guideShortcutEnabled={busy}
             onGuideShortcut={() => { if (steerAvailable) submit('steer') }}
             onPasteFiles={allowFiles && !submitting ? addFiles : undefined}
+            promptHistory={promptHistory}
+            promptHistoryEnabled={promptHistoryEnabled}
             suggestion={suggestion && !value.trim() ? suggestion : null}
             onAcceptSuggestion={acceptSuggestion}
           />

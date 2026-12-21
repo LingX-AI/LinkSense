@@ -1,5 +1,6 @@
-import { useState, type RefObject, type KeyboardEvent, type ClipboardEvent } from 'react'
+import { useEffect, useRef, useState, type RefObject, type KeyboardEvent, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { EditorState } from '@codemirror/state'
 import {
   File as IconFile,
   FolderPlus,
@@ -19,6 +20,7 @@ import { findSubmittedCommand, parseCommandSubmission, type DesktopCommand } fro
 import type { ComposerCommandController } from './ComposerCommands'
 import { ComposerMentionEditor } from './ComposerMentionEditor'
 import { useComposerMentions, type ComposerMentionProps } from './ComposerMentions'
+import { navigatePromptHistory, type PromptHistoryCursor, type PromptHistoryDirection } from './promptHistory'
 import { Menu, type MenuEntry } from './Menu'
 import {
   composerGuideShortcut,
@@ -279,6 +281,8 @@ export function ComposerTextInput({
   onAcceptSuggestion,
   guideShortcutEnabled = false,
   onGuideShortcut,
+  promptHistory,
+  promptHistoryEnabled = false,
 }: ComposerMentionProps & {
   inputRef: RefObject<HTMLElement | null>
   value: string
@@ -300,10 +304,48 @@ export function ComposerTextInput({
   onAcceptSuggestion?: () => void
   guideShortcutEnabled?: boolean
   onGuideShortcut?: () => void
+  promptHistory?: readonly string[]
+  promptHistoryEnabled?: boolean
 }) {
+  const historyCursor = useRef<PromptHistoryCursor>({ index: null, draft: '' })
+  const historyAppliedValue = useRef<string | null>(null)
+  const previousPromptHistory = useRef(promptHistory)
+  const previousHistoryEnabled = useRef(promptHistoryEnabled)
   const mentionPicker = useComposerMentions({
     text: value, input: inputRef, workspace, mentions, onMentionsChange, sideChat,
   })
+
+  useEffect(() => {
+    const changed = previousHistoryEnabled.current !== promptHistoryEnabled ||
+      previousPromptHistory.current?.length !== promptHistory?.length ||
+      previousPromptHistory.current?.some((entry, index) => entry !== promptHistory?.[index])
+    previousPromptHistory.current = promptHistory
+    previousHistoryEnabled.current = promptHistoryEnabled
+    if (!changed) return
+    historyCursor.current = { index: null, draft: '' }
+    historyAppliedValue.current = null
+  }, [promptHistory, promptHistoryEnabled])
+
+  const onEditorChange = (next: string) => {
+    if (historyAppliedValue.current === next) historyAppliedValue.current = null
+    else historyCursor.current = { index: null, draft: '' }
+    onChange(next)
+  }
+
+  const navigateHistory = (direction: PromptHistoryDirection, state: EditorState) => {
+    if (!promptHistoryEnabled || state.selection.main.from !== state.selection.main.to) return false
+    const position = state.selection.main.head
+    if (direction === 'up' && position !== 0 &&
+        !(historyCursor.current.index !== null && position === state.doc.length)) return false
+    if (direction === 'down' && position !== state.doc.length) return false
+    const result = navigatePromptHistory(promptHistory ?? [], value, historyCursor.current, direction)
+    if (!result) return false
+    historyCursor.current = result.cursor
+    historyAppliedValue.current = result.value
+    onMentionsChange?.(undefined)
+    onChange(result.value)
+    return true
+  }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (disabled || mentionPicker.handleKeyDown(event) || commandPicker?.handleKeyDown(event)) return
@@ -345,10 +387,10 @@ export function ComposerTextInput({
       {commandPicker?.panel}
       <div className="composer-command-input" onKeyDownCapture={handleKeyDown} onPasteCapture={handlePaste}
         onFocus={onFocus}>
-        <ComposerMentionEditor inputRef={inputRef} value={value} onChange={onChange}
+        <ComposerMentionEditor inputRef={inputRef} value={value} onChange={onEditorChange}
           placeholder={placeholder} ariaLabel={ariaLabel} ariaKeyShortcuts={ariaKeyShortcuts}
           disabled={disabled} maxLength={maxLength} ariaDescribedBy={ariaDescribedBy}
-          commands={commandPicker} picker={mentionPicker} />
+          commands={commandPicker} picker={mentionPicker} onHistoryNavigate={navigateHistory} />
       </div>
     </>
   )

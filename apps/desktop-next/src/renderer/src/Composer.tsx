@@ -148,6 +148,7 @@ interface Props {
   canSteer: boolean
   runningMessageAction: RunningMessageAction
   queuedMessages: LocalQueuedMessage[]
+  promptHistory?: readonly string[]
   onRecallQueued: (id: string) => Promise<Part[]>
   incomingDraft: { text: string; revision?: boolean; append?: boolean } | null
   onReceiveDraft: () => void
@@ -190,6 +191,7 @@ export function Composer({
   canSteer,
   runningMessageAction,
   queuedMessages,
+  promptHistory = [],
   onRecallQueued,
   savedDraft,
   onRememberDraft,
@@ -294,6 +296,7 @@ export function Composer({
 
   const commandPickerEnabled = !noAgent && !needsChat
   const includedAnnotations = browserAnnotations.filter(annotation => annotation.included !== false)
+  const promptHistoryEnabled = attachments.length === 0 && quotes.length === 0 && includedAnnotations.length === 0
   const annotationAttachments = browserAnnotationAttachments(includedAnnotations)
   const hasContent = text.trim().length > 0 || attachments.length > 0 || quotes.length > 0 ||
     includedAnnotations.length > 0
@@ -601,6 +604,8 @@ export function Composer({
             onSubmit={() => submit()}
             onFocus={onPrepare}
             onPasteFiles={addFiles}
+            promptHistory={promptHistory}
+            promptHistoryEnabled={promptHistoryEnabled}
             suggestion={suggestion && !text.trim() ? suggestion : null}
             onAcceptSuggestion={acceptSuggestion}
             guideShortcutEnabled={streaming}
