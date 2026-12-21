@@ -5087,49 +5087,45 @@ test("user and assistant messages use consistent typography and radius", async (
   await expect(deleteIcon).toHaveCSS("opacity", "0.7")
 })
 
-test("user message editor uses a shorter borderless light surface", async ({
+test("V2 keeps the follow-up draft when toggling the session rail without offering regeneration", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000004"
-  await mockEditableConversation(page, conversationId)
+  await mockCompletedConversation(page, conversationId, { ai_harness: "codex" })
+  await mockModelPreference(
+    page,
+    `conversations/${conversationId}`,
+    "GPT-5.6 Terra"
+  )
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/conversations/${conversationId}`)
   await page.getByRole("button", { name: "关闭会话侧栏" }).click()
 
   const userMessage = page.getByRole("article", { name: "用户消息" })
-  const editAction = userMessage.getByRole("button", { name: "编辑消息" })
-  const editIcon = editAction.locator("svg")
-  await expect(editAction).toHaveCSS("width", "28px")
-  await expect(editAction).toHaveCSS("height", "28px")
-  await expect(editIcon).toHaveCSS("width", "12px")
-  await expect(editIcon).toHaveCSS("height", "12px")
-  await expect(editIcon).toHaveAttribute("stroke-width", "1.5")
   await userMessage.hover()
-  await editAction.click()
+  await expect(userMessage.getByRole("button", { name: "编辑消息" })).toHaveCount(0)
+  const copy = userMessage.getByRole("button", { name: "复制消息" })
+  await copy.focus()
+  await expect(copy).toBeFocused()
 
-  const editorSurface = userMessage.locator(".message-content")
-  const editor = userMessage.getByRole("textbox", { name: "编辑消息内容" })
-  await expect(editorSurface).toHaveCSS(
-    "background-color",
-    "rgb(245, 247, 250)"
-  )
-  await expect(editorSurface).toHaveCSS("border-top-width", "0px")
-  await expect(editor).toHaveCSS("min-height", "72px")
-  await expect(editor).toHaveCSS("border-top-width", "0px")
-  await expect(editor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
-
-  const editorSurfaceBox = await editorSurface.boundingBox()
-  expect(editorSurfaceBox).not.toBeNull()
-  await expect(editor).toHaveAccessibleName("编辑消息内容")
-  await expect(editor).toHaveAttribute("aria-required", "true")
-  expect(editorSurfaceBox!.height).toBeLessThanOrEqual(140)
+  const input = page.getByRole("textbox", { name: "任务输入框" })
+  const followup = "请把背景改成蓝色"
+  await input.fill(followup)
+  await page.getByRole("button", { name: "打开会话侧栏" }).click()
+  await expect(input).toHaveValue(followup)
+  await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+  await expect(input).toHaveValue(followup)
+  await expect(
+    page.getByRole("button", { name: "发送", exact: true })
+  ).toBeEnabled()
+  await expect(userMessage).toContainText("帮我生成一张小狗和可乐的图片")
 })
 
 test("session rail leaves room for messages and keeps the scrollbar at the workspace edge", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000005"
-  await mockEditableConversation(page, conversationId, { responseDelayMs: 750 })
+  await mockCompletedConversation(page, conversationId, { responseDelayMs: 750 })
   await page.addInitScript(() => {
     window.localStorage.setItem("linksense.taskOverviewOpen", "false")
   })
@@ -5196,11 +5192,13 @@ test("session rail leaves room for messages and keeps the scrollbar at the works
   const firstUserMessage = page
     .getByRole("article", { name: "用户消息" })
     .first()
-  await firstUserMessage.hover()
-  await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
-  await expect(
-    firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
-  ).toBeVisible()
+  const expectMessageActionsReachable = async () => {
+    await firstUserMessage.hover()
+    const copy = firstUserMessage.getByRole("button", { name: "复制消息" })
+    await expect(copy).toBeInViewport({ ratio: 1 })
+    await copy.click({ trial: true })
+  }
+  await expectMessageActionsReachable()
 
   await closeOverviewButton.click()
   await expect(overview).toHaveCount(0)
@@ -5238,11 +5236,7 @@ test("session rail leaves room for messages and keeps the scrollbar at the works
     const compactClosedLayout = await measureHorizontalLayout()
     await openOverviewButton.click()
     await expectRoomForOverview()
-    await firstUserMessage.hover()
-    await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
-    await expect(
-      firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
-    ).toBeVisible()
+    await expectMessageActionsReachable()
     await closeOverviewButton.click()
     await expect(overview).toHaveCount(0)
     expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
@@ -5254,7 +5248,7 @@ test("session rail keeps context labels readable across window widths", async ({
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000006"
   const model = "deepseek-v4.1-flash"
-  await mockEditableConversation(page, conversationId, {
+  await mockCompletedConversation(page, conversationId, {
     ai_harness: "claude",
     model_context_usage: {
       model,
@@ -7225,7 +7219,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(widths.document).toBeLessThanOrEqual(widths.viewport + 1)
 }
 
-async function mockEditableConversation(
+async function mockCompletedConversation(
   page: Page,
   conversationId: string,
   {
@@ -7235,7 +7229,7 @@ async function mockEditableConversation(
     responseDelayMs?: number
   } = {}
 ) {
-  const turnId = `turn-edit-${conversationId}`
+  const turnId = `turn-completed-${conversationId}`
   await page.route(
     `**/api/v1/conversations/${conversationId}/events*`,
     (route) =>
@@ -7252,7 +7246,7 @@ async function mockEditableConversation(
     return ok(route, {
       conversation: {
         id: conversationId,
-        title: "消息编辑样式",
+        title: "已完成的任务",
         archive_status: "active",
         project_id: null,
         execution_status: "completed",
@@ -7470,7 +7464,15 @@ async function mockNativeCommandConversation(
 
 async function mockTaskHomeApi(page: Page, displayName = "GPT-5.6 Terra") {
   await page.route("**/api/v1/projects", (route) => ok(route, []))
-  await page.route("**/api/v1/me/model-preference", (route) =>
+  await mockModelPreference(page, "me", displayName)
+}
+
+async function mockModelPreference(
+  page: Page,
+  scope: "me" | `conversations/${string}`,
+  displayName: string
+) {
+  await page.route(`**/api/v1/${scope}/model-preference`, (route) =>
     ok(route, {
       configured: true,
       models: [
