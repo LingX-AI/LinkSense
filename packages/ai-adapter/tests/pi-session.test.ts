@@ -128,6 +128,7 @@ it("streams, resumes, steers, and aborts a Vercel Pi session", {
     expect(parts.filter((part) => part.type === "text-delta")
       .map((part) => part.delta).join("")).toBe("reply-1");
     expect(requests[0]?.reasoning?.effort).toBe("max");
+    expect(JSON.stringify(requests[0]?.input[0])).toContain(`Current working directory: ${workspace}`);
     expect(requests[0]?.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining([
       "read",
       "write",

@@ -88,6 +88,12 @@ export async function openPiSession(
         model: `linksense/${model}`,
         ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
         ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
+        // Pi's system prompt omits its working directory, so the model otherwise
+        // guesses absolute paths from skill locations instead of the workspace.
+        instructions: [
+          `Current working directory: ${workspace}`,
+          'Use this directory for relative paths and when a tool asks for a working directory.',
+        ].join('\n'),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
