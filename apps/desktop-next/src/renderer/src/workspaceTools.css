@@ -207,6 +207,7 @@
 }
 .session-review header { padding: 9px 10px 8px 16px; justify-content: space-between; }
 .session-review header h2 { font-size: 14px; margin: 0; font-weight: 600; }
+.session-review-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 .session-review-scroll {
   overflow: auto;
   overscroll-behavior: contain;

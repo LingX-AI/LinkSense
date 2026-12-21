@@ -1,7 +1,7 @@
-import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
-import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, FileCode2, List, SquareTerminal, X } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, Download, FileCode2, List, SquareTerminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentEvent, Message } from '../../shared/protocol'
 import { devServerStatusKey, type DevServerPartData } from '../../shared/dev-server'
@@ -11,12 +11,14 @@ import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
+import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
 
 interface Props {
   host: HTMLDivElement | null
   previewOpen?: boolean
   source: ExecutionLocation
   taskId: string
+  title?: string | null
   projectPath?: string | null
   projectName?: string | null
   agentName?: string | null
@@ -177,7 +179,7 @@ function DevelopmentServerEntry({ server, onStop }: { server: DevServerPartData;
 }
 
 export function SessionReview(props: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { host, taskId, source, projectPath, previewOpen, onOpenChanges } = props
   const project = source === 'local' ? projectPath : null
   const [browse, setBrowse] = useState(false)
@@ -188,11 +190,56 @@ export function SessionReview(props: Props) {
   const [layout, setLayout] = useState(() => readReviewLayout(layoutKey))
   const { dockOpen, folded } = layout
   const [diff, setDiff] = useState<DiffSelection | null>(null)
+  const [exportState, setExportState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const exportTimer = useRef<number | null>(null)
   const composing = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const label = t('workspace.reviewTitle')
   const dock = host && wide
+  useEffect(() => () => {
+    if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
+  }, [])
+  const resetExportLater = () => {
+    if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
+    exportTimer.current = window.setTimeout(() => setExportState('idle'), 1800)
+  }
+  const exportMarkdown = async () => {
+    if (exportState === 'saving') return
+    setExportState('saving')
+    try {
+      const markdown = sessionMarkdown(
+        props.messages,
+        {
+          title: props.title,
+          source,
+          taskId,
+          project: props.projectName ?? props.projectPath,
+          agent: props.agentName,
+          model: props.modelName,
+          exportedAt: new Date().toISOString(),
+        },
+        t,
+        i18n.language,
+      )
+      const saved = await window.linksense.saveMarkdown(
+        markdown,
+        sessionMarkdownFileName(props.title?.trim() || t('sessionExport.untitled')),
+      )
+      setExportState(saved ? 'saved' : 'idle')
+      if (saved) resetExportLater()
+    } catch {
+      setExportState('error')
+      resetExportLater()
+    }
+  }
+  const exportLabel = exportState === 'saved'
+    ? t('sessionExport.saved')
+    : exportState === 'error'
+      ? t('sessionExport.saveError')
+      : exportState === 'saving'
+        ? t('sessionExport.exporting')
+        : t('sessionExport.exportMarkdown')
   // The available space depends on the resizable sidebar, not just the window.
   useLayoutEffect(() => {
     if (!host) return
@@ -232,7 +279,21 @@ export function SessionReview(props: Props) {
             <button type="button" aria-pressed={browse} onClick={() => setBrowse(true)}>{t('workspace.projectFiles')}</button>
           </div>
         ) : <h2>{label}</h2>}
-        <button type="button" className="icon-btn small" onClick={close} aria-label={t('workbench.hidePanel')}><X size={15} /></button>
+        <div className="session-review-actions">
+          <button type="button" className="icon-btn small session-review-export"
+            disabled={exportState === 'saving'} aria-busy={exportState === 'saving' || undefined}
+            aria-label={exportLabel} title={exportLabel} onClick={() => void exportMarkdown()}>
+            {exportState === 'saved'
+              ? <Check size={15} aria-hidden="true" />
+              : exportState === 'error'
+                ? <CircleAlert size={15} aria-hidden="true" />
+                : <Download size={15} aria-hidden="true" />}
+          </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {exportState === 'saved' ? t('sessionExport.saved') : exportState === 'error' ? t('sessionExport.saveError') : ''}
+          </span>
+          <button type="button" className="icon-btn small" onClick={close} aria-label={t('workbench.hidePanel')}><X size={15} /></button>
+        </div>
       </header>
       {project && browse ? (
         <ProjectDirectory taskId={taskId} root={project} expanded={expandedFolders}

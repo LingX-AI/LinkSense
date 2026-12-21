@@ -63,6 +63,7 @@ import {
 } from './local-model-relay'
 import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
+import { saveMarkdownFile } from './save-markdown'
 import { LocalApprovalRegistry } from './local-approval-registry'
 import { approvalResponseSchema, type ApprovalDelivery, type LocalApprovalKind } from '../shared/local-approval'
 import { CodexHostClient } from './codex-host'
@@ -1185,6 +1186,22 @@ ipcMain.handle('image:save', async (_event, value: unknown) => {
       return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
     },
     (filePath, data) => writeFile(filePath, data),
+  )
+})
+
+ipcMain.handle('markdown:save', async (_event, value: unknown, suggestedName: unknown) => {
+  return saveMarkdownFile(
+    value,
+    suggestedName,
+    (name) => {
+      const options: Electron.SaveDialogOptions = {
+        title: 'Save Markdown',
+        defaultPath: name,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      }
+      return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
+    },
+    (filePath, data) => writeFile(filePath, data, 'utf8'),
   )
 })
 

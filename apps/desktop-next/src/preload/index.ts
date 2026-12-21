@@ -149,6 +149,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('image:save', image) as Promise<boolean>
   },
 
+  saveMarkdown(markdown: string, suggestedName?: string): Promise<boolean> {
+    return ipcRenderer.invoke('markdown:save', markdown, suggestedName) as Promise<boolean>
+  },
+
   canLeaveSettings() {
     return ipcRenderer.invoke('linksense:settings:leave')
   },
