@@ -67,7 +67,7 @@ import {
   DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS,
   deriveKnowledgeSearchTimeouts,
 } from "./knowledge-search-timeout.js";
-import { RunnerEventOutboxStore, type RunnerEventOutboxEntry } from "./workspace/event-outbox.js";
+import { RunnerEventOutboxStore, type RunnerEventOutboxDeliveryInput, type RunnerEventOutboxEntry } from "./workspace/event-outbox.js";
 import { MemoryUsageOutboxStore } from "./workspace/memory-usage-outbox.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
@@ -278,6 +278,42 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     if (currentEvents.length === 0) return;
     await this.outbox.appendBatch(conversationId, currentEvents);
     this.startWorker(conversationId);
+  }
+
+  async publishBatchWithDeliveryIds(
+    conversationId: string,
+    deliveries: readonly RunnerEventOutboxDeliveryInput[],
+  ): Promise<void> {
+    if (!this.accepting) {
+      throw new Error("runner event sink is closing");
+    }
+    const activeThreadId = this.conversationThreads.get(conversationId);
+    const current = deliveries.filter(({ event }) => {
+      const eventThreadId = runnerEventThreadId(event);
+      return !activeThreadId || !eventThreadId || eventThreadId === activeThreadId;
+    });
+    if (current.length === 0) return;
+    await this.outbox.appendBatchWithDeliveryIds(conversationId, current);
+    this.startWorker(conversationId);
+  }
+
+  readDurableProjection(
+    conversationId: string,
+    key: string,
+  ): Promise<unknown | null> {
+    return this.outbox.readDurableProjection(conversationId, key);
+  }
+
+  writeDurableProjection(
+    conversationId: string,
+    key: string,
+    value: unknown,
+  ): Promise<void> {
+    return this.outbox.writeDurableProjection(conversationId, key, value);
+  }
+
+  listPendingEvents(conversationId: string): Promise<RunnerEventOutboxEntry[]> {
+    return this.outbox.list(conversationId);
   }
 
   async alignConversationThread(

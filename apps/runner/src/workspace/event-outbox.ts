@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { open, mkdir, readFile, readdir, rename, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
@@ -50,6 +51,11 @@ const persistedOutboxEntrySchema = z.discriminatedUnion("schema_version", [
 
 type PersistedOutboxEntry = z.infer<typeof persistedOutboxEntrySchema>;
 
+export type RunnerEventOutboxDeliveryInput = {
+  deliveryId: string;
+  event: LinkSensePublishedEvent;
+};
+
 export type RunnerEventOutboxEntry = {
   conversationId: string;
   deliveryId: string;
@@ -95,20 +101,75 @@ export class RunnerEventOutboxStore {
       throw new RangeError("runner event append batch is too large");
     }
     // Validate and snapshot the entire input before starting any filesystem I/O.
-    const records = events.map((event): PersistedOutboxEntry => {
-      if ("harness" in event) {
-        return { schema_version: 4, delivery_id: randomUUID(), event: runnerHarnessTurnEventSchema.parse(event) };
+    const records = events.map((event): PersistedOutboxEntry => this.persistedRecord(event, randomUUID()));
+    return this.appendRecords(conversationId, records, false);
+  }
+
+  /**
+   * Appends events whose delivery ids are derived from durable projection
+   * semantics (turn, item, tool call or request id). A replay with the same id
+   * and payload reuses the existing entry; a different payload is a collision.
+   */
+  async appendBatchWithDeliveryIds(
+    conversationId: string,
+    deliveries: readonly RunnerEventOutboxDeliveryInput[],
+  ): Promise<RunnerEventOutboxEntry[]> {
+    if (deliveries.length === 0) return [];
+    if (deliveries.length > RUNNER_EVENT_OUTBOX_BATCH_MAX_COUNT) {
+      throw new RangeError("runner event append batch is too large");
+    }
+    const seen = new Set<string>();
+    const records = deliveries.map(({ deliveryId, event }): PersistedOutboxEntry => {
+      const normalized = z.uuid().parse(deliveryId).toLowerCase();
+      if (seen.has(normalized)) {
+        throw new Error("runner event append batch contains duplicate delivery ids");
       }
-      const codexEvent = runnerCodexEventSchema.safeParse(event);
-      return codexEvent.success
-        ? { schema_version: 2, delivery_id: randomUUID(), event: codexEvent.data }
-        : { schema_version: 3, delivery_id: randomUUID(), event: runnerLinkSenseEventSchema.parse(event) };
+      seen.add(normalized);
+      return this.persistedRecord(event, normalized);
     });
+    return this.appendRecords(conversationId, records, true);
+  }
+
+  private persistedRecord(
+    event: LinkSensePublishedEvent,
+    deliveryId: string,
+  ): PersistedOutboxEntry {
+    if ("harness" in event) {
+      return { schema_version: 4, delivery_id: deliveryId, event: runnerHarnessTurnEventSchema.parse(event) };
+    }
+    const codexEvent = runnerCodexEventSchema.safeParse(event);
+    return codexEvent.success
+      ? { schema_version: 2, delivery_id: deliveryId, event: codexEvent.data }
+      : { schema_version: 3, delivery_id: deliveryId, event: runnerLinkSenseEventSchema.parse(event) };
+  }
+
+  private async appendRecords(
+    conversationId: string,
+    records: readonly PersistedOutboxEntry[],
+    idempotentDeliveryIds: boolean,
+  ): Promise<RunnerEventOutboxEntry[]> {
     return this.withAppendLock(conversationId, async () => {
       const directory = this.directoryFor(conversationId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
+      const existing: RunnerEventOutboxEntry[] = [];
+      const existingByDeliveryId = new Map<string, RunnerEventOutboxEntry>();
+      if (idempotentDeliveryIds) {
+        for (const name of (await readdir(directory)).sort()) {
+          if (!outboxFilePattern.test(name)) continue;
+          const entry = await this.readEntry(conversationId, directory, name);
+          if (entry) existingByDeliveryId.set(entry.deliveryId.toLowerCase(), entry);
+        }
+      }
       const staged: Array<{ entry: RunnerEventOutboxEntry; temporaryPath: string; contents: string }> = [];
       for (const record of records) {
+        const duplicate = existingByDeliveryId.get(record.delivery_id);
+        if (duplicate) {
+          if (!isDeepStrictEqual(duplicate.event, record.event)) {
+            throw new Error("runner event delivery id collision");
+          }
+          existing.push(duplicate);
+          continue;
+        }
         const sequence = await this.allocateSequence(conversationId, directory);
         const deliveryId = record.delivery_id;
         staged.push({
@@ -120,6 +181,7 @@ export class RunnerEventOutboxStore {
           contents: JSON.stringify(record),
         });
       }
+      if (staged.length === 0) return existing;
       try {
         // Wait for every writer before cleanup, including when another fails.
         // Otherwise a late writer could recreate an abandoned temporary file.
@@ -151,8 +213,34 @@ export class RunnerEventOutboxStore {
         await Promise.allSettled(staged.map(({ temporaryPath }) => rm(temporaryPath, { force: true })));
         throw error;
       }
-      return staged.map(({ entry }) => entry);
+      return [...existing, ...staged.map(({ entry }) => entry)];
     });
+  }
+
+  async readDurableProjection(
+    conversationId: string,
+    key: string,
+  ): Promise<unknown | null> {
+    const path = this.durableProjectionPath(conversationId, key);
+    const contents = await readPrivateRegularFile(path, 16 * 1024 * 1024);
+    return contents === null ? null : JSON.parse(contents) as unknown;
+  }
+
+  async writeDurableProjection(
+    conversationId: string,
+    key: string,
+    value: unknown,
+  ): Promise<void> {
+    if (value === undefined) throw new Error("durable projection state must be serializable");
+    const path = this.durableProjectionPath(conversationId, key);
+    await mkdir(join(this.workspaceManager.pathsFor(conversationId).taskControl, "durable-projections"), { recursive: true, mode: 0o700 });
+    await writeSharedRegularFileAtomically(path, JSON.stringify(value), 0o600);
+  }
+
+  private durableProjectionPath(conversationId: string, key: string): string {
+    if (!/^[a-z0-9-]{1,200}$/u.test(key)) throw new Error("invalid durable projection key");
+    const directory = join(this.workspaceManager.pathsFor(conversationId).taskControl, "durable-projections");
+    return resolveChildPath(directory, `${key}.json`);
   }
 
   async list(conversationId: string): Promise<RunnerEventOutboxEntry[]> {
@@ -170,11 +258,19 @@ export class RunnerEventOutboxStore {
       left.name.localeCompare(right.name),
     )) {
       if (!entry.isFile()) continue;
-      const restoredEntry = await this.readEntry(
-        conversationId,
-        directory,
-        entry.name,
-      );
+      let restoredEntry: RunnerEventOutboxEntry | null;
+      try {
+        restoredEntry = await this.readEntry(
+          conversationId,
+          directory,
+          entry.name,
+        );
+      } catch (error) {
+        // An acknowledged delivery may remove the file between readdir and
+        // readFile. It is no longer pending, not a corruption failure.
+        if (isMissing(error)) continue;
+        throw error;
+      }
       if (restoredEntry) restored.push(restoredEntry);
     }
     return restored;

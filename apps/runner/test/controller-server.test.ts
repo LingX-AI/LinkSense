@@ -409,6 +409,56 @@ describe("controller authentication and routing", () => {
     await server.close()
   })
 
+  it("reports durable harness readiness without exposing secrets or per-user labels", async () => {
+    const { server } = await createServer({
+      durableHarness: {
+        status: "ready",
+        deploymentId: "linksense-harness-v1",
+        agentIds: ["linksense-ai-sdk-v1", "linksense-codex-v1"],
+      },
+    })
+    const response = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: `Bearer ${secret}` },
+    })
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject({
+      durable_harness: {
+        status: "ready",
+        deploymentId: "linksense-harness-v1",
+        agentIds: ["linksense-ai-sdk-v1", "linksense-codex-v1"],
+      },
+    })
+    expect(response.body).not.toContain(secret)
+    await server.close()
+  })
+
+  it("does not expose Workflow control or flow endpoints to public or worker callers", async () => {
+    const { server } = await createServer()
+    const flow = "/.well-known/harness-agent/v1/flow"
+    expect((await server.inject({ url: flow })).statusCode).toBe(401)
+    expect(
+      (await server.inject({
+        url: flow,
+        headers: { authorization: `Bearer ${ownerWorkerSecret(ownerId, secret)}` },
+      })).statusCode,
+    ).toBe(401)
+    expect(
+      (await server.inject({
+        url: flow,
+        headers: { authorization: `Bearer ${secret}` },
+      })).statusCode,
+    ).toBe(404)
+    expect(
+      (await server.inject({
+        url: "/workflows/run",
+        headers: { authorization: `Bearer ${secret}` },
+      })).statusCode,
+    ).toBe(404)
+    await server.close()
+  })
+
   it("requests harness availability only with an authenticated explicit query", async () => {
     const { server, health } = await createServer()
     const url = "/health/ready?include_ai_harnesses=true"
@@ -1452,6 +1502,7 @@ async function createServer(
     requestError?: Error
     knowledgeSearchTimeoutMs?: number
     modelCatalog?: ReturnType<WorkerManager["getModelCatalog"]>
+    durableHarness?: import("../src/controller/server.js").DurableHarnessControllerHealth
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-controller-server-"))
@@ -1502,7 +1553,7 @@ async function createServer(
     closeConversationRuntime: vi.fn<WorkerManager["closeConversationRuntime"]>(async () => ({ statusCode: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ success: true })) })),
   } as unknown as WorkerManager
   return {
-    server: buildControllerServer(config, workers),
+    server: buildControllerServer(config, workers, undefined, options.durableHarness),
     health: workers.health,
     prepareAgentPackage: workers.prepareAgentPackage,
     request,

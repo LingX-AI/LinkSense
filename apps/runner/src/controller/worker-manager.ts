@@ -421,6 +421,27 @@ export class WorkerManager {
     await this.provider.shutdown()
   }
 
+  /**
+   * Reserves a worker for a long-lived side channel such as the Worker
+   * sandbox channel. The caller must call `release()` when the channel closes.
+   */
+  async openWorkerEndpoint(
+    ownerId: string,
+    serviceSessionId?: string,
+    trace?: WorkerRequestTrace,
+  ): Promise<{ endpoint: string; release: () => Promise<void> }> {
+    const worker = await this.ensureWorker(ownerId, serviceSessionId, trace);
+    let released = false;
+    return {
+      endpoint: worker.endpoint,
+      release: async () => {
+        if (released) return;
+        released = true;
+        await this.releaseWorkerRequest(worker);
+      },
+    };
+  }
+
   async request(
     ownerId: string,
     requestPath: string,

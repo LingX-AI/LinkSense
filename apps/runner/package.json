@@ -4,11 +4,14 @@
   "private": true,
   "license": "CPAL-1.0",
   "type": "module",
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "dev": "tsx watch --include \"../../packages/shared/src/**/*.ts\" src/index.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
+    "world:init": "node dist/harness/world-init.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --pool=forks --maxWorkers=4",
     "lint": "eslint src test --max-warnings=0"
@@ -20,6 +23,7 @@
     "@linksense/ai-adapter": "workspace:*",
     "@linksense/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
+    "@workflow/world-postgres": "5.9.0",
     "eventsource-parser": "^3.1.1",
     "fastify": "^5.12.9",
     "form-data-encoder": "4.1.0",
@@ -42,13 +46,18 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ai-sdk/harness": "2.0.9",
+    "@ai-sdk/harness-ai-sdk": "1.0.9",
     "@eslint/js": "^10.0.1",
     "@types/mdast": "^4.0.4",
     "@types/node": "^24.19.4",
+    "@types/pg": "8.23.1",
     "@types/proper-lockfile": "4.1.4",
     "@types/proxy-from-env": "1.0.4",
     "@types/ws": "8.18.2",
+    "ai": "7.1.16",
     "eslint": "^10.17.0",
+    "pg": "8.23.1",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-cli": "npm:typescript@~7.0.2",

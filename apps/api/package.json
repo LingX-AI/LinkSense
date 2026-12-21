@@ -55,7 +55,7 @@
     "@prisma/adapter-pg": "7.8.0",
     "@prisma/client": "7.8.0",
     "@wecom/aibot-node-sdk": "1.0.7",
-    "ai": "7.1.15",
+    "ai": "7.1.16",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "argon2": "^0.45.2",

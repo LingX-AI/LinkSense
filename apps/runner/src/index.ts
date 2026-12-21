@@ -128,9 +128,61 @@ async function startController(config: RunnerConfig): Promise<void> {
     runtime ? runtime.restore().then(() => workers.initialize()) : workers.initialize(),
   ])
   workers.startIdleReaper()
-  const server = buildControllerServer(config, workers, runtime)
+  const sharedSecret = config.LINKSENSE_RUNNER_SHARED_SECRET
+  const supervisorEnv = {
+    ...process.env,
+    ...(config.WORKFLOW_POSTGRES_URL
+      ? { WORKFLOW_POSTGRES_URL: config.WORKFLOW_POSTGRES_URL }
+      : {}),
+    ...(config.WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+      ? { WORKFLOW_POSTGRES_ENCRYPTION_KEYS: config.WORKFLOW_POSTGRES_ENCRYPTION_KEYS }
+      : {}),
+    ...(config.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
+      ? { LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: config.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID }
+      : {}),
+  }
+  const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] =
+    await Promise.all([
+      import("./controller/harness-supervisor.js"),
+      import("./harness/binding-client.js"),
+    ])
+  const supervisorSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
+  let supervisor: Awaited<ReturnType<typeof HarnessSupervisor.create>> | undefined
+  let durableHarness: import("./controller/server.js").DurableHarnessControllerHealth = {
+    status: "disabled",
+  }
+  if (supervisorSettings) {
+    try {
+      supervisor = await HarnessSupervisor.create({
+        logger,
+        bindingClient: new HarnessBindingHttpClient({
+          apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
+          sharedSecret,
+        }),
+        openWorkerEndpoint: (ownerId, serviceSessionId) =>
+          workers.openWorkerEndpoint(ownerId, serviceSessionId),
+        sharedSecret,
+        worldSettings: supervisorSettings,
+      })
+      durableHarness = {
+        status: "ready",
+        deploymentId: supervisor.deploymentId,
+        agentIds: supervisor.registeredAgentIds(),
+      }
+    } catch (error) {
+      logger.error(
+        {
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable harness supervisor unavailable; keeping existing execution path",
+      )
+      durableHarness = { status: "unavailable" }
+    }
+  }
+  const server = buildControllerServer(config, workers, runtime, durableHarness)
   installSignalHandlers(logger, async () => {
     await server.close()
+    await supervisor?.close()
     await packages?.close()
     await runtime?.close()
     await workers.shutdown(config.LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN)
@@ -465,6 +517,7 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       : 0,
     eventSink,
     Object.fromEntries(harnessEntries),
+    modelGateway,
   )
   installSignalHandlers(logger, async () => {
     // Trigger native cancellation immediately, including blocked HTTP starts.

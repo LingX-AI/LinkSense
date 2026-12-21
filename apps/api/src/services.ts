@@ -54,6 +54,7 @@ import {
   type ExecutionCapability,
   type PersistedTurnCapability,
 } from "./modules/conversations/service.js";
+import { HarnessSessionBindingService } from "./modules/conversations/harness-session-bindings.js";
 import { FileService } from "./modules/files/service.js";
 import { ConversationEventService } from "./modules/events/service.js";
 import { SystemService } from "./modules/system/service.js";
@@ -230,6 +231,7 @@ export type AppServices = {
   audit: AuditService;
   projects: ProjectService;
   conversations: ConversationService;
+  harnessSessionBindings: HarnessSessionBindingService;
   conversationShares: ConversationShareService;
   webSites: WebSiteService;
   webSiteBackends: WebSiteBackendService;
@@ -909,6 +911,10 @@ export function createServices(input: {
     },
     audit,
   });
+  const harnessSessionBindings = new HarnessSessionBindingService(
+    input.prisma,
+    modelProviderSettings,
+  );
   const events = new ConversationEventService(
     input.prisma,
     input.redis,
@@ -943,6 +949,7 @@ export function createServices(input: {
     sharePointSettings,
     audit,
     conversations,
+    harnessSessionBindings,
     conversationShares,
     webSiteBackends,
     webSites: new WebSiteService(new WebSiteRepository(input.prisma), input.storage, webSiteBackends, webSiteAnalytics),

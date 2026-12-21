@@ -1,0 +1,354 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  HarnessSupervisor,
+  HarnessSupervisorUnavailableError,
+  loadSupervisorSettingsFromEnv,
+} from "../src/controller/harness-supervisor.js";
+import type { HarnessBindingClientLike } from "../src/harness/binding-client.js";
+import { harnessSessionBindingSchema, type HarnessSessionBinding } from "@linksense/shared";
+import type {
+  DurableAiSdkAgent,
+  DurableAiSdkSessionContext,
+  DurableHarnessWorld,
+} from "@linksense/ai-adapter/ai-sdk-session";
+import type { HarnessWorkerSandbox } from "../src/controller/harness-sandbox-channel.js";
+
+const secret = "s".repeat(40);
+const settings = {
+  connectionString: "postgresql://world:world@127.0.0.1:5432/world",
+  encryptionKeys: [
+    {
+      id: "k1",
+      from: "2020-01-01T00:00:00.000Z",
+      key: Buffer.alloc(32, 1).toString("base64"),
+    },
+  ],
+  deploymentId: "linksense-harness-v1",
+  queueConcurrency: 1,
+  maxPoolSize: 4,
+};
+
+function createBinding(overrides: Partial<HarnessSessionBinding> = {}): HarnessSessionBinding {
+  const ownerId = randomUUID();
+  const conversationId = randomUUID();
+  const runtimeGeneration = randomUUID();
+  const projectionTurnId = randomUUID();
+  const sessionId = randomUUID();
+  return harnessSessionBindingSchema.parse({
+    ownerId,
+    conversationId,
+    runtimeGeneration,
+    harness: "ai-sdk",
+    agentId: "linksense-ai-sdk-v1",
+    sessionId,
+    sandboxId: sessionId,
+    runId: "run-1",
+    deploymentId: settings.deploymentId,
+    projectionTurnId,
+    submissionId: null,
+    operationFingerprint: "fingerprint-1",
+    phase: "reserved",
+    revision: 1,
+    providerRevision: null,
+    capabilityGeneration: null,
+    mcpGeneration: null,
+    createdAt: "2026-12-21T00:00:00.000Z",
+    updatedAt: "2026-12-21T00:00:00.000Z",
+    ...overrides,
+  });
+}
+
+function createFakeSandbox() {
+  const destroy = vi.fn(async () => undefined);
+  const gatewayRequest = vi.fn(
+    async (options: {
+      onHead(status: number, headers: Record<string, string>): void;
+      onChunk(chunk: Uint8Array): Promise<void> | void;
+    }) => {
+      options.onHead(200, { "content-type": "application/json" });
+      await options.onChunk(Buffer.from(JSON.stringify({ ok: true })));
+    },
+  );
+  return {
+    sandbox: {
+      destroy,
+      gatewayRequest,
+    } as unknown as HarnessWorkerSandbox,
+    destroy,
+    gatewayRequest,
+  };
+}
+
+function createFakeAgent(options: {
+  failFirstCreate?: boolean | undefined;
+} = {}) {
+  const createSession = vi.fn(async (input: { sessionId: string; sandboxId: string; runId?: string }) => {
+    if (options.failFirstCreate && createSession.mock.calls.length === 1) {
+      throw new Error("world startup failed");
+    }
+    return {
+      sessionId: input.sessionId,
+      sandboxId: input.sandboxId,
+      runId: input.runId ?? "run-created",
+    };
+  });
+  const prompt = vi.fn(async () => ({ submissionId: "submission-1" }));
+  const drive = vi.fn(async () => ({ status: "completed" }));
+  const readStream = vi.fn(async () => ({ text: "ok" }));
+  const agent = {
+    createSession,
+    prompt,
+    drive,
+    readStream,
+  } as unknown as DurableAiSdkAgent;
+  let capturedResolver:
+    | ((sessionId: string) => Promise<DurableAiSdkSessionContext | undefined> | DurableAiSdkSessionContext | undefined)
+    | undefined;
+  return {
+    agent,
+    createSession,
+    prompt,
+    drive,
+    readStream,
+    captureResolver(
+      resolveContext: (sessionId: string) =>
+        | Promise<DurableAiSdkSessionContext | undefined>
+        | DurableAiSdkSessionContext
+        | undefined,
+    ) {
+      capturedResolver = resolveContext;
+    },
+    resolveContext(sessionId: string) {
+      if (!capturedResolver) throw new Error("resolver not captured");
+      return capturedResolver(sessionId);
+    },
+  };
+}
+
+function setup(overrides: { binding?: HarnessSessionBinding; disposition?: "executable" | "unavailable"; failFirstCreate?: boolean } = {}) {
+  const binding = overrides.binding ?? createBinding();
+  const events: string[] = [];
+  const release = vi.fn(async () => {
+    events.push("release");
+  });
+  const worldClose = vi.fn(async () => {
+    events.push("world.close");
+  });
+  const worldStart = vi.fn(async () => undefined);
+  const bindingClient: HarnessBindingClientLike = {
+    probe: vi.fn(async () => {
+      events.push("probe");
+    }),
+    attach: vi.fn(async () => ({
+      disposition: overrides.disposition ?? "executable",
+      reasonCode: overrides.disposition === "unavailable" ? "binding_phase_mismatch" : null,
+      binding: overrides.disposition === "unavailable" ? null : binding,
+    })),
+    reserve: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    advance: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+  };
+  const fakeAgent = createFakeAgent({ failFirstCreate: overrides.failFirstCreate });
+  const sandbox = createFakeSandbox();
+  const connectSandbox = vi.fn(async () => {
+    events.push("connect-sandbox");
+    return sandbox.sandbox;
+  });
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  return {
+    binding,
+    events,
+    release,
+    worldClose,
+    worldStart,
+    bindingClient,
+    fakeAgent,
+    sandbox,
+    connectSandbox,
+    logger,
+    supervisorPromise: HarnessSupervisor.create({
+      logger,
+      bindingClient,
+      openWorkerEndpoint: vi.fn(async () => ({ endpoint: "http://127.0.0.1:1", release })),
+      sharedSecret: secret,
+      worldSettings: settings,
+      migrate: vi.fn(async () => {
+        events.push("migrate");
+      }),
+      createWorld: vi.fn(() => {
+        events.push("create-world");
+        return { close: worldClose, start: worldStart } as unknown as DurableHarnessWorld;
+      }),
+      createAgent: vi.fn((_world, resolveContext) => {
+        events.push("create-agent");
+        fakeAgent.captureResolver(resolveContext);
+        return fakeAgent.agent;
+      }),
+      connectSandbox,
+    }),
+  };
+}
+
+function openInput(binding: HarnessSessionBinding) {
+  return {
+    ownerId: binding.ownerId,
+    conversationId: binding.conversationId,
+    runtimeGeneration: binding.runtimeGeneration,
+    harness: binding.harness,
+    model: "openai/gpt-5.4",
+    reasoningEffort: "high" as const,
+    gatewayToken: "T".repeat(43),
+  };
+}
+
+describe("HarnessSupervisor", () => {
+  it("initializes in order, never calls world.start, and resolves per-session gateway credentials", async () => {
+    const context = setup();
+    const supervisor = await context.supervisorPromise;
+    expect(context.events.slice(0, 4)).toEqual([
+      "probe",
+      "migrate",
+      "create-world",
+      "create-agent",
+    ]);
+    expect(context.worldStart).not.toHaveBeenCalled();
+    expect(supervisor.agentId).toBe("linksense-ai-sdk-v1");
+
+    const opened = await supervisor.openSession(openInput(context.binding));
+    expect(opened).toEqual({
+      sessionId: context.binding.sessionId,
+      sandboxId: context.binding.sandboxId,
+      runId: "run-1",
+    });
+    expect(context.fakeAgent.createSession).toHaveBeenCalledWith({
+      sessionId: context.binding.sessionId,
+      sandboxId: context.binding.sandboxId,
+      runId: "run-1",
+    });
+
+    const resolved = await context.fakeAgent.resolveContext(context.binding.sessionId);
+    expect(resolved).toBeDefined();
+    expect(resolved?.model).toBe("openai/gpt-5.4");
+    expect(resolved?.gatewayToken).toBe("T".repeat(43));
+    expect(resolved?.gatewayBaseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
+    const response = await fetch(`${resolved!.gatewayBaseUrl}/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(await response.json()).toEqual({ ok: true });
+    expect(context.sandbox.gatewayRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/v1/responses" }),
+    );
+
+    expect(await supervisor.prompt({ sessionId: context.binding.sessionId, prompt: "hello" })).toEqual({
+      submissionId: "submission-1",
+    });
+    expect(context.fakeAgent.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "hello",
+        options: { sessionId: context.binding.sessionId },
+      }),
+    );
+    const stream = await supervisor.readStream(context.binding.sessionId);
+    expect(stream).toEqual({ text: "ok" });
+    expect(context.fakeAgent.readStream).toHaveBeenCalledWith({
+      session: expect.objectContaining({ sessionId: context.binding.sessionId }),
+    });
+
+    await supervisor.revokeSession(context.binding.sessionId);
+    expect(await context.fakeAgent.resolveContext(context.binding.sessionId)).toBeUndefined();
+    expect(context.sandbox.destroy).toHaveBeenCalledTimes(1);
+    expect(context.release).toHaveBeenCalledTimes(1);
+
+    await supervisor.close();
+    expect(context.worldClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps two owner sessions isolated under the shared Agent definition", async () => {
+    const first = createBinding();
+    const second = createBinding();
+    const context = setup({ binding: first });
+    const supervisor = await context.supervisorPromise;
+    // The binding client returns the first binding; wire a per-owner attach.
+    vi.mocked(context.bindingClient.attach).mockImplementation(async (input) => ({
+      disposition: "executable",
+      reasonCode: null,
+      binding: input.ownerId === first.ownerId ? first : second,
+    }));
+
+    await supervisor.openSession({
+      ...openInput(first),
+      model: "openai/first-model",
+      gatewayToken: "A".repeat(43),
+    });
+    await supervisor.openSession({
+      ...openInput(second),
+      model: "anthropic/second-model",
+      reasoningEffort: "low",
+      gatewayToken: "B".repeat(43),
+    });
+    const firstContext = await context.fakeAgent.resolveContext(first.sessionId);
+    const secondContext = await context.fakeAgent.resolveContext(second.sessionId);
+    expect(firstContext?.model).toBe("openai/first-model");
+    expect(firstContext?.gatewayToken).toBe("A".repeat(43));
+    expect(secondContext?.model).toBe("anthropic/second-model");
+    expect(secondContext?.reasoningEffort).toBe("low");
+    expect(secondContext?.gatewayToken).toBe("B".repeat(43));
+    expect(firstContext?.gatewayBaseUrl).not.toBe(secondContext?.gatewayBaseUrl);
+    expect(context.fakeAgent.createSession).toHaveBeenCalledTimes(2);
+    await supervisor.close();
+  });
+
+  it("blocks further startup after the first World session fails", async () => {
+    const context = setup({ failFirstCreate: true });
+    const supervisor = await context.supervisorPromise;
+    await expect(supervisor.openSession(openInput(context.binding))).rejects.toThrow(
+      "world startup failed",
+    );
+    await expect(
+      supervisor.openSession({ ...openInput(context.binding), ownerId: randomUUID() }),
+    ).rejects.toThrow("world startup failed");
+    expect(context.fakeAgent.createSession).toHaveBeenCalledTimes(1);
+    await supervisor.close();
+  });
+
+  it("rejects non-executable, mismatched or unsupported sessions and shutdown races", async () => {
+    const unavailable = setup({ disposition: "unavailable" });
+    const unavailableSupervisor = await unavailable.supervisorPromise;
+    await expect(unavailableSupervisor.openSession(openInput(unavailable.binding))).rejects.toBeInstanceOf(
+      HarnessSupervisorUnavailableError,
+    );
+    expect(unavailable.fakeAgent.createSession).not.toHaveBeenCalled();
+    await unavailableSupervisor.close();
+
+    const mismatch = setup();
+    const mismatchSupervisor = await mismatch.supervisorPromise;
+    await expect(
+      mismatchSupervisor.openSession({
+        ...openInput(mismatch.binding),
+        ownerId: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ reasonCode: "binding_mismatch" });
+    await expect(
+      mismatchSupervisor.openSession({
+        ...openInput(mismatch.binding),
+        harness: "codex",
+      }),
+    ).rejects.toMatchObject({ reasonCode: "harness_not_supported" });
+    expect(mismatch.fakeAgent.createSession).not.toHaveBeenCalled();
+    await mismatchSupervisor.close();
+    await expect(mismatchSupervisor.openSession(openInput(mismatch.binding))).rejects.toThrow(
+      /shutting down/u,
+    );
+  });
+
+  it("makes the Supervisor opt-in when both World variables are absent", () => {
+    expect(loadSupervisorSettingsFromEnv({ DATABASE_URL: "postgresql://db" })).toBeNull();
+  });
+});

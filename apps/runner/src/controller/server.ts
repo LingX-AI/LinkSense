@@ -39,10 +39,20 @@ function workerRequestTrace(request: FastifyRequest): WorkerRequestTrace {
   return { requestId: request.id, ...(apiRequestId.success ? { apiRequestId: apiRequestId.data } : {}) }
 }
 
+export type DurableHarnessControllerHealth =
+  | { status: "disabled" }
+  | { status: "unavailable" }
+  | {
+      status: "ready";
+      deploymentId: string;
+      agentIds: readonly string[];
+    }
+
 export function buildControllerServer(
   config: RunnerConfig,
   workers: WorkerManager,
   runtime?: Pick<AgentRuntimeUpdater, "status" | "execute">,
+  durableHarness: DurableHarnessControllerHealth = { status: "disabled" },
 ) {
   const knowledgeSearchTimeouts = deriveKnowledgeSearchTimeouts(
     config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
@@ -129,6 +139,7 @@ export function buildControllerServer(
         ...(config.LINKSENSE_RUNNER_INSTANCE_ID
           ? { runner_instance_id: config.LINKSENSE_RUNNER_INSTANCE_ID }
           : {}),
+        durable_harness: durableHarness,
       })
     },
   )

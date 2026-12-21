@@ -1,5 +1,18 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 82c9a280c8a8cf9a595eca4eab2e85653875bc69..33564a7a98ac52c244fdc22bf89f960c66a73334 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -472,7 +472,7 @@ type ClaudeCodeHarnessSettings = {
+    * sandbox. Adapter-managed authentication and proxy variables still take
+    * precedence.
+    */
+-  readonly env?: Readonly<Record<string, string>>;
++  readonly env?: Readonly<Record<string, string>> | ((options: { sessionId: string; sandboxHomeDir: string }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
+ };
+ /**
+  * Creates the Claude Code harness adapter, which drives durable `HarnessAgent`
 diff --git a/dist/index.js b/dist/index.js
-index 94e83ccacef99b9f992dbe817b3128d730e86483..e7eda33ba120ee0c46166e3443b8123eb21e4651 100644
+index 12d4f3701ea8866a8fa2866be4659f6a7fdede71..127fbb3bc9f372e4471e4b522cf2d56e015a9acf 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,10 +1,11 @@
@@ -60,7 +73,39 @@ index 94e83ccacef99b9f992dbe817b3128d730e86483..e7eda33ba120ee0c46166e3443b8123e
  }
  //#endregion
  //#region src/claude-code-builtin-tools.ts
-@@ -2806,6 +2800,7 @@ var ClaudeCodeDrive = class {
+@@ -2420,7 +2414,7 @@ var ClaudeCodeDrive = class {
+ 		this.excludeDynamicSections = options.excludeDynamicSections;
+ 		this.agentProgressSummaries = options.agentProgressSummaries;
+ 		this.forwardSubagentText = options.forwardSubagentText;
+-		this.env = options.env != null ? { ...options.env } : void 0;
++		this.env = options.env != null ? typeof options.env === "function" ? options.env : { ...options.env } : void 0;
+ 	}
+ 	/**
+ 	* Runs the session's unfinished turn, if any, and then the turns of the
+@@ -2731,14 +2725,18 @@ var ClaudeCodeDrive = class {
+ 			authentication,
+ 			headers: context.headers
+ 		});
+-		const environment = this.env != null ? {
+-			...this.env,
+-			...authEnvironment
+-		} : authEnvironment;
+ 		const sandboxHomeDir = await resolveSandboxHomeDir({
+ 			sandbox: sandboxSession,
+ 			abortSignal: context.stopAbortSignal
+ 		});
++		const resolvedEnv = typeof this.env === "function" ? await this.env({
++			sessionId: this.sessionId,
++			sandboxHomeDir
++		}) : this.env;
++		const environment = resolvedEnv != null ? {
++			...resolvedEnv,
++			...authEnvironment
++		} : authEnvironment;
+ 		const workDirResources = await this.getWorkDirResources({ sandboxSession });
+ 		const skills = await hydrateClaudeCodeSandboxSkills({
+ 			sandboxSession,
+@@ -2806,6 +2804,7 @@ var ClaudeCodeDrive = class {
  				includePartialMessages: true,
  				settingSources: [],
  				strictMcpConfig: true,
@@ -68,6 +113,15 @@ index 94e83ccacef99b9f992dbe817b3128d730e86483..e7eda33ba120ee0c46166e3443b8123e
  				permissionMode: this.autoMode.enabled ? "auto" : "default",
  				allowedTools: this.autoMode.enabled ? [`mcp__${HOST_TOOL_SERVER_NAME}__*`] : void 0,
  				additionalDirectories: this.autoMode.enabled && this.autoMode.additionalDirectories != null && this.autoMode.additionalDirectories.length > 0 ? [...this.autoMode.additionalDirectories] : void 0,
+@@ -3916,7 +3915,7 @@ function createClaudeCode(settings) {
+ 	const excludeDynamicSections = settings?.excludeDynamicSections;
+ 	const agentProgressSummaries = settings?.agentProgressSummaries;
+ 	const forwardSubagentText = settings?.forwardSubagentText;
+-	const env = settings?.env !== void 0 ? { ...settings.env } : void 0;
++	const env = settings?.env !== void 0 ? typeof settings.env === "function" ? settings.env : { ...settings.env } : void 0;
+ 	return {
+ 		specificationVersion: "harness-v2",
+ 		harnessId: CLAUDE_CODE_HARNESS_ID,
 diff --git a/src/claude-code-binary.ts b/src/claude-code-binary.ts
 index 5787bc0a4a9ef782480556226c518fe9565a8753..2700d3a8bcb8bb70417000c376da222fcddb5259 100644
 --- a/src/claude-code-binary.ts

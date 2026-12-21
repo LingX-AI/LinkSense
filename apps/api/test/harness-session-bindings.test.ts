@@ -1,0 +1,690 @@
+import { randomUUID } from "node:crypto";
+
+import type {
+  AiHarnessKind,
+  RunnerHarnessSessionAdvanceInput,
+  RunnerHarnessSessionAttachInput,
+  RunnerHarnessSessionReserveInput,
+} from "@linksense/shared";
+import { describe, expect, it, vi } from "vitest";
+
+import type { PrismaClient } from "../src/generated/prisma/client.js";
+import { AppError } from "../src/lib/errors.js";
+import {
+  HarnessSessionBindingService,
+  type HarnessSessionModelRuntimeResolver,
+} from "../src/modules/conversations/harness-session-bindings.js";
+
+const OWNER_ID = "10000000-0000-4000-8000-000000000011";
+const OTHER_OWNER_ID = "10000000-0000-4000-8000-000000000012";
+const CONVERSATION_ID = "20000000-0000-4000-8000-000000000011";
+const RUNTIME_GENERATION = "30000000-0000-4000-8000-000000000011";
+const TURN_ONE = "40000000-0000-4000-8000-000000000011";
+const TURN_TWO = "40000000-0000-4000-8000-000000000012";
+const DEPLOYMENT_ID = "linksense-deploy-v1";
+
+type ConversationRow = {
+  id: string;
+  ownerId: string;
+  runtimeGeneration: string;
+  aiHarness: AiHarnessKind;
+  archiveStatus: string;
+  applicationId: string | null;
+};
+type TurnRow = {
+  id: string;
+  conversationId: string;
+  submittedBy: string;
+  status: string;
+};
+type IntentRow = {
+  projectionTurnId: string;
+  ownerId: string;
+  conversationId: string;
+  runtimeGeneration: string;
+};
+type BindingRow = {
+  conversationId: string;
+  runtimeGeneration: string;
+  harness: AiHarnessKind;
+  ownerId: string;
+  agentId: string;
+  sessionId: string;
+  sandboxId: string;
+  runId: string | null;
+  deploymentId: string;
+  projectionTurnId: string;
+  submissionId: string | null;
+  operationFingerprint: string;
+  phase: string;
+  revision: number;
+  providerRevision: string | null;
+  capabilityGeneration: string | null;
+  mcpGeneration: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function bindingKey(where: {
+  conversationId_runtimeGeneration_harness: {
+    conversationId: string;
+    runtimeGeneration: string;
+    harness: string;
+  };
+}): string {
+  const key = where.conversationId_runtimeGeneration_harness;
+  return `${key.conversationId}|${key.runtimeGeneration}|${key.harness}`;
+}
+
+class FakePrisma {
+  readonly conversations = new Map<string, ConversationRow>();
+  readonly turns = new Map<string, TurnRow>();
+  readonly intents = new Map<string, IntentRow>();
+  readonly bindings = new Map<string, BindingRow>();
+  readonly updateManyCalls: Array<Record<string, unknown>> = [];
+
+  readonly tx = {
+    $queryRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const id = String(values[0]);
+      return this.conversations.has(id) ? [{ id }] : [];
+    },
+    conversation: {
+      findFirst: async ({ where }: { where: { id: string; ownerId: string } }) => {
+        const row = this.conversations.get(where.id);
+        if (!row || row.ownerId !== where.ownerId) return null;
+        return { ...row };
+      },
+    },
+    conversationTurn: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        const row = this.turns.get(where.id);
+        return row ? { ...row } : null;
+      },
+    },
+    conversationTurnStartIntent: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { projectionTurnId: string };
+      }) => {
+        const row = this.intents.get(where.projectionTurnId);
+        return row ? { ...row } : null;
+      },
+    },
+    harnessSessionBinding: {
+      findUnique: async (args: { where: Parameters<typeof bindingKey>[0] }) => {
+        const row = this.bindings.get(bindingKey(args.where));
+        return row ? { ...row } : null;
+      },
+      create: async ({ data }: { data: Omit<BindingRow, "createdAt" | "updatedAt"> & { createdAt: Date; updatedAt: Date } }) => {
+        const key = `${data.conversationId}|${data.runtimeGeneration}|${data.harness}`;
+        if (this.bindings.has(key)) throw new Error("unique constraint");
+        if (
+          data.runId !== null &&
+          [...this.bindings.values()].some((binding) => binding.runId === data.runId)
+        ) {
+          throw new Error("unique run constraint");
+        }
+        const row: BindingRow = { ...data };
+        this.bindings.set(key, row);
+        return { ...row };
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Parameters<typeof bindingKey>[0] & {
+          revision: number;
+          phase: string;
+          runId: string | null;
+        };
+        data: Partial<BindingRow>;
+      }) => {
+        this.updateManyCalls.push({ where, data });
+        const key = bindingKey(where);
+        const row = this.bindings.get(key);
+        if (
+          !row ||
+          row.revision !== where.revision ||
+          row.phase !== where.phase ||
+          (where.runId !== undefined && row.runId !== where.runId)
+        ) {
+          return { count: 0 };
+        }
+        if (
+          data.runId !== undefined &&
+          data.runId !== null &&
+          data.runId !== row.runId &&
+          [...this.bindings.values()].some(
+            (binding) => binding !== row && binding.runId === data.runId,
+          )
+        ) {
+          throw new Error("unique run constraint");
+        }
+        Object.assign(row, data);
+        return { count: 1 };
+      },
+    },
+  };
+
+  readonly prisma = {
+    $transaction: async <T>(
+      callback: (tx: typeof this.tx) => Promise<T>,
+    ): Promise<T> => callback(this.tx),
+    conversation: this.tx.conversation,
+    conversationTurn: this.tx.conversationTurn,
+    conversationTurnStartIntent: this.tx.conversationTurnStartIntent,
+    harnessSessionBinding: this.tx.harnessSessionBinding,
+  };
+
+  addConversation(overrides: Partial<ConversationRow> = {}): ConversationRow {
+    const row: ConversationRow = {
+      id: CONVERSATION_ID,
+      ownerId: OWNER_ID,
+      runtimeGeneration: RUNTIME_GENERATION,
+      aiHarness: "ai-sdk",
+      archiveStatus: "active",
+      applicationId: null,
+      ...overrides,
+    };
+    this.conversations.set(row.id, row);
+    return row;
+  }
+
+  addTurn(overrides: Partial<TurnRow> = {}): TurnRow {
+    const row: TurnRow = {
+      id: TURN_ONE,
+      conversationId: CONVERSATION_ID,
+      submittedBy: OWNER_ID,
+      status: "running",
+      ...overrides,
+    };
+    this.turns.set(row.id, row);
+    return row;
+  }
+
+  addIntent(overrides: Partial<IntentRow> = {}): IntentRow {
+    const row: IntentRow = {
+      projectionTurnId: TURN_ONE,
+      ownerId: OWNER_ID,
+      conversationId: CONVERSATION_ID,
+      runtimeGeneration: RUNTIME_GENERATION,
+      ...overrides,
+    };
+    this.intents.set(row.projectionTurnId, row);
+    return row;
+  }
+}
+
+function fixture(options: { withModels?: boolean } = {}) {
+  const db = new FakePrisma();
+  db.addConversation();
+  const models: HarnessSessionModelRuntimeResolver = {
+    resolveRuntime: vi.fn().mockResolvedValue({}),
+  };
+  const service = new HarnessSessionBindingService(
+    db.prisma as unknown as PrismaClient,
+    options.withModels === false ? undefined : models,
+  );
+  return { db, models, service };
+}
+
+function reserveInput(
+  overrides: Partial<RunnerHarnessSessionReserveInput> = {},
+): RunnerHarnessSessionReserveInput {
+  return {
+    ownerId: OWNER_ID,
+    conversationId: CONVERSATION_ID,
+    runtimeGeneration: RUNTIME_GENERATION,
+    harness: "ai-sdk",
+    projectionTurnId: TURN_ONE,
+    operationFingerprint: "fingerprint-one",
+    deploymentId: DEPLOYMENT_ID,
+    providerRevision: "provider-rev-1",
+    capabilityGeneration: "a".repeat(64),
+    mcpGeneration: "b".repeat(64),
+    ...overrides,
+  };
+}
+
+function advanceInput(
+  overrides: Partial<RunnerHarnessSessionAdvanceInput> = {},
+): RunnerHarnessSessionAdvanceInput {
+  return {
+    ownerId: OWNER_ID,
+    conversationId: CONVERSATION_ID,
+    runtimeGeneration: RUNTIME_GENERATION,
+    harness: "ai-sdk",
+    projectionTurnId: TURN_ONE,
+    expectedRevision: 1,
+    ...overrides,
+  };
+}
+
+function attachInput(
+  overrides: Partial<RunnerHarnessSessionAttachInput> = {},
+): RunnerHarnessSessionAttachInput {
+  return {
+    ownerId: OWNER_ID,
+    conversationId: CONVERSATION_ID,
+    runtimeGeneration: RUNTIME_GENERATION,
+    harness: "ai-sdk",
+    deploymentId: DEPLOYMENT_ID,
+    ...overrides,
+  };
+}
+
+async function expectAppError(
+  action: () => Promise<unknown>,
+  code: string,
+): Promise<void> {
+  await expect(action()).rejects.toSatisfy(
+    (error: unknown) => error instanceof AppError && error.code === code,
+  );
+}
+
+describe("HarnessSessionBindingService.reserve", () => {
+  it("creates a stable session identity once and treats an identical reserve as idempotent", async () => {
+    const { service } = fixture();
+
+    const first = await service.reserve(reserveInput());
+    expect(first.created).toBe(true);
+    expect(first.binding).toMatchObject({
+      ownerId: OWNER_ID,
+      conversationId: CONVERSATION_ID,
+      runtimeGeneration: RUNTIME_GENERATION,
+      harness: "ai-sdk",
+      agentId: "linksense-ai-sdk-v1",
+      runId: null,
+      deploymentId: DEPLOYMENT_ID,
+      projectionTurnId: TURN_ONE,
+      submissionId: null,
+      operationFingerprint: "fingerprint-one",
+      phase: "reserved",
+      revision: 1,
+      providerRevision: "provider-rev-1",
+      capabilityGeneration: "a".repeat(64),
+      mcpGeneration: "b".repeat(64),
+    });
+    expect(first.binding.sessionId).toBe(first.binding.sandboxId);
+
+    const repeated = await service.reserve(reserveInput());
+    expect(repeated.created).toBe(false);
+    expect(repeated.binding).toEqual(first.binding);
+
+    await expectAppError(
+      () => service.reserve(reserveInput({ operationFingerprint: "different" })),
+      "CONFLICT",
+    );
+  });
+
+  it("rejects another active turn and failed bindings, but rotates the turn on a completed idle binding", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "running" });
+    const first = await service.reserve(reserveInput());
+    await service.advance(
+      advanceInput({
+        runId: "wrun_one",
+        submissionId: "sub_one",
+        phase: "active",
+      }),
+    );
+
+    await expectAppError(
+      () => service.reserve(reserveInput({ projectionTurnId: TURN_TWO })),
+      "CONFLICT",
+    );
+
+    const activated = await service.advance(
+      advanceInput({ expectedRevision: 2, phase: "idle" }),
+    );
+    expect(activated.binding.revision).toBe(3);
+    await expectAppError(
+      () => service.reserve(reserveInput({ projectionTurnId: TURN_TWO })),
+      "CONFLICT",
+    );
+
+    db.turns.set(TURN_ONE, {
+      id: TURN_ONE,
+      conversationId: CONVERSATION_ID,
+      submittedBy: OWNER_ID,
+      status: "completed",
+    });
+    const next = await service.reserve(
+      reserveInput({
+        projectionTurnId: TURN_TWO,
+        operationFingerprint: "fingerprint-two",
+      }),
+    );
+    expect(next.created).toBe(false);
+    expect(next.binding).toMatchObject({
+      sessionId: first.binding.sessionId,
+      sandboxId: first.binding.sandboxId,
+      runId: "wrun_one",
+      projectionTurnId: TURN_TWO,
+      operationFingerprint: "fingerprint-two",
+      submissionId: null,
+      phase: "reserved",
+      revision: 4,
+    });
+
+    const failedFixture = fixture();
+    failedFixture.db.addTurn({ status: "running" });
+    await failedFixture.service.reserve(reserveInput());
+    await failedFixture.service.advance(
+      advanceInput({ runId: "wrun_failed", phase: "failed" }),
+    );
+    await expectAppError(
+      () =>
+        failedFixture.service.reserve(
+          reserveInput({
+            projectionTurnId: TURN_TWO,
+            operationFingerprint: "fingerprint-two",
+          }),
+        ),
+      "CONFLICT",
+    );
+  });
+
+  it("rejects stale generations, mismatched harnesses, archived conversations, and invalid service scope", async () => {
+    const { db, service } = fixture();
+    await expectAppError(
+      () => service.reserve(reserveInput({ ownerId: OTHER_OWNER_ID })),
+      "CONVERSATION_NOT_FOUND",
+    );
+    await expectAppError(
+      () => service.reserve(reserveInput({ runtimeGeneration: randomUUID() })),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () => service.reserve(reserveInput({ harness: "claude" })),
+      "CONFLICT",
+    );
+
+    db.conversations.set(CONVERSATION_ID, {
+      ...db.conversations.get(CONVERSATION_ID)!,
+      archiveStatus: "archived",
+    });
+    await expectAppError(() => service.reserve(reserveInput()), "CONFLICT");
+
+    const applicationId = "50000000-0000-4000-8000-000000000011";
+    db.conversations.set(CONVERSATION_ID, {
+      ...db.conversations.get(CONVERSATION_ID)!,
+      archiveStatus: "active",
+      applicationId,
+    });
+    await expectAppError(() => service.reserve(reserveInput()), "FORBIDDEN");
+    await expectAppError(
+      () => service.reserve(reserveInput({ serviceSessionId: randomUUID() })),
+      "FORBIDDEN",
+    );
+    const applied = await service.reserve(
+      reserveInput({ serviceSessionId: applicationId }),
+    );
+    expect(applied.created).toBe(true);
+  });
+});
+
+describe("HarnessSessionBindingService.advance", () => {
+  it("applies conditional revisions, idempotent receipts, and rejects overwrites or stale writes", async () => {
+    const { db, service } = fixture();
+    db.addTurn();
+    await service.reserve(reserveInput());
+
+    await expectAppError(
+      () => service.advance(advanceInput({ phase: "active" })),
+      "CONFLICT",
+    );
+    const run = await service.advance(
+      advanceInput({ runId: "wrun_one", expectedRevision: 1 }),
+    );
+    expect(run.applied).toBe(true);
+    expect(run.binding).toMatchObject({ runId: "wrun_one", revision: 2 });
+
+    const duplicateRun = await service.advance(
+      advanceInput({ runId: "wrun_one", expectedRevision: 1 }),
+    );
+    expect(duplicateRun.applied).toBe(false);
+    expect(duplicateRun.binding.revision).toBe(2);
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({ runId: "wrun_two", expectedRevision: 2 }),
+        ),
+      "CONFLICT",
+    );
+
+    const active = await service.advance(
+      advanceInput({
+        submissionId: "sub_one",
+        phase: "active",
+        expectedRevision: 2,
+      }),
+    );
+    expect(active.applied).toBe(true);
+    expect(active.binding).toMatchObject({
+      runId: "wrun_one",
+      submissionId: "sub_one",
+      phase: "active",
+      revision: 3,
+    });
+
+    const duplicateActive = await service.advance(
+      advanceInput({
+        submissionId: "sub_one",
+        phase: "active",
+        expectedRevision: 1,
+      }),
+    );
+    expect(duplicateActive.applied).toBe(false);
+    expect(duplicateActive.binding.revision).toBe(3);
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({
+            submissionId: "sub_other",
+            expectedRevision: 3,
+          }),
+        ),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({
+            projectionTurnId: TURN_TWO,
+            phase: "idle",
+            expectedRevision: 3,
+          }),
+        ),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({
+            phase: "idle",
+            expectedRevision: 2,
+          }),
+        ),
+      "CONFLICT",
+    );
+
+    const settled = await service.advance(
+      advanceInput({ phase: "idle", expectedRevision: 3 }),
+    );
+    expect(settled.applied).toBe(true);
+    expect(settled.binding.phase).toBe("idle");
+    expect(settled.binding.revision).toBe(4);
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({ phase: "active", expectedRevision: 4 }),
+        ),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({ runId: "wrun_one", phase: "active", expectedRevision: 3 }),
+        ),
+      "CONFLICT",
+    );
+  });
+
+  it("rejects unauthorized or missing bindings and invalid service scope", async () => {
+    const { service } = fixture();
+    await service.reserve(reserveInput());
+    await expectAppError(
+      () =>
+        service.advance(
+          advanceInput({ ownerId: OTHER_OWNER_ID, expectedRevision: 1 }),
+        ),
+      "CONVERSATION_NOT_FOUND",
+    );
+    await expectAppError(
+      () => service.advance(advanceInput({ expectedRevision: 1, phase: "failed", runId: "x", serviceSessionId: randomUUID() })),
+      "FORBIDDEN",
+    );
+    const { service: empty } = fixture();
+    await expectAppError(
+      () => empty.advance(advanceInput({ expectedRevision: 1 })),
+      "CONFLICT",
+    );
+  });
+});
+
+describe("HarnessSessionBindingService.attach", () => {
+  it("classifies authorization, build compatibility, and business state before resolving a provider", async () => {
+    const { db, models, service } = fixture();
+    expect(await service.attach(attachInput())).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "binding_missing",
+      binding: null,
+    });
+    await expectAppError(
+      () => service.attach(attachInput({ ownerId: OTHER_OWNER_ID })),
+      "CONVERSATION_NOT_FOUND",
+    );
+
+    db.addTurn({ status: "running" });
+    await service.reserve(reserveInput());
+
+    expect(
+      await service.attach(attachInput({ runtimeGeneration: randomUUID() })),
+    ).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "stale_runtime_generation",
+    });
+    expect(
+      await service.attach(attachInput({ harness: "claude" })),
+    ).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "harness_mismatch",
+    });
+    expect(
+      await service.attach(attachInput({ deploymentId: "linksense-deploy-incompatible" })),
+    ).toMatchObject({
+      disposition: "unavailable",
+      reasonCode: "deployment_incompatible",
+    });
+
+    const executable = await service.attach(attachInput());
+    expect(executable).toMatchObject({
+      disposition: "executable",
+      reasonCode: null,
+    });
+    expect(models.resolveRuntime).toHaveBeenCalledWith(OWNER_ID, CONVERSATION_ID);
+
+    vi.mocked(models.resolveRuntime).mockRejectedValueOnce(new Error("revoked"));
+    expect(await service.attach(attachInput())).toMatchObject({
+      disposition: "unavailable",
+      reasonCode: "provider_unavailable",
+    });
+
+    db.turns.set(TURN_ONE, {
+      id: TURN_ONE,
+      conversationId: CONVERSATION_ID,
+      submittedBy: OWNER_ID,
+      status: "completed",
+    });
+    vi.mocked(models.resolveRuntime).mockClear();
+    expect(await service.attach(attachInput())).toMatchObject({
+      disposition: "redeliver",
+      reasonCode: null,
+    });
+    expect(models.resolveRuntime).not.toHaveBeenCalled();
+
+    db.turns.set(TURN_ONE, {
+      id: TURN_ONE,
+      conversationId: CONVERSATION_ID,
+      submittedBy: OWNER_ID,
+      status: "failed",
+    });
+    expect(await service.attach(attachInput())).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "turn_terminated",
+    });
+  });
+
+  it("checks service scope, archived conversations, start intent fallback, and terminal bindings", async () => {
+    const { db, service } = fixture();
+    const applicationId = "50000000-0000-4000-8000-000000000012";
+    db.conversations.set(CONVERSATION_ID, {
+      ...db.conversations.get(CONVERSATION_ID)!,
+      applicationId,
+    });
+    await expectAppError(() => service.attach(attachInput()), "FORBIDDEN");
+    await expectAppError(
+      () => service.attach(attachInput({ serviceSessionId: randomUUID() })),
+      "FORBIDDEN",
+    );
+
+    db.addIntent();
+    await service.reserve(reserveInput({ serviceSessionId: applicationId }));
+    expect(
+      await service.attach(attachInput({ serviceSessionId: applicationId })),
+    ).toMatchObject({ disposition: "executable", reasonCode: null });
+
+    db.conversations.set(CONVERSATION_ID, {
+      ...db.conversations.get(CONVERSATION_ID)!,
+      archiveStatus: "archived",
+    });
+    expect(
+      await service.attach(attachInput({ serviceSessionId: applicationId })),
+    ).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "conversation_inactive",
+    });
+
+    const intentFixture = fixture();
+    intentFixture.db.addIntent();
+    await intentFixture.service.reserve(reserveInput());
+    expect(await intentFixture.service.attach(attachInput())).toMatchObject({
+      disposition: "executable",
+      reasonCode: null,
+    });
+
+    const missingTurnFixture = fixture();
+    await missingTurnFixture.service.reserve(reserveInput());
+    expect(
+      await missingTurnFixture.service.attach(attachInput()),
+    ).toMatchObject({
+      disposition: "unavailable",
+      reasonCode: "business_turn_missing",
+    });
+
+    const terminatedFixture = fixture();
+    terminatedFixture.db.addTurn();
+    await terminatedFixture.service.reserve(reserveInput());
+    await terminatedFixture.service.advance(
+      advanceInput({ runId: "wrun_interrupted", phase: "interrupted" }),
+    );
+    expect(
+      await terminatedFixture.service.attach(attachInput()),
+    ).toMatchObject({
+      disposition: "terminated",
+      reasonCode: "binding_terminated",
+    });
+  });
+});

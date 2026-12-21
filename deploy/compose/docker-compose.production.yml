@@ -94,6 +94,15 @@ services:
           memory: 128M
           pids: 64
 
+  world-init:
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+          pids: 128
+
   migrate:
     logging: *default-logging
     deploy:

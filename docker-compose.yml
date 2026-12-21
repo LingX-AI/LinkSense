@@ -83,6 +83,25 @@ services:
       postgres:
         condition: service_healthy
 
+  world-init:
+    image: linksense-runner-controller:${LINKSENSE_IMAGE_TAG:-local}
+    profiles: ["world"]
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      WORKFLOW_POSTGRES_URL: ${WORKFLOW_POSTGRES_URL:-}
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS: ${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}
+      LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: ${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-linksense-harness-v1}
+    entrypoint: ["node", "dist/harness/world-init.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   runner-worker-image:
     image: ${LINKSENSE_WORKER_IMAGE:-linksense-runner-worker:local}
     build:
@@ -144,6 +163,9 @@ services:
       LINKSENSE_AGENTS_TEMPLATE_VERSION: ${LINKSENSE_AGENTS_TEMPLATE_VERSION:-7}
       LINKSENSE_DOCKER_SOCKET_PATH: ${LINKSENSE_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
       LINKSENSE_DOCKER_API_VERSION: ${LINKSENSE_DOCKER_API_VERSION:-v1.45}
+      WORKFLOW_POSTGRES_URL: ${WORKFLOW_POSTGRES_URL:-}
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS: ${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}
+      LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: ${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-linksense-harness-v1}
       LINKSENSE_DOCKER_COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-linksense}
       LINKSENSE_WORKER_IMAGE: ${LINKSENSE_WORKER_IMAGE:-linksense-runner-worker:local}
       LINKSENSE_WORKER_IMAGE_REVISION: ${LINKSENSE_WORKER_IMAGE_REVISION:-unversioned}

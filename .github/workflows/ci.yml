@@ -311,6 +311,84 @@ jobs:
         if: matrix.check == 'privileged-filesystem'
         run: sudo env "PATH=$PATH" pnpm --filter @linksense/runner exec vitest run test/workspace-manager.test.ts
 
+  world_postgres:
+    name: Postgres World integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: linksense_world_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d linksense_world_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build shared and Agent adapter packages
+        run: pnpm --filter '@linksense/ai-adapter...' build
+      - name: Run durable harness unit contracts
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          pnpm --filter @linksense/runner exec vitest run \
+            test/harness-world-init.test.ts \
+            test/harness-world-config.test.ts \
+            test/harness-binding-client.test.ts \
+            test/harness-sandbox-channel.test.ts \
+            test/harness-supervisor.test.ts \
+            test/harness-supervisor-harnesses.test.ts \
+            test/durable-projection.test.ts \
+            test/event-outbox.test.ts \
+            test/event-sink.test.ts
+      - name: Verify one-shot World initialization
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          WORKFLOW_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/linksense_world_test
+          LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: linksense-harness-ci
+        run: |
+          set -euo pipefail
+          # Isolated CI fixture keys; production deployments supply their own stable key ring.
+          WORKFLOW_POSTGRES_ENCRYPTION_KEYS="$(node -e 'console.log(JSON.stringify([{id:"ci-world-test-key",from:"2020-01-01T00:00:00.000Z",key:require("node:crypto").randomBytes(32).toString("base64")}]))')"
+          export WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+          pnpm --filter @linksense/runner exec tsx src/harness/world-init.ts
+          # Second run must be an idempotent no-op.
+          pnpm --filter @linksense/runner exec tsx src/harness/world-init.ts
+      - name: Run Postgres World crash-recovery integration test
+        env:
+          WORKFLOW_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/linksense_world_test
+        run: |
+          set -euo pipefail
+          # Ephemeral fixture-only key; production deployments supply their own stable key ring.
+          WORKFLOW_POSTGRES_ENCRYPTION_KEYS="$(node -e 'console.log(JSON.stringify([{id:"ci-world-test-key",from:"2020-01-01T00:00:00.000Z",key:require("node:crypto").randomBytes(32).toString("base64")}]))')"
+          export WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+          pnpm --filter @linksense/runner exec tsx test/integration/harness-world-postgres.ts
+      - name: Run Supervisor Worker gateway and MCP integration test
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          WORKFLOW_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/linksense_world_test
+        run: |
+          set -euo pipefail
+          WORKFLOW_POSTGRES_ENCRYPTION_KEYS="$(node -e 'console.log(JSON.stringify([{id:"ci-world-test-key",from:"2020-01-01T00:00:00.000Z",key:require("node:crypto").randomBytes(32).toString("base64")}]))')"
+          export WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+          pnpm --filter @linksense/runner exec tsx test/integration/harness-supervisor.ts
+
   build:
     name: Production build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -340,7 +418,7 @@ jobs:
     # Keep the historical check name for branch protection compatibility.
     name: verify
     if: always()
-    needs: [static, backend_unit, web_unit, web_pr_unit, web_pr_shards, deployment, integration, build]
+    needs: [static, backend_unit, web_unit, web_pr_unit, web_pr_shards, deployment, integration, world_postgres, build]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every check selected for this event
@@ -353,6 +431,7 @@ jobs:
           PR_SHARDS: ${{ needs.web_pr_shards.result }}
           DEPLOYMENT: ${{ needs.deployment.result }}
           INTEGRATION: ${{ needs.integration.result }}
+          WORLD_POSTGRES: ${{ needs.world_postgres.result }}
           BUILD: ${{ needs.build.result }}
         run: |
           set -euxo pipefail
@@ -372,4 +451,5 @@ jobs:
           test "$PR_SHARDS" = "$shard_result"
           test "$DEPLOYMENT" = "$main_result"
           test "$INTEGRATION" = "$main_result"
+          test "$WORLD_POSTGRES" = "$main_result"
           test "$BUILD" = "$main_result"

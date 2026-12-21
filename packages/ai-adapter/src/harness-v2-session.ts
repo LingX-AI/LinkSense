@@ -127,6 +127,41 @@ async function attachedReadonlyBuiltinToolApprovalPolicy(
   };
 }
 
+/**
+ * Builds the per-turn builtin approval policy shared by durable agent
+ * factories. Codex fences attachment writes differently from the other
+ * adapters because its native shell can otherwise reach a writable parent
+ * directory; planning turns deny writes for every adapter.
+ */
+export async function durableBuiltinToolApprovalPolicy(options: {
+  planning: boolean;
+  readableAttachmentPaths?: readonly string[] | undefined;
+  denied?: boolean | undefined;
+  codex?: boolean | undefined;
+}): Promise<BuiltinToolApprovalPolicy> {
+  const attachments = options.readableAttachmentPaths ?? [];
+  if (options.denied || options.planning) {
+    if (options.codex || options.denied) return { status: "denied" };
+    return await planningBuiltinToolApprovalPolicy(attachments);
+  }
+  if (options.codex) {
+    return attachments.length > 0
+      ? {
+          status: "denied",
+          overrides: {
+            fileEdits: {
+              status: "denied",
+              rules: [{ path: "$WORKDIR/**", status: "approved" }],
+            },
+          },
+        }
+      : { status: "approved" };
+  }
+  return attachments.length > 0
+    ? await attachedReadonlyBuiltinToolApprovalPolicy(attachments)
+    : { status: "approved" };
+}
+
 export async function openHarnessV2Session(options: {
   harnessId: V2Kind;
   configuration: Configuration;

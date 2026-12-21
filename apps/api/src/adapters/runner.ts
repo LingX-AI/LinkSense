@@ -68,8 +68,19 @@ const runnerWorkerProviderSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const runnerDurableHarnessHealthSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("disabled") }),
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({
+    status: z.literal("ready"),
+    deploymentId: z.string().min(1).max(128),
+    agentIds: z.array(z.string().min(1).max(128)).max(16),
+  }),
+]);
+
 const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
+  durable_harness: runnerDurableHarnessHealthSchema.optional(),
   ai_harness: aiHarnessKindSchema.optional(),
   available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
   downloadable_ai_harnesses: z.array(aiHarnessKindSchema).optional(),

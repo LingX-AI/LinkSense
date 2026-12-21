@@ -1,0 +1,127 @@
+# LinkSense Durable Agent Sessions 运维与安装指南
+
+本指南对应 [五种 Agent 自托管基础设施升级实施方案](./ai-agent-durable-sessions-implementation.md)。目标是在**不依赖 Vercel 账户**、不影响现有两种 AI Provider 配置路径的前提下，为 AI SDK、Codex、Claude Code、Pi 启用自托管 Postgres World 的持久会话编排。DSH 继续使用现有 journal；未配置 World 时 Runner 自动保持原有 checkpoint 路径。
+
+## 1. 配置边界
+
+Durable 模式为显式 opt-in，必须**同时**提供以下两个变量才会在 Controller 中初始化 `HarnessSupervisor`：
+
+| 变量 | 要求 |
+| --- | --- |
+| `WORKFLOW_POSTGRES_URL` | 指向**独立的 World 数据库与专用角色**。禁止复用业务 `DATABASE_URL`，禁止 transaction pooling，禁止示例地址。连接数由 Runner 固定限制在较小值（PoC 并发 1、连接池 4），请为业务库与监听连接预留额度。 |
+| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 官方密钥列表 JSON 数组，每项 `{ "id", "from", "key" }`。`from` 必须是带时区的 ISO-8601 时间，`key` 必须是 base64 编码的 32 字节密钥。至少有一把在启动时已生效的密钥。禁止空值、`null` 回退或每次启动重新生成。 |
+| `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` | 受控发布元数据提供的执行兼容版本，默认 `linksense-harness-v1`。仅允许字母、数字、下划线和连字符，禁止使用保留值 `postgres` 或在每次启动随机生成。 |
+
+只配置其中一项时，Runner 会立即拒绝启动（配置错误需要显式暴露，而不是静默降级）。只有在已配置但 World/API 暂时不可达时，Controller 才继续启动原有执行路径，并在 `/health/ready` 返回 `durable_harness: { "status": "unavailable" }`，避免连带阻断既有会话与 DSH。
+
+配置只进入需要它的位置：
+
+- Runner Controller（可信 Supervisor）与一次性 `world-init` 任务；
+- 不下发给 API、Worker 容器、用户进程或前端；
+- 不要写入 `deploy/runner.env`（该文件只用于 Runner 可选的出站代理设置）；
+- 部署日志、错误页、支持包与备份清单中不得输出连接串、密码或密钥内容。
+
+## 2. 创建专用数据库和角色
+
+可以复用现有 PostgreSQL 16 实例，但每个安装/测试环境必须使用自己的数据库、角色、队列消费者与密钥。不要在业务库中仅换 schema 或加 job prefix。
+
+以本地 Docker Compose 的单机 PostgreSQL 为例（运行中的超级用户为 `POSTGRES_USER`，默认 `linksense`）：
+
+```sh
+# 交互式设置密码，避免写入 shell 历史。
+read -rsp "World role password: " LINKSENSE_WORLD_PASSWORD; echo
+
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 \
+  -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<SQL
+CREATE ROLE linksense_world LOGIN PASSWORD '${LINKSENSE_WORLD_PASSWORD}';
+CREATE DATABASE linksense_world OWNER linksense_world;
+REVOKE ALL ON DATABASE linksense_world FROM PUBLIC;
+SQL
+unset LINKSENSE_WORLD_PASSWORD
+```
+
+外部 PostgreSQL 由数据库管理员按同样原则预置：**应用运行时角色不得拥有集群管理员权限**，也不要把 `workflow` / `graphile_worker` schema 权限授予业务库角色。数据库迁移和表创建由一次性 `world-init` 任务使用该专用角色完成。
+
+## 3. 初始化 World schema
+
+Runner 镜像提供一次性命令 `node dist/harness/world-init.js`（等价于 `pnpm --filter @linksense/runner world:init`，需先构建）。它通过官方 `@workflow/world-postgres` 的 `migrateDatabase` 幂等执行迁移，不创建或篡改业务表：
+
+```sh
+# 开发/自托管 Compose（使用项目根目录 .env 中的 Workflow 配置）
+docker compose build runner
+docker compose --profile world run --rm world-init
+```
+
+发行版安装目录（Core/Full 相同）：
+
+```sh
+cd /opt/linksense
+docker compose --env-file .env -f compose.common.yml -f compose.core.yml \
+  --profile world run --rm world-init
+# Full 版将 compose.core.yml 换为 compose.full.yml
+```
+
+启动 Runner 之前先运行该命令。新实例接流量前，业务 Prisma 迁移仍需通过原有 `migrate` 服务完成。迁移失败时任务以非零退出码结束，日志只输出安全的数据库名、deploymentId 与迁移数量/错误码，不包含连接串或密钥。
+
+## 4. 生成密钥与轮换
+
+使用以下方式生成 32 字节根密钥（不要复用业务库密码或其他服务密钥）：
+
+```sh
+openssl rand -base64 32
+```
+
+把结果按官方列表格式写入部署 `.env`（示例仅用于说明格式，禁止直接使用示例值）：
+
+```dotenv
+WORKFLOW_POSTGRES_URL=postgresql://linksense_world:<password>@postgres:5432/linksense_world
+WORKFLOW_POSTGRES_ENCRYPTION_KEYS=[{"id":"world-2026-12","from":"2026-12-21T00:00:00+08:00","key":"<openssl rand -base64 32>"}]
+LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
+```
+
+轮换步骤：
+
+1. 先让**所有**会读取或写入 World 的进程（当前为 Runner Controller 与 `world-init`）加载包含新旧密钥的完整列表；
+2. 确认旧密钥仍可读回历史数据、新密钥已生效；
+3. 等待新密钥 `from` 时间生效并完成新写入；
+4. 在确认没有旧数据依赖后再移除旧密钥。不要先删旧密钥，否则历史 run 将无法解密。
+
+密钥与数据库备份分开保管并保持同一恢复版本；还原后首次启动前先隔离模型与工具出口，避免从旧备份自动重放外部副作用。
+
+## 5. 启动、部署与恢复顺序
+
+1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
+2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
+3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
+4. 部署兼容切换前验证旧 World 绑定仍可读回；不兼容的旧 run 不能同时运行时，保留旧执行版本直到安全收尾，或阻断本次切换。不要把 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` 改为随机值来绕过冲突。
+5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
+6. 灾难恢复时**同时**还原业务库、World 库与工作区卷，并验证密钥版本一致。还原后先隔离出口、核对未结算绑定，再恢复模型和工具访问。
+7. 删除或撤权时先阻断授权和后台接管；未经确认不要开启破坏性自动清理，也不要通过删除数据、改写已发布迁移或强制切换运行时来“修复”问题。
+
+## 6. 安全与可观测性
+
+- 保持默认进程内 World handler；**不要**公开 `/.well-known/harness-agent/v1/flow`、通用 Workflow 控制路由或 World 数据库端口到公网。`AI_SDK_DURABLE_HARNESS_AGENT_QUEUE_DELIVERY` 保持未设置或 `handler`，不要设为 `route` / `both`。Controller 仅通过既有鉴权的内部接口与 API 交互，Worker 不连接业务库或 World 库。
+- 模型请求继续经过既有 Model Gateway 与租约授权；Desktop 本地共享 Provider 与登录 LinkSense Server 后的 Provider 两条路径保持独立，World 只是服务端持久会话后端，不读取、上传或覆盖本地 Provider 配置。
+- 使用现有 Pino 日志、Runner health、usage 与 outbox 统计。`/health/ready` 增加 `durable_harness` 状态（`disabled` / `ready` / `unavailable`；就绪时附带 `deploymentId` 与稳定 `agentIds`），不包含每用户、会话或 run 的标签。
+- 默认不采集提示词、模型输出、工具参数、文件路径或密钥。需要跨服务排障时再按方案评估独立自托管 OpenTelemetry Collector。
+
+## 7. 验证命令
+
+本机或 CI 至少应执行：
+
+```sh
+pnpm db:validate
+pnpm typecheck
+pnpm lint
+pnpm --filter @linksense/ai-adapter test
+pnpm --filter @linksense/runner exec vitest run \
+  test/harness-world-init.test.ts \
+  test/harness-world-config.test.ts \
+  test/harness-supervisor.test.ts \
+  test/harness-supervisor-harnesses.test.ts \
+  test/harness-binding-client.test.ts \
+  test/harness-sandbox-channel.test.ts \
+  test/durable-projection.test.ts
+```
+
+需要真实 PostgreSQL 的 World 集成与故障恢复验证见实施方案第 02、09 节与验证记录 [ai-agent-durable-sessions-validation.md](./ai-agent-durable-sessions-validation.md)。Docker 隔离、真实 CLI 故障矩阵、Desktop 双 Provider、安装升级和性能对照必须在对应环境执行后才能标记为通过。

@@ -97,3 +97,136 @@ export const runnerTurnInterruptResultSchema = z.strictObject({
 export type RunnerTurnInterruptResult = z.infer<
   typeof runnerTurnInterruptResultSchema
 >;
+
+export const HARNESS_SESSION_BINDING_PHASES = [
+  "reserved",
+  "active",
+  "idle",
+  "interrupted",
+  "failed",
+] as const;
+export const harnessSessionBindingPhaseSchema = z.enum(
+  HARNESS_SESSION_BINDING_PHASES,
+);
+export type HarnessSessionBindingPhase = z.infer<
+  typeof harnessSessionBindingPhaseSchema
+>;
+
+/** Stable Agent definition ID derived only from the persisted harness kind. */
+export function harnessAgentId(harness: z.infer<typeof aiHarnessKindSchema>): string {
+  return `linksense-${harness}-v1`;
+}
+
+const harnessSessionGenerationPattern = /^[a-f0-9]{64}$/u;
+
+export const harnessSessionBindingSchema = z.strictObject({
+  ownerId: z.uuid(),
+  conversationId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+  harness: aiHarnessKindSchema,
+  agentId: z.string().min(1).max(120),
+  sessionId: z.uuid(),
+  sandboxId: z.uuid(),
+  runId: z.string().min(1).max(240).nullable(),
+  deploymentId: z.string().min(1).max(120),
+  projectionTurnId: z.uuid(),
+  submissionId: z.string().min(1).max(240).nullable(),
+  operationFingerprint: z.string().min(1).max(128),
+  phase: harnessSessionBindingPhaseSchema,
+  revision: z.number().int().positive(),
+  providerRevision: z.string().min(1).max(120).nullable(),
+  capabilityGeneration: z
+    .string()
+    .regex(harnessSessionGenerationPattern)
+    .nullable(),
+  mcpGeneration: z.string().regex(harnessSessionGenerationPattern).nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type HarnessSessionBinding = z.infer<
+  typeof harnessSessionBindingSchema
+>;
+
+const runnerHarnessSessionIdentitySchema = z.strictObject({
+  ownerId: z.uuid(),
+  conversationId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+  harness: aiHarnessKindSchema,
+  serviceSessionId: z.uuid().optional(),
+});
+
+export const runnerHarnessSessionReserveInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    projectionTurnId: z.uuid(),
+    operationFingerprint: z.string().min(1).max(128),
+    deploymentId: z.string().min(1).max(120),
+    providerRevision: z.string().min(1).max(120).nullable().optional(),
+    capabilityGeneration: z
+      .string()
+      .regex(harnessSessionGenerationPattern)
+      .nullable()
+      .optional(),
+    mcpGeneration: z
+      .string()
+      .regex(harnessSessionGenerationPattern)
+      .nullable()
+      .optional(),
+  });
+export type RunnerHarnessSessionReserveInput = z.infer<
+  typeof runnerHarnessSessionReserveInputSchema
+>;
+export const runnerHarnessSessionReserveResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  created: z.boolean(),
+});
+export type RunnerHarnessSessionReserveResult = z.infer<
+  typeof runnerHarnessSessionReserveResultSchema
+>;
+
+export const runnerHarnessSessionAttachInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+  });
+export type RunnerHarnessSessionAttachInput = z.infer<
+  typeof runnerHarnessSessionAttachInputSchema
+>;
+
+export const HARNESS_SESSION_ATTACH_DISPOSITIONS = [
+  "executable",
+  "redeliver",
+  "unavailable",
+  "terminated",
+] as const;
+export const harnessSessionAttachDispositionSchema = z.enum(
+  HARNESS_SESSION_ATTACH_DISPOSITIONS,
+);
+export type HarnessSessionAttachDisposition = z.infer<
+  typeof harnessSessionAttachDispositionSchema
+>;
+export const runnerHarnessSessionAttachResultSchema = z.strictObject({
+  disposition: harnessSessionAttachDispositionSchema,
+  reasonCode: z.string().min(1).max(120).nullable(),
+  binding: harnessSessionBindingSchema.nullable(),
+});
+export type RunnerHarnessSessionAttachResult = z.infer<
+  typeof runnerHarnessSessionAttachResultSchema
+>;
+
+export const runnerHarnessSessionAdvanceInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    expectedRevision: z.number().int().positive(),
+    projectionTurnId: z.uuid(),
+    runId: z.string().min(1).max(240).optional(),
+    submissionId: z.string().min(1).max(240).optional(),
+    phase: harnessSessionBindingPhaseSchema.optional(),
+  });
+export type RunnerHarnessSessionAdvanceInput = z.infer<
+  typeof runnerHarnessSessionAdvanceInputSchema
+>;
+export const runnerHarnessSessionAdvanceResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  applied: z.boolean(),
+});
+export type RunnerHarnessSessionAdvanceResult = z.infer<
+  typeof runnerHarnessSessionAdvanceResultSchema
+>;

@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  HarnessWorldConfigurationError,
+  loadHarnessWorldSettings,
+  parseHarnessWorldEncryptionKeys,
+} from "../src/harness/world-config.js";
+import { loadSupervisorSettingsFromEnv } from "../src/controller/harness-supervisor.js";
+
+const key = Buffer.alloc(32, 7).toString("base64");
+const keys = (entries: unknown) => JSON.stringify(entries);
+const now = new Date("2026-12-21T12:00:00.000Z");
+
+function env(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  return {
+    WORKFLOW_POSTGRES_URL: "postgresql://world:world@127.0.0.1:5432/world",
+    WORKFLOW_POSTGRES_ENCRYPTION_KEYS: keys([
+      { id: "k1", from: "2020-01-01T00:00:00.000Z", key },
+    ]),
+    DATABASE_URL: "postgresql://build:build@127.0.0.1:5432/build",
+    ...overrides,
+  };
+}
+
+describe("durable harness world configuration", () => {
+  it("requires a non-empty JSON key ring with an active base64 32-byte key", () => {
+    expect(() => parseHarnessWorldEncryptionKeys(undefined, now)).toThrow(
+      HarnessWorldConfigurationError,
+    );
+    expect(() => parseHarnessWorldEncryptionKeys("[]", now)).toThrow(
+      HarnessWorldConfigurationError,
+    );
+    expect(() =>
+      parseHarnessWorldEncryptionKeys(
+        keys([{ id: "k1", from: "2020-01-01T00:00:00.000Z", key: "short" }]),
+        now,
+      ),
+    ).toThrow(HarnessWorldConfigurationError);
+    expect(() =>
+      parseHarnessWorldEncryptionKeys(
+        keys([
+          { id: "k1", from: "2020-01-01T00:00:00.000Z", key },
+          { id: "k1", from: "2021-01-01T00:00:00.000Z", key },
+        ]),
+        now,
+      ),
+    ).toThrow(HarnessWorldConfigurationError);
+    expect(() =>
+      parseHarnessWorldEncryptionKeys(
+        keys([{ id: "future", from: "2027-01-01T00:00:00.000Z", key }]),
+        now,
+      ),
+    ).toThrow(HarnessWorldConfigurationError);
+  });
+
+  it("loads validated settings and rejects reusing the business database", () => {
+    const settings = loadHarnessWorldSettings(env(), now);
+    expect(settings).toMatchObject({
+      connectionString: "postgresql://world:world@127.0.0.1:5432/world",
+      deploymentId: "linksense-harness-v1",
+      queueConcurrency: 1,
+      maxPoolSize: 4,
+    });
+    const sameDatabase = env({
+      WORKFLOW_POSTGRES_URL: "postgresql://build:build@127.0.0.1:5432/build",
+    });
+    expect(() => loadHarnessWorldSettings(sameDatabase, now)).toThrow(
+      /must not reuse the business DATABASE_URL/u,
+    );
+    expect(() =>
+      loadHarnessWorldSettings(env({ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "postgres" }), now),
+    ).toThrow(HarnessWorldConfigurationError);
+  });
+
+  it("treats an unconfigured controller as opt-in and rejects partial configuration", () => {
+    expect(loadSupervisorSettingsFromEnv({ DATABASE_URL: "postgresql://db" }, now)).toBeNull();
+    expect(() =>
+      loadSupervisorSettingsFromEnv(
+        { WORKFLOW_POSTGRES_URL: "postgresql://world:world@127.0.0.1:5432/world" },
+        now,
+      ),
+    ).toThrow(/Incomplete durable harness configuration/u);
+  });
+});
