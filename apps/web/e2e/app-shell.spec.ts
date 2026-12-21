@@ -601,6 +601,11 @@ for (const [width, theme] of [
     const answer = page.getByRole("article", { name: "助手回复" })
     const result = page.getByTestId("assistant-rich-output")
     await expect(result).toBeVisible()
+    await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+    await result
+      .getByRole("figure")
+      .filter({ hasText: "设计方案 A" })
+      .scrollIntoViewIfNeeded()
     const preview = result.getByRole("button", { name: "预览图片 设计方案 A" })
     await expect(preview).toBeEnabled()
     await expect(
@@ -4559,6 +4564,7 @@ test("task message rail stays compact at rest and expands into a message preview
   const messageNavigation = page.getByRole("navigation", {
     name: "任务消息导航",
   })
+  await page.getByRole("button", { name: "关闭会话侧栏" }).click()
   await expect(messageNavigation).toBeVisible()
   const markers = messageNavigation.locator("button > span")
   await expect(markers).toHaveCount(2)
@@ -4731,6 +4737,9 @@ for (const viewport of [
     )
 
     await page.goto(`/conversations/${conversationId}`)
+    if (viewport.name === "desktop") {
+      await page.getByRole("button", { name: "关闭会话侧栏" }).click()
+    }
     const scroller = page.locator(".conversation-scroll")
     const mountedMessages = page.locator(
       '.message-row[id^="conversation-message-history-"]'
@@ -6303,7 +6312,7 @@ test("settings navigation has no item dividers while tables and menus keep neces
     name: "管理",
   })
   for (const navigation of [personalNavigation, administrationNavigation]) {
-    await expect(navigation).toHaveCSS("row-gap", "4px")
+    await expect(navigation).toHaveCSS("row-gap", "0px")
     await expect(navigation).toHaveCSS("border-top-width", "0px")
     await expect(navigation).toHaveCSS("border-radius", "0px")
     await expect(navigation).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
@@ -6311,7 +6320,7 @@ test("settings navigation has no item dividers while tables and menus keep neces
   const activeLink = administrationNavigation.getByRole("link", {
     name: /角色与权限/,
   })
-  await expect(activeLink).toHaveCSS("border-radius", "8px")
+  await expect(activeLink).toHaveCSS("border-radius", "6px")
   await expect(activeLink).toHaveCSS(
     "background-color",
     "color(srgb 0.0313726 0.454902 1 / 0.06)"
@@ -7019,6 +7028,9 @@ test("mobile settings keep the default Agent save button clear of the attributio
   await expect(save).toBeEnabled()
   await page.evaluate(() => document.fonts.ready)
   const expectSeparateTargets = async () => {
+    await save.evaluate((button) =>
+      button.scrollIntoView({ block: "end", behavior: "instant" })
+    )
     await expect(link).toBeInViewport({ ratio: 1 })
     await expect(save).toBeInViewport({ ratio: 1 })
     const bottom = await page
@@ -7040,9 +7052,6 @@ test("mobile settings keep the default Agent save button clear of the attributio
     { width: 320, height: 568 },
   ]) {
     await page.setViewportSize(viewport)
-    await save.evaluate((button) =>
-      button.scrollIntoView({ block: "end", behavior: "instant" })
-    )
     await expectSeparateTargets()
   }
 })
