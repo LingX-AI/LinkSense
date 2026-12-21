@@ -43,7 +43,8 @@ function ChangesTab({ tab, messages, projectPath, onOpenChangedFile, onRequestRe
     return { changes: review.changes, openable: new Set(review.files.flatMap(file => file.kind === 'file' ? [file.path] : [])) }
   }, [current, tab.messageId, tab.taskId])
   return changes.length ? <ChangeReviewContent files={changes} openable={openable} project={projectPath}
-    initialPath={tab.path} key={tab.revision} onOpenFile={onOpenChangedFile} onAddReview={onRequestRevision} />
+    initialPath={tab.path} key={tab.revision} reviewScope={`local:${tab.taskId}`}
+    onOpenFile={onOpenChangedFile} onAddReview={onRequestRevision} />
     : <p className="preview-empty">{t('changeReview.unavailable')}</p>
 }
 

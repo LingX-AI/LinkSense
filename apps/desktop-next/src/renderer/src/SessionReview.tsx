@@ -24,9 +24,10 @@ interface Props {
   messages: Message[]
   backgroundEvents?: readonly AgentEvent[]
   onOpen: (file: ReviewFile) => void
-  onOpenChanges?: (path?: string) => void
+  onOpenChanges?: (path?: string, trigger?: HTMLButtonElement) => void
   onAddReview?: (request: string) => void
   onStopDevServer?: (id: string) => void
+  reviewScope?: string
 }
 
 const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause, stopped: CirclePause }
@@ -92,7 +93,7 @@ function SessionEnvironment({ source, projectPath, projectName, agentName, model
 }
 
 function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
-  onDiff: (selection: DiffSelection) => void
+  onDiff: (selection: DiffSelection, trigger?: HTMLButtonElement) => void
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
@@ -127,14 +128,15 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
         {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
       </ReviewSection>}
       {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
-        <button type="button" className="session-entry session-change-summary" onClick={() => onDiff({ files: changes, openable })}>
+        <button type="button" className="session-entry session-change-summary" title={t('changeReview.openReview')}
+          onClick={event => onDiff({ files: changes, openable }, event.currentTarget)}>
           <bdi>{t('changeReview.title')}</bdi>
           <ChangeCounts files={changes} showPartial />
         </button>
         <div className="session-change-list">
           {changes.slice(0, changeLimit).map(file => (
             <ChangedFileButton key={file.path} file={file} project={projectPath}
-              onClick={() => onDiff({ files: changes, path: file.path, openable })} />
+              onClick={trigger => onDiff({ files: changes, path: file.path, openable }, trigger)} />
           ))}
         </div>
         {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
@@ -244,12 +246,12 @@ export function SessionReview(props: Props) {
       ) : (
         <ReviewBody {...props} onOpen={onOpen} folded={folded} onToggle={id => updateLayout({
           ...layout, folded: folded.includes(id) ? folded.filter(value => value !== id) : [...folded, id],
-        })} onDiff={selection => {
+        })} onDiff={(selection, trigger) => {
           if (!dock) {
             composing.current = true
             setOpen(false)
           }
-          if (onOpenChanges) onOpenChanges(selection.path)
+          if (onOpenChanges) onOpenChanges(selection.path, trigger)
           else setDiff(selection)
         }} />
       )}
@@ -295,6 +297,7 @@ export function SessionReview(props: Props) {
         </Popover.Root>
       )}
       {diff && <ChangeReviewDialog files={diff.files} initialPath={diff.path} openable={diff.openable} project={project}
+        reviewScope={props.reviewScope ?? `${source}:${taskId}`}
         onOpenFile={path => props.onOpen({ kind: 'file', key: 'file:' + path, name: path, path })}
         onAddReview={props.onAddReview}
         onClose={returnFocus => {

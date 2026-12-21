@@ -179,3 +179,24 @@ export function reviewDiffRows(hunk: StructuredPatchHunk, limit: number): DiffRo
     return { kind: 'context', before: before++, after: after++, text }
   })
 }
+
+export interface ReviewDiffHunk {
+  hunk: StructuredPatchHunk
+  rows: DiffRow[]
+}
+
+/** Keep at most `limit` rendered diff rows across every hunk of one edit. */
+export function visibleReviewDiffHunks(
+  hunks: readonly StructuredPatchHunk[],
+  limit: number,
+): ReviewDiffHunk[] {
+  let remaining = Math.max(0, limit)
+  const visible: ReviewDiffHunk[] = []
+  for (const hunk of hunks) {
+    if (!remaining) break
+    const rows = reviewDiffRows(hunk, remaining)
+    if (rows.length) visible.push({ hunk, rows })
+    remaining -= rows.length
+  }
+  return visible
+}

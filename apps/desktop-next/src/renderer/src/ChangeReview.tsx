@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { artifactName } from './artifactPresentation'
-import { changeStats, reviewDiffRows, type ChangedFile, type RecordedEdit } from './fileChanges'
+import { changeStats, visibleReviewDiffHunks, type ChangedFile, type RecordedEdit } from './fileChanges'
 import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } from './previewRevision'
+import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, writeReviewedFiles } from './reviewProgress'
 import { composerShortcut } from './useComposer'
 import './changeReview.css'
 
@@ -36,10 +37,12 @@ export function ChangeCounts({ files, showPartial = false }: { files: readonly C
   )
 }
 
-export function ChangedFileButton({ file, project, selected, onClick }: {
+export function ChangedFileButton({ file, project, selected, reviewed = false, comments = 0, onClick }: {
   file: ChangedFile
   project?: string | null
   selected?: boolean
+  reviewed?: boolean
+  comments?: number
   onClick: (trigger: HTMLButtonElement) => void
 }) {
   const { t } = useTranslation()
@@ -49,35 +52,46 @@ export function ChangedFileButton({ file, project, selected, onClick }: {
   const path = displayPath(file.path, project)
   return (
     <button type="button" className="change-file-row" aria-current={selected || undefined}
-      title={file.path} onClick={event => onClick(event.currentTarget)}>
+      data-reviewed={reviewed || undefined} title={file.path} onClick={event => onClick(event.currentTarget)}>
       <Icon size={15} className={`change-operation-${operation}`} aria-hidden="true" />
       <span className="change-file-label">
         <bdi>{name}</bdi>
         {path !== name && <bdi className="change-file-folder">{path.slice(0, path.lastIndexOf('/')) || '/'}</bdi>}
       </span>
       <span className="change-sr-only">{t(`changeReview.operation.${operation}`)}</span>
+      {comments > 0 && <span className="change-file-comments" title={t('changeReview.comments', { count: comments })}>
+        <MessageSquare size={12} aria-hidden="true" />
+        <span aria-hidden="true">{comments}</span>
+        <span className="change-sr-only">{t('changeReview.comments', { count: comments })}</span>
+      </span>}
+      {reviewed && <>
+        <Check size={14} className="change-file-reviewed" aria-hidden="true" />
+        <span className="change-sr-only">{t('changeReview.reviewedFile')}</span>
+      </>}
       <ChangeCounts files={[file]} />
     </button>
   )
 }
 
-export function MessageChanges({ files, project, openable, onOpenFile, onAddReview, onOpenChanges }: {
+export function MessageChanges({ files, project, openable, onOpenFile, onAddReview, onOpenChanges, reviewScope }: {
   files: ChangedFile[]
   project?: string | null
   openable: ReadonlySet<string>
   onOpenFile?: (path: string) => void
   onAddReview?: (request: string) => void
   onOpenChanges?: (path: string | undefined, trigger: HTMLButtonElement) => void
+  reviewScope?: string
 }) {
   const { t } = useTranslation()
   const [reviewFiles, setReviewFiles] = useState<ChangedFile[] | null>(null)
   if (!files.length) return null
   return (
     <div className="message-change-review">
-      <button type="button" className="change-summary" aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
-        if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
-        else setReviewFiles(files)
-      }}>
+      <button type="button" className="change-summary" title={t('changeReview.openReview')}
+        aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
+          if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
+          else setReviewFiles(files)
+        }}>
         <span className="change-summary-icon"><FileDiff size={16} aria-hidden="true" /></span>
         <span className="change-summary-title">{t('changeReview.files', { count: files.length })}</span>
         <ChangeCounts files={files} showPartial />
@@ -88,7 +102,8 @@ export function MessageChanges({ files, project, openable, onOpenFile, onAddRevi
           onClick={trigger => onOpenChanges(file.path, trigger)} />)}
       </div>}
       {reviewFiles && <ChangeReviewDialog files={reviewFiles} project={project} openable={openable}
-        onOpenFile={onOpenFile} onAddReview={onAddReview} onClose={() => setReviewFiles(null)} />}
+        onOpenFile={onOpenFile} onAddReview={onAddReview} reviewScope={reviewScope}
+        onClose={() => setReviewFiles(null)} />}
     </div>
   )
 }
@@ -100,6 +115,8 @@ interface ReviewProps {
   openable: ReadonlySet<string>
   onOpenFile?: (path: string) => void
   onAddReview?: (request: string) => void
+  /** Stable key for remembering reviewed files across dialog opens. */
+  reviewScope?: string
 }
 
 export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
@@ -108,16 +125,25 @@ export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const transferred = useRef(false)
+  const returnFocus = useRef<HTMLElement | null>(null)
   // Keep the window dimensions steady while moving between files.
   const [compact] = useState(() => props.files.length <= 5 && props.files.every(file => file.edits.every(item =>
     (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
   useLayoutEffect(() => {
     const element = dialog.current
-    if (element && !element.open) element.showModal()
+    if (!element) return
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!element.open) element.showModal()
   }, [])
   return createPortal(
     <dialog className="change-dialog" data-compact={compact || undefined} ref={dialog} aria-labelledby={titleId}
-      onClose={() => onClose(!transferred.current)}>
+      onClose={() => {
+        const target = returnFocus.current
+        returnFocus.current = null
+        const restore = !transferred.current
+        onClose(restore)
+        if (restore && target?.isConnected) target.focus({ preventScroll: true })
+      }}>
       <ChangeReviewContent {...props} titleId={titleId} onClose={() => dialog.current?.close()}
         onOpenFile={props.onOpenFile && (path => { dialog.current?.close(); props.onOpenFile?.(path) })}
         onAddReview={props.onAddReview && (request => {
@@ -129,7 +155,7 @@ export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
   )
 }
 
-export function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, titleId, onClose }: ReviewProps & {
+export function ChangeReviewContent({ files, initialPath, project, openable, onOpenFile, onAddReview, reviewScope, titleId, onClose }: ReviewProps & {
   titleId?: string
   onClose?: () => void
 }) {
@@ -143,9 +169,37 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
   const [comments, setComments] = useState(() => new Map<string, DiffComment>())
   const [editing, setEditing] = useState<{ target: CommentTarget; button: HTMLButtonElement } | null>(null)
   const [showFiles, setShowFiles] = useState(true)
+  const [reviewed, setReviewed] = useState<Set<string>>(() => {
+    if (!reviewScope) return new Set()
+    try {
+      return readReviewedFiles(sessionStorage, reviewScope)
+    } catch {
+      return new Set()
+    }
+  })
+  const fileIds = useMemo(() => new Map(files.map(file => [file.path, reviewFileId(file)])), [files])
+  const commentCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!comments.size) return counts
+    const owners = new Map<string, string>()
+    for (const file of files) {
+      for (const edit of file.edits) {
+        owners.set(displayPath(edit.path, project), file.path)
+        if (edit.previousPath) owners.set(displayPath(edit.previousPath, project), file.path)
+      }
+    }
+    for (const comment of comments.values()) {
+      const owner = owners.get(comment.file)
+      if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1)
+    }
+    return counts
+  }, [comments, files, project])
+  const reviewedCount = files.reduce((count, file) =>
+    count + (reviewed.has(fileIds.get(file.path) ?? '') ? 1 : 0), 0)
   const selected = files.find(file => file.path === selection) ?? files[0]
   const editIndex = selected ? Math.max(0, selected.edits.length - editOffset - 1) : 0
   const edit = selected?.edits[editIndex]
+  const selectedReviewed = selected ? reviewed.has(fileIds.get(selected.path) ?? '') : false
   const docked = !onClose
   useLayoutEffect(() => {
     if (docked && !document.activeElement?.closest('.workbench-header')) {
@@ -176,6 +230,31 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
     if (!request) return
     onAddReview(request)
   }
+  function selectFile(path: string) {
+    if (editing) setEditing(null)
+    setSelection(path)
+    setEditOffset(0)
+  }
+  function toggleReviewed() {
+    if (!selected) return
+    const id = fileIds.get(selected.path)
+    if (!id) return
+    const marking = !reviewed.has(id)
+    const updated = new Set(reviewed)
+    if (marking) updated.add(id)
+    else updated.delete(id)
+    setReviewed(updated)
+    if (reviewScope) {
+      const current = new Set(fileIds.values())
+      try {
+        writeReviewedFiles(sessionStorage, reviewScope, [...updated].filter(value => current.has(value)))
+      } catch { /* Review progress stays in memory when storage is unavailable. */ }
+    }
+    if (marking) {
+      const next = nextUnreviewedPath(files, fileIds, selected.path, updated)
+      if (next) selectFile(next)
+    }
+  }
 
   return (
     <div className="change-review-content" ref={contentRef} tabIndex={onClose ? undefined : -1}
@@ -184,6 +263,13 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
         if (event.key === 'Escape' && editing) {
           event.preventDefault()
           closeEditor()
+        }
+        if (!editing && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
+            (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+          event.preventDefault()
+          const target = adjacentPath(files, selected.path, event.key === 'ArrowUp' ? -1 : 1)
+          if (target) selectFile(target)
+          return
         }
         if (event.key === 'Enter' && !editing && comments.size && onAddReview &&
             !event.repeat && !event.altKey && !event.shiftKey && event.metaKey !== event.ctrlKey) {
@@ -195,6 +281,9 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
         <FileDiff size={17} aria-hidden="true" />
         <h2 id={titleId}>{t('changeReview.title')}</h2>
         <span className="change-dialog-file-count">{t('changeReview.files', { count: files.length })}</span>
+        {reviewedCount > 0 && <span className="change-review-progress" role="status">
+          {t('changeReview.reviewProgress', { reviewed: reviewedCount, total: files.length })}
+        </span>}
         <ChangeCounts files={files} showPartial />
         {!onClose && <button type="button" className="icon-btn small change-toggle-files"
           aria-label={t('changeReview.fileList')} title={t('changeReview.fileList')} aria-pressed={showFiles}
@@ -206,10 +295,10 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
       <div className="change-dialog-body" data-hide-files={!showFiles || undefined}>
         {showFiles && <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>
           {files.slice(0, fileLimit).map(file => (
-            <ChangedFileButton key={file.path} file={file} project={project} selected={file.path === selected.path} onClick={() => {
-              setSelection(file.path)
-              setEditOffset(0)
-            }} />
+            <ChangedFileButton key={file.path} file={file} project={project} selected={file.path === selected.path}
+              reviewed={reviewed.has(fileIds.get(file.path) ?? '')}
+              comments={commentCounts.get(file.path)}
+              onClick={() => selectFile(file.path)} />
           ))}
           {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + FILE_PAGE)}>{t('workspace.more')}</button>}
         </nav>}
@@ -237,6 +326,9 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
             {sourceAvailable && <button type="button" className="icon-btn small"
               aria-label={t('changeReview.openFile')} title={t('changeReview.openFile')} onClick={() =>
                 sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></button>}
+            <button type="button" className="icon-btn small change-review-toggle" aria-pressed={selectedReviewed}
+              aria-label={t('changeReview.markReviewed')} title={t('changeReview.markReviewed')}
+              onClick={toggleReviewed}><Check size={16} aria-hidden="true" /></button>
           </div>
           <DiffContent key={editKey} editKey={editKey} edit={edit} wrap={wrap} project={project}
             comments={comments} activeComment={editing?.target.key}
@@ -316,14 +408,7 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
       <p>{t(edit.diff ? 'changeReview.noLineChanges' : 'changeReview.unavailable')}</p>
     </div>
   )
-  let remaining = limit
-  const visible = []
-  for (const hunk of edit.diff.hunks) {
-    if (!remaining) break
-    const rows = reviewDiffRows(hunk, remaining)
-    if (rows.length) visible.push({ hunk, rows })
-    remaining -= rows.length
-  }
+  const visible = visibleReviewDiffHunks(edit.diff.hunks, limit)
   const total = edit.diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0)
   const range = (start: number, lines: number) => lines === 0 ? `${Math.max(0, start - 1)},0` : `${start},${lines}`
   let lineIndex = 0

@@ -122,6 +122,7 @@ interface Props {
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
+  reviewScope?: string
   hiddenDevServerIds?: ReadonlySet<string>
   extraActions?: ReactNode
 }
@@ -183,6 +184,7 @@ export function MessageItem({
   onSideChat,
   onOpenUrl,
   onStopDevServer,
+  reviewScope,
   hiddenDevServerIds,
   extraActions,
 }: Props) {
@@ -382,7 +384,8 @@ export function MessageItem({
         {changes.length > 0 && <MessageChanges files={changes} project={projectPath}
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
           onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
-          onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))} />}
+          onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))}
+          reviewScope={reviewScope} />}
         {visibleArtifacts.length > 0 && (
           <div
             className="message-artifacts"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Message } from '../src/shared/protocol.ts'
-import { changeGroups, changeStats, messageFileEdits, reviewDiffRows } from '../src/renderer/src/fileChanges.ts'
+import { changeGroups, changeStats, messageFileEdits, reviewDiffRows, visibleReviewDiffHunks } from '../src/renderer/src/fileChanges.ts'
 
 const message = (...edits: unknown[][]): Message => ({
   id: 'reply', task_id: 'task', role: 'assistant', agent: 'codex', status: 'done', created_at: '',
@@ -69,6 +69,22 @@ test('invalid or missing patches and metadata-only cloud changes cannot produce 
   assert.ok(edits.every(edit => edit.diff === null))
   assert.deepEqual(changeStats(changeGroups(edits)), { added: 0, removed: 0, known: false, partial: true })
   assert.equal(messageFileEdits({ ...reply }).at(0), edits[0])
+})
+
+test('bounded diff rendering shares its row limit across every hunk and resumes when raised', () => {
+  const [edit] = messageFileEdits(message([{
+    path: 'src/multi.ts', operation: 'update', hunks: [
+      { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' one', '-two', '+TWO'] },
+      { oldStart: 20, oldLines: 1, newStart: 20, newLines: 1, lines: ['-old', '+new'] },
+    ],
+  }]))
+  const diff = edit.diff
+  assert.ok(diff)
+  assert.deepEqual(visibleReviewDiffHunks(diff.hunks, 2).map(part => part.rows.length), [2])
+  const complete = visibleReviewDiffHunks(diff.hunks, 5)
+  assert.deepEqual(complete.map(part => part.rows.length), [3, 2])
+  assert.equal(complete[1].rows[1].text, 'new')
+  assert.deepEqual(visibleReviewDiffHunks(diff.hunks, 0), [])
 })
 
 test('the same recorded tool result does not inflate file or line counts after replay', () => {

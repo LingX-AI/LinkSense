@@ -82,6 +82,18 @@
 .change-file-row:hover { background: var(--bg-hover); }
 .change-file-row[aria-current=true] { background: var(--bg-selected); }
 .change-file-row > svg { flex: none; }
+.change-file-row[data-reviewed=true] .change-file-label { color: var(--text-secondary); }
+.change-file-comments {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--brand);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.change-file-comments > svg { flex: none; }
+.change-file-reviewed { flex: none; color: var(--success); }
 .change-operation-update, .change-operation-rename, .change-operation-write { color: var(--text-secondary); }
 .change-file-label { display: grid; flex: 1; min-width: 0; font-size: 12px; font-weight: 550; line-height: 1.35; }
 .change-file-label bdi, .change-detail-heading bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -124,7 +136,8 @@
 }
 .change-dialog-header > svg { flex: none; color: var(--brand); }
 .change-dialog-header h2 { margin: 0; font-size: 14px; font-weight: 650; }
-.change-dialog-file-count { color: var(--text-secondary); font-size: 11.5px; }
+.change-dialog-file-count, .change-review-progress { color: var(--text-secondary); font-size: 11.5px; white-space: nowrap; }
+.change-review-progress { font-variant-numeric: tabular-nums; }
 .change-dialog-header > .icon-btn { margin-inline-start: auto; }
 .change-dialog-body { display: grid; grid-template-columns: minmax(185px, 25%) minmax(0, 1fr); min-height: 0; }
 .change-workbench { container-type: inline-size; }
@@ -175,6 +188,10 @@
   font-variant-numeric: tabular-nums;
 }
 .change-detail-bar > button { flex: none; }
+.change-review-toggle[aria-pressed=true] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
 .change-diff-scroll { overflow: auto; overscroll-behavior: contain; user-select: text; }
 .change-diff-scroll:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .change-diff-table {

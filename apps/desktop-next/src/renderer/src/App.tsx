@@ -2163,10 +2163,10 @@ export function App() {
         </button>
       ) : activeView === 'chat' && <>
         {taskId && <SessionReview key={taskId} source="local" taskId={taskId} messages={messages} backgroundEvents={backgroundEvents}
-          host={reviewHost} previewOpen={workbenchOpen}
+          reviewScope={`local:${taskId}`} host={reviewHost} previewOpen={workbenchOpen}
           projectPath={projectPath} projectName={project?.name} agentName={preferredName}
           modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
-          onOpenChanges={path => openChanges(undefined, path)}
+          onOpenChanges={(path, trigger) => openChanges(undefined, path, trigger)}
           onOpen={file => {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })

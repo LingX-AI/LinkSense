@@ -324,6 +324,7 @@ export const esES: Messages = {
   },
   changeReview: {
     title: "Cambios en archivos",
+    openReview: "Revisar cambios",
     files_one: "{{count}} archivo modificado",
     files_other: "{{count}} archivos modificados",
     fileList: "Archivos modificados",
@@ -335,6 +336,9 @@ export const esES: Messages = {
     knownLineCounts: "Cambios conocidos: {{added}} líneas añadidas, {{removed}} eliminadas",
     unavailable: "No hay una vista previa de esta edición.",
     noLineChanges: "No se modificó ninguna línea.",
+    markReviewed: "Marcar como revisado",
+    reviewedFile: "Revisado",
+    reviewProgress: "{{reviewed}}/{{total}} revisados",
     wrap: "Ajustar líneas",
     moreLines: "Mostrar más líneas",
     noFinalNewline: "Sin salto de línea al final del archivo",

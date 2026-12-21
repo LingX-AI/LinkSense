@@ -324,6 +324,7 @@ export const jaJP: Messages = {
   },
   changeReview: {
     title: "ファイルの変更",
+    openReview: "変更を確認",
     files_one: "{{count}} 件のファイルを変更",
     files_other: "{{count}} 件のファイルを変更",
     fileList: "変更されたファイル",
@@ -335,6 +336,9 @@ export const jaJP: Messages = {
     knownLineCounts: "確認できた変更は {{added}} 行の追加、{{removed}} 行の削除",
     unavailable: "この編集の差分は表示できません。",
     noLineChanges: "行の変更はありません。",
+    markReviewed: "確認済みにする",
+    reviewedFile: "確認済み",
+    reviewProgress: "確認済み {{reviewed}}/{{total}}",
     wrap: "行を折り返す",
     moreLines: "続きを表示",
     noFinalNewline: "ファイル末尾に改行なし",

@@ -252,6 +252,9 @@ export function CloudWorkspace({
   const signedIn =
     connection?.signedIn === true && connection.user !== null && connection.origin !== null
   const connectionScope = cloudAccount(connection)
+  const reviewScope = connectionScope && selectedId
+    ? `cloud:${connectionScope}:${selectedId}`
+    : undefined
   useEffect(() => {
     nextStepSuggestion.clear()
   }, [connectionScope, nextStepSuggestion.clear, selectedId])
@@ -1459,6 +1462,7 @@ export function CloudWorkspace({
               )}
               {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} messages={transcript.messages}
+                  reviewScope={reviewScope}
                   host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
                   projectName={sessionProject} agentName={cloudAgentName[harness]}
                   modelName={sessionModel?.display_name ?? sessionModelId}
@@ -1575,6 +1579,7 @@ export function CloudWorkspace({
                       newMessageBoundary={newMessageBoundary}
                       compacting={transcript.contextCompacting}
                       outputTokensByMessage={outputTokensByMessage}
+                      reviewScope={reviewScope}
                       agents={[]}
                       busy={transcript.busy}
                       permission={null}

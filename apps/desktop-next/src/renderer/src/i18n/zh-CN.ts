@@ -324,6 +324,7 @@ export const zhCN: Messages = {
   },
   changeReview: {
     title: "文件改动",
+    openReview: "审查更改",
     files_one: "{{count}} 个文件有改动",
     files_other: "{{count}} 个文件有改动",
     fileList: "改动文件",
@@ -335,6 +336,9 @@ export const zhCN: Messages = {
     knownLineCounts: "已知改动为新增 {{added}} 行、删除 {{removed}} 行",
     unavailable: "这次编辑没有可用的差异预览。",
     noLineChanges: "没有行内容变化。",
+    markReviewed: "标记为已审阅",
+    reviewedFile: "已审阅",
+    reviewProgress: "已审阅 {{reviewed}}/{{total}}",
     wrap: "自动换行",
     moreLines: "显示更多行",
     noFinalNewline: "文件末尾没有换行符",

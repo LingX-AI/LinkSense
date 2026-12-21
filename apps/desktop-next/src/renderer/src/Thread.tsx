@@ -76,6 +76,8 @@ interface Props {
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
   newMessageBoundary?: string | null
+  /** Stable key for remembering reviewed files in change dialogs. */
+  reviewScope?: string
   /** Shown instead of the list while there are no messages. */
   empty: ReactNode
 }
@@ -117,6 +119,7 @@ export function Thread({
   onOpenUrl,
   onStopDevServer,
   newMessageBoundary,
+  reviewScope,
   empty,
 }: Props) {
   const { t } = useTranslation()
@@ -387,6 +390,7 @@ export function Thread({
                       waiting={waiting && m.status === 'streaming'}
                       hideMessageActions={hideMessageActions}
                       cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
+                      reviewScope={reviewScope}
                       hiddenDevServerIds={backgroundDevServerIds}
                       onAddReview={onAddReview}
                       {...actions}

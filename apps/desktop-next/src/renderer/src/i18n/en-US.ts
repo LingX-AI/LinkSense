@@ -323,6 +323,7 @@ export const enUS = {
   },
   changeReview: {
     title: "File changes",
+    openReview: "Review changes",
     files_one: "{{count}} file changed",
     files_other: "{{count}} files changed",
     fileList: "Changed files",
@@ -334,6 +335,9 @@ export const enUS = {
     knownLineCounts: "Known changes: {{added}} additions, {{removed}} deletions",
     unavailable: "No diff preview is available for this edit.",
     noLineChanges: "No lines changed.",
+    markReviewed: "Mark as reviewed",
+    reviewedFile: "Reviewed",
+    reviewProgress: "{{reviewed}}/{{total}} reviewed",
     wrap: "Wrap lines",
     moreLines: "Show more lines",
     noFinalNewline: "No newline at end of file",

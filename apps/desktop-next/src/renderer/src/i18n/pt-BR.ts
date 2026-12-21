@@ -324,6 +324,7 @@ export const ptBR: Messages = {
   },
   changeReview: {
     title: "Alterações em arquivos",
+    openReview: "Revisar alterações",
     files_one: "{{count}} arquivo alterado",
     files_other: "{{count}} arquivos alterados",
     fileList: "Arquivos alterados",
@@ -335,6 +336,9 @@ export const ptBR: Messages = {
     knownLineCounts: "Alterações conhecidas: {{added}} linhas adicionadas, {{removed}} removidas",
     unavailable: "Não há uma prévia para esta edição.",
     noLineChanges: "Nenhuma linha foi alterada.",
+    markReviewed: "Marcar como revisado",
+    reviewedFile: "Revisado",
+    reviewProgress: "{{reviewed}}/{{total}} revisados",
     wrap: "Quebrar linhas",
     moreLines: "Mostrar mais linhas",
     noFinalNewline: "Sem quebra de linha no fim do arquivo",
