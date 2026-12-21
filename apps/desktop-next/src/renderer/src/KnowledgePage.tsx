@@ -123,7 +123,6 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
 
   return (
     <LinkSenseManagementPage
-      title={t('knowledge.title')}
       description={t('knowledge.signInDescription')}
       editor="knowledge"
       status={status}

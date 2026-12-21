@@ -100,7 +100,6 @@ export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
 
   return (
     <LinkSenseManagementPage
-      title={t('automations.title')}
       description={t('automations.signInDescription')}
       editor="automations"
       status={status}

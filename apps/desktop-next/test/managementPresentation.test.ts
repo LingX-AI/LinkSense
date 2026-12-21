@@ -41,7 +41,7 @@ const signedIn: LinkSenseConnectionState = {
 
 test('resource gates show one description and only the action available to this account', () => {
   const page = (status: LinkSenseConnectionState | null) => render(createElement(LinkSenseManagementPage, {
-    title: enUS.sites.title, description: enUS.sites.signInDescription, icon: GlobeIcon, editor: 'sites',
+    description: enUS.sites.signInDescription, icon: GlobeIcon, editor: 'sites',
     status, filters: 'Resource filters', children: 'Website list',
     onConnect: () => {}, onReload: async () => {},
   }))
@@ -54,6 +54,7 @@ test('resource gates show one description and only the action available to this 
   assert.doesNotMatch(gate, /Resource filters|Website list/)
   const ready = page({ ...signedIn, origin: 'https://workspace.example.org' })
   assert.ok(ready.includes(enUS.common.openLinkSenseEditor))
+  assert.doesNotMatch(ready, /<h1>/)
   assert.ok(!ready.includes(enUS.cloud.gate.connect))
   assert.match(ready, /Resource filters.*Website list/)
   assert.ok(!page({ ...signedIn, origin: null }).includes(enUS.common.openLinkSenseEditor))

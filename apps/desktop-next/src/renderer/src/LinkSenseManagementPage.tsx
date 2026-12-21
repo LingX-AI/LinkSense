@@ -11,7 +11,6 @@ type OpenEditor = (target: LinkSenseWebEditor, trigger: HTMLButtonElement) => Pr
 export const ResourceEditorContext = createContext<OpenEditor | null>(null)
 
 interface Props {
-  title: string
   description: string
   icon: LucideIcon
   editor: LinkSenseWebEditor
@@ -93,7 +92,7 @@ export function LinkSenseManagementPage(props: Props) {
 }
 
 function ManagementSurface({
-  title, description, icon: Icon, editor, status, unavailable, filters, children, onConnect, onReload, accountScope,
+  description, icon: Icon, editor, status, unavailable, filters, children, onConnect, onReload, accountScope,
 }: Props & { accountScope: string | null }) {
   const { t } = useTranslation()
   const [controller] = useState(createResourceEditor)
@@ -136,7 +135,6 @@ function ManagementSurface({
       <div ref={list} className="settings-page capabilities-page" hidden={session !== null} tabIndex={-1}>
         <div className="settings-content">
           <LinkSenseManagementHeading
-            title={title}
             description={description}
             signedIn={accountScope !== null}
             onEdit={trigger => {

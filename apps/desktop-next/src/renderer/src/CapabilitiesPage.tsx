@@ -218,7 +218,6 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
 
   return (
     <LinkSenseManagementPage
-      title={t('capabilities.title')}
       description={tab === 'sites' ? t('sites.signInDescription') : t('capabilities.signInDescription')}
       editor={tab === 'sites' ? 'sites' : 'applications'}
       status={status}
