@@ -3,6 +3,12 @@ import { ChevronDownIcon, Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-re
 import { useTranslation } from 'react-i18next'
 import type { CapabilitySource, CodexHostCapabilities, CodexMcpServerSummary, CodexSkillSummary } from '../../shared/protocol'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
+import {
+  capabilityHealthSummary,
+  capabilityStateTone,
+  isCapabilityIssue,
+  mcpStatusTone,
+} from './capabilityPresentation'
 
 type Entry = CodexSkillSummary | CodexMcpServerSummary
 type Change = { id: string; action: 'import' | 'unlink' } | { id: string; action: 'toggle'; enabled: boolean }
@@ -63,7 +69,6 @@ function CapabilityList({ items, title, busy, change }: {
               const detail = isSkill ? item.description : [
                 item.detail,
                 item.toolCount !== null && t(prefix + 'tools', { count: item.toolCount }),
-                item.status && t(prefix + item.status),
               ].filter(Boolean).join(' · ')
               const linked = ['linked', 'changed', 'missing'].includes(item.state)
               return (
@@ -71,12 +76,19 @@ function CapabilityList({ items, title, busy, change }: {
                   <div className="settings-copy">
                     <div className="capability-name">
                       <strong>{isSkill && '$'}{item.name}</strong>
-                      <span title={sourceNames(item)}>{sourceNames(item)}</span>
-                      {item.state === 'linked' && <span className="capability-state">{t(prefix + 'linked')}</span>}
+                      <span className="capability-scope" title={sourceNames(item)}>
+                        <span className="capability-scope-label">{t(prefix + 'scope')}</span>{sourceNames(item)}
+                      </span>
+                      {item.state === 'linked' && <span className="capability-state state-ok">{t(prefix + 'linked')}</span>}
+                      {!isSkill && item.status && (
+                        <span className={`capability-health state-${mcpStatusTone(item.status)}`}>
+                          {t(prefix + item.status, { defaultValue: item.status })}
+                        </span>
+                      )}
                     </div>
                     {detail && <span className="capability-description" title={detail}>{detail}</span>}
-                    {item.state !== 'installed' && item.state !== 'available' && item.state !== 'linked' && (
-                      <span className="capability-state">{t(prefix + item.state)}</span>
+                    {isCapabilityIssue(item.state) && (
+                      <span className={`capability-state state-${capabilityStateTone(item.state)}`}>{t(prefix + item.state)}</span>
                     )}
                   </div>
                   {(item.state === 'available' || item.state === 'changed') && (
@@ -159,16 +171,26 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
     }
   }
 
+  const health = data ? capabilityHealthSummary(data) : null
   return (
     <SettingsSection id="settings-codex-host-heading" title={t(prefix + 'heading')}
       description={t(prefix + 'description')}>
       <div className="settings-card local-capabilities">
         <div className="settings-capability-summary">
-          {data && (
+          {data && health && (
             <div className="capability-summary" aria-label={t(prefix + 'summaryAria')}>
               <span>{t(prefix + 'skills', { count: data.skills.length })}</span>
               <span>{t(prefix + 'mcpServers', { count: data.mcpServers.length })}</span>
               <span>{t(prefix + 'apps', { count: data.appCount })}</span>
+              {health.mcpConnected > 0 && (
+                <span className="capability-health-summary state-ok">{t(prefix + 'mcpConnected', { count: health.mcpConnected })}</span>
+              )}
+              {health.mcpAttention > 0 && (
+                <span className="capability-health-summary state-danger" role="status">{t(prefix + 'mcpAttention', { count: health.mcpAttention })}</span>
+              )}
+              {health.issues > 0 && (
+                <span className="capability-health-summary state-warning" role="status">{t(prefix + 'issues', { count: health.issues })}</span>
+              )}
             </div>
           )}
           <button type="button" className="icon-btn settings-refresh" disabled={!!busy}

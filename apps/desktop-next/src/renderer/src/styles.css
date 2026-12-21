@@ -2170,6 +2170,9 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   color: var(--text);
   font-weight: 600;
 }
+.capability-summary span.state-ok { border-color: color-mix(in srgb, var(--success) 35%, var(--border)); color: var(--success); }
+.capability-summary span.state-warning { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); color: var(--warn); }
+.capability-summary span.state-danger { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); color: var(--danger); }
 .capability-source {
   font-size: 12px !important;
   color: var(--text-tertiary) !important;
@@ -2260,6 +2263,14 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .desktop-settings .capability-name .capability-state {
   color: var(--ls-primary);
 }
+.desktop-settings .capability-name .capability-state.state-warning,
+.capability-health.state-warning { color: var(--warn); }
+.desktop-settings .capability-name .capability-state.state-danger,
+.capability-health.state-danger { color: var(--danger); }
+.capability-health { font-size: 12px; }
+.capability-health.state-ok { color: var(--success); }
+.capability-health.state-muted { color: var(--ls-muted); }
+.capability-scope-label { margin-inline-end: 4px; color: var(--text-tertiary); }
 .desktop-settings .capability-card .settings-action { flex: none; }
 .desktop-settings .capability-unlink { width: 36px; height: 40px; flex: none; }
 .capability-review { overflow-wrap: anywhere; }
