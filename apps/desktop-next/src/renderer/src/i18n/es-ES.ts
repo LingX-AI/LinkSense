@@ -1458,6 +1458,11 @@ export const esES: Messages = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: 'Revisa la configuración del proveedor de modelos y vuelve a intentarlo.',
+      suggestionRetry: 'Suele ser temporal. Reintenta el mensaje; el borrador y el historial se conservan.',
+      suggestionSetup: 'Resuelve el problema anterior y vuelve a intentar el mensaje.',
+    },
     devServer: {
       aria: 'Servidor de desarrollo', actions: 'Acciones del servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Detener servidor', running: 'En ejecución', stopped: 'Detenido', failed: 'Fallido',

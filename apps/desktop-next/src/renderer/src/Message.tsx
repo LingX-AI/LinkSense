@@ -13,7 +13,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { useTranslation } from 'react-i18next'
-import { localRuntimeError } from './modelPresentation'
+import { FailureNotice } from './FailureNotice'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
@@ -122,6 +122,7 @@ interface Props {
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
+  onManageModels?: () => void
   reviewScope?: string
   hiddenDevServerIds?: ReadonlySet<string>
   extraActions?: ReactNode
@@ -184,6 +185,7 @@ export function MessageItem({
   onSideChat,
   onOpenUrl,
   onStopDevServer,
+  onManageModels,
   reviewScope,
   hiddenDevServerIds,
   extraActions,
@@ -361,6 +363,7 @@ export function MessageItem({
             thinking={showThinking}
             waiting={waiting}
             output={output}
+            onManageModels={onManageModels}
           />
         )}
         {renderedParts.map((part, index) => {
@@ -374,6 +377,7 @@ export function MessageItem({
               live={streaming && index === renderedParts.length - 1}
               onOpenUrl={onOpenUrl}
               onStopDevServer={onStopDevServer}
+              onManageModels={onManageModels}
               active={
                 (part.type === 'tool_call' && part.id === activeToolId) ||
                 (part.type === 'thought' && activeToolId == null && index === visibleParts.length - 1)
@@ -429,7 +433,7 @@ export function MessageItem({
         )}
         <RuntimeActivity parts={parts} />
         {message.status === 'error' && !visibleParts.some(part => part.type === 'error') && (
-          <div className="msg-error" role="alert">{t('transcript.failed')}</div>
+          <FailureNotice onManageModels={onManageModels} />
         )}
         {stopNote && (
           <div className="msg-note" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
@@ -812,13 +816,14 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
   )
 }
 
-function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer }: {
+function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, onManageModels }: {
   part: Part
   live: boolean
   active: boolean
   contentId: string
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
+  onManageModels?: () => void
 }) {
   const { t } = useTranslation()
   switch (part.type) {
@@ -840,7 +845,7 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer }:
         />
       )
     case 'error':
-      return <div className="msg-error" role="alert">{localRuntimeError(part.message, t)}</div>
+      return <FailureNotice message={part.message} onManageModels={onManageModels} />
     case 'event':
       if (part.kind !== 'dev_server') return null
       return <DevServerCard data={parseDevServerPart(part.data)} onOpenUrl={onOpenUrl} onStop={onStopDevServer} />
@@ -1214,6 +1219,7 @@ function WorkDetails({
   thinking,
   waiting,
   output,
+  onManageModels,
 }: {
   message: Message
   parts: Part[]
@@ -1221,6 +1227,7 @@ function WorkDetails({
   thinking: boolean
   waiting?: boolean
   output: MessageOutput | null
+  onManageModels?: () => void
 }) {
   const { t } = useTranslation()
   const streaming = message.status === 'streaming'
@@ -1291,11 +1298,7 @@ function WorkDetails({
           }
           const part = entry.part
           if (part.type === 'error') {
-            return (
-              <div key={`error:${entry.partIndex}`} className="msg-error">
-                {localRuntimeError(part.message, t)}
-              </div>
-            )
+            return <FailureNotice key={`error:${entry.partIndex}`} message={part.message} onManageModels={onManageModels} />
           }
           const content = part.text
           if (!content) return null

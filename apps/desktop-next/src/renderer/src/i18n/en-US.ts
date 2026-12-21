@@ -1449,6 +1449,11 @@ export const enUS = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: 'Check the model provider settings, then retry.',
+      suggestionRetry: 'This is usually temporary. Retry the message; your draft and history are kept.',
+      suggestionSetup: 'Resolve the issue above, then retry the message.',
+    },
     devServer: {
       aria: 'Development server', actions: 'Server actions', open: 'Open', viewLogs: 'View logs', hideLogs: 'Hide logs',
       stop: 'Stop server', running: 'Running', stopped: 'Stopped', failed: 'Failed',

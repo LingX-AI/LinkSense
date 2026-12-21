@@ -2350,6 +2350,7 @@ export function App() {
                         task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
                       }).catch(fail)
                     }}
+                    onManageModels={() => openDesktopSettings('models')}
                     onOpenChanges={openChanges}
                     onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}
                     onQuote={taskId && !editingMessage ? quote => {

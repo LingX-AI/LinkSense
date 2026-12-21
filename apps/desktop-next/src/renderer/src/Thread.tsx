@@ -75,6 +75,7 @@ interface Props {
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
+  onManageModels?: () => void
   /** Stable key for remembering reviewed files in change dialogs. */
   reviewScope?: string
   /** Shown instead of the list while there are no messages. */
@@ -117,19 +118,21 @@ export function Thread({
   onSideChat,
   onOpenUrl,
   onStopDevServer,
+  onManageModels,
   reviewScope,
   empty,
 }: Props) {
   const { t } = useTranslation()
   // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
   // completed rows memoized while clicks still use the current task and permissions.
-  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat, onOpenUrl, onStopDevServer }
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat, onOpenUrl, onStopDevServer, onManageModels }
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
   const canOpenChanges = Boolean(onOpenChanges)
   const canOpenSideChat = Boolean(onSideChat)
   const canOpenUrl = Boolean(onOpenUrl)
   const canStopDevServer = Boolean(onStopDevServer)
+  const canManageModels = Boolean(onManageModels)
   const actions = useMemo<typeof handlers>(() => ({
     onEdit: message => current.current.onEdit(message),
     onCancelEdit: () => current.current.onCancelEdit(),
@@ -144,7 +147,8 @@ export function Thread({
     onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
     onOpenUrl: canOpenUrl ? url => current.current.onOpenUrl?.(url) : undefined,
     onStopDevServer: canStopDevServer ? id => current.current.onStopDevServer?.(id) : undefined,
-  }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer])
+    onManageModels: canManageModels ? () => current.current.onManageModels?.() : undefined,
+  }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer, canManageModels])
   const pendingView = useMemo(() => permission
     ? pendingRequestPresentation({ kind: 'permission', request: permission.request }, t)
     : elicitation

@@ -1463,6 +1463,11 @@ export const frFR: Messages = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: 'Vérifiez les paramètres du fournisseur de modèles, puis réessayez.',
+      suggestionRetry: 'C’est généralement temporaire. Réessayez le message ; le brouillon et l’historique sont conservés.',
+      suggestionSetup: 'Résolvez le problème ci-dessus, puis réessayez le message.',
+    },
     devServer: {
       aria: 'Serveur de développement', actions: 'Actions du serveur', open: 'Ouvrir', viewLogs: 'Voir les journaux', hideLogs: 'Masquer les journaux',
       stop: 'Arrêter le serveur', running: 'En cours', stopped: 'Arrêté', failed: 'Échec',

@@ -1437,6 +1437,11 @@ export const zhCN: Messages = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: '请检查模型服务设置，然后重试。',
+      suggestionRetry: '这通常是临时问题。重试该消息即可，草稿和历史记录都会保留。',
+      suggestionSetup: '请先解决上面的问题，然后重试该消息。',
+    },
     devServer: {
       aria: '开发服务', actions: '服务操作', open: '打开', viewLogs: '查看日志', hideLogs: '隐藏日志',
       stop: '停止服务', running: '运行中', stopped: '已停止', failed: '失败',

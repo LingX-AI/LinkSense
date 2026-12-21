@@ -1459,6 +1459,11 @@ export const jaJP: Messages = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: 'モデルプロバイダーの設定を確認してから再試行してください。',
+      suggestionRetry: '一時的な問題であることが多いです。メッセージを再試行してください。下書きと履歴は保持されます。',
+      suggestionSetup: '上記の問題を解消してから、メッセージを再試行してください。',
+    },
     devServer: {
       aria: '開発サーバー', actions: 'サーバー操作', open: '開く', viewLogs: 'ログを表示', hideLogs: 'ログを隠す',
       stop: 'サーバーを停止', running: '実行中', stopped: '停止済み', failed: '失敗',

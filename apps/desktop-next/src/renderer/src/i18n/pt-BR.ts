@@ -1457,6 +1457,11 @@ export const ptBR: Messages = {
     },
   },
   chat: {
+    failure: {
+      suggestionModels: 'Verifique as configurações do provedor de modelos e tente novamente.',
+      suggestionRetry: 'Isso costuma ser temporário. Tente reenviar a mensagem; o rascunho e o histórico são mantidos.',
+      suggestionSetup: 'Resolva o problema acima e tente reenviar a mensagem.',
+    },
     devServer: {
       aria: 'Servidor de desenvolvimento', actions: 'Ações do servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Parar servidor', running: 'Em execução', stopped: 'Parado', failed: 'Falhou',

@@ -3451,6 +3451,38 @@ body.workbench-resize-active * {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.failure-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.failure-reason {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-weight: 500;
+}
+.failure-suggestion {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.failure-action {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.failure-action:hover { background: color-mix(in srgb, var(--danger) 20%, transparent); }
 
 /* Markdown */
 
