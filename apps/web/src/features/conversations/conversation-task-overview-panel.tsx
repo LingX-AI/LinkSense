@@ -66,7 +66,7 @@ type ConversationTaskOverviewPanelProps = {
   contextBreakdown?: ConversationContextBreakdown | null
   changedFileCount?: number
   compactAvailable?: boolean
-  harness?: AiHarnessKind
+  harness?: AiHarnessKind | null
   compacting?: boolean
   onCompact?: () => void
   onDownload: (file: ConversationFile) => void
@@ -134,21 +134,24 @@ export function ConversationTaskOverviewPanel({
     summaries: [...(subAgentSummariesByTurnId?.values() ?? [])].flat(),
   })
   const hasSubAgents = overview.subAgentCount > 0
-  const contextDescription = contextCollapsed
-    ? `${contextAgentId} ${contextSummaryId}`
-    : contextAgentId
+  const contextDescription =
+    [harness ? contextAgentId : null, contextCollapsed ? contextSummaryId : null]
+      .filter(Boolean)
+      .join(" ") || undefined
   const contextBreakdown =
     providedContextBreakdown !== undefined
       ? providedContextBreakdown
       : selectLatestConversationContextBreakdown(events)
-  const totalTokens =
+  const contextWindow =
     contextUsage?.modelContextWindow ??
     contextBreakdown?.modelContextWindow ??
     null
+  const totalTokens =
+    contextWindow !== null && contextWindow > 0 ? contextWindow : null
   const usedTokens =
     contextUsage?.usedTokens ?? contextBreakdown?.usedTokens ?? null
   const contextPercent =
-    usedTokens !== null && totalTokens !== null && totalTokens > 0
+    usedTokens !== null && totalTokens !== null
       ? Math.round((usedTokens / totalTokens) * 100)
       : null
   const autoCompactLimit =
@@ -252,10 +255,12 @@ export function ConversationTaskOverviewPanel({
                 onClick={() => setContextCollapsed((value) => !value)}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <ConversationAgentIcon
-                    harness={harness}
-                    id={contextAgentId}
-                  />
+                  {harness && (
+                    <ConversationAgentIcon
+                      harness={harness}
+                      id={contextAgentId}
+                    />
+                  )}
                   <span className="wrap-anywhere text-sm leading-[var(--app-line-20)] font-medium text-foreground">
                     {t("conversation.taskOverview.context")}
                   </span>
@@ -328,20 +333,37 @@ export function ConversationTaskOverviewPanel({
                 </>
               )}
             </section>
-          ) : compactButton ? (
+          ) : harness || usedTokens !== null || compactButton ? (
             <section
               aria-label={t("conversation.taskOverview.context")}
               className="flex flex-col gap-1.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-2">
-                  <ConversationAgentIcon harness={harness} />
+                <div className="flex min-w-0 items-center gap-2">
+                  {harness && <ConversationAgentIcon harness={harness} />}
                   <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
                     {t("conversation.taskOverview.context")}
                   </h3>
-                </span>
+                </div>
                 {compactButton}
               </div>
+              {usedTokens !== null && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs text-(--app-task-overview-muted)">
+                    {t("usage.totalTokens")}
+                  </span>
+                  <span className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatContextTokens(usedTokens)}
+                  </span>
+                </div>
+              )}
+              {contextRows.length > 0 && (
+                <ConversationContextBreakdownRows
+                  rows={contextRows}
+                  totalTokens={null}
+                  formatTokens={formatContextTokens}
+                />
+              )}
             </section>
           ) : null}
 

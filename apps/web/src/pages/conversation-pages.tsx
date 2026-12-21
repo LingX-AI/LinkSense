@@ -1192,6 +1192,10 @@ export function ConversationPage({
     "model-preference",
     modelPreferenceScope,
   ] as const
+  const requestUsage = conversationQuery.data?.model_context_usage
+  const needsRequestModelWindow =
+    requestUsage?.model !== undefined &&
+    requestUsage.model_context_window === null
   const modelPreferenceQuery = useQuery({
     queryKey: modelPreferenceQueryKey,
     gcTime: 0,
@@ -1206,18 +1210,28 @@ export function ConversationPage({
         }
       ),
     enabled:
-      isNew || (conversationQuery.isSuccess && canSelectConversationModel),
+      isNew ||
+      (conversationQuery.isSuccess &&
+        (canSelectConversationModel || needsRequestModelWindow)),
     placeholderData: isNewTaskPromotion
       ? (previousData) => previousData
       : undefined,
   })
   const rawModelPreference = modelPreferenceQuery.data
+  // Fixed-model tasks may read the catalog for historical context only.
+  const editableModelPreference = canSelectConversationModel
+    ? rawModelPreference
+    : undefined
   // Preserve the account-wide saved preference when changing task Agent.
   const modelPreference = useMemo(
-    () => rawModelPreference
-      ? modelPreferenceForAlternativeHarness(rawModelPreference, activeHarness)
-      : rawModelPreference,
-    [activeHarness, rawModelPreference]
+    () =>
+      editableModelPreference
+        ? modelPreferenceForAlternativeHarness(
+            editableModelPreference,
+            activeHarness
+          )
+        : undefined,
+    [activeHarness, editableModelPreference]
   )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({
@@ -1708,11 +1722,12 @@ export function ConversationPage({
     scopeKey: isNew ? location.key : (conversationId ?? ""),
     collaborationMode,
     projectId: isNew ? newProjectId : undefined,
-    configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
+    configurationKey: editableModelPreference?.selected_model ?? undefined,
     enabled:
       !textOnly &&
       !defaultAgentSelectionRequired &&
       !readOnly &&
+      canSelectConversationModel &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
       !modelPreferenceQuery.isPending &&
@@ -6211,9 +6226,10 @@ export function ConversationPage({
   const modelContextUsage = selectConversationModelContextUsage(
     visibleEvents,
     displayConversation.model_context_usage,
-    modelPreference?.models.find(
-      (model) => model.id === modelPreference.selected_model
-    )?.context_window
+    {
+      models: rawModelPreference?.models ?? [],
+      selected_model: modelPreference?.selected_model ?? null,
+    }
   )
   const modelContextBreakdown = selectLatestConversationContextBreakdown(
     visibleEvents,
@@ -7027,7 +7043,7 @@ export function ConversationPage({
               contextUsage={modelContextUsage}
               contextBreakdown={modelContextBreakdown}
               changedFileCount={changedFileCount}
-              harness={activeHarness}
+              harness={defaultAgentSelectionRequired ? null : activeHarness}
               compactAvailable={compactionAvailable}
               compacting={contextCompactionMutation.isPending}
               onCompact={compactSupported ? () => startContextCompaction() : undefined}
@@ -7199,7 +7215,7 @@ export function ConversationPage({
         }}
         knowledgeBases={availableKnowledgeBases}
         applicationKnowledgeBases={applicationDetailQuery.data?.knowledge_bases}
-        modelCatalog={modelPreferenceQuery.data?.models}
+        modelCatalog={editableModelPreference?.models}
         liveReasoningSummaries={
           hasCurrentLiveState ? liveReasoningSummaries : {}
         }
@@ -7511,7 +7527,7 @@ export function ConversationPage({
             modelPreferencePending={
               attachmentOperationPending ||
               (isApplicationConversation && applicationDetailQuery.isLoading) ||
-              modelPreferenceQuery.isLoading ||
+              (canSelectConversationModel && modelPreferenceQuery.isLoading) ||
               (isNew &&
                 !isApplicationConversation &&
                 modelPreferenceQuery.isError) ||

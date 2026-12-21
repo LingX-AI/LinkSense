@@ -2982,15 +2982,24 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
-  it("projects the latest harness request usage as context usage with its breakdown", async () => {
+  it.each([
+    { measurementMethod: "provider", cachedInput: 10_000, reasoningOutput: 2_000 },
+    { measurementMethod: "estimated", cachedInput: 0, reasoningOutput: 0 },
+  ] as const)("projects the latest harness request model and $measurementMethod usage with its breakdown", async ({
+    measurementMethod,
+    cachedInput,
+    reasoningOutput,
+  }) => {
     const fixture = await conversationFixture();
     const observedAt = new Date("2026-08-15T10:48:00.000Z");
     fixture.prisma.modelUsageRecord.findFirst.mockResolvedValueOnce({
+      model: "model-a",
+      measurementMethod,
       totalTokens: 52_000n,
       inputTokens: 40_000n,
-      cachedInputTokens: 10_000n,
+      cachedInputTokens: BigInt(cachedInput),
       outputTokens: 12_000n,
-      reasoningOutputTokens: 2_000n,
+      reasoningOutputTokens: BigInt(reasoningOutput),
       observedAt,
     });
 
@@ -3000,10 +3009,12 @@ describe("ConversationService ownership and draft lifecycle", () => {
       used_tokens: 52_000,
       model_context_window: null,
       updated_at: observedAt.toISOString(),
+      model: "model-a",
+      measurement_method: measurementMethod,
       input_tokens: 40_000,
-      cached_input_tokens: 10_000,
+      cached_input_tokens: cachedInput,
       output_tokens: 12_000,
-      reasoning_output_tokens: 2_000,
+      reasoning_output_tokens: reasoningOutput,
     });
     expect(fixture.prisma.modelUsageRecord.findFirst).toHaveBeenCalledWith({
       where: {
@@ -3014,6 +3025,8 @@ describe("ConversationService ownership and draft lifecycle", () => {
       },
       orderBy: [{ observedAt: "desc" }, { createdAt: "desc" }],
       select: {
+        model: true,
+        measurementMethod: true,
         totalTokens: true,
         inputTokens: true,
         cachedInputTokens: true,

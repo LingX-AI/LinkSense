@@ -108,6 +108,7 @@ import {
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
   type RunnerTurnInterruptResult,
+  usageMeasurementMethodSchema,
   userMessageDisplaySchema,
   type HtmlAnnotation,
   type ConversationCollaborationMode,
@@ -2394,6 +2395,8 @@ export class ConversationService {
         },
         orderBy: [{ observedAt: "desc" }, { createdAt: "desc" }],
         select: {
+          model: true,
+          measurementMethod: true,
           totalTokens: true,
           inputTokens: true,
           cachedInputTokens: true,
@@ -8790,6 +8793,8 @@ function projectModelContextUsage(row: ModelContextUsageCursorRow | null) {
 }
 
 type HarnessContextUsageRow = {
+  model: string;
+  measurementMethod: string;
   totalTokens: bigint;
   inputTokens: bigint;
   cachedInputTokens: bigint;
@@ -8798,14 +8803,16 @@ type HarnessContextUsageRow = {
   observedAt: Date;
 };
 
-// Alternative harnesses report provider usage per model request instead of a
-// Codex token cursor, so the latest request is the context size they used.
+// Alternative harnesses measure individual requests rather than keeping a
+// Codex token cursor. The request model identifies the relevant context window.
 function projectHarnessModelContextUsage(row: HarnessContextUsageRow | null) {
   if (!row) return null;
   return {
     used_tokens: safeTokenCount(row.totalTokens),
     model_context_window: null,
     updated_at: row.observedAt.toISOString(),
+    model: row.model,
+    measurement_method: usageMeasurementMethodSchema.safeParse(row.measurementMethod).data,
     input_tokens: safeTokenCount(row.inputTokens),
     cached_input_tokens: safeTokenCount(row.cachedInputTokens),
     output_tokens: safeTokenCount(row.outputTokens),

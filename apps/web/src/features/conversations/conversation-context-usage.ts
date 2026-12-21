@@ -1,14 +1,22 @@
+import type {
+  ModelPreference,
+  UsageMeasurementMethod,
+} from "@linksense/shared"
 import { getNativeCodexPayload, type ConversationEvent } from "@/api/contracts"
 
 export type ConversationModelContextUsage = Readonly<{
   turnId: string | null
   usedTokens: number
   modelContextWindow: number | null
+  modelName?: string
+  measurementMethod?: UsageMeasurementMethod
 }>
 
 export type ConversationModelContextUsageSnapshot = Readonly<{
   used_tokens: number
   model_context_window: number | null
+  model?: string
+  measurement_method?: UsageMeasurementMethod
   input_tokens?: number
   cached_input_tokens?: number
   output_tokens?: number
@@ -49,16 +57,15 @@ export function equalConversationContextBreakdown(
 
 /**
  * Context categories shared by the session rail and the composer context card.
- * Reasoning is reported but not part of the context window, so it stays
- * percent-less like the deferred rows in the reference design.
+ * Reasoning is already counted in output tokens, so it has no separate share.
  */
 export function buildConversationContextRows(
   breakdown: ConversationContextBreakdown | null,
   usedTokens: number | null,
   totalTokens: number | null
 ): ConversationContextRow[] {
-  if (!breakdown || usedTokens === null || totalTokens === null) return []
-  return [
+  if (!breakdown || usedTokens === null) return []
+  const rows: ConversationContextRow[] = [
     {
       key: "input",
       tokens: Math.max(0, breakdown.inputTokens - breakdown.cachedInputTokens),
@@ -83,13 +90,16 @@ export function buildConversationContextRows(
       colorClass: null,
       showPercent: false,
     },
-    {
+  ]
+  if (totalTokens !== null) {
+    rows.push({
       key: "free",
       tokens: Math.max(0, totalTokens - usedTokens),
       colorClass: null,
       showPercent: true,
-    },
-  ]
+    })
+  }
+  return rows
 }
 
 export function selectLatestConversationContextBreakdown(
@@ -208,19 +218,39 @@ export function selectContextCompactionSavedTokens(
 export function selectConversationModelContextUsage(
   events: readonly ConversationEvent[],
   snapshot?: ConversationModelContextUsageSnapshot | null,
-  catalogWindow?: number | null
+  catalog?: Pick<ModelPreference, "models" | "selected_model">
 ): ConversationModelContextUsage | null {
-  const usage = selectLatestConversationModelContextUsage(events) ??
-    (snapshot
-      ? {
-          turnId: null,
-          usedTokens: snapshot.used_tokens,
-          modelContextWindow: snapshot.model_context_window,
-        }
-      : null)
-  return usage
-    ? { ...usage, modelContextWindow: usage.modelContextWindow ?? catalogWindow ?? null }
-    : null
+  const native = selectLatestConversationModelContextUsage(events)
+  if (!native && !snapshot) return null
+
+  // Older request snapshots have a breakdown but no model identity.
+  // Falling back to the selected model is only valid for the native cursor.
+  const requestModel = native ? undefined : snapshot?.model
+  const measurementMethod = native ? undefined : snapshot?.measurement_method
+  const requestUsage =
+    !native &&
+    (requestModel !== undefined ||
+      measurementMethod !== undefined ||
+      snapshot?.input_tokens !== undefined)
+  const modelId = requestUsage ? requestModel : catalog?.selected_model
+  const model = catalog?.models.find((candidate) => candidate.id === modelId)
+
+  if (native) {
+    return {
+      ...native,
+      modelContextWindow:
+        native.modelContextWindow ?? model?.context_window ?? null,
+    }
+  }
+  if (!snapshot) return null
+  return {
+    turnId: null,
+    usedTokens: snapshot.used_tokens,
+    modelContextWindow:
+      snapshot.model_context_window ?? model?.context_window ?? null,
+    ...(requestModel && { modelName: model?.display_name ?? requestModel }),
+    ...(measurementMethod && { measurementMethod }),
+  }
 }
 
 export function selectLatestConversationModelContextUsage(

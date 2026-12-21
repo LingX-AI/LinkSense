@@ -708,13 +708,20 @@ describe("ConversationTaskOverviewPanel", () => {
   })
 
   it.each(supportedLanguages)(
-    "localizes file details and group labels in %s",
+    "localizes file details, group labels, and token totals in %s",
     async (language) => {
       await i18n.changeLanguage(language)
       render(
         <ConversationTaskOverviewPanel
           events={[]}
           files={[artifact]}
+          contextUsage={{
+            turnId: null,
+            usedTokens: 52_000,
+            modelContextWindow: null,
+            modelName: "Historical model",
+            measurementMethod: "estimated",
+          }}
           onDownload={vi.fn()}
         />
       )
@@ -727,6 +734,13 @@ describe("ConversationTaskOverviewPanel", () => {
       expect(
         within(panel).getByText(i18n.t("conversation.taskOverview.sources"))
       ).toBeVisible()
+      expect(within(panel).getByText(i18n.t("usage.totalTokens"))).toBeVisible()
+      expect(
+        within(panel).queryByText("Historical model")
+      ).not.toBeInTheDocument()
+      expect(
+        within(panel).queryByText(i18n.t("usage.measurementMethods.estimated"))
+      ).not.toBeInTheDocument()
       expect(
         within(panel).getByText(
           `PDF · ${formatFileSize(artifact.size, language)}`.replace(

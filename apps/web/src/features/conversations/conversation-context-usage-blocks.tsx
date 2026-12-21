@@ -1,8 +1,39 @@
+import { useTranslation } from "react-i18next"
+
 import { cn } from "@/lib/utils"
-import type { ConversationContextRow } from "@/features/conversations/conversation-context-usage"
+import type {
+  ConversationContextRow,
+  ConversationModelContextUsage,
+} from "@/features/conversations/conversation-context-usage"
 
 export type ConversationContextDisplayRow = ConversationContextRow &
   Readonly<{ label: string }>
+
+export function ConversationContextUsageSource({
+  usage,
+}: {
+  usage?: Pick<
+    ConversationModelContextUsage,
+    "modelName" | "measurementMethod"
+  > | null
+}) {
+  const { t } = useTranslation()
+  const model = usage?.modelName
+  const measurement = usage?.measurementMethod
+  if (!model && !measurement) return null
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+      {model && (
+        <span className="wrap-anywhere font-medium text-foreground">{model}</span>
+      )}
+      {measurement && (
+        <span className="wrap-anywhere">
+          {t(`usage.measurementMethods.${measurement}`)}
+        </span>
+      )}
+    </p>
+  )
+}
 
 export function ConversationContextUsageBar({
   rows,
@@ -48,11 +79,17 @@ export function ConversationContextBreakdownRows({
   formatTokens,
 }: {
   rows: readonly ConversationContextDisplayRow[]
-  totalTokens: number
+  totalTokens: number | null
   formatTokens: (tokens: number) => string
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_fit-content(40%)_fit-content(32%)] gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_fit-content(40%)] gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums",
+        totalTokens !== null &&
+          "grid-cols-[minmax(0,1fr)_fit-content(40%)_fit-content(32%)]"
+      )}
+    >
       {rows.map((row) => (
         <div
           key={row.key}
@@ -71,11 +108,13 @@ export function ConversationContextBreakdownRows({
           <span className="wrap-anywhere text-right">
             {formatTokens(row.tokens)}
           </span>
-          <span className="wrap-anywhere text-right">
-            {row.showPercent
-              ? `${Math.round((row.tokens / totalTokens) * 100)}%`
-              : "—"}
-          </span>
+          {totalTokens !== null && (
+            <span className="wrap-anywhere text-right">
+              {row.showPercent
+                ? `${Math.round((row.tokens / totalTokens) * 100)}%`
+                : "—"}
+            </span>
+          )}
         </div>
       ))}
     </div>
