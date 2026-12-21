@@ -122,7 +122,14 @@ import {
   removeConversationSlashCommandTrigger,
 } from "@/features/conversations/conversation-slash-command"
 import { ConversationComposerUrlHighlightLayer } from "@/features/conversations/conversation-composer-url-highlight-layer"
-import { getConversationComposerInputSegments } from "@/features/conversations/conversation-composer-url-highlighting"
+import {
+  getConversationComposerInputSegments,
+  getConversationComposerPastedUrlLocks,
+  insertSpaceAfterPastedUrl,
+  limitConversationComposerUrlSegments,
+  shiftConversationComposerUrlLocks,
+  type ConversationComposerUrlLock,
+} from "@/features/conversations/conversation-composer-url-highlighting"
 import {
   isPreviewableConversationImage,
   isPreviewableImageMimeType,
@@ -713,6 +720,12 @@ export const ConversationComposer = forwardRef<
   const [taskReferenceCaret, setTaskReferenceCaret] = useState<number | null>(
     null
   )
+  const [hasComposerInputSelection, setHasComposerInputSelection] =
+    useState(false)
+  const [composerUrlLocks, setComposerUrlLocks] = useState<{
+    value: string
+    locks: readonly ConversationComposerUrlLock[]
+  }>(() => ({ value, locks: [] }))
   const [dismissedTaskReferenceValue, setDismissedTaskReferenceValue] =
     useState<string | null>(null)
   const taskReferenceMenuId = useId()
@@ -744,7 +757,7 @@ export const ConversationComposer = forwardRef<
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const directoryInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const pendingTaskReferenceSelectionRef = useRef<{
+  const pendingComposerSelectionRef = useRef<{
     value: string
     caret: number
   } | null>(null)
@@ -762,27 +775,66 @@ export const ConversationComposer = forwardRef<
   )
 
   useLayoutEffect(() => {
-    const selection = pendingTaskReferenceSelectionRef.current
+    const selection = pendingComposerSelectionRef.current
     if (!selection) return
-    pendingTaskReferenceSelectionRef.current = null
+    pendingComposerSelectionRef.current = null
     if (value !== selection.value) return
     // Restore the caret with the committed value, before typing can resume.
     textareaRef.current?.focus({ preventScroll: true })
     textareaRef.current?.setSelectionRange(selection.caret, selection.caret)
+    setHasComposerInputSelection(false)
   }, [value])
 
   useEffect(() => {
     latestValueRef.current = value
   }, [value])
 
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    const nextHasSelection = textarea.selectionStart !== textarea.selectionEnd
+    setHasComposerInputSelection((current) =>
+      current === nextHasSelection ? current : nextHasSelection
+    )
+  }, [value])
+
+  if (composerUrlLocks.value !== value) {
+    const locks = shiftConversationComposerUrlLocks(
+      composerUrlLocks.locks,
+      composerUrlLocks.value,
+      value
+    )
+    if (locks.length > 0 || composerUrlLocks.locks.length > 0) {
+      setComposerUrlLocks({ value, locks })
+    }
+  }
+
+  const activeComposerUrlLocks = useMemo(
+    () =>
+      composerUrlLocks.value === value
+        ? composerUrlLocks.locks
+        : shiftConversationComposerUrlLocks(
+            composerUrlLocks.locks,
+            composerUrlLocks.value,
+            value
+          ),
+    [composerUrlLocks, value]
+  )
   const composerInputSegments = useMemo(
-    () => getConversationComposerInputSegments(value),
-    [value]
+    () =>
+      limitConversationComposerUrlSegments(
+        value,
+        getConversationComposerInputSegments(value),
+        activeComposerUrlLocks
+      ),
+    [value, activeComposerUrlLocks]
   )
   const hasComposerInputUrl = composerInputSegments.some(
     (segment) => segment.kind === "url"
   )
   const hasLeadingComposerInputUrl = composerInputSegments[0]?.kind === "url"
+  const nativeSelectionVisible =
+    hasComposerInputUrl && hasComposerInputSelection
 
   useEffect(() => {
     const highlight = composerInputHighlightRef.current
@@ -836,12 +888,42 @@ export const ConversationComposer = forwardRef<
   )
   const commandMenuOpen =
     slashMenuOpen || skillMenuOpen || taskReferenceMenuOpen
-  const handleInputSelection = useCallback(
-    (event: SyntheticEvent<HTMLTextAreaElement>) => {
-      setTaskReferenceCaret(event.currentTarget.selectionStart)
+  const updateComposerInputSelection = useCallback(
+    (textarea: HTMLTextAreaElement) => {
+      setHasComposerInputSelection(
+        textarea.selectionStart !== textarea.selectionEnd
+      )
     },
     []
   )
+  const handleInputSelection = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      const textarea = event.currentTarget
+      setTaskReferenceCaret(textarea.selectionStart)
+      updateComposerInputSelection(textarea)
+    },
+    [updateComposerInputSelection]
+  )
+  const handleInputSelectionState = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      updateComposerInputSelection(event.currentTarget)
+    },
+    [updateComposerInputSelection]
+  )
+
+  useEffect(() => {
+    const handleDocumentSelectionChange = () => {
+      const textarea = textareaRef.current
+      if (!textarea || document.activeElement !== textarea) return
+      updateComposerInputSelection(textarea)
+    }
+    document.addEventListener("selectionchange", handleDocumentSelectionChange)
+    return () =>
+      document.removeEventListener(
+        "selectionchange",
+        handleDocumentSelectionChange
+      )
+  }, [updateComposerInputSelection])
 
   const dismissSlashMenu = useCallback(() => {
     setSlashPanel(null)
@@ -1238,7 +1320,7 @@ export const ConversationComposer = forwardRef<
       currentValue,
       trigger
     )
-    pendingTaskReferenceSelectionRef.current = {
+    pendingComposerSelectionRef.current = {
       value: nextValue,
       caret: trigger.start,
     }
@@ -2074,7 +2156,12 @@ export const ConversationComposer = forwardRef<
           {submissionHint}
         </FieldDescription>
       )}
-      <div className="composer-input-layer -mr-3">
+      <div
+        className={cn(
+          "composer-input-layer -mr-3",
+          nativeSelectionVisible && "composer-input-layer-native-selection"
+        )}
+      >
         {hasComposerInputUrl && (
           <ConversationComposerUrlHighlightLayer
             ref={composerInputHighlightRef}
@@ -2086,12 +2173,60 @@ export const ConversationComposer = forwardRef<
           rows={1}
           value={value}
           onChange={(event) => {
-            const nextValue = event.target.value
+            let nextValue = event.target.value
+            let nextSelectionStart = event.target.selectionStart
+            const inputEvent = event.nativeEvent as InputEvent
+            if (
+              inputEvent.inputType === "insertFromPaste" ||
+              inputEvent.inputType === "insertFromPasteAsQuotation"
+            ) {
+              const pastedLocks = getConversationComposerPastedUrlLocks(
+                value,
+                nextValue
+              )
+              if (pastedLocks.length > 0) {
+                const separated = insertSpaceAfterPastedUrl(
+                  nextValue,
+                  nextSelectionStart,
+                  pastedLocks
+                )
+                if (separated) {
+                  nextValue = separated.value
+                  nextSelectionStart = separated.caret
+                  pendingComposerSelectionRef.current = {
+                    value: nextValue,
+                    caret: nextSelectionStart,
+                  }
+                }
+                setComposerUrlLocks((current) => {
+                  const currentLocks =
+                    current.value === value
+                      ? current.locks
+                      : shiftConversationComposerUrlLocks(
+                          current.locks,
+                          current.value,
+                          value
+                        )
+                  return {
+                    value: nextValue,
+                    locks: [
+                      ...shiftConversationComposerUrlLocks(
+                        currentLocks,
+                        value,
+                        nextValue
+                      ),
+                      ...pastedLocks,
+                    ],
+                  }
+                })
+              }
+            }
+            setHasComposerInputSelection(false)
             setSlashPanel(null)
             setDismissedSlashValue(null)
             setDismissedSkillValue(null)
             setDismissedTaskReferenceValue(null)
-            setTaskReferenceCaret(event.target.selectionStart)
+            setTaskReferenceCaret(nextSelectionStart)
             if (
               capabilitiesAvailable &&
               !onTaskReferencesChange &&
@@ -2099,7 +2234,7 @@ export const ConversationComposer = forwardRef<
               isCapabilityMenuShortcutInsertion(
                 latestValueRef.current,
                 nextValue,
-                event.target.selectionStart
+                nextSelectionStart
               )
             ) {
               setKnowledgeMenuOpen(false)
@@ -2111,6 +2246,9 @@ export const ConversationComposer = forwardRef<
           }}
           onKeyDown={handleKeyDown}
           onSelect={handleInputSelection}
+          onClick={handleInputSelectionState}
+          onKeyUp={handleInputSelectionState}
+          onBlur={handleInputSelectionState}
           onPaste={handlePaste}
           onScroll={(event) => {
             const highlight = composerInputHighlightRef.current
@@ -2151,7 +2289,8 @@ export const ConversationComposer = forwardRef<
           className={cn(
             "composer-input composer-input-textarea min-h-10 border-0 bg-transparent p-0 pr-3 text-[length:var(--app-font-13)] leading-5 shadow-none focus-visible:bg-transparent focus-visible:ring-0",
             hasComposerInputUrl && "composer-input-has-url",
-            hasLeadingComposerInputUrl && "composer-input-has-leading-url"
+            hasLeadingComposerInputUrl && "composer-input-has-leading-url",
+            nativeSelectionVisible && "composer-input-native-selection"
           )}
         />
       </div>

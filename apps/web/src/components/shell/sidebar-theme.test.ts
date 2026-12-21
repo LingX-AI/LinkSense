@@ -18,7 +18,7 @@ describe("sidebar theme", () => {
       "ml-[var(--sidebar-conversation-indent,0px)]"
     )
     expect(sidebarStyles).toMatch(
-      /(?:^|\n)\.sidebar-conversation-link\s*\{[^}]*padding:\s*0 8px;/u
+      /(?:^|\n)\.sidebar-conversation-link\s*\{[^}]*padding:\s*6px 8px;/u
     )
     expect(cssRule(".sidebar-conversation-item")).not.toMatch(
       /margin-left|padding-left/u
@@ -273,6 +273,19 @@ describe("sidebar theme", () => {
     )
   })
 
+  it("matches account menu item icon size and corner radius across sidebars", () => {
+    expect(sidebarStyles).toMatch(
+      /\.sidebar-link,\s*\.sidebar-conversation-link\s*\{[^}]*border-radius:\s*6px;/u
+    )
+    expect(cssRule(".settings-navigation-link")).toContain(
+      "border-radius: 6px;"
+    )
+    expect(cssRule(".settings-back-link")).toContain("border-radius: 6px;")
+    expect(sidebarStyles).toMatch(
+      /\.settings-navigation-link > svg,\s*\.settings-navigation-link > \[data-design-icon\]\s*\{[^}]*width:\s*var\(--app-ui-font-size\);[^}]*height:\s*var\(--app-ui-font-size\);/u
+    )
+  })
+
   it("uses the configured UI font size throughout settings navigation", () => {
     for (const selector of [
       ".settings-back-link",
@@ -287,15 +300,18 @@ describe("sidebar theme", () => {
     }
   })
 
-  it("shares a compact 34px row height across sidebar navigation and tasks", () => {
+  it("shares a compact row height across sidebar navigation and tasks", () => {
     expect(sidebarStyles).toContain("--app-sidebar-row-height: 34px;")
+    expect(cssRule(".sidebar-conversation-region")).toContain(
+      "--app-sidebar-row-height: 32px;"
+    )
     expect(cssRule(".sidebar-link")).toContain(
       "min-height: var(--app-sidebar-row-height);"
     )
     expect(sidebarStyles).toMatch(
       /(?:^|\n)\.sidebar-conversation-link\s*\{[^}]*min-height:\s*var\(--app-sidebar-row-height\);/u
     )
-    expect(cssRule(".sidebar-conversation-link")).toContain("padding: 0 8px;")
+    expect(cssRule(".sidebar-conversation-link")).toContain("padding: 6px 8px;")
     expect(appShellSource).toContain(
       'className="sidebar-conversation-link h-(--app-sidebar-row-height)"'
     )

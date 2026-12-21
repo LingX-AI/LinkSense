@@ -125,6 +125,7 @@ export function ApplicationsWorkspacePanel(
         <TabsList
           aria-label={t("applications.scopeLabel")}
           activateOnFocus={false}
+          variant="subnavigation"
           className="justify-start"
         >
           <TabsTrigger value="owned" className="flex-none">

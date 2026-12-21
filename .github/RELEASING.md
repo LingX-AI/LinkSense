@@ -88,26 +88,23 @@ GHCR 包必须允许匿名拉取。首次生成候选镜像后，组织所有者
 
 ## 通过 GitHub Actions 发布 Agent 分包
 
-每个新的 `@linksense/ai-adapter` 版本先发布分包，再发布产品或独立运行时。分包只通过 [Publish Agent Packages](workflows/release-agent-packages.yml) 发布。配置只存放在 GitHub Actions，无需本地 env 文件或上传凭据。签名密钥的配置见[独立发布 Agent Runtime](#独立发布-agent-runtime)。
+每个新的 `@linksense/ai-adapter` 版本先发布分包，再发布产品或独立运行时。分包只通过 [Publish Agent Packages](workflows/release-agent-packages.yml) 发布。签名配置存放在 GitHub Actions；发布完成后的 OSS 同步由发布人自行执行，工作流不接触 OSS 凭据。签名密钥的配置见[独立发布 Agent Runtime](#独立发布-agent-runtime)。
 
 | 配置名 | GitHub Actions 位置 | 用途 |
 | --- | --- | --- |
-| `OSS_BUCKET` | `agent-runtime-production` 环境 Secret | 广州地域的 OSS 桶名 |
-| `OSS_ACCESS_KEY_ID` | 同一环境 Secret | 分包上传身份 |
-| `OSS_ACCESS_KEY_SECRET` | 同一环境 Secret | 与上传身份配对的密钥 |
 | `LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN` | 仓库 Variable | 公开下载域名，只填主机名，不含协议、端口或路径 |
 
-在仓库 **Settings → Environments** 中将该环境限制为 `main` 分支。上传身份仅需目标桶 `linksense/agent-packages/*` 下的 [`oss:GetObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/headobject) 和 [`oss:PutObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/put-object) 权限。升级 [ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/ossutil-overview) 时同步核对官方 Linux x86_64 压缩包的 SHA-256。
+在仓库 **Settings → Environments** 中将 `agent-runtime-production` 环境限制为 `main` 分支。OSS 桶和上传凭据仅由发布人在本地同步时使用，不配置到 GitHub Actions：上传身份仅需目标桶 `linksense/agent-packages/*` 下的 [`oss:GetObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/headobject) 和 [`oss:PutObject`](https://www.alibabacloud.com/help/en/oss/developer-reference/put-object) 权限。同步脚本使用固定版本 [ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/ossutil-overview)（官方 Linux x86_64 压缩包 SHA-256 `57ee4c56796a40144acd6b0b96b53b4ba75e5cec09c01d8d0313c09a5524022f`），升级时需同步核对。
 
-CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新环境 Secrets。
+CDN 通过 HTTPS 提供匿名下载，保留原始路径与文件字节。产品构建将公开域名写入 Controller 镜像。更换域名时需让旧域名继续服务仍在使用的镜像。轮换上传密钥只需更新发布人本地凭据。
 
 分包构建使用 [Agent package builder](../deploy/agent-packages/README.md) 中独立固定的 Node 和 Worker 镜像。主分支 CI 会核对 builder 锁与当前已验证 Worker 运行时一致，因此产品基线更新后需单独更新 `deploy/agent-packages/builder.lock.json`。分包与产品共用发布队列，可以独立派发。
 
-1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建 Codex、Pi 和 DeepSeek Harness，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出六个归档并扫描。
-2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记。
-3. `mirror` 以只读 GitHub 权限下载刚发布的附件，用公钥和版本信息复核签名、文件集合及每个归档。它先并行上传六个 `linksense-agent-{codex,pi,dsh}-linux-{amd64,arm64}.tar.gz` 到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`，并通过 CDN 回读清单逐字节比对。OSS 凭据仅在同步步骤可用。
+1. 发布人从通过 CI 和 Security 的 `main` 提交运行 **Publish Agent Packages**。工作流在 Linux amd64 和 arm64 上分别构建打包的 Agent，使用临时密钥离线验证下载、只读挂载和包级启动检查，再从通过测试的镜像取出归档并扫描。
+2. `publish` 在受保护环境签署版本、大小和 SHA-256 清单，创建 `agent-packages-vX.Y.Z` GitHub Release，保留产品的 Latest 标记，并在运行摘要中提示发布人自行 mirror。
+3. 工作流不上传 OSS。发布人在仓库检出目录中从 GitHub Release 下载全部附件，将固定校验的 `ossutil` 放到 `$RUNNER_TEMP/ossutil`，设置 `TAG`、`OSS_BUCKET`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET` 后运行 `scripts/mirror-agent-packages.sh <附件目录>`：脚本先用公钥和版本信息复核签名、文件集合及每个归档，再并行上传归档到 `linksense/agent-packages/vX.Y.Z/`，最后上传 `agent-packages.json`。同步后确认 `https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/vX.Y.Z/agent-packages.json` 与 Release 中的清单逐字节一致。
 
-如果同步失败，GitHub Release 仍可下载。检查失败步骤、桶权限、域名回源和 CDN 缓存后，在原运行记录中选择 **Re-run failed jobs**。重跑会对已存在的文件按字节比对，仅上传缺失文件。内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及六个归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
+如果同步失败，GitHub Release 仍可下载。检查桶权限、域名回源和 CDN 缓存后重跑 `scripts/mirror-agent-packages.sh`。脚本会对已存在的文件按字节比对，仅上传缺失文件；内容冲突时停止，禁止覆盖、删除或复用版本号发布其他内容。产品和独立运行时在构建前验证对应版本的 GitHub 清单签名、组件版本及归档的元数据，并要求 CDN 返回完全相同的清单。两种架构仍需分别下载并验证实际归档。
 
 Controller 优先访问 CDN，网络、超时、版本、签名或文件校验失败时从 GitHub Releases 重新获取同一版本的清单和归档。两处均失败时不启用新包。已验证的缓存继续复用。此流程只同步 Agent 分包，Worker 镜像和 `agent-runtime.json` 保持各自的发布路径。
 

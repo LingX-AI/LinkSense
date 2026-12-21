@@ -1,8 +1,39 @@
+import { useTranslation } from "react-i18next"
+
 import { cn } from "@/lib/utils"
-import type { ConversationContextRow } from "@/features/conversations/conversation-context-usage"
+import type {
+  ConversationContextRow,
+  ConversationModelContextUsage,
+} from "@/features/conversations/conversation-context-usage"
 
 export type ConversationContextDisplayRow = ConversationContextRow &
   Readonly<{ label: string }>
+
+export function ConversationContextUsageSource({
+  usage,
+}: {
+  usage?: Pick<
+    ConversationModelContextUsage,
+    "modelName" | "measurementMethod"
+  > | null
+}) {
+  const { t } = useTranslation()
+  const model = usage?.modelName
+  const measurement = usage?.measurementMethod
+  if (!model && !measurement) return null
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+      {model && (
+        <span className="wrap-anywhere font-medium text-foreground">{model}</span>
+      )}
+      {measurement && (
+        <span className="wrap-anywhere">
+          {t(`usage.measurementMethods.${measurement}`)}
+        </span>
+      )}
+    </p>
+  )
+}
 
 export function ConversationContextUsageBar({
   rows,
@@ -48,33 +79,42 @@ export function ConversationContextBreakdownRows({
   formatTokens,
 }: {
   rows: readonly ConversationContextDisplayRow[]
-  totalTokens: number
+  totalTokens: number | null
   formatTokens: (tokens: number) => string
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_fit-content(40%)] gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums",
+        totalTokens !== null &&
+          "grid-cols-[minmax(0,1fr)_fit-content(40%)_fit-content(32%)]"
+      )}
+    >
       {rows.map((row) => (
         <div
           key={row.key}
-          className="flex items-center justify-between gap-2 text-xs"
+          className="col-span-full grid grid-cols-subgrid items-baseline"
         >
-          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          <span className="flex min-w-0 items-baseline gap-1.5">
             <span
+              aria-hidden="true"
               className={cn(
                 "size-2 shrink-0 rounded-[2px]",
                 row.colorClass ?? "bg-muted-foreground/30"
               )}
             />
-            <span className="truncate">{row.label}</span>
+            <span className="wrap-anywhere">{row.label}</span>
           </span>
-          <span className="flex shrink-0 items-center gap-3 text-muted-foreground tabular-nums">
-            <span>{formatTokens(row.tokens)}</span>
-            <span className="w-10 text-right">
+          <span className="wrap-anywhere text-right">
+            {formatTokens(row.tokens)}
+          </span>
+          {totalTokens !== null && (
+            <span className="wrap-anywhere text-right">
               {row.showPercent
                 ? `${Math.round((row.tokens / totalTokens) * 100)}%`
                 : "—"}
             </span>
-          </span>
+          )}
         </div>
       ))}
     </div>

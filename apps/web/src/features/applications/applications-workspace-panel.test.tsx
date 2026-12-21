@@ -1566,7 +1566,7 @@ describe("application workspace categories", () => {
       name: i18n.t("applicationDevelopment.catalog.filter"),
     })
 
-    expect(tabs).toHaveClass("w-fit", "max-w-full", "overflow-x-auto")
+    expect(tabs).toHaveClass("w-full", "max-w-full", "overflow-x-auto")
     expect(tabs).not.toHaveClass("flex-wrap", "overflow-visible")
     for (const tab of within(tabs).getAllByRole("tab")) {
       expect(tab).toHaveClass("flex-none")

@@ -51,6 +51,7 @@ import {
   marketplaceReleaseSchema as sharedMarketplaceReleaseSchema,
   mcpServerSchema as sharedMcpServerSchema,
   mcpServerTestResultSchema as sharedMcpServerTestResultSchema,
+  modelIdentifierSchema,
   modelPreferenceSchema as sharedModelPreferenceSchema,
   modelProviderSettingsSchema as sharedModelProviderSettingsSchema,
   personalizationSettingsSchema as sharedPersonalizationSettingsSchema,
@@ -66,6 +67,7 @@ import {
   runnerCodexSubAgentSummariesSchema,
   threadGoalSchema as sharedThreadGoalSchema,
   usageAnalyticsReportSchema as sharedUsageAnalyticsReportSchema,
+  usageMeasurementMethodSchema,
   billingStatementDetailSchema as sharedBillingStatementDetailSchema,
   billingStatementListSchema as sharedBillingStatementListSchema,
   clawHubSecurityStatusSchema as sharedClawHubSecurityStatusSchema,
@@ -863,6 +865,32 @@ export const conversationModelContextUsageSchema = z
       .max(Number.MAX_SAFE_INTEGER)
       .nullable(),
     updated_at: z.string(),
+    model: modelIdentifierSchema.optional(),
+    measurement_method: usageMeasurementMethodSchema.optional(),
+    input_tokens: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    cached_input_tokens: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    output_tokens: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    reasoning_output_tokens: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
   })
   .passthrough()
 

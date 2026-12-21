@@ -187,7 +187,7 @@ describe("sidebar task project controls", () => {
         const section = screen.getByRole("region", { name: label })
         const empty = within(section).getByText(message)
         expect(empty).toBeVisible()
-        expect(empty).toHaveClass("px-2.5", "py-1", "text-muted-foreground")
+        expect(empty).toHaveClass("px-2", "py-1", "text-muted-foreground")
         const trigger = within(section).getByRole("button", { name: label })
         await interaction.click(trigger)
         expect(empty).not.toBeVisible()
@@ -407,7 +407,7 @@ describe("sidebar task project controls", () => {
       expect(heading).not.toHaveClass("text-[length:var(--app-ui-font-size)]")
     }
     expect(screen.getByText(project.name)).toHaveClass(
-      "text-[length:var(--app-font-13)]"
+      "text-[length:var(--app-ui-font-size)]"
     )
   })
 
@@ -697,7 +697,7 @@ describe("sidebar task project controls", () => {
     )
     expect(header).toHaveClass(
       "relative",
-      "rounded-lg",
+      "rounded-md",
       "hover:bg-[var(--app-sidebar-hover)]"
     )
     expect(folder).toHaveClass(
@@ -732,14 +732,14 @@ describe("sidebar task project controls", () => {
     const folder = screen.getByRole("button", { name: project.name })
     expect(folder.querySelectorAll("[data-design-icon=folder]")).toHaveLength(1)
     expect(folder.querySelector("[data-design-icon=folder]")).toHaveClass(
-      "size-4"
+      "size-3.5"
     )
     expect(folder).toHaveAttribute("aria-expanded", "true")
 
     await interaction.click(folder)
     expect(folder).toHaveAttribute("aria-expanded", "false")
     expect(folder.querySelector("[data-design-icon=folder]")).toHaveClass(
-      "size-4"
+      "size-3.5"
     )
     expect(
       screen.queryByRole("link", { name: "归属任务" })
@@ -747,13 +747,13 @@ describe("sidebar task project controls", () => {
     await interaction.keyboard("{Enter}")
     expect(folder).toHaveAttribute("aria-expanded", "true")
     expect(folder.querySelector("[data-design-icon=folder]")).toHaveClass(
-      "size-4"
+      "size-3.5"
     )
     expect(screen.getByRole("link", { name: "归属任务" })).toBeVisible()
     await interaction.keyboard(" ")
     expect(folder).toHaveAttribute("aria-expanded", "false")
     expect(folder.querySelector("[data-design-icon=folder]")).toHaveClass(
-      "size-4"
+      "size-3.5"
     )
   })
 
@@ -917,7 +917,7 @@ describe("sidebar task project controls", () => {
     const folder = within(group).getByRole("button", { name: project.name })
     expect(folder).toHaveClass("pl-2", "gap-2", "border-transparent")
     expect(folder.querySelector("[data-design-icon=folder]")).toHaveClass(
-      "size-4"
+      "size-3.5"
     )
     expect(group).toHaveClass("[--sidebar-conversation-indent:1.5rem]")
     const panel = group.querySelector('[data-slot="collapsible-content"]')!
@@ -927,7 +927,7 @@ describe("sidebar task project controls", () => {
     )
     expect(within(group).getByText("暂无任务")).toHaveClass(
       "pl-[calc(8px+var(--sidebar-conversation-indent))]",
-      "text-[length:var(--app-font-13)]",
+      "text-[length:var(--app-font-12)]",
       "leading-[var(--app-ui-compact-line-height)]"
     )
   })

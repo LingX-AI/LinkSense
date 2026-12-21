@@ -106,7 +106,7 @@ export function SidebarTaskGroup({
         ref={setNodeRef}
         data-drop-target={isOver || undefined}
         data-dragging={isDragging || undefined}
-        className="group/project relative min-w-0 rounded-lg hover:bg-[var(--app-sidebar-hover)] has-data-[popup-open]:bg-[var(--app-sidebar-hover)] has-[:focus-visible]:bg-[var(--app-sidebar-hover)] data-[drop-target]:bg-[var(--app-sidebar-hover)]"
+        className="group/project relative min-w-0 rounded-md hover:bg-[var(--app-sidebar-hover)] has-data-[popup-open]:bg-[var(--app-sidebar-hover)] has-[:focus-visible]:bg-[var(--app-sidebar-hover)] data-[drop-target]:bg-[var(--app-sidebar-hover)]"
       >
         <CollapsibleTrigger
           onPointerDown={(event) => listeners?.onPointerDown?.(event)}
@@ -116,7 +116,7 @@ export function SidebarTaskGroup({
               type="button"
               variant="ghost"
               className={cn(
-                "h-(--app-sidebar-row-height) w-full min-w-0 justify-start gap-2 rounded-lg pr-[calc(12px+2*var(--app-sidebar-row-height))] pl-2 font-normal hover:bg-transparent active:translate-y-0! aria-expanded:bg-transparent",
+                "h-(--app-sidebar-row-height) w-full min-w-0 justify-start gap-2 rounded-md pr-[calc(12px+2*var(--app-sidebar-row-height))] pl-2 font-normal hover:bg-transparent active:translate-y-0! aria-expanded:bg-transparent",
                 showRunningIndicator &&
                   "[@media(hover:none)]:pr-[calc(4.5rem+var(--app-sidebar-row-height))]",
                 !projectsDisabled && "cursor-grab active:cursor-grabbing"
@@ -128,10 +128,10 @@ export function SidebarTaskGroup({
             icon={project.icon}
             color={project.color}
             open={open}
-            className="size-4"
+            className="size-3.5"
           />
           <span
-            className="min-w-0 flex-1 truncate text-left text-[length:var(--app-font-13)]"
+            className="min-w-0 flex-1 truncate text-left text-[length:var(--app-ui-font-size)]"
             title={active ? undefined : project.name}
           >
             {project.name}
@@ -227,7 +227,7 @@ export function SidebarTaskGroup({
         <SidebarDropIndicator targetId={projectDropId(project.id)} />
       </div>
       <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height,opacity] duration-200 ease-out data-ending-style:h-0 data-ending-style:opacity-0 data-starting-style:h-0 data-starting-style:opacity-0 motion-reduce:transition-none">
-        <div className="flex flex-col pt-0.5">{children}</div>
+        <div className="flex flex-col">{children}</div>
       </CollapsibleContent>
       <SidebarDropIndicator
         targetId={projectDropId(project.id)}

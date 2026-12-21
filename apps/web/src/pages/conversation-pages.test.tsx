@@ -23,7 +23,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
-import { bootstrapSchema } from "@/api/contracts"
+import { bootstrapSchema, type Conversation } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
@@ -475,6 +475,12 @@ describe("archived conversation pagination", () => {
         name: /会话 Agent/,
       })
     ).toBeNull()
+    const overview = await screen.findByRole("region", {
+      name: i18n.t("conversation.taskOverview.title"),
+    })
+    expect(
+      within(overview).queryByRole("img", { name: /会话 Agent/u })
+    ).not.toBeInTheDocument()
     expect(fixture.prewarms).toHaveLength(0)
     expect(fixture.createdBodies).toHaveLength(0)
     expect(screen.getByRole("link", { name: "去选择" })).toHaveAttribute(
@@ -492,37 +498,22 @@ describe("archived conversation pagination", () => {
     expect(screen.queryByRole("link", { name: "去选择" })).toBeNull()
   })
 
-  it.each([
-    ["codex", "Codex", "pi", "Pi"],
-    ["pi", "Pi", "dsh", "DeepSeek Harness"],
-    ["dsh", "DeepSeek Harness", "codex", "Codex"],
-    ["claude", "Claude Agent", "pi", "Pi"],
-    ["codex", "Codex", "claude", "Claude Agent"],
-  ] as const)(
-    "switches the header icon from the %s default to the saved task's Agent",
-    async (initial, initialName, saved, savedName) => {
-      renderPrewarmPage(initial, saved)
-      const user = userEvent.setup()
-      const expectAgent = async (kind: AiHarnessKind, name: string) => {
-        const banner = within(await screen.findByRole("banner"))
-        const badge = banner.getByRole("img", { name: `会话 Agent · ${name}` })
-        expect(banner.getAllByRole("img", { name: /会话 Agent/ })).toHaveLength(1)
-        expect(badge).toHaveAttribute("src", `/provider-logos/${kind}.svg`)
-        expect(badge).toHaveAttribute("width", "20")
-        expect(badge).toHaveAttribute("height", "20")
-        expect(
-          badge.compareDocumentPosition(banner.getByRole("heading")) &
-            Node.DOCUMENT_POSITION_FOLLOWING
-        ).toBeTruthy()
-      }
-      await expectAgent(initial, initialName)
-      await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
-      await screen.findByRole("heading", { name: "已有任务" })
-      await expectAgent(saved, savedName)
-      await user.click(screen.getByRole("button", { name: "测试切换新任务" }))
-      await expectAgent(initial, initialName)
+  it("does not show the conversation Agent badge in the task header", async () => {
+    renderPrewarmPage("codex", "pi")
+    const user = userEvent.setup()
+    const expectNoAgentBadge = async () => {
+      const banner = within(await screen.findByRole("banner"))
+      expect(
+        banner.queryByRole("img", { name: /会话 Agent/ })
+      ).not.toBeInTheDocument()
     }
-  )
+    await expectNoAgentBadge()
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    await screen.findByRole("heading", { name: "已有任务" })
+    await expectNoAgentBadge()
+    await user.click(screen.getByRole("button", { name: "测试切换新任务" }))
+    await expectNoAgentBadge()
+  })
 
   it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
     "shows the effective effort for a new %s task and filters unsupported ultra in an existing Codex task",
@@ -1190,6 +1181,12 @@ describe("existing task actions", () => {
     taskKind = "turn",
     usageAvailable = true,
     pausedGoal = false,
+    contextUsage,
+    initialPath = endpoint,
+    catalogWindow = 128_000,
+    otherCatalogWindow,
+    catalogResponse,
+    fixedApplication = false,
   }: {
     windowSize?: number | null
     running?: boolean
@@ -1201,8 +1198,20 @@ describe("existing task actions", () => {
     taskKind?: "turn" | "compact"
     usageAvailable?: boolean
     pausedGoal?: boolean
+    contextUsage?: Conversation["model_context_usage"]
+    initialPath?: string
+    catalogWindow?: number | null
+    otherCatalogWindow?: number
+    catalogResponse?: Promise<Response>
+    fixedApplication?: boolean
   } = {}) {
     let currentProjectId: string | null = projectId
+    const application = fixedApplication
+      ? {
+          id: "50000000-0000-4000-8000-000000000001",
+          name: "Fixed model application",
+        }
+      : undefined
     const turn = {
       id: completedTurnId,
       status,
@@ -1214,6 +1223,7 @@ describe("existing task actions", () => {
       id,
       title: "Existing task",
       ai_harness: harness,
+      application,
       collaboration_mode: mode,
       goal: pausedGoal
         ? {
@@ -1242,14 +1252,15 @@ describe("existing task actions", () => {
       turns: [turn],
       running_turn: running ? turn : null,
       model_context_usage: usageAvailable
-        ? {
+        ? (contextUsage ?? {
             used_tokens: 10_000,
             model_context_window: windowSize,
             updated_at: updatedAt,
-          }
+          })
         : null,
     }
     const preference = modelPreference()
+    const [catalogModel] = preference.models
     const compact = vi.fn(() =>
       envelope({
         accepted: true,
@@ -1263,6 +1274,13 @@ describe("existing task actions", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), window.location.origin).pathname
         if (path.endsWith(`${endpoint}/compact`)) return compact()
+        if (path.endsWith(`${endpoint}/turns`) && init?.method === "POST") {
+          return envelope({
+            accepted: true,
+            turn_id: "40000000-0000-4000-8000-000000000002",
+            status: "starting",
+          })
+        }
         if (path.endsWith(endpoint)) {
           if (init?.method === "PATCH") {
             patch(JSON.parse(String(init.body)))
@@ -1274,14 +1292,57 @@ describe("existing task actions", () => {
           return new Response(eventStream ?? "", {
             headers: { "content-type": "text/event-stream" },
           })
-        if (path.endsWith("/model-preference"))
+        if (application && path.endsWith(`/applications/${application.id}`)) {
+          return envelope({
+            ...application,
+            owner: { id, name: "Application owner" },
+            icon: { type: "preset", preset: "bot" },
+            description: null,
+            instructions: null,
+            model: "model-b",
+            reasoning_effort: "medium",
+            status: "active",
+            is_owner: true,
+            can_manage: true,
+            access_source: "owner",
+            capability_count: 0,
+            knowledge_base_count: 0,
+            mcp_server_count: 0,
+            dependencies_available: true,
+            capabilities: [],
+            knowledge_bases: [],
+            mcp_servers: [],
+            created_at: updatedAt,
+            updated_at: updatedAt,
+          })
+        }
+        if (path.endsWith("/model-preference")) {
+          if (catalogResponse) return catalogResponse
+          if (init?.method === "PUT") {
+            const selection = updateModelPreferenceSchema.parse(
+              JSON.parse(String(init.body))
+            )
+            preference.selected_model = selection.selected_model
+            preference.selected_reasoning_effort =
+              selection.selected_reasoning_effort
+          }
           return envelope({
             ...preference,
-            models: preference.models.map((model) => ({
-              ...model,
-              context_window: 128_000,
-            })),
+            models: [
+              { ...catalogModel, context_window: catalogWindow },
+              ...(otherCatalogWindow === undefined
+                ? []
+                : [
+                    {
+                      ...catalogModel,
+                      id: "model-b",
+                      display_name: "Model B",
+                      context_window: otherCatalogWindow,
+                    },
+                  ]),
+            ],
           })
+        }
         return envelope({ items: [], next_cursor: null })
       })
     )
@@ -1289,7 +1350,7 @@ describe("existing task actions", () => {
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     })
     render(
-      <MemoryRouter initialEntries={[endpoint]}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <QueryClientProvider client={queryClient}>
           <Routes>
             <Route
@@ -1410,6 +1471,237 @@ describe("existing task actions", () => {
     })
     expect(within(overview).getByText("8% 已用")).toBeVisible()
   })
+
+  it.each([
+    {
+      task: "a new task",
+      initialPath: "/conversations/new",
+      harness: "codex",
+      agent: "Codex",
+    },
+    { task: "an older task", initialPath: endpoint, harness: "pi", agent: "Pi" },
+  ] as const)(
+    "shows the Agent in the session rail of $task without usage",
+    async ({ initialPath, harness, agent }) => {
+      renderExistingTask({ initialPath, harness, usageAvailable: false })
+      const overview = await screen.findByRole("region", {
+        name: i18n.t("conversation.taskOverview.title"),
+      })
+      expect(
+        within(overview).getByRole("img", {
+          name: i18n.t("conversation.agentLabel", { agent }),
+        })
+      ).toBeVisible()
+      expect(within(overview).queryByText(/% 已用/u)).not.toBeInTheDocument()
+    }
+  )
+
+  it("uses the reported request model window after a different model is selected", async () => {
+    const interaction = userEvent.setup()
+    renderExistingTask({
+      harness: "pi",
+      catalogWindow: 200_000,
+      otherCatalogWindow: 32_000,
+      contextUsage: {
+        model: "model-a",
+        measurement_method: "provider",
+        used_tokens: 52_000,
+        model_context_window: null,
+        updated_at: updatedAt,
+        input_tokens: 40_000,
+        cached_input_tokens: 10_000,
+        output_tokens: 12_000,
+        reasoning_output_tokens: 2_000,
+      },
+    })
+    const overview = await screen.findByRole("region", {
+      name: i18n.t("conversation.taskOverview.title"),
+    })
+    expect(await within(overview).findByText("26% 已用")).toBeVisible()
+    expect(
+      within(overview).getByRole("img", { name: "会话 Agent · Pi" })
+    ).toBeInTheDocument()
+    expect(
+      within(overview).getByText(i18n.t("conversation.taskOverview.tokenInput"))
+    ).toBeVisible()
+    expect(
+      within(overview).getByText(
+        i18n.t("conversation.taskOverview.tokenCachedInput")
+      )
+    ).toBeVisible()
+    const selector = screen.getByRole("button", {
+      name: i18n.t("conversation.modelSelector"),
+    })
+    await interaction.click(selector)
+    await interaction.click(
+      screen.getByRole("button", { name: i18n.t("conversation.model") })
+    )
+    await interaction.click(
+      await screen.findByRole("menuitemradio", { name: /Model B/u })
+    )
+    await interaction.keyboard("{Escape}")
+    await waitFor(() => expect(selector).toHaveTextContent("Model B"))
+    expect(within(overview).getByText("26% 已用")).toBeVisible()
+    expect(within(overview).queryByText("163% 已用")).not.toBeInTheDocument()
+    expect(within(overview).queryByText("Model A")).not.toBeInTheDocument()
+    expect(
+      within(overview).queryByText(i18n.t("usage.measurementMethods.provider"))
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      reason: "the model has no configured window",
+      catalogWindow: null,
+      source: { model: "model-a", measurement_method: "estimated" },
+    },
+    {
+      reason: "the measured model is out of the catalog",
+      catalogWindow: 128_000,
+      source: { model: "retired-model", measurement_method: "provider" },
+    },
+    {
+      reason: "an older request snapshot has no model",
+      catalogWindow: 128_000,
+      source: {},
+    },
+  ] as const)(
+    "shows known request tokens without a percent when $reason",
+    async ({ catalogWindow, source }) => {
+      renderExistingTask({
+        harness: "pi",
+        catalogWindow,
+        contextUsage: {
+          ...source,
+          used_tokens: 52_000,
+          model_context_window: null,
+          updated_at: updatedAt,
+          input_tokens: 40_000,
+          cached_input_tokens: 0,
+          output_tokens: 12_000,
+          reasoning_output_tokens: 0,
+        },
+      })
+      await screen.findByRole("button", {
+        name: i18n.t("conversation.modelSelector"),
+      })
+      const overview = await screen.findByRole("region", {
+        name: i18n.t("conversation.taskOverview.title"),
+      })
+      const context = within(
+        within(overview).getByRole("region", {
+          name: i18n.t("conversation.taskOverview.context"),
+        })
+      )
+      expect(context.getByRole("img", { name: "会话 Agent · Pi" })).toBeVisible()
+      expect(context.getByText(i18n.t("usage.totalTokens"))).toBeVisible()
+      expect(context.getByText("52k")).toBeVisible()
+      expect(
+        context.getByText(i18n.t("conversation.taskOverview.tokenInput"))
+      ).toBeVisible()
+      expect(context.queryByText(/%/u)).not.toBeInTheDocument()
+      expect(
+        context.queryByText(i18n.t("conversation.taskOverview.freeSpace"))
+      ).not.toBeInTheDocument()
+      if ("measurement_method" in source) {
+        expect(
+          context.queryByText(
+            i18n.t(`usage.measurementMethods.${source.measurement_method}`)
+          )
+        ).not.toBeInTheDocument()
+      }
+    }
+  )
+
+  it("uses the historical window for a fixed-model application without enabling selection", async () => {
+    renderExistingTask({
+      harness: "pi",
+      fixedApplication: true,
+      catalogWindow: 200_000,
+      otherCatalogWindow: 32_000,
+      contextUsage: {
+        model: "model-a",
+        measurement_method: "provider",
+        used_tokens: 52_000,
+        model_context_window: null,
+        updated_at: updatedAt,
+        input_tokens: 40_000,
+        cached_input_tokens: 0,
+        output_tokens: 12_000,
+        reasoning_output_tokens: 0,
+      },
+    })
+    const overview = await screen.findByRole("region", {
+      name: i18n.t("conversation.taskOverview.title"),
+    })
+    expect(await within(overview).findByText("26% 已用")).toBeVisible()
+    expect(within(overview).queryByText("Model A")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: i18n.t("conversation.modelSelector") })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { state: "the context lookup is pending", pending: true },
+    { state: "the account has no configured model preference", pending: false },
+  ])(
+    "sends a message with the fixed application model when $state",
+    async ({ pending }) => {
+      const interaction = userEvent.setup()
+      const catalog = createDeferred<Response>()
+      const { queryClient } = renderExistingTask({
+        harness: "pi",
+        fixedApplication: true,
+        catalogResponse: catalog.promise,
+        contextUsage: {
+          model: "model-a",
+          measurement_method: "provider",
+          used_tokens: 52_000,
+          model_context_window: null,
+          updated_at: updatedAt,
+        },
+      })
+      const catalogKey = ["me", "model-preference", id]
+      await waitFor(() =>
+        expect(queryClient.getQueryState(catalogKey)?.fetchStatus).toBe(
+          "fetching"
+        )
+      )
+      if (!pending) {
+        catalog.resolve(
+          envelope({
+            configured: false,
+            models: [],
+            default_model: null,
+            selected_model: null,
+            selected_reasoning_effort: null,
+          })
+        )
+        await waitFor(() =>
+          expect(queryClient.getQueryState(catalogKey)?.status).toBe("success")
+        )
+      }
+      const prompt = "Continue with the application's fixed model."
+      await interaction.type(
+        await screen.findByRole("textbox", { name: "任务输入框" }),
+        prompt
+      )
+      const send = screen.getByRole("button", { name: "发送" })
+      expect(send).toBeEnabled()
+      await interaction.click(send)
+      await waitFor(() => {
+        const turnRequest = vi.mocked(fetch).mock.calls.find(
+          ([url, options]) =>
+            String(url).endsWith(`${endpoint}/turns`) &&
+            options?.method === "POST"
+        )
+        expect(turnRequest).toBeDefined()
+        expect(JSON.parse(String(turnRequest?.[1]?.body))).toMatchObject({
+          input_text: prompt,
+        })
+      })
+    }
+  )
 
   it("moves an existing project task to the public workspace from the keyboard", async () => {
     const { patch } = renderExistingTask()

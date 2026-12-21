@@ -45,7 +45,7 @@ describe("conversation message navigation layout", () => {
       /--conversation-bottom-stack-fallback:\s*220px;/u
     )
     expect(columnRule).toMatch(
-      /padding:\s*calc\(var\(--conversation-top-bar-height\) \+ 24px\)\s*var\(--conversation-message-inner-padding\)\s*max\(\s*var\(--conversation-bottom-stack-fallback\),\s*calc\(\s*var\(--conversation-bottom-stack-height\)\s*\+\s*var\(--conversation-bottom-stack-clearance\)\s*\)\s*\);/u
+      /padding:\s*calc\(\s*var\(\s*--conversation-thread-header-clearance,\s*var\(--conversation-top-bar-height\)\s*\)\s*\+ 24px\s*\)\s*var\(--conversation-message-inner-padding\)\s*max\(\s*var\(--conversation-bottom-stack-fallback\),\s*calc\(\s*var\(--conversation-bottom-stack-height\)\s*\+\s*var\(--conversation-bottom-stack-clearance\)\s*\)\s*\);/u
     )
     expect(composerDockRule).toMatch(
       /padding-inline:\s*var\(--conversation-horizontal-gutter\);/u
@@ -1149,7 +1149,7 @@ describe("office preview annotation batch tray layout", () => {
 describe("conversation execution plan layout", () => {
   it("centers status banners below the top bar", () => {
     const overlayRule = conversationStyles.match(
-      /\.conversation-top-overlay-stack\s*\{([^}]*)\}/u
+      /^\.conversation-top-overlay-stack\s*\{([^}]*)\}/mu
     )?.[1]
     const bannerRule = conversationStyles.match(
       /\.conversation-banner-stack\s*\{([^}]*)\}/u
@@ -1226,7 +1226,7 @@ describe("conversation execution plan layout", () => {
 
   it("stacks multiple top banners without overlap", () => {
     const overlayRule = conversationStyles.match(
-      /\.conversation-top-overlay-stack\s*\{([^}]*)\}/u
+      /^\.conversation-top-overlay-stack\s*\{([^}]*)\}/mu
     )?.[1]
     const bannerRule = conversationStyles.match(
       /\.conversation-banner-stack\s*\{([^}]*)\}/u

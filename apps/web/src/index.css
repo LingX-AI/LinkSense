@@ -311,10 +311,6 @@
   --app-sidebar-active: color-mix(in srgb, var(--app-brand) 6%, transparent);
   --app-sidebar-avatar: var(--primary-action);
   --app-sidebar-avatar-foreground: var(--app-brand-foreground);
-  --app-sidebar-primary-hover-bg: #f6f9ff;
-  --app-sidebar-primary-shadow: 0 3px 3.5px rgb(27 39 69 / 6%);
-  --app-sidebar-primary-hover-shadow:
-    0 1px 1.5px rgb(41 66 117 / 3%), 0 5px 6.5px rgb(41 66 117 / 9%);
   --app-mobile-sidebar-edge: rgb(32 32 32 / 8%);
   --app-topbar: #ffffff;
   --app-header-icon: color-mix(
@@ -429,6 +425,7 @@
   --app-media-foreground: #242424;
   --app-shadow: 0 7px 20px rgb(27 39 69 / 5%);
   --app-scroll-to-bottom-shadow: 0 3px 7px rgb(27 39 69 / 6.5%);
+  --app-task-overview-width: 304px;
   --app-task-overview-shadow: var(--app-dialog-shadow);
   --app-task-overview-muted: #69758d;
   --app-task-overview-icon: #333955;
@@ -502,10 +499,6 @@
   --app-sidebar-active: color-mix(in srgb, var(--app-brand) 14%, transparent);
   --app-sidebar-avatar: var(--primary-action);
   --app-sidebar-avatar-foreground: var(--app-brand-foreground);
-  --app-sidebar-primary-hover-bg: var(--app-sidebar-hover);
-  --app-sidebar-primary-shadow: 0 3px 3.5px rgb(0 0 0 / 24%);
-  --app-sidebar-primary-hover-shadow:
-    0 1px 1.5px rgb(0 0 0 / 16%), 0 5px 6.5px rgb(0 0 0 / 32%);
   --app-mobile-sidebar-edge: rgb(255 255 255 / 5%);
   --app-topbar: #202020;
   --app-text: #d8d8d8;
@@ -816,6 +809,7 @@
 .conversation-scroll {
   position: absolute;
   inset: 0;
+  inset-block-start: var(--conversation-scroll-top, 0px);
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
@@ -828,7 +822,10 @@
   > .conversation-scroll::before {
   content: "";
   position: sticky;
-  top: var(--conversation-top-bar-height);
+  top: var(
+    --conversation-thread-header-clearance,
+    var(--conversation-top-bar-height)
+  );
   z-index: 1;
   display: block;
   height: 40px;
@@ -852,7 +849,12 @@
   width: var(--conversation-content-width);
   min-height: 100%;
   margin-inline: auto;
-  padding: calc(var(--conversation-top-bar-height) + 24px)
+  padding: calc(
+      var(
+        --conversation-thread-header-clearance,
+        var(--conversation-top-bar-height)
+      ) + 24px
+    )
     var(--conversation-message-inner-padding)
     max(
       var(--conversation-bottom-stack-fallback),
@@ -1027,7 +1029,14 @@
 .composer-input {
   max-height: 25dvh;
   overflow-y: auto;
+  /* Match the highlight layer's glyph metrics and wrapping so the caret and
+     IME composition underline stay aligned with the rendered text. */
+  font-size: var(--app-font-13);
   font-weight: 400;
+  line-height: var(--app-line-20);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .composer-input-layer {
@@ -1069,6 +1078,15 @@
   color: transparent;
   caret-color: var(--app-text);
   -webkit-text-fill-color: transparent;
+}
+
+.composer-input-layer-native-selection .composer-input-highlight {
+  visibility: hidden;
+}
+
+.composer-input.composer-input-native-selection {
+  color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
 }
 
 .composer-url-highlight {
@@ -1297,14 +1315,26 @@
   }
 }
 
+.sidebar-primary-navigation,
+.sidebar-conversation-region {
+  --app-sidebar-row-height: 32px;
+}
+
+@media (pointer: coarse) {
+  .sidebar-primary-navigation,
+  .sidebar-conversation-region {
+    --app-sidebar-row-height: 40px;
+  }
+}
+
 .sidebar-link,
 .sidebar-conversation-link {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  border-radius: 8px;
-  padding: 0 8px;
+  border-radius: 6px;
+  padding: 6px 8px;
   font-size: var(--app-ui-font-size);
   line-height: var(--app-ui-compact-line-height);
   text-decoration: none;
@@ -1321,7 +1351,7 @@
 
 .sidebar-conversation-link {
   min-height: var(--app-sidebar-row-height);
-  padding: 0 8px;
+  padding: 6px 8px;
   color: var(--app-text);
   transition: none;
 }
@@ -1471,12 +1501,59 @@
   --conversation-bottom-stack-height: 0px;
   --conversation-bottom-stack-clearance: 42px;
   --conversation-bottom-stack-fallback: 220px;
+  --conversation-task-overview-inline-space: calc(
+    var(--app-task-overview-width) + 24px
+  );
+  --conversation-task-overview-stack-height: min(224px, 32dvh);
+  --conversation-task-overview-stack-space: calc(
+    var(--conversation-task-overview-stack-height) + 16px
+  );
   container: conversation-workspace / inline-size;
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+@container conversation-workspace (width >= 648px) {
+  .conversation-workspace[data-task-overview-open="true"] > .conversation-scroll {
+    /* Keep the native scrollbar at the workspace edge. */
+    padding-inline-end: var(--conversation-task-overview-inline-space);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > :is(
+      .conversation-top-overlay-stack,
+      .conversation-bottom-fade,
+      .conversation-bottom-stack
+    ) {
+    margin-inline-end: var(--conversation-task-overview-inline-space);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > :is(.conversation-scroll, .conversation-bottom-stack) {
+    container: conversation-workspace / inline-size;
+  }
+}
+
+@container conversation-workspace (width < 648px) {
+  .conversation-task-overview {
+    height: var(--conversation-task-overview-stack-height);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"] > .conversation-scroll {
+    --conversation-scroll-top: calc(
+      var(--conversation-top-bar-height) +
+        var(--conversation-task-overview-stack-space)
+    );
+    --conversation-thread-header-clearance: 0px;
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > .conversation-top-overlay-stack {
+    margin-block-start: var(--conversation-task-overview-stack-space);
+  }
 }
 
 .conversation-workspace-loading {
@@ -3593,6 +3670,14 @@
 
 @container conversation-workspace (max-width: 900px) {
   .conversation-message-line-sidebar {
+    display: none;
+  }
+}
+
+/* Apply the same 900px limit to the reading area after reserving the rail. */
+@container conversation-workspace (width <= 1228px) {
+  .conversation-workspace[data-task-overview-open="true"]
+    > .conversation-message-line-sidebar {
     display: none;
   }
 }
@@ -8989,13 +9074,19 @@ button.annotation-hover-file:focus-visible {
 }
 
 .settings-navigation-body {
-  --app-sidebar-row-height: 40px;
+  --app-sidebar-row-height: 32px;
 
   display: flex;
   height: 100%;
   min-height: 0;
   flex-direction: column;
   align-items: stretch;
+}
+
+@media (pointer: coarse) {
+  .settings-navigation-body {
+    --app-sidebar-row-height: 40px;
+  }
 }
 
 .settings-navigation-header {
@@ -9011,9 +9102,9 @@ button.annotation-hover-file:focus-visible {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
   overflow-y: auto;
-  padding: 8px 16px 16px;
+  padding: 4px 16px 12px;
 }
 
 /* Title-menu glyphs keep the compact 14px muted treatment from the Figma menu. */
@@ -9025,11 +9116,28 @@ button.annotation-hover-file:focus-visible {
 }
 
 /* Segmented tracks keep the pre-compaction 32px tab height. */
-[data-slot="tabs-list"]:not([data-variant="navigation"])
+[data-slot="tabs-list"]:not([data-variant="navigation"]):not(
+    [data-variant="subnavigation"]
+  )
   [data-slot="tabs-trigger"] {
   min-height: 32px;
   padding-block: 4px;
   font-weight: 500;
+}
+
+/* Underline tabs sit flush with the page content inset. */
+[data-slot="tabs-list"][data-variant="navigation"] [data-slot="tabs-trigger"] {
+  padding-inline: 0;
+  border-radius: 0;
+}
+
+/* Secondary underline tabs stay compact and flush with the content inset. */
+[data-slot="tabs-list"][data-variant="subnavigation"]
+  [data-slot="tabs-trigger"] {
+  min-height: 36px;
+  padding: 0;
+  border-radius: 0;
+  font-size: var(--app-font-13);
 }
 
 .settings-back-link {
@@ -9037,8 +9145,8 @@ button.annotation-hover-file:focus-visible {
   min-height: var(--app-sidebar-row-height);
   align-items: center;
   gap: 8px;
-  border-radius: 8px;
-  padding: 0 8px;
+  border-radius: 6px;
+  padding: 6px 8px;
   color: var(--app-text);
   font-size: var(--app-ui-font-size);
   font-weight: 400;
@@ -9051,8 +9159,8 @@ button.annotation-hover-file:focus-visible {
 }
 
 .settings-back-link svg {
-  width: calc(var(--app-ui-font-size) + 2px);
-  height: calc(var(--app-ui-font-size) + 2px);
+  width: var(--app-ui-font-size);
+  height: var(--app-ui-font-size);
 }
 
 .settings-search-field {
@@ -9083,11 +9191,15 @@ button.annotation-hover-file:focus-visible {
 
 .settings-navigation-group {
   display: grid;
-  gap: 2px;
+  gap: 0;
 }
 
 .settings-navigation-group h2 {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
   margin: 0;
+  padding: 4px 8px;
   color: var(--app-muted);
   font-size: var(--app-font-12);
   font-weight: 400;
@@ -9096,7 +9208,7 @@ button.annotation-hover-file:focus-visible {
 
 .settings-navigation-group nav {
   display: grid;
-  gap: 4px;
+  gap: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -9107,8 +9219,8 @@ button.annotation-hover-file:focus-visible {
   min-height: var(--app-sidebar-row-height);
   align-items: center;
   gap: 8px;
-  border-radius: 8px;
-  padding: 0 8px;
+  border-radius: 6px;
+  padding: 6px 8px;
   color: var(--app-text);
   font-size: var(--app-ui-font-size);
   line-height: var(--app-ui-compact-line-height);
@@ -9129,8 +9241,8 @@ button.annotation-hover-file:focus-visible {
 
 .settings-navigation-link > svg,
 .settings-navigation-link > [data-design-icon] {
-  width: calc(var(--app-ui-font-size) + 2px);
-  height: calc(var(--app-ui-font-size) + 2px);
+  width: var(--app-ui-font-size);
+  height: var(--app-ui-font-size);
   flex: none;
 }
 
@@ -10502,7 +10614,7 @@ button.annotation-hover-file:focus-visible {
 }
 
 .conversation-workspace:has(.conversation-welcome) > .conversation-scroll {
-  top: var(--conversation-top-bar-height);
+  top: var(--conversation-scroll-top, var(--conversation-top-bar-height));
   bottom: calc(var(--conversation-bottom-stack-height) + 32px);
 }
 

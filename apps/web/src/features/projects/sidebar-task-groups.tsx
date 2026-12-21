@@ -169,7 +169,7 @@ export function SidebarTaskGroups({
             >
               {renderProject(project.id)}
               {!loadingMore && !byProject.get(project.id)?.length && (
-                <p className="py-1 pr-2.5 pl-[calc(8px+var(--sidebar-conversation-indent))] text-[length:var(--app-font-13)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
+                <p className="py-1 pr-2 pl-[calc(8px+var(--sidebar-conversation-indent))] text-[length:var(--app-font-12)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
                   {t("projects.empty")}
                 </p>
               )}
@@ -189,7 +189,7 @@ export function SidebarTaskGroups({
         {projectsReady &&
           orderedProjects.length === 0 &&
           unavailableIds.length === 0 && (
-            <p className="px-2.5 py-1 text-[length:var(--app-font-13)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
+            <p className="px-2 py-1 text-[length:var(--app-font-12)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
               {t("projects.emptyList")}
             </p>
           )}
@@ -221,7 +221,7 @@ export function SidebarTaskGroups({
       >
         {byProject.has(null) && renderProject(null)}
         {!loadingMore && !byProject.has(null) && (
-          <p className="px-2.5 py-1 text-[length:var(--app-font-13)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
+          <p className="px-2 py-1 text-[length:var(--app-font-12)] leading-[var(--app-ui-compact-line-height)] text-muted-foreground">
             {t("projects.empty")}
           </p>
         )}

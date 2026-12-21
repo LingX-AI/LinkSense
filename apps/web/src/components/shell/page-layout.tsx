@@ -12,6 +12,7 @@ export function PageLayout({
   actions,
   beforeHeader,
   afterHeader,
+  afterHeaderClassName,
   className,
   variant = "default",
   navigationTitle,
@@ -25,6 +26,7 @@ export function PageLayout({
   actions?: ReactNode
   beforeHeader?: ReactNode
   afterHeader?: ReactNode
+  afterHeaderClassName?: string
   className?: string
   variant?: "default" | "workspace"
   navigationTitle?: string
@@ -73,7 +75,9 @@ export function PageLayout({
           </div>
           {actions && <div className="management-actions">{actions}</div>}
         </header>
-        {afterHeader && <div className="mb-6">{afterHeader}</div>}
+        {afterHeader && (
+          <div className={cn("mb-6", afterHeaderClassName)}>{afterHeader}</div>
+        )}
         <WorkspaceUiDemoNotice />
         {children}
       </div>

@@ -448,7 +448,6 @@ function AppSidebarContent({
   const [locallyReadConversationVersions, setLocallyReadConversationVersions] =
     useState(() => new Map<string, string>())
   const completionReadInFlightIdsRef = useRef(new Set<string>())
-  const accountTriggerRef = useRef<HTMLButtonElement>(null)
   const completionReadFailureVersionsRef = useRef(new Map<string, string>())
   const projectsQuery = useProjects()
   const [projectAction, setProjectAction] = useState<ProjectAction | null>(null)
@@ -1010,16 +1009,23 @@ function AppSidebarContent({
           aria-label={t("nav.navigationLabel", { productName })}
           className="sidebar-primary-navigation mt-3 mb-3 shrink-0"
         >
-          {userItems.slice(0, 1).map(({ to, labelKey }) => (
+          {userItems.slice(0, 1).map(({ to, labelKey, activeClassName }) => (
             <NavLink
               key={to}
               to={to}
               state={newTaskNavigationState}
               onClick={onNavigate}
-              className="flex h-(--app-sidebar-row-height) min-w-0 items-center justify-center gap-2 rounded-full border border-border bg-card px-3 text-sm text-foreground shadow-[var(--app-sidebar-primary-shadow)] transition-[background-color,border-color,box-shadow] hover:border-input-hover hover:bg-[var(--app-sidebar-primary-hover-bg)] hover:shadow-[var(--app-sidebar-primary-hover-shadow)] focus-visible:border-ring focus-visible:outline-none"
+              className={({ isActive }) =>
+                cn(
+                  "sidebar-link h-(--app-sidebar-row-height) gap-2 bg-card font-normal ring-1 ring-border hover:ring-input-hover focus-visible:ring-2 focus-visible:ring-ring",
+                  isActive && activeClassName
+                )
+              }
             >
-              <DesignIcon name="plus" />
-              <span>{t(labelKey)}</span>
+              <DesignIcon name="plus" className="size-(--app-ui-font-size)" />
+              <span className="text-[length:var(--app-ui-font-size)]">
+                {t(labelKey)}
+              </span>
             </NavLink>
           ))}
         </nav>
@@ -1027,9 +1033,9 @@ function AppSidebarContent({
         <SidebarTaskScrollArea>
           <nav
             aria-label={t("nav.navigationLabel", { productName })}
-            className="flex flex-col gap-0.5 pt-0.5"
+            className="flex flex-col"
           >
-            <p className="mb-0.5 text-xs leading-[var(--app-line-18)] text-muted-foreground">
+            <p className="flex min-h-7 items-center px-2 py-1 text-xs leading-[var(--app-line-18)] text-muted-foreground">
               {t("workspaceHome.workspace")}
             </p>
             <NavLink
@@ -1065,14 +1071,16 @@ function AppSidebarContent({
                     )
                   }
                 >
-                  <DesignIcon name={icon} className="size-(--app-font-15)" />
-                  <span className="text-[length:var(--app-font-13)]">
+                  <DesignIcon
+                    name={icon}
+                    className="size-(--app-ui-font-size)"
+                  />
+                  <span className="text-[length:var(--app-ui-font-size)]">
                     {t(labelKey)}
                   </span>
                 </NavLink>
               ))}
           </nav>
-          <div className="h-px shrink-0 bg-border" role="separator" />
           {conversationsQuery.isLoading && (
             <p className="px-2.5 py-2 text-[length:var(--app-font-13)] leading-[var(--app-ui-compact-line-height)] font-medium text-[var(--app-muted)]">
               {t("common.loading")}
@@ -1207,7 +1215,7 @@ function AppSidebarContent({
                         data-running={running ? "true" : undefined}
                         data-unread={hasUnreadResult ? "true" : undefined}
                         className={cn(
-                          "sidebar-conversation-item group relative ml-[var(--sidebar-conversation-indent,0px)] min-w-0 rounded-lg select-none",
+                          "sidebar-conversation-item group relative ml-[var(--sidebar-conversation-indent,0px)] min-w-0 rounded-md select-none",
                           !sortable.sortingDisabled &&
                             "cursor-grab active:cursor-grabbing",
                           active && "sidebar-link-active"
@@ -1265,7 +1273,7 @@ function AppSidebarContent({
                             )}
                           <span className="flex min-w-0 flex-1 items-center gap-2">
                             <span
-                              className="sidebar-conversation-title-fade min-w-0 flex-1 text-[length:var(--app-font-13)] font-normal"
+                              className="sidebar-conversation-title-fade min-w-0 flex-1 text-[length:var(--app-ui-font-size)] font-normal"
                               onDoubleClick={(event) => {
                                 event.preventDefault()
                                 event.stopPropagation()
@@ -1365,14 +1373,13 @@ function AppSidebarContent({
         </SidebarTaskScrollArea>
 
         <div className="sidebar-account-bar -mx-4 mt-1 flex min-h-14 shrink-0 items-center gap-1 border-t border-border px-4">
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               render={
                 <Button
                   type="button"
                   variant="ghost"
                   aria-label={user?.name}
-                  ref={accountTriggerRef}
                   className="sidebar-user-button h-auto min-w-0 flex-1 justify-start gap-2 border-0 px-2 py-1.5 text-left shadow-none"
                 />
               }
@@ -1400,9 +1407,6 @@ function AppSidebarContent({
               align="start"
               sideOffset={8}
               className="account-menu max-w-[min(var(--app-popup-max-width),var(--available-width),calc(100vw-24px))] min-w-[min(var(--anchor-width),var(--app-popup-max-width),var(--available-width),calc(100vw-24px))] border-0 p-1.5"
-              finalFocus={(closeType) =>
-                closeType === "keyboard" ? accountTriggerRef.current : true
-              }
             >
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="account-menu-identity flex max-w-(--anchor-width) items-center gap-2.5 px-2 py-2 text-[var(--app-text)]">

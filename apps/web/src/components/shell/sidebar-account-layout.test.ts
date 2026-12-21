@@ -23,6 +23,10 @@ describe("sidebar account bar layout", () => {
     expect(accountBarIndex).toBeGreaterThan(scrollAreaIndex)
   })
 
+  it("opens the account menu without a modal inert backdrop over the app", () => {
+    expect(appShellSource).toContain("<DropdownMenu modal={false}>")
+  })
+
   it("centers the account row in its footer while preserving a 40px account target", () => {
     expect(appShellSource).toContain(
       'className="workspace-theme flex h-full min-h-0 flex-col overflow-hidden bg-transparent px-4 font-interface text-foreground"'

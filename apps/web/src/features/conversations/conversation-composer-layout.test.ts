@@ -271,6 +271,9 @@ describe("conversation composer capability chips", () => {
     const highlightRule = composerStyles.match(
       /\.composer-input-highlight\s*\{([^}]*)\}/u
     )?.[1]
+    const inputRule = composerStyles.match(
+      /\.composer-input\s*\{([^}]*)\}/u
+    )?.[1]
     const highlightedTextareaRule = composerStyles.match(
       /\.composer-input\.composer-input-has-url\s*\{([^}]*)\}/u
     )?.[1]
@@ -280,10 +283,23 @@ describe("conversation composer capability chips", () => {
     const iconRule = composerStyles.match(
       /\.composer-url-highlight-icon\s*\{([^}]*)\}/u
     )?.[1]
+    const nativeSelectionLayerRule = composerStyles.match(
+      /\.composer-input-layer-native-selection \.composer-input-highlight\s*\{([^}]*)\}/u
+    )?.[1]
+    const nativeSelectionInputRule = composerStyles.match(
+      /\.composer-input\.composer-input-native-selection\s*\{([^}]*)\}/u
+    )?.[1]
 
     expect(layerRule).toMatch(/position:\s*relative;/u)
     expect(highlightRule).toMatch(/position:\s*absolute;/u)
     expect(highlightRule).toMatch(/pointer-events:\s*none;/u)
+    expect(highlightRule).toMatch(/font-size:\s*var\(--app-font-13\);/u)
+    expect(highlightRule).toMatch(/line-height:\s*var\(--app-line-20\);/u)
+    expect(inputRule).toMatch(/font-size:\s*var\(--app-font-13\);/u)
+    expect(inputRule).toMatch(/line-height:\s*var\(--app-line-20\);/u)
+    expect(inputRule).toMatch(/overflow-wrap:\s*anywhere;/u)
+    expect(inputRule).toMatch(/white-space:\s*pre-wrap;/u)
+    expect(inputRule).toMatch(/word-break:\s*break-word;/u)
     expect(highlightedTextareaRule).toMatch(/color:\s*transparent;/u)
     expect(highlightedTextareaRule).toMatch(
       /caret-color:\s*var\(--app-text\);/u
@@ -292,6 +308,13 @@ describe("conversation composer capability chips", () => {
     expect(iconRule).toMatch(/top:\s*2px;/u)
     expect(iconRule).toMatch(/width:\s*14px;/u)
     expect(iconRule).toMatch(/height:\s*14px;/u)
+    expect(nativeSelectionLayerRule).toMatch(/visibility:\s*hidden;/u)
+    expect(nativeSelectionInputRule).toMatch(
+      /color:\s*var\(--app-text\);/u
+    )
+    expect(nativeSelectionInputRule).toMatch(
+      /-webkit-text-fill-color:\s*var\(--app-text\);/u
+    )
   })
 
   it("uses compact thumbnails that fill their boxes when files share the context row", () => {

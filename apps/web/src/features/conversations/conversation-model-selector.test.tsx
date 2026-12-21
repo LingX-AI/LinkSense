@@ -376,6 +376,43 @@ describe("ConversationModelSelector", () => {
     )
   })
 
+  it("shows the historical model and updates its measurement label without a token change", async () => {
+    const interaction = userEvent.setup()
+    const onChange = vi.fn()
+    function selector(measurementMethod: "estimated" | "provider") {
+      return (
+        <MemoryRouter>
+          <ConversationModelSelector
+            preference={modelPreference}
+            pending={false}
+            contextUsage={{
+              ...modelContextUsage,
+              modelName: "Historical model",
+              measurementMethod,
+            }}
+            onChange={onChange}
+          />
+        </MemoryRouter>
+      )
+    }
+
+    const { rerender } = render(selector("estimated"))
+    await interaction.click(screen.getByLabelText("上下文 155k / 258k（60%）"))
+    const card = await screen.findByRole("dialog", { name: "上下文窗口" })
+    expect(within(card).getByText("Historical model")).toBeVisible()
+    expect(
+      within(card).getByText(i18n.t("usage.measurementMethods.estimated"))
+    ).toBeVisible()
+
+    rerender(selector("provider"))
+    expect(
+      within(card).getByText(i18n.t("usage.measurementMethods.provider"))
+    ).toBeVisible()
+    expect(
+      within(card).queryByText(i18n.t("usage.measurementMethods.estimated"))
+    ).not.toBeInTheDocument()
+  })
+
   it("shows the usage tooltip on hover", async () => {
     const interaction = userEvent.setup()
     render(

@@ -31,6 +31,34 @@ describe("segmented tabs", () => {
     )
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Second module")
   })
+  it("renders secondary underline tabs with a compact track", async () => {
+    const user = userEvent.setup()
+    render(
+      <Tabs defaultValue="first">
+        <TabsList variant="subnavigation" aria-label="Scopes">
+          <TabsTrigger value="first">First</TabsTrigger>
+          <TabsTrigger value="second">Second</TabsTrigger>
+        </TabsList>
+        <TabsContent value="first">First scope</TabsContent>
+        <TabsContent value="second">Second scope</TabsContent>
+      </Tabs>
+    )
+    const tabList = screen.getByRole("tablist", { name: "Scopes" })
+    expect(tabList).toHaveAttribute("data-variant", "subnavigation")
+    expect(tabList).toHaveClass(
+      "w-full",
+      "gap-5",
+      "border-b",
+      "group-data-horizontal/tabs:min-h-9"
+    )
+    await user.click(screen.getByRole("tab", { name: "Second" }))
+    expect(screen.getByRole("tab", { name: "Second" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Second scope")
+  })
+
   it.each(["horizontal", "vertical"] as const)(
     "preserves %s keyboard selection without activating disabled segments",
     async (orientation) => {

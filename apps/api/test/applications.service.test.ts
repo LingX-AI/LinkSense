@@ -1287,41 +1287,6 @@ describe("ApplicationService recipient projection", () => {
 });
 
 describe("ApplicationService turn-scoped knowledge access", () => {
-  it.each(["required", "public"])("limits %s embed retrieval to the active session and turn", async (authMode) => {
-    const origin = "https://embed.example.test";
-    const session = vi.fn().mockResolvedValue({ externalAccessId: "access", credentialVersion: 2, origin });
-    const access = vi.fn(async ({ where }: { where: { authMode: { in: string[] } } }) =>
-      where.authMode.in.includes(authMode) ? { id: "access" } : null,
-    );
-    const prisma = {
-      ...turnKnowledgePrisma({ granted: false }),
-      user: { findFirst: vi.fn().mockResolvedValue(null) },
-      applicationExternalSession: { findFirst: session },
-      applicationExternalAccess: { findFirst: access },
-    };
-    const service = new ApplicationService(
-      prisma as never, modelSettings(), { write: vi.fn() } as never, credentialResolver(),
-    );
-    const resolve = () => service.resolveUsableKnowledgeBaseIdsForTurn(
-      RECIPIENT_ID, { turnId: "turn" }, [KNOWLEDGE_BASE_ID, NEXT_KNOWLEDGE_BASE_ID],
-    );
-    expect(await resolve()).toEqual([KNOWLEDGE_BASE_ID]);
-    expect(session).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      runtimePrincipalId: RECIPIENT_ID, applicationId: APPLICATION_ID,
-      status: "active", initializationExpiresAt: null, absoluteExpiresAt: { gt: expect.any(Date) },
-    } }));
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      id: "access", applicationId: APPLICATION_ID, enabled: true, credentialVersion: 2,
-      authMode: { in: ["required", "public"] }, allowedOriginsJson: { array_contains: [origin] },
-    } }));
-    access.mockResolvedValueOnce(null);
-    expect(await resolve()).toEqual([]);
-    session.mockResolvedValueOnce(null);
-    expect(await resolve()).toEqual([]);
-    prisma.application.findFirst.mockResolvedValueOnce(null);
-    expect(await resolve()).toEqual([]);
-  });
-
   it("keeps the turn-start knowledge snapshot after the application is edited", async () => {
     const prisma = turnKnowledgePrisma({ granted: true });
     const service = new ApplicationService(

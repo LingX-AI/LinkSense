@@ -130,7 +130,7 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(resizeCallbacks.has(header)).toBe(true)
     const positioner = popup.parentElement
     await waitFor(() =>
-      expect(positioner).toHaveStyle("transform: translate(1772px, 60px)")
+      expect(positioner).toHaveStyle("transform: translate(1784px, 60px)")
     )
 
     for (const nextRight of [1100, 1350, 950, 1800, 1100, 1800]) {
@@ -138,7 +138,7 @@ describe("ConversationTaskOverviewPanel", () => {
       act(() => resizeCallbacks.get(header)?.())
       await waitFor(() =>
         expect(positioner).toHaveStyle(
-          `transform: translate(${nextRight - 28}px, 60px)`
+          `transform: translate(${nextRight - 16}px, 60px)`
         )
       )
       expect(screen.getByRole("region", { name: "会话侧栏" })).toBe(popup)
@@ -153,7 +153,7 @@ describe("ConversationTaskOverviewPanel", () => {
     })
     await waitFor(() =>
       expect(reopenedPopup.parentElement).toHaveStyle(
-        "transform: translate(1422px, 60px)"
+        "transform: translate(1434px, 60px)"
       )
     )
     expect(resizeCallbacks.has(header)).toBe(true)
@@ -180,7 +180,12 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(downloads).toHaveLength(2)
     expect(links).toHaveLength(2)
     const panel = screen.getByRole("region", { name: "会话侧栏" })
-    expect(panel).toHaveClass("w-72", "p-3", "gap-3", "rounded-card")
+    expect(panel).toHaveClass(
+      "conversation-task-overview",
+      "p-3",
+      "gap-3",
+      "rounded-card"
+    )
     for (const name of ["产出文件", "来源"]) {
       const group = within(panel).getByRole("region", { name })
       expect(within(group).getByText("2")).toHaveClass("text-xs", "font-normal")
@@ -408,18 +413,83 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(appStyles).not.toContain("--app-task-overview-shadow: 0 0 28px")
   })
 
-  it("keeps the conversation independent of breakpoint-dependent overlay lanes", () => {
-    expect(appStyles).not.toContain("--conversation-task-overview-lane-width")
-    expect(appStyles).not.toContain("--conversation-task-overview-shift-x")
-    expect(appStyles).not.toContain(
-      '.conversation-workspace[data-task-overview-open="true"]'
+  it("reserves space for the fixed rail inside the conversation scroller", () => {
+    expect(appStyles).toContain("--app-task-overview-width: 304px;")
+    expect(appStyles).toMatch(
+      /@container conversation-workspace \(width >= 648px\)\s*\{\s*\.conversation-workspace\[data-task-overview-open="true"\]\s*>\s*\.conversation-scroll\s*\{[^}]*padding-inline-end:\s*var\(--conversation-task-overview-inline-space\);/u
     )
-    expect(appStyles).not.toContain(
-      "@container conversation-workspace (min-width: 87rem)"
+    expect(appStyles).toMatch(
+      /@container conversation-workspace \(width < 648px\)\s*\{\s*\.conversation-task-overview\s*\{\s*height:\s*var\(--conversation-task-overview-stack-height\);/u
     )
-    expect(appStyles).not.toContain(
-      "@container conversation-workspace (max-width: 87rem)"
+  })
+
+  it("shows the conversation Agent icon beside the Context heading", async () => {
+    render(
+      <ConversationTaskOverviewPanel
+        events={[]}
+        files={[artifact]}
+        harness="pi"
+        contextUsage={{
+          turnId: "turn-1",
+          usedTokens: 600_000,
+          modelContextWindow: 1_000_000,
+        }}
+        onDownload={vi.fn()}
+      />
     )
+
+    const panel = await screen.findByRole("region", { name: "会话侧栏" })
+    const contextButton = within(panel).getByRole("button", { name: "上下文" })
+    const icon = within(contextButton).getByRole("img", {
+      name: "会话 Agent · Pi",
+    })
+    expect(icon).toHaveAttribute("src", "/provider-logos/pi.svg")
+    expect(icon).toHaveAttribute("title", "会话 Agent · Pi")
+    expect(icon).toHaveAttribute("width", "20")
+    expect(icon).toHaveAttribute("height", "20")
+    expect(icon.title).toBe("会话 Agent · Pi")
+  })
+
+  it("shows harness context usage from the projected breakdown without native events", async () => {
+    render(
+      <ConversationTaskOverviewPanel
+        events={[]}
+        files={[]}
+        harness="pi"
+        contextUsage={{
+          turnId: null,
+          usedTokens: 52_000,
+          modelContextWindow: 200_000,
+        }}
+        contextBreakdown={{
+          turnId: null,
+          usedTokens: 52_000,
+          modelContextWindow: null,
+          inputTokens: 40_000,
+          cachedInputTokens: 10_000,
+          outputTokens: 12_000,
+          reasoningOutputTokens: 2_000,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+
+    const panel = await screen.findByRole("region", { name: "会话侧栏" })
+    expect(within(panel).getByText("26% 已用")).toBeVisible()
+    expect(
+      within(panel).getByRole("img", { name: "会话 Agent · Pi" })
+    ).toBeInTheDocument()
+    for (const key of [
+      "tokenInput",
+      "tokenCachedInput",
+      "tokenOutput",
+      "tokenReasoning",
+      "freeSpace",
+    ] as const) {
+      expect(
+        within(panel).getByText(i18n.t(`conversation.taskOverview.${key}`))
+      ).toBeVisible()
+    }
   })
 
   it("hides the subagent section when no subagents were used", async () => {
@@ -609,15 +679,19 @@ describe("ConversationTaskOverviewPanel", () => {
     })
     await user.click(collapseContext)
     expect(collapseContext).toHaveAttribute("aria-expanded", "false")
-    expect(
-      within(panel).getByText(
-        i18n.t("conversation.taskOverview.contextCollapsedSummary", {
-          used: formatCompactTokenCount(600_000, "zh-CN"),
-          total: formatCompactTokenCount(1_000_000, "zh-CN"),
-          percent: 60,
-        })
-      )
-    ).toBeVisible()
+    const collapsedSummary = i18n.t(
+      "conversation.taskOverview.contextCollapsedSummary",
+      {
+        used: formatCompactTokenCount(600_000, "zh-CN"),
+        total: formatCompactTokenCount(1_000_000, "zh-CN"),
+        percent: 60,
+      }
+    )
+    const agentLabel = i18n.t("conversation.agentLabel", { agent: "Codex" })
+    expect(within(panel).getByText(collapsedSummary)).toBeVisible()
+    expect(collapseContext).toHaveAccessibleDescription(
+      `${agentLabel} ${collapsedSummary}`
+    )
     expect(
       within(panel).queryByText(i18n.t("conversation.taskOverview.tokenInput"))
     ).toBeNull()
@@ -634,13 +708,20 @@ describe("ConversationTaskOverviewPanel", () => {
   })
 
   it.each(supportedLanguages)(
-    "localizes file details and group labels in %s",
+    "localizes file details, group labels, and token totals in %s",
     async (language) => {
       await i18n.changeLanguage(language)
       render(
         <ConversationTaskOverviewPanel
           events={[]}
           files={[artifact]}
+          contextUsage={{
+            turnId: null,
+            usedTokens: 52_000,
+            modelContextWindow: null,
+            modelName: "Historical model",
+            measurementMethod: "estimated",
+          }}
           onDownload={vi.fn()}
         />
       )
@@ -653,6 +734,13 @@ describe("ConversationTaskOverviewPanel", () => {
       expect(
         within(panel).getByText(i18n.t("conversation.taskOverview.sources"))
       ).toBeVisible()
+      expect(within(panel).getByText(i18n.t("usage.totalTokens"))).toBeVisible()
+      expect(
+        within(panel).queryByText("Historical model")
+      ).not.toBeInTheDocument()
+      expect(
+        within(panel).queryByText(i18n.t("usage.measurementMethods.estimated"))
+      ).not.toBeInTheDocument()
       expect(
         within(panel).getByText(
           `PDF · ${formatFileSize(artifact.size, language)}`.replace(

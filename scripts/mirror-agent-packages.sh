@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run on the protected GitHub Actions runner, using the published release as the source of truth.
+# Run by the release actor from a repository checkout after downloading the
+# published release assets; the published release is the source of truth.
 set -euo pipefail
 : "${OSS_BUCKET:?}" "${OSS_ACCESS_KEY_ID:?}" "${OSS_ACCESS_KEY_SECRET:?}" "${RUNNER_TEMP:?}"
 export -n OSS_BUCKET OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET

@@ -20,7 +20,7 @@ import {
   richOutputResourceFiles,
   richOutputResourceMarkdown,
 } from "./support/rich-output-fixture"
-import type { ConversationFile } from "../src/api/contracts"
+import type { Conversation, ConversationFile } from "../src/api/contracts"
 import { agentRuntimeFixture } from "../src/features/admin/agent-runtime-fixture"
 
 import {
@@ -1536,13 +1536,15 @@ test("catalog scope follows the Figma geometry and installed rows remain continu
     await page.goto("/capabilities?section=application&scope=personal")
     const list = page.getByRole("tablist", { name: "应用范围" })
     const indicator = list.locator('[data-slot="tabs-indicator"]')
-    await expect(list).toHaveCSS("height", "40px")
-    await expect(list).toHaveCSS("padding", "4px")
-    await expect(list.getByRole("tab").first()).toHaveCSS("height", "32px")
-    await expect(indicator).toHaveCSS("border-radius", "6px")
+    await expect(list).toHaveCSS("height", "37px")
+    await expect(list).toHaveCSS("padding-block", "0px")
+    await expect(list).toHaveCSS("padding-inline-start", "0px")
+    await expect(list.getByRole("tab").first()).toHaveCSS("height", "36px")
+    await expect(indicator).toHaveCSS("height", "2px")
+    await expect(indicator).toHaveCSS("border-radius", "0px")
     await expect(indicator).toHaveCSS(
       "background-color",
-      theme === "light" ? "rgb(233, 241, 255)" : "rgb(41, 51, 71)"
+      theme === "light" ? "rgb(8, 116, 255)" : "rgb(139, 182, 255)"
     )
     const [frames] = await Promise.all([
       list.evaluate(async (list) => {
@@ -1588,7 +1590,11 @@ test("catalog scope follows the Figma geometry and installed rows remain continu
 
     await page.goto("/capabilities?section=skill&scope=personal")
     const scope = page.getByRole("tablist", { name: "内容范围" })
-    await expect(scope).toHaveCSS("height", "40px")
+    await expect(scope).toHaveCSS("height", "37px")
+    await expect(scope.locator('[data-slot="tabs-indicator"]')).toHaveCSS(
+      "height",
+      "2px"
+    )
     const rows = page.locator(
       ".capability-center-installed-grid .capability-library-row"
     )
@@ -1866,38 +1872,47 @@ test("remaining workspace states preserve retries, MCP rows and release review e
   }
 })
 
-test("a delayed new-task route preserves an already opened account menu", async ({
-  page,
-}) => {
-  let release!: () => void
-  const ready = new Promise<void>((resolve) => {
-    release = resolve
+for (const dismissBeforeLoad of [false, true]) {
+  test(`a delayed new-task route preserves account menu focus when Escape is pressed ${dismissBeforeLoad ? "before" : "after"} the workspace loads`, async ({
+    page,
+  }) => {
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let requested = false
+    await page.route("**/assets/conversation-pages-*.js", async (route) => {
+      requested = true
+      await ready
+      await route.continue()
+    })
+    try {
+      await page.goto("/conversations/new", { waitUntil: "domcontentloaded" })
+      await expect.poll(() => requested).toBe(true)
+      const account = page.getByRole("button", { name: "Eli", exact: true })
+      const menu = page.getByRole("menu", { name: "Eli", exact: true })
+      await account.press("Enter")
+      await expect(menu.getByRole("menuitem").first()).toBeFocused()
+      if (dismissBeforeLoad) {
+        await page.keyboard.press("Escape")
+        await expect(account).toBeFocused()
+      }
+      release()
+      await expect(
+        page.getByRole("textbox", { name: "任务输入框" })
+      ).toBeVisible()
+      if (!dismissBeforeLoad) {
+        await expect(menu.getByRole("menuitem").first()).toBeFocused()
+        await page.keyboard.press("Escape")
+      }
+      await expect(account).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(menu.getByRole("menuitem").first()).toBeFocused()
+    } finally {
+      release()
+    }
   })
-  let requested = false
-  await page.route("**/assets/conversation-pages-*.js", async (route) => {
-    requested = true
-    await ready
-    await route.continue()
-  })
-  try {
-    await page.goto("/conversations/new", { waitUntil: "domcontentloaded" })
-    await expect.poll(() => requested).toBe(true)
-    const account = page.getByRole("button", { name: "Eli", exact: true })
-    await account.press("Enter")
-    const menu = page.getByRole("menu", { name: "Eli", exact: true })
-    await expect(menu).toBeVisible()
-    await expect(menu.getByRole("menuitem").first()).toBeFocused()
-    release()
-    await expect(
-      page.getByRole("textbox", { name: "任务输入框" })
-    ).toBeVisible()
-    await expect(menu).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(account).toBeFocused()
-  } finally {
-    release()
-  }
-})
+}
 
 test("sidebar groups match the design through hover, keyboard focus, and sorting", async ({
   page,
@@ -1934,16 +1949,16 @@ test("sidebar groups match the design through hover, keyboard focus, and sorting
   await expect(heading).toHaveCSS("height", "28px")
   await expect(sort).toHaveCSS("opacity", "0")
   const row = section.getByRole("link", { name: "Q3 enrollment data" })
-  await expect(row).toHaveCSS("height", "34px")
+  await expect(row).toHaveCSS("height", "32px")
   await expect(
     sidebar.getByRole("link", { name: "Grade 10 syllabus" })
-  ).toHaveCSS("height", "34px")
+  ).toHaveCSS("height", "32px")
   await expect(row.locator("..")).toHaveCSS(
     "background-color",
     "color(srgb 0.0313726 0.454902 1 / 0.06)"
   )
   const navIcon = sidebar.locator('[data-design-icon="automations"]')
-  await expect(navIcon).toHaveCSS("width", "15px")
+  await expect(navIcon).toHaveCSS("width", "14px")
   await expect(navIcon).toHaveCSS("mask-image", /url\(/)
   expect(
     await page
@@ -2348,7 +2363,7 @@ test("design icon controls and selected navigation survive forced colors", async
   ).toHaveCSS("forced-color-adjust", "none")
   await page.keyboard.press("Escape")
   await sidebar.getByRole("link", { name: "应用与工具" }).click()
-  for (const variant of ["navigation", "segmented"]) {
+  for (const variant of ["navigation", "subnavigation"]) {
     const list = page.locator(`[role="tablist"][data-variant="${variant}"]`)
     const selected = list.getByRole("tab", { selected: true })
     const inactive = list.getByRole("tab", { selected: false }).first()
@@ -2392,6 +2407,8 @@ test("application segments remain reachable by keyboard at 390px", async ({
 
   await page.keyboard.press("End")
   await expect(center).toBeFocused()
+  await expect(center).toBeInViewport({ ratio: 1 })
+  await expect(center).toHaveCSS("outline-offset", "-1px")
   await page.keyboard.press("Space")
   await expect(center).toHaveAttribute("aria-selected", "true")
   await expect(center).toBeInViewport({ ratio: 1 })
@@ -3448,17 +3465,19 @@ async function expectTaskHomeLayout(page: Page): Promise<void> {
       const welcome = workspace.querySelector(".conversation-welcome")
       const composer = workspace.querySelector(".composer-shell")
       const column = workspace.querySelector(".conversation-column")
+      const scroller = workspace.querySelector(".conversation-scroll")
       const attribution = workspace.querySelector(".conversation-attribution")
-      if (!welcome || !composer || !column)
+      if (!welcome || !composer || !column || !scroller)
         throw new Error("Expected the task home and composer")
-      const transform = getComputedStyle(column).transform
+      const { left, right } = scroller.getBoundingClientRect()
+      const railSpace = Number.parseFloat(
+        getComputedStyle(scroller).paddingInlineEnd
+      )
       return {
-        workspace: workspace.getBoundingClientRect().toJSON(),
+        readingCenter: (left + right - railSpace) / 2,
         column: column.getBoundingClientRect().toJSON(),
         welcome: welcome.getBoundingClientRect().toJSON(),
         composer: composer.getBoundingClientRect().toJSON(),
-        // The content column shifts left when the task overview lane opens.
-        transformShift: transform === "none" ? 0 : new DOMMatrix(transform).m41,
         attribution: attribution?.getClientRects().length
           ? attribution.getBoundingClientRect().toJSON()
           : null,
@@ -3473,13 +3492,7 @@ async function expectTaskHomeLayout(page: Page): Promise<void> {
     Math.abs(layout.welcome.right - layout.composer.right)
   ).toBeLessThanOrEqual(1)
   const columnCenter = (layout.column.left + layout.column.right) / 2
-  expect(
-    Math.abs(
-      columnCenter -
-        (layout.workspace.left + layout.workspace.right) / 2 -
-        layout.transformShift
-    )
-  ).toBeLessThanOrEqual(1)
+  expect(Math.abs(columnCenter - layout.readingCenter)).toBeLessThanOrEqual(1)
   expect(
     Math.abs((layout.composer.left + layout.composer.right) / 2 - columnCenter)
   ).toBeLessThanOrEqual(1)
@@ -3565,13 +3578,13 @@ for (const viewport of [
       await expect(page.getByRole("navigation", { name: "个人" })).toBeVisible()
       await expect(
         page.getByRole("link", { name: "常规", exact: true })
-      ).toHaveCSS("height", "40px")
+      ).toHaveCSS("height", "32px")
       await page.keyboard.press("Escape")
       await expect(navigation).toHaveAttribute("aria-expanded", "false")
     } else {
       await expect(
         page.getByRole("link", { name: "常规", exact: true })
-      ).toHaveCSS("height", "40px")
+      ).toHaveCSS("height", "32px")
       await page.getByRole("textbox", { name: "搜索设置" }).fill("安全")
       await expect(page.getByRole("link", { name: /安全/ })).toBeVisible()
       await expect(page.getByRole("link", { name: /个人资料/ })).toHaveCount(0)
@@ -3780,12 +3793,14 @@ test("account menu follows keyboard dismissal and routes to standalone settings"
 }) => {
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto("/conversations/new")
+  await expect(page.getByRole("textbox", { name: "任务输入框" })).toBeFocused()
   const accountTrigger = page.getByRole("button", { name: "Eli", exact: true })
   await accountTrigger.focus()
   await page.keyboard.press("Enter")
   const menu = page.getByRole("menu")
   const settingsItem = menu.getByRole("menuitem", { name: "设置" })
   await expect(settingsItem).toBeVisible()
+  await expect(menu.getByRole("menuitem").first()).toBeFocused()
   await expect(menu.getByRole("menuitem", { name: "管理中心" })).toHaveCount(0)
   await expect(menu.getByRole("menuitem", { name: "个人设置" })).toHaveCount(0)
   await expect(menu.getByRole("menuitem", { name: "个人凭据" })).toHaveCount(0)
@@ -3812,6 +3827,20 @@ test("account menu follows keyboard dismissal and routes to standalone settings"
   ).toBeVisible()
 })
 
+test("a pointer press outside the account menu focuses the task input", async ({
+  page,
+}) => {
+  await page.goto("/conversations/new")
+  const composer = page.getByRole("textbox", { name: "任务输入框" })
+  await expect(composer).toBeFocused()
+  await page.getByRole("button", { name: "Eli", exact: true }).click()
+  const menu = page.getByRole("menu", { name: "Eli", exact: true })
+  await expect(menu).toBeVisible()
+  await composer.click()
+  await expect(menu).toBeHidden()
+  await expect(composer).toBeFocused()
+})
+
 test("clicking the account-menu quota opens personal quota usage", async ({
   page,
 }) => {
@@ -3825,6 +3854,40 @@ test("clicking the account-menu quota opens personal quota usage", async ({
     page.getByRole("heading", { level: 1, name: "额度使用" })
   ).toBeVisible()
   await expect(page.getByRole("menu")).toHaveCount(0)
+})
+
+test.describe("touch navigation", () => {
+  test.use({ hasTouch: true })
+
+  test("keeps 40px navigation targets and restores account focus inside the drawer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto("/conversations/new")
+    await page.getByRole("button", { name: "打开导航", exact: true }).tap()
+    const drawer = page.getByRole("dialog", { name: "LinkSense" })
+    for (const name of ["新任务", "自动化"]) {
+      await expect(drawer.getByRole("link", { name, exact: true })).toHaveCSS(
+        "height",
+        "40px"
+      )
+    }
+    const account = drawer.getByRole("button", { name: "Eli", exact: true })
+    const menu = page.getByRole("menu", { name: "Eli", exact: true })
+    await account.press("Enter")
+    await expect(menu.getByRole("menuitem").first()).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(menu).toBeHidden()
+    await expect(account).toBeFocused()
+
+    await account.tap()
+    await menu.getByRole("menuitem", { name: "设置" }).tap()
+    await expect(page).toHaveURL(/\/settings\/general$/u)
+    await page.getByRole("button", { name: "设置导航" }).tap()
+    await expect(
+      page.getByRole("link", { name: "常规", exact: true })
+    ).toHaveCSS("height", "40px")
+  })
 })
 
 test("200 percent zoom keeps settings controls available without page overflow", async ({
@@ -4092,11 +4155,7 @@ test("workspace labels and icons scale together without shrinking their rows", a
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  for (const [fontSize, labelSize, iconSize] of [
-    ["12", "11px", "13px"],
-    ["14", "13px", "15px"],
-    ["18", "17px", "19px"],
-  ]) {
+  for (const fontSize of ["12", "14", "18"]) {
     await page.goto("/settings/appearance")
     await page.getByRole("spinbutton", { name: "UI 字号" }).fill(fontSize)
     await page.goto("/conversations/new")
@@ -4105,12 +4164,12 @@ test("workspace labels and icons scale together without shrinking their rows", a
       const link = sidebar.getByRole("link", { name, exact: true })
       await expect(link.getByText(name, { exact: true })).toHaveCSS(
         "font-size",
-        labelSize
+        `${fontSize}px`
       )
-      await expect(link).toHaveCSS("height", "34px")
+      await expect(link).toHaveCSS("height", "32px")
       const icon = link.locator("[data-design-icon]")
-      await expect(icon).toHaveCSS("width", iconSize)
-      await expect(icon).toHaveCSS("height", iconSize)
+      await expect(icon).toHaveCSS("width", `${fontSize}px`)
+      await expect(icon).toHaveCSS("height", `${fontSize}px`)
     }
   }
 })
@@ -4323,7 +4382,7 @@ test("navigation, menus, and tabs preserve the design typography hierarchy", asy
       (element) => element.scrollWidth > element.clientWidth
     )
   ).toBe(true)
-  await expect(recentTaskLink).toHaveCSS("min-height", "34px")
+  await expect(recentTaskLink).toHaveCSS("min-height", "32px")
   await expect(recentTask.locator("time")).toHaveCount(0)
   await expect(taskStatus).toBeVisible()
   await expect(taskStatus).toHaveCSS("opacity", "1")
@@ -4379,8 +4438,8 @@ test("navigation, menus, and tabs preserve the design typography hierarchy", asy
   await expect(generalLink.locator("span")).toHaveCount(1)
   await expect(generalLink.locator("span")).toHaveCSS("font-weight", "400")
   await expect(generalLink).toHaveCSS("font-size", "14px")
-  await expect(generalLink).toHaveCSS("min-height", "40px")
-  await expect(generalLink).toHaveCSS("height", "40px")
+  await expect(generalLink).toHaveCSS("min-height", "32px")
+  await expect(generalLink).toHaveCSS("height", "32px")
   for (const description of [
     "界面语言",
     "姓名和头像",
@@ -5034,15 +5093,15 @@ test("user message editor uses a shorter borderless light surface", async ({
   expect(editorSurfaceBox!.height).toBeLessThanOrEqual(140)
 })
 
-test("task overview preserves message actions without moving the conversation", async ({
+test("session rail leaves room for messages and keeps the scrollbar at the workspace edge", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000005"
-  await mockEditableConversation(page, conversationId, 750)
+  await mockEditableConversation(page, conversationId, { responseDelayMs: 750 })
   await page.addInitScript(() => {
     window.localStorage.setItem("linksense.taskOverviewOpen", "false")
   })
-  await page.setViewportSize({ width: 1672, height: 900 })
+  await page.setViewportSize({ width: 1696, height: 900 })
   await page.goto(`/conversations/${conversationId}`)
 
   const workspace = page.locator(".conversation-workspace")
@@ -5053,7 +5112,10 @@ test("task overview preserves message actions without moving the conversation", 
   const openOverviewButton = topBar.getByRole("button", {
     name: "打开会话侧栏",
   })
-  await expect(workspace).toHaveCSS("width", "1400px")
+  const closeOverviewButton = topBar.getByRole("button", {
+    name: "关闭会话侧栏",
+  })
+  await expect(workspace).toHaveCSS("width", "1424px")
   await expect(openOverviewButton).toBeVisible()
   await expect(composer).toBeVisible()
 
@@ -5071,9 +5133,33 @@ test("task overview preserves message actions without moving the conversation", 
   }
   const closedLayout = await measureHorizontalLayout()
 
+  const expectRoomForOverview = async () => {
+    await expect(overview).toHaveCSS("width", "304px")
+    await expect
+      .poll(() =>
+        overview.evaluate((rail) => {
+          const workspace = rail.closest(".conversation-workspace")
+          const scroller = workspace?.querySelector(".conversation-scroll")
+          const chat = workspace?.querySelectorAll(
+            ".conversation-column, .composer-shell"
+          )
+          if (!workspace || !scroller || chat?.length !== 2) return false
+          const scrollRight = scroller.getBoundingClientRect().right
+          const workspaceRight = workspace.getBoundingClientRect().right
+          const railLeft = rail.getBoundingClientRect().left
+          return (
+            Math.abs(scrollRight - workspaceRight) <= 1 &&
+            [...chat].every(
+              (element) => element.getBoundingClientRect().right <= railLeft
+            )
+          )
+        })
+      )
+      .toBe(true)
+  }
+
   await openOverviewButton.click()
-  await expect(overview).toBeVisible()
-  expect(await measureHorizontalLayout()).toEqual(closedLayout)
+  await expectRoomForOverview()
 
   const firstUserMessage = page
     .getByRole("article", { name: "用户消息" })
@@ -5084,7 +5170,7 @@ test("task overview preserves message actions without moving the conversation", 
     firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
   ).toBeVisible()
 
-  await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
+  await closeOverviewButton.click()
   await expect(overview).toHaveCount(0)
   expect(await measureHorizontalLayout()).toEqual(closedLayout)
 
@@ -5119,14 +5205,135 @@ test("task overview preserves message actions without moving the conversation", 
 
     const compactClosedLayout = await measureHorizontalLayout()
     await openOverviewButton.click()
-    await expect(overview).toBeVisible()
-    expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
+    await expectRoomForOverview()
     await firstUserMessage.hover()
     await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
     await expect(
       firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
     ).toBeVisible()
+    await closeOverviewButton.click()
+    await expect(overview).toHaveCount(0)
+    expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
   }
+})
+
+test("session rail keeps context labels readable across window widths", async ({
+  page,
+}) => {
+  const conversationId = "30000000-0000-4000-8000-000000000006"
+  const model = "deepseek-v4.1-flash"
+  await mockEditableConversation(page, conversationId, {
+    ai_harness: "claude",
+    model_context_usage: {
+      model,
+      measurement_method: "provider",
+      used_tokens: 22_141,
+      model_context_window: null,
+      updated_at: NOW,
+      input_tokens: 22_000,
+      cached_input_tokens: 0,
+      output_tokens: 141,
+      reasoning_output_tokens: 119,
+    },
+  })
+  await page.route("**/api/v1/auth/refresh", (route) =>
+    ok(route, createE2EAuthSession("en-US"))
+  )
+  await page.route("**/api/v1/me", (route) =>
+    ok(route, { ...ADMIN, language: "en-US", preferred_locale: "en-US" })
+  )
+  await page.route(
+    `**/api/v1/conversations/${conversationId}/model-preference`,
+    (route) =>
+      ok(route, {
+        configured: true,
+        models: [
+          {
+            id: model,
+            display_name: "DeepSeek-V4.1-Flash",
+            enabled: true,
+            context_window: 1_000_000,
+            supported_reasoning_efforts: ["medium"],
+            default_reasoning_effort: "medium",
+          },
+        ],
+        default_model: model,
+        selected_model: model,
+        selected_reasoning_effort: "medium",
+      })
+  )
+  await page.route(
+    `**/api/v1/conversations/${conversationId}/sources`,
+    (route) => ok(route, { items: [] })
+  )
+  await page.addInitScript(() => {
+    window.localStorage.setItem("linksense.taskOverviewOpen", "false")
+  })
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.goto(`/conversations/${conversationId}`)
+  await page.getByRole("button", { name: "Open session rail" }).click()
+
+  const rail = page.getByRole("region", { name: "Session rail" })
+  const context = rail.getByRole("region", { name: "Context" })
+  const labels = context.getByText(
+    /^(Input|Cached input|Output|Reasoning|Free space)$/u
+  )
+  const usageSummary = context.getByText(/^(2% used|22\.1k \/ 1M)$/u)
+  await expect(rail.getByText("No sources yet")).toBeVisible()
+  await expect(labels).toHaveCount(5)
+  await expect(usageSummary).toHaveCount(2)
+  await expect(context.getByText("DeepSeek-V4.1-Flash")).toHaveCount(0)
+  await expect(context.getByText("Provider reported")).toHaveCount(0)
+
+  for (const width of [1360, 1440, 1800, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(rail).toHaveCSS("width", "304px")
+    await expect(rail).toBeInViewport({ ratio: 1 })
+    await expect
+      .poll(() =>
+        labels.evaluateAll((elements) =>
+          elements.every((label) => label.scrollWidth <= label.clientWidth + 1)
+        )
+      )
+      .toBe(true)
+    await expect
+      .poll(() =>
+        usageSummary.evaluateAll((elements) =>
+          elements.every(
+            (value) =>
+              value.clientHeight <=
+              Number.parseFloat(getComputedStyle(value).lineHeight) + 1
+          )
+        )
+      )
+      .toBe(true)
+  }
+
+  await expect
+    .poll(() =>
+      rail.evaluate((element) => {
+        const scroller = element
+          .closest(".conversation-workspace")
+          ?.querySelector(".conversation-scroll")
+        return (
+          scroller !== null &&
+          scroller !== undefined &&
+          scroller.getBoundingClientRect().top >= element.getBoundingClientRect().bottom
+        )
+      })
+    )
+    .toBe(true)
+  await expect(
+    page.getByRole("textbox", { name: "Task composer" })
+  ).toBeVisible()
+
+  const disclosure = context.getByRole("button", { name: "Context" })
+  await disclosure.click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(context.getByText("22.1k / 1M (2%)")).toBeVisible()
+  await expect(labels).toHaveCount(0)
+  await disclosure.click()
+  await expect(labels).toHaveCount(5)
 })
 
 test("assistant artifact cards use a transparent surface with hover feedback", async ({
@@ -6878,7 +7085,15 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await page.emulateMedia({ reducedMotion })
     await page.goto("/admin/users")
     const list = page.locator("#admin-users-groups-tabs")
+    await expect(list).toHaveCSS("padding", "4px")
     await expect(list.locator('[data-slot="tabs-indicator"]')).toBeVisible()
+    const tabPositions = await list.evaluate((track) => {
+      const left = track.getBoundingClientRect().left
+      return Array.from(
+        track.querySelectorAll('[role="tab"]'),
+        (tab) => tab.getBoundingClientRect().left - left
+      )
+    })
     await page.addStyleTag({
       content:
         '#admin-users-groups-tabs:has(> [role="tab"]:nth-child(2)[aria-selected="true"]) { margin-top: 120px; }',
@@ -6931,10 +7146,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       })(),
     ])
     await expect(page).toHaveURL(/\/admin\/groups$/u)
-    const first = frames[0]
     const last = frames.at(-1)
-    if (first === undefined || last === undefined)
-      throw new Error("Missing route animation frames")
+    if (!last) throw new Error("Missing route animation frames")
     expect(frames.length).toBeGreaterThanOrEqual(30)
     expect(frames.filter((frame) => !frame.inBounds)).toEqual([])
     expect(frames.every((frame) => Math.abs(frame.y - last.y) < 1)).toBe(true)
@@ -6950,9 +7163,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         Math.min(...frames.map((frame) => frame.listY))
     ).toBeGreaterThan(80)
     expect(
-      frames.some(
-        (frame) =>
-          Math.abs(frame.x - first.x) > 2 && Math.abs(frame.x - last.x) > 2
+      frames.some(({ x }) =>
+        tabPositions.every((position) => Math.abs(x - position) > 2)
       )
     ).toBe(reducedMotion === "no-preference")
   })
@@ -6984,7 +7196,12 @@ async function expectNoHorizontalOverflow(page: Page) {
 async function mockEditableConversation(
   page: Page,
   conversationId: string,
-  responseDelayMs = 0
+  {
+    responseDelayMs = 0,
+    ...details
+  }: Pick<Conversation, "ai_harness" | "model_context_usage"> & {
+    responseDelayMs?: number
+  } = {}
 ) {
   const turnId = `turn-edit-${conversationId}`
   await page.route(
@@ -7008,6 +7225,7 @@ async function mockEditableConversation(
         project_id: null,
         execution_status: "completed",
         updated_at: NOW,
+        ...details,
       },
       draft: null,
       messages: [

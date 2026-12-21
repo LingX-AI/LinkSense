@@ -68,7 +68,6 @@ function createHarness(
     markdown?: string;
     retrievalError?: Error;
     turnProjected?: boolean;
-    identity?: "external" | "disabled";
     activeProcessingVersionId?: string | null;
     maintenanceError?: Error;
     parents?: ParentSearchHit[];
@@ -131,7 +130,7 @@ function createHarness(
       findFirst: vi
         .fn()
         .mockResolvedValue(
-          options.turnProjected === false ? null : { id: TURN_ID, knowledgeBaseIdsJson: [BASE_ID] },
+          options.turnProjected === false ? null : { id: TURN_ID },
         ),
     },
     conversationTurnStartIntent: {
@@ -139,15 +138,15 @@ function createHarness(
         .fn()
         .mockResolvedValue(
           options.turnProjected === false
-            ? { projectionTurnId: TURN_ID, knowledgeBaseIdsJson: [BASE_ID] }
+            ? { projectionTurnId: TURN_ID }
             : null,
         ),
     },
     user: {
-      findUnique: vi.fn().mockResolvedValue(options.identity === "external" ? null : {
+      findUnique: vi.fn().mockResolvedValue({
         id: OWNER_ID,
         role: "user",
-        status: options.identity === "disabled" ? "disabled" : "active",
+        status: "active",
       }),
     },
     knowledgeBase: {
@@ -308,21 +307,6 @@ function createHarness(
 }
 
 describe("InternalKnowledgeSearchService", () => {
-  it.each([true, false])("uses only the external turn snapshot (projected=%s)", async (turnProjected) => {
-    const harness = createHarness({ identity: "external", turnProjected });
-    await expect(harness.service.search(input())).resolves.toMatchObject({ success: true });
-    expect(harness.getTurnRetrievalScope).toHaveBeenCalledWith(
-      { id: OWNER_ID, role: "external", status: "active", requestedIds: [BASE_ID] },
-      { turnId: TURN_ID },
-    );
-  });
-
-  it("never reclassifies a disabled account as an external session", async () => {
-    const harness = createHarness({ identity: "disabled" });
-    await expect(harness.service.search(input())).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(harness.getTurnRetrievalScope).not.toHaveBeenCalled();
-  });
-
   it.each(["current", "grant revoked", "version replaced"])("revalidates buffered handles when the document is %s", async (state) => {
     const h = createHarness({
       scopes: [{

@@ -77,7 +77,7 @@ export const conversation = {
   clearArchivedSuccess: "{{count}} tâches archivées effacées.",
   searchTitle: "Rechercher",
   searchPlaceholder:
-    "Rechercher des titres, messages, pièces jointes, fichiers, plugins ou compétences…",
+    "Rechercher des tâches, applications, connaissances, automatisations, paramètres…",
   archivedSearchPlaceholder:
     "Rechercher dans les titres, messages ou pièces jointes des tâches archivées…",
   archivedSortLabel: "Trier les tâches archivées",

@@ -85,6 +85,146 @@ function isSupportedUrl(value: string) {
   }
 }
 
+export type ConversationComposerUrlLock = Readonly<{
+  start: number
+  end: number
+}>
+
+function getTextEdit(previousValue: string, nextValue: string) {
+  const maxPrefix = Math.min(previousValue.length, nextValue.length)
+  let prefix = 0
+  while (prefix < maxPrefix && previousValue[prefix] === nextValue[prefix]) {
+    prefix += 1
+  }
+  const maxSuffix = maxPrefix - prefix
+  let suffix = 0
+  while (
+    suffix < maxSuffix &&
+    previousValue[previousValue.length - 1 - suffix] ===
+      nextValue[nextValue.length - 1 - suffix]
+  ) {
+    suffix += 1
+  }
+  return {
+    prefix,
+    end: nextValue.length - suffix,
+    removedEnd: previousValue.length - suffix,
+    delta: nextValue.length - previousValue.length,
+  }
+}
+
+// A pasted URL keeps its highlighted length; characters typed after the paste
+// stay plain text instead of joining the URL token.
+export function getConversationComposerPastedUrlLocks(
+  previousValue: string,
+  nextValue: string
+): readonly ConversationComposerUrlLock[] {
+  const edit = getTextEdit(previousValue, nextValue)
+  if (edit.end <= edit.prefix) return []
+  const insertedValue = nextValue.slice(edit.prefix, edit.end)
+  return getConversationComposerInputSegments(insertedValue)
+    .filter(
+      (
+        segment
+      ): segment is Extract<
+        ConversationComposerInputSegment,
+        { kind: "url" }
+      > => segment.kind === "url"
+    )
+    .map((segment) => ({
+      start: edit.prefix + segment.start,
+      end: edit.prefix + segment.end,
+    }))
+}
+
+export function shiftConversationComposerUrlLocks(
+  locks: readonly ConversationComposerUrlLock[],
+  previousValue: string,
+  nextValue: string
+): readonly ConversationComposerUrlLock[] {
+  if (locks.length === 0 || previousValue === nextValue) return locks
+  const { prefix, removedEnd, delta } = getTextEdit(previousValue, nextValue)
+  const shifted: ConversationComposerUrlLock[] = []
+  for (const lock of locks) {
+    if (prefix >= lock.end) {
+      shifted.push(lock)
+      continue
+    }
+    if (removedEnd <= lock.start) {
+      shifted.push({ start: lock.start + delta, end: lock.end + delta })
+      continue
+    }
+    const keepsPrefix = lock.start < prefix
+    const keepsSuffix = removedEnd < lock.end
+    if (keepsPrefix && keepsSuffix) {
+      shifted.push({ start: lock.start, end: lock.end + delta })
+      continue
+    }
+    if (keepsPrefix) {
+      shifted.push({ start: lock.start, end: prefix })
+      continue
+    }
+    if (keepsSuffix) {
+      shifted.push({ start: removedEnd + delta, end: lock.end + delta })
+    }
+  }
+  return shifted.filter((lock) => lock.end > lock.start)
+}
+
+export function insertSpaceAfterPastedUrl(
+  value: string,
+  caret: number,
+  locks: readonly ConversationComposerUrlLock[]
+): { value: string; caret: number } | undefined {
+  const lastLock = locks.at(-1)
+  if (!lastLock || lastLock.end !== caret) return undefined
+  if (caret < value.length && /\s/u.test(value.charAt(caret))) return undefined
+  return {
+    value: `${value.slice(0, caret)} ${value.slice(caret)}`,
+    caret: caret + 1,
+  }
+}
+
+export function limitConversationComposerUrlSegments(
+  value: string,
+  segments: readonly ConversationComposerInputSegment[],
+  locks: readonly ConversationComposerUrlLock[]
+): readonly ConversationComposerInputSegment[] {
+  if (locks.length === 0) return segments
+  const limited: ConversationComposerInputSegment[] = []
+  for (const segment of segments) {
+    if (segment.kind !== "url") {
+      limited.push(segment)
+      continue
+    }
+    let end = segment.end
+    for (const lock of locks) {
+      if (lock.start >= segment.start && lock.start < end && lock.end < end) {
+        end = lock.end
+      }
+    }
+    if (end >= segment.end) {
+      limited.push(segment)
+      continue
+    }
+    limited.push(
+      {
+        kind: "url",
+        value: value.slice(segment.start, end),
+        start: segment.start,
+        end,
+      },
+      {
+        kind: "text",
+        value: value.slice(end, segment.end),
+        start: end,
+        end: segment.end,
+      }
+    )
+  }
+  return limited
+}
+
 export function getConversationComposerInputSegments(
   value: string
 ): readonly ConversationComposerInputSegment[] {

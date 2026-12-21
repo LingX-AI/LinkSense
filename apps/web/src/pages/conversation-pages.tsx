@@ -185,7 +185,6 @@ import { Separator } from "@/components/ui/separator"
 import { useProjects } from "@/features/projects/project-api"
 import { ApplicationIconDisplay } from "@/features/applications/application-icon"
 import { defaultApplicationIcon } from "@/features/applications/application-icon-default"
-import { ConversationAgentIcon } from "@/components/shell/conversation-agent-icon"
 import { ConversationDevelopmentIcon } from "@/components/shell/conversation-development-icon"
 import {
   type ConversationComposerHandle,
@@ -330,6 +329,7 @@ import {
 } from "@/features/conversations/conversation-refresh-policy"
 import {
   operationAttemptId,
+  pendingOperationId,
   retireOperationId,
   stableOperationId,
 } from "@/features/conversations/operation-id"
@@ -929,6 +929,7 @@ export function ConversationPage({
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
   const pendingOperationRef =
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
+  const pendingAttemptRef = useRef<string | null>(null)
   const planReviewOperationRef =
     useRef<Parameters<typeof stableOperationId>[0]["current"]>(null)
   const composerSubmissionInFlightRef = useRef(false)
@@ -998,10 +999,13 @@ export function ConversationPage({
 
   useEffect(() => {
     if (isNew && surfaceActive && showComposer && !readOnly) {
-      // The lazy workspace can mount after a shell dialog has already taken focus.
+      // The lazy workspace can mount during a shell dialog or account menu interaction.
       if (
-        document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
-      ) return
+        document.activeElement?.closest(
+          '[role="dialog"], [role="alertdialog"], .account-menu, .sidebar-user-button'
+        )
+      )
+        return
       composerRef.current?.focus()
     }
   }, [
@@ -1194,6 +1198,10 @@ export function ConversationPage({
     "model-preference",
     modelPreferenceScope,
   ] as const
+  const requestUsage = conversationQuery.data?.model_context_usage
+  const needsRequestModelWindow =
+    requestUsage?.model !== undefined &&
+    requestUsage.model_context_window === null
   const modelPreferenceQuery = useQuery({
     queryKey: modelPreferenceQueryKey,
     gcTime: 0,
@@ -1208,18 +1216,28 @@ export function ConversationPage({
         }
       ),
     enabled:
-      isNew || (conversationQuery.isSuccess && canSelectConversationModel),
+      isNew ||
+      (conversationQuery.isSuccess &&
+        (canSelectConversationModel || needsRequestModelWindow)),
     placeholderData: isNewTaskPromotion
       ? (previousData) => previousData
       : undefined,
   })
   const rawModelPreference = modelPreferenceQuery.data
+  // Fixed-model tasks may read the catalog for historical context only.
+  const editableModelPreference = canSelectConversationModel
+    ? rawModelPreference
+    : undefined
   // Preserve the account-wide saved preference when changing task Agent.
   const modelPreference = useMemo(
-    () => rawModelPreference
-      ? modelPreferenceForAlternativeHarness(rawModelPreference, activeHarness)
-      : rawModelPreference,
-    [activeHarness, rawModelPreference]
+    () =>
+      editableModelPreference
+        ? modelPreferenceForAlternativeHarness(
+            editableModelPreference,
+            activeHarness
+          )
+        : undefined,
+    [activeHarness, editableModelPreference]
   )
   const modelPreferenceMutation = useMutation({
     mutationFn: async ({
@@ -1709,11 +1727,12 @@ export function ConversationPage({
     scopeKey: isNew ? location.key : (conversationId ?? ""),
     collaborationMode,
     projectId: isNew ? newProjectId : undefined,
-    configurationKey: modelPreferenceQuery.data?.selected_model ?? undefined,
+    configurationKey: editableModelPreference?.selected_model ?? undefined,
     enabled:
       !textOnly &&
       !defaultAgentSelectionRequired &&
       !readOnly &&
+      canSelectConversationModel &&
       !turnExecutionActive &&
       !modelPreferenceMutation.isPending &&
       !modelPreferenceQuery.isPending &&
@@ -1782,6 +1801,16 @@ export function ConversationPage({
 
   const localDraftScope = isNew ? "new" : (conversationId ?? "new")
 
+  const clearAcceptedPendingOperation = useCallback(
+    (keys: readonly (string | null | undefined)[]) => {
+      const pending = pendingOperationRef.current
+      if (!pending || !keys.includes(pending.id)) return
+      pendingOperationRef.current = null
+      pendingAttemptRef.current = null
+    },
+    []
+  )
+
   useLayoutEffect(() => {
     if (!user) return
     const keys = [
@@ -1791,6 +1820,7 @@ export function ConversationPage({
         (request) => request.idempotency_key
       ),
     ]
+    clearAcceptedPendingOperation(keys)
     const acceptedDraft = consumeAcceptedLocalConversationDraft(
       draftStorage,
       user.id,
@@ -1819,6 +1849,7 @@ export function ConversationPage({
       items: [...(draft.taskReferences ?? [])],
     })
   }, [
+    clearAcceptedPendingOperation,
     conversation,
     conversationId,
     isNewTaskPromotion,
@@ -5233,14 +5264,31 @@ export function ConversationPage({
     onMutate: optimisticallyConsumeSubmissionAttachments,
     mutationFn: async (submission: ComposerSubmission) => {
       if (!conversationId) throw new Error("conversation id is required")
-      pendingSubmissionConversationIdRef.current = conversationId
       const targetConversationId = conversationId
-      const idempotencyKey = await stableOperationId(pendingOperationRef, {
-        operation: "pending_create",
-        task_references: submission.taskReferences,
-        conversation_id: targetConversationId,
-        collaboration_mode: submission.collaborationMode,
-      })
+      const turnInput = sideChatTurnInput(submission)
+      const idempotencyKey = await pendingOperationId(
+        pendingOperationRef,
+        pendingAttemptRef,
+        {
+          conversation_id: targetConversationId,
+          collaboration_mode: submission.collaborationMode,
+          turn_input: turnInput,
+          priority_capability_ids: submission.capabilityIds,
+          knowledge_base_ids: submission.knowledgeBaseIds,
+          attachment_ids: submission.attachments.map(
+            (attachment) => attachment.id
+          ),
+        },
+        undefined,
+        user
+          ? readLocalConversationDraft(
+              window.localStorage,
+              user.id,
+              targetConversationId
+            )
+          : undefined
+      )
+      pendingSubmissionConversationIdRef.current = targetConversationId
       if (user)
         writeLocalConversationDraft(
           draftStorage,
@@ -5249,6 +5297,7 @@ export function ConversationPage({
           {
             ...submission,
             idempotencyKey,
+            pendingAttemptId: pendingAttemptRef.current ?? undefined,
           }
         )
       await apiRequest(
@@ -5256,7 +5305,7 @@ export function ConversationPage({
         {
           method: "POST",
           body: {
-            ...sideChatTurnInput(submission),
+            ...turnInput,
             priority_capability_ids: submission.capabilityIds,
             knowledge_base_ids: submission.knowledgeBaseIds,
             collaboration_mode: submission.collaborationMode,
@@ -5270,7 +5319,6 @@ export function ConversationPage({
     },
     onSuccess: async (result, _submission, optimisticAttachmentConsumption) => {
       commitOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
-      composerSubmissionInFlightRef.current = false
       if (user)
         consumeAcceptedLocalConversationDraft(
           draftStorage,
@@ -5278,24 +5326,22 @@ export function ConversationPage({
           result.id,
           [result.idempotencyKey]
         )
-      if (routeConversationIdRef.current !== result.id) {
-        pendingOperationRef.current = null
-        pendingSubmissionConversationIdRef.current = null
-        await refreshConversationList()
-        return
-      }
-      pendingOperationRef.current = null
-      pendingSubmissionConversationIdRef.current = null
+      clearAcceptedPendingOperation([result.idempotencyKey])
       await refreshConversationList()
     },
     onError: (nextError, submission, optimisticAttachmentConsumption) => {
       const targetConversationId = pendingSubmissionConversationIdRef.current
-      composerSubmissionInFlightRef.current = false
-      restoreOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
-      if (routeConversationIdRef.current !== targetConversationId) {
-        pendingSubmissionConversationIdRef.current = null
+      // A detail refresh can confirm this submission before its POST fails.
+      if (targetConversationId && !pendingOperationRef.current) {
+        commitOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
         return
       }
+      restoreOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
+      if (
+        routeConversationIdRef.current !==
+        (targetConversationId ?? conversationId)
+      )
+        return
       setValue((current) => current || submission.input)
       setSelectedCapabilityIds((current) =>
         current.length > 0 ? current : [...submission.capabilityIds]
@@ -5312,6 +5358,10 @@ export function ConversationPage({
             }
       )
       setError(getErrorMessage(nextError, t))
+    },
+    onSettled: () => {
+      // Persist only after the draft text and selections are restored together.
+      composerSubmissionInFlightRef.current = false
       pendingSubmissionConversationIdRef.current = null
     },
   })
@@ -6273,12 +6323,15 @@ export function ConversationPage({
   const modelContextUsage = selectConversationModelContextUsage(
     visibleEvents,
     displayConversation.model_context_usage,
-    modelPreference?.models.find(
-      (model) => model.id === modelPreference.selected_model
-    )?.context_window
+    {
+      models: rawModelPreference?.models ?? [],
+      selected_model: modelPreference?.selected_model ?? null,
+    }
   )
-  const modelContextBreakdown =
-    selectLatestConversationContextBreakdown(visibleEvents)
+  const modelContextBreakdown = selectLatestConversationContextBreakdown(
+    visibleEvents,
+    displayConversation.model_context_usage
+  )
   const changedFileCount = Object.values(
     displayConversation.turn_file_change_counts ?? {}
   ).reduce((total, count) => total + count, 0)
@@ -6617,7 +6670,7 @@ export function ConversationPage({
   // Keep the rail open across the new-task promotion so starting a task does
   // not collapse a workspace the user already had open.
   const taskOverviewVisible =
-    surfaceActive && taskOverviewOpen && !sideChat.open
+    showHeader && surfaceActive && taskOverviewOpen && !sideChat.open
   const composerInstanceId = isNewTaskPromotion
     ? newConversationPlaceholderId
     : displayConversation.id
@@ -6867,9 +6920,6 @@ export function ConversationPage({
         role="banner"
       >
         <div className="conversation-title-actions flex min-w-0 items-center gap-1">
-          {showHeader && !defaultAgentSelectionRequired && (
-            <ConversationAgentIcon harness={activeHarness} />
-          )}
           <ConversationDevelopmentIcon role={developmentRole} />
           {displayConversation.application && !developmentRole && (
             <ApplicationIconDisplay
@@ -7072,7 +7122,7 @@ export function ConversationPage({
             ref={setBrowserPreviewToolbar}
             className="min-w-0 empty:hidden"
           />
-          {surfaceActive && (
+          {showHeader && surfaceActive && (
             <ConversationTaskOverviewPanel
               key={conversationId}
               events={visibleEvents}
@@ -7088,8 +7138,9 @@ export function ConversationPage({
               open={taskOverviewVisible}
               panelRef={setTaskOverviewElement}
               contextUsage={modelContextUsage}
+              contextBreakdown={modelContextBreakdown}
               changedFileCount={changedFileCount}
-              harness={activeHarness}
+              harness={defaultAgentSelectionRequired ? null : activeHarness}
               compactAvailable={compactionAvailable}
               compacting={contextCompactionMutation.isPending}
               onCompact={compactSupported ? () => startContextCompaction() : undefined}
@@ -7261,7 +7312,7 @@ export function ConversationPage({
         }}
         knowledgeBases={availableKnowledgeBases}
         applicationKnowledgeBases={applicationDetailQuery.data?.knowledge_bases}
-        modelCatalog={modelPreferenceQuery.data?.models}
+        modelCatalog={editableModelPreference?.models}
         liveReasoningSummaries={
           hasCurrentLiveState ? liveReasoningSummaries : {}
         }
@@ -7578,7 +7629,7 @@ export function ConversationPage({
             modelPreferencePending={
               attachmentOperationPending ||
               (isApplicationConversation && applicationDetailQuery.isLoading) ||
-              modelPreferenceQuery.isLoading ||
+              (canSelectConversationModel && modelPreferenceQuery.isLoading) ||
               (isNew &&
                 !isApplicationConversation &&
                 modelPreferenceQuery.isError) ||

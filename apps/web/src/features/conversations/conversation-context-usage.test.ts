@@ -114,6 +114,27 @@ describe("selectLatestConversationModelContextUsage", () => {
     })
   })
 
+  it("uses the durable harness breakdown when no native token usage event exists", () => {
+    expect(
+      selectLatestConversationContextBreakdown([], {
+        used_tokens: 52_000,
+        model_context_window: null,
+        input_tokens: 40_000,
+        cached_input_tokens: 10_000,
+        output_tokens: 12_000,
+        reasoning_output_tokens: 2_000,
+      })
+    ).toEqual({
+      turnId: null,
+      usedTokens: 52_000,
+      modelContextWindow: null,
+      inputTokens: 40_000,
+      cachedInputTokens: 10_000,
+      outputTokens: 12_000,
+      reasoningOutputTokens: 2_000,
+    })
+  })
+
   it("prefers the latest token usage event over a durable snapshot", () => {
     expect(
       selectConversationModelContextUsage(

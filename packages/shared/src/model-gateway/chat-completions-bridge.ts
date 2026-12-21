@@ -503,6 +503,7 @@ function responsesInputToChatMessages(source: JsonObject): JsonObject[] {
   let pendingToolCalls: JsonObject[] = [];
   let pendingAssistantMessages: JsonObject[] = [];
   let pendingToolImageParts: JsonObject[] = [];
+  let openToolCallIds = new Set<string>();
   const flushToolImages = () => {
     if (pendingToolImageParts.length === 0) return;
     messages.push({ role: "user", content: pendingToolImageParts });
@@ -522,8 +523,10 @@ function responsesInputToChatMessages(source: JsonObject): JsonObject[] {
           .join("\n\n"),
         tool_calls: pendingToolCalls,
       });
+      openToolCallIds = new Set(pendingToolCalls.map((call) => stringValue(call.id)));
     } else {
       messages.push(...pendingAssistantMessages);
+      openToolCallIds.clear();
     }
     pendingToolCalls = [];
     pendingAssistantMessages = [];
@@ -558,12 +561,18 @@ function responsesInputToChatMessages(source: JsonObject): JsonObject[] {
       });
       continue;
     }
-    flushAssistant();
     if (item.type === "function_call_output") {
-      const toolOutput = splitModelContentParts(item.output);
       const callId = typeof item.call_id === "string"
         ? item.call_id
         : typeof item.id === "string" ? item.id : itemId("call");
+      if (pendingToolCalls.some((call) => stringValue(call.id) === callId)) {
+        flushAssistant();
+      }
+      // Compaction can retain a result after its call or batch boundary was
+      // removed. Sending it as `tool` would make the Chat Completions history invalid.
+      if (!openToolCallIds.has(callId)) continue;
+      openToolCallIds.delete(callId);
+      const toolOutput = splitModelContentParts(item.output);
       const imageParts = userContentForChat(toolOutput.images);
       messages.push({
         role: "tool",
@@ -578,6 +587,8 @@ function responsesInputToChatMessages(source: JsonObject): JsonObject[] {
       }
       continue;
     }
+    flushAssistant();
+    openToolCallIds.clear();
     if (role === "developer" || role === "system") {
       flushToolImages();
       messages.push({ role: "system", content: contentText(item.content) });

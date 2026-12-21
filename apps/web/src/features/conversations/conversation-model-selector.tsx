@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils"
 import {
   ConversationContextBreakdownRows,
   ConversationContextUsageBar,
+  ConversationContextUsageSource,
 } from "@/features/conversations/conversation-context-usage-blocks"
 import {
   buildConversationContextRows,
@@ -127,6 +128,8 @@ export const ConversationModelSelector = memo(
           <ModelContextUsageIndicator
             totalTokens={contextWindow}
             usedTokens={usedTokens}
+            modelName={contextUsage?.modelName}
+            measurementMethod={contextUsage?.measurementMethod}
             breakdown={contextBreakdown ?? null}
             usagePath={usagePath}
           />
@@ -196,6 +199,9 @@ export const ConversationModelSelector = memo(
     previous.contextUsage?.modelContextWindow ===
       next.contextUsage?.modelContextWindow &&
     previous.contextUsage?.turnId === next.contextUsage?.turnId &&
+    previous.contextUsage?.modelName === next.contextUsage?.modelName &&
+    previous.contextUsage?.measurementMethod ===
+      next.contextUsage?.measurementMethod &&
     equalConversationContextBreakdown(
       previous.contextBreakdown,
       next.contextBreakdown
@@ -403,6 +409,8 @@ function ModelReasoningControls({
 const ModelContextUsageIndicator = memo(function ModelContextUsageIndicator({
   totalTokens,
   usedTokens,
+  modelName,
+  measurementMethod,
   breakdown,
   usagePath,
 }: {
@@ -410,7 +418,7 @@ const ModelContextUsageIndicator = memo(function ModelContextUsageIndicator({
   usedTokens: number
   breakdown: ConversationContextBreakdown | null
   usagePath: string
-}) {
+} & Pick<ConversationModelContextUsage, "modelName" | "measurementMethod">) {
   const { i18n, t } = useTranslation()
   const language = toUsageNumberLanguage(i18n.language)
   const [expanded, setExpanded] = useState(false)
@@ -495,6 +503,9 @@ const ModelContextUsageIndicator = memo(function ModelContextUsageIndicator({
               />
             </span>
           </Button>
+          <ConversationContextUsageSource
+            usage={{ modelName, measurementMethod }}
+          />
           <ConversationContextUsageBar
             rows={rows}
             usedTokens={usedTokens}

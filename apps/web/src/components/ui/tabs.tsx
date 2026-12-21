@@ -30,9 +30,10 @@ function TabsList({
   variant = "segmented",
   ...props
 }: TabsPrimitive.List.Props & {
-  variant?: "segmented" | "navigation"
+  variant?: "segmented" | "navigation" | "subnavigation"
 }) {
   const navigation = variant === "navigation"
+  const underline = navigation || variant === "subnavigation"
   const reducedMotion = useReducedMotion()
   const [initialBackground] = useState<
     false | { x: number; y: number; width: number; height: number }
@@ -67,9 +68,13 @@ function TabsList({
       data-variant={variant}
       className={cn(
         "group/tabs-list relative isolate inline-flex w-fit max-w-full items-center justify-start gap-2 overflow-x-auto overflow-y-hidden bg-transparent text-muted-foreground [scrollbar-width:none] group-data-horizontal/tabs:min-h-9 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col [&::-webkit-scrollbar]:hidden",
-        !navigation && "rounded-xl p-1",
+        underline
+          ? "pe-1 scroll-pe-1 [&_[data-slot=tabs-trigger]:focus-visible]:-outline-offset-1 [&_[data-slot=tabs-trigger]:focus-visible]:ring-inset"
+          : "rounded-xl p-1",
         navigation &&
           "w-full gap-4 border-b border-border group-data-horizontal/tabs:min-h-11",
+        variant === "subnavigation" &&
+          "w-full gap-5 border-b border-border group-data-horizontal/tabs:min-h-9",
         className
       )}
       render={
@@ -95,16 +100,16 @@ function TabsList({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none absolute top-0 left-0 z-0",
-                    navigation ? "bg-primary" : "rounded-md bg-accent"
+                    underline ? "bg-primary" : "rounded-md bg-accent"
                   )}
                   initial={initialBackground}
                   animate={{
                     x: activeTabPosition.left,
-                    y: navigation
+                    y: underline
                       ? activeTabPosition.top + activeTabSize.height - 2
                       : activeTabPosition.top,
                     width: activeTabSize.width,
-                    height: navigation ? 2 : activeTabSize.height,
+                    height: underline ? 2 : activeTabSize.height,
                   }}
                   transition={
                     reducedMotion
@@ -125,7 +130,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "relative z-10 inline-flex h-auto min-h-9 flex-none items-center justify-center gap-1.5 rounded-lg border border-transparent! px-3 py-1.5 text-sm font-normal whitespace-nowrap text-muted-foreground transition-colors group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start group-data-[variant=navigation]/tabs-list:h-11 group-data-[variant=navigation]/tabs-list:rounded-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:text-link-foreground forced-colors:data-active:border-[Highlight]! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative z-10 inline-flex h-auto min-h-9 flex-none items-center justify-center gap-1.5 rounded-lg border border-transparent! px-3 py-1.5 text-sm font-normal whitespace-nowrap text-muted-foreground transition-colors group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start group-data-[variant=navigation]/tabs-list:h-11 group-data-[variant=navigation]/tabs-list:rounded-none group-data-[variant=subnavigation]/tabs-list:h-9 group-data-[variant=subnavigation]/tabs-list:rounded-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:text-link-foreground forced-colors:data-active:border-[Highlight]! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

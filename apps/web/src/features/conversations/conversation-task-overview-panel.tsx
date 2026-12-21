@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type Ref } from "react"
+import { useCallback, useId, useState, type Ref } from "react"
 import type { VirtualElement } from "@floating-ui/react-dom"
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -13,6 +13,7 @@ import type {
 import { Button } from "@/components/ui/button"
 import { DesignIcon } from "@/components/ui/design-icon"
 import { HeaderIcon } from "@/components/ui/header-icon-button"
+import { ConversationAgentIcon } from "@/components/shell/conversation-agent-icon"
 import {
   Popover,
   PopoverContent,
@@ -22,6 +23,7 @@ import { buildConversationTaskOverview } from "@/features/conversations/conversa
 import {
   buildConversationContextRows,
   selectLatestConversationContextBreakdown,
+  type ConversationContextBreakdown,
   type ConversationContextRow,
   type ConversationModelContextUsage,
 } from "@/features/conversations/conversation-context-usage"
@@ -47,6 +49,7 @@ import { TaskOverviewFileIcon } from "@/features/conversations/task-overview-fil
 import { getTaskOverviewFileFormat } from "@/features/conversations/task-overview-file-format"
 
 const maxVisibleSubAgentIcons = 10
+const taskOverviewRightInset = 16
 
 type ConversationTaskOverviewPanelProps = {
   events: readonly ConversationEvent[]
@@ -60,9 +63,10 @@ type ConversationTaskOverviewPanelProps = {
   >
   downloadingFileId?: string
   contextUsage?: ConversationModelContextUsage | null
+  contextBreakdown?: ConversationContextBreakdown | null
   changedFileCount?: number
   compactAvailable?: boolean
-  harness?: AiHarnessKind
+  harness?: AiHarnessKind | null
   compacting?: boolean
   onCompact?: () => void
   onDownload: (file: ConversationFile) => void
@@ -79,6 +83,7 @@ export function ConversationTaskOverviewPanel({
   subAgentSummariesByTurnId,
   downloadingFileId,
   contextUsage,
+  contextBreakdown: providedContextBreakdown,
   changedFileCount,
   compactAvailable = false,
   harness = "codex",
@@ -91,6 +96,8 @@ export function ConversationTaskOverviewPanel({
   const { t, i18n } = useTranslation()
   const language = normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
   const triggerId = useId()
+  const contextAgentId = `${triggerId}-agent`
+  const contextSummaryId = `${triggerId}-context-summary`
   const [anchor, setAnchor] = useState<VirtualElement | null>(null)
   const setTriggerAnchor = useCallback((trigger: HTMLButtonElement | null) => {
     setAnchor(
@@ -103,7 +110,7 @@ export function ConversationTaskOverviewPanel({
               return new DOMRect(
                 bounds.left,
                 bounds.bottom,
-                Math.max(0, bounds.width - 28),
+                Math.max(0, bounds.width - taskOverviewRightInset),
                 0
               )
             },
@@ -117,23 +124,34 @@ export function ConversationTaskOverviewPanel({
     () => defaultOpen ?? readTaskOverviewOpenPreference()
   )
   const [contextCollapsed, setContextCollapsed] = useState(false)
-  const [panelMaxWidth, setPanelMaxWidth] = useState<number | null>(null)
   const open = controlledOpen ?? internalOpen
+  const workspace = anchor?.contextElement?.closest<HTMLElement>(
+    ".conversation-workspace"
+  )
   const overview = buildConversationTaskOverview({
     events,
     files,
     summaries: [...(subAgentSummariesByTurnId?.values() ?? [])].flat(),
   })
   const hasSubAgents = overview.subAgentCount > 0
-  const contextBreakdown = selectLatestConversationContextBreakdown(events)
-  const totalTokens =
+  const contextDescription =
+    [harness ? contextAgentId : null, contextCollapsed ? contextSummaryId : null]
+      .filter(Boolean)
+      .join(" ") || undefined
+  const contextBreakdown =
+    providedContextBreakdown !== undefined
+      ? providedContextBreakdown
+      : selectLatestConversationContextBreakdown(events)
+  const contextWindow =
     contextUsage?.modelContextWindow ??
     contextBreakdown?.modelContextWindow ??
     null
+  const totalTokens =
+    contextWindow !== null && contextWindow > 0 ? contextWindow : null
   const usedTokens =
     contextUsage?.usedTokens ?? contextBreakdown?.usedTokens ?? null
   const contextPercent =
-    usedTokens !== null && totalTokens !== null && totalTokens > 0
+    usedTokens !== null && totalTokens !== null
       ? Math.round((usedTokens / totalTokens) * 100)
       : null
   const autoCompactLimit =
@@ -151,6 +169,7 @@ export function ConversationTaskOverviewPanel({
       type="button"
       size="xs"
       variant="secondary"
+      className="h-auto min-h-6 max-w-full whitespace-normal"
       disabled={!compactAvailable || compacting}
       aria-busy={compacting || undefined}
       onClick={onCompact}
@@ -174,44 +193,6 @@ export function ConversationTaskOverviewPanel({
     usedTokens,
     totalTokens
   ).map((row) => ({ ...row, label: contextRowLabels[row.key] }))
-
-  useEffect(() => {
-    const virtualAnchor = anchor
-    const header = virtualAnchor?.contextElement
-    if (!open || !virtualAnchor || !(header instanceof HTMLElement)) {
-      return
-    }
-    const column = header
-      .closest(".conversation-workspace")
-      ?.querySelector(".conversation-column")
-    if (!(column instanceof HTMLElement)) {
-      return
-    }
-
-    const updateMaxWidth = () => {
-      const availableWidth =
-        virtualAnchor.getBoundingClientRect().right -
-        column.getBoundingClientRect().right
-      const rootFontSize = Number.parseFloat(
-        getComputedStyle(document.documentElement).fontSize
-      )
-      // Narrow layouts keep the floating panel instead of collapsing it.
-      setPanelMaxWidth(
-        availableWidth >= rootFontSize * 8 ? Math.floor(availableWidth) : null
-      )
-    }
-    const initialFrame = requestAnimationFrame(updateMaxWidth)
-
-    const resizeObserver = new ResizeObserver(updateMaxWidth)
-    resizeObserver.observe(header)
-    resizeObserver.observe(column)
-    window.addEventListener("resize", updateMaxWidth)
-    return () => {
-      cancelAnimationFrame(initialFrame)
-      resizeObserver.disconnect()
-      window.removeEventListener("resize", updateMaxWidth)
-    }
-  }, [anchor, open])
 
   return (
     <Popover
@@ -246,6 +227,7 @@ export function ConversationTaskOverviewPanel({
       <PopoverContent
         ref={panelRef}
         anchor={anchor}
+        portalContainer={workspace ?? undefined}
         role="region"
         aria-label={t("conversation.taskOverview.title")}
         positionerClassName="z-40"
@@ -253,12 +235,7 @@ export function ConversationTaskOverviewPanel({
         align="end"
         side="bottom"
         sideOffset={8}
-        style={
-          !open || panelMaxWidth === null
-            ? undefined
-            : { maxWidth: `${panelMaxWidth}px` }
-        }
-        className="task-overview-card-border task-overview-card-shadow max-h-[calc(100dvh-6rem)] w-72 max-w-[calc(100vw-1rem)] gap-3 overflow-y-auto overscroll-contain rounded-card p-3 shadow-none ring-0"
+        className="conversation-task-overview task-overview-card-border task-overview-card-shadow max-h-[calc(100dvh-6rem)] w-(--app-task-overview-width) gap-3 overflow-y-auto overscroll-contain rounded-card p-3 shadow-none ring-0 data-closed:invisible"
       >
         <div className="flex shrink-0 flex-col gap-3 [&>section+section]:border-t [&>section+section]:border-border/70 [&>section+section]:pt-3">
           {contextPercent !== null &&
@@ -272,63 +249,66 @@ export function ConversationTaskOverviewPanel({
                 type="button"
                 variant="ghost"
                 aria-expanded={!contextCollapsed}
-                className="h-auto w-full min-w-0 justify-between gap-2 rounded-none px-0 py-0 text-left font-normal hover:bg-transparent aria-expanded:bg-transparent"
+                aria-label={t("conversation.taskOverview.context")}
+                aria-describedby={contextDescription}
+                className="h-auto min-h-7 w-full min-w-0 justify-between gap-2 rounded-md p-0 text-start font-normal whitespace-normal hover:bg-transparent aria-expanded:bg-transparent"
                 onClick={() => setContextCollapsed((value) => !value)}
               >
-                <span className="text-sm leading-[var(--app-line-20)] font-medium text-foreground">
-                  {t("conversation.taskOverview.context")}
+                <span className="flex min-w-0 items-center gap-2">
+                  {harness && (
+                    <ConversationAgentIcon
+                      harness={harness}
+                      id={contextAgentId}
+                    />
+                  )}
+                  <span className="wrap-anywhere text-sm leading-[var(--app-line-20)] font-medium text-foreground">
+                    {t("conversation.taskOverview.context")}
+                  </span>
                 </span>
-                <span className="flex min-w-0 items-center gap-1 text-xs text-(--app-task-overview-muted) tabular-nums">
-                  {contextCollapsed ? (
-                    <span className="truncate">
-                      {t("conversation.taskOverview.contextCollapsedSummary", {
-                        used: formatContextTokens(usedTokens),
-                        total: formatContextTokens(totalTokens),
-                        percent: contextPercent,
-                      })}
-                    </span>
-                  ) : null}
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      !contextCollapsed && "rotate-90"
-                    )}
-                  />
-                </span>
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 shrink-0 text-(--app-task-overview-muted) transition-transform duration-150 motion-reduce:transition-none",
+                    !contextCollapsed && "rotate-90"
+                  )}
+                />
               </Button>
               {contextCollapsed ? (
-                <ConversationContextUsageBar
-                  rows={contextRows}
-                  usedTokens={usedTokens}
-                  totalTokens={totalTokens}
-                  label={t("conversation.modelContextUsagePercent", {
+                <p
+                  id={contextSummaryId}
+                  className="wrap-anywhere text-xs text-(--app-task-overview-muted) tabular-nums"
+                >
+                  {t("conversation.taskOverview.contextCollapsedSummary", {
+                    used: formatContextTokens(usedTokens),
+                    total: formatContextTokens(totalTokens),
                     percent: contextPercent,
                   })}
-                />
+                </p>
               ) : (
-                <>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm leading-[var(--app-line-20)] font-semibold text-foreground tabular-nums">
-                      {t("conversation.modelContextUsagePercent", {
-                        percent: contextPercent,
-                      })}
-                    </span>
-                    <span className="text-xs text-(--app-task-overview-muted) tabular-nums">
-                      {t("conversation.taskOverview.contextUsedDetail", {
-                        used: formatContextTokens(usedTokens),
-                        total: formatContextTokens(totalTokens),
-                      })}
-                    </span>
-                  </div>
-                  <ConversationContextUsageBar
-                    rows={contextRows}
-                    usedTokens={usedTokens}
-                    totalTokens={totalTokens}
-                    label={t("conversation.modelContextUsagePercent", {
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                  <span className="wrap-anywhere text-sm leading-[var(--app-line-20)] font-semibold text-foreground tabular-nums">
+                    {t("conversation.modelContextUsagePercent", {
                       percent: contextPercent,
                     })}
-                  />
+                  </span>
+                  <span className="wrap-anywhere text-xs text-(--app-task-overview-muted) tabular-nums">
+                    {t("conversation.taskOverview.contextUsedDetail", {
+                      used: formatContextTokens(usedTokens),
+                      total: formatContextTokens(totalTokens),
+                    })}
+                  </span>
+                </div>
+              )}
+              <ConversationContextUsageBar
+                rows={contextRows}
+                usedTokens={usedTokens}
+                totalTokens={totalTokens}
+                label={t("conversation.modelContextUsagePercent", {
+                  percent: contextPercent,
+                })}
+              />
+              {!contextCollapsed && (
+                <>
                   {contextRows.length > 0 ? (
                     <ConversationContextBreakdownRows
                       rows={contextRows}
@@ -337,7 +317,7 @@ export function ConversationTaskOverviewPanel({
                     />
                   ) : null}
                   {untilAutoCompact !== null ? (
-                    <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="text-xs text-(--app-task-overview-muted)">
                         {untilAutoCompact > 0
                           ? t("conversation.taskOverview.untilAutoCompact", {
@@ -353,17 +333,37 @@ export function ConversationTaskOverviewPanel({
                 </>
               )}
             </section>
-          ) : compactButton ? (
+          ) : harness || usedTokens !== null || compactButton ? (
             <section
               aria-label={t("conversation.taskOverview.context")}
               className="flex flex-col gap-1.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
-                  {t("conversation.taskOverview.context")}
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {harness && <ConversationAgentIcon harness={harness} />}
+                  <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
+                    {t("conversation.taskOverview.context")}
+                  </h3>
+                </div>
                 {compactButton}
               </div>
+              {usedTokens !== null && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs text-(--app-task-overview-muted)">
+                    {t("usage.totalTokens")}
+                  </span>
+                  <span className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatContextTokens(usedTokens)}
+                  </span>
+                </div>
+              )}
+              {contextRows.length > 0 && (
+                <ConversationContextBreakdownRows
+                  rows={contextRows}
+                  totalTokens={null}
+                  formatTokens={formatContextTokens}
+                />
+              )}
             </section>
           ) : null}
 
@@ -398,8 +398,8 @@ export function ConversationTaskOverviewPanel({
               <h3 className="text-[length:var(--app-font-13)] leading-[var(--app-line-18)] font-medium text-foreground">
                 {t("conversation.taskOverview.backgroundTasks")}
               </h3>
-              <div className="flex items-center gap-2 text-[length:var(--app-font-13)] font-medium text-(--app-task-overview-muted)">
-                <span className="flex min-w-0 items-center gap-1">
+              <div className="flex flex-wrap items-center gap-2 text-[length:var(--app-font-13)] font-medium text-(--app-task-overview-muted)">
+                <span className="flex min-w-0 flex-wrap items-center gap-1">
                   {overview.subAgents
                     .slice(0, maxVisibleSubAgentIcons)
                     .map((agent) => (
