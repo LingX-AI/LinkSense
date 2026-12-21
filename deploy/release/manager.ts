@@ -1,5 +1,5 @@
 import { parseManagerArgs, requiresConfirmation, type ManagerArgs } from "./arguments.js"
-import { clear, createSpring, defaultTheme, runApp, text, type Frame, type StyleInput, matchesShortcut, truncate, widthOf, wrap } from "tui"
+import { createSpring, defaultTheme, runApp, text, type Frame, type MouseOptions, type StyleInput, matchesShortcut, paint, truncate, widthOf, wrap } from "tui"
 import { drawBrandMark } from "./branding.js"
 import { confirmationChoices, errorChoices, moveChoice } from "./controls.js"
 import { previewUninstall, runEngine, runInteractiveAction, type PurgeScope } from "./engine.js"
@@ -12,12 +12,8 @@ import { actionsFor, sameHost, simulatedHost, simulationRelease, upgradeFor, typ
 import { failureAdvice } from "./failures.js"
 import { desktopSetup, dockerDownload, linuxEngine, prepareDocker, type DockerSetup } from "./setup.js"
 import { approvedInstallation, failureDetails, type Edition, type ManagerEvent } from "./protocol.js"
+import { accent, background, danger, green, muted, white } from "./theme.js"
 
-const accent = { fg: "#7dd3fc" as const }
-const green = { fg: "#86efac" as const }
-const muted = { fg: "#94a3b8" as const }
-const danger = { fg: "#fb7185" as const }
-const white = { fg: "#f8fafc" as const }
 const localeNames: Record<Locale, string> = {
   "zh-CN": "简体中文",
   "en-US": "English",
@@ -109,29 +105,34 @@ function footer(frame: Frame, y: number, value: string) {
   hints.forEach((hint, index) => text(frame, 2, start + index, hint, muted))
 }
 
+function topPadding(frame: Frame): number {
+  return frame.rect.rows > 13 ? 1 : 0
+}
+
 function header(frame: Frame, copy: ReturnType<typeof copyFor>, title: string, simulate: boolean) {
   const columns = Math.min(90, frame.rect.columns)
-  const fullLogo = frame.rect.columns >= 64 && frame.rect.rows >= 18
+  const padding = topPadding(frame)
+  const fullLogo = frame.rect.columns >= 64 && frame.rect.rows - padding >= 18
   const nameX = fullLogo ? 20 : 13
-  const brandY = fullLogo ? 1 : 0
+  const brandY = padding + (fullLogo ? 1 : 0)
   const right = columns - nameX - 2
   const brand = "LinkSense"
   const mode = " · " + copy.simulation
   const inline = widthOf(brand + mode) <= right
   const reduced = process.env.REDUCE_MOTION === "1" || Boolean(process.env.NO_COLOR)
-  drawBrandMark(frame, 2, 0, !fullLogo, reduced)
+  drawBrandMark(frame, 2, padding, !fullLogo, reduced)
   text(frame, nameX, brandY, fit(brand, right), { ...white, bold: true })
   if (simulate) {
     if (inline) text(frame, nameX + widthOf(brand), brandY, mode, muted)
     else text(frame, nameX, brandY + 1, fit(copy.simulation, right), muted)
   }
   const titleInline = widthOf(title) <= right
-  const titleY = fullLogo ? brandY + 2 : titleInline ? brandY + 2 : 3
+  const titleY = titleInline ? brandY + 2 : padding + 3
   const titleX = fullLogo || titleInline ? nameX : 2
   const titleWidth = titleX === nameX ? right : columns - titleX - 2
   const titleLines = wrap(title, Math.max(1, titleWidth))
   titleLines.forEach((line, index) => text(frame, titleX, titleY + index, line, { ...white, bold: true }))
-  const y = Math.max(fullLogo ? 6 : 3, titleY + titleLines.length)
+  const y = Math.max(padding + (fullLogo ? 6 : 3), titleY + titleLines.length)
   return { x: 0, y, columns, rows: Math.max(0, frame.rect.rows - y - 1) }
 }
 
@@ -153,15 +154,16 @@ function hostHelp(state: State, locale: Locale, screen: ReturnType<typeof screen
 function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>, screen: ReturnType<typeof screenCopy>, locale: Locale) {
   const width = Math.min(90, frame.rect.columns)
   const reduced = process.env.REDUCE_MOTION === "1"
-  const compact = width < 51 || frame.rect.rows < 13 || widthOf(screen.welcome + "  ·  " + copy.simulation) > width - 21
+  const padding = topPadding(frame)
+  const compact = width < 51 || frame.rect.rows - padding < 13 || widthOf(screen.welcome + "  ·  " + copy.simulation) > width - 21
   const x = compact ? 2 : 20
-  const y = compact ? 0 : 1
+  const y = padding + (compact ? 0 : 1)
   if (!compact) {
-    drawBrandMark(frame, 2, 0, false, reduced || Boolean(process.env.NO_COLOR))
+    drawBrandMark(frame, 2, padding, false, reduced || Boolean(process.env.NO_COLOR))
   }
   const room = width - x - 1
   const title = state.simulate ? screen.welcome + "  ·  " + copy.simulation : screen.welcome
-  text(frame, x, y, fit(title, room), { fg: "#f8fafc", bold: true })
+  text(frame, x, y, fit(title, room), { ...white, bold: true })
   const host = state.host
   const edition = state.edition === "core" ? copy.core : copy.full
   const identity = host.version ? "  ·  " + edition + " " + host.version : ""
@@ -174,7 +176,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
     : state.lookup === "failed" ? screen.updateFailed : state.lookup === "current" ? screen.current : ""
   text(frame, x, y + 2, fit(separate ? identity.slice(5) : release, room), state.notice ? accent : state.upgrade ? green : muted)
 
-  const top = compact ? 4 : 6
+  const top = padding + (compact ? 4 : 6)
   const nav = widthOf(copy.navigation) <= width - 4 ? copy.navigation : "↑↓   enter   esc   L"
   const space = Math.max(1, frame.rect.rows - top - 1)
   const first = Math.max(0, state.index - space + 1)
@@ -187,7 +189,7 @@ function renderHome(frame: Frame, state: State, copy: ReturnType<typeof copyFor>
   for (let i = first; i < Math.min(labels.length, first + space); i++) {
     const active = i === state.index
     if (active) text(frame, 2, line, "▸", accent)
-    text(frame, 4, line, fit(labels[i], width - 5), active ? { fg: "#7dd3fc", bold: true } : white)
+    text(frame, 4, line, fit(labels[i], width - 5), active ? { ...accent, bold: true } : white)
     if (active && inline) text(frame, column, line, detail, muted)
     line++
   }
@@ -297,7 +299,7 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
     write(fit(copy.actions.credential.label, room), { ...white, bold: true })
     if (credential) {
       if (y + credentialLines.length <= bodyEnd) {
-        for (const line of credentialLines) write(line, { fg: "#fbbf24", bold: true })
+        for (const line of credentialLines) write(line, { ...background, fg: "#fbbf24", bold: true })
       }
       const hint = state.simulate ? screen.credentialSimulation : screen.credentialHint
       for (const line of wrap(hint, room)) write(line, muted)
@@ -454,7 +456,7 @@ function viewFor(state: State, getLocale: () => Locale) {
     const locale = getLocale()
     const copy = copyFor(locale)
     const screen = screenCopy(locale)
-    clear(frame.cells)
+    paint(frame, frame.rect, background)
     if (state.screen === "home") renderHome(frame, state, copy, screen, locale)
     else if (state.screen === "tools" || state.screen === "uninstall" || state.screen === "confirm") renderChoices(frame, state, copy, screen)
     else if (state.screen === "edition") renderEdition(frame, state, copy, screen)
@@ -841,7 +843,9 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
   }
   setHost(await readOverview())
   setActions()
-  const launch = () => runApp({ rows: 19, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
+  // Terminal.app uses a profile setting for alternate-screen scrolling.
+  const mouse: MouseOptions | false = process.env.TERM_PROGRAM === "Apple_Terminal" ? { motion: false } : false
+  const launch = () => runApp({ mouse, theme: { ...defaultTheme, primary: accent, muted, success: green, destructive: danger }, view: viewFor(state, () => currentLocale), keys: (key) => {
     if (state.running) {
       if (matchesShortcut(key, "escape") && !state.cancelling && activeAbort) {
         state.cancelling = true
@@ -862,7 +866,9 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       state.notice = undefined
       app.redraw()
     }
-    const direction = matchesShortcut(key, "up") ? -1 : matchesShortcut(key, "down") ? 1 : 0
+    const wheel = key.mouse?.action
+    const direction = matchesShortcut(key, "up") || wheel === "scroll-up" ? -1
+      : matchesShortcut(key, "down") || wheel === "scroll-down" ? 1 : 0
     const enter = matchesShortcut(key, "enter")
     const escape = matchesShortcut(key, "escape")
     const move = (count: number) => {
@@ -978,7 +984,6 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     if (!simulate && state.screen === "home" && state.lookup !== "checking" && !state.running) void refresh(false)
   }, 15000)
   while (!closed) {
-    process.stdout.write("\n\n")
     app = launch()
     if (state.screen === "home") void checkRelease()
     await app.done()

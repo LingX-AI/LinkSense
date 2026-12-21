@@ -1,8 +1,8 @@
 import { drawMeter, text, truncate, widthOf, wrap, type Frame } from "tui"
 import { spinnerMark } from "./spinner.js"
+import { background, white } from "./theme.js"
 
-const working = { fg: "#ffb86b" } as const
-const textColor = { fg: "#f8fafc" } as const
+const working = { ...background, fg: "#ffb86b" } as const
 
 export interface ProgressStep {
   label: string
@@ -36,7 +36,7 @@ export function drawProgress(
     frame,
     { x: meterX, y: meterY, columns: Math.max(0, percentX - meterX - 2), rows: 1 },
     view.progress,
-    { style: view.running ? working : frame.theme.success, track: { fg: "#334155" } },
+    { style: view.running ? working : frame.theme.success, track: { ...background, fg: "#334155" } },
   )
   text(frame, percentX, meterY, percent, frame.theme.muted)
   const detailLines = wrap(view.detail, room)
@@ -46,7 +46,7 @@ export function drawProgress(
     const active = step.state === "active"
     const done = step.state === "done"
     const stepMark = done ? "✓" : active ? spinnerMark(frame, reduced) : "·"
-    const style = active ? { ...working, bold: true } : done ? textColor : frame.theme.muted
+    const style = active ? { ...working, bold: true } : done ? white : frame.theme.muted
     text(frame, 2, stepsY + index, stepMark, done ? frame.theme.success : style)
     text(frame, 4, stepsY + index, truncate(step.label, Math.max(1, room - 2)), style)
   }

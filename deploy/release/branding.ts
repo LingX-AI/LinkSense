@@ -1,4 +1,5 @@
 import { text, type Frame } from "tui"
+import { accent, background, white } from "./theme.js"
 
 // Sampled from apps/web/public/brand/linksense-icon.png at two by four dots per cell.
 const fullMark = [
@@ -16,9 +17,7 @@ const compactMark = [
   "⠠⠒⠉⠁     ",
 ]
 
-const brandBlue = { fg: "#438cff" as const }
-const brandGlow = { fg: "#7dd3fc" as const }
-const brandFlash = { fg: "#f8fafc" as const }
+const brandBlue = { ...background, fg: "#438cff" } as const
 
 export function drawBrandMark(frame: Frame, x: number, y: number, compact = false, reduced = false): void {
   const rows = compact ? compactMark : fullMark
@@ -33,7 +32,7 @@ export function drawBrandMark(frame: Frame, x: number, y: number, compact = fals
     if (sweep < 0) continue
     for (let column = Math.max(0, sweep - 1); column <= Math.min(cells.length - 1, sweep + 1); column++) {
       if (cells[column] === " ") continue
-      text(frame, x + column, y + row, cells[column], column === sweep ? brandFlash : brandGlow)
+      text(frame, x + column, y + row, cells[column], column === sweep ? white : accent)
     }
   }
 }

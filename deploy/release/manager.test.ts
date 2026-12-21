@@ -1,9 +1,49 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import test from "node:test"
 import { embeddedScripts } from "./embedded-scripts.js"
 import { runEngine, runInteractiveAction } from "./engine.js"
+import { failureAdvice } from "./failures.js"
 import { actionIds, copyFor, screenCopy, supportedLocales } from "./i18n.js"
 import { approvedInstallation, failureDetails, parseManagerEvent, simulationEvents } from "./protocol.js"
+
+test("the network error fills Apple Terminal and quitting restores the screen and mouse", { timeout: 10000 }, async ({ signal }) => {
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", String.raw`
+    const { embeddedScripts } = await import("./embedded-scripts.ts")
+    embeddedScripts["linksense-cli.sh"] = "echo '{\"state\":\"docker-unavailable\"}'\n"
+    embeddedScripts["linksense-installer.sh"] = "echo 'network docker fail' >&3\nexit 1\n"
+    Object.assign(process.stdin, { isTTY: true, setRawMode() {} })
+    Object.assign(process.stdout, { isTTY: true, columns: 104, rows: 33 })
+    process.argv.push("manager.ts", "--lang", "en-US")
+    await import("./manager.ts")
+  `], {
+    cwd: import.meta.dirname, signal, stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal", COLORTERM: "truecolor", NO_COLOR: "", REDUCE_MOTION: "1" },
+  })
+  const exited = once(child, "close")
+  const instruction = "→ " + failureAdvice("en-US", "docker_unreachable")[1].split(". ")[0]
+  let output = ""
+  let opened = false
+  for await (const chunk of child.stdout.setEncoding("utf8")) {
+    output += chunk
+    if (!opened && output.includes(copyFor("en-US").actions.network.label)) {
+      opened = true
+      child.stdin.write("\x1b[<65;4;8M\x1b[<64;4;8M\x1b[<65;4;8M\r")
+    }
+    if (output.includes(instruction) && !child.stdin.writableEnded) child.stdin.end("q")
+  }
+  assert.deepEqual(await exited, [0, null])
+  assert.ok(output.startsWith("\x1b[?1049h"), "the installer starts on the alternate screen")
+  assert.ok(output.includes("\x1b[?1000h\x1b[?1006h"), "Apple Terminal is asked to send wheel reports")
+  assert.ok(output.includes("\x1b[0;1;38;2;248;250;252;48;2;30;30;46mOperation failed"), "title uses light text on the dark background")
+  assert.ok(output.includes("\x1b[0;38;2;248;250;252;48;2;30;30;46m" + instruction), "instructions use light text on the dark background")
+  assert.ok(output.includes("\x1b[0;48;2;30;30;46m  "), "empty space uses the same dark background")
+  assert.ok(output.includes("\x1b[1;1H\x1b[0;48;2;30;30;46m" + " ".repeat(104) + "\x1b[2;1H"), "the top row is a full-width dark margin")
+  assert.ok(output.includes("\x1b[33;1H" + " ".repeat(104)), "the final terminal row is filled across the full width")
+  assert.ok(output.includes("\x1b[?1000l"), "quitting releases mouse reporting")
+  assert.ok(output.endsWith("\x1b[?1049l"), "quitting restores the shell screen")
+})
 
 test("parses only the bounded manager event protocol", () => {
   assert.deepEqual(parseManagerEvent('LINKSENSE_EVENT {"type":"stage","name":"download","progress":0.5}'), { type: "stage", name: "download", status: undefined, progress: 0.5 })
