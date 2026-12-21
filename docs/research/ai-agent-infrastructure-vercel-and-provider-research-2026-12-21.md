@@ -58,7 +58,7 @@ LinkSense WorkerProvider
 
 ### Postgres World 的使用边界
 
-Postgres World 适合先做官方实现 PoC，但应使用独立数据库或至少独立 schema、独立 worker 和独立加密密钥。官方把它定位为 self-hosted reference implementation，默认不会替你做路由认证和数据加密，也没有按大规模生产环境调优。[Postgres World](https://workflow-sdk.dev/worlds/postgres) [Postgres production guide](https://workflow-sdk.dev/worlds/postgres-production)
+验证 Postgres World 时，为每个应用配置独立数据库、worker 和加密密钥。Vercel 的自部署指南要求按应用隔离数据库和 worker，因为服务启动时会恢复存储中的所有未结束会话。Postgres World 是自托管参考实现，路由认证、数据加密和容量调优由部署方负责。[Vercel 自部署指南](https://vercel.com/docs/agent-harnesses/self-hosting#limitations) [Postgres production guide](https://workflow-sdk.dev/worlds/postgres-production)
 
 LinkSense 仍需保留自己的 owner authorization、model lease、privacy masking、native transcript、API event projection 和审计记录。World 只承担 Harness session 的 durable storage、stream 和恢复协调。
 
@@ -366,13 +366,13 @@ OpenSandbox 是自托管的 Agent Sandbox control plane，提供多语言 SDK、
 | 能力 | 官方公开内容 | 能否把完整服务部署到 LinkSense 服务器 | LinkSense 判断 |
 | --- | --- | --- | --- |
 | AI SDK / `@ai-sdk/gateway` | `vercel/ai` 中的 TypeScript SDK、provider 和类型 | **不能确认有官方 Gateway 服务端仓库或镜像**。官方 API 仍是托管服务 | 保留 AI SDK 协议。默认继续走 LinkSense Model Gateway，Vercel Gateway 只做可选 upstream |
-| Sandbox | `vercel/sandbox` Apache-2.0 仓库中的 SDK/CLI | **不能**。仓库说明 Sandbox 内部使用 Vercel Firecracker 基础设施，SDK 需要 Vercel OIDC 或访问 token | Docker 保持默认。Vercel Sandbox 可做外部 Provider，不进入全自部署默认路径 | 
-| Queues | `@vercel/queue` TypeScript 客户端 | **不能**。自托管 Node 可以调用客户端，但默认请求 `https://{region}.vercel-queue.com`，broker 仍由 Vercel 提供 | BullMQ 保持不变。不要因为客户端可以在自有服务器运行就把它误判为可自托管队列 | 
-| Workflows | Apache-2.0 Workflow SDK、World 接口和 `@workflow/world-postgres` | **可以，属于 reference implementation**。Postgres World 支持 Docker、VM、Kubernetes 或其他长驻服务器 | 这是 Vercel 基础设施中最适合自托管的一层，但要独立处理 route auth、加密、retention、run pinning 和长驻 worker | 
-| Daemons | Vercel 的容器后台进程部署能力 | **不能**。它是 Fluid Compute 上的 Vercel 托管运行宿主，应用只提供镜像和配置 | LinkSense 继续用自己的 supervisor、Docker 和 BullMQ | 
-| Fluid Compute | Vercel Functions 的执行和扩缩容模型 | **不能**。这是 Vercel 平台 runtime，不是可部署的独立 runtime 项目 | 保留 Fastify、Runner 和 Docker 的自部署运行模型 | 
-| Blob | `@vercel/blob` SDK 和 Vercel Blob 存储服务 | **不能**。外部服务器可以持 token 访问 Blob，但对象存储和 CDN 仍是 Vercel 服务 | MinIO 继续作为自托管默认对象存储 | 
-| Observability | Vercel Dashboard、日志、trace、metrics，以及 OpenTelemetry/AI SDK telemetry | **Dashboard 不能自托管**。OpenTelemetry 数据可以导向自有后端 | 先用 Pino、OpenTelemetry Collector、Prometheus/Grafana 或 Langfuse 等自有后端，不引入 Vercel Dashboard 绑定 | 
+| Sandbox | `vercel/sandbox` Apache-2.0 仓库中的 SDK/CLI | **不能**。仓库说明 Sandbox 内部使用 Vercel Firecracker 基础设施，SDK 需要 Vercel OIDC 或访问 token | Docker 保持默认。Vercel Sandbox 可做外部 Provider，不进入全自部署默认路径 |
+| Queues | `@vercel/queue` TypeScript 客户端 | **不能**。自托管 Node 可以调用客户端，但默认请求 `https://{region}.vercel-queue.com`，broker 仍由 Vercel 提供 | BullMQ 保持不变。不要因为客户端可以在自有服务器运行就把它误判为可自托管队列 |
+| Workflows | Apache-2.0 Workflow SDK、World 接口和 `@workflow/world-postgres` | **可以，属于 reference implementation**。Postgres World 支持 Docker、VM、Kubernetes 或其他长驻服务器 | 这是 Vercel 基础设施中最适合自托管的一层，但要独立处理 route auth、加密、retention、run pinning 和长驻 worker |
+| Daemons | Vercel 的容器后台进程部署能力 | **不能**。它是 Fluid Compute 上的 Vercel 托管运行宿主，应用只提供镜像和配置 | LinkSense 继续用自己的 supervisor、Docker 和 BullMQ |
+| Fluid Compute | Vercel Functions 的执行和扩缩容模型 | **不能**。这是 Vercel 平台 runtime，不是可部署的独立 runtime 项目 | 保留 Fastify、Runner 和 Docker 的自部署运行模型 |
+| Blob | `@vercel/blob` SDK 和 Vercel Blob 存储服务 | **不能**。外部服务器可以持 token 访问 Blob，但对象存储和 CDN 仍是 Vercel 服务 | MinIO 继续作为自托管默认对象存储 |
+| Observability | Vercel Dashboard、日志、trace、metrics，以及 OpenTelemetry/AI SDK telemetry | **Dashboard 不能自托管**。OpenTelemetry 数据可以导向自有后端 | 先用 Pino、OpenTelemetry Collector、Prometheus/Grafana 或 Langfuse 等自有后端，不引入 Vercel Dashboard 绑定 |
 
 官方 Workflow SDK README 说明，Vercel 托管存储、队列、扩缩容和观测是平台能力，非 Vercel 部署应使用 Postgres backend 或自定义 World。[Workflow SDK](https://github.com/vercel/workflow#run-anywhere) Postgres World 页面又明确标注它是 self-hosted reference world，并要求自行管理认证和 HTTP route 限制。[Postgres World](https://workflow-sdk.dev/worlds/postgres)
 
@@ -398,11 +398,11 @@ Vercel AI Gateway 的服务端能力可以拆成两部分。
 
 ### LinkSense 当前实现已经覆盖的范围
 
-当前 Runner Model Gateway 已有 AI SDK language-model 路径 `/v4/ai/language-model` 和 `/v1/v4/ai/language-model`，并在请求前读取 `ai-language-model-id`、校验 lease、授权模型，再交给 upstream provider。[Model Gateway 路径与 lease](/Users/bryceloskie/c/linksense/apps/runner/src/model-gateway/model-gateway.ts#L108-L165) [AI SDK 请求处理](/Users/bryceloskie/c/linksense/apps/runner/src/model-gateway/model-gateway.ts#L1403-L1485)
+当前 Runner Model Gateway 已有 AI SDK language-model 路径 `/v4/ai/language-model` 和 `/v1/v4/ai/language-model`，并在请求前读取 `ai-language-model-id`、校验 lease、授权模型，再交给 upstream provider。[Model Gateway 路径与 lease](../../apps/runner/src/model-gateway/model-gateway.ts#L108-L165) [AI SDK 请求处理](../../apps/runner/src/model-gateway/model-gateway.ts#L1403-L1485)
 
-该 Gateway 的 token 在 Runner 内按 lease 生成并在 release 时撤销，lease 中包含 owner、conversation、provider、model、pricing、tool policy、memory extraction 和 privacy masking 上下文。[Lease 生命周期](/Users/bryceloskie/c/linksense/apps/runner/src/model-gateway/model-gateway.ts#L424-L520)
+该 Gateway 的 token 在 Runner 内按 lease 生成并在 release 时撤销，lease 中包含 owner、conversation、provider、model、pricing、tool policy、memory extraction 和 privacy masking 上下文。[Lease 生命周期](../../apps/runner/src/model-gateway/model-gateway.ts#L424-L520)
 
-AI SDK Harness 已把 Runner 发出的 Gateway URL 和短期 token 注入 `AI_GATEWAY_BASE_URL`、`AI_GATEWAY_API_KEY`。[AI SDK Harness 配置](/Users/bryceloskie/c/linksense/packages/ai-adapter/src/ai-sdk-session.ts#L48-L73) 这意味着目前五种 Agent 已有统一的自托管模型入口，不需要再增加一个独立网关服务才能支持 AI SDK。
+AI SDK Harness 已把 Runner 发出的 Gateway URL 和短期 token 注入 `AI_GATEWAY_BASE_URL`、`AI_GATEWAY_API_KEY`。[AI SDK Harness 配置](../../packages/ai-adapter/src/ai-sdk-session.ts#L48-L73) 这意味着目前五种 Agent 已有统一的自托管模型入口，不需要再增加一个独立网关服务才能支持 AI SDK。
 
 ### 第三方自托管网关只做候选，不作为当前默认依赖
 
@@ -444,6 +444,5 @@ Desktop / API / 五种 Agent
 ### 后续最小验证顺序
 
 1. 在现有 Model Gateway 上加一个只读协议探针，确认 `createGateway({ baseURL, apiKey })` 的 `language-model` streaming 请求、401/403、模型授权、usage 和 privacy masking 都符合预期。
-2. 若探针通过，再决定是否把 `@ai-sdk/gateway` 作为显式依赖。当前源码直接依赖的是 `ai` 与 Harness 包，未因这次调研添加依赖。[当前 AI adapter 依赖](/Users/bryceloskie/c/linksense/packages/ai-adapter/package.json#L54-L68)
+2. 若探针通过，再决定是否把 `@ai-sdk/gateway` 作为显式依赖。当前源码直接依赖的是 `ai` 与 Harness 包，未因这次调研添加依赖。[当前 AI adapter 依赖](../../packages/ai-adapter/package.json#L54-L68)
 3. 若需要更强的路由/预算能力，先在旁路环境比较 LinkSense 现有 Gateway、LiteLLM 和 Bifrost 的首 token 延迟、流式吞吐、provider failover、密钥轮换和故障恢复，再决定是否保留外部网关。
-
