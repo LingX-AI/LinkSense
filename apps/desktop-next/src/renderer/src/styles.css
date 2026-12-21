@@ -1389,9 +1389,10 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   height: 18px;
   max-width: 96px;
   padding: 0 6px;
-  border-radius: 9px;
-  background: #6e56cf;
-  color: #fff;
+  border-radius: 6px;
+  background: var(--ls-selection);
+  color: var(--ls-primary);
+  font-weight: 500;
   line-height: 18px;
 }
 .nav-unread {
