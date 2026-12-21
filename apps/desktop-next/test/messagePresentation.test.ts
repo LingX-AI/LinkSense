@@ -357,12 +357,14 @@ test('execution summaries describe only known safe command forms without exposin
     'git push origin feat', 'git diff --output=notes.txt', 'sed -i "s/old/new/" app.ts',
     'git reflog delete HEAD@{1}', 'git reflog expire --all',
     'cat > notes.md\nfixture', 'find . -delete', 'rg --pre write-helper demo',
-    'cat README.md && touch notes.md',
+    'cat README.md && touch notes.md', 'cat "docs\\release notes.md"',
   ]) assert.equal(toolStepSummary(bash(command), t), 'Ran shell command', command)
   assert.equal(toolStepSummary(bash('pnpm --filter test-utils build'), t), 'Built project')
   assert.equal(toolStepSummary(bash('git reflog show'), t), 'Reviewed recent commits')
   assert.equal(toolStepSummary(bash('ls -I PATTERN'), t), 'Listed files')
   assert.equal(toolStepSummary(bash("sed -n '1,4p' app.ts"), t), 'Read app.ts')
+  assert.equal(toolStepSummary(bash('cat "docs/release notes.md"'), t), 'Read docs/release notes.md')
+  assert.equal(toolStepSummary(bash("cat 'docs/release notes.md'"), t), 'Read docs/release notes.md')
   const privateCommand = bash("DEMO_MARKER='sample value' custom-tool --token 'sample token'")
   assert.equal(liveActivityLabel([privateCommand], 'cmd', t), 'Running 1 command')
   assert.equal(toolStepSummary(privateCommand, t), 'Ran shell command')

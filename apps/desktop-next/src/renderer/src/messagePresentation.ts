@@ -167,7 +167,7 @@ function shortDirectoryTarget(value: string): string {
 }
 
 function tokenizeCommand(segment: string): string[] {
-  return (segment.match(/"(?:\\.|[^"])*"|'[^']*'|\S+/g) ?? []).map(stripQuotes)
+  return (segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(stripQuotes)
 }
 
 const shellWrapper = /^(?:\/\S*\/)?(?:bash|zsh|sh|dash)\s+-[A-Za-z]*c\s+([\s\S]+)$/
