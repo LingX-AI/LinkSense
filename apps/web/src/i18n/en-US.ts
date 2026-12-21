@@ -2921,7 +2921,7 @@ export const enUS = {
       installedVersion: "Installed · v{{version}}",
       editModes: "Edit usage modes",
       direct: "Share with organization",
-      center: "Application center",
+      center: "Application Center",
       myApplications: "My applications",
       sharedApplications: "Shared with me",
       usageModes: "Usage options",
@@ -2960,7 +2960,7 @@ export const enUS = {
       statusSaved: "Listing status updated.",
       noReleases: "No versions have been submitted yet.",
       noCenterApplications: "No applications in the center yet",
-      centerSearch: "Search application center",
+      centerSearch: "Search Application Center",
       centerUnavailable:
         "This application is currently unavailable for use or installation.",
       updateAvailable: "Update available",

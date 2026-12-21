@@ -1021,7 +1021,7 @@ describe("capability marketplace pages", () => {
       within(installedSection).getByRole("list", { name: "已安装的技能" })
     ).toBeVisible()
     const scopeToggle = screen.getByLabelText("内容范围")
-    expect(scopeToggle).toHaveAttribute("data-variant", "segmented")
+    expect(scopeToggle).toHaveAttribute("data-variant", "subnavigation")
     expect(scopeToggle).toHaveAttribute("role", "tablist")
     expect(
       within(scopeToggle)

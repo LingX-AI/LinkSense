@@ -2788,6 +2788,7 @@ function MarketplaceCatalogPanel({
                     >
                       <TabsList
                         aria-label={t("marketplace.catalogScopesLabel")}
+                        variant="subnavigation"
                       >
                         <TabsTrigger value="personal">
                           {t("marketplace.scopes.personal")}

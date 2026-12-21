@@ -9139,11 +9139,28 @@ button.annotation-hover-file:focus-visible {
 }
 
 /* Segmented tracks keep the pre-compaction 32px tab height. */
-[data-slot="tabs-list"]:not([data-variant="navigation"])
+[data-slot="tabs-list"]:not([data-variant="navigation"]):not(
+    [data-variant="subnavigation"]
+  )
   [data-slot="tabs-trigger"] {
   min-height: 32px;
   padding-block: 4px;
   font-weight: 500;
+}
+
+/* Underline tabs sit flush with the page content inset. */
+[data-slot="tabs-list"][data-variant="navigation"] [data-slot="tabs-trigger"] {
+  padding-inline: 0;
+  border-radius: 0;
+}
+
+/* Secondary underline tabs stay compact and flush with the content inset. */
+[data-slot="tabs-list"][data-variant="subnavigation"]
+  [data-slot="tabs-trigger"] {
+  min-height: 36px;
+  padding: 0;
+  border-radius: 0;
+  font-size: var(--app-font-13);
 }
 
 .settings-back-link {
