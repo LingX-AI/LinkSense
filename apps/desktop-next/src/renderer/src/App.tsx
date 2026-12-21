@@ -1736,6 +1736,19 @@ export function App() {
     [elicitation, t],
   )
 
+  const stopDevServer = async (id: string): Promise<void> => {
+    if (!taskId || !agent) return
+    setError(null)
+    try {
+      await request('chat.command', { task_id: taskId, agent, command: 'dev_server.stop', arguments: id })
+    } catch (error) {
+      if (taskRef.current !== taskId) return
+      const detail = userErrorMessage(error, t)
+      setError(t(detail === 'COMMAND_UNAVAILABLE_WHILE_RUNNING' ? 'chat.devServer.stopWhileRunning'
+        : detail === 'DEV_SERVER_NOT_FOUND' ? 'chat.devServer.notFound' : 'chat.devServer.stopFailed'))
+    }
+  }
+
   const draftProjectId = draft ? (task?.project_id ?? null) : null
   const project = task?.project_id ? projects.find(project => project.id === task.project_id) : undefined
   const projectPath = project?.path ?? null
@@ -2132,12 +2145,7 @@ export function App() {
             if (file.kind === 'artifact') void previewArtifact(file.reference)
             if (file.kind === 'file') void previewProjectFile({ path: file.path })
           }}
-          onStopDevServer={id => {
-            if (!taskId || !agent) return
-            void request('chat.command', {
-              task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
-            }).catch(fail)
-          }}
+          onStopDevServer={agent ? stopDevServer : undefined}
           onAddReview={editingMessage ? undefined : addLocalReview} />}
         <button
           type="button"
@@ -2337,12 +2345,7 @@ export function App() {
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
                     onOpenUrl={(url) => browser.open(url).catch(fail)}
-                    onStopDevServer={id => {
-                      if (!taskId || !agent) return
-                      void request('chat.command', {
-                        task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
-                      }).catch(fail)
-                    }}
+                    onStopDevServer={taskId && agent ? stopDevServer : undefined}
                     onManageModels={() => openDesktopSettings('models')}
                     onOpenChanges={openChanges}
                     onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}

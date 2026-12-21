@@ -409,7 +409,12 @@ export class HarnessDriver implements NativeDriver {
     const stop = this.devServerStops.get(argument)
     if (!stop) throw new Error('DEV_SERVER_NOT_FOUND')
     this.devServerStopping.add(argument)
-    await stop()
+    try {
+      await stop()
+    } catch (error) {
+      this.devServerStopping.delete(argument)
+      throw error
+    }
     return {}
   }
   close() {

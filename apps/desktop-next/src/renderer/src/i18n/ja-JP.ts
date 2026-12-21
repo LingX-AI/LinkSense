@@ -1490,6 +1490,9 @@ export const jaJP: Messages = {
     devServer: {
       aria: '開発サーバー', actions: 'サーバー操作', open: '開く', viewLogs: 'ログを表示', hideLogs: 'ログを隠す',
       stop: 'サーバーを停止', running: '実行中', stopped: '停止済み', failed: '失敗',
+      stopWhileRunning: '現在のターンが終わってからサーバーを停止してください。',
+      notFound: 'このサーバーはすでに停止しています。',
+      stopFailed: '開発サーバーを停止できませんでした。もう一度お試しください。',
       noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
       command: 'コマンド', logs: 'ログ', noOutput: '出力はまだありません',
     },

@@ -1489,6 +1489,9 @@ export const esES: Messages = {
     devServer: {
       aria: 'Servidor de desarrollo', actions: 'Acciones del servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Detener servidor', running: 'En ejecución', stopped: 'Detenido', failed: 'Fallido',
+      stopWhileRunning: 'Espera a que termine el turno actual para detener el servidor.',
+      notFound: 'El servidor ya no está en ejecución.',
+      stopFailed: 'No se pudo detener el servidor de desarrollo. Vuelve a intentarlo.',
       noUrl: 'El servidor no informó de una URL del navegador. Consulta los registros.',
       command: 'Comando', logs: 'Registros', noOutput: 'Aún no hay salida',
     },

@@ -1488,6 +1488,9 @@ export const ptBR: Messages = {
     devServer: {
       aria: 'Servidor de desenvolvimento', actions: 'Ações do servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Parar servidor', running: 'Em execução', stopped: 'Parado', failed: 'Falhou',
+      stopWhileRunning: 'Aguarde o fim do turno atual para parar o servidor.',
+      notFound: 'Este servidor não está mais em execução.',
+      stopFailed: 'Não foi possível parar o servidor de desenvolvimento. Tente novamente.',
       noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
       command: 'Comando', logs: 'Registros', noOutput: 'Nenhuma saída ainda',
     },

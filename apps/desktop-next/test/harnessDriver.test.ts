@@ -364,6 +364,39 @@ test('emits cumulative turn usage events with cache details and ignores malforme
   }
 })
 
+test('a rejected server stop does not mark the later process exit as user-stopped', async () => {
+  const f = await fixture()
+  let latest: unknown
+  let reportExit: (() => void) | undefined
+  f.sink.part = (_key, part) => {
+    if (part.type === 'event' && part.kind === 'dev_server') latest = part.data
+  }
+  const driver = f.make(async (_agent, options) => {
+    const observer = options.host?.devServer
+    assert.ok(observer)
+    reportExit = () => observer.exited('fixture', 1)
+    observer.started({
+      id: 'fixture', command: 'pnpm dev', title: 'Example',
+      async stop() { throw new Error('fixture stop failed') },
+    })
+    return {
+      async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+      async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+      async close() {},
+    }
+  })
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    await assert.rejects(driver.command('dev_server.stop', 'fixture'), /fixture stop failed/)
+    reportExit?.()
+    assert.equal((latest as { status: string }).status, 'failed')
+  } finally {
+    driver.close()
+    await f.cleanup()
+  }
+})
+
 test('stops a detached development server without cancelling the completed turn', async () => {
   const f = await fixture()
   let stopCalls = 0

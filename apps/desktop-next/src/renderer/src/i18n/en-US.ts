@@ -1480,6 +1480,9 @@ export const enUS = {
     devServer: {
       aria: 'Development server', actions: 'Server actions', open: 'Open', viewLogs: 'View logs', hideLogs: 'Hide logs',
       stop: 'Stop server', running: 'Running', stopped: 'Stopped', failed: 'Failed',
+      stopWhileRunning: 'Wait for the current turn to finish before stopping the server.',
+      notFound: 'This server is no longer running.',
+      stopFailed: 'Couldn’t stop the development server. Try again.',
       noUrl: 'No browser URL was reported. View the server logs below.',
       command: 'Command', logs: 'Logs', noOutput: 'No output yet',
     },

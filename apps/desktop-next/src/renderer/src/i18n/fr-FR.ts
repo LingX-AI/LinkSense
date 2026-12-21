@@ -1494,6 +1494,9 @@ export const frFR: Messages = {
     devServer: {
       aria: 'Serveur de développement', actions: 'Actions du serveur', open: 'Ouvrir', viewLogs: 'Voir les journaux', hideLogs: 'Masquer les journaux',
       stop: 'Arrêter le serveur', running: 'En cours', stopped: 'Arrêté', failed: 'Échec',
+      stopWhileRunning: 'Attendez la fin du tour en cours pour arrêter le serveur.',
+      notFound: 'Ce serveur n’est plus en cours d’exécution.',
+      stopFailed: 'Impossible d’arrêter le serveur de développement. Réessayez.',
       noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
       command: 'Commande', logs: 'Journaux', noOutput: 'Aucune sortie pour le moment',
     },

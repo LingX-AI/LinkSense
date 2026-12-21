@@ -95,7 +95,7 @@ import { MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
 import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '../../shared/dev-server'
-import { devServerText } from './devServerPresentation'
+import { devServerText, useDevServerStop, type StopDevServer } from './devServerPresentation'
 import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
 
@@ -122,7 +122,7 @@ interface Props {
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: (id: string) => void
+  onStopDevServer?: StopDevServer
   onManageModels?: () => void
   reviewScope?: string
   hiddenDevServerIds?: ReadonlySet<string>
@@ -744,14 +744,11 @@ function CopyAction({ text, label }: { text: string; label: string }) {
 export function DevServerCard({ data, onOpenUrl, onStop }: {
   data: DevServerPartData | null
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStop?: (id: string) => void
+  onStop?: StopDevServer
 }) {
   const { t } = useTranslation()
   const [logsOpen, setLogsOpen] = useState(data?.status !== 'running' && !data?.url)
-  const [stopping, setStopping] = useState(false)
-  useEffect(() => {
-    if (data?.status !== 'running') setStopping(false)
-  }, [data?.id, data?.status])
+  const { stopping, stop } = useDevServerStop(data?.id, onStop)
   if (!data) return null
   const statusLabel = devServerText(t, devServerStatusKey(data.status), data.status === 'running' ? 'Running' : data.status === 'failed' ? 'Failed' : 'Stopped')
   const open = () => {
@@ -803,11 +800,7 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
               label: devServerText(t, 'stop', 'Stop server'),
               danger: true,
               disabled: data.status !== 'running' || !onStop || stopping,
-              onSelect: () => {
-                if (!onStop || stopping) return
-                setStopping(true)
-                onStop(data.id)
-              },
+              onSelect: () => void stop(),
             },
           ]}
         />
@@ -823,7 +816,7 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, o
   active: boolean
   contentId: string
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: (id: string) => void
+  onStopDevServer?: StopDevServer
   onManageModels?: () => void
 }) {
   const { t } = useTranslation()

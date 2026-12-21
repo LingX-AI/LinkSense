@@ -26,6 +26,7 @@ import { PermissionCard } from './PermissionCard'
 import { pendingRequestPresentation } from './pendingRequestPresentation'
 import type { ContextCompaction } from './contextUsage'
 import { DevServerCard, MessageItem } from './Message'
+import type { StopDevServer } from './devServerPresentation'
 import { CompactionActivity } from './CompactionActivity'
 import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
@@ -74,7 +75,7 @@ interface Props {
   onQuote?: (quote: DraftQuote) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: (id: string) => void
+  onStopDevServer?: StopDevServer
   onManageModels?: () => void
   /** Stable key for remembering reviewed files in change dialogs. */
   reviewScope?: string
@@ -146,7 +147,7 @@ export function Thread({
     onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
     onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
     onOpenUrl: canOpenUrl ? url => current.current.onOpenUrl?.(url) : undefined,
-    onStopDevServer: canStopDevServer ? id => current.current.onStopDevServer?.(id) : undefined,
+    onStopDevServer: canStopDevServer ? async id => { await current.current.onStopDevServer?.(id) } : undefined,
     onManageModels: canManageModels ? () => current.current.onManageModels?.() : undefined,
   }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer, canManageModels])
   const pendingView = useMemo(() => permission

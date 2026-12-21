@@ -5,7 +5,7 @@ import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, 
 import { useTranslation } from 'react-i18next'
 import type { AgentEvent, Message } from '../../shared/protocol'
 import { devServerStatusKey, type DevServerPartData } from '../../shared/dev-server'
-import { devServerText } from './devServerPresentation'
+import { devServerText, useDevServerStop, type StopDevServer } from './devServerPresentation'
 import type { ExecutionLocation } from './taskStart'
 import { sessionReview, type ReviewFile } from './sessionReviewData'
 import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeReview'
@@ -30,7 +30,7 @@ interface Props {
   onOpen: (file: ReviewFile) => void
   onOpenChanges?: (path?: string, trigger?: HTMLButtonElement) => void
   onAddReview?: (request: string) => void
-  onStopDevServer?: (id: string) => void
+  onStopDevServer?: StopDevServer
   onOpenUrl?: (url: string) => Promise<void> | void
   reviewScope?: string
   tokenUsage?: SessionTokenTotals
@@ -245,10 +245,10 @@ function serverStatusLabel(server: DevServerPartData, t: ReturnType<typeof useTr
 function DevelopmentServerEntry({ server, onOpen, onStop }: {
   server: DevServerPartData
   onOpen: () => void
-  onStop?: (id: string) => void
+  onStop?: StopDevServer
 }) {
   const { t } = useTranslation()
-  const [stopping, setStopping] = useState(false)
+  const { stopping, stop } = useDevServerStop(server.id, onStop)
   const title = server.title || devServerText(t, 'aria', 'Development server')
   const statusLabel = serverStatusLabel(server, t)
   return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
@@ -261,7 +261,7 @@ function DevelopmentServerEntry({ server, onOpen, onStop }: {
     {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
       disabled={stopping} aria-busy={stopping || undefined} aria-label={devServerText(t, 'stop', 'Stop server')}
       title={devServerText(t, 'stop', 'Stop server')}
-      onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
+      onClick={() => void stop()}>
       {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
     </button>}
   </div>
@@ -270,11 +270,11 @@ function DevelopmentServerEntry({ server, onOpen, onStop }: {
 function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
   server: DevServerPartData
   onBack: () => void
-  onStop?: (id: string) => void
+  onStop?: StopDevServer
   onOpenUrl?: (url: string) => Promise<void> | void
 }) {
   const { t } = useTranslation()
-  const [stopping, setStopping] = useState(false)
+  const { stopping, stop } = useDevServerStop(server.id, onStop)
   const logs = useRef<HTMLPreElement>(null)
   const running = server.status === 'running'
   const url = server.url
@@ -294,7 +294,7 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
         {running && onStop && (
           <button type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
             aria-label={devServerText(t, 'stop', 'Stop server')} title={devServerText(t, 'stop', 'Stop server')}
-            onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
+            onClick={() => void stop()}>
             {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
           </button>
         )}

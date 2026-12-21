@@ -1468,6 +1468,9 @@ export const zhCN: Messages = {
     devServer: {
       aria: '开发服务', actions: '服务操作', open: '打开', viewLogs: '查看日志', hideLogs: '隐藏日志',
       stop: '停止服务', running: '运行中', stopped: '已停止', failed: '失败',
+      stopWhileRunning: '请等本轮结束后再停止开发服务。',
+      notFound: '此服务已停止运行。',
+      stopFailed: '未能停止开发服务，请重试。',
       noUrl: '服务没有报告浏览器地址，请查看下面的服务日志。',
       command: '命令', logs: '日志', noOutput: '暂无输出',
     },
