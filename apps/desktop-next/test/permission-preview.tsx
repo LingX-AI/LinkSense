@@ -31,6 +31,7 @@ function Preview() {
   const [fixture, setFixture] = useState('Files')
   const [revision, setRevision] = useState(0)
   const [responses, setResponses] = useState<(string | null)[]>([])
+  const [failNext, setFailNext] = useState(false)
   const [width, setWidth] = useState('768px')
   const request = { request_id: `${fixture}-${revision}`, task_id: 'qa', agent: 'codex', title: '', tool_call: {}, options: [], ...fixtures[fixture] } as PermissionRequest
   return <main style={{ padding: '32px 16px', width: '100%', overflow: 'auto', height: '100vh' }}>
@@ -38,11 +39,16 @@ function Preview() {
       <label>Scenario <select value={fixture} onChange={e => { setFixture(e.target.value); setResponses([]) }}>{Object.keys(fixtures).map(name => <option key={name}>{name}</option>)}</select></label>
       <label>Width <select value={width} onChange={e => setWidth(e.target.value)}><option value="768px">Desktop</option><option value="340px">Narrow</option></select></label>
       <label>Theme <select onChange={e => previewTheme(e.target.value === 'dark')}><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label><input type="checkbox" checked={failNext} onChange={e => setFailNext(e.target.checked)} /> Fail next delivery</label>
       <button onClick={() => { setRevision(n => n + 1); setResponses([]) }}>Reset</button>
     </div>
     <div style={{ width: '100%', maxWidth: width, margin: 'auto' }}>
       <p style={{ color: 'var(--text-tertiary)', fontSize: 13, marginBottom: 20 }}>Working · Awaiting approval</p>
-      <PermissionCard key={request.request_id} request={request} agentName={fixture === 'Claude' ? 'Claude Code' : 'Codex'} onChoose={id => setResponses(previous => [...previous, id])} />
+      <PermissionCard key={request.request_id} request={request} agentName={fixture === 'Claude' ? 'Claude Code' : 'Codex'} onChoose={async id => {
+        if (failNext) { setFailNext(false); return false }
+        setResponses(previous => [...previous, id])
+        return true
+      }} />
       <output aria-label="Responses" style={{ display: 'block', marginTop: 24 }}>{JSON.stringify(responses)}</output>
       <textarea placeholder="Composer focus test" style={{ width: '100%', marginTop: 32 }} />
     </div>

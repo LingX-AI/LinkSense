@@ -4,6 +4,7 @@ import type { ElicitationRequest, ElicitationResponse } from '../../shared/proto
 import { IconHand } from './icons'
 import { elicitationFields } from './elicitationPresentation'
 import { pendingRequestPresentation } from './pendingRequestPresentation'
+import { ApprovalFailure } from './ApprovalFailure'
 import './decisionCards.css'
 
 type FormValue = string | number | boolean | string[]
@@ -15,18 +16,39 @@ export function ElicitationCard({
 }: {
   request: ElicitationRequest
   agentName: string
-  onRespond: (response: ElicitationResponse) => void
+  onRespond: (response: ElicitationResponse) => Promise<boolean>
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const sent = useRef(false)
   const [pending, setPending] = useState(false)
-  const respond = (response: ElicitationResponse) => {
-    if (sent.current) return
-    sent.current = true
+  const [failed, setFailed] = useState(false)
+  const inFlight = useRef(false)
+  const lastAttempt = useRef<(() => Promise<ElicitationResponse>) | null>(null)
+  const attempt = (send: () => Promise<ElicitationResponse>) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    lastAttempt.current = send
     setPending(true)
-    onRespond(response)
+    setFailed(false)
+    void send()
+      .catch((): ElicitationResponse => ({ action: 'cancel' }))
+      .then(response => onRespond(response))
+      .then(
+        delivered => {
+          inFlight.current = false
+          if (!delivered) {
+            setPending(false)
+            setFailed(true)
+          }
+        },
+        () => {
+          inFlight.current = false
+          setPending(false)
+          setFailed(true)
+        },
+      )
   }
+  const respond = (response: ElicitationResponse) => attempt(() => Promise.resolve(response))
   const fields = useMemo(
     () => (request.mode === 'form' ? elicitationFields(request) : []),
     [request],
@@ -43,8 +65,10 @@ export function ElicitationCard({
     ),
   )
 
-  const setValue = (key: string, value: FormValue) =>
+  const setValue = (key: string, value: FormValue) => {
     setValues((current) => ({ ...current, [key]: value }))
+    setFailed(false)
+  }
   const missingRequired = fields.some((field) => {
     if (!field.required) return false
     const value = values[field.key]
@@ -78,6 +102,7 @@ export function ElicitationCard({
         <div id={id} className="permission-title">{request.message}</div>
         <div className="elicitation-url-host">{host}</div>
         <div className="permission-actions">
+          {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
             {t('common.cancel')}
           </button>
@@ -88,17 +113,9 @@ export function ElicitationCard({
             type="button"
             className="btn btn-primary"
             disabled={pending}
-            onClick={() => {
-              if (sent.current) return
-              sent.current = true
-              setPending(true)
-              void window.linksense
-                .openExternal(request.url)
-                .then(
-                  () => onRespond({ action: 'accept' }),
-                  () => onRespond({ action: 'cancel' }),
-                )
-            }}
+            onClick={() => attempt(() => window.linksense
+              .openExternal(request.url)
+              .then((): ElicitationResponse => ({ action: 'accept' })))}
           >
             {t('permission.question.openPage')}
           </button>
@@ -233,6 +250,7 @@ export function ElicitationCard({
         ))}
       </div>
       <div className="permission-actions">
+        {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
         <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
           {t('common.cancel')}
         </button>

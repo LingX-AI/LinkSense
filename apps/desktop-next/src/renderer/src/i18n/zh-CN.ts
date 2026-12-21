@@ -1365,6 +1365,9 @@ export const zhCN: Messages = {
       chooseScope: '选择权限范围',
       submitting: '正在提交…',
       submit: '提交',
+      submitFailed:
+        '提交失败，请确认任务仍在等待后重试。',
+      retry: '重试',
     },
     question: {
       securePage: '{{agent}} 想要打开一个安全页面',

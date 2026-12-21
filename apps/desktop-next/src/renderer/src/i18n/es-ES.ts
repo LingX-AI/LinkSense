@@ -1386,6 +1386,9 @@ export const esES: Messages = {
       chooseScope: 'Elegir el alcance del permiso',
       submitting: 'Enviando…',
       submit: 'Enviar',
+      submitFailed:
+        'No se pudo enviar tu decisión. Comprueba que la tarea siga esperando e inténtalo de nuevo.',
+      retry: 'Reintentar',
     },
     question: {
       securePage: '{{agent}} quiere abrir una página segura',

@@ -7,6 +7,7 @@ import { pendingRequestPresentation } from './pendingRequestPresentation'
 import { ComputerApprovalAccess } from './ComputerAccess'
 import { useComputerAccess } from './useComputerAccess'
 import { computerPermissionReady } from '../../shared/computer-permissions'
+import { ApprovalFailure } from './ApprovalFailure'
 import './decisionCards.css'
 
 // Approval payloads can contain a large patch. Only materialize expanded previews.
@@ -37,7 +38,7 @@ export const FileChange = memo(function FileChange({ file }: { file: PermissionD
 export function PermissionCard({ request, agentName, onChoose }: {
   request: PermissionRequest
   agentName: string
-  onChoose: (optionId: string | null) => void
+  onChoose: (optionId: string | null) => Promise<boolean>
 }) {
   const { t } = useTranslation()
   const model = useMemo(() => permissionPresentation(request, t), [request, t])
@@ -57,12 +58,29 @@ export function PermissionCard({ request, agentName, onChoose }: {
   const id = useId()
   const [selected, setSelected] = useState<string | null>(model.initialOptionId)
   const [pending, setPending] = useState(false)
-  const sent = useRef(false)
+  const [failed, setFailed] = useState(false)
+  const inFlight = useRef(false)
+  const lastChoice = useRef<string | null>(null)
   const choose = (option: string | null) => {
-    if (sent.current) return
-    sent.current = true
+    if (inFlight.current) return
+    inFlight.current = true
+    lastChoice.current = option
     setPending(true)
-    onChoose(option)
+    setFailed(false)
+    void Promise.resolve(onChoose(option)).then(
+      delivered => {
+        inFlight.current = false
+        if (!delivered) {
+          setPending(false)
+          setFailed(true)
+        }
+      },
+      () => {
+        inFlight.current = false
+        setPending(false)
+        setFailed(true)
+      },
+    )
   }
   const valid = model.options.some(option => option.id === selected && !disabled(option))
   const Icon = details.kind === 'files' ? IconFile : details.kind === 'command' ? IconTerminal : IconHand
@@ -101,12 +119,13 @@ export function PermissionCard({ request, agentName, onChoose }: {
         {model.options.map(option => (
           <label key={option.id} className={`approval-option${selected === option.id && !disabled(option) ? ' is-selected' : ''}${disabled(option) ? ' is-disabled' : ''}`}>
             <input type="radio" name={`${id}-decision`} value={option.id} checked={selected === option.id && !disabled(option)}
-              disabled={disabled(option)} onChange={() => setSelected(option.id)} />
+              disabled={disabled(option)} onChange={() => { setSelected(option.id); setFailed(false) }} />
             <span>{option.label}{option.description && <small>{option.description}</small>}</span>
           </label>
         ))}
       </fieldset>
       <div className="approval-footer">
+        {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}
         <button type="button" className="approval-cancel" disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></button>
         <button type="submit" className="approval-submit" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : t('permission.card.submit')}</button>
       </div>

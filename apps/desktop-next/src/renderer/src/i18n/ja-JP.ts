@@ -1387,6 +1387,9 @@ export const jaJP: Messages = {
       chooseScope: '権限の範囲を選択',
       submitting: '送信中…',
       submit: '送信',
+      submitFailed:
+        '決定を送信できませんでした。タスクがまだ待機中か確認して、もう一度お試しください。',
+      retry: '再試行',
     },
     question: {
       securePage: '{{agent}} が安全なページを開こうとしています',

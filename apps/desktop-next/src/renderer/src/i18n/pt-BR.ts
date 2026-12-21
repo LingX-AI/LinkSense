@@ -1385,6 +1385,9 @@ export const ptBR: Messages = {
       chooseScope: 'Escolher o escopo da permissão',
       submitting: 'Enviando…',
       submit: 'Enviar',
+      submitFailed:
+        'Não foi possível enviar sua decisão. Verifique se a tarefa ainda está aguardando e tente novamente.',
+      retry: 'Tentar novamente',
     },
     question: {
       securePage: '{{agent}} quer abrir uma página segura',

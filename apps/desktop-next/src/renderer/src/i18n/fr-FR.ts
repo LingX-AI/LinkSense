@@ -1391,6 +1391,9 @@ export const frFR: Messages = {
       chooseScope: 'Choisir la portée de l’autorisation',
       submitting: 'Envoi…',
       submit: 'Envoyer',
+      submitFailed:
+        'Impossible d’envoyer votre décision. Vérifiez que la tâche attend toujours, puis réessayez.',
+      retry: 'Réessayer',
     },
     question: {
       securePage: '{{agent}} souhaite ouvrir une page sécurisée',

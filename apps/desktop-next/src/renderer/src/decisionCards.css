@@ -257,6 +257,31 @@
   color: var(--accent-fg);
 }
 
+.approval-failure {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+}
+.approval-failure > span {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.approval-failure button {
+  flex: none;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.approval-failure button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
 :is(.permission, .cloud-attention-card) :is(button, summary, input[type='radio'], input[type='checkbox'], .cloud-plan-excerpt):focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;

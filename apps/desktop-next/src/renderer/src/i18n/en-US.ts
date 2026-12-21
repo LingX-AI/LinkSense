@@ -1377,6 +1377,9 @@ export const enUS = {
       chooseScope: 'Choose permission scope',
       submitting: 'Submitting…',
       submit: 'Submit',
+      submitFailed:
+        'Couldn’t send your decision. Check that the task is still waiting, then try again.',
+      retry: 'Retry',
     },
     question: {
       securePage: '{{agent}} wants to open a secure page',
