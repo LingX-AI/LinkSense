@@ -63,6 +63,46 @@ export function operationAttemptId(reference: {
   return reference.current
 }
 
+export type PendingOperationFingerprint = {
+  conversation_id: string
+  collaboration_mode: string
+  turn_input: unknown
+  priority_capability_ids: readonly string[]
+  knowledge_base_ids: readonly string[]
+  attachment_ids: readonly string[]
+}
+
+export async function pendingOperationId(
+  reference: OperationReference,
+  attemptReference: { current: string | null },
+  submission: PendingOperationFingerprint,
+  storage: OperationStorage | undefined = operationStorage(),
+  saved?: { pendingAttemptId?: string; idempotencyKey?: string }
+): Promise<string> {
+  const idForAttempt = (attemptId: string) =>
+    stableOperationId(
+      reference,
+      {
+        operation: "pending_create",
+        submission_attempt_id: attemptId,
+        ...submission,
+      },
+      storage
+    )
+  // The mounted composer may still hold a failed send from another task.
+  const savedAttempt = saved?.idempotencyKey && saved.pendingAttemptId
+  const attempt = savedAttempt ?? attemptReference.current
+  const key = savedAttempt ? saved.idempotencyKey : reference.current?.id
+  if (attempt && key) {
+    if ((await idForAttempt(attempt)) === key) {
+      attemptReference.current = attempt
+      return key
+    }
+    attemptReference.current = null
+  }
+  return idForAttempt(operationAttemptId(attemptReference))
+}
+
 export async function stableOperationId(
   reference: OperationReference,
   payload: Record<string, unknown>,

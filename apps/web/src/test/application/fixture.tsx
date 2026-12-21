@@ -1125,9 +1125,11 @@ function installApiMock(options?: {
         )
         return json({ success: true, data: null })
       }
+      const isPendingRequest =
+        /^\/api\/v1\/conversations\/[^/]+\/pending-requests$/u.test(path)
       if (
         (path === "/api/v1/conversations/c1/turns" ||
-          path === "/api/v1/conversations/c1/pending-requests" ||
+          isPendingRequest ||
           path.endsWith("/steer")) &&
         method === "POST"
       ) {
@@ -1147,10 +1149,7 @@ function installApiMock(options?: {
             202
           )
         }
-        if (
-          path === "/api/v1/conversations/c1/pending-requests" &&
-          options?.pendingRequestResponse
-        ) {
+        if (isPendingRequest && options?.pendingRequestResponse) {
           return options.pendingRequestResponse(requestBody)
         }
         return json(

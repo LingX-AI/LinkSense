@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 import {
   readLocalConversationDraft,
   writeLocalConversationDraft,
@@ -14,6 +15,73 @@ import {
   json,
   renderApp,
 } from "./fixture"
+
+const pendingPost = z.object({ idempotency_key: z.uuid() })
+
+function mockPendingConfirmation({
+  delayResponse = false,
+  failedPosts = 1,
+} = {}) {
+  const keys: string[] = []
+  const id = "40000000-0000-4000-8000-000000000001"
+  const status = "waiting_previous_turn"
+  let release: () => void
+  const eventStreamStart = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let fail: () => void
+  const responseDelay = new Promise<void>((resolve) => {
+    fail = resolve
+  })
+  let confirmed = false
+  installApiMock({
+    pendingRequestResponse: async (body) => {
+      keys.push(pendingPost.parse(body).idempotency_key)
+      if (keys.length <= failedPosts) {
+        if (delayResponse) await responseDelay
+        throw new TypeError("Lost response")
+      }
+      return json({ success: true, data: null }, 201)
+    },
+    conversationGetResponse: async () =>
+      json({
+        success: true,
+        data: {
+          ...conversation,
+          pending_requests: confirmed
+            ? [{ id, status, input_text: "again", idempotency_key: keys[0] }]
+            : [],
+        },
+      }),
+    eventStreamStart,
+    eventStreamBody: `id: c1:1\nevent: conversation.pending_request.updated\ndata: ${JSON.stringify({
+      id: "60000000-0000-4000-8000-000000000001",
+      conversation_id: "20000000-0000-4000-8000-000000000001",
+      turn_id: "30000000-0000-4000-8000-000000000001",
+      sequence_no: 1,
+      event_type: "conversation.pending_request.updated",
+      visibility: "user_visible",
+      payload: {
+        schema_version: 1,
+        pending_request_id: id,
+        status,
+        block_code: null,
+        queue_no: 1,
+      },
+      sse_event_id: "c1:1",
+      created_at: "2026-09-18T00:00:01.000Z",
+    })}\n\n`,
+  })
+  return {
+    keys,
+    loseResponse: () => act(async () => fail()),
+    confirm: async () => {
+      confirmed = true
+      await act(async () => release())
+      await screen.findByRole("region", { name: "后续请求" })
+    },
+  }
+}
 
 describe("LinkSense application", () => {
   setupApplicationTests()
@@ -186,6 +254,183 @@ describe("LinkSense application", () => {
     )
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
+
+  it("starts a fresh pending send when details confirm a lost response", async () => {
+    const { keys, confirm } = mockPendingConfirmation()
+    const interaction = userEvent.setup()
+    renderApp()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await interaction.type(input, "again{Enter}")
+    await waitFor(() => expect(input).toHaveValue("again"))
+    await confirm()
+    expect(input).toHaveValue("")
+    await interaction.type(input, "again{Enter}")
+    await waitFor(() => expect(keys).toHaveLength(2))
+    expect(keys[1]).not.toBe(keys[0])
+  })
+
+  it("does not restore a pending draft when the response is lost after confirmation", async () => {
+    const { keys, confirm, loseResponse } = mockPendingConfirmation({
+      delayResponse: true,
+    })
+    renderApp()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await userEvent.type(input, "again{Enter}")
+    await waitFor(() => expect(keys).toHaveLength(1))
+    await confirm()
+    await loseResponse()
+    await waitFor(() => expect(input).not.toHaveAttribute("readonly"))
+    expect(input).toHaveValue("")
+  })
+
+  it("reuses the pending key after a reload while the original POST is in flight", async () => {
+    const { keys, loseResponse } = mockPendingConfirmation({
+      delayResponse: true,
+    })
+    const interaction = userEvent.setup()
+    const page = renderApp()
+    await interaction.type(
+      await screen.findByRole("textbox", { name: "任务输入框" }),
+      "again{Enter}"
+    )
+    await waitFor(() => expect(keys).toHaveLength(1))
+    page.unmount()
+    renderApp()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    expect(input).toHaveValue("again")
+    await interaction.type(input, "{Enter}")
+    await waitFor(() => expect(keys).toHaveLength(2))
+    await loseResponse()
+    expect(keys[1]).toBe(keys[0])
+  })
+
+  it("preserves an unconfirmed pending key when restoring task references after a failed POST", async () => {
+    writeLocalConversationDraft(window.localStorage, "user-1", "c1", {
+      input: "again",
+      capabilityIds: [],
+      knowledgeBaseIds: [],
+      taskReferences: [
+        { id: "20000000-0000-4000-8000-000000000002", title: "产品调研" },
+      ],
+    })
+    const { keys } = mockPendingConfirmation()
+    const page = renderApp()
+    const interaction = userEvent.setup()
+    await interaction.click(await screen.findByRole("button", { name: "发送" }))
+    await waitFor(() => expect(keys).toHaveLength(1))
+    await screen.findByText("产品调研")
+    page.unmount()
+    renderApp()
+    await screen.findByText("产品调研")
+    await interaction.click(screen.getByRole("button", { name: "发送" }))
+    await waitFor(() => expect(keys).toHaveLength(2))
+    expect(keys[1]).toBe(keys[0])
+  })
+
+  it("keeps an edited pending send retryable when the earlier key is confirmed late", async () => {
+    const { keys, confirm } = mockPendingConfirmation({ failedPosts: 2 })
+    const interaction = userEvent.setup()
+    renderApp()
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await interaction.type(input, "again{Enter}")
+    await waitFor(() => expect(input).toHaveValue("again"))
+    await interaction.type(input, " edited{Enter}")
+    await waitFor(() => expect(input).toHaveValue("again edited"))
+    expect(keys).toHaveLength(2)
+    expect(keys[1]).not.toBe(keys[0])
+    await confirm()
+    expect(input).toHaveValue("again edited")
+    await interaction.type(input, "{Enter}")
+    await waitFor(() => expect(keys).toHaveLength(3))
+    expect(keys[2]).toBe(keys[1])
+  })
+
+  it("retries the saved pending key after a failed send in another task", async () => {
+    const keys: string[] = []
+    installApiMock({
+      conversationDetailResponse: async (id) =>
+        json({ success: true, data: { ...conversation, id, title: "其他任务" } }),
+      pendingRequestResponse: (body) => {
+        keys.push(pendingPost.parse(body).idempotency_key)
+        throw new TypeError("Lost response")
+      },
+    })
+    const interaction = userEvent.setup()
+    renderApp()
+    const sidebar = within(
+      await screen.findByRole("complementary", { name: "LinkSense 导航" })
+    )
+    const send = async (text: string) => {
+      const input = await screen.findByRole("textbox", { name: "任务输入框" })
+      await interaction.type(input, text + "{Enter}")
+      await waitFor(() => expect(input).toHaveValue(text))
+    }
+    await send("first")
+    await interaction.click(sidebar.getByText("整理项目会议纪要"))
+    await screen.findByText("其他任务")
+    await send("second")
+    await interaction.click(sidebar.getByText("活动风险评估"))
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await waitFor(() => expect(input).toHaveValue("first"))
+    await interaction.type(input, "{Enter}")
+    await waitFor(() => expect(keys).toHaveLength(3))
+    expect(keys[2]).toBe(keys[0])
+  })
+
+  it.each(["retry", "reload", "replace"])(
+    "keeps a pending key only for the same attachment-only send on %s",
+    async (action) => {
+      const keys: string[] = []
+      let file = "a"
+      installApiMock({
+        conversationGetResponse: async () =>
+          json({
+            success: true,
+            data: {
+              ...conversation,
+              attachments: [
+                {
+                  id: file,
+                  name: `${file}.pdf`,
+                  kind: "attachment",
+                  status: "staged",
+                  size: 1024,
+                },
+              ],
+            },
+          }),
+        pendingRequestResponse: (body) => {
+          keys.push(pendingPost.parse(body).idempotency_key)
+          if (keys.length === 2) throw new TypeError("Lost response")
+          file = "b"
+          return json({ success: true, data: null }, 201)
+        },
+      })
+      const interaction = userEvent.setup()
+      const page = renderApp()
+      const send = async () => {
+        await screen.findByRole("button", { name: `移除附件 ${file}.pdf` })
+        const input = screen.getByRole("textbox", { name: "任务输入框" })
+        await waitFor(() => expect(input).not.toHaveAttribute("readonly"))
+        expect(input).toHaveValue("")
+        await interaction.type(input, "{Enter}")
+      }
+      await send()
+      await waitFor(() => expect(keys).toHaveLength(1))
+      await send()
+      await waitFor(() => expect(keys).toHaveLength(2))
+      expect(keys[1]).not.toBe(keys[0])
+      if (action !== "retry") {
+        page.unmount()
+        if (action === "replace") file = "c"
+        renderApp()
+      }
+      await send()
+      await waitFor(() => expect(keys).toHaveLength(3))
+      if (action === "replace") expect(keys[2]).not.toBe(keys[1])
+      else expect(keys[2]).toBe(keys[1])
+    }
+  )
 
   it("blocks the composer and answers a native Plan-mode user-input request", async () => {
     const turnId = "30000000-0000-4000-8000-000000000003"

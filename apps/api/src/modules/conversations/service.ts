@@ -101,6 +101,7 @@ import {
   conversationPlanReviewStatusSchema,
   conversationUserInputQuestionSchema,
   conversationUserInputResponseSchema,
+  priorityCapabilityIdsSchema,
   knowledgeBaseIdsSchema,
   modelAutoCompactTokenLimitFor,
   reasoningEffortSchema,
@@ -127,6 +128,7 @@ import {
   type PresentationAnnotationInput,
   type SpreadsheetAnnotation,
   type SpreadsheetChartElementSelection,
+  type TaskReferencesDisplay,
   type UserMessageDisplay,
   type UserMessageCapability,
   type WordAnnotation,
@@ -3510,9 +3512,24 @@ export class ConversationService {
         : "";
     const preservesStagedAttachments =
       Boolean(officeAnnotation && officeAnnotation.kind !== "conversation_reference" && officeAnnotation.kind !== "task_references") || input.preserveStagedAttachments === true;
+    const lockAndFindReplay = async (tx: Prisma.TransactionClient) => {
+      // Serialize retries with queue promotion, which takes the same row lock.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
+      `;
+      if (!input.idempotencyKey) return null;
+      const where = { conversationId, idempotencyKey: input.idempotencyKey };
+      // Older versions could queue a key that already belongs to a turn.
+      if ((await tx.conversationTurn.count({ where })) > 0) throw new AppError("CONFLICT");
+      const replay = await tx.pendingRequest.findFirst({ where });
+      if (replay) await assertPendingRequestReplay(tx, replay, ownerId, input, inputText);
+      return replay;
+    };
     const lock = await this.acquireConversationLock(conversationId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        const replay = await lockAndFindReplay(tx);
+        if (replay) return { pending: replay, event: null };
         const running = await tx.conversationTurn.findFirst({
           where: { conversationId, status: "running" },
         });
@@ -3616,7 +3633,18 @@ export class ConversationService {
           },
         });
         return { pending, event };
+      }).catch(async (error: unknown) => {
+        if (
+          input.idempotencyKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          const replay = await this.prisma.$transaction(lockAndFindReplay);
+          if (replay) return { pending: replay, event: null };
+        }
+        throw error;
       });
+      if (!result.event) return projectPending(result.pending);
       await this.audit.write({
         ...context,
         actorId: ownerId,
@@ -7881,13 +7909,9 @@ export class ConversationService {
         await validateApplicationAnnotationSnapshot(this.prisma, this.workspaceRoot, conversationId, queuedDisplay);
       }
       if (queuedDisplay?.kind === "task_references") {
-        if (!pendingId) throw new AppError("FORBIDDEN");
-        const selected = await this.prisma.conversationEvent.findFirst({ where: {
-          conversationId, eventType: "conversation.references.pending",
-          payloadJson: { path: ["pending_request_id"], equals: pendingId },
-        }, select: { payloadJson: true } });
-        const grant = z.object({ display: userMessageDisplaySchema }).safeParse(selected?.payloadJson);
-        if (!grant.success || JSON.stringify(grant.data.display) !== JSON.stringify(queuedDisplay)) throw new AppError("FORBIDDEN");
+        if (!pendingId || !await hasPendingTaskSelection(this.prisma, conversationId, pendingId, queuedDisplay)) {
+          throw new AppError("FORBIDDEN");
+        }
         await prepareTaskReferences(this.prisma, conversationId, queuedDisplay);
       }
       const input: PreparedTurnSubmission = {
@@ -8936,6 +8960,83 @@ function projectPending(
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
+}
+
+async function hasPendingTaskSelection(
+  db: Pick<PrismaClient, "conversationEvent">,
+  conversationId: string,
+  pendingId: string,
+  display: TaskReferencesDisplay,
+): Promise<boolean> {
+  const selected = await db.conversationEvent.findFirst({
+    where: {
+      conversationId,
+      eventType: "conversation.references.pending",
+      visibility: "internal_sanitized",
+      payloadJson: { path: ["pending_request_id"], equals: pendingId },
+    },
+    select: { payloadJson: true },
+  });
+  const grant = z.object({ display: userMessageDisplaySchema }).safeParse(selected?.payloadJson);
+  return grant.success && JSON.stringify(grant.data.display) === JSON.stringify(display);
+}
+
+async function pendingInputTextMatches(
+  db: Pick<PrismaClient, "conversationEvent">,
+  row: Parameters<typeof projectPending>[0],
+  input: PendingTurnSubmission,
+  inputText: string,
+): Promise<boolean> {
+  const annotation = submissionOfficeAnnotation(input);
+  if (annotation?.kind === "task_references") {
+    const stored = inspectOfficeAnnotationPrompt(row.inputText);
+    return (
+      stored.suspected &&
+      stored.display?.kind === "task_references" &&
+      stored.display.request === annotation.request &&
+      JSON.stringify(stored.display.conversation_ids) ===
+        JSON.stringify(annotation.conversation_ids) &&
+      hasPendingTaskSelection(db, row.conversationId, row.id, stored.display)
+    );
+  }
+  if (annotation?.kind === "conversation_reference") {
+    const stored = inspectOfficeAnnotationPrompt(row.inputText);
+    return (
+      stored.suspected &&
+      stored.display?.kind === "conversation_reference" &&
+      stored.display.reference_id === annotation.reference_id &&
+      stored.display.request === annotation.request
+    );
+  }
+  return row.inputText === inputText;
+}
+
+async function assertPendingRequestReplay(
+  db: Pick<PrismaClient, "conversationEvent">,
+  row: Parameters<typeof projectPending>[0],
+  ownerId: string,
+  input: PendingTurnSubmission,
+  inputText: string,
+): Promise<void> {
+  const priorityCapabilityIds = priorityCapabilityIdsSchema.safeParse(
+    row.priorityCapabilityIdsJson,
+  );
+  const knowledgeBaseIds = knowledgeBaseIdsSchema.safeParse(
+    row.knowledgeBaseIdsJson,
+  );
+  if (
+    row.submittedBy !== ownerId ||
+    !await pendingInputTextMatches(db, row, input, inputText) ||
+    row.collaborationMode !== (input.collaborationMode ?? "default") ||
+    !priorityCapabilityIds.success ||
+    JSON.stringify(priorityCapabilityIds.data) !==
+      JSON.stringify(input.priorityCapabilityIds) ||
+    !knowledgeBaseIds.success ||
+    JSON.stringify(knowledgeBaseIds.data) !==
+      JSON.stringify(input.knowledgeBaseIds ?? [])
+  ) {
+    throw new AppError("CONFLICT");
+  }
 }
 
 function projectUserInputRequest(row: {
