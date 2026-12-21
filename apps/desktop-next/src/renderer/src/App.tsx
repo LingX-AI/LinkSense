@@ -6,7 +6,7 @@ import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon, Globe } from 'lucide-react'
+import { ArrowLeftIcon, Globe, Monitor } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -39,9 +39,10 @@ import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
+import { TaskSearch } from './TaskSearch'
 import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
-import { IconClose, IconSidebarToggle } from './icons'
+import { IconClose, IconSettings, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
 import { ChatRenameDialog } from './ChatRenameDialog'
@@ -229,7 +230,19 @@ export function App() {
     setAppHistory(emptyAppHistory)
   }, [])
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
-  const [taskSearchRequest, setTaskSearchRequest] = useState(0)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
+          event.repeat || event.keyCode === 229 || event.defaultPrevented ||
+          document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+      if (event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      setCommandPaletteOpen(true)
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
   const [cloudOpen, setCloudOpen] = useState(false)
   const [cloudMounted, setCloudMounted] = useState(false)
   const [cloudTaskId, setCloudTaskId] = useState<string | null>(null)
@@ -2021,7 +2034,7 @@ export function App() {
         openChatRename('local', task.id, task.title)
         return true
       case 'resume':
-        setTaskSearchRequest(value => value + 1)
+        setCommandPaletteOpen(true)
         return true
       case 'skills':
       case 'mcp':
@@ -2153,7 +2166,6 @@ export function App() {
         open={sidebarOpen}
         onToggle={toggleSidebar}
         navigation={titlebarNavigation}
-        taskSearchRequest={taskSearchRequest}
         settingsOpen={activeView === 'settings'}
         settingsNavigation={sidebarOpen && (
           <SettingsNavigation category={settingsCategory} onChange={changeSettings} searchInput={settingsSearch} />
@@ -2167,6 +2179,7 @@ export function App() {
         onOpenAutomations={() => openPage('automations')}
         onOpenKnowledge={browseKnowledge}
         onOpenSettings={() => openDesktopSettings(settingsCategory)}
+        onOpenSearch={() => setCommandPaletteOpen(true)}
         onBackToApp={backToApp}
         projects={projects}
         tasksByProject={tasksByProject}
@@ -2180,10 +2193,8 @@ export function App() {
         onNewChat={startTask}
         onNewProjectChat={selectProject}
         cloudHistory={cloudHistory}
-        account={account}
         onSelectCloudTask={openCloud}
         onSelectTask={selectTask}
-        onChooseDraftProject={activeView === 'chat' && draft && !cloudOpen ? selectProject : undefined}
         onAddProject={addProject}
         onUpdateProject={updateProject}
         onDeleteProject={deleteProject}
@@ -2509,6 +2520,27 @@ export function App() {
           }}>{t('leaveForm.discardChanges')}</button>
         </div>
       </dialog>
+      {commandPaletteOpen && <TaskSearch
+        key={account}
+        account={account}
+        history={cloudHistory}
+        tasks={tasksByProject}
+        projects={projects}
+        navigation={[
+          { label: t('nav.newChat'), icon: <span className="nav-glyph nav-plus" aria-hidden="true" />, action: () => leaveSettings(startTask) },
+          { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
+          { label: t('nav.websites'), icon: <Monitor size={16} aria-hidden="true" />, action: () => leaveSettings(() => openPage('sites')) },
+          { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
+          { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
+          { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
+        ]}
+        onTask={item => leaveSettings(() => {
+          if (item.location === 'local') selectTask(item.task.id)
+          else openCloud(item.task.id)
+        })}
+        onProject={id => leaveSettings(() => selectProject(id))}
+        onClose={() => setCommandPaletteOpen(false)}
+      />}
       <ButtonTooltip />
     </div>
   )

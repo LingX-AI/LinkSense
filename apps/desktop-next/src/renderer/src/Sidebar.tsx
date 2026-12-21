@@ -32,7 +32,6 @@ import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
-import { TaskSearch } from './TaskSearch'
 
 type SortMode = 'recent' | 'name'
 type Confirming =
@@ -157,7 +156,6 @@ interface Props {
   open: boolean
   onToggle: () => void
   navigation?: TitlebarNavigation
-  taskSearchRequest?: number
   settingsOpen: boolean
   settingsNavigation?: ReactNode
   capabilitiesOpen: boolean
@@ -169,6 +167,7 @@ interface Props {
   onOpenAutomations: () => void
   onOpenKnowledge: () => void
   onOpenSettings: () => void
+  onOpenSearch: () => void
   onBackToApp: () => void
   projects: Project[]
   tasksByProject: Record<string, Task[]>
@@ -183,11 +182,9 @@ interface Props {
   onNewProjectChat: (projectId: string) => void
   cloudHistory: CloudHistory
   selectedCloudId: string | null
-  account: string | null
   waitingTaskIds: ReadonlySet<string>
   onSelectCloudTask: (id: string) => void
   onSelectTask: (id: string) => void
-  onChooseDraftProject?: (id: string) => void
   onAddProject: () => void
   onUpdateProject: (id: string, name: string, path: string) => Promise<void>
   onDeleteProject: (id: string) => Promise<void>
@@ -199,7 +196,6 @@ export function Sidebar({
   open,
   onToggle,
   navigation,
-  taskSearchRequest = 0,
   settingsOpen,
   settingsNavigation,
   capabilitiesOpen,
@@ -211,6 +207,7 @@ export function Sidebar({
   onOpenAutomations,
   onOpenKnowledge,
   onOpenSettings,
+  onOpenSearch,
   onBackToApp,
   projects,
   tasksByProject,
@@ -223,11 +220,9 @@ export function Sidebar({
   onNewProjectChat,
   cloudHistory,
   selectedCloudId,
-  account,
   waitingTaskIds,
   onSelectCloudTask,
   onSelectTask,
-  onChooseDraftProject,
   onAddProject,
   onUpdateProject,
   onDeleteProject,
@@ -472,10 +467,6 @@ export function Sidebar({
       )
   const [recentLimit, setRecentLimit] = useState(12)
   const [activeOnly, setActiveOnly] = useState(false)
-  const [searchOpen, setSearchOpen] = useState(false)
-  useEffect(() => {
-    if (taskSearchRequest) setSearchOpen(true)
-  }, [taskSearchRequest])
   const recents = useMemo(
     () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
     [tasksByProject, cloudHistory.items, sort],
@@ -519,28 +510,19 @@ export function Sidebar({
     { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, active: automationsOpen },
     { label: t('nav.knowledge'), action: onOpenKnowledge, icon: <span className="nav-glyph nav-library" aria-hidden="true" />, active: knowledgeOpen },
   ]
-  const showSearch = useCallback(() => {
-    hideSidebarPreview()
-    setSearchOpen(true)
-  }, [hideSidebarPreview])
   useEffect(() => {
     if (settingsOpen) return
-    const handleSearch = (event: KeyboardEvent) => {
+    const handleShortcut = (event: KeyboardEvent) => {
       if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
           event.repeat || event.keyCode === 229 || event.defaultPrevented ||
           document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
-      if (event.key.toLowerCase() === 'n') {
-        event.preventDefault()
-        onNewChat()
-        return
-      }
-      if (event.key.toLowerCase() !== 'k') return
+      if (event.key.toLowerCase() !== 'n') return
       event.preventDefault()
-      showSearch()
+      onNewChat()
     }
-    window.addEventListener('keydown', handleSearch)
-    return () => window.removeEventListener('keydown', handleSearch)
-  }, [settingsOpen, showSearch, onNewChat])
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [settingsOpen, onNewChat])
 
   const closeItemContextMenu = useCallback(() => setItemContextMenu(null), [])
 
@@ -809,7 +791,7 @@ export function Sidebar({
                   aria-haspopup="dialog"
                   aria-label={t('start.search')}
                   title={`${t('start.search')}  ${navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}`}
-                  onClick={showSearch}
+                  onClick={onOpenSearch}
                 >
                   <span className="nav-glyph nav-search" aria-hidden="true" />
                 </button>
@@ -1262,18 +1244,6 @@ export function Sidebar({
           </footer>
         )}
 
-        {searchOpen && !settingsOpen && (
-          <TaskSearch key={account} account={account} history={cloudHistory} tasks={tasksByProject}
-            projects={orderedProjects} navigation={navItems} onTask={goTo}
-            onClose={() => setSearchOpen(false)}
-            onProject={id => {
-              if (onChooseDraftProject) return onChooseDraftProject(id)
-              if (!open) onToggle()
-              if (!projectsExpanded) toggleSection('projects')
-              if (collapsedProjects.has(id)) toggleProject(id)
-              requestAnimationFrame(() => document.getElementById(`sidebar-project-${id}`)?.focus())
-            }} />
-        )}
         {itemContextMenu && (
           <ContextMenu
             entries={itemEntries(
