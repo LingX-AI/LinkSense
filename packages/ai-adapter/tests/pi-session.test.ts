@@ -282,6 +282,62 @@ it.each(["default", "plan"] as const)(
   },
 );
 
+it("emits a file change for a successful Pi write", { timeout: 15_000 }, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-pi-file-change-"));
+  const path = "package.json";
+  const before = '{"version":"0.0.0"}\n';
+  const after = '{"version":"0.0.1"}\n';
+  await writeFile(join(workspace, path), before);
+  let fixtureError: unknown;
+  let requests = 0;
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      requestSchema.parse(JSON.parse(body));
+      if (requests++ === 0) {
+        respondWithToolCall(response, 0, "write", { path, content: after });
+      } else {
+        respond(response, 1, "done", false);
+      }
+    } catch (error) {
+      fixtureError = error;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(400).end();
+    }
+  });
+  let session: Awaited<ReturnType<typeof openPiSession>>["session"] | undefined;
+  try {
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture has no TCP port");
+    const parts: HarnessTurnEvent[] = [];
+    session = (await openPiSession({
+      sessionId: randomUUID(), workspace, model,
+      signal: AbortSignal.timeout(12_000),
+      gatewayBaseUrl: `http://127.0.0.1:${address.port}/v1`,
+      gatewayToken: randomBytes(32).toString("base64url"),
+      reasoningEffort: "max",
+    })).session;
+    await session.stream({ prompt: "update the version", emit: part => parts.push(part) });
+    expect(fixtureError).toBeUndefined();
+    expect(await readFile(join(workspace, path), "utf8")).toBe(after);
+    expect(parts).toContainEqual({
+      type: "file-change", toolCallId: "call_write_0|fc_write_0", files: [{
+        path, operation: "update", before, after,
+      }],
+    });
+    await session.exportCheckpoint();
+  } finally {
+    server.closeAllConnections();
+    await Promise.all([
+      session?.close(),
+      server.listening ? new Promise<void>(resolve => server.close(() => resolve())) : undefined,
+    ]);
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 it("restricts Plan file reads to the workspace and named attachments", {
   timeout: 15_000,
 }, async () => {

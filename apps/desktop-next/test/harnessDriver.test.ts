@@ -193,6 +193,37 @@ test('keeps canonical tool categories on completion and classifies calls without
   }
 })
 
+test('persists captured harness file changes as review events and redacts gateway tokens', async () => {
+  const f = await fixture()
+  let change: unknown
+  f.sink.part = (_key, part) => {
+    if (part.type === 'event' && part.kind === 'file.change') change = part.data
+  }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({
+        type: 'file-change', toolCallId: 'write-1', files: [{
+          path: 'package.json', operation: 'update', before: 'old', after: local.apiKey + '-new',
+        }],
+      })
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(change, {
+      schema_version: 1,
+      tool_call_id: 'write-1',
+      files: [{ path: 'package.json', operation: 'update', before: 'old', after: '[redacted]-new' }],
+    })
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('stops a detached development server without cancelling the completed turn', async () => {
   const f = await fixture()
   let stopCalls = 0

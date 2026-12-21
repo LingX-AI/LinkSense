@@ -19,6 +19,26 @@ async function fixture() {
 }
 
 describe("createWorkspaceSandbox", () => {
+  it("records bounded text writes with the previous and new contents", async () => {
+    const { root, sandbox } = await fixture();
+
+    await sandbox.writeTextFile({ path: "notes/a.txt", content: "first\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/a.txt", operation: "add", after: "first\n" },
+    ]);
+
+    await sandbox.writeTextFile({ path: "notes/a.txt", content: "second\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/a.txt", operation: "update", before: "first\n", after: "second\n" },
+    ]);
+
+    await writeFile(join(root, "notes", "large.txt"), Buffer.alloc(512 * 1024 + 1, "x"));
+    await sandbox.writeTextFile({ path: "notes/large.txt", content: "replacement\n" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: "notes/large.txt", operation: "update", after: "replacement\n" },
+    ]);
+  });
+
   it("writes, reads, inspects, and deletes files relative to the workspace", async () => {
     const { root, sandbox } = await fixture();
 

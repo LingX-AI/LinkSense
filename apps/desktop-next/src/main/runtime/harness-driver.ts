@@ -510,6 +510,20 @@ export class HarnessDriver implements NativeDriver {
       parts.set(key, part)
       this.sink.part(key, part)
       this.emitDevServerPart(event, gatewayToken)
+    } else if (event.type === 'file-change') {
+      const redactFile = (file: typeof event.files[number]) => ({
+        path: file.path,
+        operation: file.operation,
+        ...(file.before === undefined ? {} : { before: redact(file.before) }),
+        ...(file.after === undefined ? {} : { after: redact(file.after) }),
+      })
+      this.sink.part('file-change:' + event.toolCallId, {
+        type: 'event', kind: 'file.change', data: {
+          schema_version: 1,
+          tool_call_id: event.toolCallId,
+          files: event.files.map(redactFile),
+        },
+      })
     }
   }
 

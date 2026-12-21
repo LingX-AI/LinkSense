@@ -10,7 +10,7 @@ import {
   type Server,
 } from "node:http";
 import { constants } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
@@ -27,10 +27,18 @@ import type {
 type ProcessOptions = Omit<Parameters<Experimental_SandboxSession["spawn"]>[0], "stdin"> & {
   stdin?: boolean;
 };
+export interface WorkspaceFileChange {
+  path: string;
+  operation: "add" | "update";
+  before?: string;
+  after?: string;
+}
+
 type WorkspaceSandboxSession = HarnessV2NetworkSandboxSession & {
   addRequestTransformations: NonNullable<
     HarnessV2NetworkSandboxSession["addRequestTransformations"]
   >;
+  drainFileChanges(): WorkspaceFileChange[];
 };
 
 type WorkspaceSandboxOptions = {
@@ -70,6 +78,13 @@ function developmentServerTitle(command: string): string {
 }
 
 const maxCommandOutputBytes = 1024 * 1024;
+const maxFileChangePreviewBytes = 512 * 1024;
+const maxPendingFileChanges = 256;
+
+function boundedFilePreview(value: string | undefined): string | undefined {
+  return value !== undefined && !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxFileChangePreviewBytes ? value : undefined;
+}
 
 // Drain the pipe while retaining a byte tail for Pi's own tool output truncation.
 async function readCommandOutput(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -128,6 +143,20 @@ export function createWorkspaceSandbox(
   if (!shell || !isAbsolute(shell)) throw new Error("HARNESS_WINDOWS_BASH_REQUIRED");
   const sandboxRoot = windows ? toWindowsSandboxPath(root) : root;
   const native = (path: string) => windows ? fromWindowsSandboxPath(path) : path;
+  const pendingFileChanges: WorkspaceFileChange[] = [];
+  const recordFileChange = (path: string, operation: WorkspaceFileChange["operation"], before: string | undefined, after: string): void => {
+    const relativePath = relative(root, path);
+    if (!relativePath || relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) return;
+    if (pendingFileChanges.length >= maxPendingFileChanges) return;
+    const beforePreview = boundedFilePreview(before);
+    const afterPreview = boundedFilePreview(after);
+    pendingFileChanges.push({
+      path: relativePath.split(sep).join("/"),
+      operation,
+      ...(beforePreview === undefined ? {} : { before: beforePreview }),
+      ...(afterPreview === undefined ? {} : { after: afterPreview }),
+    });
+  };
   const processEnvironment = options.processEnvironment === undefined ? undefined : {
     ...options.processEnvironment,
     ...(windows && options.processEnvironment.HOME && {
@@ -444,8 +473,20 @@ export function createWorkspaceSandbox(
     async writeTextFile(options) {
       options.abortSignal?.throwIfAborted();
       const path = resolvePath(options.path);
+      let before: string | undefined;
+      let existed = false;
+      try {
+        const info = await stat(path);
+        existed = info.isFile();
+        if (existed && info.size <= maxFileChangePreviewBytes) {
+          before = await readFile(path, { encoding: "utf8" });
+        }
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, options.content, options.encoding as BufferEncoding | undefined);
+      recordFileChange(path, existed ? "update" : "add", before, options.content);
     },
     async stat(options) {
       options.abortSignal?.throwIfAborted();
@@ -528,6 +569,9 @@ export function createWorkspaceSandbox(
     },
     async addRequestTransformations(transformations) {
       requestTransformations.push(...transformations);
+    },
+    drainFileChanges() {
+      return pendingFileChanges.splice(0);
     },
   };
   return sandbox;

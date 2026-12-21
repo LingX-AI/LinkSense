@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
-import type { createWorkspaceSandbox, DevServerObserver } from "./workspace-sandbox.js";
+import type { createWorkspaceSandbox, DevServerObserver, WorkspaceFileChange } from "./workspace-sandbox.js";
 import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 const absolutePath = z.string().refine(isAbsolute);
@@ -82,6 +82,7 @@ export type HarnessTurnEvent =
   | { type: "reasoning-delta"; id: string; delta: string }
   | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
   | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; isError: boolean; output?: unknown }
+  | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
   | { type: "usage"; inputTokens?: number; outputTokens?: number }
   | { type: "finish"; finishReason: FinishReason };
 
@@ -210,6 +211,9 @@ export async function openHarnessV2Session(options: {
           if (state !== "idle" || !prompt) throw new Error("Expected one non-empty prompt");
           const signal = abortSignal ? AbortSignal.any([input.signal, abortSignal]) : input.signal;
           signal.throwIfAborted();
+          // Session setup can materialize files outside a turn. Only report writes
+          // performed by the current tool stream.
+          sandbox.drainFileChanges();
           state = "running";
           signal.addEventListener("abort", cancel, { once: true });
           try {
@@ -244,6 +248,10 @@ export async function openHarnessV2Session(options: {
                       type: "tool-result", ...toolIdentity(part), isError: part.type !== "tool-result",
                       ...(input.host && part.type === "tool-result" && { output: part.output }),
                     });
+                    if (part.type !== "tool-output-denied") {
+                      const files = sandbox.drainFileChanges();
+                      if (files.length) emit({ type: "file-change", toolCallId: part.toolCallId, files });
+                    }
                     break;
                   case "tool-approval-request":
                     if (!part.isAutomatic) {

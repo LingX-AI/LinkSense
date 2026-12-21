@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,6 +139,40 @@ it("runs the AI SDK harness with core MCP tools and leaves the global provider u
     });
     await session.exportCheckpoint();
     expect(globalThis.AI_SDK_DEFAULT_PROVIDER).toBe(previous);
+  } finally {
+    await session?.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("emits a file change for an AI SDK writeFile tool", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "linksense-ai-sdk-file-change-"));
+  const path = "package.json";
+  await writeFile(join(workspace, path), '{"version":"0.0.0"}\n');
+  const next = '{"version":"0.0.1"}\n';
+  const mockModel = mockSteps({
+    type: "tool-call", toolCallId: "write-1", toolName: "writeFile",
+    input: JSON.stringify({ path, content: next }),
+  }, "done");
+  const parts: HarnessTurnEvent[] = [];
+  let session: Awaited<ReturnType<typeof openAiSdkSession>>["session"] | undefined;
+  try {
+    session = (await openAiSdkSession({
+      sessionId: randomUUID(), workspace, model,
+      signal: AbortSignal.timeout(15_000),
+      gatewayBaseUrl: "http://127.0.0.1:4321/v1",
+      gatewayToken: randomBytes(32).toString("base64url"),
+      reasoningEffort: "max",
+    })).session;
+    await session.stream({ prompt: "update the version", emit: part => parts.push(part) });
+    expect(await access(join(workspace, path))).toBeUndefined();
+    expect(parts).toContainEqual({
+      type: "file-change", toolCallId: "write-1", files: [{
+        path, operation: "update", before: '{"version":"0.0.0"}\n', after: next,
+      }],
+    });
+    expect(mockModel.doStreamCalls).toHaveLength(2);
+    await session.exportCheckpoint();
   } finally {
     await session?.close();
     await rm(workspace, { recursive: true, force: true });
