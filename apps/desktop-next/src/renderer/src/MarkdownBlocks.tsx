@@ -396,6 +396,7 @@ function MermaidFullscreen({
     pointerId: number
     origin: { x: number; y: number }
     scroll: { left: number; top: number }
+    onContent: boolean
   } | null>(null)
 
   useEffect(() => {
@@ -443,6 +444,7 @@ function MermaidFullscreen({
       pointerId: event.pointerId,
       origin: { x: event.clientX, y: event.clientY },
       scroll: { left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop },
+      onContent: event.target instanceof Element && event.target.closest('.image-preview-frame, .mermaid-modal-sheet') !== null,
     }
     event.currentTarget.setPointerCapture(event.pointerId)
     setDragging(true)
@@ -466,8 +468,11 @@ function MermaidFullscreen({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    const session = drag.current
+    const moved = Math.hypot(event.clientX - session.origin.x, event.clientY - session.origin.y)
     drag.current = null
     setDragging(false)
+    if (!session.onContent && moved < 5) onClose()
   }
 
   return createPortal(
