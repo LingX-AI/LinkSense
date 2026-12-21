@@ -513,6 +513,90 @@ test('advertises project and explicitly linked skills, and loads only one copy o
   }
 })
 
+test('permission changes apply to the running turn and pending approvals without cancelling it', async () => {
+  const f = await fixture()
+  const requests: { signal?: AbortSignal; aborted: boolean; reply(value: unknown): void }[] = []
+  const sink: RuntimeSink = {
+    ...f.sink,
+    request(method, params, signal) {
+      if (method !== 'permission.request') return f.sink.request(method, params, signal)
+      return new Promise(resolve => {
+        const entry = {
+          signal, aborted: false,
+          reply: (value: unknown) => resolve(value),
+        }
+        signal?.addEventListener('abort', () => {
+          entry.aborted = true
+          resolve({ action: 'cancel', option_id: null })
+        }, { once: true })
+        requests.push(entry)
+      })
+    },
+  }
+  const decisions: boolean[] = []
+  const policies: (string | undefined)[] = []
+  let opened = 0
+  const driver = new HarnessDriver('codex', sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
+    async (_agent, options, { approve }) => {
+      const turn = ++opened
+      policies.push(options.host?.policy?.status)
+      return {
+        async stream({ emit }) {
+          emit({ type: 'stream-start' })
+          if (turn === 1) {
+            decisions.push(await approve({ toolCallId: 'first', toolName: 'Bash', input: { command: 'ls' } }, options.signal))
+          } else if (turn === 2) {
+            decisions.push(await approve({ toolCallId: 'second', toolName: 'Bash', input: { command: 'ls' } }, options.signal))
+            decisions.push(await approve({ toolCallId: 'mcp', toolName: 'mcp__fixture__tool', input: {} }, options.signal))
+          } else {
+            await driver.configure('mode', 'auto')
+            decisions.push(await approve({ toolCallId: 'third', toolName: 'Bash', input: { command: 'ls' } }, options.signal))
+          }
+          emit({ type: 'finish', finishReason: 'stop' })
+        },
+        async exportCheckpoint() {
+          await writeFile(options.nativeHistoryPath!, 'fixture')
+          return { fixture: true }
+        },
+        async close() {},
+      }
+    })
+  const waitForRequests = async (count: number) => {
+    while (requests.length < count) await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  try {
+    await driver.open(f)
+    const first = driver.prompt(input)
+    await waitForRequests(1)
+    assert.equal(policies[0], 'user-approval')
+    await driver.configure('mode', 'full-access')
+    const firstResult = await first
+    assert.ok(firstResult._meta?.checkpointId)
+    assert.equal(requests[0].aborted, true, 'the pending card is dismissed when Full access is chosen')
+    assert.deepEqual(decisions, [true])
+    await driver.commit(firstResult._meta.checkpointId)
+
+    const second = driver.prompt(input)
+    await waitForRequests(2)
+    assert.equal(policies[1], 'user-approval')
+    assert.equal(requests[1].signal?.aborted, false, 'MCP tools keep asking even under Full access')
+    requests[1].reply({ option_id: 'allow' })
+    const secondResult = await second
+    assert.ok(secondResult._meta?.checkpointId)
+    assert.deepEqual(decisions, [true, true, true])
+    await driver.commit(secondResult._meta.checkpointId)
+
+    const third = driver.prompt(input)
+    await waitForRequests(3)
+    assert.equal(requests[2].signal?.aborted, false, 'switching back to Ask makes the next tool ask again')
+    requests[2].reply({ option_id: 'deny' })
+    await third
+    assert.deepEqual(decisions, [true, true, true, false])
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('every agent exposes full access while keeping MCP approval separate', async () => {
   const f = await fixture()
   const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
@@ -528,7 +612,8 @@ test('every agent exposes full access while keeping MCP approval separate', asyn
     for (const agent of ['codex', 'claude', 'pi', 'ai-sdk', 'dsh'] as const) {
       const driver = new HarnessDriver(agent, sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
         async (_agent, options, { approve }) => {
-          assert.equal(options.host?.policy?.status, 'approved')
+          assert.equal(options.host?.policy?.status, 'user-approval')
+          assert.equal(await approve({ toolCallId: 'builtin', toolName: 'Bash', input: { command: 'ls' } }, options.signal), true)
           assert.equal(await approve({ toolCallId: 'tool', toolName: 'mcp__linksense_browser__fixture', input: {} }, options.signal), false)
           return {
             async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },

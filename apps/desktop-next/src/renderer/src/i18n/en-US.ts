@@ -483,7 +483,6 @@ export const enUS = {
     reselect: "Select these files again — {{files}}",
     pickFailed: "Couldn’t select files. Try again.",
     permissionLabel: "Task permissions",
-    permissionNextTurn: "Applies from the next turn",
     cancelled: "Sign-in cancelled. You can sign in again.",
     permissions: {
       "provider-default": "Session defaults",
@@ -1577,7 +1576,7 @@ export const enUS = {
       save: "Could not save model preferences",
       denied: "You cannot change this model",
       cloudScope: "Changes also apply to new cloud tasks.",
-      runningScope: "Changes apply on the next model call when supported, or on the next turn.",
+      runningScope: 'The current reply keeps its model; your next message uses the new one.',
       levels: {
         none: 'Off',
         off: 'Off',

@@ -167,6 +167,8 @@ export class HarnessDriver implements NativeDriver {
   private readonly devServerAliases = new Map<string, string>()
   private readonly devServerStopping = new Set<string>()
   private readonly devServerPendingOutput = new Map<string, string>()
+  // Built-in tool approvals waiting on the user, so Full access can release them mid-turn.
+  private readonly pendingBuiltinApprovals = new Set<() => void>()
 
   constructor(agent: Agent, sink: RuntimeSink, options: DriverOptions, openTurn = openDesktopHarness) {
     this.agent = agent
@@ -227,6 +229,9 @@ export class HarnessDriver implements NativeDriver {
       value = mode
     } else throw new Error('HARNESS_CONFIG_UNAVAILABLE')
     this.values[id] = value
+    if (id === 'mode' && value === 'full-access') {
+      for (const allow of [...this.pendingBuiltinApprovals]) allow()
+    }
     this.emitConfig()
   }
 
@@ -239,7 +244,6 @@ export class HarnessDriver implements NativeDriver {
     this.running = running
     const signal = AbortSignal.any([running.signal, this.controller.signal])
     const readOnly = this.values.mode === 'read-only'
-    const builtInPermission = this.values.mode === 'full-access' ? 'approved' : 'user-approval'
     let runtimeHome: string | undefined
     let mcp: Awaited<ReturnType<typeof openSessionMcp>> | undefined
     try {
@@ -280,7 +284,8 @@ export class HarnessDriver implements NativeDriver {
         ...(this.persisted && { resumeFrom: this.persisted.data.resume }),
         host: {
           tools: mcp?.tools ?? {}, skills, approve, imageInput, bashPath: this.options.bashPath,
-          policy: this.options.sideChat ? { status: 'denied' } : readOnly ? undefined : { status: builtInPermission },
+          // Permission is enforced per approval so mid-turn changes apply to the next tool call.
+          policy: this.options.sideChat ? { status: 'denied' } : readOnly ? undefined : { status: 'user-approval' },
           environment,
           devServer: this.options.sideChat ? undefined : {
             started: server => this.onDevServerStarted(server),
@@ -480,6 +485,8 @@ export class HarnessDriver implements NativeDriver {
 
   private async approve(tool: HarnessToolApproval, cwd: string, signal: AbortSignal) {
     const match = /^mcp__(.+?)__(.+)$/.exec(tool.toolName)
+    // MCP tools keep their own approval; Full access only covers built-in tools.
+    if (!match && this.values.mode === 'full-access') return true
     const input = object(tool.input)
     const command = string(input.command)
     const path = string(input.file_path) || string(input.filePath) || string(input.path)
@@ -490,18 +497,30 @@ export class HarnessDriver implements NativeDriver {
       ...(command && { command }),
       input,
     }
-    const result = await this.sink.request('permission.request', {
-      title: 'Allow this tool to run?',
-      presentation: 'linksense',
-      tool_call: { title: details.tool?.name, rawInput: input },
-      details,
-      options: [
-        { id: 'allow', label: 'Allow once', kind: 'allow_once' },
-        { id: 'deny', label: 'Decline', kind: 'reject_once' },
-      ],
-    }, signal)
-    signal.throwIfAborted()
-    return object(result).option_id === 'allow'
+    const cancel = new AbortController()
+    let allowedByMode = false
+    const allowOnFullAccess = () => {
+      allowedByMode = true
+      cancel.abort()
+    }
+    if (!match) this.pendingBuiltinApprovals.add(allowOnFullAccess)
+    try {
+      const result = await this.sink.request('permission.request', {
+        title: 'Allow this tool to run?',
+        presentation: 'linksense',
+        tool_call: { title: details.tool?.name, rawInput: input },
+        details,
+        options: [
+          { id: 'allow', label: 'Allow once', kind: 'allow_once' },
+          { id: 'deny', label: 'Decline', kind: 'reject_once' },
+        ],
+      }, AbortSignal.any([signal, cancel.signal]))
+      if (allowedByMode) return true
+      signal.throwIfAborted()
+      return object(result).option_id === 'allow'
+    } finally {
+      this.pendingBuiltinApprovals.delete(allowOnFullAccess)
+    }
   }
 
   private emitPart(parts: Map<string, Part>, event: HarnessTurnEvent, gatewayToken: string) {

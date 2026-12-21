@@ -484,7 +484,6 @@ export const frFR: Messages = {
     reselect: "Sélectionnez à nouveau les fichiers — {{files}}",
     pickFailed: "Sélection impossible. Réessayez.",
     permissionLabel: "Autorisations de la tâche",
-    permissionNextTurn: "S’applique à partir du prochain tour",
     cancelled: "Connexion annulée. Vous pouvez vous reconnecter.",
     permissions: {
       "provider-default": "Par défaut pour la session",
@@ -1593,7 +1592,7 @@ export const frFR: Messages = {
       save: "Enregistrement des préférences du modèle impossible",
       denied: "Vous ne pouvez pas modifier ce modèle",
       cloudScope: "Les modifications s’appliquent aussi aux nouvelles tâches dans le cloud.",
-      runningScope: "Les changements s’appliquent au prochain appel au modèle si celui-ci le permet, ou au prochain tour.",
+      runningScope: 'La réponse en cours garde son modèle ; votre prochain message utilisera le nouveau.',
       levels: {
         none: 'Désactivé',
         off: 'Désactivé',

@@ -706,9 +706,7 @@ export function Composer({
             ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
             triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
             trigger={<>{modeIcon(modeKind)}<span className="pill-label">{modeName}</span></>}
-            entries={streaming && agent === 'codex'
-              ? [{ section: t('start.permissionNextTurn') }, ...selectEntries(modeOpt, true)]
-              : selectEntries(modeOpt, true)}
+            entries={selectEntries(modeOpt, true)}
             disabled={configuring || submitting || cancelling}
             ariaLabel={currentMode ? permissionLabel + ' · ' + modeName : permissionLabel}
             title={permissionLabel}

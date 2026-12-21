@@ -484,7 +484,6 @@ export const ptBR: Messages = {
     reselect: "Selecione os arquivos novamente — {{files}}",
     pickFailed: "Não foi possível selecionar os arquivos. Tente de novo.",
     permissionLabel: "Permissões da tarefa",
-    permissionNextTurn: "Vale a partir do próximo turno",
     cancelled: "Login cancelado. Você pode entrar novamente.",
     permissions: {
       "provider-default": "Padrões da sessão",
@@ -1587,7 +1586,7 @@ export const ptBR: Messages = {
       save: "Não foi possível salvar as preferências do modelo",
       denied: "Você não pode alterar este modelo",
       cloudScope: "As alterações também se aplicam a novas tarefas na nuvem.",
-      runningScope: "As alterações valem na próxima chamada ao modelo quando houver suporte, ou no próximo turno.",
+      runningScope: 'A resposta atual mantém o modelo; sua próxima mensagem usará o novo.',
       levels: {
         none: 'Desativado',
         off: 'Desativado',

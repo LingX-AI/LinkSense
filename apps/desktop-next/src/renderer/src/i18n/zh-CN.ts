@@ -484,7 +484,6 @@ export const zhCN: Messages = {
     reselect: "请重新选择附件 {{files}}",
     pickFailed: "无法选择文件，请重试。",
     permissionLabel: "任务权限",
-    permissionNextTurn: "权限从下一轮开始生效",
     cancelled: "登录已取消，可重新登录。",
     permissions: {
       "provider-default": "会话默认",
@@ -1564,7 +1563,7 @@ export const zhCN: Messages = {
       save: "未能保存模型偏好",
       denied: "无权更改模型",
       cloudScope: "更改也会用于之后新建的云端任务。",
-      runningScope: "支持运行中切换时，下一次调用模型就会采用新设置。其他情况从下一轮生效。",
+      runningScope: '当前回复继续使用原模型，从下一条消息起使用新模型。',
       levels: {
         none: '关闭',
         off: '关闭',

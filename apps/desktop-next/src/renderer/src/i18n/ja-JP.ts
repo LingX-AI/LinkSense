@@ -484,7 +484,6 @@ export const jaJP: Messages = {
     reselect: "ファイルを選び直してください — {{files}}",
     pickFailed: "ファイルを選択できませんでした。もう一度お試しください。",
     permissionLabel: "タスクの権限",
-    permissionNextTurn: "次のターンから適用されます",
     cancelled: "ログインをキャンセルしました。もう一度ログインできます。",
     permissions: {
       "provider-default": "セッションの既定値",
@@ -1589,7 +1588,7 @@ export const jaJP: Messages = {
       save: "モデル設定を保存できませんでした",
       denied: "このモデルを変更する権限がありません",
       cloudScope: "変更は今後作成するクラウドタスクにも適用されます。",
-      runningScope: "対応するモデルでは次の呼び出しから適用されます。それ以外の場合は次のターンから適用されます。",
+      runningScope: '現在の返信は元のモデルを続け、次のメッセージから新しいモデルを使います。',
       levels: {
         none: 'オフ',
         off: 'オフ',

@@ -484,7 +484,6 @@ export const esES: Messages = {
     reselect: "Vuelve a elegir estos archivos — {{files}}",
     pickFailed: "No se pudieron elegir los archivos. Inténtalo de nuevo.",
     permissionLabel: "Permisos de la tarea",
-    permissionNextTurn: "Se aplica a partir del próximo turno",
     cancelled: "Inicio de sesión cancelado. Puedes volver a intentarlo.",
     permissions: {
       "provider-default": "Predeterminados de la sesión",
@@ -1588,7 +1587,7 @@ export const esES: Messages = {
       save: "No se pudieron guardar las preferencias del modelo",
       denied: "No tienes permiso para cambiar este modelo",
       cloudScope: "Los cambios también se aplican a las nuevas tareas en la nube.",
-      runningScope: "Los cambios se aplican en la próxima llamada al modelo si es compatible, o en el próximo turno.",
+      runningScope: 'La respuesta actual mantiene su modelo; tu próximo mensaje usará el nuevo.',
       levels: {
         none: 'Desactivado',
         off: 'Desactivado',
