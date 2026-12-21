@@ -2,16 +2,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom'
 import { buttonTooltipPosition, type TooltipPosition } from './browserOcclusion'
 import { measureViewBounds } from './measureViewBounds'
+import { compact, readableTextTooltip, tooltipTitle } from './tooltipText'
 
 interface ActiveTooltip {
   target: HTMLElement
   text: string
-}
-
-const compact = (value: string) => {
-  const text = value.replace(/\s+/g, ' ').trim()
-  if (!text) return null
-  return text.length > 88 ? `${text.slice(0, 85)}…` : text
 }
 
 function visibleText(node: Node): string {
@@ -20,20 +15,35 @@ function visibleText(node: Node): string {
   return Array.from(node.childNodes, visibleText).filter(Boolean).join(' ')
 }
 
+function isClipped(element: HTMLElement): boolean {
+  const style = getComputedStyle(element)
+  return (style.overflowX !== 'visible' && element.scrollWidth > element.clientWidth + 1)
+    || (style.overflowY !== 'visible' && element.scrollHeight > element.clientHeight + 1)
+}
+
+function hasClippedContent(target: HTMLElement): boolean {
+  return isClipped(target) || Array.from(target.querySelectorAll<HTMLElement>('*')).some(isClipped)
+}
+
 function tooltipText(target: HTMLElement): string | null {
   const explicit = target.dataset.tooltip
   if (explicit) return compact(explicit)
 
+  const visible = compact(visibleText(target))
+  if (visible && !hasClippedContent(target)) {
+    return readableTextTooltip(visible, target.getAttribute('title'))
+  }
+
   const accessibleName = target.getAttribute('aria-label')
   if (accessibleName) return compact(accessibleName)
 
-  const title = target.getAttribute('title')
-  if (title && !/^[-a-z]+(?:_[-a-z]+)+$/i.test(title)) return compact(title)
+  const title = tooltipTitle(target.getAttribute('title'))
+  if (title) return title
 
   const menuLabel = target.querySelector<HTMLElement>('.popover-item-label')?.innerText
   if (menuLabel) return compact(menuLabel)
 
-  return compact(visibleText(target))
+  return visible
 }
 
 /**
