@@ -91,6 +91,10 @@ export const ptBR: Messages = {
     currentAgent: "Agente atual: {{name}}",
     project: "Projeto",
     cloudProject: "Projeto na nuvem",
+    usage: "Uso",
+    responseTime: "Tempo de resposta",
+    inputTokens: "Tokens de entrada",
+    outputTokens: "Tokens de saída",
   },
   sessionExport: {
     exportMarkdown: "Exportar Markdown",

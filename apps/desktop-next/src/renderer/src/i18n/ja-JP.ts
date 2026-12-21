@@ -91,6 +91,10 @@ export const jaJP: Messages = {
     currentAgent: "現在のエージェント：{{name}}",
     project: "プロジェクト",
     cloudProject: "クラウドプロジェクト",
+    usage: "使用量",
+    responseTime: "応答時間",
+    inputTokens: "入力トークン",
+    outputTokens: "出力トークン",
   },
   sessionExport: {
     exportMarkdown: "Markdown をエクスポート",

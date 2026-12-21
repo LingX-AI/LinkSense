@@ -91,6 +91,10 @@ export const frFR: Messages = {
     currentAgent: "Agent actuel : {{name}}",
     project: "Projet",
     cloudProject: "Projet cloud",
+    usage: "Utilisation",
+    responseTime: "Temps de réponse",
+    inputTokens: "Jetons d’entrée",
+    outputTokens: "Jetons de sortie",
   },
   sessionExport: {
     exportMarkdown: "Exporter en Markdown",

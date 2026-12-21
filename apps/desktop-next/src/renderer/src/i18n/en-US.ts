@@ -90,6 +90,10 @@ export const enUS = {
     currentAgent: "Current agent: {{name}}",
     project: "Project",
     cloudProject: "Cloud project",
+    usage: "Usage",
+    responseTime: "Response time",
+    inputTokens: "Input tokens",
+    outputTokens: "Output tokens",
   },
   sessionExport: {
     exportMarkdown: "Export Markdown",

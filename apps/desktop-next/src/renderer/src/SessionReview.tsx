@@ -12,6 +12,8 @@ import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeRev
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
+import { sessionUsage, type SessionTokenTotals } from './sessionUsage'
+import { formatWorkDuration } from './messagePresentation'
 
 interface Props {
   host: HTMLDivElement | null
@@ -30,13 +32,14 @@ interface Props {
   onAddReview?: (request: string) => void
   onStopDevServer?: (id: string) => void
   reviewScope?: string
+  tokenUsage?: SessionTokenTotals
 }
 
 const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause, stopped: CirclePause }
 const emptyBackgroundEvents: readonly AgentEvent[] = []
 
 type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
-const sections = ['environment', 'outputs', 'changes', 'devServers', 'activity'] as const
+const sections = ['environment', 'usage', 'outputs', 'changes', 'devServers', 'activity'] as const
 type ReviewSectionId = typeof sections[number]
 type ReviewLayout = { dockOpen: boolean; folded: ReviewSectionId[] }
 
@@ -99,10 +102,12 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer } = props
-  const { t } = useTranslation()
+  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer, tokenUsage } = props
+  const { t, i18n } = useTranslation()
   const current = useDeferredValue(messages)
   const currentBackgroundEvents = useDeferredValue(backgroundEvents ?? emptyBackgroundEvents)
+  const usage = useMemo(() => sessionUsage(current, tokenUsage), [current, tokenUsage])
+  const tokenCount = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
   const { files, tools, changes, devServers, openable } = useMemo(() => {
     const result = sessionReview(current, taskId, source, currentBackgroundEvents)
     return {
@@ -119,6 +124,15 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       <ReviewSection label={t('sessionDetails.environment')} {...section('environment')}>
         <SessionEnvironment {...props} />
       </ReviewSection>
+      {(usage.durationMs !== null || usage.inputTokens !== null || usage.outputTokens !== null) && (
+        <ReviewSection label={t('sessionDetails.usage')} {...section('usage')}>
+          <dl className="session-environment">
+            {usage.durationMs !== null && <div><dt>{t('sessionDetails.responseTime')}</dt><dd>{formatWorkDuration(usage.durationMs, t)}</dd></div>}
+            {usage.inputTokens !== null && <div><dt>{t('sessionDetails.inputTokens')}</dt><dd>{tokenCount.format(usage.inputTokens)}</dd></div>}
+            {usage.outputTokens !== null && <div><dt>{t('sessionDetails.outputTokens')}</dt><dd>{tokenCount.format(usage.outputTokens)}</dd></div>}
+          </dl>
+        </ReviewSection>
+      )}
       {files.length > 0 && <ReviewSection label={t('sessionDetails.outputs')} summary={files.length} {...section('outputs')}>
         {files.slice(0, fileLimit).map(file => (
           <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}

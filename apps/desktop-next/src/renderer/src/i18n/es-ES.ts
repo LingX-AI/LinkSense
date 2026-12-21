@@ -91,6 +91,10 @@ export const esES: Messages = {
     currentAgent: "Agente actual: {{name}}",
     project: "Proyecto",
     cloudProject: "Proyecto en la nube",
+    usage: "Uso",
+    responseTime: "Tiempo de respuesta",
+    inputTokens: "Tokens de entrada",
+    outputTokens: "Tokens de salida",
   },
   sessionExport: {
     exportMarkdown: "Exportar Markdown",

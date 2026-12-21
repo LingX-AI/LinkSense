@@ -1389,7 +1389,7 @@ export function CloudWorkspace({
               )}
               {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={selectedId} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
-                  reviewScope={reviewScope}
+                  reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null}
                   host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
                   projectName={sessionProject} agentName={cloudAgentName[harness]}
                   modelName={sessionModel?.display_name ?? sessionModelId}

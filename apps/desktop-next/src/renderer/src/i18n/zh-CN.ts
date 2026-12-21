@@ -91,6 +91,10 @@ export const zhCN: Messages = {
     currentAgent: "当前使用的 Agent：{{name}}",
     project: "项目",
     cloudProject: "云端项目",
+    usage: "用量",
+    responseTime: "响应耗时",
+    inputTokens: "输入 Token",
+    outputTokens: "输出 Token",
   },
   sessionExport: {
     exportMarkdown: "导出 Markdown",
