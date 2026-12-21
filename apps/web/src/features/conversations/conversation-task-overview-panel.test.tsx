@@ -130,7 +130,7 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(resizeCallbacks.has(header)).toBe(true)
     const positioner = popup.parentElement
     await waitFor(() =>
-      expect(positioner).toHaveStyle("transform: translate(1772px, 60px)")
+      expect(positioner).toHaveStyle("transform: translate(1784px, 60px)")
     )
 
     for (const nextRight of [1100, 1350, 950, 1800, 1100, 1800]) {
@@ -138,7 +138,7 @@ describe("ConversationTaskOverviewPanel", () => {
       act(() => resizeCallbacks.get(header)?.())
       await waitFor(() =>
         expect(positioner).toHaveStyle(
-          `transform: translate(${nextRight - 28}px, 60px)`
+          `transform: translate(${nextRight - 16}px, 60px)`
         )
       )
       expect(screen.getByRole("region", { name: "会话侧栏" })).toBe(popup)
@@ -153,7 +153,7 @@ describe("ConversationTaskOverviewPanel", () => {
     })
     await waitFor(() =>
       expect(reopenedPopup.parentElement).toHaveStyle(
-        "transform: translate(1422px, 60px)"
+        "transform: translate(1434px, 60px)"
       )
     )
     expect(resizeCallbacks.has(header)).toBe(true)
@@ -180,7 +180,12 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(downloads).toHaveLength(2)
     expect(links).toHaveLength(2)
     const panel = screen.getByRole("region", { name: "会话侧栏" })
-    expect(panel).toHaveClass("w-72", "p-3", "gap-3", "rounded-card")
+    expect(panel).toHaveClass(
+      "conversation-task-overview",
+      "p-3",
+      "gap-3",
+      "rounded-card"
+    )
     for (const name of ["产出文件", "来源"]) {
       const group = within(panel).getByRole("region", { name })
       expect(within(group).getByText("2")).toHaveClass("text-xs", "font-normal")
@@ -408,17 +413,13 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(appStyles).not.toContain("--app-task-overview-shadow: 0 0 28px")
   })
 
-  it("keeps the conversation independent of breakpoint-dependent overlay lanes", () => {
-    expect(appStyles).not.toContain("--conversation-task-overview-lane-width")
-    expect(appStyles).not.toContain("--conversation-task-overview-shift-x")
-    expect(appStyles).not.toContain(
-      '.conversation-workspace[data-task-overview-open="true"]'
+  it("reserves space for the fixed rail inside the conversation scroller", () => {
+    expect(appStyles).toContain("--app-task-overview-width: 304px;")
+    expect(appStyles).toMatch(
+      /@container conversation-workspace \(width >= 648px\)\s*\{\s*\.conversation-workspace\[data-task-overview-open="true"\]\s*>\s*\.conversation-scroll\s*\{[^}]*padding-inline-end:\s*var\(--conversation-task-overview-inline-space\);/u
     )
-    expect(appStyles).not.toContain(
-      "@container conversation-workspace (min-width: 87rem)"
-    )
-    expect(appStyles).not.toContain(
-      "@container conversation-workspace (max-width: 87rem)"
+    expect(appStyles).toMatch(
+      /@container conversation-workspace \(width < 648px\)\s*\{\s*\.conversation-task-overview\s*\{\s*height:\s*var\(--conversation-task-overview-stack-height\);/u
     )
   })
 
@@ -678,15 +679,19 @@ describe("ConversationTaskOverviewPanel", () => {
     })
     await user.click(collapseContext)
     expect(collapseContext).toHaveAttribute("aria-expanded", "false")
-    expect(
-      within(panel).getByText(
-        i18n.t("conversation.taskOverview.contextCollapsedSummary", {
-          used: formatCompactTokenCount(600_000, "zh-CN"),
-          total: formatCompactTokenCount(1_000_000, "zh-CN"),
-          percent: 60,
-        })
-      )
-    ).toBeVisible()
+    const collapsedSummary = i18n.t(
+      "conversation.taskOverview.contextCollapsedSummary",
+      {
+        used: formatCompactTokenCount(600_000, "zh-CN"),
+        total: formatCompactTokenCount(1_000_000, "zh-CN"),
+        percent: 60,
+      }
+    )
+    const agentLabel = i18n.t("conversation.agentLabel", { agent: "Codex" })
+    expect(within(panel).getByText(collapsedSummary)).toBeVisible()
+    expect(collapseContext).toHaveAccessibleDescription(
+      `${agentLabel} ${collapsedSummary}`
+    )
     expect(
       within(panel).queryByText(i18n.t("conversation.taskOverview.tokenInput"))
     ).toBeNull()

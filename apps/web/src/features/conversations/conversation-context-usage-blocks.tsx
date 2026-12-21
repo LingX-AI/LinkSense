@@ -52,28 +52,29 @@ export function ConversationContextBreakdownRows({
   formatTokens: (tokens: number) => string
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="grid grid-cols-[minmax(0,1fr)_fit-content(40%)_fit-content(32%)] gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
       {rows.map((row) => (
         <div
           key={row.key}
-          className="flex items-center justify-between gap-2 text-xs"
+          className="col-span-full grid grid-cols-subgrid items-baseline"
         >
-          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          <span className="flex min-w-0 items-baseline gap-1.5">
             <span
+              aria-hidden="true"
               className={cn(
                 "size-2 shrink-0 rounded-[2px]",
                 row.colorClass ?? "bg-muted-foreground/30"
               )}
             />
-            <span className="truncate">{row.label}</span>
+            <span className="wrap-anywhere">{row.label}</span>
           </span>
-          <span className="flex shrink-0 items-center gap-3 text-muted-foreground tabular-nums">
-            <span>{formatTokens(row.tokens)}</span>
-            <span className="w-10 text-right">
-              {row.showPercent
-                ? `${Math.round((row.tokens / totalTokens) * 100)}%`
-                : "—"}
-            </span>
+          <span className="wrap-anywhere text-right">
+            {formatTokens(row.tokens)}
+          </span>
+          <span className="wrap-anywhere text-right">
+            {row.showPercent
+              ? `${Math.round((row.tokens / totalTokens) * 100)}%`
+              : "—"}
           </span>
         </div>
       ))}

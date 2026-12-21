@@ -402,6 +402,7 @@
   --app-media-foreground: #242424;
   --app-shadow: 0 7px 20px rgb(27 39 69 / 5%);
   --app-scroll-to-bottom-shadow: 0 3px 7px rgb(27 39 69 / 6.5%);
+  --app-task-overview-width: 304px;
   --app-task-overview-shadow: var(--app-dialog-shadow);
   --app-task-overview-muted: #69758d;
   --app-task-overview-icon: #333955;
@@ -764,6 +765,7 @@
 .conversation-scroll {
   position: absolute;
   inset: 0;
+  inset-block-start: var(--conversation-scroll-top, 0px);
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
@@ -776,7 +778,10 @@
   > .conversation-scroll::before {
   content: "";
   position: sticky;
-  top: var(--conversation-top-bar-height);
+  top: var(
+    --conversation-thread-header-clearance,
+    var(--conversation-top-bar-height)
+  );
   z-index: 1;
   display: block;
   height: 40px;
@@ -800,7 +805,12 @@
   width: var(--conversation-content-width);
   min-height: 100%;
   margin-inline: auto;
-  padding: calc(var(--conversation-top-bar-height) + 24px)
+  padding: calc(
+      var(
+        --conversation-thread-header-clearance,
+        var(--conversation-top-bar-height)
+      ) + 24px
+    )
     var(--conversation-message-inner-padding)
     max(
       var(--conversation-bottom-stack-fallback),
@@ -1586,12 +1596,59 @@ html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
   --conversation-bottom-stack-height: 0px;
   --conversation-bottom-stack-clearance: 42px;
   --conversation-bottom-stack-fallback: 220px;
+  --conversation-task-overview-inline-space: calc(
+    var(--app-task-overview-width) + 24px
+  );
+  --conversation-task-overview-stack-height: min(224px, 32dvh);
+  --conversation-task-overview-stack-space: calc(
+    var(--conversation-task-overview-stack-height) + 16px
+  );
   container: conversation-workspace / inline-size;
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+@container conversation-workspace (width >= 648px) {
+  .conversation-workspace[data-task-overview-open="true"] > .conversation-scroll {
+    /* Keep the native scrollbar at the workspace edge. */
+    padding-inline-end: var(--conversation-task-overview-inline-space);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > :is(
+      .conversation-top-overlay-stack,
+      .conversation-bottom-fade,
+      .conversation-bottom-stack
+    ) {
+    margin-inline-end: var(--conversation-task-overview-inline-space);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > :is(.conversation-scroll, .conversation-bottom-stack) {
+    container: conversation-workspace / inline-size;
+  }
+}
+
+@container conversation-workspace (width < 648px) {
+  .conversation-task-overview {
+    height: var(--conversation-task-overview-stack-height);
+  }
+
+  .conversation-workspace[data-task-overview-open="true"] > .conversation-scroll {
+    --conversation-scroll-top: calc(
+      var(--conversation-top-bar-height) +
+        var(--conversation-task-overview-stack-space)
+    );
+    --conversation-thread-header-clearance: 0px;
+  }
+
+  .conversation-workspace[data-task-overview-open="true"]
+    > .conversation-top-overlay-stack {
+    margin-block-start: var(--conversation-task-overview-stack-space);
+  }
 }
 
 .conversation-workspace-loading {
@@ -3708,6 +3765,14 @@ html[data-desktop-platform="darwin"] .desktop-sidebar-trigger {
 
 @container conversation-workspace (max-width: 900px) {
   .conversation-message-line-sidebar {
+    display: none;
+  }
+}
+
+/* Apply the same 900px limit to the reading area after reserving the rail. */
+@container conversation-workspace (width <= 1228px) {
+  .conversation-workspace[data-task-overview-open="true"]
+    > .conversation-message-line-sidebar {
     display: none;
   }
 }
@@ -10637,7 +10702,7 @@ button.annotation-hover-file:focus-visible {
 }
 
 .conversation-workspace:has(.conversation-welcome) > .conversation-scroll {
-  top: var(--conversation-top-bar-height);
+  top: var(--conversation-scroll-top, var(--conversation-top-bar-height));
   bottom: calc(var(--conversation-bottom-stack-height) + 32px);
 }
 

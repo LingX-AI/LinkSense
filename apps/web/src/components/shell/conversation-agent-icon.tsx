@@ -4,13 +4,20 @@ import { useTranslation } from "react-i18next"
 import { agentIdentity } from "@/lib/agent-identity"
 import { cn } from "@/lib/utils"
 
-export function ConversationAgentIcon({ harness }: { harness: AiHarnessKind }) {
+export function ConversationAgentIcon({
+  harness,
+  id,
+}: {
+  harness: AiHarnessKind
+  id?: string
+}) {
   const { t } = useTranslation()
   const { name, logo, invertInDark } = agentIdentity[harness]
   const label = t("conversation.agentLabel", { agent: name })
 
   return (
     <img
+      id={id}
       src={logo}
       alt={label}
       title={label}

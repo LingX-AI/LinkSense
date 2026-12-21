@@ -45,7 +45,7 @@ describe("conversation message navigation layout", () => {
       /--conversation-bottom-stack-fallback:\s*220px;/u
     )
     expect(columnRule).toMatch(
-      /padding:\s*calc\(var\(--conversation-top-bar-height\) \+ 24px\)\s*var\(--conversation-message-inner-padding\)\s*max\(\s*var\(--conversation-bottom-stack-fallback\),\s*calc\(\s*var\(--conversation-bottom-stack-height\)\s*\+\s*var\(--conversation-bottom-stack-clearance\)\s*\)\s*\);/u
+      /padding:\s*calc\(\s*var\(\s*--conversation-thread-header-clearance,\s*var\(--conversation-top-bar-height\)\s*\)\s*\+ 24px\s*\)\s*var\(--conversation-message-inner-padding\)\s*max\(\s*var\(--conversation-bottom-stack-fallback\),\s*calc\(\s*var\(--conversation-bottom-stack-height\)\s*\+\s*var\(--conversation-bottom-stack-clearance\)\s*\)\s*\);/u
     )
     expect(composerDockRule).toMatch(
       /padding-inline:\s*var\(--conversation-horizontal-gutter\);/u

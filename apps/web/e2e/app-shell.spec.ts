@@ -20,7 +20,7 @@ import {
   richOutputResourceFiles,
   richOutputResourceMarkdown,
 } from "./support/rich-output-fixture"
-import type { ConversationFile } from "../src/api/contracts"
+import type { Conversation, ConversationFile } from "../src/api/contracts"
 import { agentRuntimeFixture } from "../src/features/admin/agent-runtime-fixture"
 
 import {
@@ -3371,17 +3371,19 @@ async function expectTaskHomeLayout(page: Page): Promise<void> {
       const welcome = workspace.querySelector(".conversation-welcome")
       const composer = workspace.querySelector(".composer-shell")
       const column = workspace.querySelector(".conversation-column")
+      const scroller = workspace.querySelector(".conversation-scroll")
       const attribution = workspace.querySelector(".conversation-attribution")
-      if (!welcome || !composer || !column)
+      if (!welcome || !composer || !column || !scroller)
         throw new Error("Expected the task home and composer")
-      const transform = getComputedStyle(column).transform
+      const { left, right } = scroller.getBoundingClientRect()
+      const railSpace = Number.parseFloat(
+        getComputedStyle(scroller).paddingInlineEnd
+      )
       return {
-        workspace: workspace.getBoundingClientRect().toJSON(),
+        readingCenter: (left + right - railSpace) / 2,
         column: column.getBoundingClientRect().toJSON(),
         welcome: welcome.getBoundingClientRect().toJSON(),
         composer: composer.getBoundingClientRect().toJSON(),
-        // The content column shifts left when the task overview lane opens.
-        transformShift: transform === "none" ? 0 : new DOMMatrix(transform).m41,
         attribution: attribution?.getClientRects().length
           ? attribution.getBoundingClientRect().toJSON()
           : null,
@@ -3396,13 +3398,7 @@ async function expectTaskHomeLayout(page: Page): Promise<void> {
     Math.abs(layout.welcome.right - layout.composer.right)
   ).toBeLessThanOrEqual(1)
   const columnCenter = (layout.column.left + layout.column.right) / 2
-  expect(
-    Math.abs(
-      columnCenter -
-        (layout.workspace.left + layout.workspace.right) / 2 -
-        layout.transformShift
-    )
-  ).toBeLessThanOrEqual(1)
+  expect(Math.abs(columnCenter - layout.readingCenter)).toBeLessThanOrEqual(1)
   expect(
     Math.abs((layout.composer.left + layout.composer.right) / 2 - columnCenter)
   ).toBeLessThanOrEqual(1)
@@ -4957,15 +4953,15 @@ test("user message editor uses a shorter borderless light surface", async ({
   expect(editorSurfaceBox!.height).toBeLessThanOrEqual(140)
 })
 
-test("task overview preserves message actions without moving the conversation", async ({
+test("session rail leaves room for messages and keeps the scrollbar at the workspace edge", async ({
   page,
 }) => {
   const conversationId = "30000000-0000-4000-8000-000000000005"
-  await mockEditableConversation(page, conversationId, 750)
+  await mockEditableConversation(page, conversationId, { responseDelayMs: 750 })
   await page.addInitScript(() => {
     window.localStorage.setItem("linksense.taskOverviewOpen", "false")
   })
-  await page.setViewportSize({ width: 1672, height: 900 })
+  await page.setViewportSize({ width: 1696, height: 900 })
   await page.goto(`/conversations/${conversationId}`)
 
   const workspace = page.locator(".conversation-workspace")
@@ -4976,7 +4972,10 @@ test("task overview preserves message actions without moving the conversation", 
   const openOverviewButton = topBar.getByRole("button", {
     name: "打开会话侧栏",
   })
-  await expect(workspace).toHaveCSS("width", "1400px")
+  const closeOverviewButton = topBar.getByRole("button", {
+    name: "关闭会话侧栏",
+  })
+  await expect(workspace).toHaveCSS("width", "1424px")
   await expect(openOverviewButton).toBeVisible()
   await expect(composer).toBeVisible()
 
@@ -4994,9 +4993,33 @@ test("task overview preserves message actions without moving the conversation", 
   }
   const closedLayout = await measureHorizontalLayout()
 
+  const expectRoomForOverview = async () => {
+    await expect(overview).toHaveCSS("width", "304px")
+    await expect
+      .poll(() =>
+        overview.evaluate((rail) => {
+          const workspace = rail.closest(".conversation-workspace")
+          const scroller = workspace?.querySelector(".conversation-scroll")
+          const chat = workspace?.querySelectorAll(
+            ".conversation-column, .composer-shell"
+          )
+          if (!workspace || !scroller || chat?.length !== 2) return false
+          const scrollRight = scroller.getBoundingClientRect().right
+          const workspaceRight = workspace.getBoundingClientRect().right
+          const railLeft = rail.getBoundingClientRect().left
+          return (
+            Math.abs(scrollRight - workspaceRight) <= 1 &&
+            [...chat].every(
+              (element) => element.getBoundingClientRect().right <= railLeft
+            )
+          )
+        })
+      )
+      .toBe(true)
+  }
+
   await openOverviewButton.click()
-  await expect(overview).toBeVisible()
-  expect(await measureHorizontalLayout()).toEqual(closedLayout)
+  await expectRoomForOverview()
 
   const firstUserMessage = page
     .getByRole("article", { name: "用户消息" })
@@ -5007,7 +5030,7 @@ test("task overview preserves message actions without moving the conversation", 
     firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
   ).toBeVisible()
 
-  await topBar.getByRole("button", { name: "关闭会话侧栏" }).click()
+  await closeOverviewButton.click()
   await expect(overview).toHaveCount(0)
   expect(await measureHorizontalLayout()).toEqual(closedLayout)
 
@@ -5042,14 +5065,135 @@ test("task overview preserves message actions without moving the conversation", 
 
     const compactClosedLayout = await measureHorizontalLayout()
     await openOverviewButton.click()
-    await expect(overview).toBeVisible()
-    expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
+    await expectRoomForOverview()
     await firstUserMessage.hover()
     await firstUserMessage.getByRole("button", { name: "编辑消息" }).click()
     await expect(
       firstUserMessage.getByRole("textbox", { name: "编辑消息内容" })
     ).toBeVisible()
+    await closeOverviewButton.click()
+    await expect(overview).toHaveCount(0)
+    expect(await measureHorizontalLayout()).toEqual(compactClosedLayout)
   }
+})
+
+test("session rail keeps context labels readable across window widths", async ({
+  page,
+}) => {
+  const conversationId = "30000000-0000-4000-8000-000000000006"
+  const model = "deepseek-v4.1-flash"
+  await mockEditableConversation(page, conversationId, {
+    ai_harness: "claude",
+    model_context_usage: {
+      model,
+      measurement_method: "provider",
+      used_tokens: 22_141,
+      model_context_window: null,
+      updated_at: NOW,
+      input_tokens: 22_000,
+      cached_input_tokens: 0,
+      output_tokens: 141,
+      reasoning_output_tokens: 119,
+    },
+  })
+  await page.route("**/api/v1/auth/refresh", (route) =>
+    ok(route, createE2EAuthSession("en-US"))
+  )
+  await page.route("**/api/v1/me", (route) =>
+    ok(route, { ...ADMIN, language: "en-US", preferred_locale: "en-US" })
+  )
+  await page.route(
+    `**/api/v1/conversations/${conversationId}/model-preference`,
+    (route) =>
+      ok(route, {
+        configured: true,
+        models: [
+          {
+            id: model,
+            display_name: "DeepSeek-V4.1-Flash",
+            enabled: true,
+            context_window: 1_000_000,
+            supported_reasoning_efforts: ["medium"],
+            default_reasoning_effort: "medium",
+          },
+        ],
+        default_model: model,
+        selected_model: model,
+        selected_reasoning_effort: "medium",
+      })
+  )
+  await page.route(
+    `**/api/v1/conversations/${conversationId}/sources`,
+    (route) => ok(route, { items: [] })
+  )
+  await page.addInitScript(() => {
+    window.localStorage.setItem("linksense.taskOverviewOpen", "false")
+  })
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.goto(`/conversations/${conversationId}`)
+  await page.getByRole("button", { name: "Open session rail" }).click()
+
+  const rail = page.getByRole("region", { name: "Session rail" })
+  const context = rail.getByRole("region", { name: "Context" })
+  const labels = context.getByText(
+    /^(Input|Cached input|Output|Reasoning|Free space)$/u
+  )
+  const usageSummary = context.getByText(/^(2% used|22\.1k \/ 1M)$/u)
+  await expect(rail.getByText("No sources yet")).toBeVisible()
+  await expect(labels).toHaveCount(5)
+  await expect(usageSummary).toHaveCount(2)
+  await expect(context.getByText("DeepSeek-V4.1-Flash")).toHaveCount(0)
+  await expect(context.getByText("Provider reported")).toHaveCount(0)
+
+  for (const width of [1360, 1440, 1800, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(rail).toHaveCSS("width", "304px")
+    await expect(rail).toBeInViewport({ ratio: 1 })
+    await expect
+      .poll(() =>
+        labels.evaluateAll((elements) =>
+          elements.every((label) => label.scrollWidth <= label.clientWidth + 1)
+        )
+      )
+      .toBe(true)
+    await expect
+      .poll(() =>
+        usageSummary.evaluateAll((elements) =>
+          elements.every(
+            (value) =>
+              value.clientHeight <=
+              Number.parseFloat(getComputedStyle(value).lineHeight) + 1
+          )
+        )
+      )
+      .toBe(true)
+  }
+
+  await expect
+    .poll(() =>
+      rail.evaluate((element) => {
+        const scroller = element
+          .closest(".conversation-workspace")
+          ?.querySelector(".conversation-scroll")
+        return (
+          scroller !== null &&
+          scroller !== undefined &&
+          scroller.getBoundingClientRect().top >= element.getBoundingClientRect().bottom
+        )
+      })
+    )
+    .toBe(true)
+  await expect(
+    page.getByRole("textbox", { name: "Task composer" })
+  ).toBeVisible()
+
+  const disclosure = context.getByRole("button", { name: "Context" })
+  await disclosure.click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(context.getByText("22.1k / 1M (2%)")).toBeVisible()
+  await expect(labels).toHaveCount(0)
+  await disclosure.click()
+  await expect(labels).toHaveCount(5)
 })
 
 test("assistant artifact cards use a transparent surface with hover feedback", async ({
@@ -6907,7 +7051,12 @@ async function expectNoHorizontalOverflow(page: Page) {
 async function mockEditableConversation(
   page: Page,
   conversationId: string,
-  responseDelayMs = 0
+  {
+    responseDelayMs = 0,
+    ...details
+  }: Pick<Conversation, "ai_harness" | "model_context_usage"> & {
+    responseDelayMs?: number
+  } = {}
 ) {
   const turnId = `turn-edit-${conversationId}`
   await page.route(
@@ -6931,6 +7080,7 @@ async function mockEditableConversation(
         project_id: null,
         execution_status: "completed",
         updated_at: NOW,
+        ...details,
       },
       draft: null,
       messages: [

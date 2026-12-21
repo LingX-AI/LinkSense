@@ -6557,7 +6557,7 @@ export function ConversationPage({
   // Keep the rail open across the new-task promotion so starting a task does
   // not collapse a workspace the user already had open.
   const taskOverviewVisible =
-    surfaceActive && taskOverviewOpen && !sideChat.open
+    showHeader && surfaceActive && taskOverviewOpen && !sideChat.open
   const composerInstanceId = isNewTaskPromotion
     ? newConversationPlaceholderId
     : displayConversation.id
@@ -7009,7 +7009,7 @@ export function ConversationPage({
             ref={setBrowserPreviewToolbar}
             className="min-w-0 empty:hidden"
           />
-          {surfaceActive && (
+          {showHeader && surfaceActive && (
             <ConversationTaskOverviewPanel
               key={conversationId}
               events={visibleEvents}
