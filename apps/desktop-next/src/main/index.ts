@@ -1835,6 +1835,15 @@ ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => 
   return withLinkSenseSession(() => linkSenseCloud!.get(conversationId))
 })
 
+ipcMain.handle('linksense:cloud:export-history', (event, conversationId: unknown, accountScope: unknown) => {
+  assertBrowserSender(event)
+  const client = linkSenseCloud
+  if (!client || typeof conversationId !== 'string' || typeof accountScope !== 'string' || !accountScope) {
+    throw new Error('Invalid cloud session')
+  }
+  return withLinkSenseSession(() => client.exportHistory(conversationId, accountScope))
+})
+
 ipcMain.handle('linksense:cloud:session-stats', (event, conversationId: unknown, accountScope: unknown) => {
   assertBrowserSender(event)
   const client = linkSenseCloud

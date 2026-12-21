@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Message } from '../src/shared/protocol.ts'
+import type { LinkSenseCloudTurn } from '../src/shared/linksense.ts'
 import { sessionUsage } from '../src/renderer/src/sessionUsage.ts'
 
 function message(overrides: Partial<Message>): Message {
@@ -75,4 +76,34 @@ test('reported cloud totals override input and output and clear the local cache 
   assert.equal(malformed.inputTokens, 1000n)
   assert.equal(malformed.cachedInputTokens, 900n)
   assert.equal(malformed.outputTokens, 5n)
+})
+
+test('cloud outcomes count actual turns and output speed pairs tokens and time from the same turns', () => {
+  const start = '2026-12-10T12:00:00.000Z'
+  const turn = (id: string, status: LinkSenseCloudTurn['status'], completed_at: string | null): LinkSenseCloudTurn => ({
+    id, status, completed_at, started_at: start, conversation_id: 'task', sequence_no: 1,
+    task_kind: 'turn', error_code: null, error_message: null,
+  })
+  const turns = [
+    turn('older', 'completed', '2026-12-10T12:01:00.000Z'),
+    turn('two-replies', 'failed', '2026-12-10T12:00:02.000Z'),
+    turn('no-reply', 'failed', '2026-12-10T12:00:01.000Z'),
+    { ...turn('cancelled', 'interrupted', null), interrupted_at: '2026-12-10T12:00:01.000Z' },
+    turn('untimed', 'completed', null),
+    turn('active', 'running', null),
+  ]
+  const usage = sessionUsage([
+    message({ id: 'first' }),
+    message({ id: 'last', status: 'error' }),
+  ], { input_tokens: '10000', output_tokens: '9600' }, {
+    turns, turnOutputs: new Map([
+      ['two-replies', 60n], ['cancelled', 0n], ['untimed', 200n], ['active', 30n], ['previous-window', 100n],
+    ]),
+  })
+  assert.deepEqual([usage.requests, usage.succeeded, usage.failed, usage.cancelled], [5, 2, 2, 1])
+  assert.equal(usage.durationMs, 64_000)
+  assert.equal(usage.outputTokens, 9600n)
+  assert.equal(usage.outputSpeed, 20)
+  assert.equal(usage.timedReplies, 2)
+  assert.equal(sessionUsage([], { input_tokens: '100', output_tokens: '20' }, { turns }).outputSpeed, null)
 })

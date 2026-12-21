@@ -631,6 +631,10 @@ export interface LinkSenseApi {
   linksenseCloudGet(
     conversationId: string,
   ): Promise<import('./linksense').LinkSenseCloudDetail>
+  linksenseCloudExportHistory(
+    conversationId: string,
+    accountScope: string,
+  ): Promise<import('./linksense').LinkSenseCloudDetail>
   linksenseCloudSessionStats(
     conversationId: string,
     accountScope: string,

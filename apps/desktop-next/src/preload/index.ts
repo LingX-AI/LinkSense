@@ -455,6 +455,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:cloud:get', conversationId)
   },
 
+  linksenseCloudExportHistory(conversationId, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:export-history', conversationId, accountScope)
+  },
+
   linksenseCloudSessionStats(conversationId, accountScope) {
     return ipcRenderer.invoke('linksense:cloud:session-stats', conversationId, accountScope)
   },

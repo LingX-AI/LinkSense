@@ -8,7 +8,9 @@ import type { Message } from '../src/shared/protocol'
 import {
   type CloudTranscript,
   applyCloudEvent,
+  cloudContextCompacting,
   cloudOutputByMessage,
+  cloudOutputByTurn,
   cloudSteerTarget,
   isCloudTerminalEvent,
   transcriptFromCloud,
@@ -38,9 +40,10 @@ test('cloud usage follows the turn and appears once on its latest assistant mess
   const earlier = { ...live, id: 'earlier-assistant', status: 'done' as const }
   const other = { ...live, id: 'other-assistant', cloudTurnId: 'other-turn' }
   const exact = '9007199254740993'
-  assert.deepEqual(cloudOutputByMessage([earlier, live, other], [{ turn_id: turnId, output_tokens: exact }]),
+  const outputs = cloudOutputByTurn([{ turn_id: turnId, output_tokens: '1' }, { turn_id: turnId, output_tokens: (BigInt(exact) - 1n).toString() }])
+  assert.deepEqual(cloudOutputByMessage([earlier, live, other], outputs),
     new Map([[live.id, BigInt(exact)]]))
-  assert.equal(cloudOutputByMessage(transcript.messages), undefined)
+  assert.equal(cloudOutputByMessage(transcript.messages, cloudOutputByTurn(undefined)), undefined)
 })
 
 function runningDetail(): LinkSenseCloudDetail {
@@ -89,6 +92,44 @@ function runningDetail(): LinkSenseCloudDetail {
     lastEventId: `${conversationId}:3`,
   }
 }
+
+test('opening a paged cloud task keeps older artifact-only rows out of the current timeline', () => {
+  const detail = runningDetail()
+  const turns = Array.from({ length: 21 }, (_, i) => ({
+    ...detail.turns[0], id: 'turn-' + String(i + 1), sequence_no: i + 1, status: 'completed' as const,
+  }))
+  const attachment = {
+    id: 'attachment', conversation_id: conversationId, turn_id: turns[20].id,
+    kind: 'attachment' as const, source: 'user_upload' as const, status: 'bound' as const,
+    filename: 'prompt.pdf', mime_type: null, size_bytes: 10, downloadable: true, created_at: '', updated_at: '',
+  }
+  const artifact = {
+    ...attachment, id: 'latest-file', kind: 'artifact' as const, source: 'agent_generated' as const,
+    status: 'registered' as const, filename: 'latest.md',
+  }
+  const files = [attachment, artifact, { ...artifact, id: 'old-file', turn_id: turns[0].id, filename: 'old.md' }]
+  const current = {
+    ...detail,
+    conversation: { ...detail.conversation, execution_status: 'completed' as const },
+    turns,
+    files,
+    messages: turns.slice(1).map(turn => ({
+      ...detail.messages[0], id: 'message-' + turn.id, turn_id: turn.id, sequence_no: turn.sequence_no, content_text: '',
+    })),
+  }
+  const renderedFiles = (snapshot: LinkSenseCloudDetail) => transcriptFromCloud(snapshot).messages.flatMap(message =>
+    cloudFilesFromParts(message.parts, 'cloud.artifact').map(file => file.filename))
+  assert.deepEqual(renderedFiles(current), ['latest.md'])
+  assert.deepEqual(cloudFilesFromParts(transcriptFromCloud(current).messages.at(-2)!.parts, 'cloud.attachment')
+    .map(file => file.filename), ['prompt.pdf'])
+  const history = {
+    scope_id: turns[0].id, turn_ids: turns.map(turn => turn.id),
+    index: turns.map(turn => ({
+      turn_id: turn.id, sequence_no: turn.sequence_no, message_id: null, created_at: turn.started_at, has_content: false,
+    })),
+  }
+  assert.deepEqual(renderedFiles({ ...current, history }), ['old.md', 'latest.md'])
+})
 
 test('transcriptFromCloud preserves persisted messages and running turn state', () => {
   const transcript = transcriptFromCloud(runningDetail())
@@ -478,7 +519,7 @@ test('the cloud context panel keeps the latest public native compaction after re
   assert.equal(applyCloudEvent(loaded, { ...finished, conversation_id: messageId }), loaded)
   const live = applyCloudEvent(loaded, finished)
   assert.equal(live.contextCompactedAt, at)
-  assert.equal(live.contextCompacting, false)
+  assert.equal(cloudContextCompacting(live), false)
   assert.equal(transcriptFromCloud(detail, live).contextCompactedAt, at)
   assert.equal(transcriptFromCloud({ ...detail, events: [finished] }).contextCompactedAt, at)
 })
@@ -494,8 +535,8 @@ test('cloud native compaction exposes a live status until the public completion 
   })
   const loaded = transcriptFromCloud(runningDetail())
   const active = applyCloudEvent(loaded, started)
-  assert.equal(active.contextCompacting, true)
-  assert.equal(transcriptFromCloud({ ...runningDetail(), events: [started] }).contextCompacting, true)
+  assert.equal(cloudContextCompacting(active), true)
+  assert.equal(cloudContextCompacting(transcriptFromCloud({ ...runningDetail(), events: [started] })), true)
   const finished = nativeConversationEventSchema.parse({
     ...started,
     created_at: '2026-12-10T12:03:00.000Z',
@@ -505,7 +546,56 @@ test('cloud native compaction exposes a live status until the public completion 
       params: { threadId: 'thread-codex', turnId: 'turn-codex', item: { type: 'contextCompaction', id: 'compacting' } },
     },
   })
-  assert.equal(applyCloudEvent(active, finished).contextCompacting, false)
+  assert.equal(cloudContextCompacting(applyCloudEvent(active, finished)), false)
+})
+
+test('an interrupted previous turn cannot make the active turn appear to compact, or clear its compaction', () => {
+  const oldTurnId = '00000000-0000-4000-8000-000000000018'
+  const detail = runningDetail()
+  detail.turns.unshift({ ...detail.turns[0], id: oldTurnId, status: 'interrupted' })
+  detail.messages.unshift({ ...detail.messages[0], id: 'earlier-prompt', turn_id: oldTurnId })
+  detail.messages.splice(1, 0, { ...detail.messages[0], id: 'earlier-reply', role: 'assistant' })
+  const started = nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: 'item/started',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/started',
+      params: { threadId: 'thread-codex', turnId: 'native-turn', item: { type: 'contextCompaction', id: 'compacting' } },
+    },
+  })
+  const oldStart = { ...started, turn_id: oldTurnId }
+  const oldFinished = nativeConversationEventSchema.parse({
+    ...oldStart,
+    event_type: 'item/completed',
+    payload: { ...started.payload, method: 'item/completed' },
+  })
+  const reopened = transcriptFromCloud({ ...detail, events: [oldStart] })
+  assert.equal(cloudContextCompacting(reopened), false)
+  assert.equal(reopened.messages.find(message => message.id === 'earlier-reply')?.parts.some(part =>
+    part.type === 'tool_call' && part.status === 'in_progress'), false)
+  assert.equal(cloudContextCompacting(applyCloudEvent(reopened, oldStart)), false)
+  const active = applyCloudEvent(reopened, started)
+  assert.equal(cloudContextCompacting(applyCloudEvent(active, oldFinished)), true)
+  const previous = { ...active, activeTurnId: oldTurnId, contextCompactingTurnId: oldTurnId }
+  assert.equal(cloudContextCompacting(transcriptFromCloud(detail, previous)), false)
+  const next = applyCloudEvent(active, {
+    ...eventBase, turn_id: oldTurnId, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, turn_id: oldTurnId, turn_status: 'running', conversation_execution_status: 'running' },
+  })
+  assert.equal(cloudContextCompacting(next), false)
+})
+
+test('a terminal status change refreshes turn metrics and releases changes while queued work remains', () => {
+  const detail = runningDetail()
+  const view = transcriptFromCloud(detail)
+  const terminal: ConversationEvent = {
+    ...eventBase, event_type: 'conversation.status.changed',
+    payload: { schema_version: 1, turn_id: turnId, turn_status: 'failed', conversation_execution_status: 'pending' },
+  }
+  assert.equal(isCloudTerminalEvent(terminal), true)
+  const next = applyCloudEvent(view, terminal)
+  assert.equal(next.activeTurnId, null)
+  assert.equal(next.messages.at(-1)?.status, 'error')
 })
 
 function fileChange(
@@ -546,12 +636,14 @@ test('cloud native activities restore safe command and reasoning parts', () => {
   const detail = runningDetail()
   detail.messages.push({ ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Done' })
   detail.events.push(
-    nativeItem({ type: 'commandExecution', id: 'command-1', status: 'completed', commandActions: [], command: 'pwd' }, 'item/completed'),
+    nativeItem({ type: 'commandExecution', id: 'command-1', status: 'completed', commandActions: [], command: 'bash -c "pnpm test"' }, 'item/completed'),
     nativeItem({ type: 'reasoning', id: 'reasoning-1', summary: ['Checked the workspace'] }, 'item/completed'),
   )
   const assistant = transcriptFromCloud(detail).messages.at(-1)
   assert.ok(assistant)
-  assert.ok(assistant.parts.some(part => part.type === 'tool_call' && part.title === 'pwd' && part.kind === 'execute'))
+  const command = assistant.parts.find(part => part.type === 'tool_call' && part.kind === 'execute')
+  assert.equal(command?.title, 'bash -c "pnpm test"')
+  assert.deepEqual(command?.raw_input, { command: 'bash -c "pnpm test"' })
   assert.ok(assistant.parts.some(part => part.type === 'thought' && part.text === 'Checked the workspace'))
 })
 

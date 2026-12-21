@@ -91,7 +91,9 @@ import {
 } from './cloudAttachments'
 import {
   applyCloudEvent,
+  cloudContextCompacting,
   cloudOutputByMessage,
+  cloudOutputByTurn,
   cloudSteerTarget,
   CLOUD_TASK_FAILED,
   isCloudAttentionEvent,
@@ -116,6 +118,7 @@ const EMPTY_TRANSCRIPT: CloudTranscript = {
   userInputRequests: [],
   planReviews: [],
 }
+const emptyTurns: NonNullable<CloudTranscript['turns']> = []
 
 function readableError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
@@ -327,12 +330,16 @@ export function CloudWorkspace({
   const sessionModelId = transcript.busy
     ? transcript.turnModel ?? selectedModelId : selectedModelId ?? transcript.turnModel
   const sessionModel = models.preference?.models.find(model => model.id === sessionModelId)
+  const turns = transcript.turns ?? emptyTurns
+  const lastSettledTurnId = turns.findLast(turn => turn.status !== 'running')?.id
   const sessionStats = useCloudSessionStats(
-    selectedId, connectionScope, visible && cloudTasksAvailable && !detailLoading && !missingSnapshot, transcript.busy,
+    selectedId, connectionScope, visible && cloudTasksAvailable && !detailLoading && !missingSnapshot, transcript.busy, lastSettledTurnId,
   )
   const sessionProject = sessionStats?.project_name ?? (transcript.projectId ? t('sessionDetails.cloudProject') : null)
-  const outputTokensByMessage = useMemo(() => cloudOutputByMessage(transcript.messages, sessionStats?.turn_outputs),
-    [transcript.messages, sessionStats?.turn_outputs])
+  const turnOutputs = useMemo(() => cloudOutputByTurn(sessionStats?.turn_outputs), [sessionStats?.turn_outputs])
+  const outputTokensByMessage = useMemo(() => cloudOutputByMessage(transcript.messages, turnOutputs),
+    [transcript.messages, turnOutputs])
+  const cloudTurns = useMemo(() => ({ turns, turnOutputs }), [turns, turnOutputs])
   const needsModel = showModels && !transcript.busy && harness !== 'codex' &&
     models.preference?.configured === true && !models.preference.selected_model
   const checkingModel = showModels && !transcript.busy && harness !== 'codex' && models.loading
@@ -1387,9 +1394,17 @@ export function CloudWorkspace({
                       : t('cloud.stream.offline')}
                 </span>
               )}
-              {visible && selectedId && !detailLoading && !missingSnapshot && !cloudBlocker && (
-                <SessionReview key={selectedId} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
-                  reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null}
+              {visible && selectedId && connectionScope && !detailLoading && !missingSnapshot && !cloudBlocker && (
+                <SessionReview key={reviewScope} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
+                  reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null} cloudTurns={cloudTurns}
+                  loadExportMessages={async () => {
+                    const generation = detailGeneration.current
+                    const detail = await window.linksense.linksenseCloudExportHistory(selectedId, connectionScope)
+                    if (previousScope.current !== connectionScope || detailGeneration.current !== generation) {
+                      throw new Error('Cloud conversation changed during export')
+                    }
+                    return transcriptFromCloud(detail).messages
+                  }}
                   host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
                   projectName={sessionProject} agentName={cloudAgentName[harness]}
                   modelName={sessionModel?.display_name ?? sessionModelId}
@@ -1503,7 +1518,8 @@ export function CloudWorkspace({
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
                       messages={transcript.messages}
-                      compacting={transcript.contextCompacting}
+                      compacting={cloudContextCompacting(transcript)}
+                      activeCloudTurnId={transcript.activeTurnId}
                       outputTokensByMessage={outputTokensByMessage}
                       reviewScope={reviewScope}
                       agents={[]}

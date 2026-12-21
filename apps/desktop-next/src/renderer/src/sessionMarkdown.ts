@@ -1,7 +1,9 @@
 import type { TFunction } from 'i18next'
 import type { Message, Part } from '../../shared/protocol'
 import { formatDateTime } from './format.ts'
-import { toolOutputText } from '../../shared/tool-output.ts'
+import { storedToolOutputText } from '../../shared/tool-output.ts'
+import { cloudFilesFromParts } from './cloudFilePresentation.ts'
+import { isContextCompaction, toolStepCommand } from './messagePresentation.ts'
 
 export interface SessionMarkdownMeta {
   title?: string | null
@@ -36,11 +38,11 @@ function partMarkdown(part: Part, t: TFunction): string {
       return `<details>\n<summary>${t('sessionExport.thinking')}</summary>\n\n${text}\n\n</details>`
     }
     case 'tool_call': {
-      const title = part.title.trim()
+      const title = toolStepCommand(part) ?? part.title.trim()
       const sections = [`### ${title ? `${t('sessionExport.toolCall')}: ${title}` : t('sessionExport.toolCall')}`]
       const status = toolStatus(part.status, t)
       if (status) sections.push(`**${t('sessionExport.status')}:** ${status}`)
-      const output = part.output ? toolOutputText(part.output) : ''
+      const output = isContextCompaction(part) ? '' : storedToolOutputText(part)
       if (output) sections.push(codeFence(output))
       return sections.join('\n\n')
     }
@@ -57,8 +59,20 @@ function partMarkdown(part: Part, t: TFunction): string {
   }
 }
 
-function messageMarkdown(message: Message, t: TFunction): string {
-  const body = message.parts.map(part => partMarkdown(part, t)).filter(Boolean).join('\n\n')
+function messageMarkdown(message: Message, source: SessionMarkdownMeta['source'], t: TFunction): string {
+  const sections = message.parts.map(part => partMarkdown(part, t)).filter(Boolean)
+  if (source === 'cloud') {
+    const kind = message.role === 'user' ? 'attachment' : 'artifact'
+    for (const file of cloudFilesFromParts(message.parts, `cloud.${kind}`)) {
+      if (file.conversation_id !== message.task_id || file.kind !== kind) continue
+      const name = file.filename.replace(/[\r\n]+/g, ' ')
+      const longest = [...name.matchAll(/`+/g)].reduce((max, match) => Math.max(max, match[0].length), 0)
+      const marker = '`'.repeat(longest + 1)
+      const code = longest ? `${marker} ${name} ${marker}` : `${marker}${name}${marker}`
+      sections.push(`- ${t(kind === 'attachment' ? 'sessionExport.attachedFile' : 'sessionExport.generatedFile')}: ${code}`)
+    }
+  }
+  const body = sections.join('\n\n')
   if (!body) return ''
   const heading = message.role === 'user' ? t('sessionExport.user') : t('sessionExport.assistant')
   return `## ${heading}\n\n${body}`
@@ -83,7 +97,7 @@ export function sessionMarkdown(
   if (details.length) header.push('', ...details)
   const body = messages
     .filter(message => !meta.taskId || message.task_id === meta.taskId)
-    .map(message => messageMarkdown(message, t))
+    .map(message => messageMarkdown(message, meta.source, t))
     .filter(Boolean)
   return `${header.join('\n')}\n\n---\n\n${body.length ? body.join('\n\n') + '\n' : ''}`
 }

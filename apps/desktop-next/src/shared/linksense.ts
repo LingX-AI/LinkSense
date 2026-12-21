@@ -200,6 +200,7 @@ export interface LinkSenseCloudTurn {
   error_message: string | null
   started_at: string
   completed_at: string | null
+  interrupted_at?: string | null
 }
 
 export interface LinkSenseCloudDetail {
@@ -207,6 +208,7 @@ export interface LinkSenseCloudDetail {
   conversation: LinkSenseCloudConversation
   messages: LinkSenseCloudMessage[]
   turns: LinkSenseCloudTurn[]
+  history?: import('@linksense/shared').ConversationHistoryPage
   startingTurn: {
     id: string
     inputText: string

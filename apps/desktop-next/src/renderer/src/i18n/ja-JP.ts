@@ -114,6 +114,8 @@ export const jaJP: Messages = {
     outputSpeedValue: "{{value}} トークン/秒",
     timedReplies_one: "計測済み応答 {{count}} 件",
     timedReplies_other: "計測済み応答 {{count}} 件",
+    timedTurns_one: "計測済みターン {{count}} 件",
+    timedTurns_other: "計測済みターン {{count}} 件",
   },
   sessionExport: {
     exportMarkdown: "Markdown をエクスポート",
@@ -131,6 +133,7 @@ export const jaJP: Messages = {
     error: "エラー",
     attachedFile: "添付ファイル",
     attachedImage: "添付画像",
+    generatedFile: "生成ファイル",
   },
   inAppBrowser: {
     title: desktopBrowserName['ja-JP'],

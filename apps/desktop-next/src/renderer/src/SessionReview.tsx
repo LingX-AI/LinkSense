@@ -12,7 +12,7 @@ import { ChangeCounts, ChangedFileButton, ChangeReviewDialog } from './ChangeRev
 import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
-import { sessionUsage, type SessionTokenTotals } from './sessionUsage'
+import { sessionUsage, type SessionCloudTurns, type SessionTokenTotals } from './sessionUsage'
 import { formatWorkDuration } from './messagePresentation'
 
 interface Props {
@@ -34,6 +34,8 @@ interface Props {
   onOpenUrl?: (url: string) => Promise<void> | void
   reviewScope?: string
   tokenUsage?: SessionTokenTotals
+  cloudTurns?: SessionCloudTurns
+  loadExportMessages?: () => Promise<readonly Message[]>
 }
 
 const emptyBackgroundEvents: readonly AgentEvent[] = []
@@ -102,11 +104,11 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer, onOpenUrl, tokenUsage } = props
+  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer, onOpenUrl, tokenUsage, cloudTurns } = props
   const { t, i18n } = useTranslation()
   const current = useDeferredValue(messages)
   const currentBackgroundEvents = useDeferredValue(backgroundEvents ?? emptyBackgroundEvents)
-  const usage = useMemo(() => sessionUsage(current, tokenUsage), [current, tokenUsage])
+  const usage = useMemo(() => sessionUsage(current, tokenUsage, cloudTurns), [current, tokenUsage, cloudTurns])
   const formats = useMemo(() => ({
     compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
     exact: new Intl.NumberFormat(i18n.language),
@@ -117,9 +119,6 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const totalTokens = usage.inputTokens === null && usage.outputTokens === null
     ? null
     : (usage.inputTokens ?? 0n) + (usage.outputTokens ?? 0n)
-  const outputSpeed = usage.durationMs && usage.durationMs > 0 && usage.outputTokens && usage.outputTokens > 0n
-    ? Number(usage.outputTokens) * 1000 / usage.durationMs
-    : null
   const cacheHitRate = usage.cachedInputTokens !== null && usage.inputTokens !== null && usage.inputTokens > 0n
     ? Number(usage.cachedInputTokens) * 100 / Number(usage.inputTokens)
     : null
@@ -188,11 +187,13 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
                 <dd>{formats.percent.format(cacheHitRate)}%</dd>
               </div>
             )}
-            {outputSpeed !== null && (
+            {usage.outputSpeed !== null && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.outputSpeed')}</dt>
-                <dd>{t('sessionDetails.outputSpeedValue', { value: formats.decimal.format(outputSpeed) })}</dd>
-                <dd className="session-usage-detail">{t('sessionDetails.timedReplies', { count: usage.timedReplies })}</dd>
+                <dd>{t('sessionDetails.outputSpeedValue', { value: formats.decimal.format(usage.outputSpeed) })}</dd>
+                <dd className="session-usage-detail">
+                  {t(source === 'cloud' ? 'sessionDetails.timedTurns' : 'sessionDetails.timedReplies', { count: usage.timedReplies })}
+                </dd>
               </div>
             )}
             {usage.durationMs !== null && (
@@ -357,10 +358,13 @@ export function SessionReview(props: Props) {
   }
   const exportMarkdown = async () => {
     if (exportState === 'saving') return
+    if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
     setExportState('saving')
     try {
+      const messages = source === 'cloud' ? await props.loadExportMessages?.() : props.messages
+      if (!messages) throw new Error('Cloud export is unavailable')
       const markdown = sessionMarkdown(
-        props.messages,
+        messages,
         {
           title: props.title,
           source,

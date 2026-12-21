@@ -23,13 +23,21 @@ import { preserveManualCloudTitle } from './taskStart.ts'
 /** Stable UI sentinel; the renderer localizes it at display time. */
 export const CLOUD_TASK_FAILED = 'cloud_task_failed'
 
-type CloudMessage = Message & { cloudTurnId?: string }
+export type CloudMessage = Message & { cloudTurnId?: string }
+
+export function cloudOutputByTurn(outputs: ConversationSessionStats['turn_outputs']): ReadonlyMap<string, bigint> {
+  const result = new Map<string, bigint>()
+  for (const row of outputs ?? []) {
+    result.set(row.turn_id, (result.get(row.turn_id) ?? 0n) + BigInt(row.output_tokens))
+  }
+  return result
+}
 
 export function cloudOutputByMessage(
-  messages: readonly CloudMessage[], outputs?: ConversationSessionStats['turn_outputs'],
+  messages: readonly CloudMessage[], outputs: ReadonlyMap<string, bigint>,
 ): ReadonlyMap<string, bigint> | undefined {
-  if (!outputs?.length) return undefined
-  const byTurn = new Map(outputs.map(row => [row.turn_id, BigInt(row.output_tokens)]))
+  if (!outputs.size) return undefined
+  const byTurn = new Map(outputs)
   const byMessage = new Map<string, bigint>()
   // One turn can contain multiple assistant messages. Put its total on the last reply only.
   for (let index = messages.length - 1; index >= 0 && byTurn.size; index--) {
@@ -55,7 +63,8 @@ export interface CloudTranscript {
   contextUsage?: ContextUsage | null
   contextUsageCursor?: ContextUsageCursor | null
   contextCompactedAt?: string | null
-  contextCompacting?: boolean
+  contextCompactingTurnId?: string | null
+  turns?: readonly LinkSenseCloudTurn[]
   messages: CloudMessage[]
   busy: boolean
   title: string | null
@@ -66,6 +75,11 @@ export interface CloudTranscript {
   userInputRequests: ConversationUserInputRequest[]
   planReviews: ConversationPlanReview[]
   queuedMessages?: CloudQueuedMessage[]
+}
+
+export function cloudContextCompacting(transcript: CloudTranscript): boolean {
+  return transcript.busy && transcript.activeTurnId !== null &&
+    transcript.contextCompactingTurnId === transcript.activeTurnId
 }
 
 export function cloudSteerTarget(transcript: CloudTranscript, harness: string | null): string | null {
@@ -129,6 +143,13 @@ function messageFromCloud(
   }
 }
 
+export function cloudTurnDuration(turn: LinkSenseCloudTurn): number | null {
+  const end = turn.completed_at ?? turn.interrupted_at
+  if (!end) return null
+  const duration = Date.parse(end) - Date.parse(turn.started_at)
+  return duration >= 0 ? duration : null
+}
+
 function turnReply(
   message: CloudMessage,
   turn: LinkSenseCloudTurn | undefined,
@@ -138,10 +159,8 @@ function turnReply(
   if (turn.id === runningTurnId) message.status = 'streaming'
   else if (turn.status === 'interrupted') message.status = 'cancelled'
   else if (turn.status === 'failed') message.status = 'error'
-  if (turn.completed_at) {
-    const duration = Date.parse(turn.completed_at) - Date.parse(turn.started_at)
-    if (duration >= 0) message.duration_ms = duration
-  }
+  const duration = cloudTurnDuration(turn)
+  if (duration !== null) message.duration_ms = duration
   return message
 }
 
@@ -171,18 +190,30 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const conversationId = detail.conversation.id
   const title = preserveManualCloudTitle(detail.conversation, previous?.conversationId === conversationId ? previous : undefined)
   const harness = detail.conversation.ai_harness ?? DEFAULT_AI_HARNESS
-  const files = detail.files ?? []
+  const filesByTurn = new Map<string, LinkSenseCloudFile[]>()
+  for (const file of detail.files ?? []) {
+    if (!file.turn_id || file.conversation_id !== conversationId) continue
+    const existing = filesByTurn.get(file.turn_id)
+    if (existing) existing.push(file)
+    else filesByTurn.set(file.turn_id, [file])
+  }
   const tools = new Map<string, Map<string, CloudTool>>()
   const fileChanges = new Map<string, Map<string, CloudFileChange>>()
   const nativeParts = new Map<string, Map<string, Part>>()
   const lastTurn = detail.turns.at(-1)
+  const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
+    ? lastTurn
+    : null
+  const activeTurnId = detail.startingTurn?.id ?? detail.turns.findLast(turn => turn.status === 'running')?.id ?? null
   const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
   let lastContextReading: ReturnType<typeof cloudUsageReading> = null
   let contextCompactedAt = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
     ? previous.contextCompactedAt ?? null : null
-  let contextCompacting = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
-    detail.conversation.execution_status === 'running'
-    ? previous.contextCompacting ?? false : false
+  const compactingScope = running?.id === activeTurnId ? activeTurnId : null
+  let contextCompactingTurnId = previous?.conversationId === conversationId &&
+    (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
+    previous.activeTurnId === compactingScope && previous.contextCompactingTurnId === compactingScope
+    ? compactingScope : null
   for (const event of detail.events ?? []) {
     if (!event.turn_id || event.conversation_id !== conversationId ||
         event.visibility === 'internal_sanitized') continue
@@ -203,8 +234,11 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
         const item = native.params.item && typeof native.params.item === 'object'
           ? native.params.item as Record<string, unknown>
           : null
-        if (harness === 'codex' && item?.type === 'contextCompaction') {
-          contextCompacting = native.method === 'item/started' && detail.conversation.execution_status === 'running'
+        if (item?.type === 'contextCompaction') {
+          if (harness === 'codex' && event.turn_id === compactingScope) {
+            contextCompactingTurnId = native.method === 'item/started' ? event.turn_id : null
+          }
+          if (native.method === 'item/started') continue
         }
         if (item) {
           const part = nativeItemPart(item, native.method === 'item/completed')
@@ -233,9 +267,6 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     ...(fileChanges.get(turnId)?.values() ?? []),
     ...(nativeParts.get(turnId)?.values() ?? []),
   ]
-  const running = lastTurn?.status === 'running' && detail.conversation.execution_status === 'running'
-    ? lastTurn
-    : null
   const finalAssistantByTurn = new Map<string, string>()
   const lastMessageByTurn = new Map<string, string>()
   for (const message of detail.messages) {
@@ -246,15 +277,20 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   // An edit can finish before the first assistant text, even if the turn is
   // stopped afterwards. Keep the changes next to that turn's prompt.
   const repliesWithoutText = new Map<string, CloudMessage>()
+  const loadedTurns = new Set(detail.history?.turn_ids)
   for (const turn of detail.turns) {
-    if (finalAssistantByTurn.has(turn.id) || (turn.id !== running?.id && !fileChanges.has(turn.id))) continue
+    if (finalAssistantByTurn.has(turn.id)) continue
+    const artifacts = lastMessageByTurn.has(turn.id) || loadedTurns.has(turn.id)
+      ? filesByTurn.get(turn.id)?.filter(file => file.kind === 'artifact') ?? []
+      : []
+    if (turn.id !== running?.id && !fileChanges.has(turn.id) && !artifacts.length) continue
     repliesWithoutText.set(turn.id, turnReply({
       id: 'cloud-live-' + turn.id,
       task_id: conversationId,
       cloudTurnId: turn.id,
       role: 'assistant',
       agent: harness,
-      parts: recordedParts(turn.id),
+      parts: [...recordedParts(turn.id), ...artifacts.map(file => cloudFilePart('cloud.artifact', file))],
       created_at: turn.started_at,
       status: 'done',
     }, turn, running?.id))
@@ -263,7 +299,8 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     const turnId = message.turn_id
     const lastAnswer = message.role === 'assistant' && turnId !== null &&
       finalAssistantByTurn.get(turnId) === message.id
-    const row = messageFromCloud(message, lastAnswer || message.role === 'user' ? files : [], harness)
+    const files = turnId && (lastAnswer || message.role === 'user') ? filesByTurn.get(turnId) ?? [] : []
+    const row = messageFromCloud(message, files, harness)
     if (!turnId) return [row]
     if (lastAnswer) {
       row.parts.unshift(...recordedParts(turnId))
@@ -276,6 +313,10 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   })
   for (const unanswered of repliesWithoutText.values()) {
     messages.push(unanswered)
+  }
+  if (detail.history && repliesWithoutText.size > 0) {
+    messages.sort((a, b) => (turns.get(a.cloudTurnId ?? '')?.sequence_no ?? 0) -
+      (turns.get(b.cloudTurnId ?? '')?.sequence_no ?? 0))
   }
   const snapshot = harness === 'codex' ? detail.modelContextUsage : null
   let contextUsage: ContextUsage | null = lastContextReading?.contextUsage ?? null
@@ -304,7 +345,8 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     contextUsage,
     contextUsageCursor,
     contextCompactedAt,
-    contextCompacting,
+    contextCompactingTurnId,
+    turns: detail.turns,
     collaborationMode: detail.conversation.collaboration_mode ?? 'default',
     // A status event alone can't identify a managed Goal, Plan or compaction.
     ordinarySteerTurnId: running?.task_kind === 'turn' &&
@@ -319,10 +361,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     title: title.title,
     title_source: title.title_source,
     status: detail.conversation.execution_status,
-    activeTurnId:
-      detail.startingTurn?.id ??
-      [...detail.turns].reverse().find(turn => turn.status === 'running')?.id ??
-      null,
+    activeTurnId,
     error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
     userInputRequests: detail.userInputRequests,
     planReviews: detail.planReviews,
@@ -390,8 +429,12 @@ function nativeItemPart(item: Record<string, unknown>, completed: boolean): Part
   let title = item.type
   let kind = 'other'
   if (item.type === 'commandExecution') {
-    kind = 'execute'
-    title = typeof item.command === 'string' ? item.command : 'command'
+    const command = typeof item.command === 'string' ? item.command : undefined
+    return {
+      type: 'tool_call', id, title: command ?? 'command', kind: 'execute',
+      status: nativeStatus(item.status, completed),
+      ...(command && { raw_input: { command } }),
+    }
   } else if (item.type === 'webSearch') {
     kind = 'search'
     title = typeof item.query === 'string' ? item.query : 'web search'
@@ -631,6 +674,10 @@ function terminalStatus(eventType: string): Message['status'] {
   return 'done'
 }
 
+function isTerminalTurnStatus(status: unknown): status is 'completed' | 'failed' | 'interrupted' {
+  return status === 'completed' || status === 'failed' || status === 'interrupted'
+}
+
 export function applyCloudEvent(
   transcript: CloudTranscript,
   event: ConversationEvent,
@@ -647,7 +694,11 @@ export function applyCloudEvent(
       (transcript.harness ?? DEFAULT_AI_HARNESS) === 'codex') {
     const at = cloudCompaction(event)
     if (at) {
-      const next = { ...transcript, contextCompacting: false }
+      const next = {
+        ...transcript,
+        contextCompactingTurnId: transcript.contextCompactingTurnId === event.turn_id
+          ? null : transcript.contextCompactingTurnId,
+      }
       if (!transcript.contextCompactedAt || Date.parse(at) > Date.parse(transcript.contextCompactedAt)) {
         next.contextCompactedAt = at
       }
@@ -682,23 +733,20 @@ export function applyCloudEvent(
     return { ...transcript, title: payload.title, title_source: 'generated' }
   }
 
-  if (eventType === 'conversation.status.changed') {
-    const status =
-      typeof payload.conversation_execution_status === 'string'
-        ? payload.conversation_execution_status as LinkSenseConversationStatus
-        : transcript.status
+  if (event.event_type === 'conversation.status.changed') {
+    const { conversation_execution_status: status, turn_id: turnId, turn_status: turnStatus } = event.payload
     const busy = status === 'running' || status === 'pending'
+    const terminal = isTerminalTurnStatus(turnStatus)
+    if (terminal && transcript.activeTurnId && turnId !== transcript.activeTurnId) return transcript
+    const current = terminal ? finishStreaming(transcript,
+      turnStatus === 'interrupted' ? 'cancelled' : turnStatus === 'failed' ? 'error' : 'done') : transcript
+    const activeTurnId = busy && !terminal ? turnId ?? transcript.activeTurnId : null
     return {
-      ...transcript,
+      ...current,
       status,
       busy,
-      contextCompacting: busy ? transcript.contextCompacting : false,
-      activeTurnId:
-        typeof payload.turn_id === 'string'
-          ? payload.turn_id
-          : busy
-            ? transcript.activeTurnId
-            : null,
+      activeTurnId,
+      contextCompactingTurnId: activeTurnId === transcript.contextCompactingTurnId ? activeTurnId : null,
     }
   }
 
@@ -727,7 +775,7 @@ export function applyCloudEvent(
             stringValue(payload.error_code) ??
             CLOUD_TASK_FAILED
           : transcript.error,
-      contextCompacting: false,
+      contextCompactingTurnId: null,
     }
   }
 
@@ -762,8 +810,10 @@ export function applyCloudEvent(
       ? native.params.item as Record<string, unknown>
       : null
     if (item?.type === 'contextCompaction') {
-      return transcript.harness === 'codex' && event.visibility !== 'internal_sanitized'
-        ? { ...transcript, contextCompacting: true }
+      return (transcript.harness ?? DEFAULT_AI_HARNESS) === 'codex' &&
+        event.visibility !== 'internal_sanitized' && event.conversation_id === transcript.conversationId &&
+        transcript.busy && event.turn_id && event.turn_id === transcript.activeTurnId
+        ? { ...transcript, contextCompactingTurnId: event.turn_id }
         : transcript
     }
     const part = item ? nativeItemPart(item, false) : null
@@ -811,6 +861,7 @@ export function applyCloudEvent(
       ),
       busy: false,
       activeTurnId: null,
+      contextCompactingTurnId: null,
       status:
         status === 'interrupted'
           ? 'interrupted'
@@ -839,6 +890,7 @@ export function isCloudTerminalEvent(event: ConversationEvent): boolean {
   ) {
     return true
   }
+  if (event.event_type === 'conversation.status.changed') return isTerminalTurnStatus(event.payload.turn_status)
   return nativeEvent(event as unknown as EventRecord)?.method === 'turn/completed'
 }
 

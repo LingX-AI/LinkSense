@@ -114,6 +114,8 @@ export const frFR: Messages = {
     outputSpeedValue: "{{value}} jetons/s",
     timedReplies_one: "{{count}} réponse chronométrée",
     timedReplies_other: "{{count}} réponses chronométrées",
+    timedTurns_one: "{{count}} tour chronométré",
+    timedTurns_other: "{{count}} tours chronométrés",
   },
   sessionExport: {
     exportMarkdown: "Exporter en Markdown",
@@ -131,6 +133,7 @@ export const frFR: Messages = {
     error: "Erreur",
     attachedFile: "Fichier joint",
     attachedImage: "Image jointe",
+    generatedFile: "Fichier généré",
   },
   inAppBrowser: {
     title: desktopBrowserName['fr-FR'],

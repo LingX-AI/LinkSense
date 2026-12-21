@@ -1,5 +1,5 @@
 import React from 'react'
-import { aiHarnessKindSchema, nativeConversationEventSchema } from '@linksense/shared'
+import { aiHarnessKindSchema, nativeConversationEventSchema, type ConversationEvent } from '@linksense/shared'
 import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
 
@@ -195,10 +195,42 @@ const detail: LinkSenseCloudDetail = {
 }
 
 const statusListeners = new Set<(state: LinkSenseConnectionState) => void>()
-const eventListeners = new Set<(event: { conversationId: string; event: never }) => void>()
+const eventListeners = new Set<(event: { conversationId: string; event: ConversationEvent }) => void>()
 const streamListeners = new Set<
   (state: { conversationId: string; state: 'connected'; error: null }) => void
 >()
+
+const liveTurnId = '00000000-0000-4000-8000-000000000202'
+const liveReplyId = '00000000-0000-4000-8000-000000000403'
+const liveTurn: LinkSenseCloudDetail['turns'][number] = {
+  ...detail.turns[0], id: liveTurnId, sequence_no: 2, status: 'running', completed_at: null,
+  started_at: '2026-12-10T12:00:00.000Z',
+}
+const liveReply: LinkSenseCloudDetail['messages'][number] = {
+  ...detail.messages[1], id: liveReplyId, turn_id: liveTurnId, sequence_no: 3, content_text: 'Live review answer',
+}
+const liveEvent = {
+  ...detail.events[0], id: liveReplyId, turn_id: liveTurnId, sequence_no: 9, sse_event_id: `${conversationId}:9`,
+}
+function liveEdit(sequence: number, name: string): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...liveEvent, sequence_no: sequence, sse_event_id: `${conversationId}:${sequence}`,
+    event_type: 'item/completed',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/completed',
+      params: { threadId: 'thread-review', turnId: 'latest-turn',
+        item: { id: name, type: 'fileChange', status: 'completed',
+          changes: [{ path: `$WORKSPACE/src/${name}.ts`, kind: { type: 'update' } }] },
+      },
+    },
+  })
+}
+const reviewDetail: LinkSenseCloudDetail = {
+  ...detail, conversation: { ...detail.conversation, execution_status: 'running' },
+  turns: [...detail.turns, liveTurn], messages: [...detail.messages, liveReply],
+  events: [...detail.events, liveEdit(9, 'first-live')], userInputRequests: [],
+}
+let statsRequests = 0
 
 const api = {
   linksenseStatus: async () => connection,
@@ -231,11 +263,13 @@ const api = {
     execution_status: 'idle' as const,
   }),
   linksenseCloudMarkRead: async () => false,
-  linksenseCloudSessionStats: async (id: string) => id === conversationId
-    ? { project_name: 'Cloud fixture project', tokens: { input_tokens: '15326', output_tokens: '801' },
+  linksenseCloudSessionStats: async (id: string) => {
+    ++statsRequests
+    return id === conversationId ? { project_name: 'Cloud fixture project', tokens: { input_tokens: '15326', output_tokens: '801' },
         turn_outputs: [{ turn_id: turnId, output_tokens: '42' }] }
-    : null,
-  linksenseCloudGet: async (id: string) => id === conversationId ? detail : {
+      : null
+  },
+  linksenseCloudGet: async (id: string) => id === conversationId ? query.has('review-history') ? reviewDetail : detail : {
     ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [],
     turns: detail.turns.map(turn => ({
       ...turn, conversation_id: secondId, status: 'running', completed_at: null,
@@ -259,7 +293,7 @@ const api = {
   },
   linksenseCloudStopEvents: async () => undefined,
   onLinkSenseCloudEvent: (
-    listener: (event: { conversationId: string; event: never }) => void,
+    listener: (event: { conversationId: string; event: ConversationEvent }) => void,
   ) => {
     eventListeners.add(listener)
     return () => eventListeners.delete(listener)
@@ -282,6 +316,37 @@ const api = {
 }
 
 Object.assign(window, { linksense: api })
+if (query.has('review-history')) {
+  Object.assign(window, {
+    previewStatsRequests: () => statsRequests,
+    previewReviewEvent: (stage: 'reply' | 'change' | 'retry' | 'end') => {
+      let event: ConversationEvent
+      if (stage === 'reply') {
+        event = { ...liveEvent, sequence_no: 10, sse_event_id: `${conversationId}:10`, event_type: 'conversation.message.completed',
+          payload: { schema_version: 1, message_id: liveReplyId, role: 'assistant' } }
+      } else if (stage === 'change') {
+        event = liveEdit(11, 'later-live')
+        reviewDetail.events.push(event)
+      } else if (stage === 'retry') {
+        event = nativeConversationEventSchema.parse({
+          ...liveEvent, sequence_no: 12, sse_event_id: `${conversationId}:12`, event_type: 'error',
+          payload: {
+            schema_version: 2, source: 'codex_app_server', method: 'error',
+            params: { threadId: 'thread-review', turnId: 'latest-turn', willRetry: true,
+              error: { codexErrorInfo: null } },
+          },
+        })
+      } else {
+        liveTurn.status = 'failed'
+        liveTurn.completed_at = '2026-12-10T12:00:01.000Z'
+        reviewDetail.conversation.execution_status = 'failed'
+        event = { ...liveEvent, sequence_no: 13, sse_event_id: `${conversationId}:13`, event_type: 'conversation.status.changed',
+          payload: { schema_version: 1, turn_id: liveTurnId, turn_status: 'failed', conversation_execution_status: 'failed' } }
+      }
+      for (const listener of eventListeners) listener({ conversationId, event })
+    },
+  })
+}
 
 void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }) => {
   const { BrowserWorkspaceProvider } = await import('../src/renderer/src/BrowserWorkspace')
@@ -297,7 +362,7 @@ void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }
         <CloudWorkspace
           initialConversationId={id}
           incomingDraft={null}
-          history={{ items, refresh: async () => {}, updateSummary: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
+          history={{ items, refresh: async () => {}, updateSummary: () => {}, updatePinned: () => {}, add: () => {}, loading: false, failed: false, hasMore: false }}
           connection={connection}
           onCreated={setId}
           onBrowseKnowledge={() => undefined}

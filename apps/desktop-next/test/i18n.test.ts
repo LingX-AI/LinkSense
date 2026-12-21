@@ -118,6 +118,21 @@ test('file review counts resolve in all desktop languages and the default fallba
   assert.equal(i18n.getFixedT('unknown')('changeReview.files', { count: 5 }), '5 个文件有改动')
 })
 
+test('cloud exports and turn timings resolve in all desktop languages with a Chinese fallback', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh-CN', fallbackLng: 'zh-CN',
+    resources: Object.fromEntries(Object.entries(messagesByLocale).map(([locale, translation]) => [locale, { translation }])),
+  })
+  for (const [locale, messages] of Object.entries(messagesByLocale)) {
+    const t = i18n.getFixedT(locale)
+    assert.equal(t('sessionExport.generatedFile'), messages.sessionExport.generatedFile, locale)
+    assert.match(t('sessionDetails.timedTurns', { count: 1 }), /1/u, locale)
+    assert.match(t('sessionDetails.timedTurns', { count: 5 }), /5/u, locale)
+  }
+  assert.equal(i18n.getFixedT('unknown')('sessionDetails.timedTurns', { count: 5 }), '5 轮已计时')
+})
+
 test('the API key control has distinct reveal and conceal labels in every locale', () => {
   for (const [locale, { models }] of Object.entries(messagesByLocale)) {
     assert.match(models.showApiKey, /API/, locale)

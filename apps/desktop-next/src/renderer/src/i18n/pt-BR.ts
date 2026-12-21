@@ -114,6 +114,8 @@ export const ptBR: Messages = {
     outputSpeedValue: "{{value}} tok/s",
     timedReplies_one: "{{count}} resposta cronometrada",
     timedReplies_other: "{{count}} respostas cronometradas",
+    timedTurns_one: "{{count}} turno cronometrado",
+    timedTurns_other: "{{count}} turnos cronometrados",
   },
   sessionExport: {
     exportMarkdown: "Exportar Markdown",
@@ -131,6 +133,7 @@ export const ptBR: Messages = {
     error: "Erro",
     attachedFile: "Arquivo anexado",
     attachedImage: "Imagem anexada",
+    generatedFile: "Arquivo gerado",
   },
   inAppBrowser: {
     title: desktopBrowserName['pt-BR'],

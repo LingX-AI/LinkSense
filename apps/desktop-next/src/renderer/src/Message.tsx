@@ -104,6 +104,7 @@ interface Props {
   outputTokens?: bigint
   projectPath?: string | null
   busy: boolean
+  hideChanges?: boolean
   waiting?: boolean
   latest: boolean
   editing: boolean
@@ -167,6 +168,7 @@ export function MessageItem({
   outputTokens,
   projectPath,
   busy,
+  hideChanges,
   waiting,
   latest,
   editing,
@@ -386,7 +388,7 @@ export function MessageItem({
             />
           )
         })}
-        {!streaming && changes.length > 0 && <MessageChanges files={changes} project={projectPath}
+        {!streaming && !hideChanges && changes.length > 0 && <MessageChanges files={changes} project={projectPath}
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
           onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
           onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))}

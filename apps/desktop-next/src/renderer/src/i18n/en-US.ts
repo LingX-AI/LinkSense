@@ -113,6 +113,8 @@ export const enUS = {
     outputSpeedValue: "{{value}} tok/s",
     timedReplies_one: "{{count}} timed reply",
     timedReplies_other: "{{count}} timed replies",
+    timedTurns_one: "{{count}} timed turn",
+    timedTurns_other: "{{count}} timed turns",
   },
   sessionExport: {
     exportMarkdown: "Export Markdown",
@@ -130,6 +132,7 @@ export const enUS = {
     error: "Error",
     attachedFile: "Attached file",
     attachedImage: "Attached image",
+    generatedFile: "Generated file",
   },
   inAppBrowser: {
     title: desktopBrowserName['en-US'],

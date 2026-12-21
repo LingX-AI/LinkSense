@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import type { ConversationEvent } from '@linksense/shared'
 
-import type { LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
+import { linkSenseAccountScope, type LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
 import { cloudSendInputSchema, LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
 
 const conversationId = '00000000-0000-4000-8000-000000000501'
@@ -113,6 +113,99 @@ function conversationFile() {
     updated_at: '2026-12-10T11:58:00.000Z',
   }
 }
+
+const exportAccount = {
+  origin: 'https://cloud.example',
+  signedIn: true,
+  instance: { id: 'cloud', displayName: 'Cloud', minimumDesktopVersion: '0.1.0' },
+  user: { id: ownerId, role: 'user' as const, name: 'Owner', email: 'owner@example.org' },
+  bootstrap: null,
+}
+
+function exportDetail(aroundTurn?: number) {
+  const base = detail()
+  const turns = Array.from({ length: 43 }, (_, i) => ({
+    ...base.turns[0],
+    sequence_no: i + 1,
+    id: '00000000-0000-4000-8000-' + String(100 + i).padStart(12, '0'),
+  }))
+  const messages = turns.map((turn, i) => ({
+    ...base.messages[0],
+    id: '00000000-0000-4000-8000-' + String(200 + i).padStart(12, '0'),
+    turn_id: turn.id,
+    sequence_no: i + 1,
+    content_text: 'Reply ' + String(i + 1),
+  }))
+  const start = aroundTurn === undefined ? turns.length - 20 : Math.floor((aroundTurn - 1) / 20) * 20
+  return {
+    ...base,
+    turns,
+    messages: messages.slice(start, start + 20),
+    files: [{ ...conversationFile(), turn_id: turns[0].id }],
+    history: {
+      scope_id: turns[0].id,
+      index: turns.map((turn, i) => ({
+        turn_id: turn.id, sequence_no: turn.sequence_no,
+        message_id: messages[i].id, created_at: turn.created_at, has_content: true,
+      })),
+      turn_ids: turns.slice(start, start + 20).map(turn => turn.id),
+    },
+  }
+}
+
+test('cloud export uses scoped around_turn requests and includes overlapping history pages once in order', async () => {
+  const requests: Array<string | null> = []
+  const scope = linkSenseAccountScope(exportAccount)!
+  const auth = {
+    status: () => exportAccount,
+    authorizedRequest: async (path: string, init: RequestInit, actualScope: string) => {
+      assert.equal(actualScope, scope)
+      assert.ok(init.signal)
+      const query = new URL(path, exportAccount.origin).searchParams.get('around_turn')
+      requests.push(query)
+      const page = exportDetail(query === null ? undefined : Number(query))
+      if (query !== null) {
+        page.history.index.push({
+          ...page.history.index.at(-1)!, turn_id: turnId, sequence_no: 44, message_id: messageId,
+        })
+        page.files.push({ ...conversationFile(), id: messageId, turn_id: turnId, filename: 'newer.md' })
+      }
+      return envelope(page)
+    },
+  } as unknown as LinkSenseAuthClient
+  const result = await new LinkSenseCloudClient(auth).exportHistory(conversationId, scope)
+  assert.deepEqual(requests, [null, '1', '21'])
+  assert.deepEqual(result.messages.map(item => item.sequence_no), Array.from({ length: 43 }, (_, i) => i + 1))
+  assert.deepEqual(result.history?.turn_ids, result.turns.map(turn => turn.id))
+  assert.equal(result.files.length, 1)
+  assert.equal(result.files[0].filename, 'release-notes.md')
+  assert.doesNotMatch(JSON.stringify(result.files), /checksum_sha256|storage_backend/)
+})
+
+test('cloud export rejects an incomplete page, a changed history or an account switch', async () => {
+  const scope = linkSenseAccountScope(exportAccount)!
+  for (const failure of ['page', 'history', 'account', 'old-server']) {
+    let requests = 0
+    let account = exportAccount
+    const auth = {
+      status: () => account,
+      authorizedRequest: async () => {
+        requests++
+        if (failure === 'old-server') return envelope(detail())
+        if (requests === 1) return envelope(exportDetail())
+        const earlier = exportDetail(1)
+        if (failure === 'page') return envelope(exportDetail())
+        if (failure === 'history') earlier.history.index[1].turn_id = turnId
+        if (failure === 'account') account = { ...exportAccount, user: { ...exportAccount.user, id: fileId } }
+        return envelope(earlier)
+      },
+    } as unknown as LinkSenseAuthClient
+    await assert.rejects(new LinkSenseCloudClient(auth).exportHistory(conversationId, scope), {
+      message: /history|session expired/iu,
+    })
+    assert.equal(requests, failure === 'old-server' ? 1 : 2)
+  }
+})
 
 test('cloud client lists and projects conversations without exposing transport fields', async () => {
   const paths: string[] = []

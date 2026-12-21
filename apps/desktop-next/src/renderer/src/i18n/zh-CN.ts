@@ -114,6 +114,8 @@ export const zhCN: Messages = {
     outputSpeedValue: "{{value}} Token/秒",
     timedReplies_one: "{{count}} 次计时回复",
     timedReplies_other: "{{count}} 次计时回复",
+    timedTurns_one: "{{count}} 轮已计时",
+    timedTurns_other: "{{count}} 轮已计时",
   },
   sessionExport: {
     exportMarkdown: "导出 Markdown",
@@ -131,6 +133,7 @@ export const zhCN: Messages = {
     error: "错误",
     attachedFile: "附件",
     attachedImage: "图片附件",
+    generatedFile: "生成的文件",
   },
   inAppBrowser: {
     title: desktopBrowserName['zh-CN'],

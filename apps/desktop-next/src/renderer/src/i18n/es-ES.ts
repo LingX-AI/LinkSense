@@ -114,6 +114,8 @@ export const esES: Messages = {
     outputSpeedValue: "{{value}} tok/s",
     timedReplies_one: "{{count}} respuesta cronometrada",
     timedReplies_other: "{{count}} respuestas cronometradas",
+    timedTurns_one: "{{count}} turno cronometrado",
+    timedTurns_other: "{{count}} turnos cronometrados",
   },
   sessionExport: {
     exportMarkdown: "Exportar Markdown",
@@ -131,6 +133,7 @@ export const esES: Messages = {
     error: "Error",
     attachedFile: "Archivo adjunto",
     attachedImage: "Imagen adjunta",
+    generatedFile: "Archivo generado",
   },
   inAppBrowser: {
     title: desktopBrowserName['es-ES'],

@@ -2,6 +2,7 @@ import { workspacePath } from '../shared/project-mentions.ts'
 import {
   conversationEventSchema,
   conversationFileSchema,
+  conversationHistoryPageSchema,
   conversationMessageSchema,
   conversationPlanReviewSchema,
   conversationSchema,
@@ -44,6 +45,7 @@ import {
 } from '../shared/linksense.ts'
 import {
   LinkSenseAuthClient,
+  linkSenseAccountScope,
   LinkSenseSessionExpiredError,
 } from './linksense-auth.ts'
 
@@ -73,6 +75,7 @@ const conversationDetailSchema = z
     goal: threadGoalSchema.nullish(),
     messages: z.array(conversationMessageSchema).default([]),
     turns: z.array(conversationTurnSchema).default([]),
+    history: conversationHistoryPageSchema.optional().catch(undefined),
     starting_turn: conversationStartingTurnSchema.nullable().optional(),
     user_input_requests: z.array(conversationUserInputRequestSchema).default([]),
     plan_reviews: z.array(conversationPlanReviewSchema).default([]),
@@ -194,6 +197,7 @@ function projectTurn(
     error_message: value.error_message,
     started_at: value.started_at,
     completed_at: value.completed_at,
+    interrupted_at: value.interrupted_at,
   }
 }
 
@@ -387,9 +391,11 @@ export class LinkSenseCloudClient {
     return projectConversation(task)
   }
 
-  async get(conversationId: string, scope?: string, signal?: AbortSignal): Promise<LinkSenseCloudDetail> {
+  async get(conversationId: string, scope?: string, signal?: AbortSignal, historyWindow?: { aroundTurn?: number }): Promise<LinkSenseCloudDetail> {
     const id = UUID.parse(conversationId)
-    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}`, { signal }, scope)
+    const aroundTurn = historyWindow?.aroundTurn
+    const query = aroundTurn === undefined ? '' : `?around_turn=${aroundTurn}`
+    const response = await this.auth.authorizedRequest(`/api/v1/conversations/${id}${query}`, { signal }, scope)
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))
     const detail = conversationDetailSchema.parse(
       envelopeSchema.parse(await readJson(response)).data,
@@ -408,6 +414,7 @@ export class LinkSenseCloudClient {
       hasActiveGoal: !!detail.goal && detail.goal.status !== 'complete',
       messages: detail.messages.map(projectMessage),
       turns: detail.turns.map(projectTurn),
+      ...(historyWindow && detail.history ? { history: detail.history } : {}),
       startingTurn: detail.starting_turn
         ? {
             id: detail.starting_turn.turn_id,
@@ -432,6 +439,58 @@ export class LinkSenseCloudClient {
         updatedAt: usage.updated_at,
       } : null,
       lastEventId: detail.last_event_id ?? null,
+    }
+  }
+
+  async exportHistory(conversationId: string, accountScope: string): Promise<LinkSenseCloudDetail> {
+    const scope = z.string().min(1).parse(accountScope)
+    const signal = AbortSignal.timeout(60_000)
+    const latest = await this.get(conversationId, scope, signal, {})
+    const history = latest.history
+    if (!history || latest.turns.length !== history.index.length || latest.turns.some((turn, i) =>
+      turn.id !== history.index[i].turn_id || turn.sequence_no !== history.index[i].sequence_no)) {
+      throw new Error('Cloud conversation history index is unavailable')
+    }
+    const turnIds = new Set(history.index.map(row => row.turn_id))
+    const remaining = new Set(turnIds)
+    const messages: LinkSenseCloudMessage[] = []
+    const events = new Map<string, ConversationEvent>()
+    const files = new Map<string, LinkSenseCloudFile>()
+    const add = (page: LinkSenseCloudDetail) => {
+      if (scope !== linkSenseAccountScope(this.auth.status())) throw new LinkSenseSessionExpiredError()
+      const pageIds = new Set(page.history?.turn_ids.filter(id => remaining.delete(id)))
+      for (const message of page.messages) {
+        if (message.conversation_id === conversationId && message.turn_id && pageIds.has(message.turn_id)) messages.push(message)
+      }
+      for (const event of page.events) {
+        if (event.conversation_id === conversationId && (!event.turn_id || pageIds.has(event.turn_id)) && !events.has(event.id)) {
+          events.set(event.id, event)
+        }
+      }
+      for (const file of page.files) {
+        if (file.conversation_id === conversationId && file.turn_id && turnIds.has(file.turn_id) && !files.has(file.id)) {
+          files.set(file.id, file)
+        }
+      }
+    }
+    add(latest)
+    for (const entry of history.index) {
+      if (!remaining.has(entry.turn_id)) continue
+      const page = await this.get(conversationId, scope, signal, { aroundTurn: entry.sequence_no })
+      const window = page.history
+      // Appended turns belong to a later export. A replaced prefix cannot be merged into this one.
+      if (!window || window.scope_id !== history.scope_id || !window.turn_ids.includes(entry.turn_id) ||
+          history.index.some((row, i) => row.turn_id !== window.index[i]?.turn_id || row.sequence_no !== window.index[i]?.sequence_no)) {
+        throw new Error('Cloud conversation history changed during export')
+      }
+      add(page)
+    }
+    return {
+      ...latest,
+      history: { ...history, turn_ids: [...turnIds] },
+      messages: messages.sort((a, b) => a.sequence_no - b.sequence_no),
+      files: [...files.values()],
+      events: [...events.values()].sort((a, b) => a.sequence_no - b.sequence_no),
     }
   }
 

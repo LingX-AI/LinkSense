@@ -28,6 +28,7 @@ import type { ContextCompaction } from './contextUsage'
 import { DevServerCard, MessageItem } from './Message'
 import type { StopDevServer } from './devServerPresentation'
 import { CompactionActivity } from './CompactionActivity'
+import type { CloudMessage } from './cloudEvents'
 import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
@@ -42,7 +43,8 @@ const ThreadMessage = memo(MessageItem)
 
 interface Props {
   backgroundParts: Part[]
-  messages: Message[]
+  messages: CloudMessage[]
+  activeCloudTurnId?: string | null
   contextCompactions?: readonly ContextCompaction[]
   compacting?: boolean
   compactingAt?: number
@@ -86,6 +88,7 @@ interface Props {
 export function Thread({
   backgroundParts,
   messages,
+  activeCloudTurnId,
   contextCompactions,
   compacting,
   compactingAt,
@@ -377,6 +380,7 @@ export function Thread({
                       outputTokens={outputTokensByMessage?.get(m.id)}
                       projectPath={projectPath}
                       busy={busy}
+                      hideChanges={activeCloudTurnId != null && m.cloudTurnId === activeCloudTurnId}
                       latest={index === messages.length - 1}
                       editing={editingMessage?.id === m.id}
                       waiting={waiting && m.status === 'streaming'}
