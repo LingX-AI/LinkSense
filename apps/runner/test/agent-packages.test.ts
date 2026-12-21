@@ -99,6 +99,35 @@ describe("separate signed Agent downloads", () => {
     })
   })
 
+  it("ignores and replaces stale incompatible verified cache entries", async () => {
+    const { root, store, request, directory, manifest } = await fixture()
+    await store.ensure(version, "codex")
+    const stale = {
+      ...manifest,
+      components: {
+        ...manifest.components,
+        adapters: { ...manifest.components.adapters, codex: "2.0.8" },
+      },
+    }
+    const bytes = Buffer.from(JSON.stringify(stale))
+    await writeFile(
+      path.join(directory, "codex/.verified.json"),
+      JSON.stringify({
+        manifest: bytes.toString("base64"),
+        signature: sign(null, bytes, keys.privateKey).toString("base64"),
+      }),
+      { mode: 0o600 },
+    )
+    const restarted = new AgentPackages(root, keys.publicKey, request, "arm64", cdn)
+    await restarted.open(version)
+    expect(await restarted.installed(version)).toEqual([])
+    await restarted.ensure(version, "codex")
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(await restarted.installed(version)).toEqual(["codex"])
+    await writeFile(path.join(directory, "codex/.verified.json"), "{", { mode: 0o600 })
+    expect(await restarted.installed(version)).toEqual([])
+  })
+
   it("installs the signed Claude executable independently of Codex and Pi", async () => {
     const { store, request, directory } = await fixture()
     await store.ensure(version, "claude")

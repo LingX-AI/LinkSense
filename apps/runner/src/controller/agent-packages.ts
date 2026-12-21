@@ -164,7 +164,18 @@ export class AgentPackages {
     const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
     const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
     if (!record) return false
-    this.verifyManifest(runtime, record)
+    try {
+      this.verifyManifest(runtime, record)
+    } catch (error) {
+      if (error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature ||
+          error instanceof SyntaxError || error instanceof z.ZodError) {
+        // The persistent cache is shared across releases that can reuse the
+        // same package version with different signed component manifests.
+        // Treat unusable cache entries as absent so ensure() can replace them.
+        return false
+      }
+      throw error
+    }
     await assertEntry(directory, kind)
     return true
   }
@@ -292,7 +303,11 @@ export class AgentPackages {
       await writeFile(path.join(unpacked, ".verified.json"), text, { flag: "wx", mode: 0o600 })
       await chmod(unpacked, 0o755)
       signal.throwIfAborted()
-      await rename(unpacked, safeChildPath(root, kind))
+      const target = safeChildPath(root, kind)
+      // Replace an older incompatible cache entry only after the new signed
+      // package has been fully downloaded, verified and unpacked.
+      await rm(target, { recursive: true, force: true })
+      await rename(unpacked, target)
     } finally {
       await rm(temp, { recursive: true, force: true })
     }
