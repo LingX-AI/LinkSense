@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
 import { openAiSdkSession } from '@linksense/ai-adapter/ai-sdk-session'
+import { modelImageOmittedPlaceholder } from '@linksense/shared'
 import { responsesToolReply, sseResponse } from './responsesFixture.ts'
 import type { ModelProviderConfig } from '../src/shared/model-providers.ts'
 import { startLocalProviderGateway } from '../src/main/local-provider-gateway.ts'
@@ -234,6 +235,184 @@ test('the gateway binds tokens to providers, enforces models and rejects unsuppo
   assert.equal(counted.status, 200)
   assert.equal(typeof (await counted.json() as { input_tokens: number }).input_tokens, 'number')
   assert.equal(upstreamCalls, 0)
+})
+
+const historyImageBytes = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGOAAQAABQABDQottAAAAABJRU5ErkJggg=='
+const historyImageUrl = 'https://image.example.invalid/history.png'
+const textOnlyModel = { id: 'team-model', name: 'Text model', supportsImageInput: false }
+
+test('a text-only Responses model receives historical user and tool images as placeholders', async t => {
+  for (const protocol of ['responses', 'chat-completions'] as const) {
+    await t.test(protocol, async t => {
+      let body = ''
+      const { token, responsesUrl } = await startGateway(t, provider({ protocol, models: [textOnlyModel] }),
+        async (_url, init) => {
+          body = String(init?.body)
+          return protocol === 'responses'
+            ? Response.json({ status: 'completed', output: [] })
+            : Response.json({ choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }] })
+        })
+      const response = await post(responsesUrl, token, { input: [
+        { role: 'user', content: [
+          { type: 'input_image', image_url: `data:image/png;base64,${historyImageBytes}` },
+          { type: 'input_text', text: 'earlier question' },
+        ] },
+        { type: 'function_call', call_id: 'call-history', name: 'inspect', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call-history', output: [
+          { type: 'input_image', image_url: historyImageUrl },
+          { type: 'input_text', text: 'earlier tool result' },
+        ] },
+        { role: 'user', content: 'current question' },
+      ] })
+      assert.equal(response.status, 200)
+      assert.equal(body.split(modelImageOmittedPlaceholder).length - 1, 2)
+      for (const text of ['earlier question', 'earlier tool result', 'current question']) assert.ok(body.includes(text))
+      assert.ok(!body.includes(historyImageBytes))
+      assert.ok(!body.includes(historyImageUrl))
+    })
+  }
+})
+
+test('a text-only Claude route replaces historical Anthropic images before forwarding', async t => {
+  for (const protocol of ['anthropic-messages', 'responses'] as const) {
+    await t.test(protocol, async t => {
+      let body = ''
+      const { token, messagesUrl } = await startGateway(t, provider({ protocol, models: [textOnlyModel] }),
+        async (_url, init) => {
+          body = String(init?.body)
+          return protocol === 'anthropic-messages'
+            ? Response.json({ type: 'message', content: [], stop_reason: 'end_turn' })
+            : Response.json({ status: 'completed', output: [] })
+        })
+      const response = await post(messagesUrl, token, { max_tokens: 128, messages: [
+        { role: 'user', content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: historyImageBytes } },
+          { type: 'text', text: 'earlier question' },
+        ] },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu-history', name: 'inspect', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu-history', content: [
+          { type: 'image', source: { type: 'url', url: historyImageUrl } },
+          { type: 'text', text: 'earlier tool result' },
+        ] }] },
+        { role: 'user', content: 'current question' },
+      ] })
+      assert.equal(response.status, 200)
+      assert.equal(body.split(modelImageOmittedPlaceholder).length - 1, 2)
+      for (const text of ['earlier question', 'earlier tool result', 'current question']) assert.ok(body.includes(text))
+      assert.ok(!body.includes(historyImageBytes))
+      assert.ok(!body.includes(historyImageUrl))
+    })
+  }
+})
+
+test('a text-only model still rejects images in the latest request and its tool follow-ups', async t => {
+  let upstreamCalls = 0
+  const { token, responsesUrl, messagesUrl } = await startGateway(t, provider({ models: [textOnlyModel] }),
+    async () => { upstreamCalls++; return Response.json({ status: 'completed', output: [] }) })
+  const responseImage = { type: 'input_image', image_url: historyImageUrl }
+  const anthropicImage = { type: 'image', source: { type: 'url', url: historyImageUrl } }
+  const currentUser = { role: 'user', content: 'current question' }
+  const requests = [
+    post(responsesUrl, token, { input: [
+      { role: 'user', content: 'earlier question' },
+      { role: 'assistant', content: 'earlier answer' },
+      { role: 'user', content: [responseImage] },
+      currentUser,
+    ] }),
+    post(responsesUrl, token, { input: [
+      currentUser,
+      { type: 'function_call', call_id: 'call-current', name: 'inspect', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call-current', output: [responseImage] },
+    ] }),
+    post(messagesUrl, token, { messages: [
+      currentUser,
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu-current', name: 'inspect', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu-current', content: [anthropicImage] }] },
+    ] }),
+    post(messagesUrl, token, { messages: [
+      { role: 'user', content: [anthropicImage] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu-current', name: 'inspect', input: {} }] },
+      { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'toolu-current', content: 'tool output' },
+        { type: 'text', text: 'same request' },
+      ] },
+    ] }),
+  ]
+  for (const response of await Promise.all(requests)) {
+    assert.equal(response.status, 422)
+    assert.match(await response.text(), /model_provider_image_unsupported/)
+  }
+  assert.equal(upstreamCalls, 0)
+})
+
+test('the AI SDK harness can reopen an image conversation on a text-only model', { timeout: 20_000 }, async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'linksense-image-history-'))
+  t.after(() => rm(workspace, { recursive: true, force: true }))
+  const visionModel = { id: 'vision-model', name: 'Vision model', supportsImageInput: true }
+  const requests: string[] = []
+  const { gateway, token } = await startGateway(t, provider({ models: [visionModel, textOnlyModel] }),
+    async (_url, init) => {
+      requests.push(String(init?.body))
+      const { model } = JSON.parse(requests.at(-1) ?? '')
+      return new Response(sseResponse('fixture reply', model), { headers: { 'content-type': 'text/event-stream' } })
+    })
+  const base = { sessionId: randomUUID(), workspace, gatewayToken: token, gatewayBaseUrl: gateway.url,
+    signal: AbortSignal.timeout(15_000), reasoningEffort: 'low' as const }
+  const firstHome = join(workspace, 'first')
+  const secondHome = join(workspace, 'second')
+  await Promise.all([mkdir(firstHome), mkdir(secondHome)])
+  const firstHistory = join(firstHome, 'history')
+  const secondHistory = join(secondHome, 'history')
+  const first = (await openAiSdkSession({ ...base, model: visionModel.id,
+    runtimeHome: firstHome, nativeHistoryPath: firstHistory,
+  })).session
+  t.after(() => first.close())
+  await first.stream({ prompt: [{ role: 'user', content: [
+    { type: 'image', image: historyImageBytes, mediaType: 'image/png' },
+    { type: 'text', text: 'first question' },
+  ] }], emit() {} })
+  const resumeFrom = await first.exportCheckpoint()
+  await copyFile(firstHistory, secondHistory)
+  const next = (await openAiSdkSession({ ...base, model: textOnlyModel.id, resumeFrom,
+    runtimeHome: secondHome, nativeHistoryPath: secondHistory,
+  })).session
+  t.after(() => next.close())
+  assert.equal(next.isResume, true)
+  let reply = ''
+  await next.stream({ prompt: 'next question', emit(event) {
+    if (event.type === 'text-delta') reply += event.delta
+  } })
+  assert.equal(reply, 'fixture reply')
+  assert.equal(requests.length, 2)
+  assert.ok(requests[0].includes(historyImageBytes))
+  assert.ok(!requests[1].includes(historyImageBytes))
+  for (const text of [modelImageOmittedPlaceholder, 'first question', 'next question']) {
+    assert.ok(requests[1].includes(text))
+  }
+})
+
+test('compacted tool results and their images cannot leak through desktop cross-protocol requests', async t => {
+  for (const protocol of ['chat-completions', 'anthropic-messages'] as const) {
+    let payload: unknown
+    const local = await startGateway(t, provider({ protocol }), async (_url, init) => {
+      payload = JSON.parse(String(init?.body)).messages
+      return Response.json(protocol === 'chat-completions'
+        ? { id: 'chat', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }
+        : { id: 'msg', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' })
+    })
+    const response = await post(local.responsesUrl, local.token, {
+      input: [
+        { type: 'function_call_output', call_id: 'compacted', output: [
+          { type: 'input_text', text: 'old result' },
+          { type: 'input_image', image_url: 'https://example.test/old.png' },
+        ] },
+        { role: 'user', content: 'next' },
+      ],
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(payload, [{ role: 'user', content: protocol === 'chat-completions'
+      ? 'next' : [{ type: 'text', text: 'next' }] }])
+  }
 })
 
 test('Responses clients can use a Chat Completions provider and recover namespace tool calls', async t => {

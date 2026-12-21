@@ -280,6 +280,44 @@ function responsesStopSequences(value: unknown): string[] {
   );
 }
 
+// Compaction can remove either half of a tool exchange. Anthropic requires
+// every surviving call to be answered in the immediately following message.
+function pairedToolHistory(items: JsonObject[]): JsonObject[] {
+  const history: (JsonObject | JsonObject[])[] = [];
+  const pending = new Map<string, JsonObject>();
+  const paired = new Set<JsonObject>();
+  let results: JsonObject[] | undefined;
+  for (const item of items) {
+    if (item.type === "function_call_output") {
+      const id = requiredString(item.call_id ?? item.id, "invalid_request");
+      const call = pending.get(id);
+      if (!call) continue;
+      paired.add(call);
+      pending.delete(id);
+      if (!results) {
+        results = [];
+        history.push(results);
+      }
+      results.push(item);
+      continue;
+    }
+    const newBatch = item.type === "function_call"
+      ? results !== undefined
+      : item.type !== "reasoning" && item.role !== "assistant";
+    if (newBatch) {
+      pending.clear();
+      results = undefined;
+    }
+    if (item.type === "function_call") {
+      const id = requiredString(item.call_id ?? item.id, "invalid_request");
+      if (pending.has(id)) fail("invalid_request");
+      pending.set(id, item);
+    }
+    history.push(item);
+  }
+  return history.flat().filter((item) => item.type !== "function_call" || paired.has(item));
+}
+
 export function responsesRequestToAnthropicMessages(
   source: JsonObject,
   options: { defaultMaxTokens?: number } = {},
@@ -313,34 +351,34 @@ export function responsesRequestToAnthropicMessages(
       : Array.isArray(input)
         ? input.map((item) => {
             if (!isRecord(item)) fail("invalid_request");
-            return item;
+            if (item.type !== "function_call") return item;
+            return {
+              ...item,
+              name: requiredString(item.name, "invalid_request"),
+              arguments: argumentsObject(item.arguments, "invalid_request"),
+            };
           })
         : fail("invalid_request");
   if (items.length === 0) fail("invalid_request");
 
-  for (const item of items) {
+  for (const item of pairedToolHistory(items)) {
     const type = stringValue(item.type);
     if (type === "function_call") {
-      const callId = stringValue(item.call_id) ?? stringValue(item.id);
-      const name = stringValue(item.name);
-      if (!callId || !name) fail("invalid_request");
       appendMessage("assistant", [
         {
           type: "tool_use",
-          id: callId,
-          name,
-          input: argumentsObject(item.arguments, "invalid_request"),
+          id: item.call_id ?? item.id,
+          name: item.name,
+          input: item.arguments,
         },
       ]);
       continue;
     }
     if (type === "function_call_output") {
-      const callId = stringValue(item.call_id) ?? stringValue(item.id);
-      if (!callId) fail("invalid_request");
       appendMessage("user", [
         {
           type: "tool_result",
-          tool_use_id: callId,
+          tool_use_id: item.call_id ?? item.id,
           content: responsesToolResultToAnthropic(item.output),
         },
       ]);
@@ -364,12 +402,6 @@ export function responsesRequestToAnthropicMessages(
     fail("unsupported_content");
   }
   if (messages.length === 0) fail("invalid_request");
-  for (const message of messages) {
-    if (message.role !== "user") continue;
-    message.content.sort((left, right) =>
-      Number(left.type !== "tool_result") - Number(right.type !== "tool_result"),
-    );
-  }
 
   if (source.tools !== undefined && !Array.isArray(source.tools)) {
     fail("invalid_request");
@@ -686,11 +718,12 @@ export function anthropicMessagesRequestToResponses(
     }
     flush();
   }
-  if (input.length === 0) fail("invalid_request");
+  const history = pairedToolHistory(input);
+  if (history.length === 0) fail("invalid_request");
 
   const body: JsonObject = {
     model,
-    input,
+    input: history,
     store: false,
     stream: source.stream === true,
   };

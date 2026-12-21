@@ -157,6 +157,63 @@ describe("Responses to Anthropic request conversion", () => {
     });
   });
 
+  it("keeps parallel results together across assistant notes after compaction", () => {
+    const call = (id: string) => ({
+      type: "function_call", call_id: id, name: "Read", arguments: "{}",
+    });
+    const result = (id: string) => ({
+      type: "function_call_output", call_id: id, output: id,
+    });
+    const converted = responsesRequestToAnthropicMessages({
+      model: "fixture-model",
+      input: [
+        { role: "user", content: "read" },
+        { ...result("orphan"), output: [{ type: "input_image", image_url: "https://example.test/old.png" }] },
+        call("a"), call("b"), call("lost"),
+        result("b"), { role: "assistant", content: "checking" },
+        { type: "reasoning" }, result("b"), result("a"),
+        { role: "user", content: "next" }, result("lost"),
+      ],
+    });
+    expect(converted.messages).toEqual([
+      { role: "user", content: [{ type: "text", text: "read" }] },
+      { role: "assistant", content: [
+        { type: "tool_use", id: "a", name: "Read", input: {} },
+        { type: "tool_use", id: "b", name: "Read", input: {} },
+      ] },
+      { role: "user", content: [
+        { type: "tool_result", tool_use_id: "b", content: "b" },
+        { type: "tool_result", tool_use_id: "a", content: "a" },
+      ] },
+      { role: "assistant", content: [{ type: "text", text: "checking" }] },
+      { role: "user", content: [{ type: "text", text: "next" }] },
+    ]);
+  });
+
+  it("starts a separate tool batch even when the new call carries an assistant role", () => {
+    const input = ["a", "b"].flatMap((id) => [
+      { type: "function_call", role: "assistant", call_id: id, name: "Read", arguments: "{}" },
+      { type: "function_call_output", call_id: id, output: id },
+    ]);
+    const converted = responsesRequestToAnthropicMessages({ model: "fixture-model", input });
+    expect(converted.messages).toMatchObject([
+      { role: "assistant", content: [{ id: "a" }] },
+      { role: "user", content: [{ tool_use_id: "a" }] },
+      { role: "assistant", content: [{ id: "b" }] },
+      { role: "user", content: [{ tool_use_id: "b" }] },
+    ]);
+  });
+
+  it("still rejects malformed calls even when their results are missing", () => {
+    expect(() => responsesRequestToAnthropicMessages({
+      model: "fixture-model",
+      input: [
+        { role: "user", content: "read" },
+        { type: "function_call", call_id: "a", name: "Read", arguments: "{" },
+      ],
+    })).toThrowError(expect.objectContaining({ code: "invalid_request" }));
+  });
+
   it("rejects provider-specific tools instead of silently dropping them", () => {
     expect(() =>
       responsesRequestToAnthropicMessages({
@@ -173,6 +230,32 @@ describe("Responses to Anthropic request conversion", () => {
 });
 
 describe("Anthropic to Responses request conversion", () => {
+  it("drops unpaired Claude history without crossing user or tool batch boundaries", () => {
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+    const result = (id: string) => ({ type: "tool_result", tool_use_id: id, content: id });
+    const converted = anthropicMessagesRequestToResponses({
+      model: "fixture-model",
+      messages: [
+        { role: "user", content: [result("old"), { type: "text", text: "start" }] },
+        { role: "assistant", content: [call("a"), call("b")] },
+        { role: "user", content: [result("a"), result("a")] },
+        { role: "assistant", content: [call("c")] },
+        { role: "user", content: [result("b"), result("c")] },
+        { role: "assistant", content: [call("d")] },
+        { role: "user", content: "next" },
+        { role: "user", content: [result("d")] },
+      ],
+    });
+    expect(converted.input).toEqual([
+      { role: "user", content: [{ type: "input_text", text: "start" }] },
+      { type: "function_call", call_id: "a", name: "Read", arguments: "{}" },
+      { type: "function_call_output", call_id: "a", output: "a" },
+      { type: "function_call", call_id: "c", name: "Read", arguments: "{}" },
+      { type: "function_call_output", call_id: "c", output: "c" },
+      { role: "user", content: "next" },
+    ]);
+  });
+
   it("keeps Claude history client-managed and preserves opt-in tool strictness", () => {
     const input_schema = { type: "object", properties: { optional: { type: "string" } } };
     const result = anthropicMessagesRequestToResponses({

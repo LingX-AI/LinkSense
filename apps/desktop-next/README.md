@@ -166,6 +166,9 @@ With no available provider, add one or sign in to a configured instance.
 The first message binds the conversation to its provider. Later model changes
 stay within that provider. Start a new chat to change providers. If a bound
 provider is unavailable, restore it or sign in to the matching account.
+When switching to a text-only model, the gateway substitutes placeholders for
+images from completed turns. The original attachments stay in the local history.
+Remove any new images or choose a vision model before sending.
 
 Earlier personal-account chats keep their local history. Select a model once
 before continuing. The next prompt includes the prior conversation through

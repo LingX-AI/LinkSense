@@ -21,7 +21,8 @@ import {
   type ToolCompatibilityContext,
 } from '@linksense/shared/model-gateway'
 import {
-  isContextLengthExceededError, modelGatewayErrorMessages, modelGatewayFailureCode, nativeProviderFailureCode,
+  isContextLengthExceededError, isModelImagePart, modelGatewayErrorMessages, modelGatewayFailureCode,
+  modelImageOmittedPlaceholder, nativeProviderFailureCode, omitUnsupportedModelImages,
 } from '@linksense/shared'
 import type { ModelProviderConfig, ModelProviderModel, ProviderProtocol } from '../shared/model-providers.ts'
 import { anthropicBaseUrl, providerHeaders } from './model-providers.ts'
@@ -387,7 +388,7 @@ function constrainReasoningEffort(
 function containsImage(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(containsImage)
   if (!isRecord(value)) return false
-  if (value.type === 'input_image' || value.type === 'image') return true
+  if (value.type === 'image' || isModelImagePart(value)) return true
   for (const [key, child] of Object.entries(value)) {
     if (
       key === 'tools' ||
@@ -400,6 +401,53 @@ function containsImage(value: unknown): boolean {
     if (containsImage(child)) return true
   }
   return false
+}
+
+function hasUserContent(content: unknown): boolean {
+  if (typeof content === 'string') return content.trim() !== ''
+  return Array.isArray(content) && content.some(part => isRecord(part) && (
+    part.type === 'image' || isModelImagePart(part) || part.type === 'document' || part.type === 'input_file' ||
+    ((part.type === 'text' || part.type === 'input_text') && stringValue(part.text)?.trim())
+  ))
+}
+
+function omitAnthropicImage(block: unknown): unknown {
+  return isRecord(block) && block.type === 'image'
+    ? { type: 'text', text: modelImageOmittedPlaceholder }
+    : block
+}
+
+function omitHistoricalImages(body: Record<string, unknown>, inbound: InboundProtocol): void {
+  const items = inbound === 'responses' ? body.input : body.messages
+  if (!Array.isArray(items)) return
+  let currentStart = 0
+  let assistantReplied = false
+  for (const [index, item] of items.entries()) {
+    if (!isRecord(item)) continue
+    if (item.role === 'assistant' || (inbound === 'responses' &&
+      (item.type === 'function_call' || item.type === 'custom_tool_call'))) {
+      assistantReplied = true
+    } else if (assistantReplied && item.role === 'user' && hasUserContent(item.content)) {
+      assistantReplied = false
+      // Anthropic can combine tool output and text in a continuation of the same turn.
+      if (inbound === 'anthropic-messages' && Array.isArray(item.content) &&
+        item.content.some(block => isRecord(block) && block.type === 'tool_result')) continue
+      currentStart = index
+    }
+  }
+  for (const item of items.slice(0, currentStart)) {
+    if (!isRecord(item)) continue
+    if (inbound === 'responses') {
+      omitUnsupportedModelImages({ content: item.content, output: item.output })
+    } else if (Array.isArray(item.content)) {
+      item.content = item.content.map(block => {
+        if (isRecord(block) && block.type === 'tool_result' && Array.isArray(block.content)) {
+          return { ...block, content: block.content.map(omitAnthropicImage) }
+        }
+        return omitAnthropicImage(block)
+      })
+    }
+  }
 }
 
 function isCallableTool(tool: unknown): boolean {
@@ -915,7 +963,8 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
         (inbound === 'anthropic-messages' && requested.endsWith('[1m]') ? providerModel(provider, requested.slice(0, -4)) : undefined)
       if (!model) throw new GatewayHttpError(403, 'model_not_authorized')
       if (model.supportsImageInput === false && containsImage(parsed)) {
-        throw new GatewayHttpError(422, 'model_provider_image_unsupported')
+        omitHistoricalImages(parsed, inbound)
+        if (containsImage(parsed)) throw new GatewayHttpError(422, 'model_provider_image_unsupported')
       }
       parsed.model = model.id
       const protocol = provider.protocol ?? 'responses'
