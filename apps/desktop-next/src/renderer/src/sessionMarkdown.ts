@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import type { Message, Part } from '../../shared/protocol'
 import { formatDateTime } from './format.ts'
+import { toolOutputText } from '../../shared/tool-output.ts'
 
 export interface SessionMarkdownMeta {
   title?: string | null
@@ -39,7 +40,8 @@ function partMarkdown(part: Part, t: TFunction): string {
       const sections = [`### ${title ? `${t('sessionExport.toolCall')}: ${title}` : t('sessionExport.toolCall')}`]
       const status = toolStatus(part.status, t)
       if (status) sections.push(`**${t('sessionExport.status')}:** ${status}`)
-      if (part.output) sections.push(codeFence(part.output))
+      const output = part.output ? toolOutputText(part.output) : ''
+      if (output) sections.push(codeFence(output))
       return sections.join('\n\n')
     }
     case 'error':

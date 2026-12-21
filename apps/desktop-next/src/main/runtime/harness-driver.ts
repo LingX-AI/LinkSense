@@ -19,6 +19,7 @@ import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../loca
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
 import { outputTokenCountSchema, turnOutputEvent, turnUsageEvent } from '../../shared/output-sample.ts'
+import { toolOutputText } from '../../shared/tool-output.ts'
 import { localToolKind, turnSteeringEvent, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
@@ -543,9 +544,10 @@ export class HarnessDriver implements NativeDriver {
         type: 'tool_call', id: event.toolCallId, title: event.toolName,
         kind, status: event.type === 'tool-call' ? 'in_progress' : event.isError ? 'failed' : 'completed',
         ...(input?.success && { raw_input: JSON.parse(redact(JSON.stringify(input.data))) as unknown }),
-        ...(event.type === 'tool-result' && event.output !== undefined && {
-          output: redact((typeof event.output === 'string' ? event.output : JSON.stringify(event.output)).slice(0, 24_000)),
-        }),
+        ...(event.type === 'tool-result' && event.output !== undefined && (() => {
+          const output = redact(toolOutputText(event.output).slice(0, 24_000))
+          return output ? { output } : {}
+        })()),
       }
       parts.set(key, part)
       this.sink.part(key, part)
@@ -655,7 +657,7 @@ export class HarnessDriver implements NativeDriver {
 }
 
 function redactToolOutput(output: unknown, token: string): string {
-  const text = typeof output === 'string' ? output : JSON.stringify(output) ?? ''
+  const text = toolOutputText(output)
   return text.replaceAll(token, '[redacted]').slice(-24_000)
 }
 

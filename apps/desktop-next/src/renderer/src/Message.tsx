@@ -67,18 +67,18 @@ import {
   initialStreamingText,
   isContextCompaction,
   latestActiveToolId,
-  isToolActive,
   latestLiveReasoning,
   latestLiveToolId,
   liveActivityLabel,
   partitionAssistantParts,
   shouldShowThinking,
   shouldShowWorkStatus,
-  shouldExposeToolOutput,
   summarizeWorkDetails,
   splitStableStreamingText,
   streamingRevealStep,
   toolActivityKind,
+  toolStepCommand,
+  toolStepSummary,
   type WorkActivity,
   type ToolPart,
 } from './messagePresentation'
@@ -88,6 +88,7 @@ import { MessageChanges } from './ChangeReview'
 import { browserUrl } from '../../shared/in-app-browser'
 import { changeGroups, messageFileEdits } from './fileChanges'
 import { toolRichContent } from './toolContentPresentation'
+import { toolOutputText } from '../../shared/tool-output'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
 import { MessageSquarePlus } from 'lucide-react'
@@ -998,28 +999,11 @@ function ToolIcon({ part, size = 14 }: { part: ToolPart; size?: number }) {
   return <Icon size={size} className="tool-icon" />
 }
 
-function ToolTitle({ part }: { part: ToolPart }) {
-  const { t } = useTranslation()
-  const raw = part.title.trim()
-  const title = raw || t('chat.message.toolFallback')
-  const command =
-    toolActivityKind(part) === 'execute' &&
-    raw !== '' &&
-    !/^(ran|running)\b/i.test(raw)
-  if (!command) return <>{title}</>
-  const running = isToolActive(part)
-  return (
-    <>
-      <span className="tool-title-verb">
-        {running ? t('chat.message.running') : t('chat.message.ran')}
-      </span>
-      <code>{title}</code>
-    </>
-  )
-}
-
 const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
   const { t } = useTranslation()
+  const label = toolStepSummary(part, t)
+  const command = toolStepCommand(part)
+  const output = part.output ? unfence(toolOutputText(part.output)) : ''
   const richContent = toolRichContent(part)
   const hasRichContent =
     richContent.texts.length +
@@ -1034,7 +1018,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
     const active = part.status === 'pending' || part.status === 'in_progress'
     return <CompactionActivity active={active} label={contextCompactionLabel(part, t)} />
   }
-  const expandable = shouldExposeToolOutput(part) || hasRichContent
+  const expandable = Boolean(output) || hasRichContent || command !== null
   const statusForAria =
     part.status === 'pending'
       ? t('chat.message.toolStatus.pending')
@@ -1053,24 +1037,25 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         onClick={() => expandable && setOpenOverride(!open)}
         disabled={!expandable}
         aria-expanded={expandable ? open : undefined}
-        aria-label={`${part.title.trim() || t('chat.message.toolFallback')}: ${statusForAria}${
+        aria-label={`${label}: ${statusForAria}${
           expandable ? t('chat.message.viewOutput') : ''
         }`}
-        title={part.title.trim() || (expandable ? t('chat.message.viewToolOutput') : undefined)}
+        title={label}
       >
         <ToolIcon part={part} />
-        <span className="tool-title">
-          <ToolTitle part={part} />
-        </span>
-        {part.status === 'completed'
-          ? <CheckIcon className="tool-done" size={14} aria-hidden="true" />
-          : <span className="tool-status-label">{statusForAria}</span>}
+        <span className="tool-title">{label}</span>
+        {part.status === 'failed'
+          ? <span className="tool-status-label">{t('chat.message.failed')}</span>
+          : part.status === 'pending' || part.status === 'in_progress'
+            ? <span className="tool-status-label">{statusForAria}</span>
+            : null}
         {expandable && (
           <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
         )}
       </button>
-      {open && part.output && <pre className="tool-output">{unfence(part.output)}</pre>}
-      {open && !part.output && richContent.texts.map((text, index) => (
+      {open && command && <pre className="tool-command">{command}</pre>}
+      {open && output && <pre className="tool-output">{output}</pre>}
+      {open && !output && richContent.texts.map((text, index) => (
         <pre className="tool-output" key={`text-${index}`}>{text}</pre>
       ))}
       {open && richContent.images.length > 0 && (

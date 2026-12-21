@@ -21,6 +21,8 @@ import {
   shouldExposeToolOutput,
   shouldShowWorkStatus,
   toolActivityKind,
+  toolStepCommand,
+  toolStepSummary,
   splitStableStreamingText,
   streamingRevealStep,
   summarizeWorkDetails,
@@ -32,6 +34,7 @@ await testI18n.init({
   lng: 'en-US',
   fallbackLng: 'en-US',
   initImmediate: false,
+  interpolation: { escapeValue: false },
 })
 const t = testI18n.t
 const zhI18n = i18next.createInstance()
@@ -40,6 +43,7 @@ await zhI18n.init({
   lng: 'zh-CN',
   fallbackLng: 'zh-CN',
   initImmediate: false,
+  interpolation: { escapeValue: false },
 })
 
 const thought = (text: string): Part => ({ type: 'thought', text })
@@ -289,6 +293,60 @@ test('the latest active semantic tool uses its provider title instead of a gener
   assert.equal(liveActivityLabel([active] as Extract<Part, { type: 'tool_call' }>[], 'validate-dragging', t), 'Verifying enlarged image dragging')
   assert.equal(liveActivityLabel([fallback] as Extract<Part, { type: 'tool_call' }>[], 'opaque-id', t), 'Running 1 command')
   assert.equal(liveActivityLabel([shell] as Extract<Part, { type: 'tool_call' }>[], 'shell-command', t), 'Running 1 command')
+})
+
+test('tool steps describe each action from its raw input', () => {
+  const step = (title: string, kind: string, raw_input?: unknown): Part => ({
+    type: 'tool_call', id: `id-${title}`, title, kind, status: 'completed',
+    ...(raw_input === undefined ? {} : { raw_input }),
+  })
+
+  assert.equal(
+    toolStepSummary(step('bash', 'execute', { command: "cd -- '/Users/me/proj' && git status --short && git log --oneline -3" }), t),
+    'Checked git status',
+  )
+  assert.equal(
+    toolStepSummary(step('Bash', 'execute', { command: 'ls -la', description: 'List project files' }), t),
+    'List project files',
+  )
+  assert.equal(toolStepSummary(step('read', 'read', { path: '/Users/me/proj/src/App.tsx' }), t), 'Read src/App.tsx')
+  assert.equal(toolStepSummary(step('Write', 'edit', { file_path: 'package.json' }), t), 'Wrote package.json')
+  assert.equal(toolStepSummary(step('edit', 'edit', { path: 'src/main.ts' }), t), 'Edited src/main.ts')
+  assert.equal(toolStepSummary(step('grep', 'search', { pattern: 'defineConfig' }), t), 'Searched for “defineConfig”')
+  assert.equal(toolStepSummary(step('ls', 'read', { path: '/Users/me/c/shadcn-uniapp' }), t), 'Listed files in ~/c/shadcn-uniapp')
+  assert.equal(toolStepSummary(step('ls', 'read', { path: '.' }), t), 'Listed files')
+  assert.equal(toolStepSummary(step('find', 'read', { pattern: '*.ts' }), t), 'Found files matching “*.ts”')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'pnpm --filter @linksense/ai-adapter test' }), t), 'Ran tests')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'pnpm --filter @linksense/desktop-next build' }), t), 'Built project')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'pnpm --filter @linksense/desktop-next check' }), t), 'Ran checks')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: "cd /x && find . -name '*.ts'" }), t), 'Found files matching “*.ts”')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: "/bin/zsh -c 'df -h'" }), t), 'Inspected system information')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'python3 scripts/check.py' }), t), 'Ran script scripts/check.py')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: "python3 - <<'PY'\nprint('x')\nPY" }), t), 'Ran script')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: './custom-tool --flag' }), t), 'Ran ./custom-tool --flag')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi; grep foo file' }), t), 'Searched files')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'cat package.json' }), t), 'Read package.json')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'ls -la /Users/me/c/wab-site' }), t), 'Listed files in ~/c/wab-site')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'pwd' }), t), 'Checked working directory')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi' }), t), 'Ran echo hi')
+  assert.equal(toolStepSummary(step('bash', 'execute', {}), t), 'Ran shell command')
+  assert.equal(toolStepSummary(step('mcp__linksense_computer__desktop_snapshot', 'other', {}), t), 'Used desktop snapshot')
+  assert.equal(toolStepSummary(step('Read Message.tsx', 'read', {}), t), 'Read Message.tsx')
+})
+
+test('tool step commands stay available for disclosure and summaries follow the interface language', () => {
+  const bash: Part = {
+    type: 'tool_call', id: 'cmd', title: 'bash', kind: 'execute', status: 'completed',
+    raw_input: { command: 'git diff --stat' },
+  }
+  assert.equal(toolStepCommand(bash), 'git diff --stat')
+  assert.equal(toolStepSummary(bash, zhI18n.t), '查看 git 变更')
+  const read: Part = {
+    type: 'tool_call', id: 'read', title: 'read', kind: 'read', status: 'completed',
+    raw_input: { path: '/Users/me/proj/src/App.tsx' },
+  }
+  assert.equal(toolStepSummary(read, zhI18n.t), '读取 src/App.tsx')
+  assert.equal(toolStepCommand(read), null)
 })
 
 test('completed work summary reports elapsed time instead of step count', () => {

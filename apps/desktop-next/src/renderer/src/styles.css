@@ -4182,7 +4182,6 @@ body.workbench-resize-active * {
 .tool-row:not(:disabled):is(:hover, :focus-visible),
 .tool-activity-row:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-hover); }
 .work-timer { padding-inline-start: 2px; }
-.tool-done { color: var(--success); }
 .tool:not(.tool-failed) .tool-status-label { color: var(--text-secondary); }
 .work-details-toggle:is(:hover, :focus-visible),
 .tool-activity-row:not(:disabled):is(:hover, :focus-visible),
@@ -4241,11 +4240,6 @@ body.workbench-resize-active * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool-title-verb { margin-right: 5px; }
-.tool-title code {
-  color: inherit;
-  font: 12px/18px var(--mono);
-}
 .tool-status-label {
   flex: none;
   max-width: 48%;
@@ -4257,6 +4251,7 @@ body.workbench-resize-active * {
 .tool-activity.is-active > .tool-activity-row > .tool-icon,
 .tool-compaction.is-active .tool-icon { color: var(--brand); }
 .tool-failed .tool-icon { color: var(--danger); }
+.tool-command,
 .tool-output {
   max-width: 100%;
   max-height: min(320px, 40vh);
@@ -4268,6 +4263,11 @@ body.workbench-resize-active * {
   font: 12px/19px var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.tool-command {
+  color: var(--text);
+  white-space: pre;
+  overflow-wrap: normal;
 }
 .dev-server-card {
   width: min(100%, 560px);
@@ -6016,6 +6016,7 @@ body.workbench-resize-active * {
 /* Dense surfaces use the same material with a smaller hit area. */
 
 .popover::-webkit-scrollbar,
+.tool-command::-webkit-scrollbar,
 .tool-output::-webkit-scrollbar,
 .md pre::-webkit-scrollbar {
   width: 8px;
