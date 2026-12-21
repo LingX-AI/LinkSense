@@ -155,6 +155,25 @@ describe("settings center layout consistency", () => {
     )
   })
 
+  it("matches the account menu item padding and gap in settings navigation", () => {
+    expect(firstCssRule(".settings-navigation-body")).toContain(
+      "--app-sidebar-row-height: 32px;"
+    )
+    expect(firstCssRule(".settings-navigation-scroll")).toContain("gap: 4px;")
+    expect(firstCssRule(".settings-navigation-group")).toContain("gap: 0;")
+    expect(firstCssRule(".settings-navigation-group h2")).toContain(
+      "min-height: 28px;"
+    )
+    expect(firstCssRule(".settings-navigation-group h2")).toContain(
+      "padding: 4px 8px;"
+    )
+    expect(firstCssRule(".settings-navigation-group nav")).toContain("gap: 0;")
+    expect(lastCssRule(".settings-navigation-link")).toContain(
+      "padding: 6px 8px;"
+    )
+    expect(lastCssRule(".settings-navigation-link")).toContain("gap: 8px;")
+  })
+
   it("keeps the settings controls fixed while only the navigation list scrolls", () => {
     expect(firstCssRule(".settings-sidebar")).toContain("overflow: hidden;")
     expect(firstCssRule(".settings-navigation-body")).toContain("height: 100%;")
