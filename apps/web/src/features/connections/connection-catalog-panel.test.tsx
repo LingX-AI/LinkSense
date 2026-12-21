@@ -90,6 +90,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe("official connector catalog", () => {
+  it("opens the provider from the catalog URL and restores focus to its details button", async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ success: true, data: { items } }))
+    )
+    mount("/capabilities?section=connector&scope=personal&connector=sharepoint")
+
+    const name = i18n.t("connections.sharepoint")
+    const dialog = await screen.findByRole("dialog", { name })
+    const close = within(dialog).getByRole("button", {
+      name: i18n.t("common.close"),
+    })
+    await user.click(close)
+    expect(dialog).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: i18n.t("marketplace.viewDetails", { name }),
+        })
+      ).toHaveFocus()
+    )
+  })
+
   it.each([
     ["google_docs", "Google 文档", googleDocsLogo],
     ["gmail", "Gmail", gmailLogo],

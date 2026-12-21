@@ -22,12 +22,12 @@ import { siteCustomAliasUrl } from "./site-url"
 
 export function SiteDetailsDialog({
   site,
-  trigger,
+  returnFocus,
   onUpdated,
   onClose,
 }: {
   site: WebSite
-  trigger: HTMLElement
+  returnFocus: () => HTMLElement | null
   onUpdated: (site: WebSite) => void
   onClose: () => void
 }) {
@@ -53,7 +53,7 @@ export function SiteDetailsDialog({
           className="flex flex-col overflow-hidden max-sm:[&>button[data-slot=dialog-close]]:size-11"
           closeLabel={t("common.close")}
           initialFocus={heading}
-          finalFocus={() => trigger}
+          finalFocus={returnFocus}
         >
           <DialogHeader className="shrink-0">
             <DialogTitle

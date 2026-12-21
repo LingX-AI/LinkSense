@@ -1,6 +1,8 @@
 import { createRandomUuid } from "@/lib/random-uuid"
 import {
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type FormEvent,
@@ -19,7 +21,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { Link, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { z } from "zod"
 import type { TFunction } from "i18next"
 
@@ -213,7 +215,10 @@ export function AutomationPage() {
   const { t, i18n } = useTranslation()
   const language = normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
   const queryClient = useQueryClient()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
+  const selectedAutomationId = searchParams.get("automation")
+  const selectedAutomationActions = useRef<HTMLButtonElement>(null)
   const [editor, setEditor] = useState<AutomationEditorState | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Automation | null>(null)
   const [form, setForm] = useState<AutomationForm>(createDefaultForm)
@@ -230,6 +235,7 @@ export function AutomationPage() {
       (current) =>
         updateUrlSearchParams(current, {
           status: value === "all" ? null : value,
+          automation: null,
         }),
       { replace: true }
     )
@@ -309,6 +315,16 @@ export function AutomationPage() {
       paused: items.filter((automation) => automation.status === "paused"),
     } satisfies Record<AutomationFilter, Automation[]>
   }, [automationsQuery.data?.items])
+  const automationInView = automationsByFilter[filter].some(
+    (automation) => automation.id === selectedAutomationId
+  )
+  useEffect(() => {
+    if (!automationInView || editor) return
+    const frame = requestAnimationFrame(() =>
+      selectedAutomationActions.current?.focus()
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [automationInView, editor, location.key])
 
   const invalidate = async () => {
     await Promise.all([
@@ -577,6 +593,8 @@ export function AutomationPage() {
                       <TableBody>
                         {automationsByFilter[value].map((automation) => {
                           const isActive = automation.status === "active"
+                          const selected =
+                            automation.id === selectedAutomationId
                           const nextRun =
                             isActive && automation.next_run_at
                               ? formatRelativeDate(
@@ -595,7 +613,10 @@ export function AutomationPage() {
                               : null
 
                           return (
-                            <TableRow key={automation.id}>
+                            <TableRow
+                              key={automation.id}
+                              data-state={selected ? "selected" : undefined}
+                            >
                               <TableCell className="h-14 px-3 py-2.5 whitespace-normal">
                                 <h2
                                   className="truncate text-sm font-medium"
@@ -725,6 +746,11 @@ export function AutomationPage() {
                                     <DropdownMenuTrigger
                                       render={
                                         <Button
+                                          ref={
+                                            selected
+                                              ? selectedAutomationActions
+                                              : undefined
+                                          }
                                           type="button"
                                           variant="ghost"
                                           size="icon-sm"

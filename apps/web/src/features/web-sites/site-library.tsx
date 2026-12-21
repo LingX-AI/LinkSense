@@ -63,6 +63,7 @@ export function SiteLibrary() {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [params, setParams] = useSearchParams()
+  const requestedSiteId = params.get("site")
   const search = params.get("site_search") ?? ""
   const deferredSearch = useDeferredValue(search.trim())
   const status = readUrlEnum(
@@ -78,9 +79,10 @@ export function SiteLibrary() {
   const [action, setAction] = useState<SiteAction | null>(null)
   const [details, setDetails] = useState<{
     site: WebSite
-    trigger: HTMLElement
+    trigger: HTMLElement | null
   } | null>(null)
   const [downloading, setDownloading] = useState<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const downloadLock = useRef(false)
   const statusLock = useRef(false)
   const query = useInfiniteQuery({
@@ -91,6 +93,18 @@ export function SiteLibrary() {
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   })
   const items = query.data?.pages.flatMap((page) => page.items) ?? []
+  if (requestedSiteId !== details?.site.id) {
+    const requestedSite = requestedSiteId
+      ? items.find((site) => site.id === requestedSiteId)
+      : undefined
+    // Keep details open if an edit removes the selected site from the filtered list.
+    if (requestedSite) setDetails({ site: requestedSite, trigger: null })
+    else if (details?.trigger === null) setDetails(null)
+  }
+  const detailSite =
+    !requestedSiteId || details?.site.id === requestedSiteId
+      ? details?.site
+      : undefined
   const statusMutation = useMutation({
     mutationFn: (site: WebSite) =>
       updateWebSite(site.id, {
@@ -132,6 +146,7 @@ export function SiteLibrary() {
             <SearchIcon aria-hidden="true" />
           </InputGroupAddon>
           <SearchInput
+            ref={searchInput}
             value={search}
             placeholder={t("webSites.search")}
             aria-label={t("webSites.search")}
@@ -314,14 +329,23 @@ export function SiteLibrary() {
         </Button>
       )}
       {action && <SiteDialog action={action} onClose={() => setAction(null)} />}
-      {details && (
+      {detailSite && (
         <SiteDetailsDialog
-          site={details.site}
-          trigger={details.trigger}
+          key={detailSite.id}
+          site={detailSite}
+          returnFocus={() => details?.trigger ?? searchInput.current}
           onUpdated={(site) =>
             setDetails((current) => (current ? { ...current, site } : null))
           }
-          onClose={() => setDetails(null)}
+          onClose={() => {
+            if (!requestedSiteId) setDetails(null)
+            else {
+              setParams(
+                (current) => updateUrlSearchParams(current, { site: null }),
+                { replace: true }
+              )
+            }
+          }}
         />
       )}
     </section>

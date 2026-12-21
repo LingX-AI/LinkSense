@@ -42,6 +42,35 @@ afterEach(() => {
 })
 
 describe("AutomationPage", () => {
+  it("focuses the requested automation's actions without editing or running it", async () => {
+    const automation = automationFixture({
+      frequency: "daily",
+      interval: 1,
+      time: "09:00",
+      time_zone: "Asia/Shanghai",
+    })
+    const another = {
+      ...automation,
+      id: "20000000-0000-4000-8000-000000000002",
+      title: "另一项自动化",
+    }
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      envelope({ items: [another, automation] })
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    renderPage(`/automations?automation=${automation.id}`)
+    const actions = await screen.findByRole("button", {
+      name: i18n.t("automation.moreActionsNamed", { name: automation.title }),
+    })
+    await waitFor(() => expect(actions).toHaveFocus())
+    expect(actions.closest("tr")).toHaveAttribute("data-state", "selected")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.every(([, init]) => init?.method === "GET")
+    ).toBe(true)
+  })
+
   it("marks yearly schedule fields and only shows required model fields while the override is enabled", async () => {
     const automation = automationFixture({
       frequency: "yearly",
@@ -1124,13 +1153,13 @@ async function openAutomationEditor(
   await interaction.click(await screen.findByRole("menuitem", { name: "编辑" }))
 }
 
-function renderPage() {
+function renderPage(path = "/automations") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <ThemeProvider>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <QueryClientProvider client={queryClient}>
           <AutomationPage />
         </QueryClientProvider>

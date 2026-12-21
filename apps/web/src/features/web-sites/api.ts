@@ -39,6 +39,7 @@ export function listWebSites(input: {
   conversationId?: string
   originFileId?: string
   cursor?: string | null
+  limit?: number
   signal?: AbortSignal
 }) {
   return apiRequest("/web-sites", {
@@ -50,7 +51,7 @@ export function listWebSites(input: {
       conversation_id: input.conversationId,
       origin_file_id: input.originFileId,
       cursor: input.cursor,
-      limit: 30,
+      limit: input.limit ?? 30,
     },
   })
 }

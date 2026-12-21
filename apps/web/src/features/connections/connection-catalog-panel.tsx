@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ConnectionProvider } from "@linksense/shared"
 import { useSearchParams } from "react-router-dom"
@@ -25,6 +25,7 @@ import { ConnectionDetailDialog } from "@/features/connections/connection-detail
 import { useConnectionAuthorization } from "@/features/connections/use-connection-authorization"
 import { ConnectionIcon } from "./connection-icon"
 import { workspaceUiDemoQueryKey } from "@/features/ui-demo/workspace-ui-demo-mode"
+import { updateUrlSearchParams } from "@/lib/url-search-params"
 
 export function ConnectionCatalogPanel() {
   const { t } = useTranslation()
@@ -33,10 +34,7 @@ export function ConnectionCatalogPanel() {
   const [result] = useState(() => params.get("connection_result"))
   const [disconnectTarget, setDisconnectTarget] =
     useState<ConnectionProvider | null>(null)
-  const [detailsTarget, setDetailsTarget] = useState<{
-    provider: ConnectionProvider
-    trigger: HTMLElement
-  } | null>(null)
+  const detailsButtonPrefix = useId()
   const query = useQuery({
     queryKey: [...connectionQueryKey, ...workspaceUiDemoQueryKey()],
     queryFn: connectionsApi.list,
@@ -60,11 +58,19 @@ export function ConnectionCatalogPanel() {
   })
   const mutationError = authorize.error ?? disconnect.error
   const pending = authorize.isPending || disconnect.isPending
-  const selectedConnection = detailsTarget
-    ? query.data?.items.find((item) => item.provider === detailsTarget.provider)
-    : undefined
+  const selectedProvider = params.get("connector")
+  const selectedConnection = query.data?.items.find(
+    (item) => item.provider === selectedProvider
+  )
+  const selectConnection = (provider: ConnectionProvider | null) => {
+    if (selectedProvider === provider) return
+    setParams(
+      (current) => updateUrlSearchParams(current, { connector: provider }),
+      { replace: true }
+    )
+  }
   const requestUnbind = (provider: ConnectionProvider) => {
-    setDetailsTarget(null)
+    selectConnection(null)
     setDisconnectTarget(provider)
   }
 
@@ -120,6 +126,7 @@ export function ConnectionCatalogPanel() {
                     <div className="min-w-0 flex-1">
                       <CardTitle className="min-w-0 text-sm leading-[var(--app-line-22)] font-medium">
                         <Button
+                          id={`${detailsButtonPrefix}-${connection.provider}`}
                           type="button"
                           variant="ghost"
                           aria-label={t("marketplace.viewDetails", {
@@ -127,12 +134,7 @@ export function ConnectionCatalogPanel() {
                           })}
                           aria-haspopup="dialog"
                           className="static h-auto min-w-0 cursor-pointer justify-start rounded-none border-0 p-0 text-[length:inherit] text-inherit after:absolute after:inset-0 after:rounded-card hover:bg-transparent focus-visible:border-transparent focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-                          onClick={(event) =>
-                            setDetailsTarget({
-                              provider: connection.provider,
-                              trigger: event.currentTarget,
-                            })
-                          }
+                          onClick={() => selectConnection(connection.provider)}
                         >
                           <span>{title}</span>
                         </Button>
@@ -217,10 +219,14 @@ export function ConnectionCatalogPanel() {
           </div>
         )}
       </div>
-      {detailsTarget && selectedConnection && (
+      {selectedConnection && (
         <ConnectionDetailDialog
           connection={selectedConnection}
-          trigger={detailsTarget.trigger}
+          returnFocus={() =>
+            document.getElementById(
+              `${detailsButtonPrefix}-${selectedConnection.provider}`
+            )
+          }
           pending={pending}
           authorizationPending={authorize.isPending}
           authorizingProvider={authorize.provider}
@@ -233,7 +239,7 @@ export function ConnectionCatalogPanel() {
           tabBlocked={authorize.blockedProvider === selectedConnection.provider}
           onAuthorize={authorize.start}
           onUnbind={requestUnbind}
-          onClose={() => setDetailsTarget(null)}
+          onClose={() => selectConnection(null)}
         />
       )}
       <ConfirmDialog

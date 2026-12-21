@@ -17,7 +17,7 @@ import {
   coreMcpServerKey,
 } from "@linksense/shared"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useLocation, useNavigate } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { SearchInput } from "@/components/ui/search-input"
 import {
   ArrowLeftIcon,
@@ -179,12 +179,12 @@ import {
 } from "@/features/capabilities/capability-center-navigation"
 import { ClawHubSkillRepositoryPanel } from "@/features/capabilities/clawhub-skill-repository-panel"
 import { ConnectionCatalogPanel } from "@/features/connections/connection-catalog-panel"
+import { updateUrlSearchParams } from "@/lib/url-search-params"
 
 type CapabilityType = "plugin" | "skill"
 type ImportSource = "local" | "manual_skill"
 type CapabilityImportProgress =
   { phase: "uploading"; percentage: number } | { phase: "parsing" }
-type UserCapabilityView = "store" | "publishing"
 type MarketplaceCatalogSection = Exclude<CapabilityCenterSection, "connector">
 type MarketplaceCatalogScope = "public" | "personal" | "clawhub"
 type AdminMarketplaceTab = "reviews" | "listings"
@@ -3704,14 +3704,18 @@ export function CapabilityManagementPage() {
   const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { section } = capabilityCenterLocationFromSearch(location.search)
   const organizationMarketplaceEnabled =
     user?.registration_source === "organization_invitation"
   const applicationTab = applicationWorkspaceScope(
-    new URLSearchParams(location.search),
+    searchParams,
     organizationMarketplaceEnabled
   )
-  const [view, setView] = useState<UserCapabilityView>("store")
+  const view =
+    organizationMarketplaceEnabled && searchParams.get("view") === "publishing"
+      ? "publishing"
+      : "store"
   const [error, setError] = useState<string | null>(null)
   const feedback = (message: string, isError = false) => {
     if (isError) {
@@ -3761,7 +3765,13 @@ export function CapabilityManagementPage() {
                         : "marketplace.backToCenter"
                     )}
                     onClick={() =>
-                      setView(view === "store" ? "publishing" : "store")
+                      setSearchParams(
+                        (current) =>
+                          updateUrlSearchParams(current, {
+                            view: view === "store" ? "publishing" : null,
+                          }),
+                        { replace: true }
+                      )
                     }
                   />
                 }

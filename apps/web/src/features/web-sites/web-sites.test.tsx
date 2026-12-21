@@ -370,61 +370,76 @@ describe("website management", () => {
     }
   )
 
-  it("refreshes the open details and custom link after editing a slug", async () => {
-    const user = userEvent.setup()
-    const url = `https://public.example.test/app/s/${id}`
-    let current = {
-      ...site,
-      url,
-      alias_url: "https://public.example.test/web/shanhai",
-    }
-    const fetch = vi.fn(async (_url: string, options?: RequestInit) => {
-      if (options?.method === "PATCH") {
-        const input = webSiteUpdateSchema.parse(
-          JSON.parse(String(options.body))
-        )
-        current = {
-          ...current,
-          ...input,
-          alias_url: `https://public.example.test/web/${input.slug ?? current.slug}`,
-        }
-        return success(current)
+  it.each(["row", "search"] as const)(
+    "refreshes %s details after editing a slug",
+    async (source) => {
+      const user = userEvent.setup()
+      const url = `https://public.example.test/app/s/${id}`
+      let current = {
+        ...site,
+        url,
+        alias_url: "https://public.example.test/web/shanhai",
       }
-      return success({ items: [current], next_cursor: null })
-    })
-    vi.stubGlobal("fetch", fetch)
-    mount(<SiteLibrary />)
-    await user.click(await screen.findByRole("button", { name: site.name }))
-    await user.click(
-      within(screen.getByRole("dialog", { name: site.name })).getByRole(
-        "button",
-        { name: i18n.t("webSites.edit") }
+      const fetch = vi.fn(async (request: string, options?: RequestInit) => {
+        if (options?.method === "PATCH") {
+          const input = webSiteUpdateSchema.parse(
+            JSON.parse(String(options.body))
+          )
+          current = {
+            ...current,
+            ...input,
+            alias_url: `https://public.example.test/web/${input.slug ?? current.slug}`,
+          }
+          return success(current)
+        }
+        const search = new URL(
+          request,
+          window.location.origin
+        ).searchParams.get("search")
+        return success({
+          items: !search || current.slug.includes(search) ? [current] : [],
+          next_cursor: null,
+        })
+      })
+      vi.stubGlobal("fetch", fetch)
+      mount(
+        <SiteLibrary />,
+        source === "search"
+          ? `/capabilities?section=application&app_scope=sites&site_search=shanhai&site=${id}`
+          : undefined
       )
-    )
-    const edit = screen.getByRole("dialog", {
-      name: i18n.t("webSites.dialog.edit"),
-    })
-    const slug = within(edit).getByRole("textbox", {
-      name: i18n.t("webSites.slug"),
-    })
-    await user.clear(slug)
-    await user.type(slug, "drink-water")
-    await user.click(
-      within(edit).getByRole("button", { name: i18n.t("webSites.save") })
-    )
-    await waitFor(() => expect(edit).not.toBeInTheDocument())
-    const details = screen.getByRole("dialog", { name: site.name })
-    expect(
-      within(details).getByText("https://public.example.test/web/drink-water")
-    ).toBeVisible()
-    expect(within(details).getByText(url)).toBeVisible()
-    expect(
-      within(details).queryByText("https://public.example.test/web/shanhai")
-    ).not.toBeInTheDocument()
-    expect(
-      fetch.mock.calls.filter(([, options]) => options?.method === "PATCH")
-    ).toHaveLength(1)
-  })
+      if (source === "row")
+        await user.click(await screen.findByRole("button", { name: site.name }))
+      await user.click(
+        within(
+          await screen.findByRole("dialog", { name: site.name })
+        ).getByRole("button", { name: i18n.t("webSites.edit") })
+      )
+      const edit = screen.getByRole("dialog", {
+        name: i18n.t("webSites.dialog.edit"),
+      })
+      const slug = within(edit).getByRole("textbox", {
+        name: i18n.t("webSites.slug"),
+      })
+      await user.clear(slug)
+      await user.type(slug, "drink-water")
+      await user.click(
+        within(edit).getByRole("button", { name: i18n.t("webSites.save") })
+      )
+      await waitFor(() => expect(edit).not.toBeInTheDocument())
+      const details = screen.getByRole("dialog", { name: site.name })
+      expect(
+        within(details).getByText("https://public.example.test/web/drink-water")
+      ).toBeVisible()
+      expect(within(details).getByText(url)).toBeVisible()
+      expect(
+        within(details).queryByText("https://public.example.test/web/shanhai")
+      ).not.toBeInTheDocument()
+      expect(
+        fetch.mock.calls.filter(([, options]) => options?.method === "PATCH")
+      ).toHaveLength(1)
+    }
+  )
 
   it("keeps legacy details usable without an alias or backend and shows a disabled site with its deleted source", async () => {
     const user = userEvent.setup()

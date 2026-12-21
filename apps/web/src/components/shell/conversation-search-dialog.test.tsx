@@ -15,8 +15,11 @@ import { MemoryRouter, useLocation } from "react-router-dom"
 import { userSchema, type User } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
 import { AuthContext } from "@/app/auth-state"
+import { ThemeProvider } from "@/app/theme-context"
 import { ConversationSearchDialog } from "@/components/shell/conversation-search-dialog"
 import i18n from "@/i18n"
+import { CapabilityManagementPage } from "@/pages/capability-pages"
+import { pendingResponse } from "@/test/pending-response"
 
 const now = "2026-07-14T08:00:00.000Z"
 const ownerPermissions = {
@@ -58,8 +61,14 @@ function envelope(data: unknown) {
   })
 }
 
-function SearchDialogHarness() {
-  const [open, setOpen] = useState(true)
+function SearchDialogHarness({
+  showCapabilityPage,
+  initiallyOpen,
+}: {
+  showCapabilityPage: boolean
+  initiallyOpen: boolean
+}) {
+  const [open, setOpen] = useState(initiallyOpen)
   const location = useLocation()
 
   return (
@@ -71,18 +80,31 @@ function SearchDialogHarness() {
         {location.pathname}
         {location.search}
       </output>
+      <output data-testid="settings-return">
+        {location.state?.settingsReturnTo}
+      </output>
       <ConversationSearchDialog open={open} onOpenChange={setOpen} />
+      {showCapabilityPage && location.pathname === "/capabilities" && (
+        <CapabilityManagementPage />
+      )}
     </>
   )
 }
 
-function renderSearchDialog(user: User | null = null) {
+function renderSearchDialog(
+  user: User | null = null,
+  {
+    showCapabilityPage = false,
+    initialEntry = "/conversations/conversation-1",
+    initiallyOpen = true,
+  } = {}
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
 
   return render(
-    <MemoryRouter initialEntries={["/conversations/conversation-1"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider
           value={{
@@ -93,7 +115,12 @@ function renderSearchDialog(user: User | null = null) {
             signOut: vi.fn(async () => {}),
           }}
         >
-          <SearchDialogHarness />
+          <ThemeProvider>
+            <SearchDialogHarness
+              showCapabilityPage={showCapabilityPage}
+              initiallyOpen={initiallyOpen}
+            />
+          </ThemeProvider>
         </AuthContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
@@ -423,7 +450,9 @@ describe("conversation search dialog", () => {
         await screen.findByRole("dialog", { name: "搜索" })
       ).findByText("每日晨报")
     )
-    expect(screen.getByTestId("location")).toHaveTextContent("/automations")
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/automations?automation=70000000-0000-4000-8000-000000000001"
+    )
 
     await interaction.click(
       screen.getByRole("button", { name: "重新打开搜索" })
@@ -458,8 +487,230 @@ describe("conversation search dialog", () => {
       ).findByText("Gmail")
     )
     expect(screen.getByTestId("location")).toHaveTextContent(
-      "/capabilities?section=connector&scope=personal"
+      "/capabilities?section=connector&scope=personal&connector=gmail"
     )
+  })
+
+  it("opens the correct application scope from publishing management and displays the selected application", async () => {
+    const interaction = userEvent.setup()
+    const application = applicationFixture({
+      id: "60000000-0000-4000-8000-000000000002",
+      name: "共享审查应用",
+      is_owner: false,
+      can_manage: false,
+      access_source: "direct",
+    })
+    vi.stubGlobal(
+      "fetch",
+      createSearchFetchMock({
+        applications: [applicationFixture(), application],
+      })
+    )
+    renderSearchDialog(adminUserFixture(), {
+      showCapabilityPage: true,
+      initialEntry: "/capabilities?section=application",
+      initiallyOpen: false,
+    })
+    await interaction.click(
+      screen.getByRole("button", {
+        name: i18n.t("marketplace.tabs.publishing"),
+      })
+    )
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+
+    await interaction.click(
+      await screen.findByRole("option", { name: application.name })
+    )
+    expect(screen.getByRole("tab", { name: "共享我的" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(
+      await screen.findByRole("article", { name: application.name })
+    ).toBeVisible()
+
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await screen.findByRole("option", { name: applicationFixture().name })
+    )
+    expect(screen.getByRole("tab", { name: "我的应用" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(
+      await screen.findByRole("article", { name: applicationFixture().name })
+    ).toBeVisible()
+  })
+
+  it("opens the selected site's library details from publishing management", async () => {
+    const interaction = userEvent.setup()
+    const site = siteFixture()
+    vi.stubGlobal("fetch", createSearchFetchMock({ sites: [site] }))
+    renderSearchDialog(adminUserFixture(), {
+      showCapabilityPage: true,
+      initialEntry: "/capabilities?section=application",
+      initiallyOpen: false,
+    })
+    await interaction.click(
+      screen.getByRole("button", {
+        name: i18n.t("marketplace.tabs.publishing"),
+      })
+    )
+    expect(
+      screen.getByRole("heading", {
+        name: i18n.t("marketplace.tabs.publishing"),
+      })
+    ).toBeVisible()
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.type(await screen.findByRole("combobox"), site.slug)
+    await interaction.click(
+      await screen.findByRole("option", { name: site.name })
+    )
+    const dialog = await screen.findByRole("dialog", { name: site.name })
+    expect(
+      within(dialog).getByRole("link", {
+        name: i18n.t("webSites.details.openStable"),
+      })
+    ).toHaveAttribute("href", site.url)
+    await interaction.keyboard("{Escape}")
+    expect(
+      await screen.findByRole("tab", { name: i18n.t("webSites.title") })
+    ).toHaveAttribute("aria-selected", "true")
+    expect(
+      screen.getByRole("textbox", { name: i18n.t("webSites.search") })
+    ).toHaveValue(site.slug)
+  })
+
+  it("opens the selected connector from publishing management without authorizing it", async () => {
+    const interaction = userEvent.setup()
+    const fetchMock = createSearchFetchMock()
+    vi.stubGlobal("fetch", fetchMock)
+    renderSearchDialog(adminUserFixture(), {
+      showCapabilityPage: true,
+      initialEntry: "/capabilities?section=application",
+      initiallyOpen: false,
+    })
+    await interaction.click(
+      screen.getByRole("button", {
+        name: i18n.t("marketplace.tabs.publishing"),
+      })
+    )
+    await interaction.click(
+      screen.getByRole("button", { name: "重新打开搜索" })
+    )
+    await interaction.click(
+      await screen.findByRole("option", { name: "Gmail" })
+    )
+    expect(
+      await screen.findByRole("dialog", { name: "Gmail" })
+    ).toHaveTextContent("alice@example.com")
+    expect(
+      fetchMock.mock.calls.every(([url]) => !String(url).includes("/authorize"))
+    ).toBe(true)
+  })
+
+  it("keeps independent results when the original five search sources fail", async () => {
+    vi.stubGlobal(
+      "fetch",
+      createSearchFetchMock({ rejectOriginalSources: true })
+    )
+    renderSearchDialog()
+
+    const dialog = await screen.findByRole("dialog", { name: "搜索" })
+    expect(
+      await within(dialog).findByRole("option", { name: "合同审查应用" })
+    ).toBeVisible()
+    expect(
+      within(dialog).getByRole("option", { name: "每日晨报" })
+    ).toBeVisible()
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it.each([161, 241])(
+    "matches a %s-character automation instruction without exceeding source limits",
+    async (length) => {
+      const phrase = "核".repeat(length)
+      const fetchMock = createSearchFetchMock({
+        automations: [
+          automationFixture({ instruction: phrase }),
+          automationFixture({
+            id: "70000000-0000-4000-8000-000000000002",
+            title: "另一项自动化",
+          }),
+        ],
+      })
+      vi.stubGlobal("fetch", fetchMock)
+      renderSearchDialog()
+
+      const input = await screen.findByRole("combobox")
+      await screen.findByRole("option", { name: "另一项自动化" })
+      fireEvent.input(input, { target: { value: phrase } })
+      const result = await screen.findByRole("option", { name: "每日晨报" })
+      expect(result).toHaveAccessibleDescription(
+        expect.stringContaining(phrase)
+      )
+      expect(
+        screen.queryByRole("option", { name: "另一项自动化" })
+      ).not.toBeInTheDocument()
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = new URL(String(input), window.location.origin)
+          return (
+            (url.searchParams.get("search")?.length ?? 0) >
+            searchLimit(url.pathname)
+          )
+        })
+      ).toBe(false)
+    }
+  )
+
+  it("opens settings and preserves the task return location while remote requests are pending", async () => {
+    const pending = pendingResponse()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => (await pending.promise).clone())
+    )
+    renderSearchDialog(adminUserFixture())
+    const input = await screen.findByRole("combobox")
+    fireEvent.input(input, { target: { value: "角色" } })
+    await userEvent.click(
+      await screen.findByRole("option", { name: "角色与权限" })
+    )
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/roles")
+    expect(screen.getByTestId("settings-return")).toHaveTextContent(
+      "/conversations/conversation-1"
+    )
+    pending.resolve(envelope({ items: [], next_cursor: null }))
+  })
+
+  it("matches a personal MCP server by its full stdio command", async () => {
+    vi.stubGlobal(
+      "fetch",
+      createSearchFetchMock({
+        mcpServers: [
+          mcpServerFixture({
+            transport: "stdio",
+            command: "node",
+            args: ["local-search.mjs", "--workspace"],
+            url: null,
+          }),
+        ],
+      })
+    )
+    renderSearchDialog()
+    const input = await screen.findByRole("combobox")
+    fireEvent.input(input, {
+      target: { value: "local-search.mjs --workspace" },
+    })
+    expect(
+      await screen.findByRole("option", { name: "代码检索 MCP" })
+    ).toBeVisible()
   })
 
   it("searches settings pages for administrators but hides admin pages from members", async () => {
@@ -520,7 +771,7 @@ describe("conversation search dialog", () => {
 function createSearchFetchMock(
   overrides: Partial<{
     conversations: unknown[]
-    applications: unknown[]
+    applications: ReturnType<typeof applicationFixture>[]
     automations: unknown[]
     projects: unknown[]
     knowledgeBases: unknown[]
@@ -529,6 +780,8 @@ function createSearchFetchMock(
     skills: unknown[]
     mcpServers: unknown[]
     connections: unknown[]
+    sites: ReturnType<typeof siteFixture>[]
+    rejectOriginalSources: boolean
   }> = {}
 ) {
   const conversations = overrides.conversations ?? searchResults
@@ -537,6 +790,7 @@ function createSearchFetchMock(
   const projects = overrides.projects ?? [projectFixture()]
   const mcpServers = overrides.mcpServers ?? [mcpServerFixture()]
   const connections = overrides.connections ?? [connectionFixture()]
+  const sites = overrides.sites ?? []
   const knowledgeBases = overrides.knowledgeBases ?? [knowledgeBaseFixture()]
   const artifacts = overrides.artifacts ?? [artifactFixture()]
   const plugins = overrides.plugins ?? [
@@ -561,14 +815,61 @@ function createSearchFetchMock(
 
   return vi.fn((input: RequestInfo | URL) => {
     const url = new URL(String(input), window.location.origin)
+    const search = url.searchParams.get("search") ?? ""
+    const limit = searchLimit(url.pathname)
+    if (
+      search.length > limit ||
+      (overrides.rejectOriginalSources &&
+        [
+          "/api/v1/conversations",
+          "/api/v1/conversations/artifacts",
+          "/api/v1/knowledge-bases",
+          "/api/v1/capabilities",
+        ].includes(url.pathname))
+    ) {
+      return Promise.reject(new Error(`Search failed: ${url.pathname}`))
+    }
     if (url.pathname === "/api/v1/conversations") {
       return Promise.resolve(
         envelope({ items: conversations, next_cursor: null })
       )
     }
     if (url.pathname === "/api/v1/applications") {
+      const shared = url.searchParams.get("scope") === "shared"
       return Promise.resolve(
-        envelope({ items: applications, next_cursor: null })
+        envelope({
+          items: shared
+            ? applications.filter((app) => !app.is_owner)
+            : applications,
+          next_cursor: null,
+        })
+      )
+    }
+    if (url.pathname === "/api/v1/applications/catalog") {
+      return Promise.resolve(
+        envelope({
+          items: applications
+            .filter((app) => app.is_owner)
+            .map((application) => ({
+              type: "application",
+              application,
+              development: null,
+            })),
+          next_cursor: null,
+        })
+      )
+    }
+    if (url.pathname === "/api/v1/applications/distribution") {
+      return Promise.resolve(envelope({ items: [] }))
+    }
+    if (url.pathname === "/api/v1/web-sites") {
+      return Promise.resolve(
+        envelope({
+          items: sites.filter(
+            (site) => site.name.includes(search) || site.slug.includes(search)
+          ),
+          next_cursor: null,
+        })
       )
     }
     if (url.pathname === "/api/v1/automations") {
@@ -601,6 +902,42 @@ function createSearchFetchMock(
     }
     return Promise.reject(new Error(`Unexpected request: ${url.pathname}`))
   })
+}
+
+function searchLimit(pathname: string) {
+  if (pathname === "/api/v1/knowledge-bases") return 160
+  if (
+    [
+      "/api/v1/conversations",
+      "/api/v1/conversations/artifacts",
+      "/api/v1/applications",
+      "/api/v1/capabilities",
+      "/api/v1/web-sites",
+    ].includes(pathname)
+  )
+    return 240
+  return Infinity
+}
+
+function siteFixture() {
+  return {
+    id: "a0000000-0000-4000-8000-000000000001",
+    name: "团队动态站点",
+    description: "团队动态和发布记录",
+    slug: "team-news",
+    status: "published",
+    url_path: "/web/team-news",
+    url: "https://public.example.test/web/team-news",
+    conversation_id: applicationFixture().id,
+    source_task_title: "团队动态",
+    source_file_id: "a0000000-0000-4000-8000-000000000002",
+    release_id: "a0000000-0000-4000-8000-000000000003",
+    file_count: 1,
+    size_bytes: 1_000,
+    published_at: now,
+    created_at: now,
+    updated_at: now,
+  }
 }
 
 function knowledgeBaseFixture(overrides: Record<string, unknown> = {}) {
@@ -679,7 +1016,6 @@ function capabilityFixture(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
-
 
 function applicationFixture(overrides: Record<string, unknown> = {}) {
   return {

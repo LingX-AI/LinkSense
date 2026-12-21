@@ -15,7 +15,7 @@ import { ConnectionIcon } from "./connection-icon"
 
 export function ConnectionDetailDialog({
   connection,
-  trigger,
+  returnFocus,
   pending,
   authorizationPending,
   authorizingProvider,
@@ -26,7 +26,7 @@ export function ConnectionDetailDialog({
   onClose,
 }: {
   connection: Connection
-  trigger: HTMLElement
+  returnFocus: () => HTMLElement | null
   pending: boolean
   authorizationPending: boolean
   authorizingProvider?: ConnectionProvider
@@ -49,7 +49,7 @@ export function ConnectionDetailDialog({
       <DialogContent
         variant="workspace"
         closeLabel={t("common.close")}
-        finalFocus={() => trigger}
+        finalFocus={returnFocus}
       >
         <DialogHeader>
           <div className="flex items-center gap-3">

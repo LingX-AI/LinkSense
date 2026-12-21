@@ -2,8 +2,13 @@ import type { ReactNode } from "react"
 import { useDeferredValue, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { connectionListSchema, projectListSchema } from "@linksense/shared"
-import type { Connection, Project } from "@linksense/shared"
-import { LoaderCircleIcon, PlugIcon, ServerCogIcon } from "lucide-react"
+import type { Connection, Project, WebSite } from "@linksense/shared"
+import {
+  GlobeIcon,
+  LoaderCircleIcon,
+  PlugIcon,
+  ServerCogIcon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useLocation, useNavigate } from "react-router-dom"
 import { z } from "zod"
@@ -31,6 +36,7 @@ import {
   personalSettingsItems,
   type SettingsNavigationItem,
 } from "@/components/shell/settings-navigation-items"
+import { conversationSettingsReturnState } from "@/components/shell/settings-return-navigation"
 import { Button } from "@/components/ui/button"
 import { DesignIcon } from "@/components/ui/design-icon"
 import { HeaderIcon } from "@/components/ui/header-icon-button"
@@ -56,6 +62,7 @@ import {
   getTaskArtifacts,
   type TaskArtifact,
 } from "@/features/task-artifacts/task-artifact-api"
+import { listWebSites } from "@/features/web-sites/api"
 import { normalizeLanguage } from "@/i18n"
 import { formatFileSize, formatRelativeDate } from "@/i18n/date"
 import { shouldAutoFocusOnDesktop } from "@/lib/responsive"
@@ -66,6 +73,7 @@ type McpServerSummary = z.infer<typeof mcpServerSchema>
 type GlobalSearchResults = {
   conversations: Conversation[]
   applications: Application[]
+  sites: WebSite[]
   automations: Automation[]
   projects: Project[]
   knowledgeBases: KnowledgeBase[]
@@ -77,6 +85,8 @@ type GlobalSearchResults = {
 }
 
 const searchResultLimit = 6
+const resourceSearchMaxLength = 240
+const knowledgeSearchMaxLength = 160
 const searchResultLineIconClassName = "size-4 shrink-0"
 const searchResultMediaIconClassName = "size-4 shrink-0"
 const searchResultCapabilityIconClassName = "size-4 shrink-0 rounded"
@@ -151,12 +161,15 @@ export function ConversationSearchDialog({
     .filter((project) => matchesSearch(deferredQuery, project.name))
     .slice(0, searchResultLimit)
   const mcpServerResults = (data?.mcpServers ?? [])
-    .filter((server) =>
-      matchesSearch(
-        deferredQuery,
-        server.name,
-        server.transport === "streamable_http" ? server.url : server.command
-      )
+    .map((server) => ({
+      server,
+      description:
+        server.transport === "streamable_http"
+          ? server.url
+          : [server.command, ...server.args].join(" "),
+    }))
+    .filter(({ server, description }) =>
+      matchesSearch(deferredQuery, server.name, description)
     )
     .slice(0, searchResultLimit)
   const connectionResults = (data?.connections ?? [])
@@ -173,6 +186,7 @@ export function ConversationSearchDialog({
   const hasResults =
     (data?.conversations.length ?? 0) > 0 ||
     (data?.applications.length ?? 0) > 0 ||
+    (data?.sites.length ?? 0) > 0 ||
     automationResults.length > 0 ||
     projectResults.length > 0 ||
     (data?.knowledgeBases.length ?? 0) > 0 ||
@@ -254,7 +268,7 @@ export function ConversationSearchDialog({
               {t("common.loading")}
             </div>
           )}
-          {results.isError && (
+          {results.isError && settingsResults.length === 0 && (
             <p
               className="flex min-h-28 items-center justify-center px-4 py-8 text-center text-[length:var(--app-font-12)] text-[var(--destructive)]"
               role="alert"
@@ -424,9 +438,47 @@ export function ConversationSearchDialog({
                         />
                       }
                       onSelect={() => {
-                        navigate(
-                          `/capabilities?section=application&scope=personal&app_search=${encodeURIComponent(application.name)}`
-                        )
+                        const parameters = new URLSearchParams({
+                          section: "application",
+                          scope: "personal",
+                          app_search: application.name,
+                        })
+                        if (!application.is_owner) {
+                          parameters.set("app_scope", "shared")
+                        }
+                        navigate(`/capabilities?${parameters}`)
+                        closeSearch()
+                      }}
+                    />
+                  ))}
+                </SearchResultGroup>
+              )}
+
+              {results.data.sites.length > 0 && (
+                <SearchResultGroup heading={t("webSites.title")}>
+                  {results.data.sites.map((site) => (
+                    <SearchResultItem
+                      key={`site:${site.id}`}
+                      value={`site:${site.id}`}
+                      title={site.name}
+                      description={site.description}
+                      metadata={t(`webSites.status.${site.status}`)}
+                      icon={
+                        <GlobeIcon
+                          className={searchResultLineIconClassName}
+                          aria-hidden="true"
+                        />
+                      }
+                      onSelect={() => {
+                        const parameters = new URLSearchParams({
+                          section: "application",
+                          scope: "personal",
+                          app_scope: "sites",
+                          site: site.id,
+                        })
+                        if (deferredQuery)
+                          parameters.set("site_search", deferredQuery)
+                        navigate(`/capabilities?${parameters}`)
                         closeSearch()
                       }}
                     />
@@ -450,7 +502,7 @@ export function ConversationSearchDialog({
                         />
                       }
                       onSelect={() => {
-                        navigate("/automations")
+                        navigate(`/automations?automation=${automation.id}`)
                         closeSearch()
                       }}
                     />
@@ -487,16 +539,12 @@ export function ConversationSearchDialog({
 
               {mcpServerResults.length > 0 && (
                 <SearchResultGroup heading={t("marketplace.catalogTabs.mcp")}>
-                  {mcpServerResults.map((server) => (
+                  {mcpServerResults.map(({ server, description }) => (
                     <SearchResultItem
                       key={`mcp-server:${server.id}`}
                       value={`mcp-server:${server.id}`}
                       title={server.name}
-                      description={
-                        server.transport === "streamable_http"
-                          ? server.url
-                          : [server.command, ...server.args].join(" ")
-                      }
+                      description={description}
                       metadata={
                         server.transport === "streamable_http"
                           ? "HTTP"
@@ -540,7 +588,7 @@ export function ConversationSearchDialog({
                       }
                       onSelect={() => {
                         navigate(
-                          "/capabilities?section=connector&scope=personal"
+                          `/capabilities?section=connector&scope=personal&connector=${connection.provider}`
                         )
                         closeSearch()
                       }}
@@ -548,34 +596,35 @@ export function ConversationSearchDialog({
                   ))}
                 </SearchResultGroup>
               )}
-
-              {settingsResults.length > 0 && (
-                <SearchResultGroup heading={t("common.settings")}>
-                  {settingsResults.map((item) => {
-                    const Icon = item.icon
-                    return (
-                      <SearchResultItem
-                        key={`settings:${item.to}`}
-                        value={`settings:${item.to}`}
-                        title={t(item.labelKey)}
-                        description={t(item.descriptionKey)}
-                        metadata=""
-                        icon={
-                          <Icon
-                            className={searchResultLineIconClassName}
-                            aria-hidden="true"
-                          />
-                        }
-                        onSelect={() => {
-                          navigate(item.to)
-                          closeSearch()
-                        }}
-                      />
-                    )
-                  })}
-                </SearchResultGroup>
-              )}
             </>
+          )}
+          {settingsResults.length > 0 && (
+            <SearchResultGroup heading={t("common.settings")}>
+              {settingsResults.map((item) => {
+                const Icon = item.icon
+                return (
+                  <SearchResultItem
+                    key={`settings:${item.to}`}
+                    value={`settings:${item.to}`}
+                    title={t(item.labelKey)}
+                    description={t(item.descriptionKey)}
+                    metadata=""
+                    icon={
+                      <Icon
+                        className={searchResultLineIconClassName}
+                        aria-hidden="true"
+                      />
+                    }
+                    onSelect={() => {
+                      navigate(item.to, {
+                        state: conversationSettingsReturnState(location),
+                      })
+                      closeSearch()
+                    }}
+                  />
+                )
+              })}
+            </SearchResultGroup>
           )}
         </CommandList>
       </Command>
@@ -732,9 +781,78 @@ async function getGlobalSearchResults({
   signal?: AbortSignal
 }): Promise<GlobalSearchResults> {
   const searchQuery = search || undefined
+  const withinSearchLimit = <T,>(
+    maximumLength: number,
+    load: () => Promise<T>
+  ) => (search.length <= maximumLength ? load() : Promise.resolve(undefined))
+  const searchCapabilities = (type: CapabilitySummary["type"]) =>
+    withinSearchLimit(resourceSearchMaxLength, () =>
+      apiRequest("/capabilities", {
+        schema: paginatedSchema(capabilitySummarySchema),
+        query: {
+          view: "managed",
+          type,
+          search: searchQuery,
+          limit: searchResultLimit,
+        },
+        signal,
+      })
+    )
+  const sources = await Promise.allSettled([
+    withinSearchLimit(resourceSearchMaxLength, () =>
+      apiRequest("/conversations", {
+        schema: paginatedSchema(conversationSchema),
+        query: { archived, search: searchQuery, limit: searchResultLimit },
+        signal,
+      })
+    ),
+    withinSearchLimit(resourceSearchMaxLength, () =>
+      apiRequest("/applications", {
+        schema: paginatedSchema(applicationSchema),
+        query: { scope: "all", search: searchQuery, limit: searchResultLimit },
+        signal,
+      })
+    ),
+    withinSearchLimit(resourceSearchMaxLength, () =>
+      listWebSites({ search: searchQuery, limit: searchResultLimit, signal })
+    ),
+    apiRequest("/automations", { schema: automationListSchema, signal }),
+    apiRequest("/projects", { schema: projectListSchema, signal }),
+    withinSearchLimit(knowledgeSearchMaxLength, () =>
+      listKnowledgeBases({
+        lifecycle: "active",
+        scope: "all",
+        search: searchQuery,
+        limit: searchResultLimit,
+        signal,
+      })
+    ),
+    withinSearchLimit(resourceSearchMaxLength, () =>
+      getTaskArtifacts({
+        search: searchQuery,
+        limit: searchResultLimit,
+        signal,
+      })
+    ),
+    searchCapabilities("plugin"),
+    searchCapabilities("skill"),
+    apiRequest("/mcp-servers", { schema: mcpServerListSchema, signal }),
+    apiRequest("/connections", { schema: connectionListSchema, signal }),
+  ])
+  const failure = sources.find((source) => source.status === "rejected")
+  if (
+    failure &&
+    sources.every(
+      (source) => source.status === "rejected" || source.value === undefined
+    )
+  ) {
+    throw failure.reason
+  }
+
   const [
     conversations,
     applications,
+    sites,
     automations,
     projects,
     knowledgeBases,
@@ -743,68 +861,12 @@ async function getGlobalSearchResults({
     skills,
     mcpServers,
     connections,
-  ] = await Promise.allSettled([
-    apiRequest("/conversations", {
-      schema: paginatedSchema(conversationSchema),
-      query: { archived, search: searchQuery, limit: searchResultLimit },
-      signal,
-    }),
-    apiRequest("/applications", {
-      schema: paginatedSchema(applicationSchema),
-      query: { scope: "all", search: searchQuery, limit: searchResultLimit },
-      signal,
-    }),
-    apiRequest("/automations", { schema: automationListSchema, signal }),
-    apiRequest("/projects", { schema: projectListSchema, signal }),
-    listKnowledgeBases({
-      lifecycle: "active",
-      scope: "all",
-      search: searchQuery,
-      limit: searchResultLimit,
-      signal,
-    }),
-    getTaskArtifacts({
-      search: searchQuery,
-      limit: searchResultLimit,
-      signal,
-    }),
-    apiRequest("/capabilities", {
-      schema: paginatedSchema(capabilitySummarySchema),
-      query: {
-        view: "managed",
-        type: "plugin",
-        search: searchQuery,
-        limit: searchResultLimit,
-      },
-      signal,
-    }),
-    apiRequest("/capabilities", {
-      schema: paginatedSchema(capabilitySummarySchema),
-      query: {
-        view: "managed",
-        type: "skill",
-        search: searchQuery,
-        limit: searchResultLimit,
-      },
-      signal,
-    }),
-    apiRequest("/mcp-servers", { schema: mcpServerListSchema, signal }),
-    apiRequest("/connections", { schema: connectionListSchema, signal }),
-  ])
-
-  if (
-    conversations.status === "rejected" &&
-    knowledgeBases.status === "rejected" &&
-    artifacts.status === "rejected" &&
-    plugins.status === "rejected" &&
-    skills.status === "rejected"
-  ) {
-    throw conversations.reason
-  }
+  ] = sources
 
   return {
     conversations: pageItems(conversations),
     applications: pageItems(applications),
+    sites: pageItems(sites),
     automations: pageItems(automations),
     projects: projects.status === "fulfilled" ? projects.value : [],
     knowledgeBases: pageItems(knowledgeBases),
@@ -816,6 +878,8 @@ async function getGlobalSearchResults({
   }
 }
 
-function pageItems<T>(result: PromiseSettledResult<{ items: T[] }>): T[] {
-  return result.status === "fulfilled" ? result.value.items : []
+function pageItems<T>(
+  result: PromiseSettledResult<{ items: T[] } | undefined>
+): T[] {
+  return result.status === "fulfilled" ? (result.value?.items ?? []) : []
 }
