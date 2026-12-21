@@ -151,6 +151,7 @@ export interface CodexMcpServerSummary extends LocalCapability {
 }
 
 export interface CodexHostCapabilities {
+  codexAvailable: boolean
   skills: CodexSkillSummary[]
   mcpServers: CodexMcpServerSummary[]
   appCount: number

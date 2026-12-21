@@ -284,8 +284,11 @@ export function Settings({
             </div>
           </SettingsSection>
 
-          {category === 'device' && agents.some(agent => agent.id === 'codex' && agent.available) && (
-            <LocalCapabilitySettings key={projectPath} projectPath={projectPath} />
+          {category === 'device' && (
+            <LocalCapabilitySettings
+              key={`${projectPath}:${agents.some(agent => agent.id === 'codex' && agent.available)}`}
+              projectPath={projectPath}
+            />
           )}
         </div>
         <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>

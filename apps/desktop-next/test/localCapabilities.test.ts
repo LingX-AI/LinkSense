@@ -7,6 +7,7 @@ import { CodexHostClient } from '../src/main/codex-host.ts'
 import { codexHomePath, runtimeHomePath } from '../src/main/desktop-paths.ts'
 import { LocalCapabilities } from '../src/main/local-capabilities.ts'
 import { mcpConfigForSession } from '../src/main/local-mcp.ts'
+import { openSessionMcp, sessionMcpSources } from '../src/main/runtime/harness-mcp.ts'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
 import { array, object } from '../src/main/runtime/protocol.ts'
 
@@ -45,6 +46,76 @@ test('inventory can start after the missing CLI becomes available without restar
   await assert.rejects(host.request('app/installed'), /RUNTIME_UNAVAILABLE/)
   host.setEnvironment(env)
   assert.ok(await host.request('app/installed', { forceRefresh: false }))
+})
+
+test('with Codex unavailable, local MCP can be found, imported, used and removed without querying Codex', async t => {
+  const { paths, home, env, list, library, privateHome, host } = await fixture(t)
+  host.setEnvironment({ ...env, LINKSENSE_MANAGED_CLIS: '1' })
+  const request = t.mock.method(host, 'request')
+  const fixtureServer = path.join(import.meta.dirname, 'localMcpFixture.mjs')
+  const marker = path.join(privateHome, 'mcp-started')
+  const config = path.join(home, '.mcp.json')
+  const source = JSON.stringify({ mcpServers: {
+    example: { command: process.execPath, args: [fixtureServer], env: { FIXTURE_READY: marker } },
+    reserved: { command: 'must-not-override' },
+  }, unrelated: 'fixture-private-value' })
+  await writeFile(config, source)
+  const privateConfig = path.join(codexHomePath(paths.dataDir), 'config.toml')
+  const reserved = '[mcp_servers.reserved]\ncommand="original"\n'
+  await writeFile(privateConfig, reserved)
+
+  const before = await list()
+  assert.equal(before.incomplete, false)
+  assert.equal(before.codexAvailable, false)
+  assert.deepEqual(before.skills, [])
+  assert.equal(request.mock.callCount(), 0)
+  assert.doesNotMatch(JSON.stringify(before), /fixture-private-value|localMcpFixture|mcp-started/)
+  const example = before.mcpServers.find(server => server.name === 'example')!
+  const collision = before.mcpServers.find(server => server.name === 'reserved')!
+  assert.equal(example.state, 'available')
+  assert.equal(collision.state, 'conflict')
+  await assert.rejects(library.setLinked(collision.id, true))
+  await library.setLinked(example.id, true)
+  assert.equal((await list()).mcpServers.find(server => server.id === example.id)?.state, 'linked')
+  assert.doesNotMatch(await readFile(path.join(paths.dataDir, 'mcp-links.json'), 'utf8'), /mcp-started|fixture-private-value/)
+  await assert.rejects(stat(marker), { code: 'ENOENT' })
+
+  const linked = () => mcpConfigForSession(paths)
+  const params = { cwd: privateHome }
+  const mcp = await openSessionMcp({
+    sources: await sessionMcpSources({ linked, params, restrict: false }),
+    params, sessionId: 'mcp-without-codex', signal: AbortSignal.timeout(5_000), approve: async () => false,
+  })
+  try {
+    assert.deepEqual(Object.keys(mcp.tools), ['mcp__example__hello'])
+    assert.equal(await readFile(marker, 'utf8'), 'ready')
+  } finally {
+    await mcp.close()
+  }
+  await library.setEnabled(example.id, false)
+  assert.deepEqual(await linked(), {})
+  await library.setEnabled(example.id, true)
+  assert.ok('mcp_servers.example' in await linked())
+  await library.setLinked(example.id, false)
+  assert.deepEqual(await linked(), {})
+  assert.equal(await readFile(config, 'utf8'), source)
+  assert.equal(await readFile(privateConfig, 'utf8'), reserved)
+  assert.equal(request.mock.callCount(), 0)
+})
+
+test('missing Codex does not hide errors from real MCP configuration files', async t => {
+  const { env, home, list, host } = await fixture(t)
+  host.setEnvironment({ ...env, LINKSENSE_MANAGED_CLIS: '1' })
+  const request = t.mock.method(host, 'request')
+  await writeFile(path.join(home, '.claude.json'), '{private-broken-data')
+  await writeFile(path.join(home, '.mcp.json'), JSON.stringify({ mcpServers: { available: { command: 'fixture' } } }))
+
+  const data = await list()
+  assert.equal(data.incomplete, true)
+  assert.equal(data.codexAvailable, false)
+  assert.equal(data.mcpServers.find(server => server.name === 'available')?.state, 'available')
+  assert.doesNotMatch(JSON.stringify(data), /private-broken-data/)
+  assert.equal(request.mock.callCount(), 0)
 })
 
 test('skips a queued capability inventory after a newer refresh is requested', async t => {

@@ -179,9 +179,9 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
         <div className="settings-capability-summary">
           {data && health && (
             <div className="capability-summary" aria-label={t(prefix + 'summaryAria')}>
-              <span>{t(prefix + 'skills', { count: data.skills.length })}</span>
+              {data.codexAvailable && <span>{t(prefix + 'skills', { count: data.skills.length })}</span>}
               <span>{t(prefix + 'mcpServers', { count: data.mcpServers.length })}</span>
-              <span>{t(prefix + 'apps', { count: data.appCount })}</span>
+              {data.codexAvailable && <span>{t(prefix + 'apps', { count: data.appCount })}</span>}
               {health.mcpConnected > 0 && (
                 <span className="capability-health-summary state-ok">{t(prefix + 'mcpConnected', { count: health.mcpConnected })}</span>
               )}
@@ -203,8 +203,10 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
         )}
         {data && (
           <>
-            <CapabilityList title={t(prefix + 'skillsHeading', { count: data.skills.length })}
-              items={data.skills} busy={busy} change={action => void update(action)} />
+            {data.codexAvailable ? (
+              <CapabilityList title={t(prefix + 'skillsHeading', { count: data.skills.length })}
+                items={data.skills} busy={busy} change={action => void update(action)} />
+            ) : <div className="capability-empty" role="status">{t(prefix + 'codexRequired')}</div>}
             <CapabilityList title={t(prefix + 'mcpHeading', { count: data.mcpServers.length })}
               items={data.mcpServers} busy={busy} change={action => void update(action)} />
           </>

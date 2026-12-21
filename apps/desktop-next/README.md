@@ -195,10 +195,12 @@ and restart. Set `LINKSENSE_FIXTURE_PROTOCOL` to `responses`,
 `anthropic-messages` or `server` to check other upstreams or a simulated
 signed-in server. Set `LINKSENSE_PACKAGED_EXECUTABLE` to test an installed build.
 
-### Global skills and MCP
+### Local skills and MCP
 
 In **Settings → Device & permissions**, filter by source or search for a skill or
-MCP server. Discovery is read-only. The four V2 agents can use enabled links
+MCP server. Discovery is read-only. Managing compatible MCP servers works
+without Codex installed. Listing skills and apps requires a compatible Codex
+installation. The four V2 agents can use enabled links
 and project skills from `.agents/skills`. DSH supports compatible MCP servers
 through ACP. It skips servers with tool filters or unsupported launch options.
 Side chats have a separate tool list.

@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { cloudAgentName } from './taskStart.ts'
 
 const extraKeys: Partial<Record<string, readonly string[]>> = {
   general: ['appearance.language', 'settings.notifications.title', 'settings.webGeneral'],
@@ -11,7 +12,7 @@ const extraKeys: Partial<Record<string, readonly string[]>> = {
 }
 
 const extraTerms: Partial<Record<string, readonly string[]>> = {
-  device: ['Codex', 'Claude Code', 'MCP', 'Skills'],
+  device: [...Object.keys(cloudAgentName), ...Object.values(cloudAgentName), 'Claude Code', 'MCP', 'Skills'],
 }
 
 /** Searchable text for one settings category: title, description, and known keywords. */

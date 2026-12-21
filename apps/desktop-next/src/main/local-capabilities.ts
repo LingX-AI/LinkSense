@@ -55,24 +55,26 @@ export class LocalCapabilities {
     const generation = ++this.inventoryGeneration
     return this.serial(async () => {
       if (generation !== this.inventoryGeneration) throw new Error('STALE_CAPABILITY_REQUEST')
+      const codexAvailable = this.host.available
       const [skills, native, apps] = await Promise.allSettled([
-        listLocalSkills(this.paths, this.host, project),
-        nativeServers(this.host),
-        this.host.request('app/installed', { forceRefresh: false }).then(value =>
-          z.object({ apps: z.array(z.unknown()) }).parse(value).apps.length),
+        codexAvailable ? listLocalSkills(this.paths, this.host, project) : undefined,
+        codexAvailable ? nativeServers(this.host) : [],
+        codexAvailable ? this.host.request('app/installed', { forceRefresh: false }).then(value =>
+          z.object({ apps: z.array(z.unknown()) }).parse(value).apps.length) : 0,
       ])
       const servers = native.status === 'fulfilled' ? native.value : []
-      this.skills = skills.status === 'fulfilled' ? skills.value.items : new Map()
+      this.skills = (skills.status === 'fulfilled' ? skills.value?.items : undefined) ?? new Map()
       this.mcp = await listMcpSources(this.paths, new Set(servers.map(server => server.name))).catch(() => undefined)
       // Keep the row in place on import, even when Codex changes its native order.
       const skillsBySource = [...this.skills.values()].map(entry => entry.summary)
       const rank = (source: string) => source === 'global' ? 0 : source === 'builtin' ? 2 : 1
       skillsBySource.sort((a, b) => rank(a.sources[0]) - rank(b.sources[0]) || a.name.localeCompare(b.name))
       return {
+        codexAvailable,
         skills: skillsBySource,
         mcpServers: [...servers, ...(this.mcp?.items ?? [])],
         appCount: apps.status === 'fulfilled' ? apps.value : 0,
-        incomplete: skills.status === 'rejected' || skills.value.incomplete || native.status === 'rejected' ||
+        incomplete: skills.status === 'rejected' || skills.value?.incomplete === true || native.status === 'rejected' ||
           apps.status === 'rejected' || !this.mcp || this.mcp.incomplete,
       }
     })

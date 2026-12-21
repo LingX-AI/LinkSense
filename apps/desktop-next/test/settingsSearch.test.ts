@@ -21,7 +21,7 @@ test('settings search text includes the category title and description', () => {
 
 test('settings search text carries known keywords for device settings', () => {
   const text = settingsSearchText('device', i18n.t).toLowerCase()
-  for (const term of ['accessibility', 'codex', 'claude code', 'mcp', 'skills', 'computer']) {
+  for (const term of ['accessibility', 'codex', 'claude code', 'claude agent', 'pi', 'dsh', 'deepseek harness', 'ai sdk', 'ai-sdk', 'mcp', 'skills', 'computer']) {
     assert.ok(text.includes(term), term)
   }
 })

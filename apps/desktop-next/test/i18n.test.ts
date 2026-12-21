@@ -150,11 +150,17 @@ test('local capabilities distinguish linking, revocation and review in all local
   for (const [locale, messages] of Object.entries(messagesByLocale)) {
     const t = i18n.getFixedT(locale, 'translation', 'settings.codexCapabilities')
     assert.equal(t('global'), messages.settings.codexCapabilities.global)
+    assert.match(t('description'), /MCP/)
+    assert.doesNotMatch(t('description'), /Codex/)
+    assert.equal(t('codexRequired'), messages.settings.codexCapabilities.codexRequired)
+    assert.match(t('codexRequired'), /Codex/)
     assert.match(t('trustTitle', { name: 'Sample' }), /Sample/)
     assert.notEqual(t('importName', { name: 'Sample' }), t('unlink', { name: 'Sample' }))
     assert.notEqual(t('changed'), t('linked'))
   }
   assert.equal(i18n.t('settings.codexCapabilities.global', { lng: 'it-IT' }), messagesByLocale['zh-CN'].settings.codexCapabilities.global)
+  assert.equal(i18n.t('settings.codexCapabilities.codexRequired', { lng: 'it-IT' }),
+    messagesByLocale['zh-CN'].settings.codexCapabilities.codexRequired)
 })
 
 test('computer permissions distinguish macOS access from task approval in every locale', async () => {

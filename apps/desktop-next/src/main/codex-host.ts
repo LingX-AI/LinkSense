@@ -39,11 +39,14 @@ export class CodexHostClient {
     this.env = env
   }
 
+  get available(): boolean {
+    return Boolean(this.env.LINKSENSE_CODEX_BIN) || this.env.LINKSENSE_MANAGED_CLIS !== '1'
+  }
+
   private start(): Promise<void> {
     if (this.ready) return this.ready
+    if (!this.available) return Promise.reject(new Error('RUNTIME_UNAVAILABLE'))
     const nativeBinary = this.env.LINKSENSE_CODEX_BIN
-    if (!nativeBinary && this.env.LINKSENSE_MANAGED_CLIS === '1')
-      return Promise.reject(new Error('RUNTIME_UNAVAILABLE'))
     const generation = ++this.generation
     this.ready = new Promise<void>((resolve, reject) => {
       const codexBin = nativeBinary

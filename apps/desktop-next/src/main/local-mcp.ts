@@ -89,6 +89,7 @@ async function servers(file: string): Promise<Record<string, unknown>> {
 }
 
 const fileFor = (paths: McpPaths) => path.join(paths.dataDir, 'mcp-links.json')
+const privateConfig = (paths: McpPaths) => path.join(codexHomePath(paths.dataDir), 'config.toml')
 const idOf = (ref: Pick<Link, 'source' | 'name'>) => 'mcp:' + ref.source + ':' + ref.name
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -99,11 +100,13 @@ async function references(paths: McpPaths): Promise<Link[]> {
 
 export async function listMcpSources(paths: CapabilityPaths, native: Set<string>) {
   const links = await references(paths)
+  const local = await servers(privateConfig(paths)).catch(() => null)
+  const reserved = new Set([...native, ...Object.keys(local ?? {})])
   const previous = new Map(links.map(link => [idOf(link), link]))
-  const claimed = new Set([...native, ...links.map(link => link.name)])
+  const claimed = new Set([...reserved, ...links.map(link => link.name)])
   const candidates = new Map<string, Link>()
   const items: CodexMcpServerSummary[] = []
-  let incomplete = false
+  let incomplete = local === null
   const locations = files(paths)
   const results = await Promise.allSettled(source.options.map(key => servers(locations[key])))
   for (const [index, result] of results.entries()) {
@@ -117,7 +120,7 @@ export async function listMcpSources(paths: CapabilityPaths, native: Set<string>
       previous.delete(id)
       const server = normalize(value)
       const state = current
-        ? current.digest === entry.digest && server && !native.has(name) ? 'linked' : 'changed'
+        ? current.digest === entry.digest && server && !reserved.has(name) ? 'linked' : 'changed'
         : !server ? 'unsupported' : claimed.has(name) ? 'conflict' : 'available'
       if (state === 'available' || state === 'changed') candidates.set(id, entry)
       items.push({
@@ -149,7 +152,7 @@ export async function changeMcpLink(paths: CapabilityPaths, id: string, change: 
     const { candidate } = change
     const { name, source } = candidate
     const current = (await servers(files(paths)[source]))[name]
-    const local = await servers(path.join(codexHomePath(paths.dataDir), 'config.toml'))
+    const local = await servers(privateConfig(paths))
     const sameId = links.some(link => idOf(link) === id)
     const nameConflict = links.some(link => link.name === name && idOf(link) !== id)
     if (!normalize(current) || candidate.digest !== digest(current) || idOf(candidate) !== id ||
@@ -173,7 +176,7 @@ export async function changeMcpLink(paths: CapabilityPaths, id: string, change: 
 export async function mcpConfigForSession(paths: McpPaths): Promise<Record<string, ServerConfig>> {
   const links = (await references(paths).catch(() => [])).filter(link => link.enabled)
   if (!links.length) return {}
-  const local = await servers(path.join(codexHomePath(paths.dataDir), 'config.toml')).catch(() => null)
+  const local = await servers(privateConfig(paths)).catch(() => null)
   if (!local) return {}
   const config: Record<string, ServerConfig> = {}
   const locations = files(paths)
