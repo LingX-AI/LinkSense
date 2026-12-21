@@ -128,10 +128,11 @@ try {
   }, task.id)
   await delay(300)
   await page.evaluate(taskId => {
-    window.linksense.onPermissionRequest(async ({ task_id, details }) =>
-      task_id === taskId && details?.tool?.server === 'linksense_browser'
+    window.linksense.onPermissionRequest(({ task_id, details }, respond) => {
+      void respond(task_id === taskId && details?.tool?.server === 'linksense_browser'
         ? { option_id: 'allow' }
         : { option_id: 'deny' })
+    })
   }, task.id)
   await page.evaluate(({ taskId }) => window.linksense.request('chat.send', {
     task_id: taskId, agent: 'codex', text: 'Search for 花生十三415 using the built-in browser',

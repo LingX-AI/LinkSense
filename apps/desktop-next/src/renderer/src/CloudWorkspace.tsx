@@ -1510,8 +1510,8 @@ export function CloudWorkspace({
                       busy={transcript.busy}
                       permission={null}
                       elicitation={null}
-                      onPermission={() => undefined}
-                      onElicitation={() => undefined}
+                      onPermission={async () => false}
+                      onElicitation={async () => false}
                       editingMessage={null}
                       onEdit={() => undefined}
                       onCancelEdit={() => undefined}

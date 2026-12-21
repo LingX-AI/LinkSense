@@ -20,7 +20,7 @@ import type {
   ProjectFileReference,
 } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
-import type { PendingElicitation, PendingPermission } from './App'
+import type { PendingElicitation, PendingPermission } from './pendingApprovals'
 import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
 import { pendingRequestPresentation } from './pendingRequestPresentation'
@@ -51,8 +51,8 @@ interface Props {
   busy: boolean
   permission: PendingPermission | null
   elicitation: PendingElicitation | null
-  onPermission: (optionId: string | null) => void
-  onElicitation: (response: ElicitationResponse) => void
+  onPermission: (optionId: string | null) => Promise<boolean>
+  onElicitation: (response: ElicitationResponse) => Promise<boolean>
   editingMessage: Message | null
   onEdit: (message: Message) => void
   onCancelEdit: () => void

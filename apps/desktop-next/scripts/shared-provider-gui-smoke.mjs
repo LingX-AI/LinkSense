@@ -328,11 +328,12 @@ try {
     assert.equal(await input.innerText(), 'shared-provider-fixture-' + agent)
     await page.evaluate(taskId => {
       window.removeApproval?.()
-      window.removeApproval = window.linksense.onPermissionRequest(async ({ task_id, details }) =>
-        task_id === taskId && (details?.tool?.server === 'linksense_browser' || details?.tool?.name?.endsWith('browser_navigate') ||
+      window.removeApproval = window.linksense.onPermissionRequest(({ task_id, details }, respond) => {
+        void respond(task_id === taskId && (details?.tool?.server === 'linksense_browser' || details?.tool?.name?.endsWith('browser_navigate') ||
           /^(?:read|read_?file|file_read)$/i.test(details?.tool?.name ?? '') ||
           details?.command === 'printf shared-provider-tool-result-ai-sdk')
           ? { option_id: 'allow' } : { option_id: 'deny' })
+      })
     }, task.id)
     const send = page.locator('.composer-area .send')
     await send.waitFor()

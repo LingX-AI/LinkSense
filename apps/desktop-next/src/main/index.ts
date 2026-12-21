@@ -63,6 +63,8 @@ import {
 } from './local-model-relay'
 import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
+import { LocalApprovalRegistry } from './local-approval-registry'
+import { approvalResponseSchema, type ApprovalDelivery, type LocalApprovalKind } from '../shared/local-approval'
 import { CodexHostClient } from './codex-host'
 import { BrowserHost } from './browser-host'
 import { InAppBrowsers } from './in-app-browser'
@@ -164,7 +166,7 @@ let linkSense: LinkSenseAuthClient | null = null
 let linkSenseEditor: LinkSenseWebEditor | null = null
 let desktopHandoff: DesktopHandoff | null = null
 const createdLocalDrafts = new Set<string>()
-type LocalApprovalKind = 'permission' | 'elicitation'
+const localApprovals = new LocalApprovalRegistry()
 const approvalSubscribers = new Set<LocalApprovalKind>()
 const pendingLocalApprovals = new Map<string, {
   kind: LocalApprovalKind
@@ -772,29 +774,26 @@ function startCore(bash: string | null): CoreClient {
       return
     }
     let unsubscribe: (() => void) | undefined
-    const channel = 'core:' + kind + '-response'
+    let unregister = () => {}
     const cleanup = () => {
       unsubscribe?.()
-      ipcMain.off(channel, onResponse)
+      unregister()
       pendingRequests.delete(key)
       pendingLocalApprovals.delete(key)
       if (kind === 'permission') notifications?.resolve(key)
       if (taskId) desktopHandoff?.changed(taskId)
     }
-    const onResponse = (event: Electron.IpcMainEvent, payload: { key: string; result: unknown }) => {
-      if (!payload || payload.key !== key || !win || event.sender !== win.webContents ||
-          event.senderFrame !== win.webContents.mainFrame) return
+    unregister = localApprovals.register(kind, key, (result) => {
       cleanup()
       if (computer) {
-        const result = payload.result
         const allowed = generation === coreGeneration && result && typeof result === 'object' &&
           'option_id' in result && result.option_id === 'allow' &&
           browserHost.computer(taskId)?.allowOnce(computer)
         client.respond(id, { option_id: allowed ? 'allow' : 'deny' })
         return
       }
-      client.respond(id, payload.result ?? (kind === 'permission' ? { option_id: null } : { action: 'cancel' }))
-    }
+      client.respond(id, result ?? (kind === 'permission' ? { option_id: null } : { action: 'cancel' }))
+    })
     if (computer) {
       unsubscribe = browserHost.device.onBlock(() => {
         cleanup()
@@ -809,7 +808,6 @@ function startCore(bash: string | null): CoreClient {
     }
     pendingRequests.set(key, cleanup)
     pendingLocalApprovals.set(key, { kind, taskId, deliver })
-    ipcMain.on(channel, onResponse)
     deliver()
     if (kind === 'permission') notifications?.approval(key, taskId)
     if (taskId) desktopHandoff?.changed(taskId)
@@ -983,6 +981,15 @@ function showWindow(): void {
 
 nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
+})
+
+ipcMain.handle('core:approval-response', (event, payload: unknown): ApprovalDelivery => {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+    return { ok: false, reason: 'unavailable' }
+  }
+  const parsed = approvalResponseSchema.safeParse(payload)
+  if (!parsed.success) return { ok: false, reason: 'unavailable' }
+  return localApprovals.respond(parsed.data.kind, parsed.data.key, parsed.data.result)
 })
 
 ipcMain.on('core:approval-listen', (event, kind: unknown) => {

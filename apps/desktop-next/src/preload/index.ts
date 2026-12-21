@@ -21,6 +21,36 @@ import type {
   LinkSenseSiteStatus,
 } from '../shared/sites'
 import type { LinkSenseKnowledgeListInput } from '../shared/knowledge'
+import type { ApprovalDelivery, LocalApprovalKind } from '../shared/local-approval'
+
+function onApprovalRequest<Request, Response>(
+  kind: LocalApprovalKind,
+  fallback: Response,
+  cb: (req: Request, respond: (res: Response | null) => Promise<ApprovalDelivery>) => void,
+): () => void {
+  let active = true
+  const listener = (_e: Electron.IpcRendererEvent, msg: { key: string; params: Request }) => {
+    const respond = (res: Response | null): Promise<ApprovalDelivery> => {
+      if (!active) return Promise.resolve({ ok: false, reason: 'unavailable' })
+      return (ipcRenderer.invoke('core:approval-response', {
+        kind,
+        key: msg.key,
+        result: res ?? fallback,
+      }) as Promise<ApprovalDelivery>).catch(() => ({ ok: false, reason: 'unavailable' as const }))
+    }
+    try {
+      cb(msg.params, respond)
+    } catch {
+      void respond(null)
+    }
+  }
+  ipcRenderer.on('core:' + kind + '-request', listener)
+  ipcRenderer.send('core:approval-listen', kind)
+  return () => {
+    active = false
+    ipcRenderer.off('core:' + kind + '-request', listener)
+  }
+}
 
 const api: LinkSenseApi = {
   request<T>(method: string, params: unknown = {}): Promise<T> {
@@ -34,45 +64,15 @@ const api: LinkSenseApi = {
   },
 
   onPermissionRequest(cb) {
-    let active = true
-    const listener = (
-      _e: Electron.IpcRendererEvent,
-      msg: { key: string; params: PermissionRequest },
-    ) => {
-      void cb(msg.params)
-        .then((res: PermissionResponse | null) => res ?? { option_id: null })
-        .catch(() => ({ option_id: null }))
-        .then((result) => {
-          if (active) ipcRenderer.send('core:permission-response', { key: msg.key, result })
-        })
-    }
-    ipcRenderer.on('core:permission-request', listener)
-    ipcRenderer.send('core:approval-listen', 'permission')
-    return () => {
-      active = false
-      ipcRenderer.off('core:permission-request', listener)
-    }
+    return onApprovalRequest<PermissionRequest, PermissionResponse>(
+      'permission', { option_id: null }, cb,
+    )
   },
 
   onElicitationRequest(cb) {
-    let active = true
-    const listener = (
-      _e: Electron.IpcRendererEvent,
-      msg: { key: string; params: ElicitationRequest },
-    ) => {
-      void cb(msg.params)
-        .then((res: ElicitationResponse | null) => res ?? { action: 'cancel' })
-        .catch(() => ({ action: 'cancel' as const }))
-        .then((result) => {
-          if (active) ipcRenderer.send('core:elicitation-response', { key: msg.key, result })
-        })
-    }
-    ipcRenderer.on('core:elicitation-request', listener)
-    ipcRenderer.send('core:approval-listen', 'elicitation')
-    return () => {
-      active = false
-      ipcRenderer.off('core:elicitation-request', listener)
-    }
+    return onApprovalRequest<ElicitationRequest, ElicitationResponse>(
+      'elicitation', { action: 'cancel' }, cb,
+    )
   },
 
   onCoreExited(cb) {

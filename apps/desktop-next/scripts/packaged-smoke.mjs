@@ -238,11 +238,11 @@ try {
   // Only authorize this task's single navigation to the loopback fixture.
   await page.evaluate(({ id, url }) => {
     let used = false
-    window.linksense.onPermissionRequest(async ({ task_id, agent, details }) => {
+    window.linksense.onPermissionRequest(({ task_id, agent, details }, respond) => {
       const allow = !used && task_id === id && agent === 'codex' && details?.tool?.server === 'linksense_browser' &&
         details.tool.name === 'browser_navigate' && details.input?.url === url
       if (allow) used = true
-      return { option_id: allow ? 'allow' : 'deny' }
+      void respond({ option_id: allow ? 'allow' : 'deny' })
     })
   }, { id: task.id, url: browserUrl })
   await send(page, task.id, 1)

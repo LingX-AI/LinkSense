@@ -62,9 +62,10 @@ try {
   const task = await page.evaluate(() => window.linksense.request('task.create', { title: 'Quit during Browser Use', project_id: null }))
   await application.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('notifications:open-task', id), task.id)
   await page.evaluate(taskId => {
-    window.linksense.onPermissionRequest(async ({ task_id, details }) =>
-      task_id === taskId && details?.tool?.server === 'linksense_browser'
+    window.linksense.onPermissionRequest(({ task_id, details }, respond) => {
+      void respond(task_id === taskId && details?.tool?.server === 'linksense_browser'
         ? { option_id: 'allow' } : { option_id: 'deny' })
+    })
   }, task.id)
   await page.evaluate(taskId => window.linksense.request('chat.send', {
     task_id: taskId, agent: 'codex', text: 'Open the fixture page and wait for it to load.',

@@ -3,6 +3,7 @@
 import { harnessToolActivityKind } from '@linksense/shared/ai-harness'
 import type { PreviewData } from './spreadsheet'
 import type { AgentId, RuntimeProgress, RuntimeResult, RuntimeSummary } from './local-agents'
+import type { ApprovalDelivery } from './local-approval'
 
 export type { AgentId }
 export type ThemePreference = 'system' | 'light' | 'dark'
@@ -469,8 +470,15 @@ export interface CoreExit {
 export interface LinkSenseApi {
   request<T = unknown>(method: string, params?: unknown): Promise<T>
   onNotification(cb: (n: Notification) => void): () => void
-  onPermissionRequest(cb: (req: PermissionRequest) => Promise<PermissionResponse | null>): () => void
-  onElicitationRequest(cb: (req: ElicitationRequest) => Promise<ElicitationResponse | null>): () => void
+  /** `respond` delivers the decision to the core and resolves once it was accepted or rejected. */
+  onPermissionRequest(cb: (
+    req: PermissionRequest,
+    respond: (res: PermissionResponse | null) => Promise<ApprovalDelivery>,
+  ) => void): () => void
+  onElicitationRequest(cb: (
+    req: ElicitationRequest,
+    respond: (res: ElicitationResponse | null) => Promise<ApprovalDelivery>,
+  ) => void): () => void
   onCoreExited(cb: (exit: CoreExit) => void): () => void
   onOpenTask(cb: (taskId: string) => void): () => void
   pickDirectory(): Promise<string | null>

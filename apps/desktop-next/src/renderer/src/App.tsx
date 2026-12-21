@@ -20,13 +20,10 @@ import type {
   ChatDone,
   ChatStarted,
   ChatUpdate,
-  ElicitationRequest,
   ElicitationResponse,
   Message,
   LocalQueuedMessage,
   Part,
-  PermissionRequest,
-  PermissionResponse,
   Project,
   ProjectFileReference,
   Task,
@@ -110,16 +107,14 @@ import {
   type AgentConfigCategory,
 } from './newChatPreferences'
 import { useNextStepSuggestion } from './useNextStepSuggestion'
-
-export interface PendingPermission {
-  request: PermissionRequest
-  resolve: (res: PermissionResponse | null) => void
-}
-
-export interface PendingElicitation {
-  request: ElicitationRequest
-  resolve: (res: ElicitationResponse | null) => void
-}
+import {
+  deliverPending,
+  pendingForTask,
+  removePending,
+  trackPending,
+  type PendingElicitation,
+  type PendingPermission,
+} from './pendingApprovals'
 
 function basename(p: string): string {
   const parts = p.replace(/[\\/]+$/, '').split(/[\\/]/)
@@ -329,8 +324,8 @@ export function App() {
       }
       return { type: 'event' as const, kind: event.kind, data: event.data }
     }), [backgroundEvents, taskId])
-  const permission = permissions.find(p => p.request.task_id === taskId) ?? null
-  const elicitation = elicitations.find(p => p.request.task_id === taskId) ?? null
+  const permission = pendingForTask(permissions, taskId)
+  const elicitation = pendingForTask(elicitations, taskId)
   const [cancelling, setCancelling] = useState(false)
   const [editingMessage, setEditingMessage] = useState<Message | null>(null)
   const [unreadTasks, setUnreadTasks] = useState<Set<string>>(() => new Set())
@@ -397,16 +392,6 @@ export function App() {
       return next
     })
   }, [activeView, taskId, cloudOpen])
-  const setPermission = useCallback((pending: PendingPermission | null) => {
-    setPermissions(previous => pending
-      ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
-      : previous.filter((_, index) => index !== previous.findIndex(item => item.request.task_id === taskRef.current)))
-  }, [])
-  const setElicitation = useCallback((pending: PendingElicitation | null) => {
-    setElicitations(previous => pending
-      ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
-      : previous.filter((_, index) => index !== previous.findIndex(item => item.request.task_id === taskRef.current)))
-  }, [])
   const agentRef = useRef<AgentId | null>(null)
   const optimisticSequence = useRef(0)
   const bootstrapped = useRef(false)
@@ -782,8 +767,8 @@ export function App() {
         }
         case 'runtime.request.closed': {
           const id = (n.params as { request_id: string }).request_id
-          setPermissions(previous => previous.filter(p => p.request.request_id !== id))
-          setElicitations(previous => previous.filter(p => p.request.request_id !== id))
+          setPermissions(previous => removePending(previous, id))
+          setElicitations(previous => removePending(previous, id))
           return
         }
         case 'chat.queue.changed': {
@@ -903,18 +888,12 @@ export function App() {
       if (!listening || !touched) return
       for (const id of ids) if (!touched.has(id)) markTaskWorking(id, true)
     }).catch(fail)
-    const offPermission = window.linksense.onPermissionRequest(
-      (req) =>
-        new Promise<PermissionResponse | null>((resolve) => {
-          setPermission({ request: req, resolve })
-        }),
-    )
-    const offElicitation = window.linksense.onElicitationRequest(
-      (req) =>
-        new Promise<ElicitationResponse | null>((resolve) => {
-          setElicitation({ request: req, resolve })
-        }),
-    )
+    const offPermission = window.linksense.onPermissionRequest((req, respond) => {
+      setPermissions(previous => trackPending(previous, { request: req, respond }))
+    })
+    const offElicitation = window.linksense.onElicitationRequest((req, respond) => {
+      setElicitations(previous => trackPending(previous, { request: req, respond }))
+    })
     const offExit = window.linksense.onCoreExited((exit) => {
       receivedActivity = null
       flush()
@@ -934,7 +913,7 @@ export function App() {
       offExit()
     }
   }, [applyCommandEvent, bumpTask, fail, finishSourceSwitch, markTaskWorking, nextStepSuggestion.request,
-    refreshLocalQueue, setPermission, setElicitation])
+    refreshLocalQueue])
 
   const task = taskId
     ? (Object.values(tasksByProject)
@@ -1274,12 +1253,12 @@ export function App() {
         }
 
         if (permission && deletedIds.has(permission.request.task_id)) {
-          permission.resolve(null)
-          setPermission(null)
+          void permission.respond(null)
+          setPermissions(previous => removePending(previous, permission.request.request_id))
         }
         if (elicitation && deletedIds.has(elicitation.request.task_id)) {
-          elicitation.resolve({ action: 'cancel' })
-          setElicitation(null)
+          void elicitation.respond({ action: 'cancel' })
+          setElicitations(previous => removePending(previous, elicitation.request.request_id))
         }
         if (!selectedWillClose) return
         taskRef.current = null
@@ -1294,7 +1273,7 @@ export function App() {
         throw err
       }
     },
-    [elicitation, fail, openDraft, permission, replaceCurrentDestination, setPermission, setElicitation],
+    [elicitation, fail, openDraft, permission, replaceCurrentDestination],
   )
 
   const deleteTask = useCallback(
@@ -1328,12 +1307,12 @@ export function App() {
         composerDrafts.current.delete(id)
         threadPositions.current.delete(id)
         if (permission?.request.task_id === id) {
-          permission.resolve(null)
-          setPermission(null)
+          void permission.respond(null)
+          setPermissions(previous => removePending(previous, permission.request.request_id))
         }
         if (elicitation?.request.task_id === id) {
-          elicitation.resolve({ action: 'cancel' })
-          setElicitation(null)
+          void elicitation.respond({ action: 'cancel' })
+          setElicitations(previous => removePending(previous, elicitation.request.request_id))
         }
         if (!selectedWillClose) return
         taskRef.current = null
@@ -1348,7 +1327,7 @@ export function App() {
         throw err
       }
     },
-    [elicitation, fail, markTaskWorking, openDraft, permission, replaceCurrentDestination, setPermission, setElicitation],
+    [elicitation, fail, markTaskWorking, openDraft, permission, replaceCurrentDestination],
   )
 
 
@@ -1620,18 +1599,18 @@ export function App() {
     if (!taskId || cancelling) return
     setCancelling(true)
     if (permission) {
-      permission.resolve(null)
-      setPermission(null)
+      void permission.respond(null)
+      setPermissions(previous => removePending(previous, permission.request.request_id))
     }
     if (elicitation) {
-      elicitation.resolve({ action: 'cancel' })
-      setElicitation(null)
+      void elicitation.respond({ action: 'cancel' })
+      setElicitations(previous => removePending(previous, elicitation.request.request_id))
     }
     request('chat.cancel', { task_id: taskId }).catch((err) => {
       setCancelling(false)
       fail(err)
     })
-  }, [taskId, cancelling, elicitation, permission, fail, setPermission, setElicitation])
+  }, [taskId, cancelling, elicitation, permission, fail])
 
   const setConfig = useCallback(
     async (target: AgentId, configId: string, value: string | boolean) => {
@@ -1698,17 +1677,23 @@ export function App() {
   }, [agent, configs, draft, setConfig, taskId])
 
   const resolvePermission = useCallback(
-    (optionId: string | null) => {
-      permission?.resolve({ option_id: optionId })
-      setPermissions(previous => previous.filter(item => item !== permission))
+    async (optionId: string | null): Promise<boolean> => {
+      if (!permission) return false
+      const delivery = await deliverPending(permission, { option_id: optionId })
+      if (!delivery.ok) return false
+      setPermissions(previous => removePending(previous, permission.request.request_id))
+      return true
     },
     [permission],
   )
 
   const resolveElicitation = useCallback(
-    (response: ElicitationResponse) => {
-      elicitation?.resolve(response)
-      setElicitations(previous => previous.filter(item => item !== elicitation))
+    async (response: ElicitationResponse): Promise<boolean> => {
+      if (!elicitation) return false
+      const delivery = await deliverPending(elicitation, response)
+      if (!delivery.ok) return false
+      setElicitations(previous => removePending(previous, elicitation.request.request_id))
+      return true
     },
     [elicitation],
   )
