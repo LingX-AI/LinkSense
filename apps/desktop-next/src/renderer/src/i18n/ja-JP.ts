@@ -561,6 +561,7 @@ export const jaJP: Messages = {
     working: '{{title}} を実行中',
     chatItemActions: 'チャット {{title}} の操作',
     projectItemActions: 'プロジェクト {{name}} の操作',
+    startProjectChat: 'このプロジェクトで新しいチャットを開始 · {{name}}',
     newProjectChat: '{{name}} で新しいチャットを開始',
   },
   leaveForm: {

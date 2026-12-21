@@ -43,7 +43,8 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
       action: () => onTask(item),
     })),
     ...matchingProjects.slice(0, limit).map(project => ({
-      value: 'project:' + project.id, label: project.name, icon: <Folder size={15} />,
+      value: 'project:' + project.id, label: t('nav.startProjectChat', { name: project.name }),
+      icon: <Folder size={15} />,
       hint: project.path, action: () => onProject(project.id),
     })),
     ...navigation

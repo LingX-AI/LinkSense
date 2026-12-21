@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useR
 import { useTranslation } from 'react-i18next'
 import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
 import { ApplicationList } from './ApplicationList'
+import type { CapabilityTab } from './appHistory'
 import { cloudAccount } from './useCloudHistory'
 import { cloudSkills, type CloudResource } from './cloudResources'
 import type { LinkSenseApplication } from '../../shared/applications'
@@ -16,12 +17,13 @@ import { errorMessage as message, formatBytes, formatDate } from './format'
 import { BlocksIcon, GlobeIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
 
 interface Props {
+  tab: CapabilityTab
+  onTabChange: (tab: CapabilityTab) => void
   onOpenSettings: () => void
   onOpenCloudTask?: (conversationId: string) => void
   onUseInCloud?: (resource: CloudResource) => void
 }
 
-type Tab = 'applications' | 'sites' | 'installed' | 'marketplace'
 type TypeFilter = 'all' | CapabilityType
 type SiteFilter = 'all' | LinkSenseSiteStatus
 
@@ -50,10 +52,9 @@ export function CapabilitySummary({ item, badges }: {
   )
 }
 
-export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud }: Props) {
+export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloudTask, onUseInCloud }: Props) {
   const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<LinkSenseConnectionState | null>(null)
-  const [tab, setTab] = useState<Tab>('applications')
   const [type, setType] = useState<TypeFilter>('all')
   const [siteStatus, setSiteStatus] = useState<SiteFilter>('all')
   const [search, setSearch] = useState('')
@@ -245,7 +246,7 @@ export function CapabilitiesPage({ onOpenSettings, onOpenCloudTask, onUseInCloud
                     setSearch('')
                     setConfirmingSite(null)
                     setLoading(true)
-                    setTab(value)
+                    onTabChange(value)
                   }}
                 >
                   {value === 'sites' ? t('nav.websites') : t(`resourceActions.${value}`)}

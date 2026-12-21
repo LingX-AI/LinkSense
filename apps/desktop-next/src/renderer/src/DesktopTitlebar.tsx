@@ -70,6 +70,7 @@ export function SidebarTitlebar({ open, onClose, navigation }: {
 
 interface Props {
   title: string
+  pageHeading?: boolean
   sidebarOpen: boolean
   onOpenSidebar: () => void
   navigation?: TitlebarNavigation
@@ -79,7 +80,7 @@ interface Props {
   actions?: ReactNode
 }
 
-export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, navigation, onRename, renameKey, mode, actions }: Props) {
+export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar, navigation, onRename, renameKey, mode, actions }: Props) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
@@ -170,7 +171,8 @@ export function DesktopTitlebar({ title, sidebarOpen, onOpenSidebar, navigation,
         </button>
       )}
       {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
-      <div className={`main-title${editing ? ' is-editing' : ''}`}>
+      <div className={`main-title${editing ? ' is-editing' : ''}`}
+        role={pageHeading ? 'heading' : undefined} aria-level={pageHeading ? 1 : undefined}>
         {editing ? (
           <span className="main-title-edit">
             <input

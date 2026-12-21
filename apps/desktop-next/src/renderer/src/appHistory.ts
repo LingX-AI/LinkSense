@@ -1,11 +1,13 @@
 export type AppHistoryPage = 'capabilities' | 'automations' | 'knowledge'
 
+export type CapabilityTab = 'applications' | 'sites' | 'installed' | 'marketplace'
+
 export type AppHistoryDestination =
   | { kind: 'local-task'; taskId: string }
   | { kind: 'local-new'; projectId: string | null }
   | { kind: 'cloud'; conversationId: string | null }
   | { kind: 'settings' }
-  | { kind: 'page'; view: AppHistoryPage }
+  | { kind: 'page'; view: AppHistoryPage; tab?: CapabilityTab }
 
 export interface AppHistory {
   readonly entries: readonly AppHistoryDestination[]
@@ -20,7 +22,8 @@ export function destinationKey(destination: AppHistoryDestination): string {
     case 'local-new': return `local-new:${destination.projectId ?? ''}`
     case 'cloud': return `cloud:${destination.conversationId ?? ''}`
     case 'settings': return 'settings'
-    case 'page': return `page:${destination.view}`
+    case 'page': return destination.view === 'capabilities'
+      ? `page:capabilities:${destination.tab ?? 'applications'}` : `page:${destination.view}`
   }
 }
 

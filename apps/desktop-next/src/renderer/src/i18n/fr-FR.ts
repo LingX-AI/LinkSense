@@ -561,6 +561,7 @@ export const frFR: Messages = {
     working: '{{title}} est en cours d’exécution',
     chatItemActions: 'Actions du chat {{title}}',
     projectItemActions: 'Actions du projet {{name}}',
+    startProjectChat: 'Nouvelle discussion dans ce projet · {{name}}',
     newProjectChat: 'Nouveau chat dans {{name}}',
   },
   leaveForm: {

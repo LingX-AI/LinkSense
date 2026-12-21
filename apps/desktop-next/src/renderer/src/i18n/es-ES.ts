@@ -561,6 +561,7 @@ export const esES: Messages = {
     working: '{{title}} está trabajando',
     chatItemActions: 'Acciones del chat {{title}}',
     projectItemActions: 'Acciones del proyecto {{name}}',
+    startProjectChat: 'Nuevo chat en este proyecto · {{name}}',
     newProjectChat: 'Nuevo chat en {{name}}',
   },
   leaveForm: {

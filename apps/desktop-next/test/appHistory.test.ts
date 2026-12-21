@@ -52,3 +52,16 @@ test('history skips destinations whose resources are no longer available', () =>
   assert.deepEqual(step.destination, localTask('kept'))
   assert.equal(step.history.index, 0)
 })
+
+test('returning from a related task restores the selected resource tab for that visit', () => {
+  const page = { kind: 'page', view: 'capabilities' } as const
+  const sites = { ...page, tab: 'sites' } as const
+  let history = replaceAppHistory(pushAppHistory(emptyAppHistory, page), sites)
+  history = pushAppHistory(history, { kind: 'cloud', conversationId: 'site-task' })
+  history = pushAppHistory(history, page)
+  const task = findAppHistoryStep(history, -1)
+  assert.ok(task)
+  assert.deepEqual(findAppHistoryStep(task.history, -1)?.destination, sites)
+  assert.deepEqual(findAppHistoryStep(task.history, 1)?.destination, page)
+  assert.equal(destinationKey(page), destinationKey({ ...page, tab: 'applications' }))
+})

@@ -560,6 +560,7 @@ export const enUS = {
     working: '{{title}} is working',
     chatItemActions: 'Actions for chat {{title}}',
     projectItemActions: 'Actions for project {{name}}',
+    startProjectChat: 'New chat in this project · {{name}}',
     newProjectChat: 'New chat in {{name}}',
   },
   leaveForm: {

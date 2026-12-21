@@ -98,14 +98,16 @@ try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(9000)
   await page.locator('.task-welcome').waitFor()
-  await page.evaluate(async ({ models, port, apiKey, folder }) => {
+  const project = await page.evaluate(async ({ models, port, apiKey, folder }) => {
     localStorage.setItem('linksense.language', 'en-US')
+    // This fixture counts requests from the active turn and side chat.
+    localStorage.setItem('linksense.next-step-suggestions', 'false')
     await window.linksense.saveModelProviders({
       activeId: 'fixture',
       providers: [{ id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
         apiKey, defaultModel: models[0].id, models }],
     })
-    await window.linksense.request('project.create', { name: 'Fixture project', path: folder })
+    return window.linksense.request('project.create', { name: 'Fixture project', path: folder })
   }, { models: fixture, port: server.address().port, apiKey: fixtureKey, folder: directory })
   await page.reload()
   const sidebar = page.locator('.sidebar')
@@ -116,6 +118,12 @@ try {
   await preference.selectOption('queue')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'queue')
   await page.getByRole('button', { name: 'Back to app', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+k')
+  const finder = page.locator('.task-finder')
+  await finder.getByRole('combobox').fill('Fixture project')
+  await finder.getByRole('option', { name: /New chat in this project · Fixture project/ }).click()
+  await finder.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => localStorage.getItem('linksense.new-chat.project')), project.id)
   await page.getByRole('button', { name: 'New chat in Fixture project', exact: true }).click()
   const input = page.locator('.composer-area .composer-command-input [role="textbox"]')
   const modelButton = page.locator('.pill-model')
@@ -256,6 +264,7 @@ try {
   await modelButton.filter({ hasText: 'Fixture DeepSeek' }).waitFor()
   await controls.getByText('Fixture DeepSeek · Fixture', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
+  await page.locator('.pill-model:focus').waitFor()
   await input.fill('Test the current turn @sam')
   const firstMentions = page.getByRole('listbox', { name: 'Workspace file mentions' })
   await firstMentions.getByRole('option', { selected: true }).filter({ hasText: 'samples' }).waitFor()
@@ -291,12 +300,13 @@ try {
 
   assert.ok(await permission.isEnabled(), 'An active turn must leave permissions selectable')
   await permission.click()
-  await page.getByText('Applies from the next turn', { exact: true }).waitFor()
+  await page.getByText('Applies next turn', { exact: true }).waitFor()
   const permissionModes = page.getByRole('menuitemradio')
-  assert.deepEqual(await permissionModes.allTextContents(), ['Read only', 'Ask for approval', 'Full access'])
+  assert.deepEqual(await permissionModes.locator('.popover-item-label').allTextContents(), ['Read only', 'Ask for approval', 'Full access'])
   assert.equal(await page.getByRole('menuitemradio', { name: 'Ask for approval', exact: true }).getAttribute('aria-checked'), 'true')
-  await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).click()
-  await permission.filter({ hasText: 'Read only' }).waitFor()
+  await page.getByRole('menuitemradio', { name: /^Read only/ }).click()
+  await page.getByText('This turn · Ask for approval / Next turn · Read only', { exact: true }).waitFor()
+  assert.equal(await permission.locator('.pill-label').textContent(), 'Ask for approval')
   await permission.click()
   await page.getByRole('menuitemradio', { name: 'Full access', exact: true }).click()
   await permission.filter({ hasText: 'Full access' }).waitFor()
@@ -331,14 +341,16 @@ try {
       const diameter = element.querySelector('.nav-working-spinner').offsetWidth
       const box = element.getBoundingClientRect()
       const ringRight = box.left + (box.width + diameter) / 2
-      const menu = row.querySelector('.nav-more').getBoundingClientRect()
+      const menu = row.querySelector('.nav-actions .nav-more').getBoundingClientRect()
+      const quickDelete = row.querySelector('.nav-quick-delete').getBoundingClientRect()
       return {
         diameter,
         rightGap: Math.round(row.getBoundingClientRect().right - ringRight),
         ringCenter: Math.round(box.left + box.width / 2),
         menuCenter: Math.round(menu.left + menu.width / 2),
         menuCoversRing: menu.left <= ringRight - diameter && menu.right >= ringRight,
-        itemPaddingRight: parseFloat(getComputedStyle(row.querySelector('.nav-item')).paddingRight),
+        actionsFit: quickDelete.right <= menu.left &&
+          row.getBoundingClientRect().right - quickDelete.left <= parseFloat(getComputedStyle(row.querySelector('.nav-item')).paddingRight),
       }
     })
     const normal = await layout()
@@ -346,14 +358,14 @@ try {
     assert.equal(normal.rightGap + normal.diameter / 2, 22, 'The running ring shares the right-hand status slot')
     assert.equal(normal.menuCenter, normal.ringCenter, 'The action button shares the running ring slot')
     assert.ok(normal.menuCoversRing, 'The action button covers the running ring')
-    assert.equal(normal.itemPaddingRight, 34, 'Running tasks do not reserve a separate action slot')
+    assert.ok(normal.actionsFit, 'Quick delete and the menu fit in the reserved space without overlapping')
     await row.locator('.nav-item').hover()
     assert.deepEqual(await layout(), normal, 'Showing the row actions keeps the running ring in place')
     await delay(180)
     assert.equal(await status.evaluate(element => getComputedStyle(element).opacity), '0',
       'The action button replaces the visible running ring on hover')
   }
-  await recent.locator('.nav-more').click()
+  await recent.locator('.nav-actions .nav-more').click()
   const renameAction = page.getByRole('menuitem', { name: 'Rename', exact: true })
   await renameAction.waitFor()
   await page.keyboard.press('Escape')
@@ -414,7 +426,7 @@ try {
     }))
     await nativeWindow.evaluate((win, size) => win.setSize(...size), size)
   }
-  await page.getByRole('button', { name: 'Knowledge', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'Resource library', exact: true }).click()
   finishFirstReply.resolve()
   await recent.locator('.nav-unread').waitFor()
   assert.equal(await recent.evaluate(row => {
@@ -454,8 +466,9 @@ try {
   await stop.waitFor()
   // The current read-only turn cannot be steered even if the next turn can.
   await permission.click()
-  await page.getByRole('menuitemradio', { name: 'Full access', exact: true }).click()
-  await permission.filter({ hasText: 'Full access' }).waitFor()
+  await page.getByRole('menuitemradio', { name: /^Full access/ }).click()
+  await page.getByText('This turn · Read only / Next turn · Full access', { exact: true }).waitFor()
+  assert.equal(await permission.locator('.pill-label').textContent(), 'Read only')
   await input.fill('Read-only follow-up')
   await page.getByRole('button', { name: 'Send options', exact: true }).click()
   assert.ok(await page.getByRole('menuitem', { name: /^Guide the current turn/ }).isDisabled())
@@ -477,6 +490,7 @@ try {
   await shortcuts.focus()
   await page.keyboard.press('Escape')
   await stop.waitFor({ state: 'detached' })
+  await permission.filter({ hasText: 'Full access' }).waitFor()
   assert.equal(calls.length, 4, 'Stopping must not send another model request')
 
   const response = page.locator('.msg-assistant .md').filter({ hasText: 'Next turn complete' })

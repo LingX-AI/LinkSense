@@ -40,8 +40,10 @@ test('application editors bind validated IDs to the active account and reject ex
 test('desktop exposes the Web personal settings in the same order and keeps admin pages out', async () => {
   const { personalSettings, desktopSettings, settingsIcons } = await import('../src/renderer/src/settingsCatalog.ts')
   const { readFile } = await import('node:fs/promises')
-  const shell = await readFile(new URL('../../web/src/components/shell/settings-shell.tsx', import.meta.url), 'utf8')
-  const personal = shell.split('const personalSettingsItems')[1].split('const administratorItems')[0]
+  // Windows desktop CI installs only Desktop dependencies, so read the Web catalog without importing React.
+  const catalog = await readFile(new URL('../../web/src/components/shell/settings-navigation-items.ts', import.meta.url), 'utf8')
+  const personal = catalog.match(/const personalSettingsItems\b[^=]*=\s*\[([\s\S]*?)^\]/m)?.[1]
+  assert.ok(personal, 'Web personal settings catalog')
   const routes = [...personal.matchAll(/to: "([^"]+)"/g)].map(match => match[1])
   assert.deepEqual(personalSettings.map(key => key === 'appearance' ? '/settings/appearance'
     : linkSenseEditorPath(key).split('?')[0]), routes)

@@ -561,6 +561,7 @@ export const zhCN: Messages = {
     working: '{{title}} 正在工作',
     chatItemActions: '对话 {{title}} 的操作',
     projectItemActions: '项目 {{name}} 的操作',
+    startProjectChat: '在此项目新建会话 · {{name}}',
     newProjectChat: '在 {{name}} 中新建会话',
   },
   leaveForm: {

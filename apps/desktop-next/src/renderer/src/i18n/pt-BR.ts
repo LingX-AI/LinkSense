@@ -561,6 +561,7 @@ export const ptBR: Messages = {
     working: '{{title}} está trabalhando',
     chatItemActions: 'Ações do chat {{title}}',
     projectItemActions: 'Ações do projeto {{name}}',
+    startProjectChat: 'Nova conversa neste projeto · {{name}}',
     newProjectChat: 'Novo chat em {{name}}',
   },
   leaveForm: {

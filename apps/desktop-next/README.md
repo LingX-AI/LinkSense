@@ -229,10 +229,10 @@ after building to exercise this flow with an isolated home and local MCP fixture
 - The task review panel can browse a local task's attached folder one directory at a time.
   Hidden files, links and build directories are excluded. Each listing scans
   up to 1,024 entries and displays up to 200. Cloud tasks only show their own
-  output files and activity. Previewing a file does not attach it to a prompt.
+  output files and changes. Previewing a file does not attach it to a prompt.
 - Cmd/Ctrl+K finds tasks, projects and destinations even with the sidebar hidden.
-  Selecting a project in a new local draft sets its folder. Cmd/Ctrl+Shift+I
-  opens models, Cmd/Ctrl+Shift+E focuses effort when supported, and Cmd/Ctrl+/
+  Choosing a project starts a new local chat there and makes it the default project.
+  Cmd/Ctrl+Shift+I opens models, Cmd/Ctrl+Shift+E focuses effort when supported, and Cmd/Ctrl+/
   shows the shortcuts.
 - Isolated `CODEX_HOME` and runtime home under the desktop userData directory.
 - LinkSense instance validation, minimum desktop version check, PKCE login, and

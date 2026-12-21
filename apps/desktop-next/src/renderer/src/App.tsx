@@ -925,6 +925,8 @@ export function App() {
         .find((t) => t.id === taskId) ?? null)
     : null
   const draft = !task || isDraft(task)
+  const entry = appHistory.entries[appHistory.index]
+  const capabilityTab = entry?.kind === 'page' && entry.view === 'capabilities' ? entry.tab ?? 'applications' : 'applications'
   const currentDestinationRef = useRef<AppHistoryDestination | null>(null)
   useLayoutEffect(() => {
     currentDestinationRef.current = activeView === 'settings'
@@ -935,8 +937,10 @@ export function App() {
           : draft
             ? { kind: 'local-new', projectId: task?.project_id ?? null }
             : taskId ? { kind: 'local-task', taskId } : null
-        : { kind: 'page', view: activeView }
-  }, [activeView, cloudOpen, cloudTaskId, draft, task, taskId])
+        : activeView === 'capabilities'
+          ? { kind: 'page', view: activeView, tab: capabilityTab }
+          : { kind: 'page', view: activeView }
+  }, [activeView, capabilityTab, cloudOpen, cloudTaskId, draft, task, taskId])
   const publishHistory = useCallback((next: AppHistory) => {
     if (next === historyRef.current) return
     historyRef.current = next
@@ -1213,7 +1217,7 @@ export function App() {
       if (location === 'cloud') {
         if (!account) return
         const updated = await window.linksense.linksenseCloudSetPinned(id, pinned, account)
-        cloudHistory.updateSummary(id, { pinned_at: updated.pinned_at ?? null })
+        cloudHistory.updatePinned(id, updated.pinned_at ?? null)
         return
       }
       const updated = await request<Task>('task.set_pinned', { task_id: id, pinned })
@@ -1229,7 +1233,7 @@ export function App() {
     } catch (err) {
       fail(err)
     }
-  }, [account, cloudHistory.updateSummary, fail])
+  }, [account, cloudHistory.updatePinned, fail])
 
   const persistAutomaticTitle = async (id: string, title: string, expectedTitle: string): Promise<void> => {
     const renamed = await request<Task>('task.rename', { task_id: id, title, expected_title: expectedTitle })
@@ -2099,6 +2103,7 @@ export function App() {
   const mainTitlebar = (
     <DesktopTitlebar
       title={mainTitle}
+      pageHeading={activeView !== 'chat' && activeView !== 'settings'}
       renameKey={taskId ?? 'none'}
       onRename={activeView === 'chat' && task && !draft ? async nextTitle => {
         await saveChatTitle({ location: 'local', id: task.id, title: task.title }, nextTitle)
@@ -2266,6 +2271,12 @@ export function App() {
           <>
             <CapabilitiesPage
               key={account ?? 'signed-out'}
+              tab={capabilityTab}
+              onTabChange={tab => {
+                const page = { kind: 'page', view: 'capabilities', tab } as const
+                if (entry) replaceCurrentDestination(page)
+                else publishHistory(pushAppHistory(emptyAppHistory, page))
+              }}
               onOpenCloudTask={openCloud}
               onUseInCloud={useInCloud}
               onOpenSettings={openConnectionSettings}
