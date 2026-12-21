@@ -1925,7 +1925,7 @@ describe("LinkSense application", () => {
     )
     expect(
       await within(sidebar).findByText(conversations[0]!.title)
-    ).toHaveClass("font-normal", "text-[length:var(--app-font-13)]")
+    ).toHaveClass("font-normal", "text-[length:var(--app-ui-font-size)]")
     expect(sidebar.querySelector("time")).toBeNull()
 
     const accountTrigger = within(sidebar).getByRole("button", {

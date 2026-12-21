@@ -29,7 +29,7 @@ export function SidebarTaskSection({
           id={titleId}
           className="min-w-0 flex-1 text-xs leading-[var(--app-line-18)] font-normal"
         >
-          <CollapsibleTrigger className="group/section-trigger flex h-7 w-full items-center gap-1.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [@media(hover:none)]:h-10">
+          <CollapsibleTrigger className="group/section-trigger flex h-7 w-full items-center gap-1.5 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [@media(hover:none)]:h-10">
             <span className="truncate">{label}</span>
             <DesignIcon
               name="chevron-down"

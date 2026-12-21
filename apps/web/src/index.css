@@ -1403,14 +1403,26 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
   }
 }
 
+.sidebar-primary-navigation,
+.sidebar-conversation-region {
+  --app-sidebar-row-height: 32px;
+}
+
+@media (pointer: coarse) {
+  .sidebar-primary-navigation,
+  .sidebar-conversation-region {
+    --app-sidebar-row-height: 40px;
+  }
+}
+
 .sidebar-link,
 .sidebar-conversation-link {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  border-radius: 8px;
-  padding: 0 8px;
+  border-radius: 6px;
+  padding: 6px 8px;
   font-size: var(--app-ui-font-size);
   line-height: var(--app-ui-compact-line-height);
   text-decoration: none;
@@ -1427,7 +1439,7 @@ html[data-desktop-platform="darwin"] .app-shell .conversation-top-bar {
 
 .sidebar-conversation-link {
   min-height: var(--app-sidebar-row-height);
-  padding: 0 8px;
+  padding: 6px 8px;
   color: var(--app-text);
   transition: none;
 }
