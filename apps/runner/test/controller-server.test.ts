@@ -434,6 +434,39 @@ describe("controller authentication and routing", () => {
     await server.close()
   })
 
+  it("re-evaluates durable harness readiness on each health check", async () => {
+    let durableHarness:
+      | { status: "unavailable" }
+      | { status: "ready"; deploymentId: string; agentIds: readonly string[] } = {
+      status: "unavailable",
+    }
+    const { server } = await createServer({ durableHarness: () => durableHarness })
+    const first = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: `Bearer ${secret}` },
+    })
+    expect(first.json()).toMatchObject({ durable_harness: { status: "unavailable" } })
+    durableHarness = {
+      status: "ready",
+      deploymentId: "linksense-harness-v1",
+      agentIds: ["linksense-ai-sdk-v1"],
+    }
+    const second = await server.inject({
+      method: "GET",
+      url: "/health/ready",
+      headers: { authorization: `Bearer ${secret}` },
+    })
+    expect(second.json()).toMatchObject({
+      durable_harness: {
+        status: "ready",
+        deploymentId: "linksense-harness-v1",
+        agentIds: ["linksense-ai-sdk-v1"],
+      },
+    })
+    await server.close()
+  })
+
   it("does not expose Workflow control or flow endpoints to public or worker callers", async () => {
     const { server } = await createServer()
     const flow = "/.well-known/harness-agent/v1/flow"
@@ -1502,7 +1535,7 @@ async function createServer(
     requestError?: Error
     knowledgeSearchTimeoutMs?: number
     modelCatalog?: ReturnType<WorkerManager["getModelCatalog"]>
-    durableHarness?: import("../src/controller/server.js").DurableHarnessControllerHealth
+    durableHarness?: import("../src/controller/server.js").DurableHarnessHealthSource
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-controller-server-"))

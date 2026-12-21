@@ -147,46 +147,76 @@ async function startController(config: RunnerConfig): Promise<void> {
   )
   let supervisor: import("./controller/harness-supervisor.js").HarnessSupervisor | undefined
   let durableHarness: import("./controller/server.js").DurableHarnessControllerHealth = {
-    status: "disabled",
+    status: supervisorConfigured ? "unavailable" : "disabled",
   }
-  if (supervisorConfigured) {
-    const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] =
-      await Promise.all([
+  let supervisorStopped = false
+  let supervisorStarting = false
+  let supervisorRetryTimer: ReturnType<typeof setTimeout> | undefined
+  const supervisorSettings = supervisorConfigured
+    ? (await import("./controller/harness-supervisor.js")).loadSupervisorSettingsFromEnv(
+        supervisorEnv,
+      )
+    : undefined
+  const scheduleSupervisorRetry = () => {
+    if (supervisorStopped || supervisorRetryTimer) return
+    supervisorRetryTimer = setTimeout(() => {
+      supervisorRetryTimer = undefined
+      void initializeSupervisor()
+    }, 5_000)
+    supervisorRetryTimer.unref?.()
+  }
+  const initializeSupervisor = async () => {
+    if (!supervisorSettings || supervisor || supervisorStopped || supervisorStarting) return
+    supervisorStarting = true
+    try {
+      const [{ HarnessSupervisor }, { HarnessBindingHttpClient }] = await Promise.all([
         import("./controller/harness-supervisor.js"),
         import("./harness/binding-client.js"),
       ])
-    const supervisorSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
-    if (supervisorSettings) {
-      try {
-        supervisor = await HarnessSupervisor.create({
-          logger,
-          bindingClient: new HarnessBindingHttpClient({
-            apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
-            sharedSecret,
-          }),
-          openWorkerEndpoint: (ownerId, serviceSessionId) =>
-            workers.openWorkerEndpoint(ownerId, serviceSessionId),
+      const created = await HarnessSupervisor.create({
+        logger,
+        bindingClient: new HarnessBindingHttpClient({
+          apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
           sharedSecret,
-          worldSettings: supervisorSettings,
-        })
-        durableHarness = {
-          status: "ready",
-          deploymentId: supervisor.deploymentId,
-          agentIds: supervisor.registeredAgentIds(),
-        }
-      } catch (error) {
-        logger.error(
-          {
-            errorClass: error instanceof Error ? error.name : "unknown",
-          },
-          "durable harness supervisor unavailable; keeping existing execution path",
-        )
-        durableHarness = { status: "unavailable" }
+        }),
+        openWorkerEndpoint: (ownerId, serviceSessionId) =>
+          workers.openWorkerEndpoint(ownerId, serviceSessionId),
+        sharedSecret,
+        worldSettings: supervisorSettings,
+      })
+      if (supervisorStopped) {
+        await created.close()
+        return
       }
+      supervisor = created
+      durableHarness = {
+        status: "ready",
+        deploymentId: created.deploymentId,
+        agentIds: created.registeredAgentIds(),
+      }
+    } catch (error) {
+      logger.error(
+        {
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable harness supervisor unavailable; keeping existing execution path",
+      )
+      durableHarness = { status: "unavailable" }
+      scheduleSupervisorRetry()
+    } finally {
+      supervisorStarting = false
     }
   }
-  const server = buildControllerServer(config, workers, runtime, durableHarness)
+  if (supervisorSettings) void initializeSupervisor()
+  const server = buildControllerServer(
+    config,
+    workers,
+    runtime,
+    () => durableHarness,
+  )
   installSignalHandlers(logger, async () => {
+    supervisorStopped = true
+    if (supervisorRetryTimer) clearTimeout(supervisorRetryTimer)
     await server.close()
     await supervisor?.close()
     await packages?.close()

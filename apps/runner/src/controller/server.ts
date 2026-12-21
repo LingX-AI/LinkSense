@@ -48,11 +48,15 @@ export type DurableHarnessControllerHealth =
       agentIds: readonly string[];
     }
 
+export type DurableHarnessHealthSource =
+  | DurableHarnessControllerHealth
+  | (() => DurableHarnessControllerHealth)
+
 export function buildControllerServer(
   config: RunnerConfig,
   workers: WorkerManager,
   runtime?: Pick<AgentRuntimeUpdater, "status" | "execute">,
-  durableHarness: DurableHarnessControllerHealth = { status: "disabled" },
+  durableHarness: DurableHarnessHealthSource = { status: "disabled" },
 ) {
   const knowledgeSearchTimeouts = deriveKnowledgeSearchTimeouts(
     config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
@@ -139,7 +143,8 @@ export function buildControllerServer(
         ...(config.LINKSENSE_RUNNER_INSTANCE_ID
           ? { runner_instance_id: config.LINKSENSE_RUNNER_INSTANCE_ID }
           : {}),
-        durable_harness: durableHarness,
+        durable_harness:
+          typeof durableHarness === "function" ? durableHarness() : durableHarness,
       })
     },
   )
