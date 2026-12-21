@@ -198,6 +198,63 @@ describe("assistant tool-call history conversion", () => {
     ]);
   });
 
+  it.each([false, true])("drops orphaned tool results without disturbing surrounding history when streaming is %s", (stream) => {
+    const user = { role: "user", content: "Continue with the conversation." };
+    const request = buildChatCompletionRequest({ input: [
+      message("Earlier answer."), output("fco_orphan"), user,
+    ] }, stream);
+
+    expect(request.messages).toEqual([
+      { role: "assistant", content: "Earlier answer." }, user,
+    ]);
+  });
+
+  it("does not leak images from an orphaned tool result into a user message", () => {
+    const user = { role: "user", content: "Continue." };
+    const request = buildChatCompletionRequest({ input: [
+      {
+        type: "function_call_output",
+        call_id: "fco_orphan",
+        output: [{ type: "input_image", image_url: "data:image/png;base64,AAAA" }],
+      },
+      user,
+    ] }, false);
+
+    expect(request.messages).toEqual([user]);
+  });
+
+  it("closes a tool batch at a user boundary and accepts a later valid round", () => {
+    const user = { role: "user", content: "Run another check." };
+    const request = buildChatCompletionRequest({ input: [
+      call("call-a"), user, output("call-a"),
+      call("call-b"), message("Second check."), output("call-b"),
+    ] }, true);
+
+    expect(request.messages).toEqual([
+      { role: "assistant", content: "", tool_calls: [{ id: "call-a", type: "function", function: { name: "inspect_workspace", arguments: "{}" } }] },
+      user,
+      { role: "assistant", content: "Second check.", tool_calls: [{ id: "call-b", type: "function", function: { name: "inspect_workspace", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call-b", content: "workspace inspected" },
+    ]);
+  });
+
+  it("keeps parallel results adjacent when assistant commentary follows the first result", () => {
+    const request = buildChatCompletionRequest({ input: [
+      call("call-a"), call("call-b"), output("call-a"),
+      message("Both checks finished."), output("call-b"),
+    ] }, false);
+
+    expect(request.messages).toEqual([
+      { role: "assistant", content: "", tool_calls: [
+        { id: "call-a", type: "function", function: { name: "inspect_workspace", arguments: "{}" } },
+        { id: "call-b", type: "function", function: { name: "inspect_workspace", arguments: "{}" } },
+      ] },
+      { role: "tool", tool_call_id: "call-a", content: "workspace inspected" },
+      { role: "tool", tool_call_id: "call-b", content: "workspace inspected" },
+      { role: "assistant", content: "Both checks finished." },
+    ]);
+  });
+
   it.each([false, true])("preserves a tool-only history with stored item IDs and object arguments when streaming is %s", (stream) => {
     expect(buildChatCompletionRequest({ input: [
       { type: "function_call", id: "stored-call", name: "inspect_workspace", arguments: { path: "README.md" } },
