@@ -3742,6 +3742,9 @@ export function CapabilityManagementPage() {
     >
       <PageLayout
         variant="workspace"
+        afterHeaderClassName={
+          view === "store" && section === "application" ? "mb-4" : undefined
+        }
         className="[&>.management-header_p]:mt-6!"
         navigationTitle={t("nav.capabilities")}
         navigationActions={
