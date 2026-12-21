@@ -983,7 +983,14 @@
 .composer-input {
   max-height: 25dvh;
   overflow-y: auto;
+  /* Match the highlight layer's glyph metrics and wrapping so the caret and
+     IME composition underline stay aligned with the rendered text. */
+  font-size: var(--app-font-13);
   font-weight: 400;
+  line-height: var(--app-line-20);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .composer-input-layer {

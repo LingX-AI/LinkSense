@@ -797,6 +797,31 @@ describe("conversation voice input", () => {
     expect(highlights.scrollTop).toBe(36)
   })
 
+  it("separates a pasted URL from characters typed afterwards", async () => {
+    const interaction = userEvent.setup()
+    renderStatefulComposer()
+    const input = screen.getByRole("textbox", {
+      name: "任务输入框",
+    }) as HTMLTextAreaElement
+    const url = "https://github.com/LingX-AI/LinkSense"
+
+    await interaction.click(input)
+    await interaction.paste(url)
+
+    expect(input).toHaveValue(`${url} `)
+    expect(input.selectionStart).toBe(url.length + 1)
+
+    await interaction.type(input, "sdfasdf")
+
+    expect(input).toHaveValue(`${url} sdfasdf`)
+    const highlights = screen.getByTestId("composer-url-highlights")
+    const highlightedUrl = highlights.querySelector("[data-url-highlight]")
+    expect(highlightedUrl).toHaveAttribute("data-url-highlight", url)
+    expect(highlightedUrl).toHaveTextContent(url)
+    expect(highlights.lastElementChild?.textContent).toBe(" sdfasdf")
+    expect(highlights).toHaveTextContent(`${url} sdfasdf`)
+  })
+
   it("uses the native text layer while a pasted URL is selected", async () => {
     const interaction = userEvent.setup()
     renderStatefulComposer()
