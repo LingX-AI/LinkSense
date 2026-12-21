@@ -6,7 +6,7 @@ import {
   nextUnreviewedPath,
   readReviewedFiles,
   reviewFileId,
-  writeReviewedFiles,
+  setFileReviewed,
 } from '../src/renderer/src/reviewProgress.ts'
 import type { ReviewStorage } from '../src/renderer/src/reviewProgress.ts'
 
@@ -45,7 +45,8 @@ test('review file ids are stable for the same edit and change with new content o
 
 test('reviewed files persist per scope and tolerate corrupt or unavailable storage', () => {
   const storage = memoryStorage()
-  writeReviewedFiles(storage, 'local:task-1', ['a', 'b'])
+  setFileReviewed(storage, 'local:task-1', 'a', true)
+  setFileReviewed(storage, 'local:task-1', 'b', true)
   assert.deepEqual(readReviewedFiles(storage, 'local:task-1'), new Set(['a', 'b']))
   assert.deepEqual(readReviewedFiles(storage, 'local:task-2'), new Set())
 
@@ -61,7 +62,7 @@ test('reviewed files persist per scope and tolerate corrupt or unavailable stora
     setItem: () => { throw new Error('storage disabled') },
   }
   assert.deepEqual(readReviewedFiles(unavailable, 'any'), new Set())
-  assert.doesNotThrow(() => writeReviewedFiles(unavailable, 'any', ['a']))
+  assert.deepEqual(setFileReviewed(unavailable, 'any', 'a', true), new Set(['a']))
 })
 
 test('marking a file reviewed advances to the next unreviewed file and wraps', () => {
@@ -86,4 +87,22 @@ test('file navigation moves to adjacent files and wraps around', () => {
   assert.equal(adjacentPath(files, 'c.ts', 1), 'a.ts')
   assert.equal(adjacentPath(files, 'missing.ts', 1), null)
   assert.equal(adjacentPath([files[0]], 'a.ts', 1), null)
+})
+
+test('single-message and full-session updates preserve one another and unmark only the selected revision', () => {
+  const storage = memoryStorage()
+  const scope = 'local:shared'
+  const a = reviewFileId(changed('a.ts'))
+  const b = reviewFileId(changed('b.ts'))
+  setFileReviewed(storage, scope, a, true)
+  setFileReviewed(storage, scope, b, true)
+  assert.deepEqual(readReviewedFiles(storage, scope), new Set([a, b]))
+  setFileReviewed(storage, scope, a, false)
+  assert.deepEqual(readReviewedFiles(storage, scope), new Set([b]))
+  assert.deepEqual(readReviewedFiles(storage, 'local:other'), new Set())
+})
+
+test('review marks stay in memory when session storage is full', () => {
+  const full = { getItem: () => null, setItem: () => { throw new Error('quota exceeded') } }
+  assert.deepEqual(setFileReviewed(full, 'local:t', 'b', true, new Set(['a'])), new Set(['a', 'b']))
 })

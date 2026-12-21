@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { artifactName } from './artifactPresentation'
 import { changeStats, visibleReviewDiffHunks, type ChangedFile, type RecordedEdit } from './fileChanges'
 import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } from './previewRevision'
-import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, writeReviewedFiles } from './reviewProgress'
+import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, setFileReviewed } from './reviewProgress'
 import { composerShortcut } from './useComposer'
 import './changeReview.css'
 
@@ -169,14 +169,11 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
   const [comments, setComments] = useState(() => new Map<string, DiffComment>())
   const [editing, setEditing] = useState<{ target: CommentTarget; button: HTMLButtonElement } | null>(null)
   const [showFiles, setShowFiles] = useState(true)
-  const [reviewed, setReviewed] = useState<Set<string>>(() => {
-    if (!reviewScope) return new Set()
-    try {
-      return readReviewedFiles(sessionStorage, reviewScope)
-    } catch {
-      return new Set()
-    }
-  })
+  const storage = useMemo(() => {
+    try { return reviewScope ? sessionStorage : null } catch { return null }
+  }, [reviewScope])
+  const [reviewed, setReviewed] = useState(() =>
+    storage && reviewScope ? readReviewedFiles(storage, reviewScope) : new Set<string>())
   const fileIds = useMemo(() => new Map(files.map(file => [file.path, reviewFileId(file)])), [files])
   const commentCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -240,16 +237,8 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
     const id = fileIds.get(selected.path)
     if (!id) return
     const marking = !reviewed.has(id)
-    const updated = new Set(reviewed)
-    if (marking) updated.add(id)
-    else updated.delete(id)
+    const updated = setFileReviewed(storage, reviewScope, id, marking, reviewed)
     setReviewed(updated)
-    if (reviewScope) {
-      const current = new Set(fileIds.values())
-      try {
-        writeReviewedFiles(sessionStorage, reviewScope, [...updated].filter(value => current.has(value)))
-      } catch { /* Review progress stays in memory when storage is unavailable. */ }
-    }
     if (marking) {
       const next = nextUnreviewedPath(files, fileIds, selected.path, updated)
       if (next) selectFile(next)

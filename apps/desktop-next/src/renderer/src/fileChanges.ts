@@ -1,9 +1,10 @@
 import { parsePatch, structuredPatch, type StructuredPatchHunk } from 'diff'
 import { z } from 'zod'
+import { isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from '@linksense/shared'
 import type { Message, Part } from '../../shared/protocol'
 
-const MAX_TEXT = 512 * 1024
 const MAX_LINES = 24_000
+const encoder = new TextEncoder()
 const pathSchema = z.string().min(1).max(8192).refine(path => !path.includes('\0'))
 const hunkSchema = z.object({
   oldStart: z.int().nonnegative(), oldLines: z.int().nonnegative(),
@@ -45,13 +46,17 @@ export interface ChangedFile {
 type DiffRow = { kind: 'context' | 'add' | 'delete' | 'note'; before: number | null; after: number | null; text: string }
 
 function boundedText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length <= MAX_TEXT && !value.includes('\0') ? value : undefined
+  return typeof value === 'string' && value.length <= MAX_FILE_CHANGE_PREVIEW_BYTES &&
+    !value.includes('\0') ? value : undefined
 }
 
 function preview(file: ReportedChange): FileDiff | null {
+  if (isSensitiveFileChangePath(file.path) ||
+      (file.previousPath && isSensitiveFileChangePath(file.previousPath))) return null
   let hunks: StructuredPatchHunk[]
   const patch = boundedText(file.diff)
   if (patch !== undefined) {
+    if (encoder.encode(patch).length > MAX_FILE_CHANGE_PREVIEW_BYTES) return null
     if (file.operation === 'rename' && !patch.trim()) return { added: 0, removed: 0, hunks: [] }
     try {
       const parsed = parsePatch(patch.replaceAll('\r\n', '\n'))
@@ -67,7 +72,8 @@ function preview(file: ReportedChange): FileDiff | null {
   } else {
     const before = file.operation === 'add' ? '' : boundedText(file.before)
     const after = file.operation === 'delete' ? '' : boundedText(file.after)
-    if (before === undefined || after === undefined || before.length + after.length > MAX_TEXT) return null
+    if (before === undefined || after === undefined ||
+      encoder.encode(before).length + encoder.encode(after).length > MAX_FILE_CHANGE_PREVIEW_BYTES) return null
     // Reuse jsdiff for complete file versions. Bound adversarial or very large comparisons.
     const computed = structuredPatch('', '', before, after, '', '', { context: 3, timeout: 30, maxEditLength: MAX_LINES })
     if (!computed) return null
@@ -92,8 +98,9 @@ function preview(file: ReportedChange): FileDiff | null {
     let oldLines = 0
     let newLines = 0
     for (const row of hunk.lines) {
-      size += row.length
-      if (size > MAX_TEXT || row.includes('\0')) return null
+      if (row.length > MAX_FILE_CHANGE_PREVIEW_BYTES + 1 || row.includes('\0')) return null
+      if (!row.startsWith('\\')) size += row.length ? encoder.encode(row).length - 1 : 0
+      if (size > MAX_FILE_CHANGE_PREVIEW_BYTES) return null
       switch (row[0]) {
         case '+': newLines++; added++; break
         case '-': oldLines++; removed++; break

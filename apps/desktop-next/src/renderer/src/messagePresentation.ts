@@ -48,10 +48,6 @@ export function contextCompactionLabel(part: ToolPart, t: TFunction): string {
     : t('chat.activity.compaction.done')
 }
 
-export function shouldExposeToolOutput(part: ToolPart): boolean {
-  return !isContextCompaction(part) && Boolean(part.output)
-}
-
 export function isToolActive(part: ToolPart): boolean {
   return part.status === 'pending' || part.status === 'in_progress'
 }
@@ -174,10 +170,12 @@ function tokenizeCommand(segment: string): string[] {
   return (segment.match(/"(?:\\.|[^"])*"|'[^']*'|\S+/g) ?? []).map(stripQuotes)
 }
 
+const shellWrapper = /^(?:\/\S*\/)?(?:bash|zsh|sh|dash)\s+-[A-Za-z]*c\s+([\s\S]+)$/
+
 function unwrapShellCommand(value: string): string {
   let text = value.trim()
   for (let depth = 0; depth < 2; depth += 1) {
-    const match = /^(?:\/\S*\/)?(?:bash|zsh|sh|dash)\s+-[A-Za-z]*c\s+([\s\S]+)$/.exec(text)
+    const match = shellWrapper.exec(text)
     if (!match) break
     const nested = match[1].trim()
     if (nested.length < 2 || !((nested[0] === "'" && nested.at(-1) === "'") || (nested[0] === '"' && nested.at(-1) === '"'))) break
@@ -186,107 +184,113 @@ function unwrapShellCommand(value: string): string {
   return text
 }
 
-function lastPathOperand(tokens: string[]): string | null {
-  for (let index = tokens.length - 1; index > 0; index -= 1) {
-    const token = tokens[index]
-    if (token.startsWith('-')) continue
-    if (/^\d+(?:[,\s]?\d*)?[ps]?$/i.test(token)) continue
-    if (/[|<>&]/.test(token)) continue
-    return token
-  }
-  return null
+function singlePathOperand(tokens: string[], valuelessFlags: RegExp): string {
+  const operands = tokens.slice(1).filter(token => !valuelessFlags.test(token))
+  return operands.length === 1 && !operands[0].startsWith('-') ? operands[0] : ''
 }
 
-function classifyCommandSegment(segment: string, t: TFunction): string | null {
-  const withoutEnv = segment.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)+/, '')
-  if (!withoutEnv) return null
-  const tokens = tokenizeCommand(withoutEnv)
+function summarizeCommand(command: string, t: TFunction): string | null {
+  // Shell syntax beyond a simple command can change the effects of any verb.
+  const segment = unwrapShellCommand(command).replace(/^cd\s+(?:--\s+)?[\w./~-]+\s*&&\s*/, '')
+  if (/[|;&<>\r\n$()\\\x60]/u.test(segment)) return null
+  const tokens = tokenizeCommand(segment)
   if (!tokens.length) return null
   const base = (tokens[0].split(/[\\/]/).pop() ?? '').toLowerCase()
-  const joined = tokens.map((token) => token.toLowerCase()).join(' ')
 
   if (base === 'git') {
-    const subcommand = tokens.slice(1).find((token) => !token.startsWith('-'))?.toLowerCase() ?? ''
+    const subcommand = tokens[1]
+    if (tokens.some(token => /^(?:--output(?:=|$)|--ext-diff$)/u.test(token))) return null
     if (subcommand === 'status') return t('chat.toolSteps.checkedGitStatus')
-    if (subcommand === 'log' || subcommand === 'reflog') return t('chat.toolSteps.reviewedCommits')
+    if (subcommand === 'log' || (subcommand === 'reflog' && (tokens.length === 2 || tokens[2] === 'show'))) {
+      return t('chat.toolSteps.reviewedCommits')
+    }
     if (subcommand === 'diff' || subcommand === 'show') return t('chat.toolSteps.reviewedChanges')
-    return t('chat.toolSteps.checkedGit')
-  }
-  if (base === 'pwd') return t('chat.toolSteps.checkedWorkingDirectory')
-  if (['ls', 'dir', 'tree'].includes(base)) {
-    const target = segment.includes('|') ? null : lastPathOperand(tokens)
-    const display = target ? shortDirectoryTarget(target) : ''
-    return display ? t('chat.toolSteps.listedIn', { target: display }) : t('chat.toolSteps.listed')
-  }
-  if (['find', 'fd'].includes(base)) {
-    const nameIndex = tokens.findIndex((token) => token === '-name' || token === '-iname')
-    const pattern = nameIndex >= 0 ? tokens[nameIndex + 1] : base === 'fd' ? tokens.slice(1).find((token) => !token.startsWith('-')) : null
-    return pattern ? t('chat.toolSteps.foundMatching', { pattern: clipLabel(stripQuotes(pattern), 32) }) : t('chat.toolSteps.found')
-  }
-  if (['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'].includes(base)) return t('chat.toolSteps.searchedFiles')
-  if (['cat', 'head', 'tail', 'sed', 'less', 'more', 'awk', 'wc', 'nl'].includes(base)) {
-    const target = segment.includes('|') ? null : lastPathOperand(tokens)
-    const display = target ? shortFileTarget(target) : ''
-    return display ? t('chat.toolSteps.read', { target: display }) : t('chat.toolSteps.readFiles')
-  }
-  if (['npm', 'pnpm', 'yarn', 'bun', 'npx', 'pnpx', 'bunx', 'cargo', 'go', 'pytest', 'vitest', 'jest', 'mocha', 'deno', 'tsc', 'eslint', 'biome', 'ruff', 'mypy', 'make', 'cmake', 'gradle', 'mvn'].includes(base)) {
-    if (/\b(?:test|tests|vitest|jest|pytest|mocha|spec|unittest)\b/.test(joined)) return t('chat.toolSteps.ranTests')
-    if (/\b(?:build|compile|bundle|dist|assemble)\b/.test(joined)) return t('chat.toolSteps.builtProject')
-    if (['tsc', 'eslint', 'biome', 'ruff', 'mypy'].includes(base) || /\b(?:typecheck|lint|check|vet|clippy)\b/.test(joined)) return t('chat.toolSteps.ranChecks')
     return null
   }
-  if (['node', 'python', 'python3', 'tsx', 'ts-node', 'deno', 'ruby', 'perl', 'php'].includes(base)) {
-    if (base.startsWith('python') && tokens[1] === '-m' && /\b(?:pytest|unittest)\b/.test(joined)) return t('chat.toolSteps.ranTests')
-    if (base.startsWith('python') && tokens[1] === '-m' && /\b(?:mypy|ruff|flake8)\b/.test(joined)) return t('chat.toolSteps.ranChecks')
-    const inline = segment.includes('<<') || tokens.some((token) => ['-e', '--eval', '-c', '-p', '--print'].includes(token))
-    if (inline) return t('chat.toolSteps.ranScriptPlain')
-    const script = tokens.slice(1).find((token) => !token.startsWith('-') && !token.startsWith('<') && !token.startsWith('>') && !/^\d+$/.test(token))
-    return script ? t('chat.toolSteps.ranScript', { target: shortFileTarget(script) || script }) : t('chat.toolSteps.ranScriptPlain')
+  if (base === 'pwd') return t('chat.toolSteps.checkedWorkingDirectory')
+  if (base === 'ls' || base === 'dir') {
+    const display = shortDirectoryTarget(singlePathOperand(tokens, /^-[aAFlhRt1]+$/u))
+    return display ? t('chat.toolSteps.listedIn', { target: display }) : t('chat.toolSteps.listed')
   }
-  if (['curl', 'wget'].includes(base)) return t('chat.toolSteps.fetchedUrl')
-  if (['uname', 'sw_vers', 'system_profiler', 'sysctl', 'df', 'du', 'ps', 'top', 'lsof', 'free', 'nproc', 'hostname', 'whoami', 'id', 'uptime', 'vm_stat', 'diskutil'].includes(base)) {
+  if (base === 'find') {
+    const options = tokens.slice(2)
+    if (tokens[1]?.startsWith('-') || options.length % 2 ||
+        options.some((token, index) => index % 2 === 0 && !['-name', '-iname', '-type', '-maxdepth', '-mindepth'].includes(token))) return null
+    const nameIndex = tokens.findIndex((token) => token === '-name' || token === '-iname')
+    return nameIndex >= 0
+      ? t('chat.toolSteps.foundMatching', { pattern: clipLabel(tokens[nameIndex + 1], 32) })
+      : t('chat.toolSteps.found')
+  }
+  if (['grep', 'egrep', 'fgrep', 'rg'].includes(base)) {
+    return tokens.some(token => /^--(?:pre|hostname-bin)(?:=|$)/u.test(token)) ? null : t('chat.toolSteps.searchedFiles')
+  }
+  const readOnlySed = base === 'sed' && tokens.length === 4 && tokens[1] === '-n' && /^\d+(?:,\d+)?p$/u.test(tokens[2])
+  if (['cat', 'head', 'tail', 'wc', 'nl'].includes(base) || readOnlySed) {
+    const target = readOnlySed ? tokens[3] : singlePathOperand(tokens, base === 'cat' ? /^-[bensTuv]+$/u : /^$/u)
+    const display = shortFileTarget(target)
+    return display ? t('chat.toolSteps.read', { target: display }) : t('chat.toolSteps.readFiles')
+  }
+  if (['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'go'].includes(base)) {
+    const args = tokens.slice(1)
+    if (base === 'pnpm' && args[0] === '--filter') args.splice(0, 2)
+    if (args[0] === 'run') args.shift()
+    if (args[0] === 'test') return t('chat.toolSteps.ranTests')
+    if (args[0] === 'build') return t('chat.toolSteps.builtProject')
+    if (['check', 'lint', 'typecheck', 'vet', 'clippy'].includes(args[0])) return t('chat.toolSteps.ranChecks')
+  }
+  if (['pytest', 'vitest', 'jest', 'mocha'].includes(base)) return t('chat.toolSteps.ranTests')
+  if (['node', 'python', 'python3', 'tsx', 'ts-node', 'ruby', 'perl', 'php'].includes(base)) {
+    if (base.startsWith('python') && tokens[1] === '-m' && ['pytest', 'unittest'].includes(tokens[2])) return t('chat.toolSteps.ranTests')
+    const script = tokens[1] && /^[\w./-]+\.[\w]+$/u.test(tokens[1]) ? shortFileTarget(tokens[1]) : ''
+    return script ? t('chat.toolSteps.ranScript', { target: script }) : t('chat.toolSteps.ranScriptPlain')
+  }
+  if (['uname', 'sw_vers', 'df', 'du', 'ps', 'lsof', 'free', 'nproc', 'whoami', 'id', 'uptime', 'vm_stat'].includes(base)) {
     return t('chat.toolSteps.inspectedSystem')
   }
-  if (['which', 'printenv', 'env'].includes(base) || (base === 'command' && tokens[1] === '-v')) return t('chat.toolSteps.inspectedEnvironment')
+  if (['which', 'printenv'].includes(base) || (base === 'command' && tokens[1] === '-v')) return t('chat.toolSteps.inspectedEnvironment')
   if (['mkdir', 'rmdir', 'rm', 'cp', 'mv', 'touch', 'ln', 'chmod', 'chown'].includes(base)) return t('chat.toolSteps.changedFiles')
   return null
 }
 
-function summarizeCommand(command: string, t: TFunction): string {
-  const unwrapped = unwrapShellCommand(command)
-  const segments = unwrapped.split(/\s*(?:&&|\|\||;|\n)\s*/).map((segment) => segment.trim()).filter(Boolean)
-  const meaningful = segments.filter((segment) => !/^(?:cd|pushd|popd|export|unset|set|echo|printf|true|:)(?:\s|$)/.test(
-    segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)+/, ''),
-  ))
-  for (const segment of meaningful.length ? meaningful : segments) {
-    const summary = classifyCommandSegment(segment, t)
-    if (summary) return summary
-  }
-  const compact = clipLabel(unwrapped, 72)
-  return compact ? t('chat.toolSteps.ranCommand', { command: compact }) : t('chat.toolSteps.ranShell')
+function shellCommand(part: ToolPart): string | null {
+  const title = part.title.trim()
+  if (toolActivityKind(part) !== 'execute' && !shellToolName.test(title)) return null
+  if (typeof part.raw_input === 'string' && part.raw_input.trim()) return part.raw_input.trim()
+  const command = inputString(rawInputObject(part), ['command', 'cmd'])
+  if (command) return command
+  if (shellWrapper.test(title) ||
+      /^(?:(?:git|npm|pnpm|yarn|bun|cat|find|ls|sed|rg|curl|wget|echo|printf|rm)\s|pwd$|\.\/)/u.test(title) ||
+      /(?:^|[\s"';&|])[A-Za-z_]\w*=/u.test(title) ||
+      /^[a-z0-9_.-]+\s+--?\w/u.test(title)) return title
+  return null
+}
+
+function redactShellCommand(command: string): string {
+  return command
+    .replace(/(\bset[ \t]+"?[A-Za-z_]\w*=)([^"&|;\r\n]*)/giu,
+      (_match, prefix: string, value: string) => prefix + '[redacted]' + (/[ \t]+$/u.exec(value)?.[0] ?? ''))
+    .replace(/(^|[\s"';&|])([A-Za-z_][A-Za-z0-9_]*=)(?:\\?"[^"]*\\?"|\\?'[^']*\\?'|(?:\\[^\r\n]|[^\s"';&|\\])+)/gu, '$1$2[redacted]')
+    .replace(/((?:^|[\s"';&|])--(?:api[-_]?key|access[-_]?token|token|secret|pass(?:word|wd)|authorization|cookie)(?:=|[ \t]+)|\b(?:Bearer|Basic)[ \t]+)(?:\\?"[^"]*\\?"|\\?'[^']*\\?'|[^\s"';&|]+)/giu, '$1[redacted]')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu, '$1[redacted]@')
+    .replace(/([?&](?:token|pass(?:word|wd)|secret|api[_-]?key)=)[^&#\s"']+/giu, '$1[redacted]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/gu, '[redacted]')
 }
 
 /** A readable, localized description of one tool step for the work timeline. */
 export function toolStepSummary(part: ToolPart, t: TFunction): string {
   const rawTitle = part.title.trim()
   const input = rawInputObject(part)
-  const command = inputString(input, ['command', 'cmd'])
   const kind = toolActivityKind(part)
+  if (kind === 'compaction') return contextCompactionLabel(part, t)
   const mcp = mcpToolName.exec(rawTitle)
   if (mcp) {
     const tool = mcp[2].replace(/[_-]+/g, ' ').trim()
     return t('chat.toolSteps.usedTool', { tool: tool || mcp[2] })
   }
-  const commandTitle = Boolean(command && rawTitle === command) ||
-    (kind === 'execute' && /^(?:\/\S*\/)?(?:bash|zsh|sh|dash)\s+-[A-Za-z]*c\s+/.test(rawTitle))
-  if (rawTitle && !genericToolName.test(rawTitle) && !commandTitle) return rawTitle
-  if (kind === 'compaction') return contextCompactionLabel(part, t)
-  const description = inputString(input, ['description'])
-  if (description && (kind === 'execute' || shellToolName.test(rawTitle) || commandTitle)) return description
-  if (kind === 'execute' || shellToolName.test(rawTitle) || commandTitle) {
-    const source = command ?? (commandTitle ? rawTitle : '')
-    return source ? summarizeCommand(source, t) : t('chat.toolSteps.ranShell')
-  }
+  const command = toolStepCommand(part)
+  if (command) return summarizeCommand(command, t) ?? t('chat.toolSteps.ranShell')
+  if (rawTitle && !genericToolName.test(rawTitle)) return rawTitle
+  if (kind === 'execute' || shellToolName.test(rawTitle)) return t('chat.toolSteps.ranShell')
   const lowerTitle = rawTitle.toLowerCase()
   const target = inputString(input, ['file_path', 'path', 'filePath', 'target_file', 'filename'])
   if (writeToolName.test(lowerTitle)) {
@@ -316,10 +320,10 @@ export function toolStepSummary(part: ToolPart, t: TFunction): string {
   return rawTitle || t('chat.message.toolFallback')
 }
 
-/** Exact shell command for a bash step, shown inside its disclosure. */
+/** Redacted shell command for the disclosure, including published command previews. */
 export function toolStepCommand(part: ToolPart): string | null {
-  if (part.kind.toLowerCase() !== 'execute' && !shellToolName.test(part.title.trim())) return null
-  return inputString(rawInputObject(part), ['command', 'cmd'])
+  const command = shellCommand(part)
+  return command ? redactShellCommand(command) : null
 }
 
 function activityPhrase(
@@ -379,9 +383,10 @@ export function liveActivityLabel(
   const title = activeTool?.title.trim()
   if (activeTool && title && title !== activeTool.id) {
     if (mcpToolName.test(title)) return toolStepSummary(activeTool, t)
-    if (toolActivityKind(activeTool) !== 'execute' && !genericToolName.test(title)) return title
-    if (genericToolName.test(title) || rawInputObject(activeTool)?.command !== undefined) {
-      return toolStepSummary(activeTool, t)
+    const command = toolStepCommand(activeTool)
+    if (command) return summarizeCommand(command, t) ?? describeToolGroup(tools, t)
+    if (toolActivityKind(activeTool) !== 'execute') {
+      return genericToolName.test(title) ? toolStepSummary(activeTool, t) : title
     }
   }
   return describeToolGroup(tools, t)

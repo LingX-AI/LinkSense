@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,8 +35,53 @@ describe("createWorkspaceSandbox", () => {
     await writeFile(join(root, "notes", "large.txt"), Buffer.alloc(512 * 1024 + 1, "x"));
     await sandbox.writeTextFile({ path: "notes/large.txt", content: "replacement\n" });
     expect(sandbox.drainFileChanges()).toEqual([
-      { path: "notes/large.txt", operation: "update", after: "replacement\n" },
+      { path: "notes/large.txt", operation: "update" },
     ]);
+  });
+
+  it("records only path and operation for sensitive files, including aliases", async () => {
+    const { root, sandbox } = await fixture();
+    await sandbox.writeTextFile({ path: ".env.local", content: "old=value" });
+    await sandbox.writeTextFile({ path: ".env.local", content: "new=value" });
+    await sandbox.writeTextFile({ path: "certs/private.pem", content: "fixture" });
+    expect(sandbox.drainFileChanges()).toEqual([
+      { path: ".env.local", operation: "add" },
+      { path: ".env.local", operation: "update" },
+      { path: "certs/private.pem", operation: "add" },
+    ]);
+    if (process.platform !== "win32") {
+      await symlink(".env.local", join(root, "configuration.txt"));
+      await sandbox.writeTextFile({ path: "configuration.txt", content: "through alias" });
+      expect(sandbox.drainFileChanges()).toEqual([
+        { path: "configuration.txt", operation: "update" },
+      ]);
+      expect(await readFile(join(root, ".env.local"), "utf8")).toBe("through alias");
+    }
+  });
+
+  it("writes a file even when the host cannot read the old version", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const { root, sandbox } = await fixture();
+    const path = join(root, "write-only.txt");
+    await writeFile(path, "old", { mode: 0o200 });
+    await expect(readFile(path, "utf8")).rejects.toMatchObject({ code: "EACCES" });
+
+    await sandbox.writeTextFile({ path, content: "new" });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "write-only.txt", operation: "update" }]);
+  });
+
+  it("omits previews above the combined byte limit or after the turn budget", async () => {
+    const { root, sandbox } = await fixture();
+    const version = "界".repeat(100 * 1024);
+    await writeFile(join(root, "large.txt"), version);
+    await sandbox.writeTextFile({ path: "large.txt", content: version });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "large.txt", operation: "update" }]);
+
+    const content = "x".repeat(512 * 1024);
+    await sandbox.writeTextFile({ path: "at-limit.txt", content });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "at-limit.txt", operation: "add", after: content }]);
+    await sandbox.writeTextFile({ path: "next.txt", content: "new" });
+    expect(sandbox.drainFileChanges()).toEqual([{ path: "next.txt", operation: "add" }]);
   });
 
   it("writes, reads, inspects, and deletes files relative to the workspace", async () => {

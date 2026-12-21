@@ -1,7 +1,8 @@
+import { isUtf8 } from "node:buffer";
 import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import {
   createServer,
   request as httpRequest,
@@ -10,8 +11,10 @@ import {
   type Server,
 } from "node:http";
 import { constants } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from "@linksense/shared";
 import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
 
 import type {
@@ -78,12 +81,17 @@ function developmentServerTitle(command: string): string {
 }
 
 const maxCommandOutputBytes = 1024 * 1024;
-const maxFileChangePreviewBytes = 512 * 1024;
 const maxPendingFileChanges = 256;
 
-function boundedFilePreview(value: string | undefined): string | undefined {
-  return value !== undefined && !value.includes("\0") &&
-    Buffer.byteLength(value, "utf8") <= maxFileChangePreviewBytes ? value : undefined;
+async function readFileChangePreview(path: string, limit: number): Promise<string | undefined> {
+  const file = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) return undefined;
+    const bytes = await buffer(file.createReadStream({ end: limit, autoClose: false }));
+    return bytes.length <= limit && !bytes.includes(0) && isUtf8(bytes) ? bytes.toString("utf8") : undefined;
+  } finally {
+    await file.close();
+  }
 }
 
 // Drain the pipe while retaining a byte tail for Pi's own tool output truncation.
@@ -144,18 +152,12 @@ export function createWorkspaceSandbox(
   const sandboxRoot = windows ? toWindowsSandboxPath(root) : root;
   const native = (path: string) => windows ? fromWindowsSandboxPath(path) : path;
   const pendingFileChanges: WorkspaceFileChange[] = [];
-  const recordFileChange = (path: string, operation: WorkspaceFileChange["operation"], before: string | undefined, after: string): void => {
-    const relativePath = relative(root, path);
-    if (!relativePath || relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) return;
-    if (pendingFileChanges.length >= maxPendingFileChanges) return;
-    const beforePreview = boundedFilePreview(before);
-    const afterPreview = boundedFilePreview(after);
-    pendingFileChanges.push({
-      path: relativePath.split(sep).join("/"),
-      operation,
-      ...(beforePreview === undefined ? {} : { before: beforePreview }),
-      ...(afterPreview === undefined ? {} : { after: afterPreview }),
-    });
+  // This sandbox instance serves one turn. Draining each tool's events does not reset the budget.
+  let remainingPreviewBytes = MAX_FILE_CHANGE_PREVIEW_BYTES;
+  const relativeFilePath = (base: string, path: string): string | undefined => {
+    const filePath = relative(base, path);
+    return !filePath || filePath === ".." || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)
+      ? undefined : filePath.split(sep).join("/");
   };
   const processEnvironment = options.processEnvironment === undefined ? undefined : {
     ...options.processEnvironment,
@@ -473,20 +475,50 @@ export function createWorkspaceSandbox(
     async writeTextFile(options) {
       options.abortSignal?.throwIfAborted();
       const path = resolvePath(options.path);
-      let before: string | undefined;
-      let existed = false;
-      try {
-        const info = await stat(path);
-        existed = info.isFile();
-        if (existed && info.size <= maxFileChangePreviewBytes) {
-          before = await readFile(path, { encoding: "utf8" });
-        }
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
       await mkdir(dirname(path), { recursive: true });
+      const relativePath = relativeFilePath(root, path);
+      const change: WorkspaceFileChange | undefined = relativePath !== undefined &&
+        pendingFileChanges.length < maxPendingFileChanges
+        ? { path: relativePath, operation: "update" } : undefined;
+      let previewBytes = 0;
+      if (change) {
+        try {
+          const info = await lstat(path).catch(error => {
+            if (!isMissing(error)) throw error;
+            return null;
+          });
+          if (!info) change.operation = "add";
+          const afterBytes = Buffer.byteLength(options.content);
+          const limit = remainingPreviewBytes - afterBytes;
+          if (limit >= (info?.size ?? 0) && !options.content.includes("\0") &&
+              (!options.encoding || /^utf-?8$/iu.test(options.encoding)) &&
+              !isSensitiveFileChangePath(change.path) && (!info || (info.isFile() && info.nlink === 1))) {
+            const [physicalRoot, physicalParent] = await Promise.all([realpath(root), realpath(dirname(path))]);
+            const physicalPath = join(physicalParent, basename(path));
+            const physicalRelative = relativeFilePath(physicalRoot, physicalPath);
+            if (physicalRelative && !isSensitiveFileChangePath(physicalRelative)) {
+              const before = info ? await readFileChangePreview(physicalPath, limit) : undefined;
+              if (!info || before !== undefined) {
+                change.after = options.content;
+                if (before !== undefined) change.before = before;
+                previewBytes = afterBytes + Buffer.byteLength(before ?? "");
+              }
+            }
+          }
+        } catch {
+          // A preview is best-effort. The write below enforces the filesystem's permissions.
+        }
+      }
+      options.abortSignal?.throwIfAborted();
       await writeFile(path, options.content, options.encoding as BufferEncoding | undefined);
-      recordFileChange(path, existed ? "update" : "add", before, options.content);
+      if (change && pendingFileChanges.length < maxPendingFileChanges) {
+        if (previewBytes <= remainingPreviewBytes) {
+          remainingPreviewBytes -= previewBytes;
+          pendingFileChanges.push(change);
+        } else {
+          pendingFileChanges.push({ path: change.path, operation: change.operation });
+        }
+      }
     },
     async stat(options) {
       options.abortSignal?.throwIfAborted();

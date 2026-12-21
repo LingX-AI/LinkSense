@@ -18,7 +18,6 @@ import {
   liveActivityLabel,
   partitionAssistantParts,
   shouldShowThinking,
-  shouldExposeToolOutput,
   shouldShowWorkStatus,
   toolActivityKind,
   toolStepCommand,
@@ -303,11 +302,11 @@ test('tool steps describe each action from its raw input', () => {
 
   assert.equal(
     toolStepSummary(step('bash', 'execute', { command: "cd -- '/Users/me/proj' && git status --short && git log --oneline -3" }), t),
-    'Checked git status',
+    'Ran shell command',
   )
   assert.equal(
     toolStepSummary(step('Bash', 'execute', { command: 'ls -la', description: 'List project files' }), t),
-    'List project files',
+    'Listed files',
   )
   assert.equal(toolStepSummary(step('read', 'read', { path: '/Users/me/proj/src/App.tsx' }), t), 'Read src/App.tsx')
   assert.equal(toolStepSummary(step('Write', 'edit', { file_path: 'package.json' }), t), 'Wrote package.json')
@@ -322,13 +321,13 @@ test('tool steps describe each action from its raw input', () => {
   assert.equal(toolStepSummary(step('bash', 'execute', { command: "cd /x && find . -name '*.ts'" }), t), 'Found files matching “*.ts”')
   assert.equal(toolStepSummary(step('bash', 'execute', { command: "/bin/zsh -c 'df -h'" }), t), 'Inspected system information')
   assert.equal(toolStepSummary(step('bash', 'execute', { command: 'python3 scripts/check.py' }), t), 'Ran script scripts/check.py')
-  assert.equal(toolStepSummary(step('bash', 'execute', { command: "python3 - <<'PY'\nprint('x')\nPY" }), t), 'Ran script')
-  assert.equal(toolStepSummary(step('bash', 'execute', { command: './custom-tool --flag' }), t), 'Ran ./custom-tool --flag')
-  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi; grep foo file' }), t), 'Searched files')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: "python3 - <<'PY'\nprint('x')\nPY" }), t), 'Ran shell command')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: './custom-tool --flag' }), t), 'Ran shell command')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi; grep foo file' }), t), 'Ran shell command')
   assert.equal(toolStepSummary(step('bash', 'execute', { command: 'cat package.json' }), t), 'Read package.json')
   assert.equal(toolStepSummary(step('bash', 'execute', { command: 'ls -la /Users/me/c/wab-site' }), t), 'Listed files in ~/c/wab-site')
   assert.equal(toolStepSummary(step('bash', 'execute', { command: 'pwd' }), t), 'Checked working directory')
-  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi' }), t), 'Ran echo hi')
+  assert.equal(toolStepSummary(step('bash', 'execute', { command: 'echo hi' }), t), 'Ran shell command')
   assert.equal(toolStepSummary(step('bash', 'execute', {}), t), 'Ran shell command')
   assert.equal(toolStepSummary(step('mcp__linksense_computer__desktop_snapshot', 'other', {}), t), 'Used desktop snapshot')
   assert.equal(toolStepSummary(step('Read Message.tsx', 'read', {}), t), 'Read Message.tsx')
@@ -347,6 +346,49 @@ test('tool step commands stay available for disclosure and summaries follow the 
   }
   assert.equal(toolStepSummary(read, zhI18n.t), '读取 src/App.tsx')
   assert.equal(toolStepCommand(read), null)
+})
+
+test('execution summaries describe only known safe command forms without exposing their arguments', () => {
+  const bash = (command: string) => ({
+    type: 'tool_call', id: 'cmd', title: 'Bash', kind: 'execute', status: 'in_progress',
+    raw_input: { command },
+  } as const)
+  for (const command of [
+    'git push origin feat', 'git diff --output=notes.txt', 'sed -i "s/old/new/" app.ts',
+    'git reflog delete HEAD@{1}', 'git reflog expire --all',
+    'cat > notes.md\nfixture', 'find . -delete', 'rg --pre write-helper demo',
+    'cat README.md && touch notes.md',
+  ]) assert.equal(toolStepSummary(bash(command), t), 'Ran shell command', command)
+  assert.equal(toolStepSummary(bash('pnpm --filter test-utils build'), t), 'Built project')
+  assert.equal(toolStepSummary(bash('git reflog show'), t), 'Reviewed recent commits')
+  assert.equal(toolStepSummary(bash('ls -I PATTERN'), t), 'Listed files')
+  assert.equal(toolStepSummary(bash("sed -n '1,4p' app.ts"), t), 'Read app.ts')
+  const privateCommand = bash("DEMO_MARKER='sample value' custom-tool --token 'sample token'")
+  assert.equal(liveActivityLabel([privateCommand], 'cmd', t), 'Running 1 command')
+  assert.equal(toolStepSummary(privateCommand, t), 'Ran shell command')
+  assert.equal(toolStepCommand(privateCommand), 'DEMO_MARKER=[redacted] custom-tool --token [redacted]')
+})
+
+test('title-only shell history stays expandable while semantic titles stay intact', () => {
+  const part = { type: 'tool_call', id: 'cloud', kind: 'execute', status: 'completed' } as const
+  const shell = { ...part, title: 'bash -c "pnpm test"' }
+  assert.equal(toolStepSummary(shell, t), 'Ran tests')
+  assert.equal(toolStepCommand(shell), shell.title)
+  assert.equal(toolStepCommand({ ...part, title: 'git diff --stat' }), 'git diff --stat')
+  const semantic = { ...part, title: 'Verify project setup' }
+  assert.equal(toolStepSummary(semantic, t), semantic.title)
+  assert.equal(toolStepCommand(semantic), null)
+  for (const [title, redacted] of [
+    ['env DEMO_KEY="sample value" custom-tool', 'env DEMO_KEY=[redacted] custom-tool'],
+    ['export DEMO_KEY=demo123', 'export DEMO_KEY=[redacted]'],
+    ['cmd /c "set DEMO_KEY=demo123 && my-command"', 'cmd /c "set DEMO_KEY=[redacted] && my-command"'],
+    ['cmd /c set "DEMO_KEY=sample value"', 'cmd /c set "DEMO_KEY=[redacted]"'],
+  ]) {
+    const historical = { ...part, title, status: 'in_progress' }
+    assert.equal(liveActivityLabel([historical], 'cloud', t), 'Running 1 command')
+    assert.equal(toolStepSummary(historical, t), 'Ran shell command')
+    assert.equal(toolStepCommand(historical), redacted)
+  }
 })
 
 test('completed work summary reports elapsed time instead of step count', () => {
@@ -482,15 +524,6 @@ test('compaction has dedicated in-progress and completed activity states', () =>
       partIndex: 1,
     },
   ])
-})
-
-test('compaction never exposes its internal summary as tool output', () => {
-  const part = {
-    ...compaction('completed'),
-    output: 'private compacted conversation summary',
-  } as Extract<Part, { type: 'tool_call' }>
-
-  assert.equal(shouldExposeToolOutput(part), false)
 })
 
 test('streaming reveal advances in bounded visual steps and catches up', () => {

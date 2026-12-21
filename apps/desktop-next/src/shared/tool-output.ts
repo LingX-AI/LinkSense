@@ -1,4 +1,4 @@
-/** Plain text from harness/tool result payloads (Pi content blocks, Claude stdout/file, legacy JSON). */
+import type { Part } from './protocol.ts'
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -6,79 +6,46 @@ function record(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function contentBlockText(block: unknown): string | null {
-  if (typeof block === 'string') return block
-  const entry = record(block)
-  if (!entry) return null
-  if (typeof entry.text === 'string') return entry.text
-  const resource = record(entry.resource)
-  if (resource && typeof resource.text === 'string') return resource.text
-  if (typeof entry.content === 'string') return entry.content
-  return null
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).every(key => keys.includes(key))
 }
 
-function contentText(value: unknown): string | null {
-  if (typeof value === 'string') return value
-  if (!Array.isArray(value)) return null
-  return value
-    .map(contentBlockText)
-    .filter((text): text is string => text !== null)
-    .join('\n')
+function contentText(blocks: unknown[]): string | null {
+  const texts: string[] = []
+  for (const block of blocks) {
+    const entry = record(block)
+    if (entry?.type !== 'text' || typeof entry.text !== 'string' ||
+        !hasOnlyKeys(entry, ['type', 'text', 'annotations', '_meta'])) return null
+    texts.push(entry.text)
+  }
+  return texts.join('\n')
 }
 
 function envelopeText(value: unknown): string | null {
-  if (Array.isArray(value)) return contentText(value)
+  if (Array.isArray(value)) return value.length ? contentText(value) : null
   const entry = record(value)
   if (!entry) return null
-  if (Array.isArray(entry.content)) return contentText(entry.content) ?? ''
-  if (typeof entry.stdout === 'string' || typeof entry.stderr === 'string') {
-    const pieces = [entry.stdout, entry.stderr]
-      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
-      .map((part) => part.replace(/\n+$/, ''))
-    return pieces.join('\n')
+  if (Array.isArray(entry.content) && hasOnlyKeys(entry, ['content', 'details', 'isError', '_meta']) &&
+      (entry.content.length || 'details' in entry || 'isError' in entry)) {
+    return contentText(entry.content)
+  }
+  if (typeof entry.stdout === 'string' && typeof entry.stderr === 'string' &&
+      hasOnlyKeys(entry, ['stdout', 'stderr', 'exitCode', 'interrupted'])) {
+    return [entry.stdout, entry.stderr].filter(part => part.trim()).map(part => part.replace(/\n+$/, '')).join('\n')
   }
   const file = record(entry.file)
-  if (file && typeof file.content === 'string') return file.content
-  if (entry.type === 'text' && typeof entry.text === 'string') return entry.text
-  if (typeof entry.output === 'string') return entry.output
-  return null
-}
-
-function looksLikeEnvelope(value: unknown): boolean {
-  if (Array.isArray(value)) {
-    return value.some((item) => {
-      const entry = record(item)
-      return entry !== null && typeof entry.type === 'string' && typeof entry.text === 'string'
-    })
+  if (entry.type === 'text' && file && typeof file.filePath === 'string' && typeof file.content === 'string' &&
+      hasOnlyKeys(entry, ['type', 'file']) && hasOnlyKeys(file, ['filePath', 'content', 'numLines', 'startLine', 'totalLines'])) {
+    return file.content
   }
-  const entry = record(value)
-  if (!entry) return false
-  if (Array.isArray(entry.content)) return true
-  if (typeof entry.stdout === 'string' || typeof entry.stderr === 'string') return true
-  const file = record(entry.file)
-  if (file && typeof file.content === 'string') return true
-  return entry.type === 'text' && typeof entry.text === 'string'
+  return entry.type === 'text' && typeof entry.text === 'string' && hasOnlyKeys(entry, ['type', 'text'])
+    ? entry.text : null
 }
 
-function parsedEnvelope(value: string): unknown {
-  const trimmed = value.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    return looksLikeEnvelope(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** Convert a stored or raw tool result into readable text without losing plain command output. */
+/** Extract confirmed result envelopes once. A string is already tool output. */
 export function toolOutputText(value: unknown): string {
   if (value === null || value === undefined) return ''
-  if (typeof value === 'string') {
-    const parsed = parsedEnvelope(value)
-    if (parsed === undefined) return value
-    return envelopeText(parsed) ?? value
-  }
+  if (typeof value === 'string') return value
   const text = envelopeText(value)
   if (text !== null) return text
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
@@ -86,5 +53,16 @@ export function toolOutputText(value: unknown): string {
     return JSON.stringify(value, null, 2) ?? ''
   } catch {
     return ''
+  }
+}
+
+/** Old harness records may contain serialized envelopes. ACP content already yields plain text. */
+export function storedToolOutputText(part: Extract<Part, { type: 'tool_call' }>): string {
+  const output = part.output ?? ''
+  if (part._meta?.toolOutputFormat === 'text' || part.content?.length || !/^\s*[{[]/u.test(output)) return output
+  try {
+    return envelopeText(JSON.parse(output)) ?? output
+  } catch {
+    return output
   }
 }

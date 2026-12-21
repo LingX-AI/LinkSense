@@ -6,6 +6,7 @@ import {
   aiHarnessCapabilities,
   alternativeHarnessReasoningProfile,
   genericModelReasoningProfile,
+  isSensitiveFileChangePath,
   type AiHarnessKind,
   reasoningEffortSchema,
 } from '@linksense/shared'
@@ -24,7 +25,7 @@ import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPe
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
-import { object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
+import { array, object, selectOption, string, type NativeDriver, type ObjectValue, type OpenParams, type RuntimeSink } from './protocol.ts'
 
 const persistedSession = z.strictObject({
   sessionId: z.uuid(),
@@ -38,7 +39,28 @@ type ActiveTurn = Pick<HarnessTurn, 'stream' | 'steer' | 'close'> & {
 }
 const steering = (agent: Agent) => aiHarnessCapabilities(agent).steer === 'native'
 
-function permissionModeFor(agent: Agent, value: unknown): 'auto' | 'read-only' | 'full-access' | undefined {
+function sensitiveEditMetadata(value: unknown) {
+  const input = object(value)
+  for (const key of ['file_path', 'filePath', 'path']) {
+    const path = string(input[key])
+    if (isSensitiveFileChangePath(path)) return { [key]: path }
+  }
+  // Codex apply_patch supplies a list of changes, including the destination of a rename.
+  const changes = array(input.changes).flatMap(change => {
+    if (typeof change.path !== 'string') return []
+    const { type, move_path } = object(change.kind)
+    const kind = {
+      ...(type === 'add' || type === 'update' || type === 'delete' ? { type } : {}),
+      ...(typeof move_path === 'string' ? { move_path } : {}),
+    }
+    return [{ path: change.path, kind }]
+  })
+  if (changes.some(({ path, kind }) =>
+    isSensitiveFileChangePath(path) || isSensitiveFileChangePath(kind.move_path ?? ''))) return { changes }
+  return undefined
+}
+
+function permissionModeFor(agent: Agent, value: unknown): LocalPermissionMode | undefined {
   if (value === 'read-only' || value === 'auto') return value
   if (value === 'full-access') return value
   if (agent === 'codex' && (value === 'agent' || value === 'provider-default')) return 'auto'
@@ -304,6 +326,7 @@ export class HarnessDriver implements NativeDriver {
       }, { sideChat: this.options.sideChat === true, bootstrapDir: this.options.bootstrapDir, approve, servers })
       this.turn = turn
       const parts = new Map<string, Part>()
+      const sensitiveEditIds = new Set<string>()
       let finishReason: string | undefined
       let outputTokens = 0
       let inputTokens = 0
@@ -342,7 +365,7 @@ export class HarnessDriver implements NativeDriver {
               ...(hasCacheWriteTokens ? { cacheWriteTokens } : {}),
             })
           }
-        } else this.emitPart(parts, event, provider.apiKey)
+        } else this.emitPart(parts, sensitiveEditIds, event, provider.apiKey)
       } })
       signal.throwIfAborted()
       if (finishReason !== 'stop' && finishReason !== 'length') throw new Error('HARNESS_TURN_INCOMPLETE')
@@ -537,7 +560,7 @@ export class HarnessDriver implements NativeDriver {
     }
   }
 
-  private emitPart(parts: Map<string, Part>, event: HarnessTurnEvent, gatewayToken: string) {
+  private emitPart(parts: Map<string, Part>, sensitiveEditIds: Set<string>, event: HarnessTurnEvent, gatewayToken: string) {
     const redact = (text: string) => text.replaceAll(gatewayToken, '[redacted]')
     if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
       const type = event.type === 'text-delta' ? 'text' : 'thought'
@@ -552,26 +575,29 @@ export class HarnessDriver implements NativeDriver {
       const kind = previous?.type === 'tool_call' && previous.kind !== 'other' && !event.canonicalKind
         ? previous.kind : localToolKind(event.toolName, event.canonicalKind)
       const input = event.type === 'tool-call' ? z.json().safeParse(event.input) : undefined
+      const editMetadata = kind === 'edit' && input?.success ? sensitiveEditMetadata(input.data) : undefined
+      if (editMetadata) sensitiveEditIds.add(event.toolCallId)
+      const metadataOnly = sensitiveEditIds.has(event.toolCallId)
+      const rawInput = metadataOnly ? editMetadata : input?.data
+      const output = !metadataOnly && event.type === 'tool-result' && event.output !== undefined
+        ? redact(toolOutputText(event.output)) : ''
       const part: Part = {
         ...(previous?.type === 'tool_call' && previous),
         type: 'tool_call', id: event.toolCallId, title: event.toolName,
         kind, status: event.type === 'tool-call' ? 'in_progress' : event.isError ? 'failed' : 'completed',
-        ...(input?.success && { raw_input: JSON.parse(redact(JSON.stringify(input.data))) as unknown }),
-        ...(event.type === 'tool-result' && event.output !== undefined && (() => {
-          const output = redact(toolOutputText(event.output).slice(0, 24_000))
-          return output ? { output } : {}
-        })()),
+        ...(rawInput !== undefined && { raw_input: JSON.parse(redact(JSON.stringify(rawInput))) as unknown }),
+        ...(output && { output: output.slice(0, 24_000), _meta: { toolOutputFormat: 'text' } }),
       }
       parts.set(key, part)
       this.sink.part(key, part)
-      this.emitDevServerPart(event, gatewayToken)
+      if (!metadataOnly) this.emitDevServerPart(event, output)
     } else if (event.type === 'file-change') {
-      const redactFile = (file: typeof event.files[number]) => ({
-        path: file.path,
-        operation: file.operation,
-        ...(file.before === undefined ? {} : { before: redact(file.before) }),
-        ...(file.after === undefined ? {} : { after: redact(file.after) }),
-      })
+      const redactFile = ({ path, operation, before, after }: typeof event.files[number]) =>
+        isSensitiveFileChangePath(path) ? { path, operation } : {
+          path, operation,
+          ...(before === undefined ? {} : { before: redact(before) }),
+          ...(after === undefined ? {} : { after: redact(after) }),
+        }
       this.sink.part('file-change:' + event.toolCallId, {
         type: 'event', kind: 'file.change', data: {
           schema_version: 1,
@@ -582,7 +608,7 @@ export class HarnessDriver implements NativeDriver {
     }
   }
 
-  private emitDevServerPart(event: Extract<HarnessTurnEvent, { type: 'tool-call' | 'tool-result' }>, gatewayToken: string) {
+  private emitDevServerPart(event: Extract<HarnessTurnEvent, { type: 'tool-call' | 'tool-result' }>, output: string) {
     const id = event.toolCallId
     const previous = this.devServers.get(id)
     const input = event.type === 'tool-call'
@@ -590,9 +616,6 @@ export class HarnessDriver implements NativeDriver {
       : previous
         ? { command: previous.command, title: previous.title }
         : undefined
-    const output = event.type === 'tool-result' && event.output !== undefined
-      ? redactToolOutput(event.output, gatewayToken)
-      : ''
     const value = devServerToolData(
       typeof input === 'string' ? { command: input } : input,
       appendDevServerLogs(previous?.logs, output),
@@ -667,11 +690,6 @@ export class HarnessDriver implements NativeDriver {
     this.devServers.set(value.id, value)
     this.sink.part('dev-server:' + value.id, { type: 'event', kind: 'dev_server', data: value })
   }
-}
-
-function redactToolOutput(output: unknown, token: string): string {
-  const text = toolOutputText(output)
-  return text.replaceAll(token, '[redacted]').slice(-24_000)
 }
 
 function appendDevServerLogs(previous: string | undefined, next: string | undefined): string | undefined {

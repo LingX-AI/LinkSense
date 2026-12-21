@@ -7,6 +7,7 @@ import test from 'node:test'
 import { HarnessDriver, type openDesktopHarness } from '../src/main/runtime/harness-driver.ts'
 import { forgetHarnessCheckpoints, harnessCheckpointDirectory } from '../src/main/harness-checkpoints.ts'
 import type { RuntimeSink } from '../src/main/runtime/protocol.ts'
+import type { Part } from '../src/shared/protocol.ts'
 
 const local = {
   providerId: 'local', name: 'Local', protocol: 'responses',
@@ -204,7 +205,7 @@ test('persists captured harness file changes as review events and redacts gatewa
       emit({
         type: 'file-change', toolCallId: 'write-1', files: [{
           path: 'package.json', operation: 'update', before: 'old', after: local.apiKey + '-new',
-        }],
+        }, { path: '.env.local', operation: 'update', before: 'old-setting', after: 'new-setting' }],
       })
       emit({ type: 'finish', finishReason: 'stop' })
     },
@@ -217,8 +218,116 @@ test('persists captured harness file changes as review events and redacts gatewa
     assert.deepEqual(change, {
       schema_version: 1,
       tool_call_id: 'write-1',
-      files: [{ path: 'package.json', operation: 'update', before: 'old', after: '[redacted]-new' }],
+      files: [
+        { path: 'package.json', operation: 'update', before: 'old', after: '[redacted]-new' },
+        { path: '.env.local', operation: 'update' },
+      ],
     })
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('sensitive file edits only persist metadata through their call, result, and file change', async () => {
+  const f = await fixture()
+  const parts: Part[] = []
+  f.sink.part = (_key, part) => { parts.push(part) }
+  const edit = { file_path: '.env.local', old_string: 'old-setting-fixture', new_string: 'new-setting-fixture' }
+  const patch = { changes: [{
+    path: 'app-settings.txt', kind: { type: 'update', move_path: '.env.local' },
+    diff: edit.old_string,
+  }] }
+  const requestProvider = f.sink.request
+  f.sink.request = async (method, params, signal) => {
+    if (method !== 'permission.request') return requestProvider(method, params, signal)
+    assert.ok(params && typeof params === 'object' && 'details' in params)
+    const { details } = params
+    assert.ok(details && typeof details === 'object' && 'input' in details)
+    assert.deepEqual(details.input, edit)
+    return { option_id: 'allow' }
+  }
+  const driver = f.make(async (_agent, options, { approve }) => ({
+    async stream({ emit }) {
+      assert.equal(await approve({ toolCallId: 'secret', toolName: 'Edit', input: edit }, options.signal), true)
+      for (const call of [
+        { toolCallId: 'secret', toolName: 'Edit', input: edit },
+        { toolCallId: 'write', toolName: 'writeFile', input: { path: '.env.test', content: edit.new_string } },
+        { toolCallId: 'camel', toolName: 'Edit', input: { filePath: '.npmrc', content: edit.new_string } },
+        { toolCallId: 'patch', toolName: 'apply_patch', input: patch },
+      ]) {
+        emit({ type: 'tool-call', ...call })
+        emit({ type: 'tool-result', toolCallId: call.toolCallId, toolName: call.toolName,
+          isError: call.toolCallId === 'camel', output: { before: edit.old_string, after: edit.new_string } })
+      }
+      emit({ type: 'file-change', toolCallId: 'secret', files: [{
+        path: edit.file_path, operation: 'update', before: edit.old_string, after: edit.new_string,
+      }] })
+      const ordinary = { toolCallId: 'ordinary', toolName: 'Edit' }
+      emit({ type: 'tool-call', ...ordinary, input: { file_path: 'app.ts', new_string: 'new code' } })
+      emit({ type: 'tool-result', ...ordinary, isError: false, output: 'updated app.ts' })
+      const read = { toolCallId: 'read', toolName: 'Read' }
+      emit({ type: 'tool-call', ...read, input: { file_path: edit.file_path, limit: 2 } })
+      emit({ type: 'tool-result', ...read, isError: false, output: 'explicit read result' })
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    const tools = parts.filter(part => part.type === 'tool_call')
+    assert.deepEqual(tools.filter(part => part.id === 'secret').map(({ kind, status, raw_input, output }) =>
+      ({ kind, status, raw_input, output })), [
+      { kind: 'edit', status: 'in_progress', raw_input: { file_path: edit.file_path }, output: undefined },
+      { kind: 'edit', status: 'completed', raw_input: { file_path: edit.file_path }, output: undefined },
+    ])
+    assert.deepEqual(tools.findLast(part => part.id === 'write')?.raw_input, { path: '.env.test' })
+    assert.deepEqual(tools.findLast(part => part.id === 'camel')?.raw_input, { filePath: '.npmrc' })
+    assert.equal(tools.findLast(part => part.id === 'camel')?.status, 'failed')
+    assert.deepEqual(tools.findLast(part => part.id === 'patch')?.raw_input, {
+      changes: [{ path: 'app-settings.txt', kind: { type: 'update', move_path: '.env.local' } }],
+    })
+    assert.deepEqual(parts.find(part => part.type === 'event' && part.kind === 'file.change'), {
+      type: 'event', kind: 'file.change',
+      data: { schema_version: 1, tool_call_id: 'secret', files: [{ path: edit.file_path, operation: 'update' }] },
+    })
+    assert.deepEqual(tools.findLast(part => part.id === 'ordinary')?.raw_input, { file_path: 'app.ts', new_string: 'new code' })
+    assert.equal(tools.findLast(part => part.id === 'ordinary')?.output, 'updated app.ts')
+    assert.deepEqual(tools.findLast(part => part.id === 'read')?.raw_input, { file_path: edit.file_path, limit: 2 })
+    assert.equal(tools.findLast(part => part.id === 'read')?.output, 'explicit read result')
+    assert.doesNotMatch(JSON.stringify(parts), /(?:old|new)-setting-fixture/u)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('persists plain tool JSON and the literal text inside a result wrapper', async () => {
+  const f = await fixture()
+  const parts: Extract<Part, { type: 'tool_call' }>[] = []
+  f.sink.part = (_key, part) => { if (part.type === 'tool_call') parts.push(part) }
+  const page = { content: [{ id: 1 }], totalElements: 1 }
+  const array = [{ id: 2, value: local.apiKey }]
+  const wrapped = JSON.stringify({ content: [{ type: 'text', text: 'JSON from the tool' }] })
+  const results = { page, array, wrapped: { content: [{ type: 'text', text: wrapped }] }, empty: { stdout: '', stderr: '' } }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      for (const [toolCallId, output] of Object.entries(results)) {
+        emit({ type: 'tool-result', toolCallId, toolName: 'fixture', isError: false, output })
+      }
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() { await writeFile(options.nativeHistoryPath!, 'fixture'); return { fixture: true } },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(JSON.parse(parts[0].output ?? 'null'), page)
+    assert.deepEqual(JSON.parse(parts[1].output ?? 'null'), [{ id: 2, value: '[redacted]' }])
+    assert.equal(parts[2].output, wrapped)
+    assert.equal(parts[2]._meta?.toolOutputFormat, 'text')
+    assert.equal(parts[3].output, undefined)
   } finally {
     await f.cleanup()
   }

@@ -104,3 +104,4 @@ export * from "./browser-panel.js";
 export * from "./browser-use.js";
 export * from "./local-browser.js";
 export * from "./desktop-handoff.js";
+export * from "./file-change-preview.js";

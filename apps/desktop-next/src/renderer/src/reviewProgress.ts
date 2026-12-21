@@ -23,21 +23,38 @@ export function reviewFileId(file: ChangedFile): string {
   return `${file.path}:${hash(JSON.stringify(payload))}`
 }
 
+function storedIds(storage: ReviewStorage, scope: string): Set<string> {
+  const value: unknown = JSON.parse(storage.getItem(storagePrefix + scope) ?? '[]')
+  return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+}
+
 export function readReviewedFiles(storage: ReviewStorage, scope: string): Set<string> {
   try {
-    const value: unknown = JSON.parse(storage.getItem(storagePrefix + scope) ?? '[]')
-    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+    return storedIds(storage, scope)
   } catch {
     return new Set()
   }
 }
 
-export function writeReviewedFiles(storage: ReviewStorage, scope: string, ids: Iterable<string>): void {
-  try {
-    storage.setItem(storagePrefix + scope, JSON.stringify([...ids]))
-  } catch {
-    // Review progress is best-effort when storage is unavailable or full.
+export function setFileReviewed(
+  storage: ReviewStorage | null, scope: string | undefined, id: string, reviewed: boolean,
+  previous: ReadonlySet<string> = new Set(),
+): Set<string> {
+  function update(ids: Set<string>) {
+    if (reviewed) ids.add(id)
+    else ids.delete(id)
+    return ids
   }
+
+  if (storage && scope) {
+    try {
+      // A message view may contain only a subset of the files in this session.
+      const ids = update(storedIds(storage, scope))
+      storage.setItem(storagePrefix + scope, JSON.stringify([...ids]))
+      return ids
+    } catch { /* Keep the current dialog usable when storage is unavailable or full. */ }
+  }
+  return update(new Set(previous))
 }
 
 /** Next file after the current one that still needs review, wrapping to the start. */

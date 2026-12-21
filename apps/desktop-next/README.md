@@ -220,7 +220,8 @@ after building to exercise this flow with an isolated home and local MCP fixture
 - New tasks use one composer for documents, knowledge, deliverables and code.
   The project selector sets the local folder. Coding prompts fill the draft for
   review before sending. The task review button and Cmd/Ctrl+Shift+D open outputs,
-  confirmed diffs and tool activity beside the conversation or in a compact popover.
+  confirmed diffs and development servers beside the conversation or in a compact
+  popover. Expand tool activity in the chat to inspect individual steps.
 - Click a conversation title to rename it. Double-click or press F2 on the title
   in the sidebar to do the same.
 - Use the plus beside a line in a recorded diff to leave a comment. Add several

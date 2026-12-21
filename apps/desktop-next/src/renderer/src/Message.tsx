@@ -88,7 +88,7 @@ import { MessageChanges } from './ChangeReview'
 import { browserUrl } from '../../shared/in-app-browser'
 import { changeGroups, messageFileEdits } from './fileChanges'
 import { toolRichContent } from './toolContentPresentation'
-import { toolOutputText } from '../../shared/tool-output'
+import { storedToolOutputText } from '../../shared/tool-output'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
 import { MessageSquarePlus } from 'lucide-react'
@@ -1001,9 +1001,14 @@ function ToolIcon({ part, size = 14 }: { part: ToolPart; size?: number }) {
 
 const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
   const { t } = useTranslation()
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  if (isContextCompaction(part)) {
+    const active = part.status === 'pending' || part.status === 'in_progress'
+    return <CompactionActivity active={active} label={contextCompactionLabel(part, t)} />
+  }
   const label = toolStepSummary(part, t)
   const command = toolStepCommand(part)
-  const output = part.output ? unfence(toolOutputText(part.output)) : ''
+  const output = unfence(storedToolOutputText(part))
   const richContent = toolRichContent(part)
   const hasRichContent =
     richContent.texts.length +
@@ -1011,13 +1016,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
       richContent.audio.length +
       richContent.resources.length >
     0
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
   const open = openOverride ?? hasRichContent
-
-  if (isContextCompaction(part)) {
-    const active = part.status === 'pending' || part.status === 'in_progress'
-    return <CompactionActivity active={active} label={contextCompactionLabel(part, t)} />
-  }
   const expandable = Boolean(output) || hasRichContent || command !== null
   const statusForAria =
     part.status === 'pending'

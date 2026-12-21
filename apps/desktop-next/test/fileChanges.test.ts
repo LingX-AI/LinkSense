@@ -87,6 +87,20 @@ test('bounded diff rendering shares its row limit across every hunk and resumes 
   assert.deepEqual(visibleReviewDiffHunks(diff.hunks, 0), [])
 })
 
+test('historical sensitive files retain their metadata without a diff and larger UTF-8 previews are omitted', () => {
+  const reply = message([
+    { path: 'workspace\\.ENV.Local', operation: 'update', before: 'old', after: 'new' },
+    { path: 'configuration.txt', previousPath: 'certs/private.pem', operation: 'rename',
+      diff: '@@ -1 +1 @@\n-old\n+new\n' },
+    { path: 'large.txt', operation: 'update', before: '界'.repeat(100 * 1024), after: '天'.repeat(100 * 1024) },
+  ])
+  assert.deepEqual(messageFileEdits(reply), [
+    { path: 'workspace\\.ENV.Local', previousPath: undefined, operation: 'update', diff: null },
+    { path: 'configuration.txt', previousPath: 'certs/private.pem', operation: 'rename', diff: null },
+    { path: 'large.txt', previousPath: undefined, operation: 'update', diff: null },
+  ])
+})
+
 test('the same recorded tool result does not inflate file or line counts after replay', () => {
   const reply = message([{ path: 'new.txt', operation: 'add', after: 'new\n' }])
   reply.parts.push(reply.parts[0])

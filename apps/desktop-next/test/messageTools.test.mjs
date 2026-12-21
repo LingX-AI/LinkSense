@@ -1,0 +1,63 @@
+// Headless component test: node --test test/messageTools.test.mjs
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import test from 'node:test'
+import react from '@vitejs/plugin-react'
+import { chromium } from 'playwright'
+import { build } from 'vite'
+
+test('tool disclosures show public commands and literal outputs while hiding private data', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'linksense-message-tools-'))
+  let browser
+  t.after(async () => {
+    try { await browser?.close() } finally { await rm(directory, { force: true, recursive: true }) }
+  })
+  await build({
+    configFile: false, logLevel: 'error',
+    plugins: [react()],
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    build: {
+      outDir: directory,
+      minify: false,
+      lib: { entry: join(import.meta.dirname, 'messageTools.tsx'),
+        formats: ['iife'], name: 'MessageTools', fileName: () => 'check.js' },
+    },
+  })
+  const html = join(directory, 'check.html')
+  await writeFile(html, '<div id="root"></div><script src="./check.js"></script>')
+  browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error))
+  page.setDefaultTimeout(5000)
+  await page.goto(pathToFileURL(html).href)
+
+  const finished = page.locator('#finished')
+  const work = finished.locator('.work-details-toggle')
+  await work.waitFor().catch(error => { throw errors[0] ?? error })
+  assert.equal(await work.getAttribute('aria-expanded'), 'false')
+  assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
+  await work.click()
+  await finished.getByRole('status').getByText('Context automatically compacted').waitFor()
+  await finished.locator('.tool-activity-row').click()
+  await finished.getByRole('button', { name: /Ran tests/ }).click()
+  assert.equal(await finished.locator('.tool-command').textContent(), 'bash -c "pnpm test"')
+  assert.equal(await finished.locator('.tool-output').textContent(), '{"content":[{"type":"text","text":"literal JSON"}]}')
+  assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
+
+  const live = page.locator('#live')
+  const activity = live.getByRole('button', { name: 'Running 1 command' })
+  await activity.waitFor()
+  assert.doesNotMatch(await live.innerHTML(), /sample value/)
+  await activity.click()
+  const command = live.getByRole('button', { name: /Ran shell command/ })
+  await command.waitFor()
+  assert.equal(await command.getAttribute('title'), 'Ran shell command')
+  assert.doesNotMatch(await live.innerHTML(), /sample value/)
+  await command.click()
+  assert.equal(await live.locator('.tool-command').textContent(), 'env DEMO_MARKER=[redacted] custom-tool --flag')
+  assert.doesNotMatch(await live.innerHTML(), /sample value/)
+})
