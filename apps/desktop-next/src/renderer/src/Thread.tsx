@@ -75,7 +75,6 @@ interface Props {
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
   onStopDevServer?: (id: string) => void
-  newMessageBoundary?: string | null
   /** Stable key for remembering reviewed files in change dialogs. */
   reviewScope?: string
   /** Shown instead of the list while there are no messages. */
@@ -118,7 +117,6 @@ export function Thread({
   onSideChat,
   onOpenUrl,
   onStopDevServer,
-  newMessageBoundary,
   reviewScope,
   empty,
 }: Props) {
@@ -186,12 +184,6 @@ export function Thread({
     return [...latest.values()].filter((data): data is NonNullable<typeof data> => data !== null)
   }, [backgroundParts])
   const backgroundDevServerIds = useMemo(() => new Set(backgroundDevServers.map(server => server.id)), [backgroundDevServers])
-  const newMarkerIndex = useMemo(() => {
-    if (!newMessageBoundary) return null
-    const boundary = messages.findIndex(message => message.id === newMessageBoundary)
-    if (boundary < 0) return null
-    return rows.find(row => row.index === boundary)?.index ?? null
-  }, [messages, newMessageBoundary, rows])
 
   const compactionsBeforeMessage = useMemo(() => {
     const byMessage = new Map<string | undefined, ContextCompaction[]>()
@@ -362,11 +354,6 @@ export function Thread({
                       {rows[0].index === index && <IconArrowUp size={15} />}
                       {t(rows[0].index === index ? 'threadWindow.earlier' : 'threadWindow.more', { remaining: gap.remaining })}
                     </button>
-                  )}
-                  {newMarkerIndex === index && (
-                    <div className="thread-new-marker" role="separator" aria-label={t('chat.thread.newMessages')}>
-                      <span>{t('chat.thread.newMessages')}</span>
-                    </div>
                   )}
                   {compactionsBeforeMessage.get(m.id)?.map(entry => (
                     <CompactionActivity key={entry.id} active={false} label={t('commands.compactDone')} />

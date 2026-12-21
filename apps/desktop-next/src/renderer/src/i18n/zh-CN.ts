@@ -1519,7 +1519,6 @@ export const zhCN: Messages = {
     thread: {
       jumpLatestMessage: '跳到最新消息',
       jumpLatest: '跳到最新',
-      newMessages: '新消息',
     },
     message: {
       copyMessage: '复制消息',

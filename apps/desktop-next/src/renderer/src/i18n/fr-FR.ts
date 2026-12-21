@@ -1548,7 +1548,6 @@ export const frFR: Messages = {
     thread: {
       jumpLatestMessage: 'Aller au dernier message',
       jumpLatest: 'Aller en bas',
-      newMessages: 'Nouveaux messages',
     },
     message: {
       copyMessage: 'Copier le message',

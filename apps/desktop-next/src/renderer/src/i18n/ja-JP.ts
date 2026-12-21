@@ -1544,7 +1544,6 @@ export const jaJP: Messages = {
     thread: {
       jumpLatestMessage: '最新のメッセージへ移動',
       jumpLatest: '最新へ移動',
-      newMessages: '新着メッセージ',
     },
     message: {
       copyMessage: 'メッセージをコピー',

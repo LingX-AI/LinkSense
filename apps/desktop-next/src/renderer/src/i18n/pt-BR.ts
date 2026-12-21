@@ -1542,7 +1542,6 @@ export const ptBR: Messages = {
     thread: {
       jumpLatestMessage: 'Ir para a mensagem mais recente',
       jumpLatest: 'Ir para o fim',
-      newMessages: 'Novas mensagens',
     },
     message: {
       copyMessage: 'Copiar mensagem',

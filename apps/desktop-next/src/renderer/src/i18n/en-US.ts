@@ -1532,7 +1532,6 @@ export const enUS = {
     thread: {
       jumpLatestMessage: 'Jump to latest message',
       jumpLatest: 'Jump to latest',
-      newMessages: 'New',
     },
     message: {
       copyMessage: 'Copy message',

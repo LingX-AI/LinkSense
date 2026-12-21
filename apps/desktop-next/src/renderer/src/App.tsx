@@ -109,7 +109,6 @@ import {
   savePreferredProjectId,
   type AgentConfigCategory,
 } from './newChatPreferences'
-import { findNewMessageBoundary, snapshotMessages, type MessageSnapshot } from './newMessageBoundary'
 import { useNextStepSuggestion } from './useNextStepSuggestion'
 
 export interface PendingPermission {
@@ -388,10 +387,6 @@ export function App() {
   // Latest values, readable from handlers and callbacks without re-creating them.
   const taskRef = useRef<string | null>(null)
   const visibleTask = useRef<string | null>(null)
-  const localMessageSnapshots = useRef(new Map<string, { snapshot: MessageSnapshot; initialized: boolean }>())
-  const localVisibleKey = useRef<string | null>(null)
-  const localVisibleMessages = useRef<readonly Message[]>([])
-  const [newMessageBoundary, setNewMessageBoundary] = useState<string | null>(null)
   useLayoutEffect(() => {
     const id = activeView === 'chat' && !cloudOpen ? taskId : null
     visibleTask.current = id
@@ -402,61 +397,6 @@ export function App() {
       return next
     })
   }, [activeView, taskId, cloudOpen])
-  useLayoutEffect(() => {
-    const key = activeView === 'chat' && !cloudOpen && taskId ? taskId : null
-    if (key !== localVisibleKey.current) {
-      const previousKey = localVisibleKey.current
-      if (previousKey) {
-        const previous = localMessageSnapshots.current.get(previousKey)
-        const previousMessages = messages.length > 0 ? messages : localVisibleMessages.current
-        if (previous && previousMessages.length > 0) {
-          previous.snapshot = snapshotMessages(previousMessages)
-          previous.initialized = true
-        }
-      }
-      if (!key) {
-        localVisibleKey.current = null
-        setNewMessageBoundary(null)
-        return
-      }
-      const state = localMessageSnapshots.current.get(key)
-      // Selecting a previously viewed task clears the transcript before history arrives.
-      // Wait for that history instead of replacing the saved view with an empty snapshot.
-      if (state?.initialized && state.snapshot.size > 0 && messages.length === 0) {
-        localVisibleKey.current = null
-        return
-      }
-      localVisibleKey.current = key
-      localVisibleMessages.current = messages
-      if (!state) {
-        localMessageSnapshots.current.set(key, {
-          snapshot: snapshotMessages(messages),
-          initialized: messages.length > 0,
-        })
-        setNewMessageBoundary(null)
-      } else if (!state.initialized) {
-        if (messages.length > 0) {
-          state.snapshot = snapshotMessages(messages)
-          state.initialized = true
-        }
-        setNewMessageBoundary(null)
-      } else {
-        setNewMessageBoundary(findNewMessageBoundary(messages, state.snapshot))
-        state.snapshot = snapshotMessages(messages)
-      }
-      return
-    }
-    if (!key) return
-    localVisibleMessages.current = messages
-    const state = localMessageSnapshots.current.get(key)
-    if (!state) return
-    if (!state.initialized) {
-      if (messages.length > 0) {
-        state.snapshot = snapshotMessages(messages)
-        state.initialized = true
-      }
-    }
-  }, [activeView, cloudOpen, messages, taskId])
   const setPermission = useCallback((pending: PendingPermission | null) => {
     setPermissions(previous => pending
       ? [...previous.filter(item => item.request.request_id !== pending.request.request_id), pending]
@@ -681,7 +621,6 @@ export function App() {
     if (!task || !isDraft(task)) return
     unsent.current = composerDrafts.current.get(task.id) ?? null
     composerDrafts.current.delete(task.id)
-    localMessageSnapshots.current.delete(task.id)
     threadPositions.current.delete(task.id)
     const bucket = taskBucket(task.project_id)
     setTasksByProject((prev) => ({
@@ -1331,7 +1270,6 @@ export function App() {
         for (const deletedId of deletedIds) {
           localStorage.removeItem(draftKey('local', deletedId))
           composerDrafts.current.delete(deletedId)
-          localMessageSnapshots.current.delete(deletedId)
           threadPositions.current.delete(deletedId)
         }
 
@@ -1388,7 +1326,6 @@ export function App() {
         void forgetReviews(new Set([id])).catch(fail)
         localStorage.removeItem(draftKey('local', id))
         composerDrafts.current.delete(id)
-        localMessageSnapshots.current.delete(id)
         threadPositions.current.delete(id)
         if (permission?.request.task_id === id) {
           permission.resolve(null)
@@ -2386,7 +2323,6 @@ export function App() {
                         task_id: taskId, agent, command: 'dev_server.stop', arguments: id,
                       }).catch(fail)
                     }}
-                    newMessageBoundary={newMessageBoundary}
                     onOpenChanges={openChanges}
                     onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}
                     onQuote={taskId && !editingMessage ? quote => {

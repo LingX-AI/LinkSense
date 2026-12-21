@@ -1543,7 +1543,6 @@ export const esES: Messages = {
     thread: {
       jumpLatestMessage: 'Ir al mensaje más reciente',
       jumpLatest: 'Ir al final',
-      newMessages: 'Nuevos',
     },
     message: {
       copyMessage: 'Copiar mensaje',

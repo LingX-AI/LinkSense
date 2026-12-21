@@ -94,7 +94,6 @@ import {
   cloudOutputByMessage,
   cloudSteerTarget,
   CLOUD_TASK_FAILED,
-  cloudUnreadMessageId,
   isCloudAttentionEvent,
   isCloudTerminalEvent,
   transcriptFromCloud,
@@ -105,7 +104,6 @@ import {
   IconSidebarToggle,
 } from './icons'
 import { Thread } from './Thread'
-import { findNewMessageBoundary, snapshotMessages, type MessageSnapshot } from './newMessageBoundary'
 import { promptHistoryFromMessages } from './promptHistory'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
@@ -211,11 +209,6 @@ export function CloudWorkspace({
   const queueActionInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
-  const cloudMessageSnapshots = useRef(new Map<string, { snapshot: MessageSnapshot; initialized: boolean }>())
-  const cloudVisibleKey = useRef<string | null>(null)
-  const cloudVisibleMessages = useRef<readonly CloudTranscript['messages'][number][]>([])
-  const cloudUnreadBoundaries = useRef(new Map<string, string>())
-  const [newMessageBoundary, setNewMessageBoundary] = useState<string | null>(null)
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
@@ -258,64 +251,6 @@ export function CloudWorkspace({
   useEffect(() => {
     nextStepSuggestion.clear()
   }, [connectionScope, nextStepSuggestion.clear, selectedId])
-  useLayoutEffect(() => {
-    const key = visible && connectionScope && selectedId
-      ? `${connectionScope}:${selectedId}`
-      : null
-    if (key !== cloudVisibleKey.current) {
-      const previousKey = cloudVisibleKey.current
-      if (previousKey) {
-        const previous = cloudMessageSnapshots.current.get(previousKey)
-        const previousMessages = transcript.messages.length > 0 ? transcript.messages : cloudVisibleMessages.current
-        if (previous && previousMessages.length > 0) {
-          previous.snapshot = snapshotMessages(previousMessages)
-          previous.initialized = true
-        }
-      }
-      if (!key) {
-        cloudVisibleKey.current = null
-        setNewMessageBoundary(null)
-        return
-      }
-      const state = cloudMessageSnapshots.current.get(key)
-      // Conversation details replace the transcript with an empty value while loading.
-      if (state?.initialized && state.snapshot.size > 0 && transcript.messages.length === 0) {
-        cloudVisibleKey.current = null
-        return
-      }
-      cloudVisibleKey.current = key
-      cloudVisibleMessages.current = transcript.messages
-      if (!state) {
-        cloudMessageSnapshots.current.set(key, {
-          snapshot: snapshotMessages(transcript.messages),
-          initialized: transcript.messages.length > 0,
-        })
-        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? null)
-        cloudUnreadBoundaries.current.delete(key)
-      } else if (!state.initialized) {
-        if (transcript.messages.length > 0) {
-          state.snapshot = snapshotMessages(transcript.messages)
-          state.initialized = true
-        }
-        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? null)
-        cloudUnreadBoundaries.current.delete(key)
-      } else {
-        setNewMessageBoundary(cloudUnreadBoundaries.current.get(key) ?? findNewMessageBoundary(transcript.messages, state.snapshot))
-        cloudUnreadBoundaries.current.delete(key)
-      }
-      return
-    }
-    if (!key) return
-    cloudVisibleMessages.current = transcript.messages
-    const state = cloudMessageSnapshots.current.get(key)
-    if (!state) return
-    if (!state.initialized) {
-      if (transcript.messages.length > 0) {
-        state.snapshot = snapshotMessages(transcript.messages)
-        state.initialized = true
-      }
-    }
-  }, [connectionScope, selectedId, transcript.messages, visible])
   const browserScope = cloudDesktopBrowserScope(connectionScope, selectedId)
   useLayoutEffect(() => {
     if (!visible) return
@@ -436,10 +371,6 @@ export function CloudWorkspace({
     restoredScope.current = connectionScope
     const saved = connectionScope ? readDraft(localStorage, draftKey('cloud', null, connectionScope)) : null
     if (previous !== connectionScope) {
-      cloudMessageSnapshots.current.clear()
-      cloudUnreadBoundaries.current.clear()
-      cloudVisibleKey.current = null
-      setNewMessageBoundary(null)
       pendingGuidance.current.clear()
       setResources(undefined)
       setManagedApplication(false)
@@ -687,10 +618,6 @@ export function CloudWorkspace({
       try {
         const detail = await window.linksense.linksenseCloudGet(conversationId)
         if (generation !== detailGeneration.current) return
-        const unreadBoundary = cloudUnreadMessageId(detail)
-        if (connectionScope && unreadBoundary) {
-          cloudUnreadBoundaries.current.set(`${connectionScope}:${conversationId}`, unreadBoundary)
-        }
         commitTranscript(transcriptFromCloud(detail))
         const managed = detail.conversation.managedApplication === true
         setModelLocked(detail.conversation.modelLocked === true)
@@ -1576,7 +1503,6 @@ export function CloudWorkspace({
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
                       messages={transcript.messages}
-                      newMessageBoundary={newMessageBoundary}
                       compacting={transcript.contextCompacting}
                       outputTokensByMessage={outputTokensByMessage}
                       reviewScope={reviewScope}

@@ -43,17 +43,6 @@ export function cloudOutputByMessage(
   return byMessage
 }
 
-/** Best available boundary for a server-side unread completion. */
-export function cloudUnreadMessageId(detail: Pick<LinkSenseCloudDetail, 'conversation' | 'messages' | 'turns'>): string | null {
-  if (!detail.conversation.has_unread_completion) return null
-  const turn = [...detail.turns].reverse().find(candidate => candidate.status !== 'running')
-  if (turn) {
-    const reply = detail.messages.find(message => message.role === 'assistant' && message.turn_id === turn.id)
-    if (reply) return reply.id
-  }
-  return [...detail.messages].reverse().find(message => message.role === 'assistant')?.id ?? null
-}
-
 type ContextUsageCursor = { sequence: number | null; observedAt: number }
 
 export interface CloudTranscript {

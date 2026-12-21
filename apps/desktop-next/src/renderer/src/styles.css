@@ -2964,26 +2964,6 @@ body.workbench-resize-active * {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
-.thread-new-marker {
-  --new-marker-color: #d9785b;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 12px 0 2px;
-  color: var(--new-marker-color);
-  font-size: 13px;
-  line-height: 1;
-  font-weight: 600;
-}
-.thread-new-marker::before,
-.thread-new-marker::after {
-  content: '';
-  flex: 1;
-  min-width: 24px;
-  height: 9px;
-  background: radial-gradient(ellipse at center, transparent 57%, currentColor 60% 72%, transparent 75%) 0 50% / 16px 9px repeat-x;
-  opacity: .9;
-}
 .compaction-activity {
   display: flex;
   align-items: center;
