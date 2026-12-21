@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject, type KeyboardEvent, type C
 import { useTranslation } from 'react-i18next'
 import type { EditorState } from '@codemirror/state'
 import {
+  BookOpen,
   File as IconFile,
   FolderPlus,
   Paperclip,
@@ -212,6 +213,7 @@ export function ComposerAddMenu({
   onPickFiles,
   onPickFolder,
   onOpenCommands,
+  onOpenPromptLibrary,
 }: {
   className?: string
   triggerClassName?: string
@@ -221,6 +223,7 @@ export function ComposerAddMenu({
   onPickFiles: () => void
   onPickFolder: () => void
   onOpenCommands?: () => void
+  onOpenPromptLibrary?: () => void
 }) {
   const { t } = useTranslation()
   const entries: MenuEntry[] = [{
@@ -242,6 +245,13 @@ export function ComposerAddMenu({
     description: t('chat.composer.fromActiveAgent'),
     icon: <SquareSlash size={16} />,
     onSelect: onOpenCommands,
+  })
+  if (onOpenPromptLibrary) entries.push({
+    id: 'prompts',
+    label: t('promptLibrary.open'),
+    description: t('promptLibrary.openDescription'),
+    icon: <BookOpen size={16} />,
+    onSelect: onOpenPromptLibrary,
   })
   return (
     <Menu

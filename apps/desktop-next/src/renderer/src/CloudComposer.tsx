@@ -8,7 +8,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
 import type { CloudResource } from './cloudResources'
-import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
 import type { AgentId } from '../../shared/protocol'
 import { CloudModelPicker } from './CloudModelPicker'
@@ -35,6 +35,8 @@ import {
   useComposerSubmission,
 } from './useComposer'
 import { RunningMessageMenu } from './RunningMessages'
+import { PromptLibraryDialog } from './PromptLibraryDialog'
+import { insertPromptTemplate } from './promptLibrary'
 import './composerFeedback.css'
 
 interface Props extends ComposerMentionProps {
@@ -131,6 +133,7 @@ export function CloudComposer({
   const [removing, setRemoving] = useState<string[]>([])
   const preparing = adding || removing.length > 0
   const [fileError, setFileError] = useState(false)
+  const [promptLibraryOpen, setPromptLibraryOpen] = useState(false)
   const uploading = preparing || attachments.some(attachment => attachment.state === 'uploading')
   const addFiles = (files: File[]) => {
     setFileError(false)
@@ -318,6 +321,16 @@ export function CloudComposer({
           >
             <Paperclip size={16} />
           </button>
+          <button
+            type="button"
+            className="cloud-add-files"
+            aria-label={t('promptLibrary.open')}
+            title={t('promptLibrary.open')}
+            disabled={disabled || submitting}
+            onClick={() => setPromptLibraryOpen(true)}
+          >
+            <BookOpen size={16} />
+          </button>
           {resourcePickerAvailable && <CloudResourcePicker key={skillsAvailable ? 'all' : 'knowledge'} {...resourceProps} />}
           <ComposerTextInput
             inputRef={textareaRef}
@@ -394,6 +407,15 @@ export function CloudComposer({
         </ComposerContextBar>
       )}
       {draftControls}
+      {promptLibraryOpen && <PromptLibraryDialog
+        onClose={() => setPromptLibraryOpen(false)}
+        onInsert={content => {
+          onSuggestionDismiss?.()
+          onChange(insertPromptTemplate(value, content))
+          setPromptLibraryOpen(false)
+          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
+        }}
+      />}
     </form>
   )
 }

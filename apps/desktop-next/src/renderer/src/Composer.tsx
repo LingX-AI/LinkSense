@@ -41,6 +41,8 @@ import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
 import { appendSuggestion } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
+import { PromptLibraryDialog } from './PromptLibraryDialog'
+import { insertPromptTemplate } from './promptLibrary'
 import { combineDraftText, type MentionSpan } from './taskDrafts'
 import { useDraftStorage } from './useDraftStorage'
 import {
@@ -233,6 +235,7 @@ export function Composer({
   const { t } = useTranslation()
   const [text, setText] = useState(() => savedDraft?.text ?? '')
   const [mentions, setMentions] = useState(() => savedDraft?.mentions)
+  const [promptLibraryOpen, setPromptLibraryOpen] = useState(false)
   const [quotes, setQuotes] = useState(() => savedDraft?.quotes ?? [])
   const options = agent ? (optionsByAgent[agent] ?? null) : null
   const status = agent ? (statusByAgent[agent] ?? null) : null
@@ -585,6 +588,7 @@ export function Composer({
               onPickFiles={() => pickFiles()}
               onPickFolder={() => void pickFolder()}
               onOpenCommands={commandPicker.openFromAdd}
+              onOpenPromptLibrary={() => setPromptLibraryOpen(true)}
             />
           </div>
           <ComposerTextInput
@@ -736,6 +740,15 @@ export function Composer({
           }}
         />
       )}
+      {promptLibraryOpen && <PromptLibraryDialog
+        onClose={() => setPromptLibraryOpen(false)}
+        onInsert={content => {
+          onSuggestionDismiss?.()
+          setText(previous => insertPromptTemplate(previous, content))
+          setPromptLibraryOpen(false)
+          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
+        }}
+      />}
     </div>
   )
 }
