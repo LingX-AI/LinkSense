@@ -995,10 +995,13 @@ export function ConversationPage({
 
   useEffect(() => {
     if (isNew && surfaceActive && showComposer && !readOnly) {
-      // The lazy workspace can mount after a shell dialog has already taken focus.
+      // The lazy workspace can mount during a shell dialog or account menu interaction.
       if (
-        document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
-      ) return
+        document.activeElement?.closest(
+          '[role="dialog"], [role="alertdialog"], .account-menu, .sidebar-user-button'
+        )
+      )
+        return
       composerRef.current?.focus()
     }
   }, [

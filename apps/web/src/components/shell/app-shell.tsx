@@ -445,7 +445,6 @@ function AppSidebarContent({
   const [locallyReadConversationVersions, setLocallyReadConversationVersions] =
     useState(() => new Map<string, string>())
   const completionReadInFlightIdsRef = useRef(new Set<string>())
-  const accountTriggerRef = useRef<HTMLButtonElement>(null)
   const completionReadFailureVersionsRef = useRef(new Map<string, string>())
   const projectsQuery = useProjects()
   const [projectAction, setProjectAction] = useState<ProjectAction | null>(null)
@@ -1356,7 +1355,6 @@ function AppSidebarContent({
                   type="button"
                   variant="ghost"
                   aria-label={user?.name}
-                  ref={accountTriggerRef}
                   className="sidebar-user-button h-auto min-w-0 flex-1 justify-start gap-2 border-0 px-2 py-1.5 text-left shadow-none"
                 />
               }
@@ -1384,9 +1382,6 @@ function AppSidebarContent({
               align="start"
               sideOffset={8}
               className="account-menu max-w-[min(var(--app-popup-max-width),var(--available-width),calc(100vw-24px))] min-w-[min(var(--anchor-width),var(--app-popup-max-width),var(--available-width),calc(100vw-24px))] border-0 p-1.5"
-              finalFocus={(closeType) =>
-                closeType === "keyboard" ? accountTriggerRef.current : true
-              }
             >
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="account-menu-identity flex max-w-(--anchor-width) items-center gap-2.5 px-2 py-2 text-[var(--app-text)]">

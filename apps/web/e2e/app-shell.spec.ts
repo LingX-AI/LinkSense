@@ -1795,38 +1795,47 @@ test("remaining workspace states preserve retries, MCP rows and release review e
   }
 })
 
-test("a delayed new-task route preserves an already opened account menu", async ({
-  page,
-}) => {
-  let release!: () => void
-  const ready = new Promise<void>((resolve) => {
-    release = resolve
+for (const dismissBeforeLoad of [false, true]) {
+  test(`a delayed new-task route preserves account menu focus when Escape is pressed ${dismissBeforeLoad ? "before" : "after"} the workspace loads`, async ({
+    page,
+  }) => {
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let requested = false
+    await page.route("**/assets/conversation-pages-*.js", async (route) => {
+      requested = true
+      await ready
+      await route.continue()
+    })
+    try {
+      await page.goto("/conversations/new", { waitUntil: "domcontentloaded" })
+      await expect.poll(() => requested).toBe(true)
+      const account = page.getByRole("button", { name: "Eli", exact: true })
+      const menu = page.getByRole("menu", { name: "Eli", exact: true })
+      await account.press("Enter")
+      await expect(menu.getByRole("menuitem").first()).toBeFocused()
+      if (dismissBeforeLoad) {
+        await page.keyboard.press("Escape")
+        await expect(account).toBeFocused()
+      }
+      release()
+      await expect(
+        page.getByRole("textbox", { name: "任务输入框" })
+      ).toBeVisible()
+      if (!dismissBeforeLoad) {
+        await expect(menu.getByRole("menuitem").first()).toBeFocused()
+        await page.keyboard.press("Escape")
+      }
+      await expect(account).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(menu.getByRole("menuitem").first()).toBeFocused()
+    } finally {
+      release()
+    }
   })
-  let requested = false
-  await page.route("**/assets/conversation-pages-*.js", async (route) => {
-    requested = true
-    await ready
-    await route.continue()
-  })
-  try {
-    await page.goto("/conversations/new", { waitUntil: "domcontentloaded" })
-    await expect.poll(() => requested).toBe(true)
-    const account = page.getByRole("button", { name: "Eli", exact: true })
-    await account.press("Enter")
-    const menu = page.getByRole("menu", { name: "Eli", exact: true })
-    await expect(menu).toBeVisible()
-    await expect(menu.getByRole("menuitem").first()).toBeFocused()
-    release()
-    await expect(
-      page.getByRole("textbox", { name: "任务输入框" })
-    ).toBeVisible()
-    await expect(menu).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(account).toBeFocused()
-  } finally {
-    release()
-  }
-})
+}
 
 test("sidebar groups match the design through hover, keyboard focus, and sorting", async ({
   page,
@@ -3707,12 +3716,14 @@ test("account menu follows keyboard dismissal and routes to standalone settings"
 }) => {
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto("/conversations/new")
+  await expect(page.getByRole("textbox", { name: "任务输入框" })).toBeFocused()
   const accountTrigger = page.getByRole("button", { name: "Eli", exact: true })
   await accountTrigger.focus()
   await page.keyboard.press("Enter")
   const menu = page.getByRole("menu")
   const settingsItem = menu.getByRole("menuitem", { name: "设置" })
   await expect(settingsItem).toBeVisible()
+  await expect(menu.getByRole("menuitem").first()).toBeFocused()
   await expect(menu.getByRole("menuitem", { name: "管理中心" })).toHaveCount(0)
   await expect(menu.getByRole("menuitem", { name: "个人设置" })).toHaveCount(0)
   await expect(menu.getByRole("menuitem", { name: "个人凭据" })).toHaveCount(0)
@@ -3739,6 +3750,20 @@ test("account menu follows keyboard dismissal and routes to standalone settings"
   ).toBeVisible()
 })
 
+test("a pointer press outside the account menu focuses the task input", async ({
+  page,
+}) => {
+  await page.goto("/conversations/new")
+  const composer = page.getByRole("textbox", { name: "任务输入框" })
+  await expect(composer).toBeFocused()
+  await page.getByRole("button", { name: "Eli", exact: true }).click()
+  const menu = page.getByRole("menu", { name: "Eli", exact: true })
+  await expect(menu).toBeVisible()
+  await composer.click()
+  await expect(menu).toBeHidden()
+  await expect(composer).toBeFocused()
+})
+
 test("clicking the account-menu quota opens personal quota usage", async ({
   page,
 }) => {
@@ -3752,6 +3777,40 @@ test("clicking the account-menu quota opens personal quota usage", async ({
     page.getByRole("heading", { level: 1, name: "额度使用" })
   ).toBeVisible()
   await expect(page.getByRole("menu")).toHaveCount(0)
+})
+
+test.describe("touch navigation", () => {
+  test.use({ hasTouch: true })
+
+  test("keeps 40px navigation targets and restores account focus inside the drawer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto("/conversations/new")
+    await page.getByRole("button", { name: "打开导航", exact: true }).tap()
+    const drawer = page.getByRole("dialog", { name: "LinkSense" })
+    for (const name of ["新任务", "自动化"]) {
+      await expect(drawer.getByRole("link", { name, exact: true })).toHaveCSS(
+        "height",
+        "40px"
+      )
+    }
+    const account = drawer.getByRole("button", { name: "Eli", exact: true })
+    const menu = page.getByRole("menu", { name: "Eli", exact: true })
+    await account.press("Enter")
+    await expect(menu.getByRole("menuitem").first()).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(menu).toBeHidden()
+    await expect(account).toBeFocused()
+
+    await account.tap()
+    await menu.getByRole("menuitem", { name: "设置" }).tap()
+    await expect(page).toHaveURL(/\/settings\/general$/u)
+    await page.getByRole("button", { name: "设置导航" }).tap()
+    await expect(
+      page.getByRole("link", { name: "常规", exact: true })
+    ).toHaveCSS("height", "40px")
+  })
 })
 
 test("200 percent zoom keeps settings controls available without page overflow", async ({
