@@ -150,6 +150,14 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     void loadProviders()
     if (signedIn) void loadServer()
   }, [signedIn, loadProviders, loadServer])
+  const [magpieAvailable, setMagpieAvailable] = useState(false)
+  useEffect(() => {
+    let active = true
+    window.linksense.localMagpieUrl()
+      .then(url => { if (active) setMagpieAvailable(!!url) })
+      .catch(() => { if (active) setMagpieAvailable(false) })
+    return () => { active = false }
+  }, [])
 
   function startEdit(provider?: ModelProviderSummary, preset?: Partial<Pick<ProviderDraft, 'name' | 'baseUrl' | 'source' | 'protocol'>>) {
     setProbe(null)
@@ -583,7 +591,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 <PlusIcon size={15} aria-hidden="true" />
                 {t('models.addProvider')}
               </button>
-              {!settings.providers.some(p => p.source === 'magpie') && (
+              {magpieAvailable && !settings.providers.some(p => p.source === 'magpie') && (
                 <button type="button" className="settings-action" disabled={busy} aria-busy={action === 'magpie'}
                   onClick={() => void openMagpie()}>
                   {action === 'magpie' ? <span className="settings-action-spinner" aria-hidden="true" /> : null}
