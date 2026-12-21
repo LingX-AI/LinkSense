@@ -167,7 +167,7 @@ describe("task artifact library", () => {
       )
     ).toBeVisible()
     const tabs = screen.getByRole("tablist", { name: "资料库内容" })
-    expect(tabs).toHaveAttribute("data-variant", "segmented")
+    expect(tabs).toHaveAttribute("data-variant", "navigation")
     expect(within(tabs).getByRole("tab", { name: "任务产物" })).toHaveAttribute(
       "data-active",
       ""
