@@ -1414,7 +1414,7 @@ export const esES: Messages = {
       stop: 'Detener servidor', running: 'En ejecución', stopped: 'Detenido', failed: 'Fallido',
       noUrl: 'El servidor no informó de una URL del navegador. Consulta los registros.',
     },
-    nextStepSuggestion: { label: 'Siguiente paso', key: 'Tab para añadir' },
+    nextStepSuggestion: { label: 'Siguiente paso', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para añadir' },
     welcome: {
       title: "¿Qué hacemos juntos en {{productName}}?",
       suggestions: "Sugerencias de tareas habituales",

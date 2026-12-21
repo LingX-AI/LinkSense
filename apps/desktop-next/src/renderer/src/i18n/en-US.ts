@@ -1405,7 +1405,7 @@ export const enUS = {
       stop: 'Stop server', running: 'Running', stopped: 'Stopped', failed: 'Failed',
       noUrl: 'No browser URL was reported. View the server logs below.',
     },
-    nextStepSuggestion: { label: 'Next step', key: 'Tab to add' },
+    nextStepSuggestion: { label: 'Next step', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab to add' },
     welcome: {
       title: "What should we do together in {{productName}}?",
       suggestions: "Common task suggestions",

@@ -1419,7 +1419,7 @@ export const frFR: Messages = {
       stop: 'Arrêter le serveur', running: 'En cours', stopped: 'Arrêté', failed: 'Échec',
       noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
     },
-    nextStepSuggestion: { label: 'Étape suivante', key: 'Tab pour ajouter' },
+    nextStepSuggestion: { label: 'Étape suivante', placeholder: '{{label}} : {{suggestion}} · {{key}}', key: 'Tab pour ajouter' },
     welcome: {
       title: "Que faisons-nous ensemble dans {{productName}} ?",
       suggestions: "Suggestions de tâches courantes",

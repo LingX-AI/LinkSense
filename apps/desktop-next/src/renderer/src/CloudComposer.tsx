@@ -202,6 +202,14 @@ export function CloudComposer({
     textareaRef.current?.focus({ preventScroll: true })
   }
 
+  const editorPlaceholder = suggestion && !value.trim()
+    ? t('chat.nextStepSuggestion.placeholder', {
+        label: t('chat.nextStepSuggestion.label'),
+        suggestion,
+        key: t('chat.nextStepSuggestion.key'),
+      })
+    : placeholder
+
   const formSubmit = (event: FormEvent) => {
     event.preventDefault()
     submit()
@@ -299,13 +307,6 @@ export function CloudComposer({
         {busy && hasContent && !preparing && (
           <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
-        {suggestion && !value.trim() && (
-          <button type="button" className="next-step-suggestion" onClick={acceptSuggestion}>
-            <span>{t('chat.nextStepSuggestion.label')}</span>
-            <span className="next-step-suggestion-text">{suggestion}</span>
-            <kbd>{t('chat.nextStepSuggestion.key')}</kbd>
-          </button>
-        )}
         <div className="cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <button
             type="button"
@@ -325,7 +326,7 @@ export function CloudComposer({
             mentions={mentions}
             onMentionsChange={onMentionsChange}
             disabled={disabled}
-            placeholder={placeholder}
+            placeholder={editorPlaceholder}
             ariaLabel={t('cloud.composer.messageAria')}
             ariaKeyShortcuts={busy && steerAvailable ? 'Enter Control+Enter' : 'Enter'}
             ariaDescribedBy={disabledReason ? 'cloud-composer-warning' : undefined}

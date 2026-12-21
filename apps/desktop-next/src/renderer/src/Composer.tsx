@@ -413,6 +413,13 @@ export function Composer({
   }
 
   const placeholder = t('chat.composer.placeholder')
+  const editorPlaceholder = suggestion && !text.trim()
+    ? t('chat.nextStepSuggestion.placeholder', {
+        label: t('chat.nextStepSuggestion.label'),
+        suggestion,
+        key: t('chat.nextStepSuggestion.key'),
+      })
+    : placeholder
 
   const recall = async (id: string) => {
     const parts = await onRecallQueued(id)
@@ -568,13 +575,6 @@ export function Composer({
           </p>
         )}
 
-        {suggestion && !text.trim() && (
-          <button type="button" className="next-step-suggestion" onClick={acceptSuggestion}>
-            <span>{t('chat.nextStepSuggestion.label')}</span>
-            <span className="next-step-suggestion-text">{suggestion}</span>
-            <kbd>{t('chat.nextStepSuggestion.key')}</kbd>
-          </button>
-        )}
         <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
           <div className="composer-group">
             <ComposerAddMenu
@@ -591,7 +591,7 @@ export function Composer({
             inputRef={textareaRef}
             value={text}
             onChange={value => { onSuggestionDismiss?.(); setText(value) }}
-            placeholder={placeholder}
+            placeholder={editorPlaceholder}
             ariaLabel={placeholder}
             ariaDescribedBy={imageBlocked ? imageErrorId : undefined}
             ariaKeyShortcuts={steerAvailable && streaming ? 'Enter Control+Enter' : 'Enter'}

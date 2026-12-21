@@ -1413,7 +1413,7 @@ export const ptBR: Messages = {
       stop: 'Parar servidor', running: 'Em execução', stopped: 'Parado', failed: 'Falhou',
       noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
     },
-    nextStepSuggestion: { label: 'Próximo passo', key: 'Tab para adicionar' },
+    nextStepSuggestion: { label: 'Próximo passo', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para adicionar' },
     welcome: {
       title: "O que vamos fazer juntos no {{productName}}?",
       suggestions: "Sugestões de tarefas comuns",

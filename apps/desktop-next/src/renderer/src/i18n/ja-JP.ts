@@ -1415,7 +1415,7 @@ export const jaJP: Messages = {
       stop: 'サーバーを停止', running: '実行中', stopped: '停止済み', failed: '失敗',
       noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
     },
-    nextStepSuggestion: { label: '次のステップ', key: 'Tab で追加' },
+    nextStepSuggestion: { label: '次のステップ', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab で追加' },
     welcome: {
       title: "{{productName}} で何を一緒に進めましょうか？",
       suggestions: "よく使うタスクの例",

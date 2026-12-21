@@ -4853,25 +4853,6 @@ body.workbench-resize-active * {
   flex-shrink: 0;
 }
 .composer-row .composer-add { margin-inline-start: -10px; }
-.next-step-suggestion {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  text-align: left;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.next-step-suggestion:hover { color: var(--text); }
-.next-step-suggestion-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.next-step-suggestion kbd { margin-left: auto; flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-tertiary); font-size: 10px; }
 .permission-menu .pill {
   max-width: min(172px, 31cqi);
 }
@@ -5167,7 +5148,12 @@ body.workbench-resize-active * {
   user-select: text;
 }
 .composer-mention-editor .cm-editor .cm-line { padding: 0; }
-.composer-mention-editor .cm-placeholder { color: var(--text-tertiary); }
+.composer-mention-editor .cm-placeholder {
+  max-width: 100%;
+  color: var(--text-tertiary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .composer-mention-editor .cm-content[data-command-hint]::after {
   content: attr(data-command-hint);
   position: absolute;
