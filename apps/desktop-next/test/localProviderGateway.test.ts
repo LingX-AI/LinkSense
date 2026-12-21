@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
+import { openAiSdkSession } from '@linksense/ai-adapter/ai-sdk-session'
+import { responsesToolReply, sseResponse } from './responsesFixture.ts'
 import type { ModelProviderConfig } from '../src/shared/model-providers.ts'
 import { startLocalProviderGateway } from '../src/main/local-provider-gateway.ts'
 
@@ -77,6 +83,86 @@ function chatStream(chunks: Array<Record<string, unknown>>): Response {
     { headers: { 'content-type': 'text/event-stream' } },
   )
 }
+
+test('the AI SDK harness streams a real tool round trip through the selected provider', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'linksense-gateway-'))
+  t.after(() => rm(workspace, { recursive: true, force: true }))
+  await writeFile(join(workspace, 'note.txt'), 'fixture-file-contents')
+  const requests: Array<{ url: string; auth: string | null; body: string }> = []
+  const { gateway, token } = await startGateway(t, provider(), async (url, init) => {
+    requests.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), body: String(init?.body) })
+    const data = requests.length === 1
+      ? responsesToolReply('readFile', { path: 'note.txt' }, undefined, 'team-model')
+      : sseResponse('gateway-reply', 'team-model')
+    return new Response(data, { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const { session } = await openAiSdkSession({
+    sessionId: randomUUID(), workspace, model: 'team-model', reasoningEffort: 'high', gatewayToken: token,
+    gatewayBaseUrl: gateway.url, signal: AbortSignal.timeout(15_000),
+  })
+  t.after(() => session.close())
+  let text = ''
+  await session.stream({ prompt: 'Read note.txt', emit(event) {
+    if (event.type === 'text-delta') text += event.delta
+  } })
+  assert.equal(text, 'gateway-reply')
+  assert.equal(requests.length, 2)
+  for (const request of requests) {
+    assert.equal(request.url, 'https://provider.example/v1/responses')
+    assert.equal(request.auth, 'Bearer provider-secret')
+    const body = JSON.parse(request.body)
+    assert.equal(body.model, 'team-model')
+    assert.equal(body.stream, true)
+    assert.equal(body.store, false)
+    assert.equal(body.reasoning?.effort, 'high')
+    assert.ok(!request.body.includes(token))
+  }
+  assert.match(requests[1].body, /fixture-file-contents/)
+})
+
+test('AI SDK V4 rejects invalid requests and cannot override the provider or model using the body', async t => {
+  let calls = 0
+  const { gateway, token } = await startGateway(t, provider(), async () => {
+    calls++
+    return new Response('unexpected')
+  })
+  const prompt = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }]
+  const send = (key: string, model: string, body: unknown) => fetch(gateway.url + '/v4/ai/language-model', {
+    method: 'POST',
+    headers: { ...bearer(key), 'content-type': 'application/json', 'ai-language-model-id': model,
+      'ai-language-model-specification-version': '4', 'ai-language-model-streaming': 'true' },
+    body: JSON.stringify(body),
+  })
+  assert.equal((await send('invalid', 'team-model', { prompt })).status, 401)
+  assert.equal((await send(token, '', { prompt })).status, 400)
+  assert.equal((await send(token, 'team-model', { prompt: [null] })).status, 400)
+  assert.equal((await send(token, 'team-model', { prompt: [{ role: 'user', content: [{ type: 'text' }] }] })).status, 400)
+  assert.equal((await send(token, 'other-model', { model: 'team-model', prompt })).status, 403)
+  gateway.revokeProvider('team')
+  assert.equal((await send(token, 'team-model', { prompt })).status, 401)
+  assert.equal(calls, 0)
+})
+
+test('AI SDK V4 ignores injected headers and passes back only safe provider errors', async t => {
+  let authorization
+  const { gateway, token } = await startGateway(t, provider(), async (_url, init) => {
+    authorization = new Headers(init?.headers).get('authorization')
+    return Response.json({ error: { message: 'private upstream diagnostic' } }, { status: 429 })
+  })
+  const response = await fetch(new URL('/v4/ai/language-model', gateway.url), {
+    method: 'POST',
+    headers: { ...bearer(token), 'content-type': 'application/json', 'ai-language-model-id': 'team-model' },
+    body: JSON.stringify({
+      headers: { authorization: 'Bearer injected' },
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    }),
+  })
+  assert.equal(response.status, 429)
+  assert.equal(authorization, 'Bearer provider-secret')
+  const result = await response.text()
+  assert.match(result, /model_provider_rate_limited/)
+  assert.doesNotMatch(result, /private upstream diagnostic|provider-secret/)
+})
 
 test('the gateway binds tokens to providers, enforces models and rejects unsupported images', async t => {
   let upstreamCalls = 0

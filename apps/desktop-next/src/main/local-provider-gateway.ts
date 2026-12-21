@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { streamAiSdkGateway } from '@linksense/ai-adapter/ai-sdk-gateway'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { z } from 'zod'
 import {
@@ -820,8 +821,9 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
   ): Promise<void> {
     const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1')
     const pathname = requestUrl.pathname
+    const aiSdk = pathname === '/v1/v4/ai/language-model' || pathname === '/v4/ai/language-model'
     const inbound: InboundProtocol | null =
-      pathname === '/v1/responses' || pathname === '/responses'
+      aiSdk || pathname === '/v1/responses' || pathname === '/responses'
         ? 'responses'
         : pathname === '/v1/messages' ||
             pathname === '/messages' ||
@@ -857,7 +859,7 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
     }
     const token = requestToken(request)
     const grant = token ? this.providersByToken.get(token) : undefined
-    if (!grant || !sameToken(token, this.tokensByProvider.get(grant.providerId) ?? '')) {
+    if (!token || !grant || !sameToken(token, this.tokensByProvider.get(grant.providerId) ?? '')) {
       sendProtocolError(response, inbound, 401, 'invalid_gateway_token', requestId)
       return
     }
@@ -873,12 +875,6 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
       sendProtocolError(response, inbound, 400, 'invalid_json', requestId)
       return
     }
-    const payload = gatewayRequestSchema.safeParse(json)
-    if (!payload.success) {
-      sendProtocolError(response, inbound, 400, 'model_provider_invalid_request', requestId)
-      return
-    }
-    const parsed = payload.data
     if (grant.revoked.signal.aborted) {
       sendProtocolError(response, inbound, 401, 'invalid_gateway_token', requestId)
       return
@@ -892,6 +888,24 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
     const abort = () => controller.abort()
     response.once('close', abort)
     try {
+      if (aiSdk) {
+        // The inner /responses request enforces the provider, model and image policy once.
+        const result = await streamAiSdkGateway({
+          baseURL: this.url, token, model: request.headers['ai-language-model-id'], body: json, signal,
+        })
+        if ('status' in result) throw new GatewayHttpError(result.status, result.code)
+        beginSse(response)
+        for await (const part of result.stream) {
+          signal.throwIfAborted()
+          if (part.type === 'error') throw new GatewayHttpError(502, 'model_provider_error')
+          await writeSse(response, 'message', part)
+        }
+        response.end()
+        return
+      }
+      const payload = gatewayRequestSchema.safeParse(json)
+      if (!payload.success) throw new GatewayHttpError(400, 'model_provider_invalid_request')
+      const parsed = payload.data
       const provider = await this.options.resolveProvider(grant.providerId)
         .catch(() => { throw new GatewayHttpError(503, 'model_provider_unavailable') })
       signal.throwIfAborted()
@@ -957,7 +971,9 @@ class LocalProviderGatewayRuntime implements LocalProviderGateway {
           : new GatewayHttpError(502, 'model_provider_error')
       const { status, code } = failure
       if (response.headersSent) {
-        if (inbound === 'anthropic-messages') {
+        if (aiSdk) {
+          await writeSse(response, 'message', { type: 'error', error: publicMessage(code) }).catch(() => undefined)
+        } else if (inbound === 'anthropic-messages') {
           await writeSse(response, 'error', {
             type: 'error',
             error: { type: 'api_error', code, message: publicMessage(code) },

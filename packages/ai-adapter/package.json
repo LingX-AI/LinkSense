@@ -27,6 +27,11 @@
       "types": "./dist/codex-session.d.ts",
       "import": "./dist/codex-session.js"
     },
+    "./ai-sdk-gateway": {
+      "development": "./src/ai-sdk-gateway.ts",
+      "types": "./dist/ai-sdk-gateway.d.ts",
+      "import": "./dist/ai-sdk-gateway.js"
+    },
     "./ai-sdk-session": {
       "development": "./src/ai-sdk-session.ts",
       "types": "./dist/ai-sdk-session.d.ts",
