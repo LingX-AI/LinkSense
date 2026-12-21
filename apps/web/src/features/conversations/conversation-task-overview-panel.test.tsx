@@ -449,6 +449,48 @@ describe("ConversationTaskOverviewPanel", () => {
     expect(icon.title).toBe("会话 Agent · Pi")
   })
 
+  it("shows harness context usage from the projected breakdown without native events", async () => {
+    render(
+      <ConversationTaskOverviewPanel
+        events={[]}
+        files={[]}
+        harness="pi"
+        contextUsage={{
+          turnId: null,
+          usedTokens: 52_000,
+          modelContextWindow: 200_000,
+        }}
+        contextBreakdown={{
+          turnId: null,
+          usedTokens: 52_000,
+          modelContextWindow: null,
+          inputTokens: 40_000,
+          cachedInputTokens: 10_000,
+          outputTokens: 12_000,
+          reasoningOutputTokens: 2_000,
+        }}
+        onDownload={vi.fn()}
+      />
+    )
+
+    const panel = await screen.findByRole("region", { name: "会话侧栏" })
+    expect(within(panel).getByText("26% 已用")).toBeVisible()
+    expect(
+      within(panel).getByRole("img", { name: "会话 Agent · Pi" })
+    ).toBeInTheDocument()
+    for (const key of [
+      "tokenInput",
+      "tokenCachedInput",
+      "tokenOutput",
+      "tokenReasoning",
+      "freeSpace",
+    ] as const) {
+      expect(
+        within(panel).getByText(i18n.t(`conversation.taskOverview.${key}`))
+      ).toBeVisible()
+    }
+  })
+
   it("hides the subagent section when no subagents were used", async () => {
     render(
       <ConversationTaskOverviewPanel

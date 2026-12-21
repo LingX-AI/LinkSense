@@ -2982,6 +2982,48 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
+  it("projects the latest harness request usage as context usage with its breakdown", async () => {
+    const fixture = await conversationFixture();
+    const observedAt = new Date("2026-08-15T10:48:00.000Z");
+    fixture.prisma.modelUsageRecord.findFirst.mockResolvedValueOnce({
+      totalTokens: 52_000n,
+      inputTokens: 40_000n,
+      cachedInputTokens: 10_000n,
+      outputTokens: 12_000n,
+      reasoningOutputTokens: 2_000n,
+      observedAt,
+    });
+
+    const result = await fixture.service.get(OWNER_ID, CONVERSATION_ID);
+
+    expect(result.model_context_usage).toEqual({
+      used_tokens: 52_000,
+      model_context_window: null,
+      updated_at: observedAt.toISOString(),
+      input_tokens: 40_000,
+      cached_input_tokens: 10_000,
+      output_tokens: 12_000,
+      reasoning_output_tokens: 2_000,
+    });
+    expect(fixture.prisma.modelUsageRecord.findFirst).toHaveBeenCalledWith({
+      where: {
+        conversationId: CONVERSATION_ID,
+        ownerId: OWNER_ID,
+        workload: "assistant_response",
+        modelKind: "generation",
+      },
+      orderBy: [{ observedAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        totalTokens: true,
+        inputTokens: true,
+        cachedInputTokens: true,
+        outputTokens: true,
+        reasoningOutputTokens: true,
+        observedAt: true,
+      },
+    });
+  });
+
   it("does not present a historical cumulative cursor as context usage", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.codexThreadTokenUsageCursor.findFirst.mockResolvedValueOnce({
@@ -12459,6 +12501,9 @@ async function conversationFixture() {
     codexThreadTokenUsageCursor: {
       findFirst: vi.fn(async () => null as Record<string, unknown> | null),
     },
+    modelUsageRecord: {
+      findFirst: vi.fn(async () => null as Record<string, unknown> | null),
+    },
     user: {
       findUnique: vi.fn(async () => ({
         preferredLocale: "zh-CN",
@@ -13330,6 +13375,7 @@ function transactionFixture() {
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     modelUsageRecord: {
+      findFirst: vi.fn(async () => null as Record<string, unknown> | null),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     codexThreadTokenUsageCursor: {

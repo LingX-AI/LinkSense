@@ -23,6 +23,7 @@ import { buildConversationTaskOverview } from "@/features/conversations/conversa
 import {
   buildConversationContextRows,
   selectLatestConversationContextBreakdown,
+  type ConversationContextBreakdown,
   type ConversationContextRow,
   type ConversationModelContextUsage,
 } from "@/features/conversations/conversation-context-usage"
@@ -61,6 +62,7 @@ type ConversationTaskOverviewPanelProps = {
   >
   downloadingFileId?: string
   contextUsage?: ConversationModelContextUsage | null
+  contextBreakdown?: ConversationContextBreakdown | null
   changedFileCount?: number
   compactAvailable?: boolean
   harness?: AiHarnessKind
@@ -80,6 +82,7 @@ export function ConversationTaskOverviewPanel({
   subAgentSummariesByTurnId,
   downloadingFileId,
   contextUsage,
+  contextBreakdown: providedContextBreakdown,
   changedFileCount,
   compactAvailable = false,
   harness = "codex",
@@ -126,7 +129,10 @@ export function ConversationTaskOverviewPanel({
     summaries: [...(subAgentSummariesByTurnId?.values() ?? [])].flat(),
   })
   const hasSubAgents = overview.subAgentCount > 0
-  const contextBreakdown = selectLatestConversationContextBreakdown(events)
+  const contextBreakdown =
+    providedContextBreakdown !== undefined
+      ? providedContextBreakdown
+      : selectLatestConversationContextBreakdown(events)
   const totalTokens =
     contextUsage?.modelContextWindow ??
     contextBreakdown?.modelContextWindow ??

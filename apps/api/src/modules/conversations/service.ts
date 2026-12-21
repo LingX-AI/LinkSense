@@ -2327,6 +2327,7 @@ export class ConversationService {
       planReviews,
       goal,
       latestModelContextUsage,
+      latestHarnessUsage,
       indexMessages,
       developmentRoles,
       deletedApplication,
@@ -2382,6 +2383,23 @@ export class ConversationService {
           lastTotalTokens: true,
           modelContextWindow: true,
           lastObservedAt: true,
+        },
+      }),
+      this.prisma.modelUsageRecord.findFirst({
+        where: {
+          conversationId,
+          ownerId,
+          workload: "assistant_response",
+          modelKind: "generation",
+        },
+        orderBy: [{ observedAt: "desc" }, { createdAt: "desc" }],
+        select: {
+          totalTokens: true,
+          inputTokens: true,
+          cachedInputTokens: true,
+          outputTokens: true,
+          reasoningOutputTokens: true,
+          observedAt: true,
         },
       }),
       historyQuery && activeTurnIds.length > 0
@@ -2645,7 +2663,9 @@ export class ConversationService {
       plan_reviews: planReviews.map(projectPlanReview),
       files: files.map(projectFile),
       events: projectedEvents,
-      model_context_usage: projectModelContextUsage(latestModelContextUsage),
+      model_context_usage:
+        projectModelContextUsage(latestModelContextUsage) ??
+        projectHarnessModelContextUsage(latestHarnessUsage),
       ...(runningTurn
         ? {
             // Detail snapshots intentionally omit high-frequency stream
@@ -8766,6 +8786,30 @@ function projectModelContextUsage(row: ModelContextUsageCursorRow | null) {
         ? null
         : safeTokenCount(row.modelContextWindow),
     updated_at: row.lastObservedAt.toISOString(),
+  };
+}
+
+type HarnessContextUsageRow = {
+  totalTokens: bigint;
+  inputTokens: bigint;
+  cachedInputTokens: bigint;
+  outputTokens: bigint;
+  reasoningOutputTokens: bigint;
+  observedAt: Date;
+};
+
+// Alternative harnesses report provider usage per model request instead of a
+// Codex token cursor, so the latest request is the context size they used.
+function projectHarnessModelContextUsage(row: HarnessContextUsageRow | null) {
+  if (!row) return null;
+  return {
+    used_tokens: safeTokenCount(row.totalTokens),
+    model_context_window: null,
+    updated_at: row.observedAt.toISOString(),
+    input_tokens: safeTokenCount(row.inputTokens),
+    cached_input_tokens: safeTokenCount(row.cachedInputTokens),
+    output_tokens: safeTokenCount(row.outputTokens),
+    reasoning_output_tokens: safeTokenCount(row.reasoningOutputTokens),
   };
 }
 

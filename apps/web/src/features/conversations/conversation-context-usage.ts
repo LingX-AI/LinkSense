@@ -9,6 +9,10 @@ export type ConversationModelContextUsage = Readonly<{
 export type ConversationModelContextUsageSnapshot = Readonly<{
   used_tokens: number
   model_context_window: number | null
+  input_tokens?: number
+  cached_input_tokens?: number
+  output_tokens?: number
+  reasoning_output_tokens?: number
 }>
 
 export type ConversationContextBreakdown = ConversationModelContextUsage &
@@ -89,7 +93,8 @@ export function buildConversationContextRows(
 }
 
 export function selectLatestConversationContextBreakdown(
-  events: readonly ConversationEvent[]
+  events: readonly ConversationEvent[],
+  snapshot?: ConversationModelContextUsageSnapshot | null
 ): ConversationContextBreakdown | null {
   let latest: (ConversationContextBreakdown & { sequenceNo: number }) | null =
     null
@@ -109,7 +114,7 @@ export function selectLatestConversationContextBreakdown(
       sequenceNo: event.sequence_no,
     }
   }
-  if (!latest) return null
+  if (!latest) return contextBreakdownFromSnapshot(snapshot)
   return {
     turnId: latest.turnId,
     usedTokens: latest.usedTokens,
@@ -118,6 +123,37 @@ export function selectLatestConversationContextBreakdown(
     cachedInputTokens: latest.cachedInputTokens,
     outputTokens: latest.outputTokens,
     reasoningOutputTokens: latest.reasoningOutputTokens,
+  }
+}
+
+function contextBreakdownFromSnapshot(
+  snapshot?: ConversationModelContextUsageSnapshot | null
+): ConversationContextBreakdown | null {
+  if (!snapshot) return null
+  const {
+    used_tokens,
+    model_context_window,
+    input_tokens,
+    cached_input_tokens,
+    output_tokens,
+    reasoning_output_tokens,
+  } = snapshot
+  if (
+    input_tokens === undefined ||
+    cached_input_tokens === undefined ||
+    output_tokens === undefined ||
+    reasoning_output_tokens === undefined
+  ) {
+    return null
+  }
+  return {
+    turnId: null,
+    usedTokens: used_tokens,
+    modelContextWindow: model_context_window,
+    inputTokens: input_tokens,
+    cachedInputTokens: cached_input_tokens,
+    outputTokens: output_tokens,
+    reasoningOutputTokens: reasoning_output_tokens,
   }
 }
 

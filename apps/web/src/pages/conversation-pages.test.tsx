@@ -23,7 +23,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
-import { bootstrapSchema } from "@/api/contracts"
+import { bootstrapSchema, type Conversation } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
@@ -1175,6 +1175,7 @@ describe("existing task actions", () => {
     taskKind = "turn",
     usageAvailable = true,
     pausedGoal = false,
+    contextUsage,
   }: {
     windowSize?: number | null
     running?: boolean
@@ -1186,6 +1187,7 @@ describe("existing task actions", () => {
     taskKind?: "turn" | "compact"
     usageAvailable?: boolean
     pausedGoal?: boolean
+    contextUsage?: Conversation["model_context_usage"]
   } = {}) {
     let currentProjectId: string | null = projectId
     const turn = {
@@ -1227,11 +1229,11 @@ describe("existing task actions", () => {
       turns: [turn],
       running_turn: running ? turn : null,
       model_context_usage: usageAvailable
-        ? {
+        ? (contextUsage ?? {
             used_tokens: 10_000,
             model_context_window: windowSize,
             updated_at: updatedAt,
-          }
+          })
         : null,
     }
     const preference = modelPreference()
@@ -1394,6 +1396,36 @@ describe("existing task actions", () => {
       name: i18n.t("conversation.taskOverview.title"),
     })
     expect(within(overview).getByText("8% 已用")).toBeVisible()
+  })
+
+  it("shows harness context usage and its breakdown in the session rail", async () => {
+    renderExistingTask({
+      harness: "pi",
+      contextUsage: {
+        used_tokens: 52_000,
+        model_context_window: 200_000,
+        updated_at: updatedAt,
+        input_tokens: 40_000,
+        cached_input_tokens: 10_000,
+        output_tokens: 12_000,
+        reasoning_output_tokens: 2_000,
+      },
+    })
+    const overview = await screen.findByRole("region", {
+      name: i18n.t("conversation.taskOverview.title"),
+    })
+    expect(within(overview).getByText("26% 已用")).toBeVisible()
+    expect(
+      within(overview).getByRole("img", { name: "会话 Agent · Pi" })
+    ).toBeInTheDocument()
+    expect(
+      within(overview).getByText(i18n.t("conversation.taskOverview.tokenInput"))
+    ).toBeVisible()
+    expect(
+      within(overview).getByText(
+        i18n.t("conversation.taskOverview.tokenCachedInput")
+      )
+    ).toBeVisible()
   })
 
   it("moves an existing project task to the public workspace from the keyboard", async () => {

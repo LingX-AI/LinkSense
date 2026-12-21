@@ -6215,8 +6215,10 @@ export function ConversationPage({
       (model) => model.id === modelPreference.selected_model
     )?.context_window
   )
-  const modelContextBreakdown =
-    selectLatestConversationContextBreakdown(visibleEvents)
+  const modelContextBreakdown = selectLatestConversationContextBreakdown(
+    visibleEvents,
+    displayConversation.model_context_usage
+  )
   const changedFileCount = Object.values(
     displayConversation.turn_file_change_counts ?? {}
   ).reduce((total, count) => total + count, 0)
@@ -7023,6 +7025,7 @@ export function ConversationPage({
               open={taskOverviewVisible}
               panelRef={setTaskOverviewElement}
               contextUsage={modelContextUsage}
+              contextBreakdown={modelContextBreakdown}
               changedFileCount={changedFileCount}
               harness={activeHarness}
               compactAvailable={compactionAvailable}
