@@ -154,6 +154,7 @@ async function deleteConversationGraph(
   });
   await restoreUnreferencedVersionCleanupEligibility(tx, citedVersionIds);
   await tx.conversationEvent.deleteMany({ where: { conversationId } });
+  await tx.harnessSessionBinding.deleteMany({ where: { conversationId } });
   await tx.conversationPlanReview.deleteMany({ where: { conversationId } });
   await tx.conversationMessage.deleteMany({ where: { conversationId } });
   await tx.conversationTurnKnowledgeBase.deleteMany({

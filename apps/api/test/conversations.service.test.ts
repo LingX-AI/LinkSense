@@ -4867,6 +4867,9 @@ describe("ConversationService ownership and draft lifecycle", () => {
     expect(transaction.conversationShare.deleteMany).toHaveBeenCalledWith({
       where: { conversationId: CONVERSATION_ID },
     });
+    expect(transaction.harnessSessionBinding.deleteMany).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID },
+    });
     expect(transaction.usageActivityRecord.deleteMany).not.toHaveBeenCalled();
     expect(transaction.tokenUsageRecord.deleteMany).not.toHaveBeenCalled();
     expect(transaction.modelUsageRecord.deleteMany).not.toHaveBeenCalled();
@@ -13599,6 +13602,9 @@ function transactionFixture() {
     webSite: { updateMany: vi.fn(async () => ({ count: 1 })) },
     applicationDevelopment: { findFirst: vi.fn(async (): Promise<Record<string, unknown> | null> => null), findUnique: vi.fn(async () => null), deleteMany: vi.fn(), updateMany: vi.fn(), update: vi.fn(async () => ({})) },
     conversationShare: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
+    harnessSessionBinding: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     conversationDesktopApproval: { deleteMany: vi.fn(async () => ({ count: 0 })) },
