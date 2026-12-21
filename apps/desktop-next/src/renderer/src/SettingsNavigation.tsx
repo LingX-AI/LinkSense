@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { desktopSettings, personalSettings, settingsIcons, type SettingsCategory } from './settingsCatalog'
+import { settingsSearchText } from './settingsSearch'
 
 export type { SettingsCategory } from './settingsCatalog'
 
@@ -37,19 +38,7 @@ export function useSettingsSearch(active: boolean, sidebarOpen: boolean, setOpen
         setOpen(true)
       }
     }
-    const focusSearch = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat ||
-          !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
-          event.key.toLowerCase() !== 'k') return
-      event.preventDefault()
-      focus()
-    }
-    const unsubscribe = window.linksense.onSettingsSearch(focus)
-    window.addEventListener('keydown', focusSearch)
-    return () => {
-      unsubscribe()
-      window.removeEventListener('keydown', focusSearch)
-    }
+    return window.linksense.onSettingsSearch(focus)
   }, [active, setOpen])
 
   return search
@@ -88,22 +77,9 @@ export function SettingsNavigation({ category, compact = false, onChange, search
     )
   }
 
-  const details: Partial<Record<SettingsCategory, string[]>> = {
-    general: [t('appearance.language'), t('settings.notifications.title'), t('settings.webGeneral')],
-    connection: [t('settings.linksense.serverUrlAria'), t('settings.linksense.desktopSignIn')],
-    device: [
-      t('settings.computer.heading'), t('settings.computer.accessibility'),
-      t('settings.computer.screenRecording'), t('settings.computer.automation'),
-      t('settings.localProviders.heading'), t('settings.codexCapabilities.heading'),
-      'Codex', 'Claude Code', 'MCP', 'Skills',
-    ],
-  }
   const visible = groups.map(group => ({
     ...group,
-    items: group.items.filter(id =>
-      `${t(`settings.categories.${id}`)} ${t(`settings.categoryDescription.${id}`)}`
-        .toLocaleLowerCase().includes(normalized) ||
-      details[id]?.some(value => value.toLocaleLowerCase().includes(normalized))),
+    items: group.items.filter(id => settingsSearchText(id, t).toLocaleLowerCase().includes(normalized)),
   }))
 
   return (
@@ -115,11 +91,9 @@ export function SettingsNavigation({ category, compact = false, onChange, search
           ref={searchInput}
           value={search}
           aria-label={t('settings.navigation.search')}
-          aria-keyshortcuts="Meta+K Control+K"
           placeholder={t('settings.navigation.search')}
           onChange={event => setSearch(event.currentTarget.value)}
         />
-        {!search && <kbd aria-hidden="true">{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd>}
       </label>
       <div className="settings-navigation-scroll">
         {visible.every(group => group.items.length === 0) && (

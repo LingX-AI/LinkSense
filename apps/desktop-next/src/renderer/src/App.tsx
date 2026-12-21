@@ -62,6 +62,8 @@ import { ButtonTooltip } from './ButtonTooltip'
 import { configuredModels, type DraftState } from './providerForm'
 import { Settings } from './Settings'
 import { SettingsNavigation, useSettingsSearch, type SettingsCategory } from './SettingsNavigation'
+import { desktopSettings, personalSettings, settingsIcons } from './settingsCatalog'
+import { settingsSearchText } from './settingsSearch'
 import type { CloudResource } from './cloudResources'
 import { HandoffStatus } from './HandoffStatus'
 import { CloudWorkspace } from './CloudWorkspace'
@@ -2565,6 +2567,19 @@ export function App() {
           { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
           { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
           { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
+          ...[...desktopSettings, ...personalSettings].map(id => {
+            const Icon = settingsIcons[id]
+            return {
+              label: t(`settings.categories.${id}`),
+              hint: t('nav.settings'),
+              keywords: settingsSearchText(id, t),
+              whenSearching: true,
+              icon: <Icon size={16} aria-hidden="true" />,
+              action: () => activeView === 'settings'
+                ? changeSettings(id)
+                : leaveSettings(() => openDesktopSettings(id)),
+            }
+          }),
         ]}
         onTask={item => leaveSettings(() => {
           if (item.location === 'local') selectTask(item.task.id)

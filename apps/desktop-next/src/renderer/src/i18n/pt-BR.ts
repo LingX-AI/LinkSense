@@ -1122,7 +1122,7 @@ export const ptBR: Messages = {
     list: {
       loading: 'Carregando tarefas…',
       retry: 'Tentar novamente',
-      emptySearch: 'Nenhuma tarefa correspondente.',
+      emptySearch: 'Nenhum resultado correspondente.',
       empty: 'Ainda não há tarefas na nuvem.',
       loadingMore: 'Carregando…',
       loadMore: 'Carregar mais',

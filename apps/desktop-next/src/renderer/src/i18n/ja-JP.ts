@@ -1120,7 +1120,7 @@ export const jaJP: Messages = {
     list: {
       loading: 'タスクを読み込んでいます…',
       retry: '再試行',
-      emptySearch: '一致するタスクはありません。',
+      emptySearch: '一致する結果はありません。',
       empty: 'クラウド タスクはまだありません。',
       loadingMore: '読み込み中…',
       loadMore: 'さらに読み込む',

@@ -13,7 +13,7 @@ interface SearchProps {
   history: CloudHistory
   tasks: Record<string, Task[]>
   projects: Project[]
-  navigation: { label: string; icon: ReactNode; action: () => void }[]
+  navigation: { label: string; icon: ReactNode; action: () => void; hint?: string; keywords?: string; whenSearching?: boolean }[]
   onTask: (item: ReturnType<typeof mergeRecentTasks>[number]) => void
   onProject: (id: string) => void
   onClose: () => void
@@ -46,9 +46,10 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
       value: 'project:' + project.id, label: project.name, icon: <Folder size={15} />,
       hint: project.path, action: () => onProject(project.id),
     })),
-    ...navigation.filter(item => includes(item.label)).map(item => ({
-      ...item, value: 'nav:' + item.label, hint: '',
-    })),
+    ...navigation
+      .filter(item => !item.whenSearching || query.length > 0)
+      .filter(item => includes(item.label) || (item.keywords ? item.keywords.toLocaleLowerCase().includes(normalized) : false))
+      .map(item => ({ ...item, value: 'nav:' + item.label, hint: item.hint ?? '' })),
   ]
   useLayoutEffect(() => {
     const element = dialog.current

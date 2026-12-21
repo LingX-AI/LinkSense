@@ -1115,7 +1115,7 @@ export const zhCN: Messages = {
     list: {
       loading: '正在加载任务…',
       retry: '重试',
-      emptySearch: '没有匹配的任务。',
+      emptySearch: '没有匹配的结果。',
       empty: '还没有云任务。',
       loadingMore: '正在加载…',
       loadMore: '加载更多',

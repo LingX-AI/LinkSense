@@ -1122,7 +1122,7 @@ export const esES: Messages = {
     list: {
       loading: 'Cargando tareas…',
       retry: 'Reintentar',
-      emptySearch: 'No hay tareas coincidentes.',
+      emptySearch: 'No hay resultados coincidentes.',
       empty: 'Aún no hay tareas en la nube.',
       loadingMore: 'Cargando…',
       loadMore: 'Cargar más',

@@ -1122,7 +1122,7 @@ export const enUS = {
     list: {
       loading: 'Loading tasks…',
       retry: 'Retry',
-      emptySearch: 'No matching tasks.',
+      emptySearch: 'No matching results.',
       empty: 'No cloud tasks yet.',
       loadingMore: 'Loading…',
       loadMore: 'Load more',

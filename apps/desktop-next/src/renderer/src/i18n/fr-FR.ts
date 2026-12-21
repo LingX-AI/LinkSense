@@ -1123,7 +1123,7 @@ export const frFR: Messages = {
     list: {
       loading: 'Chargement des tâches…',
       retry: 'Réessayer',
-      emptySearch: 'Aucune tâche correspondante.',
+      emptySearch: 'Aucun résultat correspondant.',
       empty: 'Aucune tâche cloud pour le moment.',
       loadingMore: 'Chargement…',
       loadMore: 'Charger plus',
