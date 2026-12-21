@@ -393,7 +393,13 @@ test('cloud queue uses the same scoped pending requests as Web, including taking
         })
       }
       return envelope({
-        ...detail(), pending_requests: [pending],
+      ...detail(), pending_requests: [pending],
+      turns: detail().turns.map(turn => ({ ...turn, idempotency_key: 'promoted-follow-up' })),
+      starting_turn: {
+        turn_id: turnId, task_kind: 'turn', idempotency_key: 'starting-follow-up',
+        input_text: 'A starting turn', created_at: '2026-12-10T12:00:00.000Z',
+        message_display: null, attachments: [],
+      },
         files: [{ ...conversationFile(), turn_id: null, pending_request_id: pendingId, status: 'pending' }],
       })
     },
@@ -403,9 +409,11 @@ test('cloud queue uses the same scoped pending requests as Web, including taking
   await assert.rejects(client.queue({ ...input, accountScope: '' }))
   await assert.rejects(client.queueAction({ conversationId, accountScope: scope, pendingId, action: 'steer' }))
   await client.queue(input)
-  assert.deepEqual((await client.get(conversationId)).queuedMessages, [{
+  const snapshot = await client.get(conversationId, scope)
+  assert.deepEqual(snapshot.queuedMessages, [{
     id: pendingId, text: pending.input_text, status: pending.status, attachmentCount: 1, canRecall: true,
   }])
+  assert.deepEqual(snapshot.acceptedSubmissionKeys, ['starting-follow-up', 'promoted-follow-up', 'queued-follow-up'])
   assert.deepEqual(await client.queueAction({ conversationId, accountScope: scope, pendingId, action: 'recall' }), {
     text: pending.input_text, priorityCapabilityIds: [], knowledgeBaseIds: [],
   })

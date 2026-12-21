@@ -302,6 +302,7 @@ export const enUS = {
     preferenceDescription: "Choose what Enter does while the agent is working. You can change the action for each message.",
     preferenceFailed: "Couldn’t save the default send action.",
     queueFailed: "Couldn’t confirm the message was queued. Check the queue before trying again.",
+    queueUncertain: "The earlier queue attempt is still unconfirmed. Check the conversation. To send a new message, change the draft and send again.",
     queueFull: "The queue is full. Wait for a message to start or take one back.",
     filter: "Filter recent conversations",
     all: "All conversations",
@@ -1237,6 +1238,7 @@ export const enUS = {
       dropNeedsPath:
         'Dropped items need a local file path. Clipboard images are not supported yet.',
       chooseLocalFile: 'Choose a local file to attach',
+      annotationStaged: 'The server could not confirm which screenshots are available for this message. Check the conversation before trying again.',
       turnStarting:
         'The cloud turn is still starting. Try again in a moment.',
       taskFailed: 'Cloud task failed',

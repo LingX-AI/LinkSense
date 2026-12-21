@@ -56,12 +56,14 @@ export async function uploadCloudFile(
   client: LinkSenseCloudClient,
   conversationId: string,
   filePath: unknown,
+  accountScope: string,
 ): Promise<LinkSenseCloudFile> {
   const metadata = await cloudFileMetadata(filePath)
   return client.uploadAttachment(
     conversationId,
     metadata.name,
     await openAsBlob(metadata.path),
+    accountScope,
   )
 }
 

@@ -104,12 +104,14 @@ export function browserAnnotationHasImages(annotations: readonly BrowserAnnotati
 export function useBrowserAnnotationDrafts(active: boolean, key: string | null) {
   const [byKey, setByKey] = useState<Record<string, BrowserAnnotationDraft[]>>({})
   const current = useMemo(() => key ? byKey[key] ?? [] : [], [byKey, key])
-  const replace = useCallback((value: BrowserAnnotationDraft[] | ((previous: BrowserAnnotationDraft[]) => BrowserAnnotationDraft[])) => {
-    if (!key) return
+  const replace = useCallback((
+    value: BrowserAnnotationDraft[] | ((previous: BrowserAnnotationDraft[]) => BrowserAnnotationDraft[]), targetScope = key,
+  ) => {
+    if (!targetScope) return
     setByKey(previous => {
-      const currentValue = previous[key] ?? []
+      const currentValue = previous[targetScope] ?? []
       const next = typeof value === 'function' ? value(currentValue) : value
-      return { ...previous, [key]: next }
+      return next === currentValue ? previous : { ...previous, [targetScope]: next }
     })
   }, [key])
 

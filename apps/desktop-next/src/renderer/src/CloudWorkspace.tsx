@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type {
   LinkSenseCloudConversation,
+  LinkSenseCloudDetail,
   LinkSenseCloudEventMessage,
   LinkSenseCloudSendInput,
   LinkSenseCloudSteerInput,
@@ -40,6 +41,11 @@ import { cloudAccount, type CloudHistory } from './useCloudHistory'
 import { combineDraftText, draftKey, readDraft, saveDraft, type MentionSpan } from './taskDrafts'
 import { useCloudModelPreference } from './useCloudModelPreference'
 import { useDraftStorage } from './useDraftStorage'
+import {
+  cloudDraftFingerprint, consumeCloudSubmissionDraft, readableCloudError as readableError, submitCloudDraft,
+  readCloudAnnotationUploads, saveCloudAnnotationUploads, type CloudAnnotationUpload,
+  readCloudSubmission, saveCloudSubmission, type CloudSubmission, type CloudSubmissionFile,
+} from './cloudSubmission'
 import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
@@ -53,7 +59,7 @@ import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from 
 import { SideChatPanel } from './SideChatPanel'
 import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatTarget } from '../../shared/side-chat'
-import { cloudDesktopBrowserScope } from '../../shared/in-app-browser'
+import { cloudDesktopBrowserScope, type BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { pastedImageExtension, pastedImageLimit } from '../../shared/linksense'
 import { DesktopTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
@@ -120,13 +126,6 @@ const EMPTY_TRANSCRIPT: CloudTranscript = {
 }
 const emptyTurns: NonNullable<CloudTranscript['turns']> = []
 
-function readableError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return raw
-    .replace(/^Error:\s*/i, '')
-    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
-}
-
 interface CloudTaskView {
   draft: string
   mentions?: MentionSpan[]
@@ -191,6 +190,7 @@ export function CloudWorkspace({
   const transcriptRef = useRef<CloudTranscript>(EMPTY_TRANSCRIPT)
   const [detailLoading, setDetailLoading] = useState(false)
   const [sending, setSending] = useState(false)
+  const submittingTurn = useRef(false)
   const [cancelling, setCancelling] = useState(false)
   const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null)
   const [reviewingPlanId, setReviewingPlanId] = useState<string | null>(null)
@@ -209,16 +209,68 @@ export function CloudWorkspace({
   const [modelLocked, setModelLocked] = useState(false)
   const [managedApplication, setManagedApplication] = useState(false)
   const pendingGuidance = useRef(new Map<string, LinkSenseCloudSteerInput>())
+  const pendingSubmissions = useRef(new Map<string, CloudSubmission>())
+  const annotationUploads = useRef(new Map<string, CloudAnnotationUpload[]>())
+  const submittedAnnotations = useRef(new Map<string, { id: string; annotations: BrowserAnnotationDraft[] }>())
+  const readSubmission = useCallback((key: string) =>
+    pendingSubmissions.current.get(key) ?? readCloudSubmission(localStorage, key), [])
+  const writeSubmission = useCallback((key: string, submission: CloudSubmission | null) => {
+    if (submission) pendingSubmissions.current.set(key, submission)
+    else pendingSubmissions.current.delete(key)
+    saveCloudSubmission(localStorage, key, submission)
+  }, [])
+  const readAnnotationUploads = useCallback((key: string) =>
+    annotationUploads.current.get(key) ?? readCloudAnnotationUploads(localStorage, key), [])
+  const writeAnnotationUploads = useCallback((key: string, uploads: CloudAnnotationUpload[]) => {
+    if (uploads.length) annotationUploads.current.set(key, uploads)
+    else annotationUploads.current.delete(key)
+    saveCloudAnnotationUploads(localStorage, key, uploads)
+  }, [])
   const queueActionInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [streamState, setStreamState] = useState<LinkSenseCloudStreamState | null>(null)
   const [previewTabs, setPreviewTabs] = useState(emptyWorkbenchState<CloudFileTab>)
   const [previewResult, setPreviewResult] = useState<CloudFileInspection | null>(null)
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
-  const browserAnnotationDrafts = useBrowserAnnotationDrafts(
-    visible,
-    cloudDesktopBrowserScope(cloudAccount(connection), selectedId),
-  )
+  const annotationScope = cloudDesktopBrowserScope(cloudAccount(connection), selectedId)
+  const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, annotationScope)
+  const { replace: replaceAnnotations, clear: clearAnnotations } = browserAnnotationDrafts
+  const annotationView = useRef({ scope: '', annotations: browserAnnotationDrafts.annotations })
+  useLayoutEffect(() => {
+    annotationView.current = { scope: annotationScope, annotations: browserAnnotationDrafts.annotations }
+  }, [annotationScope, browserAnnotationDrafts.annotations])
+  const annotationsChanged = useCallback((scope: string, conversationId: string, sent: BrowserAnnotationDraft[]) => {
+    const current = annotationView.current
+    if (current.scope !== cloudDesktopBrowserScope(scope, conversationId)) return false
+    const included = current.annotations.filter(annotation => annotation.included !== false)
+    return included.length !== sent.length || included.some(annotation => !sent.includes(annotation))
+  }, [])
+  const finishAnnotations = useCallback((
+    scope: string, conversationId: string, submission: CloudSubmission, stagedIds: readonly string[],
+  ) => {
+    const key = draftKey('cloud', conversationId, scope)
+    const uploads = readAnnotationUploads(key)
+    if (uploads.some(upload => submission.attachmentIds.includes(upload.fileId))) {
+      writeAnnotationUploads(key, uploads.flatMap(upload => {
+        if (!submission.attachmentIds.includes(upload.fileId)) return [upload]
+        return stagedIds.includes(upload.fileId) ? [{ ...upload, accepted: true }] : []
+      }))
+    }
+    const sent = submittedAnnotations.current.get(key)
+    if (sent?.id !== submission.id) return
+    submittedAnnotations.current.delete(key)
+    const sentScope = cloudDesktopBrowserScope(scope, conversationId)
+    const current = annotationView.current
+    if (current.scope === sentScope && annotationScope === sentScope &&
+        current.annotations.every(annotation => sent.annotations.includes(annotation))) clearAnnotations()
+    else replaceAnnotations(annotations => annotations.filter(annotation => !sent.annotations.includes(annotation)), sentScope)
+  }, [annotationScope, clearAnnotations, readAnnotationUploads, replaceAnnotations, writeAnnotationUploads])
+
+  const stagedAttachmentsForDetail = useCallback((detail: LinkSenseCloudDetail, scope: string | null) => {
+    const tracked = scope ? readAnnotationUploads(draftKey('cloud', detail.conversation.id, scope)) : []
+    const hiddenIds = new Set([...tracked.map(upload => upload.fileId), ...(detail.startingTurn?.attachmentIds ?? [])])
+    return stagedCloudAttachments(detail.files.filter(file => !hiddenIds.has(file.id)))
+  }, [readAnnotationUploads])
   const browser = useInAppBrowser()
   const previewToggleRef = useRef<HTMLButtonElement>(null)
   const composerInput = useRef<HTMLElement>(null)
@@ -449,27 +501,59 @@ export function CloudWorkspace({
     [],
   )
 
+  const reconcileSubmission = useCallback(async (conversationId: string, scope: string, detail: LinkSenseCloudDetail) => {
+    if (submittingTurn.current || !detail.acceptedSubmissionKeys?.length) return false
+    const key = draftKey('cloud', conversationId, scope)
+    const submission = readSubmission(key)
+    if (!submission || !detail.acceptedSubmissionKeys.includes(submission.id)) return false
+    const generation = detailGeneration.current
+    const view = rememberedViews.current.get(conversationId)
+    const saved = readDraft(localStorage, key)
+    const draft = view ? {
+      text: view.draft, quotes: view.quotes, mentions: view.mentions,
+      fileNames: view.localAttachments.map(file => file.name),
+    } : saved
+    const unchanged = draft && await cloudDraftFingerprint(draft) === submission.draftFingerprint
+    if (submittingTurn.current || generation !== detailGeneration.current || previousScope.current !== scope ||
+        selectedRef.current !== conversationId || readSubmission(key)?.id !== submission.id) return false
+    const sent = submittedAnnotations.current.get(key)
+    if (unchanged && view === rememberedViews.current.get(conversationId) &&
+        !annotationsChanged(scope, conversationId, sent?.id === submission.id ? sent.annotations : [])) {
+      setDraft(current => current === draft.text ? '' : current)
+      setQuotes(current => JSON.stringify(current) === JSON.stringify(draft.quotes ?? []) ? [] : current)
+      setMentions(current => JSON.stringify(current) === JSON.stringify(draft.mentions) ? undefined : current)
+      if (!view && JSON.stringify(readDraft(localStorage, key)) === JSON.stringify(saved)) {
+        saveDraft(localStorage, key, { text: '', fileNames: [] })
+      }
+    }
+    setAttachments(current => current.filter(file => !file.fileId || !submission.attachmentIds.includes(file.fileId)))
+    finishAnnotations(scope, conversationId, submission, detail.files.filter(file => file.status === 'staged').map(file => file.id))
+    writeSubmission(key, null)
+    return true
+  }, [annotationsChanged, finishAnnotations, readSubmission, setAttachments, writeSubmission])
+
   const refreshDetail = useCallback(
     async (conversationId: string, replaceTranscript: boolean, syncAttachments = false) => {
       const generation = detailGeneration.current
       const current = transcriptRef.current
-      const detail = await window.linksense.linksenseCloudGet(conversationId)
+      const detail = await window.linksense.linksenseCloudGet(conversationId, connectionScope ?? undefined)
+      const confirmed = connectionScope && await reconcileSubmission(conversationId, connectionScope, detail)
       if (generation !== detailGeneration.current || selectedRef.current !== conversationId) return
       if (syncAttachments) {
-        setAttachments(current => [...stagedCloudAttachments(detail.files), ...current.filter(file => !file.fileId)])
+        setAttachments(current => [...stagedAttachmentsForDetail(detail, connectionScope), ...current.filter(file => !file.fileId)])
       }
       // A terminal refresh can resolve after the user already sent the next prompt.
       if (current.activeTurnId !== transcriptRef.current.activeTurnId ||
           current.busy !== transcriptRef.current.busy) return
       const next = transcriptFromCloud(detail, transcriptRef.current)
-      if (replaceTranscript || !transcriptRef.current.messages.length) {
+      if (replaceTranscript || confirmed || !transcriptRef.current.messages.length) {
         commitTranscript(next)
       } else {
         commitTranscript({ ...next, messages: transcriptRef.current.messages })
       }
       updateSummary(conversationId, detail.conversation)
     },
-    [commitTranscript, setAttachments, updateSummary],
+    [commitTranscript, connectionScope, reconcileSubmission, setAttachments, stagedAttachmentsForDetail, updateSummary],
   )
 
   const scheduleTerminalRefresh = useCallback(
@@ -625,7 +709,9 @@ export function CloudWorkspace({
       if (window.innerWidth < 760) onSidebarOpenChange(false)
       await stopStream()
       try {
-        const detail = await window.linksense.linksenseCloudGet(conversationId)
+        const detail = await window.linksense.linksenseCloudGet(conversationId, connectionScope ?? undefined)
+        if (connectionScope && await reconcileSubmission(conversationId, connectionScope, detail) &&
+            generation === detailGeneration.current) setError(null)
         if (generation !== detailGeneration.current) return
         commitTranscript(transcriptFromCloud(detail))
         const managed = detail.conversation.managedApplication === true
@@ -644,7 +730,7 @@ export function CloudWorkspace({
                 item.checking ? results.get(item.id) ?? item : item))
             })
         }
-        setAttachments([...stagedCloudAttachments(detail.files), ...(remembered?.localAttachments ?? [])])
+        setAttachments([...stagedAttachmentsForDetail(detail, connectionScope), ...(remembered?.localAttachments ?? [])])
         if (remembered?.previewTabs) {
           setPreviewTabs(restoreCloudFileTabs(remembered.previewTabs, conversationId, detail.files))
         }
@@ -655,7 +741,7 @@ export function CloudWorkspace({
         if (generation === detailGeneration.current) setDetailLoading(false)
       }
     },
-    [commitTranscript, connectionScope, onSidebarOpenChange, setAttachments, startStream, stopStream, t],
+    [commitTranscript, connectionScope, onSidebarOpenChange, reconcileSubmission, setAttachments, stagedAttachmentsForDetail, startStream, stopStream, t],
   )
 
   useLayoutEffect(() => {
@@ -768,9 +854,9 @@ export function CloudWorkspace({
       const generation = detailGeneration.current
       const attachment = attachmentList.current.find(item => item.id === id)
       const conversationId = selectedRef.current
-      if (attachment?.fileId && conversationId) {
+      if (attachment?.fileId && conversationId && connectionScope) {
         try {
-          await window.linksense.linksenseCloudRemoveAttachment(conversationId, attachment.fileId)
+          await window.linksense.linksenseCloudRemoveAttachment(conversationId, attachment.fileId, connectionScope)
         } catch (error) {
           if (generation === detailGeneration.current) setError(readableError(error))
           return
@@ -778,7 +864,7 @@ export function CloudWorkspace({
       }
       if (generation === detailGeneration.current) setAttachments(current => current.filter(item => item.id !== id))
     },
-    [setAttachments],
+    [connectionScope, setAttachments],
   )
 
   const saveCloudFile = useCallback(async (file: LinkSenseCloudFile) => {
@@ -845,12 +931,12 @@ export function CloudWorkspace({
     nextStepSuggestion.clear()
     const includedAnnotations = browserAnnotationDrafts.annotations.filter(annotation => annotation.included !== false)
     const text = browserAnnotationPrompt(includedAnnotations, promptWithQuotes(quotes, draft))
-    const outgoingAttachments = [
-      ...attachments,
-      ...browserAnnotationFiles(includedAnnotations).map(file => cloudAttachmentDraft({
-        path: null, name: file.name, size: file.size, mimeType: file.type, pastedImage: file,
-      })),
-    ]
+    const annotationFiles = includedAnnotations.flatMap(annotation => browserAnnotationFiles([annotation]).map(file => ({
+      annotation,
+      attachment: cloudAttachmentDraft({ path: null, name: file.name, size: file.size, mimeType: file.type, pastedImage: file }),
+    })))
+    const files: CloudSubmissionFile[] = [...attachments.map(attachment => ({ attachment })), ...annotationFiles]
+    const outgoingAttachments = files.map(file => file.attachment)
     if (
       (!text && outgoingAttachments.length === 0) ||
       !cloudTasksAvailable ||
@@ -858,7 +944,7 @@ export function CloudWorkspace({
       composerBlocker ||
       needsModel || checkingModel ||
       isSavingModel() ||
-      sending || queueActionInFlight.current
+      sending || submittingTurn.current || queueActionInFlight.current
     ) {
       return false
     }
@@ -869,14 +955,15 @@ export function CloudWorkspace({
     const selection = cloudTurnSelection(resources ?? [])
     if (harness !== 'codex' && selection.priorityCapabilityIds.length) return false
     const retained = resources?.filter(item => item.kind === 'knowledge')
-    const originalDraft = draft
     const now = new Date().toISOString()
     const userMessageId = `cloud-local-user-${crypto.randomUUID()}`
     const assistantMessageId = `cloud-local-assistant-${crypto.randomUUID()}`
     let conversationId = selectedRef.current
+    const before = transcriptRef.current
     const generation = detailGeneration.current
     const sameAccount = () => previousScope.current === connectionScope
     const sameView = () => sameAccount() && generation === detailGeneration.current
+    const sameComposer = () => sameAccount() && selectedRef.current === conversationId
     const outgoingIds = new Set(outgoingAttachments.map(file => file.id))
     if (terminalTimer.current !== null) {
       window.clearTimeout(terminalTimer.current)
@@ -886,11 +973,9 @@ export function CloudWorkspace({
       window.clearTimeout(attentionTimer.current)
       attentionTimer.current = null
     }
+    submittingTurn.current = true
     setSending(true)
     setError(null)
-    setDraft('')
-    setMentions(undefined)
-    setQuotes([])
     if (!queuing) commitTranscript({
       ...transcriptRef.current,
       turnModel: selectedModelId ?? null,
@@ -930,13 +1015,26 @@ export function CloudWorkspace({
       error: null,
     })
     let uploadingId: string | null = null
+    let attemptedDelivery: 'send' | 'queue' | undefined
+    const removeOptimisticTurn = () => {
+      const current = transcriptRef.current
+      commitTranscript({
+        ...current,
+        messages: current.messages.filter(message => message.id !== userMessageId && message.id !== assistantMessageId),
+        ...(current.status === 'pending' && !current.activeTurnId ? { busy: before.busy, status: before.status } : {}),
+      })
+    }
     try {
       if (!conversationId) {
-        const created = await window.linksense.linksenseCloudCreate()
+        const created = await window.linksense.linksenseCloudCreate(connectionScope)
         conversationId = created.id
         if (!sameAccount()) return false
         const assigned = created.ai_harness ?? DEFAULT_AI_HARNESS
         if (sameView()) {
+          if (browserAnnotationDrafts.annotations.length) {
+            replaceAnnotations(browserAnnotationDrafts.annotations, cloudDesktopBrowserScope(connectionScope, created.id))
+            replaceAnnotations([])
+          }
           selectedRef.current = created.id
           commitTranscript({ ...transcriptRef.current, conversationId: created.id, harness: assigned,
             collaborationMode: created.collaboration_mode })
@@ -944,64 +1042,79 @@ export function CloudWorkspace({
           setSelectedId(created.id)
           onCreated(created.id)
         }
-        if (connectionScope) saveDraft(localStorage, draftKey('cloud', null, connectionScope), { text: '', fileNames: [] })
         newTaskDraft.current = null
         add(created)
         if (sameView()) await startStream(created.id, null)
+        saveDraft(localStorage, draftKey('cloud', null, connectionScope), { text: '', fileNames: [] })
         // An administrator may have changed the default while this draft was open.
         // Let the user review the actual model and resources before uploading anything.
         if (assigned !== harness) throw new Error(t('start.agentChanged', { name: cloudAgentName[assigned] }))
       } else if (sameView() && streamConversation.current !== conversationId) {
         await startStream(conversationId, streamCursor.current)
       }
-      for (const attachment of outgoingAttachments) {
-        if (!sameAccount()) return false
-        if (attachment.fileId) {
-          continue
-        }
-        const { path, pastedImage } = attachment
-        uploadingId = attachment.id
-        if (sameView()) {
-          setAttachments(current =>
-            current.map(item =>
-              item.id === attachment.id ? { ...item, state: 'uploading' } : item,
-            ),
-          )
-        }
-        const uploaded = path
-          ? await window.linksense.linksenseCloudUploadAttachment(conversationId, path)
-          : pastedImage ? await window.linksense.linksenseCloudUploadPastedImage(
-              conversationId, connectionScope, pastedImage.type, await pastedImage.arrayBuffer(),
-            ) : null
-        if (!uploaded) throw new Error(t('cloud.errors.chooseLocalFile'))
-        if (sameView()) {
-          setAttachments(current =>
-            current.map(item =>
-              item.id === attachment.id
-                ? { ...item, state: 'uploaded', fileId: uploaded.id, pastedImage: undefined }
-                : item,
-            ),
-          )
-        }
-        uploadingId = null
-      }
-      if (!sameAccount()) return false
       const input: LinkSenseCloudSendInput = {
-        conversationId,
-        text,
-        accountScope: connectionScope,
-        ...selection,
-        collaborationMode: transcript.collaborationMode ?? 'default',
-        idempotencyKey: crypto.randomUUID(),
+        conversationId, text, accountScope: connectionScope, ...selection,
+        collaborationMode: transcriptRef.current.conversationId === conversationId
+          ? transcriptRef.current.collaborationMode ?? 'default' : before.collaborationMode ?? 'default',
       }
-      const receipt = queuing
-        ? await window.linksense.linksenseCloudQueue(input).then(() => null)
-        : await window.linksense.linksenseCloudSend(input)
+      const key = draftKey('cloud', conversationId, connectionScope)
+      const rememberAnnotations = (submission: CloudSubmission) => {
+        if (includedAnnotations.length) submittedAnnotations.current.set(key, { id: submission.id, annotations: includedAnnotations })
+        else submittedAnnotations.current.delete(key)
+      }
+      const { submission, confirmed, receipt } = await submitCloudDraft(window.linksense, {
+        input,
+        delivery: queuing ? 'queue' : 'send',
+        draft: { text: draft, quotes, mentions, fileNames: [] },
+        files,
+        previous: readSubmission(key),
+        annotationUploads: readAnnotationUploads(key),
+        hasCurrentAccount: sameAccount,
+        saveAnnotationUploads: uploads => writeAnnotationUploads(key, uploads),
+        saveSubmission: submission => {
+          attemptedDelivery = submission.delivery
+          rememberAnnotations(submission)
+          writeSubmission(key, submission)
+        },
+        onUpload: (attachment, fileId) => {
+          uploadingId = fileId ? null : attachment.id
+          if (sameComposer()) {
+            setAttachments(current => current.map(item => {
+              if (item.id !== attachment.id) return item
+              return fileId
+                ? { ...item, state: 'uploaded', fileId, pastedImage: undefined }
+                : { ...item, state: 'uploading' }
+            }))
+          } else if (fileId && sameAccount()) {
+            const remembered = rememberedViews.current.get(input.conversationId)
+            if (remembered) rememberedViews.current.set(input.conversationId, {
+              ...remembered, localAttachments: remembered.localAttachments.filter(file => file.id !== attachment.id),
+            })
+          }
+        },
+      })
+      rememberAnnotations(submission)
+      const changedAnnotations = annotationsChanged(connectionScope, conversationId, includedAnnotations)
+      if (!changedAnnotations) await consumeCloudSubmissionDraft(localStorage, key, submission)
+      const staged = confirmed?.files.filter(file => file.status === 'staged').map(file => file.id) ??
+        (receipt?.status === 'starting' ? submission.attachmentIds : [])
+      finishAnnotations(connectionScope, conversationId, submission, staged)
+      writeSubmission(key, null)
       if (!sameAccount()) return true
-      if (sameView()) {
-        setResources(retained?.length ? retained : undefined)
+      if (sameComposer()) {
+        if (!changedAnnotations) {
+          setDraft(current => current === draft ? '' : current)
+          setMentions(current => current === mentions ? undefined : current)
+          setQuotes(current => current === quotes ? [] : current)
+        }
+        setResources(current => current === resources ? retained?.length ? retained : undefined : current)
         setAttachments(current => current.filter(file => !outgoingIds.has(file.id)))
-        if (receipt) {
+      }
+      if (sameView()) {
+        if (confirmed) {
+          commitTranscript(transcriptFromCloud(confirmed, transcriptRef.current))
+          updateSummary(conversationId, confirmed.conversation)
+        } else if (receipt) {
           const status = transcriptRef.current.status
           const terminal = status === 'completed' || status === 'failed' || status === 'interrupted'
           commitTranscript({
@@ -1012,68 +1125,58 @@ export function CloudWorkspace({
           })
           if (!terminal && harness === 'pi' && receipt.status === 'running') scheduleAttentionRefresh(conversationId)
         } else {
+          if (!queuing) removeOptimisticTurn()
           scheduleAttentionRefresh(conversationId)
         }
       } else {
         const remembered = rememberedViews.current.get(conversationId)
-        if (remembered) {
+        if (remembered?.draft === draft && remembered.quotes === quotes) {
           rememberedViews.current.set(conversationId, {
             ...remembered,
+            draft: '',
+            mentions: undefined,
+            quotes: [],
             resources: retained?.length ? retained : undefined,
             localAttachments: remembered.localAttachments.filter(file => !outgoingIds.has(file.id)),
           })
         }
+        if (sameComposer()) scheduleAttentionRefresh(conversationId)
       }
-      if (!queuing) updateSummary(conversationId, {
+      if (!confirmed && submission.delivery === 'send') updateSummary(conversationId, {
         execution_status: sameView() && !transcriptRef.current.busy ? transcriptRef.current.status ?? 'idle' : 'running',
         last_run_at: now,
         updated_at: now,
       })
-      if (sameView()) browserAnnotationDrafts.clear()
       return true
     } catch (error) {
       if (!sameAccount()) return false
-      if (!sameView()) {
-        if (conversationId) {
+      if (uploadingId) {
+        const failed = (item: CloudAttachmentDraft): CloudAttachmentDraft =>
+          item.id === uploadingId ? { ...item, state: 'error' } : item
+        if (sameComposer()) setAttachments(current => current.map(failed))
+        else if (conversationId) {
           const remembered = rememberedViews.current.get(conversationId)
-          rememberedViews.current.set(conversationId, {
-            draft: combineDraftText(originalDraft, remembered?.draft ?? ''),
-            mentions,
-            quotes: [...quotes, ...(remembered?.quotes ?? [])],
-            resources: remembered?.resources ?? resources,
-            localAttachments: remembered?.localAttachments ?? outgoingAttachments.filter(file => !file.fileId),
-            previewTabs: remembered?.previewTabs,
+          if (remembered) rememberedViews.current.set(conversationId, {
+            ...remembered, localAttachments: remembered.localAttachments.map(failed),
           })
         }
-        return false
       }
-      if (uploadingId) {
-        setAttachments(current =>
-          current.map(item =>
-            item.id === uploadingId ? { ...item, state: 'error' } : item,
-          ),
-        )
-      }
-      if (!queuing) commitTranscript({
-        ...transcriptRef.current,
-        messages: transcriptRef.current.messages.filter(
-          message => message.id !== userMessageId && message.id !== assistantMessageId,
-        ),
-        busy: false,
-      })
-      setDraft(current => combineDraftText(originalDraft, current))
-      setMentions(mentions)
-      setQuotes(current => [...quotes, ...current])
+      if (!sameView()) return false
+      if (!queuing) removeOptimisticTurn()
       const message = readableError(error)
-      setError(queuing ? t(message.includes('PENDING_REQUEST_LIMIT_REACHED')
-        ? 'runningMessages.queueFull' : 'runningMessages.queueFailed') : message)
+      if (message === 'CLOUD_ANNOTATION_STAGED') setError(t('cloud.errors.annotationStaged'))
+      else if (message === 'CLOUD_ATTACHMENT_REQUIRED') setError(t('cloud.errors.chooseLocalFile'))
+      else setError(attemptedDelivery === 'queue' ? t(message.startsWith('PENDING_REQUEST_LIMIT_REACHED:')
+        ? 'runningMessages.queueFull' : queuing ? 'runningMessages.queueFailed' : 'runningMessages.queueUncertain') : message)
       if (queuing && conversationId) scheduleAttentionRefresh(conversationId)
       return false
     } finally {
+      submittingTurn.current = false
       setSending(false)
     }
   }, [
     add,
+    annotationsChanged,
     onCreated,
     attachments,
     browserAnnotationDrafts,
@@ -1082,13 +1185,13 @@ export function CloudWorkspace({
     commitTranscript,
     connectionScope,
     draft,
+    finishAnnotations,
     mentions,
     quotes,
     resources,
     steer,
     steerTarget,
     canQueue,
-    transcript.collaborationMode,
     harness,
     composerBlocker,
     needsModel,
@@ -1096,10 +1199,15 @@ export function CloudWorkspace({
     selectedModelId,
     scheduleAttentionRefresh,
     isSavingModel,
+    readAnnotationUploads,
+    readSubmission,
+    replaceAnnotations,
     sending,
     startStream,
     t,
     updateSummary,
+    writeAnnotationUploads,
+    writeSubmission,
     nextStepSuggestion.clear,
   ])
 

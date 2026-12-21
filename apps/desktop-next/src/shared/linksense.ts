@@ -213,10 +213,12 @@ export interface LinkSenseCloudDetail {
     id: string
     inputText: string
     createdAt: string
+    attachmentIds?: string[]
   } | null
   userInputRequests: import('@linksense/shared').ConversationUserInputRequest[]
   planReviews: import('@linksense/shared').ConversationPlanReview[]
   queuedMessages?: CloudQueuedMessage[]
+  acceptedSubmissionKeys?: string[]
   files: LinkSenseCloudFile[]
   events: import('@linksense/shared').ConversationEvent[]
   lastEventId: string | null

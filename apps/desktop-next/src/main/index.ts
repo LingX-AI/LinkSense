@@ -1801,10 +1801,11 @@ ipcMain.handle('linksense:cloud:list', async (event, input: unknown) => {
   )
 })
 
-ipcMain.handle('linksense:cloud:create', async (event) => {
+ipcMain.handle('linksense:cloud:create', async (event, accountScope: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
-  return withLinkSenseSession(() => linkSenseCloud!.create())
+  if (typeof accountScope !== 'string' || !accountScope) throw new Error('Invalid cloud session')
+  return withLinkSenseSession(() => linkSenseCloud!.create(accountScope))
 })
 
 ipcMain.handle('linksense:cloud:mark-read', (event, conversationId: unknown, accountScope: unknown) => {
@@ -1828,11 +1829,13 @@ ipcMain.handle('linksense:cloud:set-pinned', (event, conversationId: unknown, pi
   return withLinkSenseSession(() => client.setPinned(conversationId, pinned, accountScope))
 })
 
-ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown) => {
+ipcMain.handle('linksense:cloud:get', async (event, conversationId: unknown, accountScope?: unknown) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
-  if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
-  return withLinkSenseSession(() => linkSenseCloud!.get(conversationId))
+  if (typeof conversationId !== 'string' || (accountScope !== undefined && (typeof accountScope !== 'string' || !accountScope))) {
+    throw new Error('Invalid cloud session')
+  }
+  return withLinkSenseSession(() => linkSenseCloud!.get(conversationId, accountScope, AbortSignal.timeout(15_000)))
 })
 
 ipcMain.handle('linksense:cloud:export-history', (event, conversationId: unknown, accountScope: unknown) => {
@@ -1877,12 +1880,15 @@ ipcMain.handle('linksense:cloud:upload-attachment', async (
   event,
   conversationId: unknown,
   filePath: unknown,
+  accountScope: unknown,
 ) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
-  if (typeof conversationId !== 'string') throw new Error('Invalid conversation')
+  if (typeof conversationId !== 'string' || typeof accountScope !== 'string' || !accountScope) {
+    throw new Error('Invalid cloud session')
+  }
   return withLinkSenseSession(() =>
-    uploadCloudFile(linkSenseCloud!, conversationId, filePath),
+    uploadCloudFile(linkSenseCloud!, conversationId, filePath, accountScope),
   )
 })
 
@@ -1902,14 +1908,15 @@ ipcMain.handle('linksense:cloud:remove-attachment', async (
   event,
   conversationId: unknown,
   fileId: unknown,
+  accountScope: unknown,
 ) => {
   assertBrowserSender(event)
   if (!linkSenseCloud) throw new Error('LinkSense client is not ready')
-  if (typeof conversationId !== 'string' || typeof fileId !== 'string') {
+  if (typeof conversationId !== 'string' || typeof fileId !== 'string' || typeof accountScope !== 'string' || !accountScope) {
     throw new Error('Invalid cloud attachment')
   }
   await withLinkSenseSession(() =>
-    linkSenseCloud!.deleteAttachment(conversationId, fileId),
+    linkSenseCloud!.deleteAttachment(conversationId, fileId, accountScope),
   )
 })
 

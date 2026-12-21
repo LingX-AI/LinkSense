@@ -303,6 +303,7 @@ export const esES: Messages = {
     preferenceDescription: "Elige qué hace Intro mientras trabaja el agente. Puedes cambiar la acción para cada mensaje.",
     preferenceFailed: "No se pudo guardar la acción de envío predeterminada.",
     queueFailed: "No se confirmó que el mensaje entrara en la cola. Comprueba la cola antes de reintentarlo.",
+    queueUncertain: "El intento anterior de añadir el mensaje a la cola sigue sin confirmarse. Revisa la conversación. Para enviar un mensaje nuevo, modifica el borrador y vuelve a enviarlo.",
     queueFull: "La cola está llena. Espera a que se inicie un mensaje o recupera uno.",
     filter: "Filtrar conversaciones recientes",
     all: "Todas las conversaciones",
@@ -1240,6 +1241,7 @@ export const esES: Messages = {
       dropNeedsPath:
         'Los elementos soltados necesitan una ruta de archivo local. Aún no se admiten imágenes del portapapeles.',
       chooseLocalFile: 'Elige un archivo local para adjuntar',
+      annotationStaged: 'El servidor no ha podido confirmar qué capturas están disponibles para este mensaje. Revisa la conversación antes de volver a intentarlo.',
       turnStarting:
         'El turno en la nube aún se está iniciando. Inténtalo de nuevo en un momento.',
       taskFailed: 'La tarea en la nube falló',

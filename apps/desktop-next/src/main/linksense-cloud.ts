@@ -338,12 +338,13 @@ export class LinkSenseCloudClient {
     }
   }
 
-  async create(): Promise<LinkSenseCloudConversation> {
+  async create(scope?: string): Promise<LinkSenseCloudConversation> {
     const response = await this.auth.authorizedRequest('/api/v1/conversations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ collaboration_mode: 'default' }),
-    })
+      signal: AbortSignal.timeout(30_000),
+    }, scope)
     if (response.status !== 201) {
       throw new Error(errorMessage(response.status, await readError(response)))
     }
@@ -435,6 +436,7 @@ export class LinkSenseCloudClient {
             id: detail.starting_turn.turn_id,
             inputText: detail.starting_turn.input_text,
             createdAt: detail.starting_turn.created_at,
+            attachmentIds: detail.starting_turn.attachments.map(file => file.id),
           }
         : null,
       userInputRequests: detail.user_input_requests,
@@ -446,6 +448,11 @@ export class LinkSenseCloudClient {
         attachmentCount: attachmentsByRequest.get(request.id) ?? 0,
         canRecall: !request.display && request.status !== 'steering',
       })),
+      acceptedSubmissionKeys: [
+        detail.starting_turn?.idempotency_key,
+        ...detail.turns.filter(turn => turn.conversation_id === id).map(turn => turn.idempotency_key),
+        ...detail.pending_requests.filter(request => request.conversation_id === id).map(request => request.idempotency_key),
+      ].filter((key): key is string => typeof key === 'string'),
       files: detail.files.map(projectFile),
       events: detail.events,
       modelContextUsage: usage ? {
@@ -636,6 +643,7 @@ export class LinkSenseCloudClient {
             ? { idempotency_key: options.idempotencyKey }
             : {}),
         }),
+        signal: AbortSignal.timeout(30_000),
       },
       options.accountScope,
     )
@@ -734,12 +742,14 @@ export class LinkSenseCloudClient {
   async deleteAttachment(
     conversationId: string,
     fileId: string,
+    scope?: string,
   ): Promise<void> {
     const conversation = UUID.parse(conversationId)
     const file = UUID.parse(fileId)
     const response = await this.auth.authorizedRequest(
       `/api/v1/conversations/${conversation}/attachments/${file}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', signal: AbortSignal.timeout(15_000) },
+      scope,
     )
     if (response.status !== 204) {
       throw new Error(errorMessage(response.status, await readError(response)))

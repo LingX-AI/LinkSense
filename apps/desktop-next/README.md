@@ -306,6 +306,9 @@ after building to exercise this flow with an isolated home and local MCP fixture
   Local read-only turns and DSH accept follow-ups in the queue.
   General settings let Enter guide the current turn or queue a follow-up.
   Ctrl+Enter guides an eligible turn and Escape stops the selected task.
+  If the cloud connection drops during submission, the desktop checks for a
+  receipt. A manual retry of the same message and attachments uses the same
+  request ID within that account and conversation.
 - Cloud Codex tasks can use enabled skills. Cloud conversations support
   knowledge bases. Standard apps open cloud conversations. Interactive apps
   open in the current workspace.

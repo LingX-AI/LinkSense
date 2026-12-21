@@ -10,6 +10,7 @@ import type {
   LinkSenseConnectionState,
 } from '../src/shared/linksense'
 import { KeyboardShortcuts } from '../src/renderer/src/KeyboardShortcuts'
+import { emitBrowserAnnotationEvent } from '../src/renderer/src/browserAnnotationBridge'
 import '../src/renderer/src/styles.css'
 
 const conversationId = '00000000-0000-4000-8000-000000000101'
@@ -27,7 +28,7 @@ const connection: LinkSenseConnectionState = {
     minimumDesktopVersion: '0.1.0',
   },
   user: {
-    id: '00000000-0000-4000-8000-000000000301',
+    id: query.has('other-account') ? '00000000-0000-4000-8000-000000000302' : '00000000-0000-4000-8000-000000000301',
     name: 'Bryce',
     email: 'bryce@example.com',
     role: 'admin',
@@ -273,9 +274,12 @@ const api = {
   },
   linksenseCloudGet: async (id: string) => {
     if (id !== conversationId) return {
-      ...detail, conversation: conversations[1], messages: [], files: [], userInputRequests: [], modelContextUsage: null,
+      ...detail, conversation: {
+        ...conversations[1], ...(query.has('settled') ? { execution_status: 'completed' as const } : {}),
+      }, messages: [], files: [], userInputRequests: [], modelContextUsage: null,
+      acceptedSubmissionKeys: query.has('accepted') ? [query.get('accepted')!] : [],
       turns: detail.turns.map(turn => ({
-        ...turn, conversation_id: secondId, status: 'running', completed_at: null,
+        ...turn, conversation_id: secondId, ...(query.has('settled') ? {} : { status: 'running' as const, completed_at: null }),
         collaboration_mode: query.has('plan') ? 'plan' : 'default',
       })),
     }
@@ -331,6 +335,7 @@ const api = {
 }
 
 Object.assign(window, { linksense: api })
+if (query.has('annotation-retry')) Object.assign(window, { previewBrowserAnnotation: emitBrowserAnnotationEvent })
 if (query.has('review-history')) {
   Object.assign(window, {
     previewStatsRequests: () => statsRequests,

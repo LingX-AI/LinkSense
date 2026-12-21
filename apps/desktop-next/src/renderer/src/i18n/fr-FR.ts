@@ -303,6 +303,7 @@ export const frFR: Messages = {
     preferenceDescription: "Choisissez l’action de la touche Entrée pendant que l’agent travaille. Vous pouvez la modifier pour chaque message.",
     preferenceFailed: "Impossible d’enregistrer l’action d’envoi par défaut.",
     queueFailed: "La mise en file n’a pas pu être confirmée. Vérifiez la file avant de réessayer.",
+    queueUncertain: "La mise en file précédente reste à confirmer. Vérifiez la conversation. Pour envoyer un nouveau message, modifiez le brouillon puis renvoyez-le.",
     queueFull: "La file est pleine. Attendez le début d’un message ou récupérez-en un.",
     filter: "Filtrer les conversations récentes",
     all: "Toutes les conversations",
@@ -1241,6 +1242,7 @@ export const frFR: Messages = {
       dropNeedsPath:
         'Les éléments déposés doivent avoir un chemin de fichier local. Les images du presse-papiers ne sont pas encore prises en charge.',
       chooseLocalFile: 'Choisissez un fichier local à joindre',
+      annotationStaged: 'Le serveur n’a pas pu confirmer quelles captures sont disponibles pour ce message. Vérifiez la conversation avant de réessayer.',
       turnStarting:
         'Le tour cloud est encore en cours de démarrage. Réessayez dans un instant.',
       taskFailed: 'La tâche cloud a échoué',

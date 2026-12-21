@@ -617,7 +617,7 @@ export interface LinkSenseApi {
     search?: string
     limit?: number
   }): Promise<import('./linksense').LinkSenseCloudConversationPage>
-  linksenseCloudCreate(): Promise<import('./linksense').LinkSenseCloudConversation>
+  linksenseCloudCreate(accountScope: string): Promise<import('./linksense').LinkSenseCloudConversation>
   linksenseCloudMarkRead(conversationId: string, accountScope: string): Promise<boolean>
   linksenseCloudRename(
     conversationId: string,
@@ -631,6 +631,7 @@ export interface LinkSenseApi {
   ): Promise<import('./linksense').LinkSenseCloudConversation>
   linksenseCloudGet(
     conversationId: string,
+    accountScope?: string,
   ): Promise<import('./linksense').LinkSenseCloudDetail>
   linksenseCloudExportHistory(
     conversationId: string,
@@ -664,12 +665,14 @@ export interface LinkSenseApi {
   linksenseCloudUploadAttachment(
     conversationId: string,
     path: string,
+    accountScope: string,
   ): Promise<import('./linksense').LinkSenseCloudFile>
   linksenseCloudUploadPastedImage(conversationId: string, accountScope: string, mimeType: string, bytes: ArrayBuffer):
     Promise<import('./linksense').LinkSenseCloudFile>
   linksenseCloudRemoveAttachment(
     conversationId: string,
     fileId: string,
+    accountScope: string,
   ): Promise<void>
   linksenseCloudInspectFile(
     file: import('./linksense').LinkSenseCloudFileReference,

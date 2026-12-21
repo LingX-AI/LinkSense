@@ -221,7 +221,8 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
       window.calls = []
       window.linksense.linksenseCloudSteer = async input => { window.calls.push(input.text) }
     })
-    await input.fill('Guide this turn')
+    await input.press('ControlOrMeta+a')
+    await page.keyboard.insertText('Guide this turn')
     assert.equal(await send.getAttribute('aria-label'), 'Queue for the next turn')
     await sendOptions.click()
     assert.ok(await guide.isEnabled())
@@ -315,6 +316,285 @@ test('Pi context uses the historical model window in a fixed-model task and keep
     const bounds = element.getBoundingClientRect()
     return bounds.left >= 0 && bounds.right <= innerWidth
   }))
+  assert.deepEqual(errors, [])
+})
+
+test('explicit cloud queue retry keeps its request key and uploaded image until the draft changes', async t => {
+  const { page, open, errors } = await startPreview(t)
+  await open('server=claude&running')
+  await page.evaluate(() => {
+    window.submissions = []
+    window.imageUploads = 0
+    Object.assign(window.linksense, {
+      pathForFile: () => null,
+      linksenseCloudRemoveAttachment: async () => {},
+      linksenseCloudUploadPastedImage: async () => {
+        window.imageUploads++
+        return { id: crypto.randomUUID() }
+      },
+      linksenseCloudQueue: async input => {
+        window.submissions.push(input)
+        throw new Error('Network response lost')
+      },
+    })
+  })
+  const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+  const send = page.getByRole('button', { name: 'Queue for the next turn', exact: true })
+  await input.fill('Compare this screenshot')
+  await page.locator('.cloud-file-input').setInputFiles({
+    name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from('test screenshot'),
+  })
+  await page.locator('.cloud-composer-attachment').waitFor()
+  for (const count of [1, 2]) {
+    await send.click()
+    await page.waitForFunction(count => window.submissions.length === count, count)
+    await input.getByText('Compare this screenshot', { exact: true }).waitFor()
+  }
+  const keys = () => page.evaluate(() => window.submissions.map(item => item.idempotencyKey))
+  const [first, retry] = await keys()
+  assert.ok(first)
+  assert.equal(retry, first, 'Manual retry of an unchanged draft reuses the original POST key')
+  assert.equal(await page.evaluate(() => window.imageUploads), 1)
+  await page.locator('.cloud-composer-attachment-remove').click()
+  await page.locator('.cloud-file-input').setInputFiles({
+    name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from('replacement screenshot'),
+  })
+  await send.click()
+  await page.waitForFunction(() => window.submissions.length === 3)
+  assert.notEqual((await keys())[2], first)
+  assert.equal(await page.evaluate(() => window.imageUploads), 2)
+  assert.deepEqual(errors, [])
+})
+
+test('cloud annotation retry reuses staged screenshots and removes replaced or excluded images before sending', async t => {
+  const { page, open, errors } = await startPreview(t)
+  await open('server=claude&running&annotation-retry')
+  await page.evaluate(() => {
+    const api = window.linksense
+    const load = api.linksenseCloudGet
+    const staged = new Map()
+    window.annotationsFixture = { requests: [], uploads: [], removed: [], blockDeletion: false, accepted: [] }
+    const state = window.annotationsFixture
+    window.attachAcceptedScreenshot = () => {
+      for (const file of staged.values()) file.status = 'bound'
+    }
+    api.linksenseCloudGet = async (conversationId, scope) => {
+      const detail = await load(conversationId, scope)
+      const keys = state.hideAcceptanceOnce ? [] : state.accepted
+      state.hideAcceptanceOnce = false
+      return { ...detail, files: [...staged.values()], acceptedSubmissionKeys: keys }
+    }
+    api.linksenseCloudUploadPastedImage = async (conversationId, accountScope, type, bytes) => {
+      const id = crypto.randomUUID()
+      const file = { id, conversation_id: conversationId, turn_id: null, kind: 'attachment', status: 'staged',
+        source: 'user_upload', filename: 'capture.png', mime_type: type, size_bytes: bytes.byteLength,
+        downloadable: false, created_at: '2026-12-10T12:00:00.000Z', updated_at: '2026-12-10T12:00:00.000Z' }
+      staged.set(id, file)
+      state.uploads.push({ accountScope, id })
+      return file
+    }
+    api.linksenseCloudRemoveAttachment = async (conversationId, id, scope) => {
+      if (staged.get(id)?.conversation_id !== conversationId) throw new Error('Wrong attachment conversation')
+      state.removed.push({ id, scope })
+      if (!state.blockDeletion) staged.delete(id)
+    }
+    api.linksenseCloudQueue = async input => {
+      state.requests.push({ input, fileIds: [...staged.values()].filter(file => file.status === 'staged').map(file => file.id) })
+      if (state.acceptNext) {
+        state.accepted.push(input.idempotencyKey)
+        state.hideAcceptanceOnce = true
+      }
+      throw new Error('Queue response lost')
+    }
+  })
+  const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+  const send = page.locator('.cloud-send')
+  const showScreenshot = (type, value) => page.evaluate(([type, value]) => window.previewBrowserAnnotation({
+    type,
+    annotation: {
+      id: '00000000-0000-4000-8000-000000000601', number: 1, kind: 'element', label: 'Heading', note: '',
+      url: 'https://example.org/review', pageTitle: 'Fixture', rect: { x: 0, y: 0, width: 24, height: 20 },
+      viewport: { width: 800, height: 600 }, screenshot: { mimeType: 'image/png', data: btoa(value) },
+    },
+  }), [type, value])
+  const read = () => page.evaluate(() => window.annotationsFixture)
+  const submit = async count => {
+    await send.click()
+    await page.waitForFunction(count => window.annotationsFixture.requests.length === count, count)
+    await send.and(page.locator(':enabled')).waitFor()
+  }
+  await input.fill('Check the marked heading')
+  await showScreenshot('created', 'first capture')
+  await page.locator('.browser-annotation-chip').waitFor()
+  await submit(1)
+  await submit(2)
+  const unchanged = await read()
+  assert.equal(unchanged.uploads.length, 1)
+  assert.deepEqual(unchanged.requests[1], unchanged.requests[0])
+  await showScreenshot('updated', 'replacement capture')
+  await page.evaluate(() => { window.annotationsFixture.blockDeletion = true })
+  await send.click()
+  await page.waitForFunction(() => window.annotationsFixture.removed.length === 1)
+  await send.and(page.locator(':enabled')).waitFor()
+  assert.equal((await read()).requests.length, 2, 'A deletion receipt alone cannot prove an old screenshot is no longer staged')
+  await page.evaluate(() => { window.annotationsFixture.blockDeletion = false })
+  await submit(3)
+  const replaced = await read()
+  assert.notEqual(replaced.requests[2].input.idempotencyKey, unchanged.requests[0].input.idempotencyKey)
+  assert.deepEqual(replaced.requests[2].fileIds, [replaced.uploads[1].id])
+  assert.deepEqual(replaced.removed.at(-1), { id: unchanged.uploads[0].id, scope: unchanged.uploads[0].accountScope })
+  await page.locator('.browser-annotation-chip').click()
+  await page.locator('.browser-annotation-include input').uncheck()
+  await submit(4)
+  assert.deepEqual((await read()).requests[3].fileIds, [])
+  await page.locator('.browser-annotation-include input').check()
+  await page.evaluate(() => {
+    window.annotationsFixture.acceptNext = true
+    window.annotationsFixture.blockDeletion = true
+  })
+  await send.click()
+  await page.waitForFunction(() => window.annotationsFixture.requests.length === 5)
+  await page.locator('.browser-annotation-chip').waitFor({ state: 'detached' })
+  const accepted = await read()
+  assert.equal(accepted.requests[4].fileIds.length, 1)
+  assert.ok(!accepted.removed.some(item => item.id === accepted.requests[4].fileIds[0]))
+  await input.fill('A separate message without images')
+  await send.click()
+  await page.getByRole('alert').getByText(/could not confirm which screenshots/).waitFor()
+  assert.equal((await read()).requests.length, 5, 'An accepted but still reserved screenshot cannot leak into a new message')
+  await page.evaluate(() => {
+    window.attachAcceptedScreenshot()
+    window.annotationsFixture.acceptNext = false
+  })
+  await submit(6)
+  assert.deepEqual((await read()).requests[5].fileIds, [])
+  assert.deepEqual(errors, [])
+})
+
+test('cloud confirms a lost send or queue receipt from the server snapshot without resubmitting', async t => {
+  const { page, open, errors } = await startPreview(t)
+  for (const [query, mutation] of [['legacy', 'linksenseCloudSend'], ['running', 'linksenseCloudQueue']]) {
+    await open(`server=claude&${query}`)
+    await page.evaluate(mutation => {
+      const api = window.linksense
+      const load = api.linksenseCloudGet
+      window.submissions = []
+      window.submissionRead = false
+      api[mutation] = async input => {
+        window.submissions.push(input)
+        throw new Error('Network response lost')
+      }
+      api.linksenseCloudGet = async (...args) => {
+        const snapshot = await load(...args)
+        if (!window.submissions.length) return snapshot
+        window.submissionRead = true
+        return { ...snapshot, acceptedSubmissionKeys: window.submissions.map(item => item.idempotencyKey) }
+      }
+    }, mutation)
+    const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+    const text = `An accepted ${query} prompt`
+    await input.fill(text)
+    await page.locator('.cloud-send').click()
+    await page.waitForFunction(() => window.submissionRead)
+    await input.getByText(text, { exact: true }).waitFor({ state: 'detached' })
+    assert.equal(await input.getByText(text, { exact: true }).count(), 0)
+    assert.equal(await page.evaluate(() => window.submissions.length), 1)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('a lost queue receipt retains its scoped operation across reload and never retries as a new turn', async t => {
+  const { page, open, errors } = await startPreview(t)
+  const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+  const send = page.locator('.cloud-send')
+  const failRequests = () => page.evaluate(() => {
+    window.submissions = []
+    window.linksense.linksenseCloudQueue = async input => {
+      window.submissions.push({ mode: 'queue', ...input })
+      throw new Error('Receipt lost')
+    }
+    window.linksense.linksenseCloudSend = async input => {
+      window.submissions.push({ mode: 'send', ...input })
+      throw new Error('Receipt lost')
+    }
+  })
+  const attempts = () => page.evaluate(() => window.submissions)
+  await open('server=claude&running')
+  await failRequests()
+  await input.fill('Retry only on this account and task')
+  await send.click()
+  await page.waitForFunction(() => window.submissions.length === 1)
+  await send.and(page.locator(':enabled')).waitFor()
+  const [first] = await attempts()
+
+  await open('server=claude&legacy')
+  await failRequests()
+  assert.equal(await input.getByText(first.text, { exact: true }).count(), 0)
+  await input.fill(first.text)
+  await send.click()
+  await page.waitForFunction(() => window.submissions.length === 1)
+  const [anotherTask] = await attempts()
+  assert.notEqual(anotherTask.conversationId, first.conversationId)
+  assert.notEqual(anotherTask.idempotencyKey, first.idempotencyKey)
+  await send.and(page.locator(':enabled')).waitFor()
+
+  await open('server=claude&running&other-account')
+  await failRequests()
+  assert.equal(await input.getByText(first.text, { exact: true }).count(), 0)
+  await input.fill(first.text)
+  await send.click()
+  await page.waitForFunction(() => window.submissions.length === 1)
+  const [anotherAccount] = await attempts()
+  assert.notEqual(anotherAccount.accountScope, first.accountScope)
+  assert.notEqual(anotherAccount.idempotencyKey, first.idempotencyKey)
+  await send.and(page.locator(':enabled')).waitFor()
+
+  await open('server=claude&running&settled')
+  await failRequests()
+  await input.getByText(first.text, { exact: true }).waitFor()
+  assert.deepEqual(await attempts(), [], 'Reload does not send without a click')
+  await send.click()
+  await page.waitForFunction(() => window.submissions.length === 1)
+  assert.deepEqual(await attempts(), [first])
+  await send.and(page.locator(':enabled')).waitFor()
+  await page.getByRole('alert').getByText(/earlier queue attempt is still unconfirmed/).waitFor()
+
+  await open(`server=claude&running&settled&accepted=${first.idempotencyKey}`)
+  await send.and(page.locator(':disabled')).waitFor()
+  assert.equal(await input.getByText(first.text, { exact: true }).count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('a verified queue rejection permits the next explicit send with the same key once idle', async t => {
+  const { page, open, errors } = await startPreview(t)
+  const input = page.getByRole('textbox', { name: 'Message the cloud agent', exact: true })
+  const send = page.locator('.cloud-send')
+  await open('server=claude&running')
+  await page.evaluate(() => {
+    window.requests = []
+    window.linksense.linksenseCloudQueue = async input => {
+      window.requests.push(input)
+      throw new Error("Error invoking remote method 'linksense:cloud:queue': Error: PENDING_REQUEST_LIMIT_REACHED: The queue is full")
+    }
+  })
+  await input.fill('Reserve the next idle turn')
+  await send.click()
+  await page.getByRole('alert').getByText(/queue is full/).waitFor()
+  const [first] = await page.evaluate(() => window.requests)
+  await open('server=claude&running&settled')
+  await page.evaluate(() => {
+    window.requests = []
+    window.linksense.linksenseCloudQueue = async input => window.requests.push({ method: 'queue', input })
+    window.linksense.linksenseCloudSend = async input => {
+      window.requests.push({ method: 'send', input })
+      return { turnId: crypto.randomUUID(), status: 'starting' }
+    }
+  })
+  await input.getByText(first.text, { exact: true }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.requests), [])
+  await send.click()
+  await page.waitForFunction(() => window.requests.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.requests), [{ method: 'send', input: first }])
   assert.deepEqual(errors, [])
 })
 

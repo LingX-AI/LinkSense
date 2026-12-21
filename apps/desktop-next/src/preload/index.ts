@@ -436,8 +436,8 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('linksense:cloud:list', input)
   },
 
-  linksenseCloudCreate() {
-    return ipcRenderer.invoke('linksense:cloud:create')
+  linksenseCloudCreate(accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:create', accountScope)
   },
 
   linksenseCloudMarkRead(conversationId, accountScope) {
@@ -451,8 +451,8 @@ const api: LinkSenseApi = {
   linksenseCloudSetPinned(conversationId, pinned, accountScope) {
     return ipcRenderer.invoke('linksense:cloud:set-pinned', conversationId, pinned, accountScope)
   },
-  linksenseCloudGet(conversationId) {
-    return ipcRenderer.invoke('linksense:cloud:get', conversationId)
+  linksenseCloudGet(conversationId, accountScope) {
+    return ipcRenderer.invoke('linksense:cloud:get', conversationId, accountScope)
   },
 
   linksenseCloudExportHistory(conversationId, accountScope) {
@@ -511,22 +511,24 @@ const api: LinkSenseApi = {
     ) as Promise<void>
   },
 
-  linksenseCloudUploadAttachment(conversationId, path) {
+  linksenseCloudUploadAttachment(conversationId, path, accountScope) {
     return ipcRenderer.invoke(
       'linksense:cloud:upload-attachment',
       conversationId,
       path,
+      accountScope,
     )
   },
   linksenseCloudUploadPastedImage(conversationId, accountScope, mimeType, bytes) {
     return ipcRenderer.invoke('linksense:cloud:upload-pasted-image', conversationId, accountScope, mimeType, bytes)
   },
 
-  linksenseCloudRemoveAttachment(conversationId, fileId) {
+  linksenseCloudRemoveAttachment(conversationId, fileId, accountScope) {
     return ipcRenderer.invoke(
       'linksense:cloud:remove-attachment',
       conversationId,
       fileId,
+      accountScope,
     ) as Promise<void>
   },
 

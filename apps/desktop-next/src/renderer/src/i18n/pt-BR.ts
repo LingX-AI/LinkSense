@@ -303,6 +303,7 @@ export const ptBR: Messages = {
     preferenceDescription: "Escolha o que Enter faz enquanto o agente trabalha. Você pode mudar a ação de cada mensagem.",
     preferenceFailed: "Não foi possível salvar a ação de envio padrão.",
     queueFailed: "Não foi possível confirmar a entrada na fila. Confira a fila antes de tentar novamente.",
+    queueUncertain: "A tentativa anterior de colocar a mensagem na fila ainda não foi confirmada. Confira a conversa. Para enviar uma nova mensagem, altere o rascunho e envie novamente.",
     queueFull: "A fila está cheia. Aguarde o início de uma mensagem ou recupere uma delas.",
     filter: "Filtrar conversas recentes",
     all: "Todas as conversas",
@@ -1240,6 +1241,7 @@ export const ptBR: Messages = {
       dropNeedsPath:
         'Os itens soltos precisam de um caminho de arquivo local. Imagens da área de transferência ainda não são compatíveis.',
       chooseLocalFile: 'Escolha um arquivo local para anexar',
+      annotationStaged: 'O servidor não conseguiu confirmar quais capturas estão disponíveis para esta mensagem. Confira a conversa antes de tentar novamente.',
       turnStarting:
         'O turno na nuvem ainda está iniciando. Tente novamente em instantes.',
       taskFailed: 'A tarefa na nuvem falhou',
