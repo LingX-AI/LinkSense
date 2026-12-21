@@ -221,7 +221,7 @@ export function CloudComposer({
   const sendLabel = t(delivery === 'steer' ? 'runningMessages.steer'
     : delivery === 'queue' ? 'runningMessages.queue' : 'cloud.composer.sendAria')
 
-  return (
+  const composer = (
     <form
       className={`cloud-composer-area${dragging ? ' is-dragging' : ''}`}
       onSubmit={formSubmit}
@@ -401,6 +401,11 @@ export function CloudComposer({
         </ComposerContextBar>
       )}
       {draftControls}
+    </form>
+  )
+  return (
+    <>
+      {composer}
       {promptLibraryOpen && <PromptLibraryDialog
         onClose={() => setPromptLibraryOpen(false)}
         onInsert={content => {
@@ -410,6 +415,6 @@ export function CloudComposer({
           requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
         }}
       />}
-    </form>
+    </>
   )
 }

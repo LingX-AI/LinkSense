@@ -10,29 +10,44 @@ export type PromptLibraryStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 export const promptLibraryStorageKey = 'linksense:prompt-library'
 
-const titleLimit = 120
-const contentLimit = 64 * 1024
+export const promptLimit = 200
+export const titleLimit = 120
+export const contentLimit = 64 * 1024
 const templateSchema = z.object({
   id: z.string().min(1).max(128),
   title: z.string().trim().min(1).max(titleLimit),
   content: z.string().trim().min(1).max(contentLimit),
 })
-const librarySchema = z.array(templateSchema).max(200)
+// Older builds allowed adding more than the limit. Keep those entries readable.
+const librarySchema = z.array(templateSchema)
 
-export function readPromptLibrary(storage: PromptLibraryStorage): PromptTemplate[] {
+export function readPromptLibrary(storage?: PromptLibraryStorage): PromptTemplate[] | null {
   try {
-    const parsed = librarySchema.safeParse(JSON.parse(storage.getItem(promptLibraryStorageKey) ?? '[]'))
-    return parsed.success ? parsed.data : []
+    const raw = (storage ?? localStorage).getItem(promptLibraryStorageKey)
+    const parsed = librarySchema.safeParse(JSON.parse(raw ?? '[]'))
+    return parsed.success ? parsed.data : null
   } catch {
-    return []
+    return null
   }
 }
 
-export function writePromptLibrary(storage: PromptLibraryStorage, templates: readonly PromptTemplate[]): void {
+export function writePromptLibrary(
+  storage: PromptLibraryStorage | undefined,
+  templates: readonly PromptTemplate[],
+  previous?: readonly PromptTemplate[],
+): boolean {
   try {
-    storage.setItem(promptLibraryStorageKey, JSON.stringify(templates))
+    const current = readPromptLibrary(storage)
+    if (!current || templates.length > Math.max(promptLimit, current.length)) return false
+    if (previous && (current.length !== previous.length || current.some((item, i) =>
+      item.id !== previous[i].id || item.title !== previous[i].title || item.content !== previous[i].content))) return false
+    const parsed = librarySchema.safeParse(templates)
+    if (!parsed.success) return false
+    const target = storage ?? localStorage
+    target.setItem(promptLibraryStorageKey, JSON.stringify(parsed.data))
+    return true
   } catch {
-    // Storage can be unavailable; the dialog keeps working in memory.
+    return false
   }
 }
 
@@ -40,16 +55,9 @@ export function promptTemplateId(): string {
   return crypto.randomUUID()
 }
 
-/** Returns null when either field is empty; the dialog keeps the draft open. */
 export function createPromptTemplate(input: { title: string; content: string }, id: string): PromptTemplate | null {
-  const title = input.title.trim()
-  const content = input.content.trim()
-  if (!title || !content) return null
-  return {
-    id,
-    title: [...title].slice(0, titleLimit).join('').trim(),
-    content: content.slice(0, contentLimit),
-  }
+  const parsed = templateSchema.safeParse({ id, ...input })
+  return parsed.success ? parsed.data : null
 }
 
 /** Adds a new template to the top or replaces the matching one in place. */

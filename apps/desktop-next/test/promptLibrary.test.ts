@@ -27,14 +27,14 @@ test('prompt library round-trips templates through storage per key', () => {
   assert.deepEqual(readPromptLibrary(storage), templates)
 })
 
-test('prompt library ignores corrupt or invalid stored entries', () => {
-  assert.deepEqual(readPromptLibrary(memoryStorage('not json')), [])
-  assert.deepEqual(readPromptLibrary(memoryStorage(JSON.stringify([{ id: 'a', title: '', content: 'x' }]))), [])
-  assert.deepEqual(readPromptLibrary(memoryStorage(JSON.stringify([{ id: 'a', title: 'ok', content: '  ' }]))), [])
+test('unreadable library is distinct from an empty one', () => {
+  assert.deepEqual(readPromptLibrary(memoryStorage('not json')), null)
+  assert.deepEqual(readPromptLibrary(memoryStorage(JSON.stringify([{ id: 'a', title: '', content: 'x' }]))), null)
+  assert.deepEqual(readPromptLibrary(memoryStorage(JSON.stringify([{ id: 'a', title: 'ok', content: '  ' }]))), null)
   assert.deepEqual(readPromptLibrary({
     getItem: () => { throw new Error('storage disabled') },
     setItem: () => undefined,
-  }), [])
+  }), null)
 })
 
 test('createPromptTemplate trims input and rejects empty fields', () => {
@@ -43,7 +43,9 @@ test('createPromptTemplate trims input and rejects empty fields', () => {
   })
   assert.equal(createPromptTemplate({ title: '  ', content: 'x' }, 'id-1'), null)
   assert.equal(createPromptTemplate({ title: 'x', content: '\n' }, 'id-1'), null)
-  assert.equal(createPromptTemplate({ title: 'x'.repeat(200), content: 'y' }, 'id-1')?.title.length, 120)
+  assert.equal(createPromptTemplate({ title: 'x'.repeat(121), content: 'y' }, 'id-1'), null)
+  assert.equal(createPromptTemplate({ title: 'ok', content: 'x'.repeat(65537) }, 'id-1'), null)
+  assert.equal(createPromptTemplate({ title: 'ok', content: 'x'.repeat(65536) }, 'id-1')?.content.length, 65536)
 })
 
 test('savePromptTemplate adds new prompts first and updates existing ones in place', () => {
@@ -72,4 +74,41 @@ test('insertPromptTemplate replaces an empty draft and appends after existing te
   assert.equal(insertPromptTemplate('Existing text', 'Review this.'), 'Existing text\n\nReview this.')
   assert.equal(insertPromptTemplate('Existing text\n\n', 'Review this.'), 'Existing text\n\nReview this.')
   assert.equal(insertPromptTemplate('Existing text', '   '), 'Existing text')
+})
+
+test('a full library rejects new prompts without overwriting saved ones, including existing oversize libraries', () => {
+  const prompts = Array.from({ length: 201 }, (_, index) => ({ id: String(index), title: 'T', content: 'C' }))
+  const storage = memoryStorage()
+  assert.equal(writePromptLibrary(storage, prompts.slice(0, 200)), true)
+  assert.equal(writePromptLibrary(storage, prompts), false)
+  assert.deepEqual(readPromptLibrary(storage), prompts.slice(0, 200))
+  const old = memoryStorage(JSON.stringify(prompts))
+  assert.deepEqual(readPromptLibrary(old), prompts)
+  const updated = savePromptTemplate(prompts, { ...prompts[0], title: 'Updated' })
+  assert.equal(writePromptLibrary(old, updated), true)
+  assert.equal(writePromptLibrary(old, removePromptTemplate(updated, '1')), true)
+  assert.deepEqual(readPromptLibrary(old), updated.filter(t => t.id !== '1'))
+})
+
+test('invalid records, unavailable storage and quota failures leave the saved library intact', () => {
+  const storage = memoryStorage('invalid')
+  assert.equal(writePromptLibrary(storage, []), false)
+  assert.equal(storage.getItem(promptLibraryStorageKey), 'invalid')
+  assert.equal(writePromptLibrary({ ...memoryStorage(), setItem: () => { throw new Error('quota') } }, []), false)
+  assert.equal(writePromptLibrary(memoryStorage(), [{ id: 'a', content: '', title: 'a' }]), false)
+})
+
+test('saving an old prompt editor cannot overwrite another window’s changes', () => {
+  const current = [{ id: 'a', title: 'Review', content: 'Updated' }]
+  const storage = memoryStorage(JSON.stringify(current))
+  assert.equal(writePromptLibrary(storage, [], [{ ...current[0], content: 'Older' }]), false)
+  assert.deepEqual(readPromptLibrary(storage), current)
+})
+
+test('the previous 120-code-point title limit still allows names containing emoji', () => {
+  const item = { id: 'legacy', title: '🧪'.repeat(120), content: 'Check' }
+  const old = memoryStorage(JSON.stringify([item]))
+  assert.deepEqual(readPromptLibrary(old), [item])
+  assert.deepEqual(createPromptTemplate(item, item.id), item)
+  assert.equal(createPromptTemplate({ ...item, title: item.title + 'a' }, item.id), null)
 })

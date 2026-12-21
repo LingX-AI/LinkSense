@@ -8,7 +8,7 @@ import test from 'node:test'
 import { _electron } from 'playwright'
 import { build } from 'vite'
 
-test('a pending cloud attachment removal blocks repeated clicks and send until it settles', async t => {
+async function composer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'linksense-composer-'))
   const entry = join(directory, 'main.cjs')
   let app
@@ -35,6 +35,53 @@ test('a pending cloud attachment removal blocks repeated clicks and send until i
   app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [entry], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(5000)
+  return page
+}
+
+test('saving or editing a prompt never submits the cloud draft or removes its attachment', async t => {
+  const page = await composer(t)
+  await page.locator('button.cloud-add-files:has(.lucide-book-open)').click()
+  const dialog = page.locator('.prompt-library-dialog')
+  await dialog.locator('.prompt-library-empty button').click()
+  await dialog.locator('.prompt-library-input').fill('Review')
+  await dialog.locator('.prompt-library-textarea').fill('Check this change')
+  await dialog.locator('button[type=submit]').click()
+  await dialog.locator('.prompt-library-content').waitFor()
+  assert.equal(await page.locator('#sends').textContent(), '0')
+  await dialog.locator('.prompt-library-edit').click()
+  await dialog.locator('.prompt-library-textarea').fill('Updated prompt')
+  await dialog.locator('.prompt-library-input').fill('🧪'.repeat(120))
+  assert.ok(await dialog.locator('button[type=submit]').isEnabled())
+  await dialog.locator('.prompt-library-input').fill('Review')
+  await dialog.locator('.prompt-library-input').press('Enter')
+  assert.equal(await dialog.locator('.prompt-library-content').textContent(), 'Updated prompt')
+  assert.equal(await page.locator('#sends').textContent(), '0')
+  assert.equal(await page.locator('.cloud-composer-attachment-remove').count(), 1)
+  assert.equal(await page.locator('.cloud-composer-area .cm-content').textContent(), 'draft')
+  const search = dialog.getByRole('searchbox')
+  await search.fill('missing')
+  await dialog.locator('.prompt-library-empty').waitFor()
+  await search.fill('updated')
+  await dialog.locator('.prompt-library-edit').click()
+  const textarea = dialog.locator('.prompt-library-textarea')
+  await textarea.fill('Unsaved edit')
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'linksense:prompt-library') throw new DOMException('test quota', 'QuotaExceededError')
+      return original.call(this, key, value)
+    }
+  })
+  await textarea.press('Control+Enter')
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await textarea.inputValue(), 'Unsaved edit')
+  assert.equal(await page.locator('#sends').textContent(), '0')
+  await page.keyboard.press('Escape')
+  assert.equal(await dialog.locator('.prompt-library-content').textContent(), 'Updated prompt')
+})
+
+test('a pending cloud attachment removal blocks repeated clicks and send until it settles', async t => {
+  const page = await composer(t)
   const remove = page.locator('.cloud-composer-attachment-remove')
   const send = page.locator('.cloud-send')
   await remove.click()
@@ -50,4 +97,10 @@ test('a pending cloud attachment removal blocks repeated clicks and send until i
   await page.locator('#finish').click()
   await remove.waitFor({ state: 'detached' })
   assert.ok(await send.isEnabled())
+})
+
+test('the management titlebar exposes one level-one heading', async t => {
+  const page = await composer(t)
+  await page.locator('.main-title').waitFor()
+  assert.equal(await page.getByRole('heading', { level: 1, name: 'My resources' }).count(), 1)
 })
