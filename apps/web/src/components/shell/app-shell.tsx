@@ -1349,7 +1349,7 @@ function AppSidebarContent({
         </SidebarTaskScrollArea>
 
         <div className="sidebar-account-bar -mx-4 mt-1 flex min-h-14 shrink-0 items-center gap-1 border-t border-border px-4">
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               render={
                 <Button
