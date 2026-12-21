@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ListCollapseIcon } from 'lucide-react'
 import type {
   Agent,
   ArtifactReference,
@@ -26,6 +25,7 @@ import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
 import type { ContextCompaction } from './contextUsage'
 import { DevServerCard, MessageItem } from './Message'
+import { CompactionActivity } from './CompactionActivity'
 import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
@@ -43,6 +43,7 @@ interface Props {
   messages: Message[]
   contextCompactions?: readonly ContextCompaction[]
   compacting?: boolean
+  compactingAt?: number
   outputTokensByMessage?: ReadonlyMap<string, bigint>
   projectPath?: string | null
   agents: Agent[]
@@ -83,6 +84,7 @@ export function Thread({
   messages,
   contextCompactions,
   compacting,
+  compactingAt,
   outputTokensByMessage,
   projectPath,
   agents,
@@ -196,6 +198,16 @@ export function Thread({
     }
     return byMessage
   }, [contextCompactions, messages])
+  const compactingBeforeMessage = useMemo(() => {
+    if (compactingAt == null) return undefined
+    let nextMessage = 0
+    while (nextMessage < messages.length && Date.parse(messages[nextMessage].created_at) <= compactingAt) {
+      nextMessage++
+    }
+    return messages[nextMessage]?.id
+  }, [compactingAt, messages])
+  const compactingAnchorVisible = compactingBeforeMessage !== undefined && rows.some(({ index }) =>
+    messages[index].id === compactingBeforeMessage)
 
   const releaseAnchor = useCallback(() => {
     if (pending.current) nodes.current.get(pending.current.id)?.removeAttribute('data-thread-anchor')
@@ -310,7 +322,7 @@ export function Thread({
         className={messages.length ? 'thread' : 'thread thread-empty'}
         ref={ref}
         tabIndex={messages.length ? 0 : undefined}
-        aria-busy={messages.some((message) => message.status === 'streaming')}
+        aria-busy={messages.some((message) => message.status === 'streaming') || compacting}
         onWheel={releaseAnchor}
         onTouchStart={releaseAnchor}
         onPointerDown={releaseAnchor}
@@ -346,7 +358,12 @@ export function Thread({
                       <span>{t('chat.thread.newMessages')}</span>
                     </div>
                   )}
-                  {compactionsBeforeMessage.get(m.id)?.map(entry => <CompactionActivity key={entry.id} />)}
+                  {compactionsBeforeMessage.get(m.id)?.map(entry => (
+                    <CompactionActivity key={entry.id} active={false} label={t('commands.compactDone')} />
+                  ))}
+                  {compacting && compactingBeforeMessage === m.id && (
+                    <CompactionActivity active label={t('commands.compactPending')} />
+                  )}
                   <div
                     className="thread-message"
                     data-message-id={m.id}
@@ -374,8 +391,12 @@ export function Thread({
             {backgroundDevServers.map(data => <DevServerCard key={`background-dev-server:${data.id}`} data={data}
               onOpenUrl={onOpenUrl} onStop={onStopDevServer} />)}
             <RuntimeActivity parts={backgroundParts} />
-            {compactionsBeforeMessage.get(undefined)?.map(entry => <CompactionActivity key={entry.id} />)}
-            {compacting && <CompactionActivity pending />}
+            {compactionsBeforeMessage.get(undefined)?.map(entry => (
+              <CompactionActivity key={entry.id} active={false} label={t('commands.compactDone')} />
+            ))}
+            {compacting && (!compactingBeforeMessage || !compactingAnchorVisible) && (
+              <CompactionActivity active label={t('commands.compactPending')} />
+            )}
             {permission && (
               <PermissionCard
                 key={permission.request.request_id}
@@ -416,16 +437,6 @@ export function Thread({
           {(waiting || busy) && <span>{t(waiting ? 'transcript.waiting' : 'transcript.progress')}</span>}
         </button>
       )}
-    </div>
-  )
-}
-
-function CompactionActivity({ pending = false }: { pending?: boolean }) {
-  const { t } = useTranslation()
-  return (
-    <div className={`tool-activity-row tool-compaction${pending ? ' is-active' : ''}`} role="status">
-      <ListCollapseIcon size={15} className="tool-icon" aria-hidden="true" />
-      <span>{t(pending ? 'commands.compactPending' : 'commands.compactDone')}</span>
     </div>
   )
 }

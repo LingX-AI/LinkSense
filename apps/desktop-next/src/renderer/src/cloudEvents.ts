@@ -66,6 +66,7 @@ export interface CloudTranscript {
   contextUsage?: ContextUsage | null
   contextUsageCursor?: ContextUsageCursor | null
   contextCompactedAt?: string | null
+  contextCompacting?: boolean
   messages: CloudMessage[]
   busy: boolean
   title: string | null
@@ -190,6 +191,9 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   let lastContextReading: ReturnType<typeof cloudUsageReading> = null
   let contextCompactedAt = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
     ? previous.contextCompactedAt ?? null : null
+  let contextCompacting = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness &&
+    detail.conversation.execution_status === 'running'
+    ? previous.contextCompacting ?? false : false
   for (const event of detail.events ?? []) {
     if (!event.turn_id || event.conversation_id !== conversationId ||
         event.visibility === 'internal_sanitized') continue
@@ -210,6 +214,9 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
         const item = native.params.item && typeof native.params.item === 'object'
           ? native.params.item as Record<string, unknown>
           : null
+        if (harness === 'codex' && item?.type === 'contextCompaction') {
+          contextCompacting = native.method === 'item/started' && detail.conversation.execution_status === 'running'
+        }
         if (item) {
           const part = nativeItemPart(item, native.method === 'item/completed')
           const id = part ? (nativePartId(part) ?? (typeof item.id === 'string' ? item.id : null)) : null
@@ -308,6 +315,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     contextUsage,
     contextUsageCursor,
     contextCompactedAt,
+    contextCompacting,
     collaborationMode: detail.conversation.collaboration_mode ?? 'default',
     // A status event alone can't identify a managed Goal, Plan or compaction.
     ordinarySteerTurnId: running?.task_kind === 'turn' &&
@@ -649,8 +657,12 @@ export function applyCloudEvent(
   if (event.event_type === 'item/completed' && transcript.conversationId === event.conversation_id &&
       (transcript.harness ?? DEFAULT_AI_HARNESS) === 'codex') {
     const at = cloudCompaction(event)
-    if (at && (!transcript.contextCompactedAt || Date.parse(at) > Date.parse(transcript.contextCompactedAt))) {
-      return { ...transcript, contextCompactedAt: at }
+    if (at) {
+      const next = { ...transcript, contextCompacting: false }
+      if (!transcript.contextCompactedAt || Date.parse(at) > Date.parse(transcript.contextCompactedAt)) {
+        next.contextCompactedAt = at
+      }
+      return next
     }
   }
   const record = event as unknown as EventRecord
@@ -691,6 +703,7 @@ export function applyCloudEvent(
       ...transcript,
       status,
       busy,
+      contextCompacting: busy ? transcript.contextCompacting : false,
       activeTurnId:
         typeof payload.turn_id === 'string'
           ? payload.turn_id
@@ -725,6 +738,7 @@ export function applyCloudEvent(
             stringValue(payload.error_code) ??
             CLOUD_TASK_FAILED
           : transcript.error,
+      contextCompacting: false,
     }
   }
 
@@ -758,7 +772,11 @@ export function applyCloudEvent(
     const item = native.params.item && typeof native.params.item === 'object'
       ? native.params.item as Record<string, unknown>
       : null
-    if (item?.type === 'contextCompaction') return transcript
+    if (item?.type === 'contextCompaction') {
+      return transcript.harness === 'codex' && event.visibility !== 'internal_sanitized'
+        ? { ...transcript, contextCompacting: true }
+        : transcript
+    }
     const part = item ? nativeItemPart(item, false) : null
     return part ? appendNativePart(transcript, part, record.turn_id ?? null) : transcript
   }

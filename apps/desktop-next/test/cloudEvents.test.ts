@@ -489,8 +489,34 @@ test('the cloud context panel keeps the latest public native compaction after re
   assert.equal(applyCloudEvent(loaded, { ...finished, conversation_id: messageId }), loaded)
   const live = applyCloudEvent(loaded, finished)
   assert.equal(live.contextCompactedAt, at)
+  assert.equal(live.contextCompacting, false)
   assert.equal(transcriptFromCloud(detail, live).contextCompactedAt, at)
   assert.equal(transcriptFromCloud({ ...detail, events: [finished] }).contextCompactedAt, at)
+})
+
+test('cloud native compaction exposes a live status until the public completion event', () => {
+  const started = nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: 'item/started',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/started',
+      params: { threadId: 'thread-codex', turnId: 'turn-codex', item: { type: 'contextCompaction', id: 'compacting' } },
+    },
+  })
+  const loaded = transcriptFromCloud(runningDetail())
+  const active = applyCloudEvent(loaded, started)
+  assert.equal(active.contextCompacting, true)
+  assert.equal(transcriptFromCloud({ ...runningDetail(), events: [started] }).contextCompacting, true)
+  const finished = nativeConversationEventSchema.parse({
+    ...started,
+    created_at: '2026-12-10T12:03:00.000Z',
+    event_type: 'item/completed',
+    payload: {
+      schema_version: 2, source: 'codex_app_server', method: 'item/completed',
+      params: { threadId: 'thread-codex', turnId: 'turn-codex', item: { type: 'contextCompaction', id: 'compacting' } },
+    },
+  })
+  assert.equal(applyCloudEvent(active, finished).contextCompacting, false)
 })
 
 function fileChange(

@@ -1573,6 +1573,7 @@ export function CloudWorkspace({
                       backgroundParts={[]}
                       messages={transcript.messages}
                       newMessageBoundary={newMessageBoundary}
+                      compacting={transcript.contextCompacting}
                       outputTokensByMessage={outputTokensByMessage}
                       agents={[]}
                       busy={transcript.busy}

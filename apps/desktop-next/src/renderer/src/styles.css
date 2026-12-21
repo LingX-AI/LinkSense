@@ -3039,6 +3039,76 @@ body.workbench-resize-active * {
   background: radial-gradient(ellipse at center, transparent 57%, currentColor 60% 72%, transparent 75%) 0 50% / 16px 9px repeat-x;
   opacity: .9;
 }
+.compaction-activity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(100%, 520px);
+  min-height: 38px;
+  margin: 8px 0;
+  padding: 6px 10px 6px 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-bubble));
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.compaction-activity.is-active {
+  border-color: color-mix(in srgb, var(--brand) 38%, var(--border));
+  background: color-mix(in srgb, var(--brand) 8%, var(--bg-elevated));
+  color: var(--text);
+}
+.compaction-activity-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-secondary) 11%, transparent);
+  color: var(--text-secondary);
+}
+.compaction-activity.is-active .compaction-activity-icon {
+  background: color-mix(in srgb, var(--brand) 15%, transparent);
+  color: var(--brand);
+}
+.compaction-activity.is-complete .compaction-activity-icon {
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success);
+}
+.compaction-activity-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compaction-activity-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: auto;
+  color: var(--success);
+}
+.compaction-activity.is-active .compaction-activity-state { color: var(--brand); }
+.compaction-activity-spinner {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: compaction-spin .9s linear infinite;
+}
+@keyframes compaction-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .compaction-activity { transition: none; }
+  .compaction-activity-spinner { animation: none; }
+}
 
 .thread {
   height: 100%;

@@ -96,6 +96,7 @@ import { SentQuote, type SideChatSource } from './MessageSelection'
 import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '../../shared/dev-server'
 import { devServerText } from './devServerPresentation'
 import { Menu } from './Menu'
+import { CompactionActivity } from './CompactionActivity'
 
 interface Props {
   message: Message
@@ -1023,18 +1024,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
 
   if (isContextCompaction(part)) {
     const active = part.status === 'pending' || part.status === 'in_progress'
-    return (
-      <div
-        className={`tool-activity-row tool-compaction${active ? ' is-active' : ''}`}
-        role="status"
-        aria-live="polite"
-      >
-        <ToolIcon part={part} size={15} />
-        <span className="tool-activity-title">
-          {contextCompactionLabel(part, t)}
-        </span>
-      </div>
-    )
+    return <CompactionActivity active={active} label={contextCompactionLabel(part, t)} />
   }
   const expandable = shouldExposeToolOutput(part) || hasRichContent
   const statusForAria =
@@ -1125,9 +1115,14 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
   const failed = activity.tools.filter((tool) => tool.status === 'failed').length
   const compaction = activity.kind === 'compaction'
   const expandable = !compaction
-  const label = active
-    ? liveActivityLabel(activity.tools, latestActiveToolId(activity.tools), t)
-    : activity.label
+  const label = compaction
+    ? contextCompactionLabel(activity.tools[0], t)
+    : active
+      ? liveActivityLabel(activity.tools, latestActiveToolId(activity.tools), t)
+      : activity.label
+  if (compaction) {
+    return <CompactionActivity active={active} label={label} />
+  }
   return (
     <div className={`tool-activity${active ? ' is-active' : ''}${failed ? ' has-failure' : ''}`}>
       <button

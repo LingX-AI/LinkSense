@@ -2361,6 +2361,7 @@ export function App() {
                     messages={messages}
                     contextCompactions={contextCompactions}
                     compacting={showCompacting}
+                    compactingAt={compactionStartedAt}
                     projectPath={projectPath}
                     agents={agents}
                     busy={streaming}
