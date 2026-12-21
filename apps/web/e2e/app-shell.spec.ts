@@ -1872,16 +1872,16 @@ test("sidebar groups match the design through hover, keyboard focus, and sorting
   await expect(heading).toHaveCSS("height", "28px")
   await expect(sort).toHaveCSS("opacity", "0")
   const row = section.getByRole("link", { name: "Q3 enrollment data" })
-  await expect(row).toHaveCSS("height", "34px")
+  await expect(row).toHaveCSS("height", "32px")
   await expect(
     sidebar.getByRole("link", { name: "Grade 10 syllabus" })
-  ).toHaveCSS("height", "34px")
+  ).toHaveCSS("height", "32px")
   await expect(row.locator("..")).toHaveCSS(
     "background-color",
     "color(srgb 0.0313726 0.454902 1 / 0.06)"
   )
   const navIcon = sidebar.locator('[data-design-icon="automations"]')
-  await expect(navIcon).toHaveCSS("width", "15px")
+  await expect(navIcon).toHaveCSS("width", "14px")
   await expect(navIcon).toHaveCSS("mask-image", /url\(/)
   expect(
     await page
@@ -3501,13 +3501,13 @@ for (const viewport of [
       await expect(page.getByRole("navigation", { name: "个人" })).toBeVisible()
       await expect(
         page.getByRole("link", { name: "常规", exact: true })
-      ).toHaveCSS("height", "40px")
+      ).toHaveCSS("height", "32px")
       await page.keyboard.press("Escape")
       await expect(navigation).toHaveAttribute("aria-expanded", "false")
     } else {
       await expect(
         page.getByRole("link", { name: "常规", exact: true })
-      ).toHaveCSS("height", "40px")
+      ).toHaveCSS("height", "32px")
       await page.getByRole("textbox", { name: "搜索设置" }).fill("安全")
       await expect(page.getByRole("link", { name: /安全/ })).toBeVisible()
       await expect(page.getByRole("link", { name: /个人资料/ })).toHaveCount(0)
@@ -4078,11 +4078,7 @@ test("workspace labels and icons scale together without shrinking their rows", a
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  for (const [fontSize, labelSize, iconSize] of [
-    ["12", "11px", "13px"],
-    ["14", "13px", "15px"],
-    ["18", "17px", "19px"],
-  ]) {
+  for (const fontSize of ["12", "14", "18"]) {
     await page.goto("/settings/appearance")
     await page.getByRole("spinbutton", { name: "UI 字号" }).fill(fontSize)
     await page.goto("/conversations/new")
@@ -4091,12 +4087,12 @@ test("workspace labels and icons scale together without shrinking their rows", a
       const link = sidebar.getByRole("link", { name, exact: true })
       await expect(link.getByText(name, { exact: true })).toHaveCSS(
         "font-size",
-        labelSize
+        `${fontSize}px`
       )
-      await expect(link).toHaveCSS("height", "34px")
+      await expect(link).toHaveCSS("height", "32px")
       const icon = link.locator("[data-design-icon]")
-      await expect(icon).toHaveCSS("width", iconSize)
-      await expect(icon).toHaveCSS("height", iconSize)
+      await expect(icon).toHaveCSS("width", `${fontSize}px`)
+      await expect(icon).toHaveCSS("height", `${fontSize}px`)
     }
   }
 })
@@ -4309,7 +4305,7 @@ test("navigation, menus, and tabs preserve the design typography hierarchy", asy
       (element) => element.scrollWidth > element.clientWidth
     )
   ).toBe(true)
-  await expect(recentTaskLink).toHaveCSS("min-height", "34px")
+  await expect(recentTaskLink).toHaveCSS("min-height", "32px")
   await expect(recentTask.locator("time")).toHaveCount(0)
   await expect(taskStatus).toBeVisible()
   await expect(taskStatus).toHaveCSS("opacity", "1")
@@ -4365,8 +4361,8 @@ test("navigation, menus, and tabs preserve the design typography hierarchy", asy
   await expect(generalLink.locator("span")).toHaveCount(1)
   await expect(generalLink.locator("span")).toHaveCSS("font-weight", "400")
   await expect(generalLink).toHaveCSS("font-size", "14px")
-  await expect(generalLink).toHaveCSS("min-height", "40px")
-  await expect(generalLink).toHaveCSS("height", "40px")
+  await expect(generalLink).toHaveCSS("min-height", "32px")
+  await expect(generalLink).toHaveCSS("height", "32px")
   for (const description of [
     "界面语言",
     "姓名和头像",
