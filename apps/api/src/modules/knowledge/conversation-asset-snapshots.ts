@@ -10,8 +10,10 @@ import { AppError } from "../../lib/errors.js";
 import type { FileCleanupScheduler } from "../files/service.js";
 import { ConversationAssetRepository } from "./conversation-asset-repository.js";
 import type { TurnKnowledgeScopeResolver } from "./internal-search.js";
-import type { TurnKnowledgeActor } from "./turn-scope.js";
-import type { KnowledgeDocumentAccessAdapter } from "./types.js";
+import type {
+  KnowledgeActor,
+  KnowledgeDocumentAccessAdapter,
+} from "./types.js";
 
 const sourceSchema = z.strictObject({
   knowledgeBaseId: z.uuid(),
@@ -26,7 +28,7 @@ export type CheckKnowledgeAssetPublication = (
 ) => Promise<void>;
 export interface ConversationAssetSnapshotWriter {
   capture(input: {
-    actor: TurnKnowledgeActor;
+    actor: KnowledgeActor;
     conversationId: string;
     turnId: string;
     sources: readonly ConversationAssetSource[];
