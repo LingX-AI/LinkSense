@@ -1815,6 +1815,16 @@ export function ConversationPage({
 
   const localDraftScope = isNew ? "new" : (conversationId ?? "new")
 
+  const clearAcceptedPendingOperation = useCallback(
+    (keys: readonly (string | null | undefined)[]) => {
+      const pending = pendingOperationRef.current
+      if (!pending || !keys.includes(pending.id)) return
+      pendingOperationRef.current = null
+      pendingAttemptRef.current = null
+    },
+    []
+  )
+
   useLayoutEffect(() => {
     if (!user) return
     const keys = [
@@ -1824,6 +1834,7 @@ export function ConversationPage({
         (request) => request.idempotency_key
       ),
     ]
+    clearAcceptedPendingOperation(keys)
     const acceptedDraft = consumeAcceptedLocalConversationDraft(
       window.localStorage,
       user.id,
@@ -1852,6 +1863,7 @@ export function ConversationPage({
       items: [...(draft.taskReferences ?? [])],
     })
   }, [
+    clearAcceptedPendingOperation,
     conversation,
     conversationId,
     isNewTaskPromotion,
@@ -5359,7 +5371,6 @@ export function ConversationPage({
     onMutate: optimisticallyConsumeSubmissionAttachments,
     mutationFn: async (submission: ComposerSubmission) => {
       if (!conversationId) throw new Error("conversation id is required")
-      pendingSubmissionConversationIdRef.current = conversationId
       const targetConversationId = conversationId
       const turnInput = sideChatTurnInput(submission)
       const idempotencyKey = await pendingOperationId(
@@ -5374,8 +5385,17 @@ export function ConversationPage({
           attachment_ids: submission.attachments.map(
             (attachment) => attachment.id
           ),
-        }
+        },
+        undefined,
+        user
+          ? readLocalConversationDraft(
+              window.localStorage,
+              user.id,
+              targetConversationId
+            )
+          : undefined
       )
+      pendingSubmissionConversationIdRef.current = targetConversationId
       if (user)
         writeLocalConversationDraft(
           window.localStorage,
@@ -5384,6 +5404,7 @@ export function ConversationPage({
           {
             ...submission,
             idempotencyKey,
+            pendingAttemptId: pendingAttemptRef.current ?? undefined,
           }
         )
       await apiRequest(
@@ -5405,7 +5426,6 @@ export function ConversationPage({
     },
     onSuccess: async (result, _submission, optimisticAttachmentConsumption) => {
       commitOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
-      composerSubmissionInFlightRef.current = false
       if (user)
         consumeAcceptedLocalConversationDraft(
           window.localStorage,
@@ -5413,26 +5433,22 @@ export function ConversationPage({
           result.id,
           [result.idempotencyKey]
         )
-      if (routeConversationIdRef.current !== result.id) {
-        pendingOperationRef.current = null
-        pendingAttemptRef.current = null
-        pendingSubmissionConversationIdRef.current = null
-        await refreshConversationList()
-        return
-      }
-      pendingOperationRef.current = null
-      pendingAttemptRef.current = null
-      pendingSubmissionConversationIdRef.current = null
+      clearAcceptedPendingOperation([result.idempotencyKey])
       await refreshConversationList()
     },
     onError: (nextError, submission, optimisticAttachmentConsumption) => {
       const targetConversationId = pendingSubmissionConversationIdRef.current
-      composerSubmissionInFlightRef.current = false
-      restoreOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
-      if (routeConversationIdRef.current !== targetConversationId) {
-        pendingSubmissionConversationIdRef.current = null
+      // A detail refresh can confirm this submission before its POST fails.
+      if (targetConversationId && !pendingOperationRef.current) {
+        commitOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
         return
       }
+      restoreOptimisticallyConsumedAttachments(optimisticAttachmentConsumption)
+      if (
+        routeConversationIdRef.current !==
+        (targetConversationId ?? conversationId)
+      )
+        return
       setValue((current) => current || submission.input)
       setSelectedCapabilityIds((current) =>
         current.length > 0 ? current : [...submission.capabilityIds]
@@ -5449,6 +5465,10 @@ export function ConversationPage({
             }
       )
       setError(getErrorMessage(nextError, t))
+    },
+    onSettled: () => {
+      // Persist only after the draft text and selections are restored together.
+      composerSubmissionInFlightRef.current = false
       pendingSubmissionConversationIdRef.current = null
     },
   })

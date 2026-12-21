@@ -76,17 +76,31 @@ export async function pendingOperationId(
   reference: OperationReference,
   attemptReference: { current: string | null },
   submission: PendingOperationFingerprint,
-  storage: OperationStorage | undefined = operationStorage()
+  storage: OperationStorage | undefined = operationStorage(),
+  saved?: { pendingAttemptId?: string; idempotencyKey?: string }
 ): Promise<string> {
-  return stableOperationId(
-    reference,
-    {
-      operation: "pending_create",
-      submission_attempt_id: operationAttemptId(attemptReference),
-      ...submission,
-    },
-    storage
-  )
+  const idForAttempt = (attemptId: string) =>
+    stableOperationId(
+      reference,
+      {
+        operation: "pending_create",
+        submission_attempt_id: attemptId,
+        ...submission,
+      },
+      storage
+    )
+  // The mounted composer may still hold a failed send from another task.
+  const savedAttempt = saved?.idempotencyKey && saved.pendingAttemptId
+  const attempt = savedAttempt ?? attemptReference.current
+  const key = savedAttempt ? saved.idempotencyKey : reference.current?.id
+  if (attempt && key) {
+    if ((await idForAttempt(attempt)) === key) {
+      attemptReference.current = attempt
+      return key
+    }
+    attemptReference.current = null
+  }
+  return idForAttempt(operationAttemptId(attemptReference))
 }
 
 export async function stableOperationId(

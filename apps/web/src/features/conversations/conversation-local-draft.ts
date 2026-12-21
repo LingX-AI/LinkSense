@@ -10,6 +10,7 @@ const localConversationDraftSchema = z.strictObject({
     .max(3)
     .optional(),
   idempotency_key: z.string().min(1).max(120).optional(),
+  pending_attempt_id: z.uuid().optional(),
 })
 
 export type LocalConversationDraft = Readonly<{
@@ -18,6 +19,7 @@ export type LocalConversationDraft = Readonly<{
   knowledgeBaseIds: readonly string[]
   taskReferences?: readonly { id: string; title: string }[]
   idempotencyKey?: string
+  pendingAttemptId?: string
 }>
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
@@ -59,6 +61,9 @@ export function readLocalConversationDraft(
       ...(parsed.data.idempotency_key
         ? { idempotencyKey: parsed.data.idempotency_key }
         : {}),
+      ...(parsed.data.pending_attempt_id
+        ? { pendingAttemptId: parsed.data.pending_attempt_id }
+        : {}),
     }
   } catch {
     try {
@@ -78,15 +83,6 @@ export function writeLocalConversationDraft(
 ): void {
   const key = localConversationDraftStorageKey(userId, conversationScope)
   try {
-    if (
-      draft.input.length === 0 &&
-      draft.capabilityIds.length === 0 &&
-      draft.knowledgeBaseIds.length === 0 &&
-      !draft.taskReferences?.length
-    ) {
-      storage.removeItem(key)
-      return
-    }
     // Hydration retains admission provenance; editing creates an unsent draft.
     const previous = readLocalConversationDraft(
       storage,
@@ -101,6 +97,21 @@ export function writeLocalConversationDraft(
         JSON.stringify(draft.knowledgeBaseIds) &&
       JSON.stringify(previous.taskReferences ?? []) ===
         JSON.stringify(draft.taskReferences ?? [])
+    const receipt = draft.idempotencyKey
+      ? draft
+      : unchanged
+        ? previous
+        : undefined
+    if (
+      draft.input.length === 0 &&
+      draft.capabilityIds.length === 0 &&
+      draft.knowledgeBaseIds.length === 0 &&
+      !draft.taskReferences?.length &&
+      !receipt?.pendingAttemptId
+    ) {
+      storage.removeItem(key)
+      return
+    }
     storage.setItem(
       key,
       JSON.stringify({
@@ -111,9 +122,8 @@ export function writeLocalConversationDraft(
         ...(draft.taskReferences?.length
           ? { task_references: draft.taskReferences }
           : {}),
-        idempotency_key:
-          draft.idempotencyKey ??
-          (unchanged ? previous.idempotencyKey : undefined),
+        idempotency_key: receipt?.idempotencyKey,
+        pending_attempt_id: receipt?.pendingAttemptId,
       })
     )
   } catch {
