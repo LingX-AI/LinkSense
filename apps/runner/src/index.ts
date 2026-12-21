@@ -141,42 +141,48 @@ async function startController(config: RunnerConfig): Promise<void> {
       ? { LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: config.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID }
       : {}),
   }
-  const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] =
-    await Promise.all([
-      import("./controller/harness-supervisor.js"),
-      import("./harness/binding-client.js"),
-    ])
-  const supervisorSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
-  let supervisor: Awaited<ReturnType<typeof HarnessSupervisor.create>> | undefined
+  const supervisorConfigured = Boolean(
+    supervisorEnv.WORKFLOW_POSTGRES_URL?.trim() ||
+      supervisorEnv.WORKFLOW_POSTGRES_ENCRYPTION_KEYS?.trim(),
+  )
+  let supervisor: import("./controller/harness-supervisor.js").HarnessSupervisor | undefined
   let durableHarness: import("./controller/server.js").DurableHarnessControllerHealth = {
     status: "disabled",
   }
-  if (supervisorSettings) {
-    try {
-      supervisor = await HarnessSupervisor.create({
-        logger,
-        bindingClient: new HarnessBindingHttpClient({
-          apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
+  if (supervisorConfigured) {
+    const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] =
+      await Promise.all([
+        import("./controller/harness-supervisor.js"),
+        import("./harness/binding-client.js"),
+      ])
+    const supervisorSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
+    if (supervisorSettings) {
+      try {
+        supervisor = await HarnessSupervisor.create({
+          logger,
+          bindingClient: new HarnessBindingHttpClient({
+            apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
+            sharedSecret,
+          }),
+          openWorkerEndpoint: (ownerId, serviceSessionId) =>
+            workers.openWorkerEndpoint(ownerId, serviceSessionId),
           sharedSecret,
-        }),
-        openWorkerEndpoint: (ownerId, serviceSessionId) =>
-          workers.openWorkerEndpoint(ownerId, serviceSessionId),
-        sharedSecret,
-        worldSettings: supervisorSettings,
-      })
-      durableHarness = {
-        status: "ready",
-        deploymentId: supervisor.deploymentId,
-        agentIds: supervisor.registeredAgentIds(),
+          worldSettings: supervisorSettings,
+        })
+        durableHarness = {
+          status: "ready",
+          deploymentId: supervisor.deploymentId,
+          agentIds: supervisor.registeredAgentIds(),
+        }
+      } catch (error) {
+        logger.error(
+          {
+            errorClass: error instanceof Error ? error.name : "unknown",
+          },
+          "durable harness supervisor unavailable; keeping existing execution path",
+        )
+        durableHarness = { status: "unavailable" }
       }
-    } catch (error) {
-      logger.error(
-        {
-          errorClass: error instanceof Error ? error.name : "unknown",
-        },
-        "durable harness supervisor unavailable; keeping existing execution path",
-      )
-      durableHarness = { status: "unavailable" }
     }
   }
   const server = buildControllerServer(config, workers, runtime, durableHarness)
