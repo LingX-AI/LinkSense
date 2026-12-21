@@ -20,16 +20,6 @@ const context = { ownerId, conversationId, turnId };
 const actor = { id: ownerId, role: "user", status: "active" };
 
 describe("knowledge document downloads", () => {
-  it("denies external principals both original download issuance and redemption", async () => {
-    const { service, knowledge, redis } = fixture(null);
-    await expect(service.issue({ ...context, document: { document_id: documentId } }))
-      .rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(service.download({ ...context, downloadToken: "untrusted" }))
-      .rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(knowledge.getOriginalDownloadMetadata).not.toHaveBeenCalled();
-    expect(redis.get).not.toHaveBeenCalled();
-  });
-
   it("issues an opaque ticket for the current version and redeems that version after replacement", async () => {
     const { service, knowledge, redis, original } = fixture();
     const result = await service.issue({ ...context, document: { document_id: documentId } });
@@ -118,11 +108,11 @@ describe("knowledge document downloads", () => {
   });
 });
 
-function fixture(user: typeof actor | null = actor) {
+function fixture() {
   const prisma = {
     conversationTurn: { findFirst: vi.fn(async () => ({ id: turnId })) },
     conversationTurnStartIntent: { findFirst: vi.fn(async () => null) },
-    user: { findUnique: vi.fn(async () => user) },
+    user: { findUnique: vi.fn(async () => actor) },
   } as unknown as ConstructorParameters<typeof KnowledgeDocumentDownloadService>[0];
   let now = Date.now();
   const tickets = new Map<string, { value: string; expires: number }>();

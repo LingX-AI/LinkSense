@@ -16,24 +16,10 @@ export type KnowledgeTurnDatabase = Pick<
   "conversationTurn" | "conversationTurnStartIntent" | "user"
 >;
 
-export type TurnKnowledgeActor =
-  | KnowledgeActor
-  | { id: string; role: "external"; status: "active"; requestedIds: string[] };
-
-// 原文下载需要平台账号，应用委托只用于本轮检索。
 export async function resolveKnowledgeTurnActor(
   prisma: KnowledgeTurnDatabase,
   input: KnowledgeTurnLocator,
 ): Promise<KnowledgeActor> {
-  const actor = await resolveKnowledgeRetrievalActor(prisma, input);
-  if (actor.role === "external") throw new AppError("FORBIDDEN");
-  return actor;
-}
-
-export async function resolveKnowledgeRetrievalActor(
-  prisma: KnowledgeTurnDatabase,
-  input: KnowledgeTurnLocator,
-): Promise<TurnKnowledgeActor> {
   const [turn, startIntent, user] = await Promise.all([
     prisma.conversationTurn.findFirst({
       where: {
@@ -42,7 +28,7 @@ export async function resolveKnowledgeRetrievalActor(
         submittedBy: input.ownerId,
         status: "running",
       },
-      select: { id: true, knowledgeBaseIdsJson: true },
+      select: { id: true },
     }),
     prisma.conversationTurnStartIntent.findFirst({
       where: {
@@ -51,27 +37,19 @@ export async function resolveKnowledgeRetrievalActor(
         ownerId: input.ownerId,
         runnerStatus: "runner_succeeded",
       },
-      select: { projectionTurnId: true, knowledgeBaseIdsJson: true },
+      select: { projectionTurnId: true },
     }),
     prisma.user.findUnique({
       where: { id: input.ownerId },
       select: { id: true, role: true, status: true },
     }),
   ]);
-  if (turn === null && startIntent === null) throw new AppError("FORBIDDEN");
-  if (user === null) {
-    // 快照只提供候选库，应用服务在每次访问时重新验证会话与授权。
-    const ids = startIntent?.knowledgeBaseIdsJson ?? turn?.knowledgeBaseIdsJson;
-    return {
-      id: input.ownerId,
-      role: "external",
-      status: "active",
-      requestedIds: Array.isArray(ids)
-        ? ids.filter((id): id is string => typeof id === "string")
-        : [],
-    };
-  }
-  if ((user.role !== "user" && user.role !== "admin") || user.status !== "active") {
+  if (
+    (turn === null && startIntent === null) ||
+    user === null ||
+    (user.role !== "user" && user.role !== "admin") ||
+    user.status !== "active"
+  ) {
     throw new AppError("FORBIDDEN");
   }
   return { id: user.id, role: user.role, status: "active" };
@@ -91,9 +69,7 @@ export function createTurnKnowledgeScopeResolver(
 ): TurnKnowledgeScopeResolver {
   return {
     async getTurnRetrievalScope(actor, locator) {
-      const direct = actor.role === "external"
-        ? { requested_ids: actor.requestedIds, usable_ids: [] }
-        : await knowledge.getTurnRetrievalScope(actor, locator);
+      const direct = await knowledge.getTurnRetrievalScope(actor, locator);
       const applicationIds =
         await applications.resolveUsableKnowledgeBaseIdsForTurn(
           actor.id,
@@ -123,13 +99,12 @@ export function createTurnKnowledgeScopeResolver(
           { turnId: request.turnId },
           [knowledgeBaseId],
         );
-      if (applicationIds.includes(knowledgeBaseId))
-        return knowledge.listDocumentsForAuthorizedApplicationTurn(
-          knowledgeBaseId,
-          request,
-        );
-      if (actor.role === "external") throw new AppError("FORBIDDEN");
-      return knowledge.listDocuments(actor, knowledgeBaseId, request);
+      return applicationIds.includes(knowledgeBaseId)
+        ? knowledge.listDocumentsForAuthorizedApplicationTurn(
+            knowledgeBaseId,
+            request,
+          )
+        : knowledge.listDocuments(actor, knowledgeBaseId, request);
     },
     getParsedContentChunk: async (
       actor,
@@ -144,21 +119,20 @@ export function createTurnKnowledgeScopeResolver(
           { turnId: request.turnId },
           [knowledgeBaseId],
         );
-      if (applicationIds.includes(knowledgeBaseId))
-        return knowledge.getParsedContentChunkForAuthorizedApplicationTurn(
-          knowledgeBaseId,
-          documentId,
-          documentVersionId,
-          request,
-        );
-      if (actor.role === "external") throw new AppError("FORBIDDEN");
-      return knowledge.getParsedContentChunk(
-        actor,
-        knowledgeBaseId,
-        documentId,
-        documentVersionId,
-        request,
-      );
+      return applicationIds.includes(knowledgeBaseId)
+        ? knowledge.getParsedContentChunkForAuthorizedApplicationTurn(
+            knowledgeBaseId,
+            documentId,
+            documentVersionId,
+            request,
+          )
+        : knowledge.getParsedContentChunk(
+            actor,
+            knowledgeBaseId,
+            documentId,
+            documentVersionId,
+            request,
+          );
     },
   };
 }
