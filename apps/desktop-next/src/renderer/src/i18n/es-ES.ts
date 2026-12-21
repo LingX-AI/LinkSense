@@ -23,6 +23,7 @@ export const esES: Messages = {
     open: "Biblioteca de prompts",
     openDescription: "Insertar un prompt guardado",
     title: "Biblioteca de prompts",
+    savedHeading: "Prompts guardados",
     close: "Cerrar la biblioteca de prompts",
     empty: "Aún no hay prompts guardados. Añade uno para reutilizarlo en cualquier chat.",
     newTitle: "Nuevo prompt",

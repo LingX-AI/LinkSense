@@ -23,6 +23,7 @@ export const jaJP: Messages = {
     open: "プロンプトライブラリ",
     openDescription: "保存したプロンプトを挿入",
     title: "プロンプトライブラリ",
+    savedHeading: "保存済みプロンプト",
     close: "プロンプトライブラリを閉じる",
     empty: "保存されたプロンプトはありません。追加するとどのチャットでも再利用できます。",
     newTitle: "新しいプロンプト",

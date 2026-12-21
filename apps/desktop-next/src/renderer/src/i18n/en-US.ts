@@ -22,6 +22,7 @@ export const enUS = {
     open: "Prompt library",
     openDescription: "Insert a saved prompt",
     title: "Prompt library",
+    savedHeading: "Saved prompts",
     close: "Close prompt library",
     empty: "No saved prompts yet. Add one to reuse it in any chat.",
     newTitle: "New prompt",

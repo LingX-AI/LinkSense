@@ -23,6 +23,7 @@ export const zhCN: Messages = {
     open: "提示词库",
     openDescription: "插入已保存的提示词",
     title: "提示词库",
+    savedHeading: "已保存的提示词",
     close: "关闭提示词库",
     empty: "还没有保存的提示词。添加后可在任意会话中复用。",
     newTitle: "新建提示词",

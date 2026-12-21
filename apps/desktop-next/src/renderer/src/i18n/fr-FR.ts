@@ -23,6 +23,7 @@ export const frFR: Messages = {
     open: "Bibliothèque de prompts",
     openDescription: "Insérer un prompt enregistré",
     title: "Bibliothèque de prompts",
+    savedHeading: "Prompts enregistrés",
     close: "Fermer la bibliothèque de prompts",
     empty: "Aucun prompt enregistré. Ajoutez-en un pour le réutiliser dans n’importe quelle conversation.",
     newTitle: "Nouveau prompt",

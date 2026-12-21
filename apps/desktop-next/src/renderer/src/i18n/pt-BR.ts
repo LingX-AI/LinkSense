@@ -23,6 +23,7 @@ export const ptBR: Messages = {
     open: "Biblioteca de prompts",
     openDescription: "Inserir um prompt salvo",
     title: "Biblioteca de prompts",
+    savedHeading: "Prompts salvos",
     close: "Fechar a biblioteca de prompts",
     empty: "Nenhum prompt salvo ainda. Adicione um para reutilizá-lo em qualquer conversa.",
     newTitle: "Novo prompt",
