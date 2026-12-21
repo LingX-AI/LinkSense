@@ -1477,6 +1477,7 @@ export const ptBR: Messages = {
       aria: 'Servidor de desenvolvimento', actions: 'Ações do servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Parar servidor', running: 'Em execução', stopped: 'Parado', failed: 'Falhou',
       noUrl: 'O servidor não informou uma URL do navegador. Veja os registros.',
+      command: 'Comando', logs: 'Registros', noOutput: 'Nenhuma saída ainda',
     },
     nextStepSuggestion: { label: 'Próximo passo', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para adicionar' },
     welcome: {

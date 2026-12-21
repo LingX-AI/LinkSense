@@ -1469,6 +1469,7 @@ export const enUS = {
       aria: 'Development server', actions: 'Server actions', open: 'Open', viewLogs: 'View logs', hideLogs: 'Hide logs',
       stop: 'Stop server', running: 'Running', stopped: 'Stopped', failed: 'Failed',
       noUrl: 'No browser URL was reported. View the server logs below.',
+      command: 'Command', logs: 'Logs', noOutput: 'No output yet',
     },
     nextStepSuggestion: { label: 'Next step', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab to add' },
     welcome: {

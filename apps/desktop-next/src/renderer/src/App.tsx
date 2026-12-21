@@ -2130,6 +2130,7 @@ export function App() {
       ) : activeView === 'chat' && <>
         {taskId && <SessionReview key={taskId} source="local" taskId={taskId} title={mainTitle} messages={messages} backgroundEvents={backgroundEvents}
           reviewScope={`local:${taskId}`} host={reviewHost} previewOpen={workbenchOpen}
+          onOpenUrl={url => browser.open(url).catch(fail)}
           projectPath={projectPath} projectName={project?.name} agentName={preferredName}
           modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
           onOpenChanges={(path, trigger) => openChanges(undefined, path, trigger)}

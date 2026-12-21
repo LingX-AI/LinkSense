@@ -1479,6 +1479,7 @@ export const jaJP: Messages = {
       aria: '開発サーバー', actions: 'サーバー操作', open: '開く', viewLogs: 'ログを表示', hideLogs: 'ログを隠す',
       stop: 'サーバーを停止', running: '実行中', stopped: '停止済み', failed: '失敗',
       noUrl: 'ブラウザー URL が報告されませんでした。下のサーバーログを確認してください。',
+      command: 'コマンド', logs: 'ログ', noOutput: '出力はまだありません',
     },
     nextStepSuggestion: { label: '次のステップ', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab で追加' },
     welcome: {

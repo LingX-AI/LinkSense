@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Popover } from '@base-ui/react/popover'
-import { Check, ChevronRight, CircleAlert, CircleDashed, CirclePause, Download, FileCode2, List, SquareTerminal, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, FileCode2, List, Square, SquareTerminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentEvent, Message } from '../../shared/protocol'
 import { devServerStatusKey, type DevServerPartData } from '../../shared/dev-server'
@@ -31,15 +31,15 @@ interface Props {
   onOpenChanges?: (path?: string, trigger?: HTMLButtonElement) => void
   onAddReview?: (request: string) => void
   onStopDevServer?: (id: string) => void
+  onOpenUrl?: (url: string) => Promise<void> | void
   reviewScope?: string
   tokenUsage?: SessionTokenTotals
 }
 
-const statusIcons = { completed: Check, failed: CircleAlert, running: CircleDashed, interrupted: CirclePause, stopped: CirclePause }
 const emptyBackgroundEvents: readonly AgentEvent[] = []
 
 type DiffSelection = { files: ChangedFile[]; path?: string; openable: ReadonlySet<string> }
-const sections = ['environment', 'usage', 'outputs', 'changes', 'devServers', 'activity'] as const
+const sections = ['environment', 'usage', 'outputs', 'changes', 'devServers'] as const
 type ReviewSectionId = typeof sections[number]
 type ReviewLayout = { dockOpen: boolean; folded: ReviewSectionId[] }
 
@@ -66,10 +66,10 @@ function ReviewSection({ label, open, onToggle, summary, children }: {
     <section className="session-review-section">
       <h3>
         <button type="button" className="session-review-heading" aria-expanded={open}
-          aria-controls={open ? id : undefined} onClick={onToggle}>
-          <ChevronRight size={13} aria-hidden="true" />
+          data-tooltip-ignore="true" aria-controls={open ? id : undefined} onClick={onToggle}>
           <span>{label}</span>
           {summary != null && <span className="session-review-summary">{summary}</span>}
+          <ChevronRight size={13} aria-hidden="true" />
         </button>
       </h3>
       {open && <div id={id}>{children}</div>}
@@ -102,12 +102,11 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   folded: ReviewSectionId[]
   onToggle: (section: ReviewSectionId) => void
 }) {
-  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer, tokenUsage } = props
+  const { messages, source, taskId, projectPath, onOpen, backgroundEvents, onStopDevServer, onOpenUrl, tokenUsage } = props
   const { t, i18n } = useTranslation()
   const current = useDeferredValue(messages)
   const currentBackgroundEvents = useDeferredValue(backgroundEvents ?? emptyBackgroundEvents)
   const usage = useMemo(() => sessionUsage(current, tokenUsage), [current, tokenUsage])
-  const { files, tools, changes, devServers, openable } = useMemo(() => {
   const formats = useMemo(() => ({
     compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
     exact: new Intl.NumberFormat(i18n.language),
@@ -125,6 +124,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
     ? Number(usage.cachedInputTokens) * 100 / Number(usage.inputTokens)
     : null
   const hasUsage = usage.durationMs !== null || totalTokens !== null || usage.requests > 0
+  const { files, changes, devServers, openable } = useMemo(() => {
     const result = sessionReview(current, taskId, source, currentBackgroundEvents)
     return {
       ...result,
@@ -133,10 +133,16 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   }, [current, taskId, source, currentBackgroundEvents])
   const [fileLimit, setFileLimit] = useState(24)
   const [changeLimit, setChangeLimit] = useState(24)
-  const [toolLimit, setToolLimit] = useState(12)
+  const [serverDetailId, setServerDetailId] = useState<string | null>(null)
+  const runningServers = devServers.filter(server => server.status === 'running')
+  const detailServer = serverDetailId ? devServers.find(server => server.id === serverDetailId) ?? null : null
   const section = (id: ReviewSectionId) => ({ open: !folded.includes(id), onToggle: () => onToggle(id) })
   return (
     <div className="session-review-scroll">
+      {detailServer ? (
+        <DevelopmentServerDetail server={detailServer} onBack={() => setServerDetailId(null)}
+          onStop={onStopDevServer} onOpenUrl={onOpenUrl} />
+      ) : <>
       <ReviewSection label={t('sessionDetails.environment')} {...section('environment')}>
         <SessionEnvironment {...props} />
       </ReviewSection>
@@ -222,39 +228,105 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
         </div>
         {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
       </ReviewSection>}
-      {devServers.length > 0 && <ReviewSection label={t('sessionDetails.devServers')} summary={devServers.length} {...section('devServers')}>
-        {devServers.map(server => <DevelopmentServerEntry key={server.id} server={server} onStop={onStopDevServer} />)}
+      {runningServers.length > 0 && <ReviewSection label={t('sessionDetails.devServers')} summary={runningServers.length} {...section('devServers')}>
+        {runningServers.map(server => <DevelopmentServerEntry key={server.id} server={server} onStop={onStopDevServer}
+          onOpen={() => setServerDetailId(server.id)} />)}
       </ReviewSection>}
-      {tools.length > 0 && <ReviewSection label={t('workspace.activity')} summary={tools.length} {...section('activity')}>
-        {tools.slice(0, toolLimit).map(tool => {
-          const Icon = statusIcons[tool.status]
-          return (
-            <div key={tool.key} className={`session-entry state-${tool.status}`}>
-              <Icon size={14} aria-label={t(`workspace.${tool.status}`)} role="img" />
-              <bdi title={tool.title}>{tool.title || t('workspace.activity')}</bdi>
-            </div>
-          )
-        })}
-        {toolLimit < tools.length && <button type="button" className="session-more" onClick={() => setToolLimit(n => n + 24)}>{t('workspace.more')}</button>}
-      </ReviewSection>}
+      </>
+      }
     </div>
   )
 }
 
-function DevelopmentServerEntry({ server, onStop }: { server: DevServerPartData; onStop?: (id: string) => void }) {
+function serverStatusLabel(server: DevServerPartData, t: ReturnType<typeof useTranslation>['t']): string {
+  return devServerText(t, devServerStatusKey(server.status), server.status === 'running' ? 'Running' : server.status === 'failed' ? 'Failed' : 'Stopped')
+}
+
+function DevelopmentServerEntry({ server, onOpen, onStop }: {
+  server: DevServerPartData
+  onOpen: () => void
+  onStop?: (id: string) => void
+}) {
   const { t } = useTranslation()
   const [stopping, setStopping] = useState(false)
-  const Icon = statusIcons[server.status]
+  const title = server.title || devServerText(t, 'aria', 'Development server')
+  const statusLabel = serverStatusLabel(server, t)
   return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
-    <SquareTerminal size={14} aria-hidden="true" />
-    <bdi title={server.command}>{server.title}</bdi>
-    <small>{devServerText(t, devServerStatusKey(server.status), server.status === 'running' ? 'Running' : server.status === 'failed' ? 'Failed' : 'Stopped')}</small>
+    <button type="button" className="session-dev-server-open" onClick={onOpen} aria-label={`${title} · ${statusLabel}`}>
+      <SquareTerminal size={15} aria-hidden="true" />
+      <bdi title={server.command}>{title}</bdi>
+      <small>{statusLabel}</small>
+      <ChevronRight size={14} aria-hidden="true" />
+    </button>
     {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
-      disabled={stopping} onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
-      {devServerText(t, 'stop', 'Stop server')}
+      disabled={stopping} aria-busy={stopping || undefined} aria-label={devServerText(t, 'stop', 'Stop server')}
+      title={devServerText(t, 'stop', 'Stop server')}
+      onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
+      {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
     </button>}
-    <Icon size={13} aria-hidden="true" />
   </div>
+}
+
+function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
+  server: DevServerPartData
+  onBack: () => void
+  onStop?: (id: string) => void
+  onOpenUrl?: (url: string) => Promise<void> | void
+}) {
+  const { t } = useTranslation()
+  const [stopping, setStopping] = useState(false)
+  const logs = useRef<HTMLPreElement>(null)
+  const running = server.status === 'running'
+  const url = server.url
+  const title = server.title || devServerText(t, 'aria', 'Development server')
+  useEffect(() => {
+    const element = logs.current
+    if (element) element.scrollTop = element.scrollHeight
+  }, [server.logs])
+  return (
+    <section className="session-dev-server-detail" aria-label={devServerText(t, 'aria', 'Development server')}>
+      <div className="session-dev-server-detail-head">
+        <button type="button" className="icon-btn small session-dev-server-back" aria-label={t('nav.back')}
+          title={t('nav.back')} onClick={onBack}>
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+        <strong title={server.command}>{title}</strong>
+        {running && onStop && (
+          <button type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
+            aria-label={devServerText(t, 'stop', 'Stop server')} title={devServerText(t, 'stop', 'Stop server')}
+            onClick={() => { if (stopping) return; setStopping(true); onStop(server.id) }}>
+            {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
+          </button>
+        )}
+      </div>
+      <div className={`session-dev-server-status state-${server.status}`}>
+        <span className="session-dev-server-state">
+          {running && <span className="session-dev-server-dot" aria-hidden="true" />}
+          {serverStatusLabel(server, t)}
+        </span>
+      </div>
+      {url && (
+        <div className="session-dev-server-url-row">
+          <code className="session-dev-server-url" title={url}>{url}</code>
+          {onOpenUrl && (
+            <button type="button" className="session-dev-server-open-url" onClick={() => void onOpenUrl(url)}>
+              <ExternalLink size={12} aria-hidden="true" />{devServerText(t, 'open', 'Open')}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="session-dev-server-command">
+        <span className="session-dev-server-label">{devServerText(t, 'command', 'Command')}</span>
+        <pre><code>{server.command}</code></pre>
+      </div>
+      <div className="session-dev-server-logs-block">
+        <span className="session-dev-server-label">{devServerText(t, 'logs', 'Logs')}</span>
+        {server.logs
+          ? <pre ref={logs} className="session-dev-server-logs">{server.logs}</pre>
+          : <p className="session-dev-server-no-output">{devServerText(t, 'noOutput', 'No output yet')}</p>}
+      </div>
+    </section>
+  )
 }
 
 export function SessionReview(props: Props) {

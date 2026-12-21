@@ -1483,6 +1483,7 @@ export const frFR: Messages = {
       aria: 'Serveur de développement', actions: 'Actions du serveur', open: 'Ouvrir', viewLogs: 'Voir les journaux', hideLogs: 'Masquer les journaux',
       stop: 'Arrêter le serveur', running: 'En cours', stopped: 'Arrêté', failed: 'Échec',
       noUrl: 'Le serveur n’a pas indiqué d’URL de navigateur. Consultez les journaux.',
+      command: 'Commande', logs: 'Journaux', noOutput: 'Aucune sortie pour le moment',
     },
     nextStepSuggestion: { label: 'Étape suivante', placeholder: '{{label}} : {{suggestion}} · {{key}}', key: 'Tab pour ajouter' },
     welcome: {

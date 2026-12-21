@@ -1478,6 +1478,7 @@ export const esES: Messages = {
       aria: 'Servidor de desarrollo', actions: 'Acciones del servidor', open: 'Abrir', viewLogs: 'Ver registros', hideLogs: 'Ocultar registros',
       stop: 'Detener servidor', running: 'En ejecución', stopped: 'Detenido', failed: 'Fallido',
       noUrl: 'El servidor no informó de una URL del navegador. Consulta los registros.',
+      command: 'Comando', logs: 'Registros', noOutput: 'Aún no hay salida',
     },
     nextStepSuggestion: { label: 'Siguiente paso', placeholder: '{{label}}: {{suggestion}} · {{key}}', key: 'Tab para añadir' },
     welcome: {
