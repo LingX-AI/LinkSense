@@ -162,8 +162,7 @@ jobs:
     environment: agent-runtime-production
     steps:
       # A failed-job rerun can reuse prepare from a different triggering actor.
-      - &authorize-release
-        name: Recheck release authorization
+      - name: Recheck release authorization
         env:
           RELEASE_ACTOR: ${{ vars.LINKSENSE_RELEASE_ACTOR }}
         run: |
@@ -199,51 +198,16 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           NOTES: ${{ inputs.notes }}
         run: gh release create "$TAG" "$RUNNER_TEMP/packages/"* --latest=false --target "$GITHUB_SHA" --title "LinkSense $TAG" --notes "$NOTES"
-
-  mirror:
-    needs: [prepare, publish]
-    if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    environment: agent-runtime-production
-    env:
-      TAG: ${{ needs.prepare.outputs.tag }}
-    steps:
-      - *authorize-release
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - name: Fetch the immutable release assets
+      - name: Tell the releaser to mirror the Agent packages
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/packages"
-      - name: Verify the pinned Alibaba Cloud CLI
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          curl --proto '=https' -fsS --max-time 120 --retry 3 \
-            https://gosspublic.alicdn.com/ossutil/v2/2.4.1/ossutil-2.4.1-linux-amd64.zip -o ossutil.zip
-          echo '57ee4c56796a40144acd6b0b96b53b4ba75e5cec09c01d8d0313c09a5524022f  ossutil.zip' | sha256sum -c -
-          unzip -p ossutil.zip ossutil-2.4.1-linux-amd64/ossutil > ossutil
-          chmod 700 ossutil
-      - name: Verify the signature and mirror immutable packages to OSS
-        env:
-          LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY: ${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}
-          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
-          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
-        run: bash scripts/mirror-agent-packages.sh "$RUNNER_TEMP/packages"
-      - name: Check the public CDN manifest against the signed release
-        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
           LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN: ${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}
         run: |
           set -euo pipefail
-          [[ "$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$ ]]
-          url="https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/${TAG#agent-packages-}/agent-packages.json"
-          curl --proto '=https' -fsS --max-time 30 --retry 3 --retry-all-errors --max-filesize 64000 "$url" \
-            | cmp - "$RUNNER_TEMP/packages/agent-packages.json"
+          echo "::notice title=Mirror the Agent packages::$TAG is published on GitHub Releases but not mirrored to OSS. The release actor must mirror the signed archives and manifest with scripts/mirror-agent-packages.sh."
+          {
+            echo "## Mirror the Agent packages to OSS"
+            echo
+            echo "GitHub Release \`$TAG\` was published and is **not** mirrored to \`$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN\`."
+            echo "This workflow does not upload to OSS. The release actor must download the release assets and run \`scripts/mirror-agent-packages.sh\` with the OSS bucket and credentials, then confirm \`https://$LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN/linksense/agent-packages/${TAG#agent-packages-}/agent-packages.json\` matches the released \`agent-packages.json\` before publishing a product or runtime."
+          } >> "$GITHUB_STEP_SUMMARY"

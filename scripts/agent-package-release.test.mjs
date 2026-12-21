@@ -213,7 +213,7 @@ test("the publish job signs only scanned archives alongside a checkout with work
   cpSync(join(scanRoot, "verified.sha256"), join(checkout, "verified.sha256"));
   const result = run(`${check}\n${sign}`);
   assert.equal(result.status, 0, result.stderr);
-  const command = publish.steps.at(-1).run;
+  const command = publish.steps.find(step => step.run?.includes("gh release create")).run;
   const release = run(`gh() { printf '%s\\n' "$@"; }\n${command}`);
   assert.equal(release.status, 0, release.stderr);
   const args = release.stdout.trim().split("\n");
@@ -245,24 +245,21 @@ test("only a gated manual release signs both verified native builds, without tak
   assert.doesNotMatch(JSON.stringify([prepare, build, scan]), /SIGNING_KEY/u);
   assert.equal(publish.steps.filter(step => step.env?.LINKSENSE_AGENT_RUNTIME_SIGNING_KEY).length, 1);
   assert.doesNotMatch(JSON.stringify(publish), /pnpm install/u);
-  assert.match(publish.steps.at(-1).run, /--latest=false/u);
-  const { mirror } = workflow.jobs;
-  assert.deepEqual(mirror.needs, ["prepare", "publish"]);
-  assert.match(mirror.if, /refs\/heads\/main/u);
-  assert.equal(mirror.environment, "agent-runtime-production");
-  assert.equal(mirror.permissions.contents, "read");
-  assert.doesNotMatch(JSON.stringify([prepare, build, scan, publish]), /OSS_ACCESS_KEY|OSS_BUCKET/u);
-  assert.doesNotMatch(JSON.stringify(mirror), /SIGNING_KEY|pnpm install|gh release create/u);
-  assert(mirror.steps.some(step => step.run?.includes('gh release download "$TAG"')));
-  assert(mirror.steps.some(step => /[a-f0-9]{64} +ossutil\.zip/u.test(step.run)));
-  const upload = mirror.steps.find(step => step.run?.includes("mirror-agent-packages.sh"));
-  assert.equal(upload.env.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY, "${{ vars.LINKSENSE_AGENT_RUNTIME_PUBLIC_KEY }}");
-  for (const name of ["OSS_BUCKET", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET"]) {
-    assert.deepEqual(mirror.steps.filter(step => step.env?.[name]), [upload]);
-    assert.equal(upload.env[name], "${{ secrets." + name + " }}");
-  }
-  assert.equal(mirror.steps.at(-1).env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN, "${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}");
-  assert.match(mirror.steps.at(-1).run, /cmp.*agent-packages\.json/u);
+  assert.deepEqual(Object.keys(workflow.jobs), ["prepare", "build", "scan", "publish"]);
+  assert.match(
+    publish.steps.find(step => step.run?.includes("gh release create")).run,
+    /--latest=false/u
+  );
+  assert.doesNotMatch(JSON.stringify(workflow), /OSS_ACCESS_KEY|OSS_BUCKET|ossutil/u);
+  const reminder = publish.steps.at(-1);
+  assert.equal(reminder.env.TAG, "${{ needs.prepare.outputs.tag }}");
+  assert.equal(
+    reminder.env.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN,
+    "${{ vars.LINKSENSE_AGENT_PACKAGE_CDN_DOMAIN }}"
+  );
+  assert.match(reminder.run, /GITHUB_STEP_SUMMARY/u);
+  assert.match(reminder.run, /scripts\/mirror-agent-packages\.sh/u);
+  assert.match(reminder.run, /agent-packages\.json/u);
 });
 
 test("each native build copies its archives after the same image passes offline smoke", t => {
