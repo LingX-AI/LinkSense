@@ -484,6 +484,9 @@ export const ptBR: Messages = {
     reselect: "Selecione os arquivos novamente — {{files}}",
     pickFailed: "Não foi possível selecionar os arquivos. Tente de novo.",
     permissionLabel: "Permissões da tarefa",
+    permissionTurnModes: "Turno atual · {{current}} / Próximo turno · {{next}}",
+    permissionPendingMode: "Verificando as permissões deste turno · Próximo turno {{next}}",
+    permissionNextTurn: "Vale a partir do próximo turno",
     cancelled: "Login cancelado. Você pode entrar novamente.",
     permissions: {
       "provider-default": "Padrões da sessão",
@@ -1451,8 +1454,8 @@ export const ptBR: Messages = {
       chooseScope: 'Escolher o escopo da permissão',
       submitting: 'Enviando…',
       submit: 'Enviar',
-      submitFailed:
-        'Não foi possível enviar sua decisão. Verifique se a tarefa ainda está aguardando e tente novamente.',
+      submitFailed: 'Não foi possível confirmar sua decisão. Tente novamente enquanto a tarefa estiver aguardando.',
+      closed: 'Esta solicitação já foi encerrada.',
       retry: 'Tentar novamente',
     },
     question: {

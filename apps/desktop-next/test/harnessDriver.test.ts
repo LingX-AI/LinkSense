@@ -637,3 +637,93 @@ test('every agent exposes full access while keeping MCP approval separate', asyn
     await f.cleanup()
   }
 })
+
+test('read-only changes wait for the next tool set and report the effective turn mode', async () => {
+  const f = await fixture()
+  const modes: unknown[] = []
+  let prompts = 0
+  let opened = 0
+  const sink: RuntimeSink = {
+    ...f.sink,
+    event(kind, data) {
+      if (kind === 'turn.permission-mode') modes.push(data)
+    },
+    request(method, params, signal) {
+      if (method !== 'permission.request') return f.sink.request(method, params, signal)
+      prompts += 1
+      return Promise.resolve({ option_id: 'deny' })
+    },
+  }
+  const driver = new HarnessDriver('codex', sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
+    async (_agent, options, { approve }) => {
+      const turn = ++opened
+      return {
+        async stream({ emit }) {
+          assert.equal(options.collaborationMode, turn === 2 ? 'plan' : 'default')
+          if (turn === 1) await driver.configure('mode', 'read-only')
+          if (turn === 2) await driver.configure('mode', 'full-access')
+          const allowed = await approve({
+            toolCallId: 'read', toolName: 'Read', input: { path: 'README.md' },
+          }, options.signal)
+          assert.equal(allowed, turn !== 2)
+          emit({ type: 'finish', finishReason: 'stop' })
+        },
+        async exportCheckpoint() {
+          await writeFile(options.nativeHistoryPath!, 'fixture')
+          return { fixture: true }
+        },
+        async close() {},
+      }
+    })
+  try {
+    await driver.open({ ...f, config: { mode: 'full-access' } })
+    for (let turn = 0; turn < 3; turn++) {
+      const result = await driver.prompt(input)
+      assert.ok(result._meta?.checkpointId)
+      await driver.commit(result._meta.checkpointId)
+    }
+    assert.deepEqual(modes, ['full-access', 'read-only', 'full-access'])
+    assert.equal(prompts, 1)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('a pending writable approval stays manual when read-only is chosen for the next turn', async () => {
+  const f = await fixture()
+  const pending = Promise.withResolvers<{ signal?: AbortSignal; decide: (value: unknown) => void }>()
+  const answer = Promise.withResolvers<unknown>()
+  const sink: RuntimeSink = {
+    ...f.sink,
+    request(method, params, signal) {
+      if (method !== 'permission.request') return f.sink.request(method, params, signal)
+      pending.resolve({ signal, decide: answer.resolve })
+      return answer.promise
+    },
+  }
+  const driver = new HarnessDriver('codex', sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
+    async (_agent, options, { approve }) => ({
+      async stream({ emit }) {
+        assert.equal(options.collaborationMode, 'default')
+        assert.equal(await approve({ toolCallId: 'write', toolName: 'Write', input: {} }, options.signal), false)
+        emit({ type: 'finish', finishReason: 'stop' })
+      },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'fixture')
+        return { fixture: true }
+      },
+      async close() {},
+    }))
+  try {
+    await driver.open(f)
+    const turn = driver.prompt(input)
+    const request = await Promise.race([pending.promise, turn.then(() => { throw new Error('Turn ended without approval') })])
+    await driver.configure('mode', 'read-only')
+    assert.equal(request.signal?.aborted, false)
+    request.decide({ option_id: 'deny' })
+    assert.ok((await turn)._meta?.checkpointId)
+  } finally {
+    answer.resolve({ option_id: 'deny' })
+    await f.cleanup()
+  }
+})

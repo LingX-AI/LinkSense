@@ -169,7 +169,12 @@ impl Connection {
                     if let Some(id) = id {
                         let key = new_id();
                         let (answer, reply) = oneshot::channel();
-                        updates.ctx.register_elicitation(key.clone(), answer);
+                        let kind = match method {
+                            "permission.request" => ReplyKind::Permission,
+                            "elicitation.request" => ReplyKind::Elicitation,
+                            _ => ReplyKind::Runtime,
+                        };
+                        updates.ctx.register_reply(key.clone(), kind, answer);
                         pending_requests
                             .lock()
                             .unwrap()
@@ -185,7 +190,7 @@ impl Connection {
                         p["agent"] = json!(updates.agent);
                         if model_request {
                             let Ok((provider, model)) = updates.runtime_model_source() else {
-                                updates.ctx.forget_elicitation(&key);
+                                updates.ctx.forget_reply(&key);
                                 pending_requests.lock().unwrap().remove(id);
                                 let _ = tx.send(json!({"id":id,"result":{"error":"MODEL_PROVIDER_KEY_UNAVAILABLE"}}));
                                 continue;
@@ -208,7 +213,7 @@ impl Connection {
                         let agent = updates.agent.clone();
                         tokio::spawn(async move {
                             let result = reply.await;
-                            ctx.forget_elicitation(&key);
+                            ctx.forget_reply(&key);
                             if keys.lock().unwrap().remove(&id).is_none() {
                                 return;
                             }
@@ -258,7 +263,7 @@ impl Connection {
                                 .unwrap()
                                 .remove(p["id"].as_str().unwrap_or(""));
                             if let Some(key) = key {
-                                updates.ctx.forget_elicitation(&key);
+                                updates.ctx.forget_reply(&key);
                                 updates.ctx.out.notify(
                                     "runtime.request.closed",
                                     json!({"request_id":key,"task_id":updates.task_id}),
@@ -291,7 +296,7 @@ impl Connection {
             _ = closed.changed() => Err("native runtime exited".to_string()),
         };
         for (_, key) in requests.lock().unwrap().drain() {
-            self.ctx.forget_elicitation(&key);
+            self.ctx.forget_reply(&key);
             self.ctx.out.notify(
                 "runtime.request.closed",
                 json!({"request_id": key, "task_id": self.task_id}),

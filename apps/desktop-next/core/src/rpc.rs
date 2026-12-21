@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::agents::{self, Job};
 use crate::store::{HandoffSend, Part, Task};
-use crate::Ctx;
+use crate::{Ctx, ReplyKind};
 
 /// Sender of complete JSON lines to the app; a single writer task drains it to stdout.
 #[derive(Clone)]
@@ -225,6 +225,25 @@ struct AgentModelSource {
 #[derive(Deserialize)]
 struct PermissionRespond {
     request_id: String,
+    option_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ApprovalRespond {
+    Permission {
+        request_id: String,
+        result: PermissionDecision,
+    },
+    Elicitation {
+        request_id: String,
+        result: agent_client_protocol::schema::v1::CreateElicitationResponse,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionDecision {
     option_id: Option<String>,
 }
 
@@ -505,6 +524,26 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let (provider_id, model_id) = ctx.store.runtime_model_source(&p.task_id, &p.agent)?;
             json!({ "provider_id": provider_id, "model_id": model_id })
         }
+        "approval.respond" => {
+            let accepted = match parse(params)? {
+                ApprovalRespond::Permission { request_id, result } => {
+                    ctx.resolve_permission(&request_id, result.option_id.clone())
+                        || ctx.resolve_reply(
+                            &request_id,
+                            Some(ReplyKind::Permission),
+                            json!({"option_id":result.option_id}),
+                        )
+                }
+                ApprovalRespond::Elicitation { request_id, result } => {
+                    ctx.resolve_reply(&request_id, Some(ReplyKind::Elicitation), json!(result))
+                }
+            };
+            if accepted {
+                json!({"ok":true})
+            } else {
+                json!({"ok":false,"reason":"closed"})
+            }
+        }
         "permission.respond" => {
             let p: PermissionRespond = parse(params)?;
             if !ctx.resolve_permission(&p.request_id, p.option_id) {
@@ -552,6 +591,74 @@ fn task_context(ctx: &Arc<Ctx>, task_id: &str) -> Result<(Task, String), RpcErro
 mod file_context_tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn desktop_approval_acknowledges_only_a_pending_receiver() {
+        let (out, _lines) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(out),
+            agents: agents::AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let (answer, accepted) = tokio::sync::oneshot::channel();
+        ctx.register_permission("permission-1".into(), answer);
+        let params = json!({
+            "kind": "permission",
+            "request_id": "permission-1",
+            "result": { "option_id": "allow" }
+        });
+        let receipt = handle(&ctx, "approval.respond", params.clone()).await.ok();
+        assert_eq!(receipt, Some(json!({"ok":true})));
+        assert_eq!(accepted.await.unwrap(), Some("allow".into()));
+        assert_eq!(
+            handle(&ctx, "approval.respond", params).await.ok(),
+            Some(json!({"ok":false,"reason":"closed"}))
+        );
+    }
+
+    #[tokio::test]
+    async fn desktop_approval_is_scoped_to_the_pending_native_request_kind() {
+        let (out, _lines) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(out),
+            agents: agents::AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        for (kind, event, result) in [
+            (ReplyKind::Permission, "permission", json!({"option_id":"allow"})),
+            (ReplyKind::Elicitation, "elicitation", json!({"action":"accept","content":{"region":"CA"}})),
+        ] {
+            let (answer, accepted) = tokio::sync::oneshot::channel();
+            ctx.register_reply("native-request".into(), kind, answer);
+            let (wrong_kind, wrong_result) = if event == "permission" {
+                ("elicitation", json!({"action":"cancel"}))
+            } else {
+                ("permission", json!({"option_id":"deny"}))
+            };
+            let reply = |kind, result| handle(&ctx, "approval.respond", json!({
+                "kind":kind, "request_id":"native-request", "result":result
+            }));
+            assert_eq!(reply(wrong_kind, wrong_result).await.ok(), Some(json!({"ok":false,"reason":"closed"})));
+            assert_eq!(reply(event, result.clone()).await.ok(), Some(json!({"ok":true})));
+            assert_eq!(accepted.await.unwrap(), result);
+            assert_eq!(reply(event, result).await.ok(), Some(json!({"ok":false,"reason":"closed"})));
+        }
+        let (answer, accepted) = tokio::sync::oneshot::channel();
+        ctx.register_reply("model-request".into(), ReplyKind::Runtime, answer);
+        let invalid = json!({
+            "kind":"elicitation", "request_id":"model-request", "result":{"action":"accept"}
+        });
+        assert_eq!(handle(&ctx, "approval.respond", invalid).await.ok(), Some(json!({"ok":false,"reason":"closed"})));
+        let model = json!({"defaultModel":"fixture"});
+        assert!(ctx.resolve_reply("model-request", None, model.clone()));
+        assert_eq!(accepted.await.unwrap(), model);
+    }
 
     #[tokio::test]
     async fn managed_clis_reject_invalid_snapshots_and_preserve_history_when_unavailable() {

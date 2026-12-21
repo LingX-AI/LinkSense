@@ -49,6 +49,13 @@ struct Args {
     managed_clis: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReplyKind {
+    Permission,
+    Elicitation,
+    Runtime,
+}
+
 /// Everything shared between request handlers and agent connections.
 pub struct Ctx {
     pub store: Store,
@@ -57,7 +64,7 @@ pub struct Ctx {
     /// Neutral workspace used by Chats that are not attached to a Project.
     pub projectless_dir: String,
     permissions: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
-    elicitations: Mutex<HashMap<String, oneshot::Sender<Value>>>,
+    elicitations: Mutex<HashMap<String, (ReplyKind, oneshot::Sender<Value>)>>,
 }
 
 impl Ctx {
@@ -88,31 +95,36 @@ impl Ctx {
         }
     }
 
-    pub fn register_elicitation(&self, request_id: String, tx: oneshot::Sender<Value>) {
+    pub fn register_reply(&self, request_id: String, kind: ReplyKind, tx: oneshot::Sender<Value>) {
         self.elicitations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(request_id, tx);
+            .insert(request_id, (kind, tx));
     }
 
-    pub fn forget_elicitation(&self, request_id: &str) {
+    pub fn forget_reply(&self, request_id: &str) {
         self.elicitations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(request_id);
     }
 
-    /// Deliver an ACP elicitation response verbatim; false if the request is no longer pending.
-    pub fn resolve_elicitation(&self, request_id: &str, response: Value) -> bool {
-        let tx = self
-            .elicitations
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(request_id);
-        match tx {
-            Some(tx) => tx.send(response).is_ok(),
-            None => false,
-        }
+    /// An acknowledged decision can only answer a request of the expected kind.
+    pub fn resolve_reply(
+        &self,
+        request_id: &str,
+        expected: Option<ReplyKind>,
+        response: Value,
+    ) -> bool {
+        let tx = {
+            let mut replies = self.elicitations.lock().unwrap_or_else(|e| e.into_inner());
+            let kind = replies.get(request_id).map(|(kind, _)| *kind);
+            if expected.is_some() && expected != kind {
+                return false;
+            }
+            replies.remove(request_id)
+        };
+        tx.is_some_and(|(_, tx)| tx.send(response).is_ok())
     }
 }
 
@@ -231,7 +243,7 @@ fn handle_line(ctx: &Arc<Ctx>, msg: Value) {
             .get("result")
             .cloned()
             .unwrap_or_else(|| json!({ "action": "cancel" }));
-        if !ctx.resolve_elicitation(request_id, elicitation) {
+        if !ctx.resolve_reply(request_id, None, elicitation) {
             warn!(request_id, "response for unknown request");
         }
     } else {

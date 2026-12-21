@@ -195,7 +195,10 @@ test('Core distinguishes pending and accepted turns before output and closes its
   `])
   t.after(() => client.kill())
   const active: string[] = []
-  client.on('turn-accepted', (task: string) => active.push(task))
+  client.on('turn-accepted', (task: string) => {
+    assert.equal(client.startingTurn, false)
+    active.push(task)
+  })
   const send = client.request('chat.send', { task_id: 'first' })
   assert.ok(client.startingTurn)
   await send
@@ -213,4 +216,31 @@ test('Core distinguishes pending and accepted turns before output and closes its
   await assert.rejects(client.request('chat.send', { task_id: 'late' }), /not running/)
   await close
   assert.equal(await exit, 0)
+})
+
+test('approval delivery waits for the Core receipt and surfaces closed requests', async t => {
+  const client = new CoreClient(process.execPath, ['-e', `
+    const input = require('node:readline').createInterface({ input: process.stdin })
+    input.on('line', line => {
+      const { id, method, params } = JSON.parse(line)
+      if (method !== 'approval.respond') throw new Error('unexpected RPC')
+      const result = params.request_id === 'waiting' ? { ok: true } : { ok: false, reason: 'closed' }
+      process.stdout.write(JSON.stringify({ id, result }) + '\\n')
+    })
+  `])
+  t.after(() => client.close())
+  assert.deepEqual(await client.respondApproval('permission', 'waiting', { option_id: 'allow' }), { ok: true })
+  assert.deepEqual(await client.respondApproval('elicitation', 'closed', { action: 'decline' }), { ok: false, reason: 'closed' })
+})
+
+test('a failed write to Core cannot report a delivered local approval', { timeout: 8000 }, async t => {
+  const client = new CoreClient(process.execPath, ['-e', `
+    require('node:fs').closeSync(0)
+    process.stdout.write(JSON.stringify({ method: 'input.closed' }) + '\\n')
+    setInterval(() => {}, 1000)
+  `])
+  t.after(() => client.close())
+  await new Promise(resolve => client.once('notification', resolve))
+  assert.deepEqual(await client.respondApproval('permission', 'waiting', { option_id: 'allow' }),
+    { ok: false, reason: 'unavailable' })
 })

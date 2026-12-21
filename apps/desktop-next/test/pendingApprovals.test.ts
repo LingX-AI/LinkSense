@@ -81,9 +81,9 @@ test('a re-delivered request replaces its older card without disturbing other ta
   assert.deepEqual(pending, [other])
 })
 
-test('a failed delivery keeps the request pending for retry while success removes only that request', async () => {
+test('an unavailable receipt allows retry while success removes only that request', async () => {
   let attempts = 0
-  const deliveries: ApprovalDelivery[] = [{ ok: false, reason: 'closed' }, { ok: true }]
+  const deliveries: ApprovalDelivery[] = [{ ok: false, reason: 'unavailable' }, { ok: true }]
   const retried: PendingPermission = {
     request: permissionRequest('a', 'task-1', 'codex'),
     respond: async () => {
@@ -98,7 +98,7 @@ test('a failed delivery keeps the request pending for retry while success remove
   }
   let pending = [retried, other]
 
-  assert.deepEqual(await deliverPending(retried, { option_id: 'allow' }), { ok: false, reason: 'closed' })
+  assert.deepEqual(await deliverPending(retried, { option_id: 'allow' }), { ok: false, reason: 'unavailable' })
   assert.equal(pending.length, 2)
   assert.equal(pendingForTask(pending, 'task-1'), retried)
 

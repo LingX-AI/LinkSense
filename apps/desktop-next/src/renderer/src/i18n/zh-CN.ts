@@ -484,6 +484,9 @@ export const zhCN: Messages = {
     reselect: "请重新选择附件 {{files}}",
     pickFailed: "无法选择文件，请重试。",
     permissionLabel: "任务权限",
+    permissionTurnModes: "本轮 {{current}} · 下轮 {{next}}",
+    permissionPendingMode: "正在确认本轮权限 · 下轮 {{next}}",
+    permissionNextTurn: "下轮生效",
     cancelled: "登录已取消，可重新登录。",
     permissions: {
       "provider-default": "会话默认",
@@ -1431,8 +1434,8 @@ export const zhCN: Messages = {
       chooseScope: '选择权限范围',
       submitting: '正在提交…',
       submit: '提交',
-      submitFailed:
-        '提交失败，请确认任务仍在等待后重试。',
+      submitFailed: '未能确认提交结果。任务仍在等待时可重试。',
+      closed: '此请求已结束。',
       retry: '重试',
     },
     question: {

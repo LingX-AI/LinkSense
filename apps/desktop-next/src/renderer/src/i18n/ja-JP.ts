@@ -484,6 +484,9 @@ export const jaJP: Messages = {
     reselect: "ファイルを選び直してください — {{files}}",
     pickFailed: "ファイルを選択できませんでした。もう一度お試しください。",
     permissionLabel: "タスクの権限",
+    permissionTurnModes: "今回 {{current}} · 次回 {{next}}",
+    permissionPendingMode: "今回の権限を確認しています · 次回 {{next}}",
+    permissionNextTurn: "次回のターンから適用",
     cancelled: "ログインをキャンセルしました。もう一度ログインできます。",
     permissions: {
       "provider-default": "セッションの既定値",
@@ -1453,8 +1456,8 @@ export const jaJP: Messages = {
       chooseScope: '権限の範囲を選択',
       submitting: '送信中…',
       submit: '送信',
-      submitFailed:
-        '決定を送信できませんでした。タスクがまだ待機中か確認して、もう一度お試しください。',
+      submitFailed: '判断結果を確認できませんでした。タスクが待機中にもう一度お試しください。',
+      closed: 'このリクエストは終了しています。',
       retry: '再試行',
     },
     question: {

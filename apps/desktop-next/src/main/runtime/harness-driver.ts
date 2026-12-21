@@ -20,7 +20,7 @@ import { sharedModelConfigSchema, type SharedModelConfig } from '../model-provid
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
 import { outputTokenCountSchema, turnOutputEvent, turnUsageEvent } from '../../shared/output-sample.ts'
 import { toolOutputText } from '../../shared/tool-output.ts'
-import { localToolKind, turnSteeringEvent, type Part, type PermissionDetails } from '../../shared/protocol.ts'
+import { localToolKind, turnSteeringEvent, turnPermissionModeEvent, type LocalPermissionMode, type Part, type PermissionDetails } from '../../shared/protocol.ts'
 import { devServerToolData, type DevServerPartData } from '../../shared/dev-server.ts'
 import type { DetachedDevServer } from '@linksense/ai-adapter'
 import { openSessionMcp, sessionMcpSources, type SessionMcpOptions } from './harness-mcp.ts'
@@ -168,6 +168,7 @@ export class HarnessDriver implements NativeDriver {
   private readonly devServerAliases = new Map<string, string>()
   private readonly devServerStopping = new Set<string>()
   private readonly devServerPendingOutput = new Map<string, string>()
+  private activeMode?: LocalPermissionMode
   // Built-in tool approvals waiting on the user, so Full access can release them mid-turn.
   private readonly pendingBuiltinApprovals = new Set<() => void>()
 
@@ -227,12 +228,16 @@ export class HarnessDriver implements NativeDriver {
     } else if (id === 'mode') {
       const mode = permissionModeFor(this.agent, value)
       if (!mode || this.options.sideChat) throw new Error('HARNESS_CONFIG_UNAVAILABLE')
-      value = mode
+      this.values.mode = mode
+      // Moving into or out of read only requires a new tool set.
+      if (this.activeMode && this.activeMode !== 'read-only' && mode !== 'read-only' && mode !== this.activeMode) {
+        this.setActiveMode(mode)
+        if (mode === 'full-access') for (const allow of [...this.pendingBuiltinApprovals]) allow()
+      }
+      this.emitConfig()
+      return
     } else throw new Error('HARNESS_CONFIG_UNAVAILABLE')
     this.values[id] = value
-    if (id === 'mode' && value === 'full-access') {
-      for (const allow of [...this.pendingBuiltinApprovals]) allow()
-    }
     this.emitConfig()
   }
 
@@ -244,10 +249,12 @@ export class HarnessDriver implements NativeDriver {
     const running = new AbortController()
     this.running = running
     const signal = AbortSignal.any([running.signal, this.controller.signal])
-    const readOnly = this.values.mode === 'read-only'
+    const mode = permissionModeFor(this.agent, this.values.mode) ?? 'auto'
+    const readOnly = mode === 'read-only'
     let runtimeHome: string | undefined
     let mcp: Awaited<ReturnType<typeof openSessionMcp>> | undefined
     try {
+      this.setActiveMode(mode)
       // A signed-out or revoked route must be checked again by Electron before every turn.
       const provider = await this.resolveProvider(signal)
       if (this.catalog.providerId !== provider.providerId) throw new Error('MODEL_PROVIDER_SELECTION_REQUIRED')
@@ -285,7 +292,7 @@ export class HarnessDriver implements NativeDriver {
         ...(this.persisted && { resumeFrom: this.persisted.data.resume }),
         host: {
           tools: mcp?.tools ?? {}, skills, approve, imageInput, bashPath: this.options.bashPath,
-          // Permission is enforced per approval so mid-turn changes apply to the next tool call.
+          // Writable turns evaluate the current permission on each approval.
           policy: this.options.sideChat ? { status: 'denied' } : readOnly ? undefined : { status: 'user-approval' },
           environment,
           devServer: this.options.sideChat ? undefined : {
@@ -362,6 +369,7 @@ export class HarnessDriver implements NativeDriver {
       await Promise.allSettled([this.turn?.close(), mcp?.close()])
       if (runtimeHome) await rm(runtimeHome, { recursive: true, force: true }).catch(() => undefined)
       this.turn = undefined
+      this.activeMode = undefined
       this.running = undefined
     }
   }
@@ -484,10 +492,16 @@ export class HarnessDriver implements NativeDriver {
     ])
   }
 
+  private setActiveMode(mode: LocalPermissionMode): void {
+    this.activeMode = mode
+    if (!this.options.sideChat) this.sink.event(turnPermissionModeEvent, mode)
+  }
+
   private async approve(tool: HarnessToolApproval, cwd: string, signal: AbortSignal) {
+    signal.throwIfAborted()
     const match = /^mcp__(.+?)__(.+)$/.exec(tool.toolName)
     // MCP tools keep their own approval; Full access only covers built-in tools.
-    if (!match && this.values.mode === 'full-access') return true
+    if (!match && this.activeMode === 'full-access') return true
     const input = object(tool.input)
     const command = string(input.command)
     const path = string(input.file_path) || string(input.filePath) || string(input.path)
@@ -516,9 +530,8 @@ export class HarnessDriver implements NativeDriver {
           { id: 'deny', label: 'Decline', kind: 'reject_once' },
         ],
       }, AbortSignal.any([signal, cancel.signal]))
-      if (allowedByMode) return true
       signal.throwIfAborted()
-      return object(result).option_id === 'allow'
+      return allowedByMode || object(result).option_id === 'allow'
     } finally {
       this.pendingBuiltinApprovals.delete(allowOnFullAccess)
     }

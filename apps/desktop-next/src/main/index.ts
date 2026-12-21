@@ -777,23 +777,26 @@ function startCore(bash: string | null): CoreClient {
     let unsubscribe: (() => void) | undefined
     let unregister = () => {}
     const cleanup = () => {
+      if (!pendingRequests.delete(key)) return
       unsubscribe?.()
       unregister()
-      pendingRequests.delete(key)
       pendingLocalApprovals.delete(key)
       if (kind === 'permission') notifications?.resolve(key)
       if (taskId) desktopHandoff?.changed(taskId)
     }
-    unregister = localApprovals.register(kind, key, (result) => {
-      cleanup()
-      if (computer) {
-        const allowed = generation === coreGeneration && result && typeof result === 'object' &&
-          'option_id' in result && result.option_id === 'allow' &&
-          browserHost.computer(taskId)?.allowOnce(computer)
-        client.respond(id, { option_id: allowed ? 'allow' : 'deny' })
-        return
+    unregister = localApprovals.register(kind, key, async result => {
+      if (generation !== coreGeneration) {
+        cleanup()
+        return { ok: false, reason: 'closed' }
       }
-      client.respond(id, result ?? (kind === 'permission' ? { option_id: null } : { action: 'cancel' }))
+      const grant = computer && result && typeof result === 'object' &&
+        'option_id' in result && result.option_id === 'allow'
+        ? browserHost.computer(taskId)?.allowOnce(computer)
+        : false
+      const delivery = await client.respondApproval(kind, key, computer ? { option_id: grant ? 'allow' : 'deny' } : result)
+      if (!delivery.ok && grant) grant()
+      if (delivery.ok || delivery.reason === 'closed') cleanup()
+      return delivery
     })
     if (computer) {
       unsubscribe = browserHost.device.onBlock(() => {
@@ -984,7 +987,7 @@ nativeTheme.on('updated', () => {
   win?.setBackgroundColor(windowBackground())
 })
 
-ipcMain.handle('core:approval-response', (event, payload: unknown): ApprovalDelivery => {
+ipcMain.handle('core:approval-response', async (event, payload: unknown): Promise<ApprovalDelivery> => {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
     return { ok: false, reason: 'unavailable' }
   }
@@ -1019,7 +1022,8 @@ const taskModelSource = z.object({ provider_id: z.string().nullable(), model_id:
 
 ipcMain.handle('core:request', async (event, method: string, params: unknown) => {
   assertBrowserSender(event)
-  if (typeof method !== 'string' || method === 'agent.configure_local_clis') throw new Error('INVALID_REQUEST')
+  if (typeof method !== 'string' || method === 'agent.configure_local_clis' ||
+      method === 'approval.respond' || method === 'permission.respond') throw new Error('INVALID_REQUEST')
   const client = core
   if (!client) throw new Error('core is not running')
   const input = params as { task_id?: unknown; agent?: unknown; project_id?: unknown } | null

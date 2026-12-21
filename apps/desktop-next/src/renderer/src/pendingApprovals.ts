@@ -37,7 +37,7 @@ export function pendingForTask<Item extends { request: { task_id: string } }>(
   return taskId === null ? null : items.find(item => item.request.task_id === taskId) ?? null
 }
 
-/** Delivers a decision to its own request. Failures leave the request pending for retry. */
+/** Delivers a decision to its own request and preserves the Core receipt for the caller. */
 export async function deliverPending<Request extends { request_id: string }, Response>(
   item: PendingApproval<Request, Response>,
   response: Response,

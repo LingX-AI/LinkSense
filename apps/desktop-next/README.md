@@ -254,9 +254,11 @@ after building to exercise this flow with an isolated home and local MCP fixture
   before sending the first message. Switching locations moves draft text only.
   After relaunch, reselect attachments before sending. Cloud drafts are scoped
   to the signed-in account and instance. Local history stays on this computer.
-- Model, effort and permission changes take effect on the next local turn.
-  Codex, Claude Code, Pi, AI SDK and DeepSeek Harness offer read-only, approval
-  and full-access modes. Browser, Computer Use and
+- Model, effort and changes into or out of read-only mode take effect on the
+  next local turn. In a writable turn, Ask for approval and Full access can
+  change immediately. The composer shows the effective mode and the selected
+  mode for the next turn. Codex, Claude Code, Pi, AI SDK and DeepSeek Harness
+  offer all three modes. Browser, Computer Use and
   linked MCP tools keep their own authorization checks. Approve commands only
   in trusted workspaces. Local tools run as the desktop user.
 - The composer shows controls supported by the selected agent. Usage appears
@@ -293,8 +295,7 @@ after building to exercise this flow with an isolated home and local MCP fixture
   Existing conversations retain their assigned agent. Older records without
   an agent use Codex.
 - Codex, Claude Agent, Pi and AI SDK support text guidance during eligible turns.
-  Local read-only turns and DSH accept follow-ups in the queue. Changing
-  permissions during a local turn takes effect on the next prompt.
+  Local read-only turns and DSH accept follow-ups in the queue.
   General settings let Enter guide the current turn or queue a follow-up.
   Ctrl+Enter guides an eligible turn and Escape stops the selected task.
 - Cloud Codex tasks can use enabled skills. Cloud conversations support

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
+import { approvalDeliverySchema, type ApprovalDelivery, type LocalApprovalKind } from '../shared/local-approval.ts'
 
 type JsonRpcId = number | string
 
@@ -17,7 +18,7 @@ interface Pending {
   taskId?: string
   previousMessageId?: string
   resolve: (value: unknown) => void
-  reject: (err: Error) => void
+  reject: (err: unknown) => void
 }
 
 export const CORE_HANDOFF_TASK_CHANGED = -32009
@@ -83,11 +84,22 @@ export class CoreClient extends EventEmitter {
     })
   }
 
-  request(method: string, params: unknown = {}): Promise<unknown> {
+  request(method: string, params: unknown = {}, signal?: AbortSignal): Promise<unknown> {
     if (this.exited || this.closing) return Promise.reject(new Error('core is not running'))
+    const stdin = this.child.stdin
+    if (!stdin?.writable) return Promise.reject(new Error('core input is not writable'))
+    if (signal?.aborted) return Promise.reject(signal.reason)
     const id = this.nextId++
     return new Promise((resolve, reject) => {
-      const pending: Pending = { resolve, reject }
+      const abort = () => pending.reject(signal?.reason)
+      const cleanup = () => {
+        this.pending.delete(id)
+        signal?.removeEventListener('abort', abort)
+      }
+      const pending: Pending = {
+        resolve: value => { cleanup(); resolve(value) },
+        reject: error => { cleanup(); reject(error) },
+      }
       if ((method === 'chat.send' || method === 'chat.edit' || method === 'chat.retry') &&
           params && typeof params === 'object' && 'task_id' in params && typeof params.task_id === 'string') {
         pending.taskId = params.task_id
@@ -97,8 +109,24 @@ export class CoreClient extends EventEmitter {
         }
       }
       this.pending.set(id, pending)
-      this.write({ jsonrpc: '2.0', id, method, params })
+      signal?.addEventListener('abort', abort, { once: true })
+      try {
+        stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n', error => {
+          if (error) pending.reject(error)
+        })
+      } catch (error) {
+        pending.reject(error)
+      }
     })
+  }
+
+  async respondApproval(kind: LocalApprovalKind, requestId: string, result: unknown): Promise<ApprovalDelivery> {
+    try {
+      const receipt = await this.request('approval.respond', { kind, request_id: requestId, result }, AbortSignal.timeout(5_000))
+      return approvalDeliverySchema.parse(receipt)
+    } catch {
+      return { ok: false, reason: 'unavailable' }
+    }
   }
 
   respond(id: JsonRpcId, result: unknown): void {
@@ -165,14 +193,14 @@ export class CoreClient extends EventEmitter {
     if (msg.id === undefined || msg.id === null) return
     const p = this.pending.get(msg.id)
     if (!p) return
-    this.pending.delete(msg.id)
-    if (msg.error) p.reject(new CoreError(msg.error.code, msg.error.message, msg.error.data))
-    else {
-      if (p.taskId && msg.result && typeof msg.result === 'object' && 'assistant_message_id' in msg.result &&
-          typeof msg.result.assistant_message_id === 'string' && msg.result.assistant_message_id !== p.previousMessageId) {
-        this.emit('turn-accepted', p.taskId)
-      }
-      p.resolve(msg.result)
+    if (msg.error) {
+      p.reject(new CoreError(msg.error.code, msg.error.message, msg.error.data))
+      return
+    }
+    p.resolve(msg.result)
+    if (p.taskId && msg.result && typeof msg.result === 'object' && 'assistant_message_id' in msg.result &&
+        typeof msg.result.assistant_message_id === 'string' && msg.result.assistant_message_id !== p.previousMessageId) {
+      this.emit('turn-accepted', p.taskId)
     }
   }
 }

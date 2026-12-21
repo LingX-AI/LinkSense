@@ -65,12 +65,14 @@ export class ComputerSession {
     this.unsubscribe = device.onBlock(() => { void this.revoke() })
   }
 
-  allowOnce(call: ToolCall): boolean {
+  allowOnce(call: ToolCall): false | (() => void) {
     if (this.closed || !this.device.available || !computerTools.includes(call.name)) return false
+    if (computerPreapprovedTools.has(call.name)) return () => {}
     const now = performance.now()
+    const grant = { call, expires: now + 30_000 }
     this.permits = this.permits.filter(permit => permit.expires > now)
-    if (!computerPreapprovedTools.has(call.name)) this.permits.push({ call, expires: now + 30_000 })
-    return true
+    this.permits.push(grant)
+    return () => { this.permits = this.permits.filter(permit => permit !== grant) }
   }
 
   private connect() {

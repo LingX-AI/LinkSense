@@ -49,7 +49,7 @@ import { ChatRenameDialog } from './ChatRenameDialog'
 import { forgetReviews } from './revisionHistory'
 import { useBrowserAnnotationDrafts } from './browserAnnotationBridge'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
-import { canSteerLocal, localTaskAgent } from './taskStart'
+import { bumpLocalTask, activeLocalPermissionMode, canSteerLocal, localTaskAgent } from './taskStart'
 import { localAgentIdSchema, requiresCli, type CliAgent } from '../../shared/local-agents'
 import { globalDesktopBrowserScope, localDesktopBrowserScope } from '../../shared/in-app-browser'
 import type {
@@ -707,20 +707,9 @@ export function App() {
   }, [applyCommandEvent, fail, taskId])
 
   /** Move a task to the top of its project after activity, counting new messages. */
-  const bumpTask = useCallback((id: string, added = 0) => {
+  const bumpTask = useCallback((id: string, added = 0, agent?: AgentId) => {
     const now = new Date().toISOString()
-    setTasksByProject((prev) => {
-      const next = { ...prev }
-      for (const pid of Object.keys(next)) {
-        if (!next[pid].some((t) => t.id === id)) continue
-        next[pid] = next[pid]
-          .map((t) =>
-            t.id === id ? { ...t, updated_at: now, message_count: t.message_count + added } : t,
-          )
-          .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at))
-      }
-      return next
-    })
+    setTasksByProject(previous => bumpLocalTask(previous, id, now, added, agent))
   }, [])
 
   /** Replays can shorten a transcript, so update its count rather than applying a delta. */
@@ -793,9 +782,9 @@ export function App() {
         case 'chat.started': {
           const started = n.params as ChatStarted
           activity(started.task_id, true)
+          bumpTask(started.task_id, started.pending_id ? 2 : 0, started.agent)
           if (!started.pending_id) return
           void refreshLocalQueue(started.task_id)
-          bumpTask(started.task_id, 2)
           if (started.task_id === taskRef.current) {
             void request<Message[]>('chat.history', { task_id: started.task_id }).then(history => {
               if (taskRef.current !== started.task_id) return
@@ -1465,7 +1454,7 @@ export function App() {
         ),
       }))
     }
-    bumpTask(id, 2)
+    bumpTask(id, 2, agent)
 
     try {
       const r = await request<{ user_message_id: string; assistant_message_id: string }>(
@@ -1723,22 +1712,24 @@ export function App() {
     async (optionId: string | null): Promise<boolean> => {
       if (!permission) return false
       const delivery = await deliverPending(permission, { option_id: optionId })
-      if (!delivery.ok) return false
+      if (!delivery.ok && delivery.reason === 'unavailable') return false
       setPermissions(previous => removePending(previous, permission.request.request_id))
+      if (!delivery.ok) setError(t('permission.card.closed'))
       return true
     },
-    [permission],
+    [permission, t],
   )
 
   const resolveElicitation = useCallback(
     async (response: ElicitationResponse): Promise<boolean> => {
       if (!elicitation) return false
       const delivery = await deliverPending(elicitation, response)
-      if (!delivery.ok) return false
+      if (!delivery.ok && delivery.reason === 'unavailable') return false
       setElicitations(previous => removePending(previous, elicitation.request.request_id))
+      if (!delivery.ok) setError(t('permission.card.closed'))
       return true
     },
-    [elicitation],
+    [elicitation, t],
   )
 
   const draftProjectId = draft ? (task?.project_id ?? null) : null
@@ -2408,6 +2399,7 @@ export function App() {
                       onCommand={handleDesktopCommand}
                       compacting={compacting}
                       streaming={streaming}
+                      activePermissionMode={activeLocalPermissionMode(activeResponse?.parts)}
                       cancelling={cancelling}
                       onSend={send}
                       onCancel={cancel}

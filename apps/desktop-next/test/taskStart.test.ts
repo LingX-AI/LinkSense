@@ -1,8 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCloudPage, mergeRecentTasks, appendSuggestion, canSteerLocal, greetingPeriod, localTaskAgent } from '../src/renderer/src/taskStart.ts'
+import { bumpLocalTask, mergeCloudPage, mergeRecentTasks, appendSuggestion, activeLocalPermissionMode, canSteerLocal, greetingPeriod, localPermissionModeDiffers, localTaskAgent } from '../src/renderer/src/taskStart.ts'
 import { combineDraftText, readDraft, saveDraft, draftKey } from '../src/renderer/src/taskDrafts.ts'
 import { nextRecentTask, workspaceShortcut } from '../src/renderer/src/workspaceShortcuts.ts'
+
+test('effective local permissions follow the last recorded mode in the active reply', () => {
+  assert.equal(activeLocalPermissionMode(undefined), undefined)
+  assert.equal(activeLocalPermissionMode([{ type: 'text', text: 'An older reply' }]), undefined)
+  assert.equal(activeLocalPermissionMode([
+    { type: 'event', kind: 'turn.permission-mode', data: 'auto' },
+    { type: 'event', kind: 'turn.permission-mode', data: 'full-access' },
+    { type: 'text', text: 'Working' },
+  ]), 'full-access')
+})
+
+test('permission summaries appear for pending confirmation or a real permission change', () => {
+  assert.equal(localPermissionModeDiffers('auto', 'auto'), false)
+  assert.equal(localPermissionModeDiffers('auto', 'default'), false)
+  assert.equal(localPermissionModeDiffers('read-only', 'read-only'), false)
+  assert.equal(localPermissionModeDiffers('full-access', 'full-access'), false)
+  assert.equal(localPermissionModeDiffers(undefined, 'default'), true)
+  assert.equal(localPermissionModeDiffers('full-access', 'read-only'), true)
+  assert.equal(localPermissionModeDiffers('read-only', 'full-access'), true)
+})
 
 const local = {
   id: 'same', title: 'Budget', project_id: 'team',
@@ -172,4 +192,31 @@ test('a pending cloud history refresh cannot replace a manual title with an auto
     [{ ...pending, title: renamed.title, title_source: 'manual' }])
   const later = { ...renamed, title: 'Another manual title' }
   assert.deepEqual(mergeCloudPage([renamed], [later], false, false), [later])
+})
+
+test('first and queued starts immediately bind the actual agent without changing pinned order', () => {
+  const tasks = { team: [{ ...local, id: 'pinned', pinned: true }, { ...local, message_count: 0 }], other: [] }
+  const first = bumpLocalTask(tasks, local.id, '2026-01-02', 2, 'pi')
+  assert.equal(first.team[0].id, 'pinned')
+  assert.equal(first.team[1].agent, 'pi')
+  assert.equal(first.team[1].message_count, 2)
+  assert.equal(first.other, tasks.other)
+  assert.equal(tasks.team[1].agent, null)
+  const next = bumpLocalTask(first, local.id, '2026-01-03', 2, 'claude')
+  const done = bumpLocalTask(next, local.id, '2026-01-04', 0)
+  assert.equal(done.team[1].agent, 'claude')
+  assert.equal(done.team[1].message_count, 4)
+})
+
+test('a delayed cloud page preserves pins and unpins made during its request, then accepts a fresh server value', () => {
+  const another = { ...cloud, id: 'another' }
+  for (const append of [false, true]) {
+    for (const pinned_at of [null, '2026-01-01']) {
+      const older = { ...cloud, pinned_at: pinned_at ? null : '2026-01-01' }
+      const merged = mergeCloudPage([{ ...cloud, pinned_at }], [older, another], append, false, new Set([cloud.id]))
+      assert.equal(merged.length, 2)
+      assert.equal(merged.find(item => item.id === cloud.id)?.pinned_at, pinned_at)
+      assert.equal(mergeCloudPage(merged, [older], false, false)[0].pinned_at, older.pinned_at)
+    }
+  }
 })

@@ -483,6 +483,9 @@ export const enUS = {
     reselect: "Select these files again — {{files}}",
     pickFailed: "Couldn’t select files. Try again.",
     permissionLabel: "Task permissions",
+    permissionTurnModes: "This turn · {{current}} / Next turn · {{next}}",
+    permissionPendingMode: "Checking permissions for this turn · Next turn {{next}}",
+    permissionNextTurn: "Applies next turn",
     cancelled: "Sign-in cancelled. You can sign in again.",
     permissions: {
       "provider-default": "Session defaults",
@@ -1443,8 +1446,8 @@ export const enUS = {
       chooseScope: 'Choose permission scope',
       submitting: 'Submitting…',
       submit: 'Submit',
-      submitFailed:
-        'Couldn’t send your decision. Check that the task is still waiting, then try again.',
+      submitFailed: 'Couldn’t confirm your decision. Try again while the task is waiting.',
+      closed: 'This request is already closed.',
       retry: 'Retry',
     },
     question: {

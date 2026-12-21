@@ -484,6 +484,9 @@ export const esES: Messages = {
     reselect: "Vuelve a elegir estos archivos — {{files}}",
     pickFailed: "No se pudieron elegir los archivos. Inténtalo de nuevo.",
     permissionLabel: "Permisos de la tarea",
+    permissionTurnModes: "Turno actual · {{current}} / Próximo turno · {{next}}",
+    permissionPendingMode: "Comprobando los permisos de este turno · Próximo turno {{next}}",
+    permissionNextTurn: "Se aplica en el próximo turno",
     cancelled: "Inicio de sesión cancelado. Puedes volver a intentarlo.",
     permissions: {
       "provider-default": "Predeterminados de la sesión",
@@ -1452,8 +1455,8 @@ export const esES: Messages = {
       chooseScope: 'Elegir el alcance del permiso',
       submitting: 'Enviando…',
       submit: 'Enviar',
-      submitFailed:
-        'No se pudo enviar tu decisión. Comprueba que la tarea siga esperando e inténtalo de nuevo.',
+      submitFailed: 'No se pudo confirmar tu decisión. Vuelve a intentarlo mientras la tarea esté en espera.',
+      closed: 'Esta solicitud ya se ha cerrado.',
       retry: 'Reintentar',
     },
     question: {

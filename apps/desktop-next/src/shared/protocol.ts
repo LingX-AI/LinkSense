@@ -67,6 +67,8 @@ export interface Message {
 }
 
 export const turnSteeringEvent = 'turn.steering'
+export const turnPermissionModeEvent = 'turn.permission-mode'
+export type LocalPermissionMode = 'auto' | 'read-only' | 'full-access'
 
 export function localToolKind(name: string, canonicalKind?: string): 'execute' | 'edit' | 'read' | 'search' | 'other' {
   const kind = harnessToolActivityKind(name, canonicalKind)
@@ -323,6 +325,7 @@ export interface ChatDone {
 }
 
 export interface ChatStarted {
+  agent: AgentId
   task_id: string
   assistant_message_id: string
   user_message_id: string

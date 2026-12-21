@@ -484,6 +484,9 @@ export const frFR: Messages = {
     reselect: "Sélectionnez à nouveau les fichiers — {{files}}",
     pickFailed: "Sélection impossible. Réessayez.",
     permissionLabel: "Autorisations de la tâche",
+    permissionTurnModes: "Tour en cours · {{current}} / Prochain tour · {{next}}",
+    permissionPendingMode: "Vérification des autorisations du tour en cours · Prochain tour {{next}}",
+    permissionNextTurn: "S’applique au prochain tour",
     cancelled: "Connexion annulée. Vous pouvez vous reconnecter.",
     permissions: {
       "provider-default": "Par défaut pour la session",
@@ -1457,8 +1460,8 @@ export const frFR: Messages = {
       chooseScope: 'Choisir la portée de l’autorisation',
       submitting: 'Envoi…',
       submit: 'Envoyer',
-      submitFailed:
-        'Impossible d’envoyer votre décision. Vérifiez que la tâche attend toujours, puis réessayez.',
+      submitFailed: 'Impossible de confirmer votre décision. Réessayez tant que la tâche est en attente.',
+      closed: 'Cette demande est déjà close.',
       retry: 'Réessayer',
     },
     question: {

@@ -62,7 +62,7 @@ test('a Harness approval supplies the exact grant for the active task transport'
     },
     async close() {},
   }))
-  await driver.open({ cwd: dataDir, taskId: 'fixture' })
+  await driver.open({ cwd: dataDir, taskId: 'fixture', config: { mode: 'full-access' } })
   assert.equal((await driver.prompt([{ type: 'text', text: 'fixture' }])).stopReason, 'end_turn')
   driver.close()
 })
@@ -105,6 +105,17 @@ test('a real stdio MCP tool needs matching fresh approval once, and access does 
   assert.equal((await a.call(click)).isError, true)
   assert.ok(a.allowOnce(click))
   assert.equal((await a.call(click)).isError, false)
+})
+
+test('retracting an undelivered decision removes only its own Computer Use grant', async t => {
+  const session = new ComputerSession(new DeviceAvailability(), fakeDesktop())
+  t.after(() => session.close())
+  const previous = session.allowOnce(click)
+  const undelivered = session.allowOnce(click)
+  assert.ok(previous && undelivered)
+  undelivered()
+  assert.equal((await session.call(click)).isError, false)
+  assert.equal((await session.call(click)).isError, true)
 })
 
 test('an operation interrupted by lock never delivers its late result after unlock', async t => {

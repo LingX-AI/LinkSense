@@ -8,6 +8,7 @@ import type {
   AgentStatus,
   Attachment,
   AvailableCommand,
+  LocalPermissionMode,
   LocalQueuedMessage,
   Part,
 } from '../../shared/protocol'
@@ -39,7 +40,7 @@ import {
 } from './browserAnnotationBridge'
 import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
-import { appendSuggestion } from './taskStart'
+import { appendSuggestion, localPermissionModeDiffers } from './taskStart'
 import { appendRevisionRequest } from './previewRevision'
 import { PromptLibraryDialog } from './PromptLibraryDialog'
 import { insertPromptTemplate } from './promptLibrary'
@@ -171,6 +172,7 @@ interface Props {
   onCommand?: (command: DesktopCommand, argument: string) => boolean
   compacting: boolean
   streaming: boolean
+  activePermissionMode?: LocalPermissionMode
   cancelling: boolean
   onSend: (text: string, attachments: Attachment[], delivery: MessageDelivery) => Promise<boolean>
   onCancel: () => void
@@ -225,6 +227,7 @@ export function Composer({
   onCommand,
   compacting,
   streaming,
+  activePermissionMode,
   cancelling,
   onSend,
   onCancel,
@@ -464,7 +467,8 @@ export function Composer({
       entries.push({
         id: o.id + ':' + v.value,
         label: optionLabel(o, v.value, v.name),
-        description: v.description,
+        description: icons && streaming && (v.value === 'read-only' || activePermissionMode === 'read-only')
+          ? t('start.permissionNextTurn') : v.description,
         icon: icons ? modeIcon(v.kind ?? v.value, 15) : undefined,
         checked: v.value === o.current_value,
         disabled: v.disabled,
@@ -507,10 +511,18 @@ export function Composer({
   const hintActions: readonly AgentRecoveryAction[] = connectionIssue?.actions ??
     (!sharedProviders.length || missingModel ? ['models'] : idleSession ? ['retry'] : [])
 
-  const currentMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
-  const modeKind = currentMode?.kind ?? currentMode?.value
+  const selectedMode = modeOpt?.options.find(option => option.value === modeOpt.current_value)
   const permissionLabel = t('start.permissionLabel')
-  const modeName = modeOpt && currentMode ? optionLabel(modeOpt, currentMode.value, currentMode.name) : permissionLabel
+  const selectedModeName = modeOpt && selectedMode ? optionLabel(modeOpt, selectedMode.value, selectedMode.name) : null
+  const activeModeName = activePermissionMode ? t(`start.permissions.${activePermissionMode}`) : null
+  const modeName = (streaming ? activeModeName : selectedModeName) ?? permissionLabel
+  const modeKind = streaming ? activePermissionMode : selectedMode?.kind ?? selectedMode?.value
+  const permissionStatus = streaming && selectedMode && selectedModeName &&
+    localPermissionModeDiffers(activePermissionMode, selectedMode.value)
+    ? activeModeName
+      ? t('start.permissionTurnModes', { current: activeModeName, next: selectedModeName })
+      : t('start.permissionPendingMode', { next: selectedModeName })
+    : null
 
   return (
     <div className="composer-area" ref={areaRef}>
@@ -656,6 +668,7 @@ export function Composer({
           </div>
         </div>
       </div>
+      {permissionStatus && <p className="composer-hint" role="status">{permissionStatus}</p>}
       <ComposerContextBar
         agent={draft ? null : agent}
         agentName={preferredName ?? agents.find(item => item.id === agent)?.name}
@@ -702,8 +715,8 @@ export function Composer({
             trigger={<>{modeIcon(modeKind)}<span className="pill-label">{modeName}</span></>}
             entries={selectEntries(modeOpt, true)}
             disabled={configuring || submitting || cancelling}
-            ariaLabel={currentMode ? permissionLabel + ' · ' + modeName : permissionLabel}
-            title={permissionLabel}
+            ariaLabel={permissionLabel + (permissionStatus || selectedModeName ? ' · ' + (permissionStatus ?? modeName) : '')}
+            title={permissionStatus ?? permissionLabel}
           />
         )}
         {restEntries.length > 0 && (

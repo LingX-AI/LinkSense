@@ -33,7 +33,7 @@ use crate::handoff;
 use crate::store::{
     harness_session_key, new_id, MessageCompletion, Part, SessionCheckpoint, Store,
 };
-use crate::Ctx;
+use crate::{Ctx, ReplyKind};
 use agent_client_protocol::AcpAgentConfig;
 
 struct Spec {
@@ -1226,6 +1226,7 @@ impl Connection {
             return None;
         }
         self.ctx.out.notify("chat.started", json!({
+            "agent": self.agent,
             "task_id": self.task_id,
             "assistant_message_id": job.assistant_message_id,
             "user_message_id": job.user_message_id,
@@ -1727,7 +1728,7 @@ impl Connection {
     ) {
         let request_id = new_id();
         let (tx, rx) = oneshot::channel();
-        self.ctx.register_elicitation(request_id.clone(), tx);
+        self.ctx.register_reply(request_id.clone(), ReplyKind::Elicitation, tx);
         let mut params = serde_json::to_value(&req).unwrap_or(Value::Null);
         if let Value::Object(fields) = &mut params {
             fields.insert("request_id".into(), json!(request_id));
@@ -1740,7 +1741,7 @@ impl Connection {
         let ctx = self.ctx.clone();
         tokio::spawn(async move {
             let value = rx.await.unwrap_or_else(|_| json!({ "action": "cancel" }));
-            ctx.forget_elicitation(&request_id);
+            ctx.forget_reply(&request_id);
             let response = serde_json::from_value(value).unwrap_or_else(|e| {
                 warn!("invalid elicitation response: {e}");
                 CreateElicitationResponse::new(ElicitationAction::Cancel)
