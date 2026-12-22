@@ -188,6 +188,10 @@ export const frFR: Messages = {
       limit: "Trop d’annotations. Supprimez-en une pour continuer.",
       toolbar: "Outils d’annotation",
     },
+    unsentConfirmTitle: "Des annotations ne sont pas envoyées",
+    unsentConfirmBody: "{{count}} annotations n’ont pas été envoyées. Elles restent dans le champ de saisie après la fermeture du navigateur.",
+    keepEditing: "Continuer la modification",
+    closeAndKeep: "Fermer le navigateur",
   },
   browserAnnotations: {
     title: "Annotations du navigateur",
@@ -200,6 +204,10 @@ export const frFR: Messages = {
     element: "Élément",
     selector: "Sélecteur",
     position: "{{x}}, {{y}} · {{width}} × {{height}}",
+    includePageInfo: "Inclure le titre et la fenêtre de la page",
+    computedStyles: "Styles calculés",
+    ancestors: "Ancêtres",
+    siblings: "Voisins",
   },
   modelDiscovery: {
     picked: "Sélection · {{selected}} / {{total}}",

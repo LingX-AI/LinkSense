@@ -8,6 +8,11 @@ import {
   browserAnnotationAttachments, browserAnnotationFiles, browserAnnotationHasImages,
   browserAnnotationPrompt,
 } from '../src/renderer/src/browserAnnotationBridge.ts'
+import {
+  removeSentBrowserAnnotations,
+  restoreBrowserAnnotationDrafts,
+  serializeBrowserAnnotationDrafts,
+} from '../src/renderer/src/browserAnnotationPersistence.ts'
 
 const annotation: BrowserAnnotationDraft = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -73,4 +78,70 @@ test('cloud annotation files keep image bytes and MIME type', async () => {
   assert.equal(files[0]?.name, 'browser-annotation-1.png')
   assert.equal(files[0]?.type, 'image/png')
   assert.equal(Buffer.from(await files[0]!.arrayBuffer()).toString(), 'fixture-image')
+})
+
+test('element context is validated and included in the prompt with opt-in page info', () => {
+  const withContext: BrowserAnnotationDraft = {
+    ...annotation,
+    context: {
+      styles: { display: 'flex', 'font-size': '18px', color: 'rgb(15, 23, 42)' },
+      ancestors: ['<main class="page">', '<div id="app">'],
+      siblings: ['<p class="subtitle">', '<button>'],
+    },
+  }
+  const { included: _included, ...pageAnnotation } = withContext
+  assert.equal(browserAnnotationSchema.safeParse(pageAnnotation).success, true)
+  assert.equal(browserAnnotationSchema.safeParse({
+    ...pageAnnotation,
+    context: { styles: { display: 'x'.repeat(161) } },
+  }).success, false)
+
+  const basePrompt = browserAnnotationPrompt([withContext], 'Fix spacing')
+  assert.match(basePrompt, /Computed styles: display: flex; font-size: 18px/)
+  assert.match(basePrompt, /Ancestors: <main class="page"> ← <div id="app">/)
+  assert.match(basePrompt, /Siblings: <p class="subtitle"> \| <button>/)
+  assert.doesNotMatch(basePrompt, /Page title:/)
+  assert.doesNotMatch(basePrompt, /Viewport:/)
+
+  const richPrompt = browserAnnotationPrompt([withContext], 'Fix spacing', { includePageInfo: true })
+  assert.match(richPrompt, /Page title: Care/)
+  assert.match(richPrompt, /Viewport: 800 × 600/)
+})
+
+test('unsent annotations persist without blowing the storage budget and validate on restore', () => {
+  const big: BrowserAnnotationDraft = {
+    ...annotation,
+    id: '00000000-0000-4000-8000-000000000004', number: 2,
+    screenshot: { mimeType: 'image/png', data: 'A'.repeat(50_000) },
+  }
+  const full = serializeBrowserAnnotationDrafts([annotation, big], 100_000)
+  assert.equal(JSON.parse(full).length, 2)
+  assert.equal(JSON.parse(full)[1].screenshot.data.length, 50_000)
+
+  const trimmed = serializeBrowserAnnotationDrafts([annotation, big], 1_000)
+  assert.equal(trimmed.length <= 1_000, true)
+  const parsed = JSON.parse(trimmed) as BrowserAnnotationDraft[]
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[1].screenshot, undefined)
+  assert.equal(parsed[0].note, 'Align this heading')
+
+  const restored = restoreBrowserAnnotationDrafts(JSON.stringify([
+    annotation, { ...annotation, id: 'not-a-uuid' }, { ...annotation, url: 'javascript:alert(1)' }, annotation,
+  ]))
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].included, true)
+  assert.deepEqual(restoreBrowserAnnotationDrafts('{broken'), [])
+})
+
+test('sending removes delivered annotation versions but keeps edits made during the send', () => {
+  const createdDuringSend = { ...annotation, id: '00000000-0000-4000-8000-000000000005', number: 2 }
+  const editedDuringSend = { ...annotation, id: '00000000-0000-4000-8000-000000000006', number: 3, note: 'old' }
+  const previous = [annotation, createdDuringSend, editedDuringSend, { ...editedDuringSend, note: 'edited in flight' }]
+  const sent = [annotation, editedDuringSend, { ...annotation, id: '00000000-0000-4000-8000-000000000007', number: 4 }]
+  const remaining = removeSentBrowserAnnotations(previous, sent)
+  assert.deepEqual(remaining.map(entry => entry.id), [
+    createdDuringSend.id,
+    '00000000-0000-4000-8000-000000000006',
+  ])
+  assert.equal(remaining[1].note, 'edited in flight')
 })

@@ -188,6 +188,10 @@ export const jaJP: Messages = {
       limit: "注釈が多すぎます。1 つ削除して続行してください。",
       toolbar: "注釈ツール",
     },
+    unsentConfirmTitle: "未送信の注釈があります",
+    unsentConfirmBody: "{{count}} 件の注釈が未送信です。ブラウザーを閉じても入力欄に残ります。",
+    keepEditing: "編集を続ける",
+    closeAndKeep: "ブラウザーを閉じる",
   },
   browserAnnotations: {
     title: "ブラウザーの注釈",
@@ -200,6 +204,10 @@ export const jaJP: Messages = {
     element: "要素",
     selector: "セレクター",
     position: "{{x}}、{{y}} · {{width}} × {{height}}",
+    includePageInfo: "ページタイトルとビューポートを含める",
+    computedStyles: "計算済みスタイル",
+    ancestors: "祖先要素",
+    siblings: "兄弟要素",
   },
   modelDiscovery: {
     picked: "{{total}} 件中 {{selected}} 件を選択",

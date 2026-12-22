@@ -222,25 +222,33 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   return <InAppBrowserContext.Provider value={value}>{children}</InAppBrowserContext.Provider>
 }
 
-export function BrowserPanel({ onHide, className = '' }: { onHide?: () => void; className?: string } = {}) {
+export function BrowserPanel({ onHide, className = '', unsentAnnotations = 0 }: {
+  onHide?: () => void
+  className?: string
+  unsentAnnotations?: number
+} = {}) {
   const browser = useInAppBrowser()
   const { state } = browser
   const active = state?.tabs.find(tab => tab.id === state.activeId)
   if (!state?.visible || !active) return null
-  return <BrowserPanelContent state={state} active={active} browser={browser} onHide={onHide} className={className} />
+  return <BrowserPanelContent state={state} active={active} browser={browser} onHide={onHide}
+    className={className} unsentAnnotations={unsentAnnotations} />
 }
 
-function BrowserPanelContent({ state, active, browser, onHide, className }: {
+function BrowserPanelContent({ state, active, browser, onHide, className, unsentAnnotations }: {
   state: DesktopBrowserState
   active: DesktopBrowserTab
   browser: InAppBrowserController
   onHide?: () => void
   className: string
+  unsentAnnotations: number
 }) {
   const { t, i18n } = useTranslation()
   const viewport = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const page = useId()
+  const confirmTitle = useId()
+  const [confirmHide, setConfirmHide] = useState(false)
   const [commandFailed, setCommandFailed] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(
     () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
@@ -274,6 +282,20 @@ function BrowserPanelContent({ state, active, browser, onHide, className }: {
   useLayoutEffect(() => {
     tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active.id])
+
+  useEffect(() => {
+    if (!confirmHide) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setConfirmHide(false) }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [confirmHide])
+
+  const requestHide = () => {
+    if (unsentAnnotations > 0) setConfirmHide(true)
+    else onHide?.()
+  }
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -370,7 +392,7 @@ function BrowserPanelContent({ state, active, browser, onHide, className }: {
         </button>
         {onHide && (
           <button className="icon-btn browser-panel-close" type="button" title={t('inAppBrowser.close')}
-            aria-label={t('inAppBrowser.close')} onClick={onHide}>
+            aria-label={t('inAppBrowser.close')} onClick={requestHide}>
             <X size={15} aria-hidden="true" />
           </button>
         )}
@@ -428,6 +450,28 @@ function BrowserPanelContent({ state, active, browser, onHide, className }: {
           <p>{t('inAppBrowser.empty')}</p>
         </div>}
       </div>
+      {confirmHide && (
+        <div
+          className="browser-close-confirm-backdrop"
+          onMouseDown={event => { if (event.target === event.currentTarget) setConfirmHide(false) }}
+        >
+          <div className="browser-close-confirm" role="dialog" aria-modal="true" aria-labelledby={confirmTitle}>
+            <h2 id={confirmTitle}>{t('inAppBrowser.unsentConfirmTitle')}</h2>
+            <p>{t('inAppBrowser.unsentConfirmBody', { count: unsentAnnotations })}</p>
+            <div className="browser-close-confirm-actions">
+              <button type="button" className="settings-action" autoFocus onClick={() => setConfirmHide(false)}>
+                {t('inAppBrowser.keepEditing')}
+              </button>
+              <button type="button" className="settings-action" onClick={() => {
+                setConfirmHide(false)
+                onHide?.()
+              }}>
+                {t('inAppBrowser.closeAndKeep')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

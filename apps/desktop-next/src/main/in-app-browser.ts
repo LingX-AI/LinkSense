@@ -21,6 +21,7 @@ type BrowserTab = Omit<DesktopBrowserTab, 'canGoBack' | 'canGoForward'> & {
   request: number
   annotation: DesktopBrowserAnnotationState
   annotationIds: Set<string>
+  annotationMap: Map<string, BrowserAnnotation>
 }
 
 class InAppBrowserScope {
@@ -217,13 +218,32 @@ class InAppBrowserScope {
       tab.annotation.toolsVisible = true
     }
     if (command.type === 'set-tools-visible') tab.annotation.toolsVisible = command.visible
+    if (command.type === 'restore') {
+      tab.annotationMap = new Map(command.annotations.map(annotation => [annotation.id, annotation]))
+      tab.annotationIds.clear()
+      for (const annotation of command.annotations) tab.annotationIds.add(annotation.id)
+      tab.annotation = { ...tab.annotation, selectedId: null, count: tab.annotationMap.size }
+      const currentUrl = view.webContents.getURL()
+      view.webContents.send('in-app-browser:annotation-command', {
+        type: 'restore',
+        annotations: command.annotations.filter(annotation => annotation.url === currentUrl),
+      })
+      this.publish()
+      return
+    }
     if (command.type === 'clear') {
       tab.annotationIds.clear()
+      tab.annotationMap.clear()
       tab.annotation.selectedId = null
     }
     if (command.type === 'remove') {
       tab.annotationIds.delete(command.id)
+      tab.annotationMap.delete(command.id)
       if (tab.annotation.selectedId === command.id) tab.annotation.selectedId = null
+    }
+    if (command.type === 'update-note') {
+      const tracked = tab.annotationMap.get(command.id)
+      if (tracked) tab.annotationMap.set(command.id, { ...tracked, note: command.note })
     }
     view.webContents.send('in-app-browser:annotation-command', command)
     this.publish()
@@ -241,6 +261,7 @@ class InAppBrowserScope {
     }
     if (event.type === 'ready') {
       this.sendConfigure(tab)
+      this.sendRestore(tab)
       return
     }
     if (event.type === 'state') {
@@ -251,6 +272,7 @@ class InAppBrowserScope {
     if (event.type === 'created') {
       if (tab.annotationIds.has(event.annotation.id)) return
       tab.annotationIds.add(event.annotation.id)
+      tab.annotationMap.set(event.annotation.id, event.annotation)
       tab.annotation.selectedId = event.annotation.id
       const screenshot = await this.captureAnnotation(tab, event.annotation).catch(() => undefined)
       if (tab.view?.webContents !== contents || !tab.annotationIds.has(event.annotation.id)) return
@@ -262,12 +284,14 @@ class InAppBrowserScope {
     }
     if (event.type === 'updated') {
       if (tab.annotationIds.has(event.annotation.id)) {
+        tab.annotationMap.set(event.annotation.id, event.annotation)
         this.sendAnnotationEvent(event)
       }
       return
     }
     if (event.type === 'removed') {
       tab.annotationIds.delete(event.id)
+      tab.annotationMap.delete(event.id)
       if (tab.annotation.selectedId === event.id) tab.annotation.selectedId = null
       this.sendAnnotationEvent(event)
       this.publish()
@@ -276,6 +300,7 @@ class InAppBrowserScope {
     if (event.type === 'cleared') {
       const hadAnnotations = tab.annotationIds.size > 0
       tab.annotationIds.clear()
+      tab.annotationMap.clear()
       tab.annotation.selectedId = null
       if (hadAnnotations) this.sendAnnotationEvent(event)
       this.publish()
@@ -388,6 +413,7 @@ class InAppBrowserScope {
     const tab: BrowserTab = {
       id: randomUUID(), view: null, url, requestedUrl: url, title: '', loading: false, error: null, request: 0,
       annotation: { ...defaultDesktopBrowserAnnotationState }, annotationIds: new Set(),
+      annotationMap: new Map(),
     }
     this.tabs.push(tab)
     if (foreground) this.select(tab)
@@ -591,11 +617,24 @@ class InAppBrowserScope {
     }
   }
 
+  private sendRestore(tab: BrowserTab): void {
+    const view = tab.view
+    if (!view || view.webContents.isDestroyed()) return
+    const currentUrl = view.webContents.getURL()
+    const annotations = [...tab.annotationMap.values()].filter(annotation => annotation.url === currentUrl)
+    if (annotations.length === 0) return
+    view.webContents.send('in-app-browser:annotation-command', { type: 'restore', annotations })
+  }
+
   private resetPageAnnotations(tab: BrowserTab): void {
-    tab.annotation = { ...defaultDesktopBrowserAnnotationState }
-    tab.annotationIds.clear()
-    if (tab.view && !tab.view.webContents.isDestroyed()) {
-      tab.view.webContents.send('in-app-browser:annotation-command', { type: 'clear' })
+    // Unsent annotations belong to the task, not the document: a navigation keeps
+    // them in the draft list and restores the ones matching the new page URL.
+    tab.annotation = {
+      ...tab.annotation,
+      active: false,
+      tool: 'select',
+      selectedId: null,
+      count: tab.annotationMap.size,
     }
   }
 

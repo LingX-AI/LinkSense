@@ -65,6 +65,7 @@ import { DesktopTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { CloudComposer } from './CloudComposer'
 import {
   browserAnnotationFiles, browserAnnotationPrompt, useBrowserAnnotationDrafts,
+  useBrowserAnnotationPageInfo,
 } from './browserAnnotationBridge'
 import { QueuedMessages, type QueuedMessageItem } from './RunningMessages'
 import type { MessageDelivery } from './useComposer'
@@ -180,6 +181,7 @@ export function CloudWorkspace({
   navigation,
 }: Props) {
   const { t } = useTranslation()
+  const [includePageInfo] = useBrowserAnnotationPageInfo()
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const { items, refresh: refreshList, updateSummary, add } = history
   const nextStepSuggestion = useNextStepSuggestion(nextStepSuggestionsEnabled)
@@ -234,17 +236,12 @@ export function CloudWorkspace({
   const [sideChat, setSideChat] = useState<SideChatTarget | null>(null)
   const annotationScope = cloudDesktopBrowserScope(cloudAccount(connection), selectedId)
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(visible, annotationScope)
-  const { replace: replaceAnnotations, clear: clearAnnotations } = browserAnnotationDrafts
-  const annotationView = useRef({ scope: '', annotations: browserAnnotationDrafts.annotations })
-  useLayoutEffect(() => {
-    annotationView.current = { scope: annotationScope, annotations: browserAnnotationDrafts.annotations }
-  }, [annotationScope, browserAnnotationDrafts.annotations])
+  const { replace: replaceAnnotations, removeSent: removeSentAnnotations } = browserAnnotationDrafts
   const annotationsChanged = useCallback((scope: string, conversationId: string, sent: BrowserAnnotationDraft[]) => {
-    const current = annotationView.current
-    if (current.scope !== cloudDesktopBrowserScope(scope, conversationId)) return false
-    const included = current.annotations.filter(annotation => annotation.included !== false)
+    if (annotationScope !== cloudDesktopBrowserScope(scope, conversationId)) return false
+    const included = browserAnnotationDrafts.annotations.filter(annotation => annotation.included !== false)
     return included.length !== sent.length || included.some(annotation => !sent.includes(annotation))
-  }, [])
+  }, [annotationScope, browserAnnotationDrafts.annotations])
   const finishAnnotations = useCallback((
     scope: string, conversationId: string, submission: CloudSubmission, stagedIds: readonly string[],
   ) => {
@@ -259,12 +256,8 @@ export function CloudWorkspace({
     const sent = submittedAnnotations.current.get(key)
     if (sent?.id !== submission.id) return
     submittedAnnotations.current.delete(key)
-    const sentScope = cloudDesktopBrowserScope(scope, conversationId)
-    const current = annotationView.current
-    if (current.scope === sentScope && annotationScope === sentScope &&
-        current.annotations.every(annotation => sent.annotations.includes(annotation))) clearAnnotations()
-    else replaceAnnotations(annotations => annotations.filter(annotation => !sent.annotations.includes(annotation)), sentScope)
-  }, [annotationScope, clearAnnotations, readAnnotationUploads, replaceAnnotations, writeAnnotationUploads])
+    removeSentAnnotations(sent.annotations, cloudDesktopBrowserScope(scope, conversationId))
+  }, [readAnnotationUploads, removeSentAnnotations, writeAnnotationUploads])
 
   const stagedAttachmentsForDetail = useCallback((detail: LinkSenseCloudDetail, scope: string | null) => {
     const tracked = scope ? readAnnotationUploads(draftKey('cloud', detail.conversation.id, scope)) : []
@@ -938,12 +931,13 @@ export function CloudWorkspace({
     } finally {
       setSending(false)
     }
-  }, [browserAnnotationDrafts, commitTranscript, connectionScope, draft, harness, nextStepSuggestion.clear, quotes, t])
+  }, [browserAnnotationDrafts, commitTranscript, connectionScope, draft, harness, includePageInfo,
+    nextStepSuggestion.clear, quotes, t])
 
   const send = useCallback(async (delivery: MessageDelivery = 'send'): Promise<boolean> => {
     nextStepSuggestion.clear()
     const includedAnnotations = browserAnnotationDrafts.annotations.filter(annotation => annotation.included !== false)
-    const text = browserAnnotationPrompt(includedAnnotations, promptWithQuotes(quotes, draft))
+    const text = browserAnnotationPrompt(includedAnnotations, promptWithQuotes(quotes, draft), { includePageInfo })
     const annotationFiles = includedAnnotations.flatMap(annotation => browserAnnotationFiles([annotation]).map(file => ({
       annotation,
       attachment: cloudAttachmentDraft({ path: null, name: file.name, size: file.size, mimeType: file.type, pastedImage: file }),
@@ -1733,7 +1727,8 @@ export function CloudWorkspace({
           {workspaceSplit.handleProps && (
             <div className="workspace-splitter" {...workspaceSplit.handleProps} />
           )}
-          {visible && browserActive && <BrowserPanel className="preview-pane" onHide={() => void browser.hide().catch(() => undefined)} />}
+          {visible && browserActive && <BrowserPanel className="preview-pane" unsentAnnotations={browserAnnotationDrafts.annotations.length}
+            onHide={() => void browser.hide().catch(() => undefined)} />}
           {visible && !browserActive && activeSideChat && <SideChatPanel
             key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}
             cloudMessages={transcript.messages} hidden={previewOpen}

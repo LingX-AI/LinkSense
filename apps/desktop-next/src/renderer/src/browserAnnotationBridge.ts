@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   browserAnnotationNoteLimit, desktopBrowserAnnotationLimit,
   type BrowserAnnotationDraft, type DesktopBrowserAnnotationCommand,
   type DesktopBrowserAnnotationPageEvent,
 } from '../../shared/in-app-browser.ts'
 import type { AttachmentDraft } from './attachmentDrafts'
+import {
+  browserAnnotationPageInfoStorageKey,
+  browserAnnotationStorageKey,
+  removeSentBrowserAnnotations,
+  restoreBrowserAnnotationDrafts,
+  serializeBrowserAnnotationDrafts,
+} from './browserAnnotationPersistence.ts'
 
 type PageListener = (event: DesktopBrowserAnnotationPageEvent) => void
 type CommandListener = (command: DesktopBrowserAnnotationCommand) => void
@@ -12,6 +19,41 @@ type FocusListener = () => void
 const pageListeners = new Set<PageListener>()
 const commandListeners = new Set<CommandListener>()
 const focusListeners = new Set<FocusListener>()
+const pageInfoListeners = new Set<(enabled: boolean) => void>()
+let pageInfoValue: boolean | null = null
+
+export function readBrowserAnnotationPageInfo(): boolean {
+  if (pageInfoValue !== null) return pageInfoValue
+  try {
+    pageInfoValue = typeof localStorage !== 'undefined' &&
+      localStorage.getItem(browserAnnotationPageInfoStorageKey) === 'true'
+  } catch {
+    pageInfoValue = false
+  }
+  return pageInfoValue
+}
+
+export function setBrowserAnnotationPageInfo(enabled: boolean) {
+  pageInfoValue = enabled
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (enabled) localStorage.setItem(browserAnnotationPageInfoStorageKey, 'true')
+      else localStorage.removeItem(browserAnnotationPageInfoStorageKey)
+    }
+  } catch {
+    // The in-memory preference still applies for this session.
+  }
+  for (const listener of [...pageInfoListeners]) listener(enabled)
+}
+
+export function useBrowserAnnotationPageInfo(): [boolean, (enabled: boolean) => void] {
+  const [enabled, setEnabled] = useState(readBrowserAnnotationPageInfo)
+  useEffect(() => {
+    pageInfoListeners.add(setEnabled)
+    return () => { pageInfoListeners.delete(setEnabled) }
+  }, [])
+  return [enabled, setBrowserAnnotationPageInfo]
+}
 
 export function emitBrowserAnnotationEvent(event: DesktopBrowserAnnotationPageEvent) {
   for (const listener of [...pageListeners]) listener(event)
@@ -45,7 +87,9 @@ export function useBrowserAnnotationFocus(ref: RefObject<HTMLElement | null>) {
 }
 
 export function browserAnnotationPrompt(
-  annotations: readonly BrowserAnnotationDraft[], body: string,
+  annotations: readonly BrowserAnnotationDraft[],
+  body: string,
+  options: { includePageInfo?: boolean } = {},
 ) {
   const included = annotations.filter(annotation => annotation.included !== false)
   const blocks = included.map(annotation => {
@@ -53,10 +97,24 @@ export function browserAnnotationPrompt(
       `[Browser annotation ${annotation.number}: ${annotation.label}]`,
       `Page: ${annotation.url}`,
     ]
+    if (options.includePageInfo) {
+      if (annotation.pageTitle) lines.push(`Page title: ${annotation.pageTitle}`)
+      lines.push(`Viewport: ${annotation.viewport.width} × ${annotation.viewport.height}`)
+    }
     if (annotation.note.trim()) lines.push(`Note: ${annotation.note.trim()}`)
     if (annotation.kind === 'element') {
       if (annotation.element) lines.push(`Element: ${annotation.element}`)
       if (annotation.selector) lines.push(`Selector: ${annotation.selector}`)
+      if (annotation.context?.styles && Object.keys(annotation.context.styles).length > 0) {
+        lines.push(`Computed styles: ${Object.entries(annotation.context.styles)
+          .map(([name, value]) => `${name}: ${value}`).join('; ')}`)
+      }
+      if (annotation.context?.ancestors?.length) {
+        lines.push(`Ancestors: ${annotation.context.ancestors.join(' ← ')}`)
+      }
+      if (annotation.context?.siblings?.length) {
+        lines.push(`Siblings: ${annotation.context.siblings.join(' | ')}`)
+      }
     }
     if (annotation.kind === 'drawing' && annotation.shape) lines.push(`Drawing: ${annotation.shape}`)
     if (annotation.kind === 'text' && annotation.text) lines.push(`Text: ${annotation.text}`)
@@ -103,6 +161,9 @@ export function browserAnnotationHasImages(annotations: readonly BrowserAnnotati
 
 export function useBrowserAnnotationDrafts(active: boolean, key: string | null) {
   const [byKey, setByKey] = useState<Record<string, BrowserAnnotationDraft[]>>({})
+  const byKeyRef = useRef(byKey)
+  byKeyRef.current = byKey
+  const loadedScopes = useRef(new Set<string>())
   const current = useMemo(() => key ? byKey[key] ?? [] : [], [byKey, key])
   const replace = useCallback((
     value: BrowserAnnotationDraft[] | ((previous: BrowserAnnotationDraft[]) => BrowserAnnotationDraft[]), targetScope = key,
@@ -114,6 +175,32 @@ export function useBrowserAnnotationDrafts(active: boolean, key: string | null) 
       return next === currentValue ? previous : { ...previous, [targetScope]: next }
     })
   }, [key])
+
+  // Restore unsent annotations after a reload and persist every edit locally.
+  useEffect(() => {
+    if (!key || loadedScopes.current.has(key)) return
+    loadedScopes.current.add(key)
+    try {
+      const restored = restoreBrowserAnnotationDrafts(localStorage.getItem(browserAnnotationStorageKey(key)))
+      if (!restored.length) return
+      setByKey(previous => previous[key]?.length ? previous : { ...previous, [key]: restored })
+      emitBrowserAnnotationCommand({ type: 'restore', annotations: restored })
+    } catch {
+      // Storage unavailable: keep the session-only behavior.
+    }
+  }, [key])
+
+  useEffect(() => {
+    for (const [scope, drafts] of Object.entries(byKey)) {
+      try {
+        const storageKey = browserAnnotationStorageKey(scope)
+        if (drafts.length) localStorage.setItem(storageKey, serializeBrowserAnnotationDrafts(drafts))
+        else localStorage.removeItem(storageKey)
+      } catch {
+        // Quota or private-mode failures must never break annotation editing.
+      }
+    }
+  }, [byKey])
 
   useEffect(() => {
     if (!active || !key) return
@@ -166,7 +253,19 @@ export function useBrowserAnnotationDrafts(active: boolean, key: string | null) 
     emitBrowserAnnotationCommand({ type: 'clear' })
   }, [replace])
 
-  return { annotations: current, replace, updateNote, setIncluded, remove, clear }
+  const removeSent = useCallback((sent: readonly BrowserAnnotationDraft[], targetScope = key) => {
+    if (!targetScope) return
+    const currentValue = byKeyRef.current[targetScope] ?? []
+    const next = removeSentBrowserAnnotations(currentValue, sent)
+    if (next.length === currentValue.length) return
+    const remaining = new Set(next.map(annotation => annotation.id))
+    const removedIds = currentValue.filter(annotation => !remaining.has(annotation.id))
+      .map(annotation => annotation.id)
+    replace(next, targetScope)
+    for (const id of removedIds) emitBrowserAnnotationCommand({ type: 'remove', id })
+  }, [key, replace])
+
+  return { annotations: current, replace, updateNote, setIncluded, remove, clear, removeSent }
 }
 
 export function mergeBrowserAnnotationDrafts(

@@ -161,6 +161,35 @@ function findElement(x: number, y: number) {
   return null
 }
 
+const contextStyleProperties = [
+  'display', 'position', 'color', 'background-color', 'font-size', 'font-weight', 'line-height',
+  'font-family', 'padding', 'margin', 'border', 'border-radius', 'gap', 'flex-direction',
+  'grid-template-columns', 'width', 'height', 'max-width',
+] as const
+
+function elementContext(element: Element) {
+  const computed = window.getComputedStyle(element)
+  const styles: Record<string, string> = {}
+  for (const property of contextStyleProperties) {
+    const value = computed.getPropertyValue(property).trim().replace(/\s+/gu, ' ')
+    if (value) styles[property] = value.slice(0, 160)
+  }
+  const ancestors: string[] = []
+  let parent = element.parentElement
+  while (parent && parent !== document.documentElement && ancestors.length < 4) {
+    ancestors.push(elementHtml(parent))
+    parent = parent.parentElement
+  }
+  const siblings = element.parentElement
+    ? [...element.parentElement.children].filter(child => child !== element).slice(0, 6).map(elementHtml)
+    : []
+  return {
+    styles,
+    ...(ancestors.length ? { ancestors } : {}),
+    ...(siblings.length ? { siblings } : {}),
+  }
+}
+
 function elementSelectionRect(element: Element): Rect {
   const bounds = element.getBoundingClientRect()
   if (bounds.width > 480 && bounds.height < 160 && !element.querySelector('*')) {
@@ -502,6 +531,7 @@ function selectElementAt(x: number, y: number) {
     label: elementLabel(element),
     selector: cssPath(element),
     element: elementHtml(element),
+    context: elementContext(element),
     rect,
   })
   if (annotation) {
@@ -862,6 +892,16 @@ function processCommand(command: DesktopBrowserAnnotationCommand) {
       break
     case 'remove': removeAnnotation(command.id); break
     case 'clear': clearAll(); break
+    case 'restore':
+      annotations = command.annotations.slice(-desktopBrowserAnnotationLimit).map(annotation => ({ ...annotation }))
+      active.selectedId = null
+      nextNumber = annotations.reduce((max, annotation) => Math.max(max, annotation.number), 0) + 1
+      drawing = null
+      closeNote()
+      cancelTextInput()
+      render()
+      sendState()
+      break
     case 'update-note': {
       const annotation = annotations.find(item => item.id === command.id)
       if (annotation) {

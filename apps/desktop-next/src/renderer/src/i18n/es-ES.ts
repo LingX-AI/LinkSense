@@ -188,6 +188,10 @@ export const esES: Messages = {
       limit: "Hay demasiadas anotaciones. Elimina una para continuar.",
       toolbar: "Herramientas de anotación",
     },
+    unsentConfirmTitle: "Quedan anotaciones sin enviar",
+    unsentConfirmBody: "Hay {{count}} anotaciones sin enviar. Se conservarán en el cuadro de texto al cerrar el navegador.",
+    keepEditing: "Seguir editando",
+    closeAndKeep: "Cerrar navegador",
   },
   browserAnnotations: {
     title: "Anotaciones del navegador",
@@ -200,6 +204,10 @@ export const esES: Messages = {
     element: "Elemento",
     selector: "Selector",
     position: "{{x}}, {{y}} · {{width}} × {{height}}",
+    includePageInfo: "Incluir título y viewport de la página",
+    computedStyles: "Estilos calculados",
+    ancestors: "Ancestros",
+    siblings: "Hermanos",
   },
   modelDiscovery: {
     picked: "{{selected}} de {{total}} seleccionados",

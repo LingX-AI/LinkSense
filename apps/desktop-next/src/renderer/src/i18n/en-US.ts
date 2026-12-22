@@ -187,6 +187,10 @@ export const enUS = {
       limit: "Too many annotations. Remove one to continue.",
       toolbar: "Annotation tools",
     },
+    unsentConfirmTitle: "Unsent annotations remain",
+    unsentConfirmBody: "{{count}} annotations haven't been sent. They stay in the composer after closing the browser.",
+    keepEditing: "Keep editing",
+    closeAndKeep: "Close browser",
   },
   browserAnnotations: {
     title: "Browser annotations",
@@ -199,6 +203,10 @@ export const enUS = {
     element: "Element",
     selector: "Selector",
     position: "{{x}}, {{y}} · {{width}} × {{height}}",
+    includePageInfo: "Include page title and viewport",
+    computedStyles: "Computed styles",
+    ancestors: "Ancestors",
+    siblings: "Siblings",
   },
   modelDiscovery: {
     picked: "{{selected}} of {{total}} selected",

@@ -104,6 +104,13 @@ const annotationImage = z.object({
 })
 const pageUrl = z.string().max(desktopBrowserUrlLimit).refine(value => browserUrl(value) !== null)
 
+export const browserAnnotationContextSchema = z.strictObject({
+  styles: z.record(z.string().max(60), z.string().max(160)).optional(),
+  ancestors: z.array(z.string().max(320)).max(6).optional(),
+  siblings: z.array(z.string().max(320)).max(6).optional(),
+})
+export type BrowserAnnotationContext = z.infer<typeof browserAnnotationContextSchema>
+
 export const browserAnnotationSchema = z.strictObject({
   id: z.uuid(),
   number: z.int().positive().max(999),
@@ -123,9 +130,13 @@ export const browserAnnotationSchema = z.strictObject({
   text: z.string().max(1_000).optional(),
   color: browserAnnotationColor.optional(),
   lineWidth: browserAnnotationLineWidth.optional(),
+  context: browserAnnotationContextSchema.optional(),
   screenshot: annotationImage.optional(),
 })
 export type BrowserAnnotation = z.infer<typeof browserAnnotationSchema>
+export const browserAnnotationDraftSchema = browserAnnotationSchema.extend({
+  included: z.boolean().optional(),
+})
 export type BrowserAnnotationDraft = BrowserAnnotation & { included?: boolean }
 
 export function browserAnnotationBounds(
@@ -162,6 +173,10 @@ export const desktopBrowserAnnotationCommandSchema = z.discriminatedUnion('type'
   z.strictObject({ type: z.literal('set-tools-visible'), visible: z.boolean() }),
   z.strictObject({ type: z.literal('remove'), id: z.uuid() }),
   z.strictObject({ type: z.literal('clear') }),
+  z.strictObject({
+    type: z.literal('restore'),
+    annotations: z.array(browserAnnotationSchema).max(desktopBrowserAnnotationLimit),
+  }),
   z.strictObject({ type: z.literal('update-note'), id: z.uuid(), note: z.string().max(browserAnnotationNoteLimit) }),
   z.strictObject({
     type: z.literal('configure'),

@@ -37,6 +37,7 @@ import { QuoteDrafts } from './MessageSelection'
 import { BrowserAnnotations } from './BrowserAnnotations'
 import {
   browserAnnotationAttachments, browserAnnotationPrompt, useBrowserAnnotationFocus,
+  useBrowserAnnotationPageInfo,
 } from './browserAnnotationBridge'
 import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
@@ -159,7 +160,7 @@ interface Props {
   onBrowserAnnotationNote?: (id: string, note: string) => void
   onBrowserAnnotationRemove?: (id: string) => void
   onBrowserAnnotationIncluded?: (id: string, included: boolean) => void
-  onBrowserAnnotationsClear?: () => void
+  onBrowserAnnotationsClear?: (sent: BrowserAnnotationDraft[]) => void
   /** Session options per agent for this task; null until that session reports them. */
   optionsByAgent: Partial<Record<AgentId, AgentConfigOption[] | null>>
   sharedProviders: ModelProviderSummary[]
@@ -236,6 +237,7 @@ export function Composer({
   onSuggestionAccepted,
 }: Props) {
   const { t } = useTranslation()
+  const [includePageInfo] = useBrowserAnnotationPageInfo()
   const [text, setText] = useState(() => savedDraft?.text ?? '')
   const [mentions, setMentions] = useState(() => savedDraft?.mentions)
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false)
@@ -377,11 +379,13 @@ export function Composer({
       commandPicker.close()
       clearAttachments()
       const sent = await onSend(
-        browserAnnotationPrompt(draftAnnotations, promptWithQuotes(draftQuotes, draftText)),
+        browserAnnotationPrompt(draftAnnotations, promptWithQuotes(draftQuotes, draftText), {
+          includePageInfo,
+        }),
         [...draftAttachments.map(toAttachment), ...browserAnnotationAttachments(draftAnnotations).map(toAttachment)],
         action,
       )
-      if (sent) onBrowserAnnotationsClear?.()
+      if (sent) onBrowserAnnotationsClear?.(draftAnnotations)
       if (!sent) {
         // A send can fail after the user has moved to a different task.
         onRememberDraft?.(previous => ({

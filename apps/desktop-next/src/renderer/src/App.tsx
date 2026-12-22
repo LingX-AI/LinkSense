@@ -2599,7 +2599,7 @@ export function App() {
                       onBrowserAnnotationNote={browserAnnotationDrafts.updateNote}
                       onBrowserAnnotationRemove={browserAnnotationDrafts.remove}
                       onBrowserAnnotationIncluded={browserAnnotationDrafts.setIncluded}
-                      onBrowserAnnotationsClear={browserAnnotationDrafts.clear}
+                      onBrowserAnnotationsClear={browserAnnotationDrafts.removeSent}
                       suggestion={nextStepSuggestion.suggestion}
                       onSuggestionDismiss={nextStepSuggestion.clear}
                       onSuggestionAccepted={nextStepSuggestion.clear}
@@ -2751,7 +2751,8 @@ export function App() {
       )}
       {browserVisible && browser.tabActive && activeView !== 'chat' && !cloudVisible && (
         <div className="browser-fallback" role="dialog" aria-label={t('inAppBrowser.title')}>
-          <BrowserPanel onHide={() => void browser.hide().catch(fail)} />
+          <BrowserPanel onHide={() => void browser.hide().catch(fail)}
+            unsentAnnotations={browserAnnotationDrafts.annotations.length} />
         </div>
       )}
       {renameTarget && (renameTarget.location === 'local' || renameTarget.account === account) && (

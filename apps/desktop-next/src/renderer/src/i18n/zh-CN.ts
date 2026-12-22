@@ -188,6 +188,10 @@ export const zhCN: Messages = {
       limit: "标注数量已达上限，请先移除一条。",
       toolbar: "标注工具",
     },
+    unsentConfirmTitle: "还有未发送的标注",
+    unsentConfirmBody: "还有 {{count}} 条未发送标注。关闭浏览器后它们会保留在输入框中，不会丢失。",
+    keepEditing: "继续编辑",
+    closeAndKeep: "关闭浏览器",
   },
   browserAnnotations: {
     title: "浏览器标注",
@@ -200,6 +204,10 @@ export const zhCN: Messages = {
     element: "元素",
     selector: "选择器",
     position: "{{x}}，{{y}} · {{width}} × {{height}}",
+    includePageInfo: "发送时附带页面标题与视口",
+    computedStyles: "计算样式",
+    ancestors: "祖先元素",
+    siblings: "相邻元素",
   },
   modelDiscovery: {
     picked: "已选 {{selected}} / {{total}}",

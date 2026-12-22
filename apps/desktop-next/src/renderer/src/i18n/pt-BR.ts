@@ -188,6 +188,10 @@ export const ptBR: Messages = {
       limit: "Há anotações demais. Remova uma para continuar.",
       toolbar: "Ferramentas de anotação",
     },
+    unsentConfirmTitle: "Ainda há anotações não enviadas",
+    unsentConfirmBody: "{{count}} anotações não foram enviadas. Elas continuam no campo de mensagem depois de fechar o navegador.",
+    keepEditing: "Continuar editando",
+    closeAndKeep: "Fechar navegador",
   },
   browserAnnotations: {
     title: "Anotações do navegador",
@@ -200,6 +204,10 @@ export const ptBR: Messages = {
     element: "Elemento",
     selector: "Seletor",
     position: "{{x}}, {{y}} · {{width}} × {{height}}",
+    includePageInfo: "Incluir título e viewport da página",
+    computedStyles: "Estilos computados",
+    ancestors: "Ancestrais",
+    siblings: "Irmãos",
   },
   modelDiscovery: {
     picked: "{{selected}} de {{total}} selecionados",

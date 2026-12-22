@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Image as ImageIcon, X } from 'lucide-react'
 import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { browserAnnotationNoteLimit } from '../../shared/in-app-browser'
+import { useBrowserAnnotationPageInfo } from './browserAnnotationBridge'
 import './browserAnnotations.css'
 
 export function BrowserAnnotations({
@@ -15,9 +16,18 @@ export function BrowserAnnotations({
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [includePageInfo, setIncludePageInfo] = useBrowserAnnotationPageInfo()
   if (!annotations.length) return null
   return (
     <div className="browser-annotations" aria-label={t('browserAnnotations.title')}>
+      <label className="browser-annotation-page-info">
+        <input
+          type="checkbox"
+          checked={includePageInfo}
+          onChange={event => setIncludePageInfo(event.currentTarget.checked)}
+        />
+        <span>{t('browserAnnotations.includePageInfo')}</span>
+      </label>
       {annotations.map(annotation => {
         const open = expanded === annotation.id
         const summary = annotation.note.trim() || annotation.label
@@ -68,6 +78,24 @@ export function BrowserAnnotations({
                       <dt>{t('browserAnnotations.selector')}</dt>
                       <dd><code>{annotation.selector}</code></dd>
                     </>}
+                    {annotation.context?.styles && Object.keys(annotation.context.styles).length > 0 && <>
+                      <dt>{t('browserAnnotations.computedStyles')}</dt>
+                      <dd title={Object.entries(annotation.context.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}>
+                        <code>{Object.entries(annotation.context.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}</code>
+                      </dd>
+                    </>}
+                    {annotation.context?.ancestors?.length ? <>
+                      <dt>{t('browserAnnotations.ancestors')}</dt>
+                      <dd title={annotation.context.ancestors.join(' ← ')}>
+                        <code>{annotation.context.ancestors.join(' ← ')}</code>
+                      </dd>
+                    </> : null}
+                    {annotation.context?.siblings?.length ? <>
+                      <dt>{t('browserAnnotations.siblings')}</dt>
+                      <dd title={annotation.context.siblings.join(' | ')}>
+                        <code>{annotation.context.siblings.join(' | ')}</code>
+                      </dd>
+                    </> : null}
                   </dl>
                 )}
                 <p className="browser-annotation-position">

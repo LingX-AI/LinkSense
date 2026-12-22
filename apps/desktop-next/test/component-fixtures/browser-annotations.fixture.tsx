@@ -13,6 +13,14 @@ const annotations: BrowserAnnotationDraft[] = [
     pageTitle: 'Settings',
     selector: 'main > form > button.primary',
     element: '<button class="primary" type="button">Save changes</button>',
+    context: {
+      styles: {
+        display: 'inline-flex', color: 'rgb(255, 255, 255)', 'background-color': 'rgb(37, 99, 235)',
+        'font-size': '14px', 'font-weight': '600', 'border-radius': '8px', padding: '0 14px',
+      },
+      ancestors: ['<form class="settings-form">', '<main class="settings-page">'],
+      siblings: ['<button class="secondary">Cancel</button>'],
+    },
     rect: { x: 420, y: 220, width: 144, height: 34 },
     viewport: { width: 1280, height: 800 },
     included: true,

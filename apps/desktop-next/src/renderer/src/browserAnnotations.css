@@ -4,6 +4,17 @@
   gap: 5px;
   min-width: 0;
 }
+.browser-annotation-page-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.browser-annotation-page-info input { margin: 0; accent-color: var(--brand); }
 .browser-annotation-row {
   display: flex;
   align-items: center;
@@ -130,6 +141,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.browser-annotation-meta dd code { display: block; overflow: hidden; text-overflow: ellipsis; }
 .browser-annotation-meta code {
   font-size: 10.5px;
   color: var(--text-secondary);
@@ -140,3 +152,24 @@
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
+.browser-close-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(12 26 55 / 22%);
+}
+.browser-close-confirm {
+  width: min(360px, 92vw);
+  padding: 16px 18px 14px;
+  border: 1px solid var(--desktop-divider, var(--border));
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.browser-close-confirm h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.browser-close-confirm p { margin: 6px 0 14px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.browser-close-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
