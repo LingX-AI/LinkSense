@@ -68,7 +68,8 @@ function stepUsageEvent(
   };
 }
 const mcpStdioServerSchema = z.strictObject({
-  command: absolutePath,
+  // Personal MCP commands may rely on the runner's sanitized PATH (for example "node").
+  command: z.string().min(1).max(512),
   args: z.array(z.string()),
   env: z.record(z.string().min(1), z.string()),
 });
