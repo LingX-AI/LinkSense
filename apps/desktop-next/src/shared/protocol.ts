@@ -536,6 +536,10 @@ export interface LinkSenseApi {
   sessionRecoveryStatus(): Promise<import('./session-recovery').SessionRecoveryStatus>
   sessionRecoveryAcknowledge(taskId?: string): Promise<import('./session-recovery').SessionRecoveryStatus>
   sessionRecoverySelect(input: { taskId: string | null; projectId: string | null }): Promise<void>
+  agentSessionHistory(): Promise<import('./agent-session-history').AgentSessionHistoryResult>
+  importAgentSession(
+    input: import('./agent-session-history').AgentSessionImportInput,
+  ): Promise<import('./agent-session-history').AgentSessionImportResult>
   /** Browse one level of an attached project. The empty string selects its root. */
   listProjectDirectory(taskId: string, directory: string): Promise<ProjectDirectory>
   /** Search visible files and folders under the active task workspace. */

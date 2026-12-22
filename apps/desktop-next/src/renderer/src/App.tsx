@@ -7,7 +7,7 @@ import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon, Globe } from 'lucide-react'
+import { ArrowLeftIcon, Clock3, Globe } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -41,6 +41,7 @@ import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
 import { TaskSearch } from './TaskSearch'
+import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { IconClose, IconSettings, IconSidebarToggle } from './icons'
@@ -112,6 +113,7 @@ import { useNextStepSuggestion } from './useNextStepSuggestion'
 import { SessionRecoveryBanner } from './SessionRecoveryBanner'
 import { sessionRecoveryView, type RecoveredLocalTask } from './sessionRecoveryPresentation'
 import type { SessionRecoveryStatus } from '../../shared/session-recovery'
+import type { AgentSessionImportInput } from '../../shared/agent-session-history'
 import {
   deliverPending,
   pendingForTask,
@@ -232,6 +234,7 @@ export function App() {
   }, [])
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
@@ -581,7 +584,12 @@ export function App() {
 
   const loadTasks = useCallback(async (projectId: string | null): Promise<Task[]> => {
     const t = await request<Task[]>('task.list', { project_id: projectId })
-    setTasksByProject((prev) => ({ ...prev, [taskBucket(projectId)]: t }))
+    const bucket = taskBucket(projectId)
+    setTasksByProject((prev) => {
+      const next = { ...prev, [bucket]: t }
+      tasksRef.current = next
+      return next
+    })
     return t
   }, [])
 
@@ -1207,6 +1215,22 @@ export function App() {
     selectTask(recovered.id)
     void acknowledgeRecovery(recovered.id)
   }, [acknowledgeRecovery, selectTask])
+
+  const importCliSession = useCallback(async (input: AgentSessionImportInput) => {
+    const result = await window.linksense.importAgentSession(input)
+    if (result.project) {
+      setProjects(previous => previous.some(project => project.id === result.project?.id)
+        ? previous : [...previous, result.project as Project])
+    }
+    dropIfDraft(taskRef.current)
+    await loadTasks(result.task.project_id)
+    if (result.task.project_id) {
+      savePreferredProjectId(localStorage, result.task.project_id)
+      setRecentProjectId(result.task.project_id)
+    }
+    setSessionHistoryOpen(false)
+    selectTask(result.task.id, true)
+  }, [dropIfDraft, loadTasks, selectTask])
 
   const openNotifiedTask = useEffectEvent((id: string) => leaveSettings(() => selectTask(id)))
   useEffect(() => window.linksense.onOpenTask(id => openNotifiedTask(id)), [])
@@ -2696,6 +2720,10 @@ export function App() {
           }}>{t('leaveForm.discardChanges')}</button>
         </div>
       </dialog>
+      {sessionHistoryOpen && <SessionHistoryDialog
+        onClose={() => setSessionHistoryOpen(false)}
+        onImport={importCliSession}
+      />}
       {commandPaletteOpen && <TaskSearch
         key={account}
         account={account}
@@ -2707,6 +2735,7 @@ export function App() {
           { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
           { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
           { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
+          { label: t('sessionHistory.nav'), keywords: 'cli codex claude history session 会话历史', icon: <Clock3 size={16} aria-hidden="true" />, action: () => leaveSettings(() => setSessionHistoryOpen(true)) },
           { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
           ...[...desktopSettings, ...personalSettings].map(id => {
             const Icon = settingsIcons[id]

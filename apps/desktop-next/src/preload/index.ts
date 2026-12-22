@@ -303,6 +303,14 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('session-recovery:select', input)
   },
 
+  agentSessionHistory() {
+    return ipcRenderer.invoke('session-history:scan')
+  },
+
+  importAgentSession(input) {
+    return ipcRenderer.invoke('session-history:import', input)
+  },
+
   desktopHandoffStatus(taskId) {
     return ipcRenderer.invoke('linksense:handoff:status', taskId)
   },

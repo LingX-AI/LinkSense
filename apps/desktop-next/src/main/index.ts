@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { generateNextStepSuggestion, type SuggestionMessage } from '@linksense/ai-adapter/next-step-suggestion'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CoreClient, CoreError } from './core-client'
@@ -143,7 +143,8 @@ import {
   installArtifactProtocol,
   resolveArtifactPath,
 } from './artifact-host'
-import type { Task } from '../shared/protocol'
+import type { Project, Task } from '../shared/protocol'
+import { loadSessionForImport, scanAgentSessionHistory } from './agent-session-history'
 import {
   messagesThroughCloudTurn,
   nextStepSuggestionInputSchema,
@@ -1441,6 +1442,54 @@ ipcMain.handle('session-recovery:select', (event, input: unknown) => {
   assertBrowserSender(event)
   const parsed = sessionRecoverySelectionSchema.parse(input)
   sessionRecovery?.selection(parsed.taskId, parsed.projectId)
+})
+
+const agentSessionHistorySourceSchema = z.enum(['codex', 'claude'])
+const agentSessionImportSchema = z.strictObject({
+  filePath: z.string().min(1).max(4096),
+  agent: agentSessionHistorySourceSchema,
+})
+
+ipcMain.handle('session-history:scan', async event => {
+  assertBrowserSender(event)
+  return scanAgentSessionHistory()
+})
+
+ipcMain.handle('session-history:import', async (event, input: unknown) => {
+  assertBrowserSender(event)
+  const parsed = agentSessionImportSchema.parse(input)
+  const client = core
+  if (!client) throw new Error('core is not running')
+  const session = await loadSessionForImport(parsed.agent, parsed.filePath)
+  const projects = await client.request('project.list', {}) as Project[]
+  let project: Project | null = null
+  if (session.cwd) {
+    const resolvedCwd = path.resolve(session.cwd)
+    project = projects.find(candidate => path.resolve(candidate.path) === resolvedCwd) ?? null
+    if (!project) {
+      try {
+        if (statSync(session.cwd).isDirectory()) {
+          project = await client.request('project.create', {
+            name: path.basename(session.cwd) || session.cwd,
+            path: session.cwd,
+          }) as Project
+        }
+      } catch {
+        // A removed working directory still lets the transcript import as a projectless task.
+      }
+    }
+  }
+  const task = await client.request('task.import_history', {
+    project_id: project?.id ?? null,
+    title: session.title,
+    agent: session.agent,
+    messages: session.messages.map(message => ({
+      role: message.role,
+      text: message.text,
+      created_at: message.created_at,
+    })),
+  }) as Task
+  return { task, project }
 })
 
 ipcMain.handle('app:notification-preferences:set', (event, input: unknown) => {

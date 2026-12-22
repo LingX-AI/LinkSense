@@ -105,6 +105,21 @@ struct TaskCreate {
     title: String,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportedHistoryMessage {
+    role: String,
+    text: String,
+    created_at: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportTaskHistory {
+    project_id: Option<String>,
+    title: String,
+    agent: String,
+    messages: Vec<ImportedHistoryMessage>,
+}
+#[derive(Deserialize)]
 struct TaskRename {
     task_id: String,
     title: String,
@@ -324,6 +339,69 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 }
             }
             json!(store.create_task(p.project_id.as_deref(), &p.title)?)
+        }
+        "task.import_history" => {
+            let p: ImportTaskHistory = parse(params)?;
+            if !agents::is_known(&p.agent) {
+                return Err(RpcError::invalid_params("unknown agent"));
+            }
+            let title = p.title.trim();
+            if title.is_empty() || title.chars().count() > 240 {
+                return Err(RpcError::invalid_params("title is invalid"));
+            }
+            if p.messages.is_empty() || p.messages.len() > 2_000 {
+                return Err(RpcError::invalid_params("messages are invalid"));
+            }
+            if let Some(project_id) = p.project_id.as_deref() {
+                if store.get_project(project_id)?.is_none() {
+                    return Err(RpcError::invalid_params("unknown project_id"));
+                }
+            }
+            let mut total_chars = 0usize;
+            let mut imported = Vec::with_capacity(p.messages.len());
+            for message in p.messages {
+                if message.role != "user" && message.role != "assistant" {
+                    return Err(RpcError::invalid_params("message role is invalid"));
+                }
+                let text = message.text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let chars = text.chars().count();
+                total_chars = total_chars.saturating_add(chars);
+                if chars > 200_000 || total_chars > 2_000_000 {
+                    return Err(RpcError::invalid_params("transcript is too large"));
+                }
+                let created_at = match message.created_at.as_deref() {
+                    Some(value) => {
+                        if value.len() > 64 || chrono::DateTime::parse_from_rfc3339(value).is_err() {
+                            return Err(RpcError::invalid_params("message timestamp is invalid"));
+                        }
+                        value.to_string()
+                    }
+                    None => String::new(),
+                };
+                imported.push(crate::store::ImportedMessage {
+                    role: message.role,
+                    text: text.to_string(),
+                    created_at,
+                });
+            }
+            if imported.is_empty() {
+                return Err(RpcError::invalid_params("transcript is empty"));
+            }
+            // Fill missing timestamps in order so list ordering stays stable.
+            let fallback = chrono::Utc::now();
+            let imported_len = imported.len();
+            for (index, message) in imported.iter_mut().enumerate() {
+                if message.created_at.is_empty() {
+                    message.created_at = (fallback - chrono::Duration::milliseconds((imported_len - index) as i64))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                }
+            }
+            let task = store.create_task(p.project_id.as_deref(), title)?;
+            store.import_messages(&task.id, &p.agent, &imported)?;
+            json!(store.get_task(&task.id)?.unwrap_or(task))
         }
         "task.context" => {
             let p: TaskId = parse(params)?;

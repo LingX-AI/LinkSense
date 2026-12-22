@@ -124,6 +124,13 @@ pub struct SessionCheckpoint<'a> {
     pub id: &'a str,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedMessage {
+    pub role: String,
+    pub text: String,
+    pub created_at: String,
+}
+
 pub struct MessageCompletion<'a> {
     pub status: &'a str,
     pub duration_ms: i64,
@@ -797,6 +804,37 @@ impl Store {
         let encoded = serde_json::to_string(parts)?;
         self.with(|connection| persist_message(connection, &message, &encoded))?;
         Ok(message)
+    }
+
+    /// Import a transcript from a local CLI session as completed Messages. The rows
+    /// keep their original timestamps and are inserted in one transaction so a failed
+    /// import never leaves a half-populated task behind.
+    pub fn import_messages(
+        &self,
+        task_id: &str,
+        agent: &str,
+        messages: &[ImportedMessage],
+    ) -> Result<usize> {
+        let mut connection = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = connection.transaction()?;
+        for imported in messages {
+            let mut message = new_message(
+                task_id,
+                &imported.role,
+                Some(agent),
+                &[Part::Text {
+                    text: imported.text.clone(),
+                    meta: None,
+                    message_id: None,
+                }],
+                "done",
+            );
+            message.created_at = imported.created_at.clone();
+            let encoded = serde_json::to_string(&message.parts)?;
+            persist_message(&tx, &message, &encoded)?;
+        }
+        tx.commit()?;
+        Ok(messages.len())
     }
 
     pub fn active_tasks(&self) -> Result<Vec<String>> {
