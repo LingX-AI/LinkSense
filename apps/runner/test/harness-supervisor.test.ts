@@ -7,7 +7,11 @@ import {
   loadSupervisorSettingsFromEnv,
 } from "../src/controller/harness-supervisor.js";
 import type { HarnessBindingClientLike } from "../src/harness/binding-client.js";
-import { harnessSessionBindingSchema, type HarnessSessionBinding } from "@linksense/shared";
+import {
+  harnessSessionBindingSchema,
+  runtimeAiHarnessHeader,
+  type HarnessSessionBinding,
+} from "@linksense/shared";
 import type {
   DurableAiSdkAgent,
   DurableAiSdkSessionContext,
@@ -127,7 +131,12 @@ function createFakeAgent(options: {
   };
 }
 
-function setup(overrides: { binding?: HarnessSessionBinding; disposition?: "executable" | "unavailable"; failFirstCreate?: boolean } = {}) {
+function setup(overrides: {
+  binding?: HarnessSessionBinding;
+  disposition?: "executable" | "unavailable";
+  failFirstCreate?: boolean;
+  idleSessionTtlMs?: number;
+} = {}) {
   const binding = overrides.binding ?? createBinding();
   const events: string[] = [];
   const release = vi.fn(async () => {
@@ -155,10 +164,20 @@ function setup(overrides: { binding?: HarnessSessionBinding; disposition?: "exec
   };
   const fakeAgent = createFakeAgent({ failFirstCreate: overrides.failFirstCreate });
   const sandbox = createFakeSandbox();
-  const connectSandbox = vi.fn(async () => {
-    events.push("connect-sandbox");
-    return sandbox.sandbox;
-  });
+  const sandboxCloseCallbacks: Array<() => void> = [];
+  const connectSandbox = vi.fn(
+    async (
+      _sessionId: string,
+      _context: unknown,
+      _headers: Record<string, string>,
+      _endpoint: string,
+      onClose?: () => void,
+    ) => {
+      events.push("connect-sandbox");
+      if (onClose) sandboxCloseCallbacks.push(onClose);
+      return sandbox.sandbox;
+    },
+  );
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return {
     binding,
@@ -169,6 +188,7 @@ function setup(overrides: { binding?: HarnessSessionBinding; disposition?: "exec
     bindingClient,
     fakeAgent,
     sandbox,
+    sandboxCloseCallbacks,
     connectSandbox,
     logger,
     supervisorPromise: HarnessSupervisor.create({
@@ -190,6 +210,9 @@ function setup(overrides: { binding?: HarnessSessionBinding; disposition?: "exec
         return fakeAgent.agent;
       }),
       connectSandbox,
+      ...(overrides.idleSessionTtlMs === undefined
+        ? {}
+        : { idleSessionTtlMs: overrides.idleSessionTtlMs }),
     }),
   };
 }
@@ -305,16 +328,51 @@ describe("HarnessSupervisor", () => {
     await supervisor.close();
   });
 
-  it("blocks further startup after the first World session fails", async () => {
+  it("retries World startup after a transient first session failure", async () => {
     const context = setup({ failFirstCreate: true });
     const supervisor = await context.supervisorPromise;
     await expect(supervisor.openSession(openInput(context.binding))).rejects.toThrow(
       "world startup failed",
     );
-    await expect(
-      supervisor.openSession({ ...openInput(context.binding), ownerId: randomUUID() }),
-    ).rejects.toThrow("world startup failed");
-    expect(context.fakeAgent.createSession).toHaveBeenCalledTimes(1);
+    const opened = await supervisor.openSession(openInput(context.binding));
+    expect(opened).toEqual({
+      sessionId: context.binding.sessionId,
+      sandboxId: context.binding.sandboxId,
+      runId: "run-1",
+    });
+    expect(context.fakeAgent.createSession).toHaveBeenCalledTimes(2);
+    await supervisor.close();
+  });
+
+  it("releases a closed worker channel and reconnects with the same binding revision", async () => {
+    const context = setup();
+    const supervisor = await context.supervisorPromise;
+    await supervisor.openSession(openInput(context.binding));
+    const first = await context.fakeAgent.resolveContext(context.binding.sessionId);
+    expect(first?.gatewayBaseUrl).toBeDefined();
+    expect(context.connectSandbox).toHaveBeenCalledTimes(1);
+    expect(context.connectSandbox.mock.calls[0]?.[2][runtimeAiHarnessHeader]).toBe("ai-sdk");
+
+    context.sandboxCloseCallbacks[0]!();
+    await vi.waitFor(() => expect(context.release).toHaveBeenCalledTimes(1));
+    const second = await context.fakeAgent.resolveContext(context.binding.sessionId);
+    expect(second?.gatewayBaseUrl).toBeDefined();
+    expect(context.connectSandbox).toHaveBeenCalledTimes(2);
+    expect(context.connectSandbox.mock.calls[1]?.[2]["x-linksense-binding-revision"]).toBe("1");
+
+    await supervisor.close();
+    expect(context.release).toHaveBeenCalledTimes(2);
+  });
+
+  it("revokes idle session credentials and worker leases after drive completes", async () => {
+    const context = setup({ idleSessionTtlMs: 20 });
+    const supervisor = await context.supervisorPromise;
+    await supervisor.openSession(openInput(context.binding));
+    await context.fakeAgent.resolveContext(context.binding.sessionId);
+    await supervisor.drive(context.binding.sessionId);
+    await vi.waitFor(() => expect(context.release).toHaveBeenCalledTimes(1));
+    expect(await context.fakeAgent.resolveContext(context.binding.sessionId)).toBeUndefined();
+    expect(context.sandbox.destroy).toHaveBeenCalledTimes(1);
     await supervisor.close();
   });
 

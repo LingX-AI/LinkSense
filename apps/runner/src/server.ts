@@ -67,7 +67,7 @@ import {
 } from "@linksense/shared";
 
 import type { RunnerConfig } from "./config.js";
-import { attachHarnessSandboxChannel } from "./controller/harness-sandbox-channel.js";
+import { attachHarnessSandboxChannel, type HarnessSandboxChannelOptions } from "./controller/harness-sandbox-channel.js";
 import { createAgentPackageProbe } from "./agent-package-mount.js";
 import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
@@ -731,6 +731,10 @@ export function buildRunnerServer(
   publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
   harnessRuntimes: Partial<Record<AiHarnessKind, HarnessRuntime>> = {},
   modelGateway?: { readonly baseUrl: string },
+  sandboxChannelOptions?: Pick<
+    HarnessSandboxChannelOptions,
+    "processIdentity" | "runtimeEnvironmentForOwner"
+  >,
 ) {
   const alternatives = Object.values(harnessRuntimes);
   const alternativeProcessCount = () => alternatives.reduce((total, runtime) => total + runtime.size, 0);
@@ -745,6 +749,12 @@ export function buildRunnerServer(
     sharedSecret: config.LINKSENSE_RUNNER_SHARED_SECRET,
     workspaceManager,
     ...(modelGateway ? { modelGatewayBaseUrl: modelGateway.baseUrl } : {}),
+    ...(sandboxChannelOptions?.processIdentity
+      ? { processIdentity: sandboxChannelOptions.processIdentity }
+      : {}),
+    ...(sandboxChannelOptions?.runtimeEnvironmentForOwner
+      ? { runtimeEnvironmentForOwner: sandboxChannelOptions.runtimeEnvironmentForOwner }
+      : {}),
     logger: app.log,
   });
   app.addHook("onClose", async () => {

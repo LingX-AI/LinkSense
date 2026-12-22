@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -12,7 +12,7 @@ import {
   createHarnessGatewayProxy,
 } from "../src/controller/harness-sandbox-channel.js";
 import { ownerWorkerSecret } from "../src/controller/storage-key.js";
-import { runtimeServiceSessionHeader } from "@linksense/shared";
+import { runtimeAiHarnessHeader, runtimeServiceSessionHeader } from "@linksense/shared";
 
 type Cleanup = () => Promise<void>;
 const cleanups: Cleanup[] = [];
@@ -33,6 +33,114 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   }
   reader.releaseLock();
   return Buffer.concat(chunks).toString("utf8");
+}
+
+async function createChannelFixture(options: {
+  runtimeEnvironment?: Record<string, string>;
+} = {}) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-sandbox-channel-")));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, "home");
+  const workspace = path.join(home, "workspace");
+  await mkdir(workspace, { recursive: true });
+  const outsideDirectory = path.join(root, "outside-dir");
+  await mkdir(outsideDirectory, { recursive: true });
+  await writeFile(path.join(root, "outside.txt"), "owner data", "utf8");
+
+  const ownerId = randomUUID();
+  const conversationId = randomUUID();
+  let runtimeGeneration = randomUUID();
+  const projectionTurnId = randomUUID();
+  const serviceSessionId = randomUUID();
+  const sharedSecret = "s".repeat(40);
+  const owners = new Map<string, string>();
+  const workspaceManager = {
+    bindOwner(conversation: string, owner: string) {
+      owners.set(conversation, owner);
+    },
+    bindWorkspace() {},
+    ownerFor(conversation: string) {
+      const owner = owners.get(conversation);
+      if (!owner) throw new Error("owner not bound");
+      return owner;
+    },
+    pathsFor() {
+      return {
+        home,
+        ownerControl: path.join(root, "control"),
+        control: path.join(root, "control", conversationId),
+        taskControl: path.join(root, "control", conversationId),
+        workspace,
+        codexHome: path.join(home, ".codex"),
+      };
+    },
+    readRuntimeGeneration: async () => runtimeGeneration,
+    restoreWorkspaceBinding: async () => undefined,
+  };
+  const server = createServer((_request, response) => {
+    response.writeHead(404);
+    response.end();
+  });
+  const channel = attachHarnessSandboxChannel(server, {
+    sharedSecret,
+    workspaceManager: workspaceManager as never,
+    ...(options.runtimeEnvironment
+      ? { runtimeEnvironmentForOwner: async () => options.runtimeEnvironment! }
+      : {}),
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(async () => {
+    await channel.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const serverAddress = server.address();
+  if (!serverAddress || typeof serverAddress === "string") throw new Error("no server port");
+  const endpoint = `http://127.0.0.1:${serverAddress.port}`;
+  const headers = (revision = 1, overrides: Record<string, string> = {}) => ({
+    authorization: `Bearer ${ownerWorkerSecret(ownerId, sharedSecret, serviceSessionId)}`,
+    "x-linksense-owner-id": ownerId,
+    "x-linksense-conversation-id": conversationId,
+    "x-linksense-runtime-generation": runtimeGeneration,
+    "x-linksense-projection-turn-id": projectionTurnId,
+    "x-linksense-binding-revision": String(revision),
+    [runtimeAiHarnessHeader]: "ai-sdk",
+    [runtimeServiceSessionHeader]: serviceSessionId,
+    ...overrides,
+  });
+  return {
+    root,
+    home,
+    workspace,
+    outsideDirectory,
+    ownerId,
+    conversationId,
+    projectionTurnId,
+    serviceSessionId,
+    endpoint,
+    headers,
+    rotateGeneration() {
+      runtimeGeneration = randomUUID();
+    },
+    async connect(revision = 1, overrides: Record<string, string> = {}) {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        try {
+          const sandbox = await HarnessWorkerSandbox.connect(
+            endpoint,
+            headers(revision, overrides),
+            { sessionId: `session-${randomUUID()}` },
+          );
+          cleanups.push(() => sandbox.destroy());
+          return sandbox;
+        } catch (error) {
+          lastError = error;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+      throw lastError;
+    },
+  };
 }
 
 describe("harness worker sandbox channel", () => {
@@ -124,6 +232,7 @@ describe("harness worker sandbox channel", () => {
       "x-linksense-runtime-generation": runtimeGeneration,
       "x-linksense-projection-turn-id": projectionTurnId,
       "x-linksense-binding-revision": String(revision),
+      [runtimeAiHarnessHeader]: "ai-sdk",
       [runtimeServiceSessionHeader]: serviceSessionId,
       ...overrides,
     });
@@ -206,4 +315,78 @@ describe("harness worker sandbox channel", () => {
     });
     expect(redirect.status).toBe(302);
   }, 15_000);
+  it("rejects symlink escapes, strips Worker secrets and accepts new generation/harness revisions", async () => {
+    const previousSecret = process.env.LINKSENSE_RUNNER_SHARED_SECRET;
+    const previousLeak = process.env.LINKSENSE_SANDBOX_TEST_LEAK;
+    process.env.LINKSENSE_RUNNER_SHARED_SECRET = "worker-secret-value";
+    process.env.LINKSENSE_SANDBOX_TEST_LEAK = "process-secret-value";
+    cleanups.push(async () => {
+      if (previousSecret === undefined) delete process.env.LINKSENSE_RUNNER_SHARED_SECRET;
+      else process.env.LINKSENSE_RUNNER_SHARED_SECRET = previousSecret;
+      if (previousLeak === undefined) delete process.env.LINKSENSE_SANDBOX_TEST_LEAK;
+      else process.env.LINKSENSE_SANDBOX_TEST_LEAK = previousLeak;
+    });
+    const fixture = await createChannelFixture({
+      runtimeEnvironment: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        LINKSENSE_USER_PYTHON_ROOT: "/safe-runtime",
+      },
+    });
+    const sandbox = await fixture.connect();
+    await symlink(path.join(fixture.root, "outside.txt"), path.join(fixture.workspace, "outside-link"));
+    await symlink(fixture.root, path.join(fixture.workspace, "escape-dir"));
+    await expect(sandbox.readTextFile({ path: "outside-link" })).rejects.toThrow(/symbolic links/u);
+    await expect(
+      sandbox.writeTextFile({ path: "escape-dir/pwned.txt", content: "nope" }),
+    ).rejects.toThrow(/symbolic links/u);
+
+    const child = await sandbox.spawn({
+      command:
+        'printf \'%s|%s|%s|%s|%s\' "${LINKSENSE_RUNNER_SHARED_SECRET-}" "${LINKSENSE_SANDBOX_TEST_LEAK-}" "$LINKSENSE_USER_PYTHON_ROOT" "$SANDBOX_EXPLICIT" "$HOME"',
+      env: { SANDBOX_EXPLICIT: "ok" },
+    });
+    const [stdout, stderr, exit] = await Promise.all([
+      readAll(child.stdout),
+      readAll(child.stderr),
+      child.wait(),
+    ]);
+    expect(stderr).toBe("");
+    expect(exit.exitCode).toBe(0);
+    expect(stdout).toBe(`||/safe-runtime|ok|${fixture.home}`);
+
+    await sandbox.destroy();
+    const reconnected = await fixture.connect(1);
+    expect(await reconnected.stat({ path: "." })).not.toBeNull();
+
+    fixture.rotateGeneration();
+    const nextGeneration = await fixture.connect(1);
+    expect(await nextGeneration.stat({ path: "." })).not.toBeNull();
+
+    const codex = await fixture.connect(1, { [runtimeAiHarnessHeader]: "codex" });
+    expect(await codex.stat({ path: "." })).not.toBeNull();
+  }, 15_000);
+
+  it("returns protocol errors instead of dropping the socket for oversized files and gateway requests", async () => {
+    const fixture = await createChannelFixture();
+    const sandbox = await fixture.connect();
+    const tooLarge = 8 * 1024 * 1024 + 1;
+    await writeFile(path.join(fixture.workspace, "large.bin"), Buffer.alloc(tooLarge));
+    await expect(sandbox.readBinaryFile({ path: "large.bin" })).rejects.toThrow(
+      /exceeds channel limit/u,
+    );
+    await expect(
+      sandbox.writeBinaryFile({ path: "large-write.bin", content: new Uint8Array(tooLarge) }),
+    ).rejects.toThrow(/exceeds channel limit/u);
+    await expect(
+      sandbox.gatewayRequest({
+        path: "/v1/chat/completions",
+        headers: {},
+        body: new Uint8Array(tooLarge),
+        onHead() {},
+        onChunk() {},
+      }),
+    ).rejects.toThrow(/too large/u);
+    expect((await sandbox.stat({ path: "large.bin" }))?.type).toBe("file");
+  }, 15_000);
+
 });

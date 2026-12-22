@@ -1,6 +1,7 @@
 import { createWorld, migrateDatabase } from "@workflow/world-postgres";
 import {
   aiHarnessKindSchema,
+  runtimeAiHarnessHeader,
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
@@ -102,7 +103,10 @@ export type HarnessSupervisorOptions = {
     context: RegisteredHarnessSession,
     headers: Record<string, string>,
     endpoint: string,
+    onClose?: () => void,
   ) => Promise<HarnessWorkerSandbox>;
+  /** Idle time after a driven turn before revoking session credentials and lease; 0 disables. */
+  idleSessionTtlMs?: number;
 };
 
 export type OpenHarnessSessionInput = Omit<
@@ -171,13 +175,21 @@ export type RegisteredHarnessSession = {
 };
 
 type SandboxHandle = {
-  sandbox?: HarnessWorkerSandbox;
-  proxy?: { baseUrl: string; close(): Promise<void> };
-  release?: () => Promise<void>;
+  sandbox?: HarnessWorkerSandbox | undefined;
+  proxy?: { baseUrl: string; close(): Promise<void> } | undefined;
+  release?: (() => Promise<void>) | undefined;
   opening?: Promise<HarnessWorkerSandbox> | undefined;
 };
 
 type HarnessSession = Awaited<ReturnType<DurableAiSdkAgent["createSession"]>>;
+
+function onceAsync(operation: () => Promise<void>): () => Promise<void> {
+  let pending: Promise<void> | undefined;
+  return () => {
+    pending ??= Promise.resolve().then(operation);
+    return pending;
+  };
+}
 
 /**
  * Single long-lived durable harness Supervisor owned by the trusted
@@ -194,11 +206,13 @@ export class HarnessSupervisor {
   private readonly agents = new Map<DurableV2HarnessKind, DurableHarnessAgent>();
   private readonly world: DurableHarnessWorld;
   private readonly connectSandbox: NonNullable<HarnessSupervisorOptions["connectSandbox"]>;
+  private readonly idleSessionTtlMs: number;
   private readonly contexts = new Map<string, RegisteredHarnessSession>();
   private readonly sandboxes = new Map<string, SandboxHandle>();
+  private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private sessions = new Map<string, { agent: DurableHarnessAgent; session: HarnessSession }>();
-  private startup: Promise<void> | undefined;
-  private startupError: unknown;
+  private startup: Promise<HarnessSession> | undefined;
+  private worldStarted = false;
   private closed = false;
   private closing: Promise<void> | undefined;
 
@@ -213,14 +227,13 @@ export class HarnessSupervisor {
     this.sharedSecret = options.sharedSecret;
     this.settings = settings;
     this.world = world;
+    this.idleSessionTtlMs = options.idleSessionTtlMs ?? 5 * 60_000;
     this.connectSandbox =
       options.connectSandbox ??
-      ((sessionId, context, headers, endpoint) =>
+      ((sessionId, _context, headers, endpoint, onClose) =>
         HarnessWorkerSandbox.connect(endpoint, headers, {
           sessionId,
-          onClose: () => {
-            this.logger.warn({ sessionId }, "harness worker sandbox channel closed");
-          },
+          ...(onClose ? { onClose } : {}),
         }));
     if (options.createAgent) {
       this.agents.set(
@@ -321,7 +334,6 @@ export class HarnessSupervisor {
     runId: string;
   }> {
     if (this.closed) throw new HarnessSupervisorShutdownError();
-    if (this.startupError) throw this.startupError;
     const harness = aiHarnessKindSchema.parse(input.harness);
     if (harness === "dsh" || !this.agents.has(harness)) {
       throw new HarnessSupervisorUnavailableError("unavailable", "harness_not_supported");
@@ -382,7 +394,21 @@ export class HarnessSupervisor {
       ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
       deploymentId: binding.deploymentId,
     };
+    const existing = this.contexts.get(context.sessionId);
+    if (
+      existing &&
+      (existing.ownerId !== context.ownerId ||
+        existing.conversationId !== context.conversationId ||
+        existing.runtimeGeneration !== context.runtimeGeneration ||
+        existing.harness !== context.harness ||
+        existing.projectionTurnId !== context.projectionTurnId ||
+        existing.bindingRevision !== context.bindingRevision ||
+        existing.serviceSessionId !== context.serviceSessionId)
+    ) {
+      await this.revokeSession(context.sessionId);
+    }
     if (this.closed) throw new HarnessSupervisorShutdownError();
+    this.clearIdleTimer(context.sessionId);
     this.contexts.set(context.sessionId, context);
     const sessionOptions = {
       sessionId: context.sessionId,
@@ -403,6 +429,7 @@ export class HarnessSupervisor {
       };
     } catch (error) {
       this.contexts.delete(context.sessionId);
+      this.clearIdleTimer(context.sessionId);
       throw error;
     }
   }
@@ -415,17 +442,25 @@ export class HarnessSupervisor {
       runId?: string;
     },
   ): Promise<HarnessSession> {
-    if (this.startupError) throw this.startupError;
+    if (this.worldStarted) return await agent.createSession(sessionOptions);
     if (this.startup) {
-      await this.startup;
-      if (this.startupError) throw this.startupError;
-      return await agent.createSession(sessionOptions);
+      const shared = this.startup;
+      try {
+        await shared;
+      } catch {
+        if (this.startup === shared) this.startup = undefined;
+      }
+      if (this.worldStarted) return await agent.createSession(sessionOptions);
     }
     const first = agent.createSession(sessionOptions);
-    this.startup = first.then(
-      () => undefined,
+    let marker!: Promise<HarnessSession>;
+    marker = first.then(
+      (session) => {
+        this.worldStarted = true;
+        return session;
+      },
       (error: unknown) => {
-        this.startupError = error;
+        if (this.startup === marker) this.startup = undefined;
         this.logger.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
           "durable harness world startup failed",
@@ -433,7 +468,8 @@ export class HarnessSupervisor {
         throw error;
       },
     );
-    this.startup.catch(() => undefined);
+    this.startup = marker;
+    marker.catch(() => undefined);
     return await first;
   }
 
@@ -474,62 +510,103 @@ export class HarnessSupervisor {
     context: RegisteredHarnessSession,
   ): Promise<HarnessWorkerSandbox> {
     if (this.closed) throw new HarnessSupervisorShutdownError();
-    let handle = this.sandboxes.get(context.sessionId);
-    if (!handle) {
-      handle = {};
-      this.sandboxes.set(context.sessionId, handle);
-    }
-    if (handle.sandbox) return handle.sandbox;
-    if (handle.opening) return await handle.opening;
+    const existing = this.sandboxes.get(context.sessionId);
+    if (existing?.sandbox) return existing.sandbox;
+    if (existing?.opening) return await existing.opening;
+    const handle: SandboxHandle = {};
+    this.sandboxes.set(context.sessionId, handle);
     const opening = (async (): Promise<HarnessWorkerSandbox> => {
       const endpoint = await this.openWorkerEndpoint(
         context.ownerId,
         context.serviceSessionId,
       );
-      handle!.release = endpoint.release;
-      const headers: Record<string, string> = {
-        authorization: `Bearer ${ownerWorkerSecret(
-          context.ownerId,
-          this.sharedSecret,
-          context.serviceSessionId,
-        )}`,
-        "x-linksense-owner-id": context.ownerId,
-        "x-linksense-conversation-id": context.conversationId,
-        "x-linksense-runtime-generation": context.runtimeGeneration,
-        "x-linksense-projection-turn-id": context.projectionTurnId,
-        "x-linksense-binding-revision": String(context.bindingRevision),
-      };
-      if (context.serviceSessionId) {
-        headers[runtimeServiceSessionHeader] = context.serviceSessionId;
-      }
-      if (context.workspace) {
-        headers[runtimeWorkspaceHeader] = context.workspace;
-      }
-      let sandbox: HarnessWorkerSandbox;
+      const release = onceAsync(endpoint.release);
+      handle.release = release;
+      let sandbox: HarnessWorkerSandbox | undefined;
+      let proxy: { baseUrl: string; close(): Promise<void> } | undefined;
       try {
+        const headers: Record<string, string> = {
+          authorization: `Bearer ${ownerWorkerSecret(
+            context.ownerId,
+            this.sharedSecret,
+            context.serviceSessionId,
+          )}`,
+          "x-linksense-owner-id": context.ownerId,
+          "x-linksense-conversation-id": context.conversationId,
+          "x-linksense-runtime-generation": context.runtimeGeneration,
+          "x-linksense-projection-turn-id": context.projectionTurnId,
+          "x-linksense-binding-revision": String(context.bindingRevision),
+          [runtimeAiHarnessHeader]: context.harness,
+        };
+        if (context.serviceSessionId) {
+          headers[runtimeServiceSessionHeader] = context.serviceSessionId;
+        }
+        if (context.workspace) {
+          headers[runtimeWorkspaceHeader] = context.workspace;
+        }
         sandbox = await this.connectSandbox(
           context.sessionId,
           context,
           headers,
           endpoint.endpoint,
+          () => this.handleSandboxClosed(context.sessionId, handle),
         );
+        if (this.sandboxes.get(context.sessionId) !== handle) {
+          throw new Error("worker sandbox channel was released while connecting");
+        }
+        proxy = await createHarnessGatewayProxy(sandbox);
+        if (this.sandboxes.get(context.sessionId) !== handle) {
+          throw new Error("worker sandbox channel was released while connecting");
+        }
+        handle.sandbox = sandbox;
+        handle.proxy = proxy;
+        return sandbox;
       } catch (error) {
-        await endpoint.release();
+        if (this.sandboxes.get(context.sessionId) === handle) {
+          this.sandboxes.delete(context.sessionId);
+        }
+        if (handle.release === release) handle.release = undefined;
+        handle.sandbox = undefined;
+        handle.proxy = undefined;
+        await Promise.allSettled([proxy?.close(), sandbox?.destroy(), release()]);
         throw error;
       }
-      handle!.sandbox = sandbox;
-      const proxy = await createHarnessGatewayProxy(sandbox);
-      handle!.proxy = proxy;
-      return sandbox;
     })();
     handle.opening = opening;
     try {
       return await opening;
     } catch (error) {
-      this.sandboxes.delete(context.sessionId);
+      if (this.sandboxes.get(context.sessionId) === handle) {
+        this.sandboxes.delete(context.sessionId);
+      }
       throw error;
     } finally {
       handle.opening = undefined;
+    }
+  }
+
+  private handleSandboxClosed(sessionId: string, handle: SandboxHandle): void {
+    if (this.sandboxes.get(sessionId) !== handle) return;
+    this.logger.warn({ sessionId }, "harness worker sandbox channel closed");
+    this.sandboxes.delete(sessionId);
+    void this.disposeSandboxHandle(handle);
+  }
+
+  private async disposeSandboxHandle(handle: SandboxHandle): Promise<void> {
+    const proxy = handle.proxy;
+    const sandbox = handle.sandbox;
+    const release = handle.release;
+    handle.proxy = undefined;
+    handle.sandbox = undefined;
+    handle.release = undefined;
+    const results = await Promise.allSettled([proxy?.close(), sandbox?.destroy(), release?.()]);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        this.logger.warn(
+          { errorClass: result.reason instanceof Error ? result.reason.name : "unknown" },
+          "harness sandbox cleanup failed",
+        );
+      }
     }
   }
 
@@ -580,24 +657,34 @@ export class HarnessSupervisor {
     abortSignal?: AbortSignal;
   }): Promise<{ submissionId: string }> {
     const { agent, session } = this.requireSession(input.sessionId);
-    const result = await agent.prompt({
-      session,
-      prompt: input.prompt,
-      options: { sessionId: input.sessionId },
-      ...(input.submissionId === undefined
-        ? {}
-        : { submissionId: input.submissionId }),
-      ...(input.abortSignal === undefined ? {} : { abortSignal: input.abortSignal }),
-    });
-    return { submissionId: result.submissionId };
+    this.clearIdleTimer(input.sessionId);
+    try {
+      const result = await agent.prompt({
+        session,
+        prompt: input.prompt,
+        options: { sessionId: input.sessionId },
+        ...(input.submissionId === undefined
+          ? {}
+          : { submissionId: input.submissionId }),
+        ...(input.abortSignal === undefined ? {} : { abortSignal: input.abortSignal }),
+      });
+      return { submissionId: result.submissionId };
+    } finally {
+      this.scheduleIdleRevoke(input.sessionId);
+    }
   }
 
   async drive(sessionId: string, abortSignal?: AbortSignal) {
     const { agent, session } = this.requireSession(sessionId);
-    return await agent.drive({
-      session,
-      ...(abortSignal === undefined ? {} : { abortSignal }),
-    });
+    this.clearIdleTimer(sessionId);
+    try {
+      return await agent.drive({
+        session,
+        ...(abortSignal === undefined ? {} : { abortSignal }),
+      });
+    } finally {
+      this.scheduleIdleRevoke(sessionId);
+    }
   }
 
   readStream(
@@ -611,19 +698,46 @@ export class HarnessSupervisor {
     });
   }
 
+  private clearIdleTimer(sessionId: string): void {
+    const timer = this.idleTimers.get(sessionId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.idleTimers.delete(sessionId);
+  }
+
+  private scheduleIdleRevoke(sessionId: string): void {
+    this.clearIdleTimer(sessionId);
+    if (this.closed || this.idleSessionTtlMs <= 0) return;
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(sessionId);
+      if (this.closed) return;
+      void this.revokeSession(sessionId).catch((error: unknown) => {
+        this.logger.warn(
+          { sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable harness idle session cleanup failed",
+        );
+      });
+    }, this.idleSessionTtlMs);
+    timer.unref?.();
+    this.idleTimers.set(sessionId, timer);
+  }
+
   /** Revokes one session's credentials and channel; does not cancel its run. */
   async revokeSession(sessionId: string): Promise<void> {
+    this.clearIdleTimer(sessionId);
     this.contexts.delete(sessionId);
     this.sessions.delete(sessionId);
     const handle = this.sandboxes.get(sessionId);
     this.sandboxes.delete(sessionId);
     if (!handle) return;
-    await Promise.allSettled([
-      handle.proxy?.close(),
-      handle.sandbox?.destroy(),
-      handle.opening?.then((sandbox) => sandbox.destroy()),
-    ]);
-    await handle.release?.();
+    const opening = handle.opening;
+    await this.disposeSandboxHandle(handle);
+    if (opening) {
+      void opening.then(
+        (sandbox) => sandbox.destroy().catch(() => undefined),
+        () => undefined,
+      );
+    }
   }
 
   private requireSession(sessionId: string): { agent: DurableHarnessAgent; session: HarnessSession } {
@@ -644,8 +758,10 @@ export class HarnessSupervisor {
     if (this.closing) return this.closing;
     this.closing = (async () => {
       this.closed = true;
+      for (const timer of this.idleTimers.values()) clearTimeout(timer);
+      this.idleTimers.clear();
       const sessionIds = Array.from(
-        new Set([...this.contexts.keys(), ...this.sandboxes.keys()]),
+        new Set([...this.contexts.keys(), ...this.sandboxes.keys(), ...this.sessions.keys()]),
       );
       for (const sessionId of sessionIds) {
         await this.revokeSession(sessionId);

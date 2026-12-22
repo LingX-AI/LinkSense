@@ -554,6 +554,11 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
     eventSink,
     Object.fromEntries(harnessEntries),
     modelGateway,
+    {
+      ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
+      runtimeEnvironmentForOwner: async (ownerId) =>
+        (await ensureUserRuntime(ownerId)).environment,
+    },
   )
   installSignalHandlers(logger, async () => {
     // Trigger native cancellation immediately, including blocked HTTP starts.
