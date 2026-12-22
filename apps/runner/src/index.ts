@@ -213,6 +213,10 @@ async function startController(config: RunnerConfig): Promise<void> {
     workers,
     runtime,
     () => durableHarness,
+    {
+      getSupervisor: () => (durableHarness.status === "ready" ? supervisor : undefined),
+      logger,
+    },
   )
   installSignalHandlers(logger, async () => {
     supervisorStopped = true

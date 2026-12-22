@@ -7,7 +7,7 @@ import { WebSearchRequestError } from "./web-search-error.js";
 import { registerPublicKnowledgeRuntime } from "./public-knowledge/routes.js";
 import type { RunnerEventSink } from "./event-sink.js";
 import { MICROSOFT_CONNECTION_BODY_LIMIT } from "@linksense/shared";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
 import { WebSiteRequestError } from "./web-site-error.js";
 import { constants } from "node:fs";
@@ -95,13 +95,16 @@ import {
   ConversationRuntimeActiveError,
   type AppServerProcessPool,
 } from "./process-pool.js";
-import type { HarnessRuntime } from "./harness/runtime.js";
+import type { HarnessRuntime, HarnessStartInput } from "./harness/runtime.js";
 import {
   HarnessAttachmentBoundaryError,
   HarnessPromptTooLargeError,
   HarnessSkillUnavailableError,
 } from "./harness/runtime.js";
 import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
+import type { ModelGatewayRuntime, ModelGatewayLease } from "./model-gateway/model-gateway.js";
+import { createCoreServiceServer } from "./mcp/core-service-server-factory.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
 import type {
@@ -730,7 +733,7 @@ export function buildRunnerServer(
   userProcessCount: () => Promise<number> = async () => 0,
   publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
   harnessRuntimes: Partial<Record<AiHarnessKind, HarnessRuntime>> = {},
-  modelGateway?: { readonly baseUrl: string },
+  modelGateway?: { readonly baseUrl: string; readonly issueLease?: ModelGatewayRuntime["issueLease"] },
   sandboxChannelOptions?: Pick<
     HarnessSandboxChannelOptions,
     "processIdentity" | "runtimeEnvironmentForOwner"
@@ -2177,6 +2180,235 @@ export function buildRunnerServer(
     },
   );
 
+  type DurableLeaseEntry = {
+    lease: ModelGatewayLease;
+    conversationId: string;
+    projectionTurnId: string;
+    harness: AiHarnessKind;
+    expiry: ReturnType<typeof setTimeout>;
+  };
+  const durableLeases = new Map<string, DurableLeaseEntry>();
+  const releaseDurableLeaseEntry = (leaseId: string) => {
+    const entry = durableLeases.get(leaseId);
+    if (!entry) return;
+    clearTimeout(entry.expiry);
+    durableLeases.delete(leaseId);
+    try {
+      entry.lease.release();
+    } catch {
+      // lease expiration cleanup is best effort
+    }
+  };
+  const releaseDurableLeases = (
+    conversationId: string,
+    projectionTurnId: string,
+    harness: AiHarnessKind,
+    leaseId?: string,
+  ) => {
+    for (const [id, entry] of durableLeases) {
+      if (leaseId !== undefined && id !== leaseId) continue;
+      if (entry.conversationId !== conversationId ||
+          entry.projectionTurnId !== projectionTurnId ||
+          entry.harness !== harness) continue;
+      releaseDurableLeaseEntry(id);
+    }
+  };
+  app.addHook("onClose", async () => {
+    for (const id of [...durableLeases.keys()]) releaseDurableLeaseEntry(id);
+  });
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/conversations/:conversationId/turns/durable/prepare",
+    async (request, reply) => {
+      const conversationId = uuid.parse(request.params.conversationId);
+      const parsed = startTurnBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      const body = parsed.data;
+      if (body.harness !== harnessForRequest(request)) {
+        return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+      }
+      const harnessRuntime = harnessRuntimes[body.harness];
+      if (!harnessRuntime || !modelGateway?.issueLease || !publicEventSink) {
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      let prepared: Awaited<ReturnType<HarnessRuntime["prepareDurableTurn"]>>;
+      try {
+        prepared = await harnessRuntime.prepareDurableTurn(buildHarnessStartInput(conversationId, body));
+      } catch (error) {
+        if (
+          error instanceof HarnessPromptTooLargeError ||
+          error instanceof HarnessAttachmentBoundaryError ||
+          error instanceof HarnessSkillUnavailableError
+        ) {
+          return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+        }
+        if (error instanceof StartOperationRuntimeGenerationMismatchError) {
+          return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
+        }
+        if (error instanceof ConversationRuntimeActiveError) {
+          return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+        }
+        request.log.error(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable harness turn preparation failed",
+        );
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      releaseDurableLeases(conversationId, body.projectionTurnId, body.harness);
+      const leaseId = randomUUID();
+      const base = {
+        harness: body.harness,
+        turnId: body.projectionTurnId,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+      };
+      let lease: ModelGatewayLease;
+      try {
+        lease = modelGateway.issueLease({
+          conversationId,
+          ownerId: body.ownerId,
+          model: body.model,
+          revision: body.modelProvider.revision,
+          upstreamBaseUrl: body.modelProvider.baseUrl,
+          protocolMode: body.modelProvider.protocolMode,
+          apiKey: body.modelProvider.apiKey,
+          pricing: body.modelProvider.pricing ?? {
+            input_price_per_million: "0",
+            cached_input_price_per_million: "0",
+            output_price_per_million: "0",
+          },
+          supportsImageInput: body.modelProvider.supportsImageInput,
+          ...(body.harness === "claude"
+            ? { harness: body.harness, reasoningEffort: body.reasoningEffort }
+            : body.harness === "codex"
+              ? { harness: body.harness }
+              : {}),
+          toolPolicy: body.collaborationMode === "plan" ? "harness-plan" : "harness-builtin",
+          ...(body.modelProvider.privacyMasking
+            ? { privacyMasking: body.modelProvider.privacyMasking }
+            : {}),
+          onHarnessUsage: async (payload) => {
+            await publicEventSink.publishBatch(conversationId, [{
+              ...base,
+              eventType: "linksense/harness/usage",
+              visibility: "internal_sanitized",
+              payload,
+            }]);
+          },
+        });
+      } catch (error) {
+        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+        request.log.error(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable harness model lease issue failed",
+        );
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      lease.setTurnCorrelation({
+        turnId: body.projectionTurnId,
+        codexTurnId: null,
+        modelTransitionNonce: null,
+      });
+      const expiry = setTimeout(() => {
+        if (!durableLeases.has(leaseId)) return;
+        releaseDurableLeaseEntry(leaseId);
+        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+      }, 30 * 60_000);
+      expiry.unref?.();
+      durableLeases.set(leaseId, {
+        lease,
+        conversationId,
+        projectionTurnId: body.projectionTurnId,
+        harness: body.harness,
+        expiry,
+      });
+      const host = request.headers.host;
+      if (!host) {
+        releaseDurableLeases(conversationId, body.projectionTurnId, body.harness, leaseId);
+        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      return reply.header("cache-control", "no-store").send({
+        ...prepared,
+        mcpServerUrl: `http://${host}/conversations/${conversationId}/internal/durable/mcp/${body.projectionTurnId}`,
+        gatewayLeaseId: leaseId,
+        gatewayToken: lease.token,
+      });
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/conversations/:conversationId/turns/durable/release",
+    async (request, reply) => {
+      const conversationId = uuid.parse(request.params.conversationId);
+      const parsed = z.strictObject({
+        projectionTurnId: uuid,
+        gatewayLeaseId: uuid.optional(),
+      }).safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      const harness = harnessForRequest(request);
+      harnessRuntimes[harness]?.releaseDurableTurn(conversationId, parsed.data.projectionTurnId);
+      releaseDurableLeases(
+        conversationId,
+        parsed.data.projectionTurnId,
+        harness,
+        parsed.data.gatewayLeaseId,
+      );
+      return { released: true };
+    },
+  );
+
+  app.route<{ Params: { conversationId: string; projectionTurnId: string } }>({
+    method: ["GET", "POST", "DELETE"],
+    url: "/conversations/:conversationId/internal/durable/mcp/:projectionTurnId",
+    handler: async (request, reply) => {
+      if (request.method !== "POST") {
+        return reply.code(405).header("allow", "POST").send();
+      }
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const projectionTurnId = uuid.safeParse(request.params.projectionTurnId);
+      if (!conversationId.success || !projectionTurnId.success) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const harness = harnessForRequest(request);
+      const environment = harnessRuntimes[harness]?.durableCoreToolEnvironment(
+        conversationId.data,
+        projectionTurnId.data,
+      );
+      if (!environment) {
+        return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      }
+      const server = createCoreServiceServer(environment, {
+        includeDefaultCatalog:
+          harness === "codex" && environment.LINKSENSE_COLLABORATION_MODE === "plan",
+      });
+      const transport = new StreamableHTTPServerTransport({
+        enableJsonResponse: true,
+      });
+      await server.connect(transport);
+      reply.hijack();
+      const cleanup = () => {
+        void server.close().catch(() => undefined);
+      };
+      reply.raw.once("close", cleanup);
+      try {
+        await transport.handleRequest(request.raw, reply.raw, request.body);
+      } catch (error) {
+        cleanup();
+        request.log.warn(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable core MCP request failed",
+        );
+        if (!reply.raw.headersSent) {
+          reply.raw.statusCode = 500;
+          reply.raw.setHeader("content-type", "application/json");
+          reply.raw.end(JSON.stringify({ error: "MCP_REQUEST_FAILED" }));
+        } else if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+      }
+    },
+  });
+
   app.post<{ Params: { conversationId: string } }>(
     "/conversations/:conversationId/harness/status",
     async (request, reply) => {
@@ -2395,7 +2627,71 @@ function parseOwnerIdHeader(
   return parsed.success ? parsed.data : null;
 }
 
-function projectStartOperation(state: StartOperationState) {
+function buildHarnessStartInput(
+  conversationId: string,
+  body: z.infer<typeof startTurnBodySchema>,
+): HarnessStartInput {
+  return {
+    conversationId,
+    operationKind: body.operationKind,
+    projectionTurnId: body.projectionTurnId,
+    ownerId: body.ownerId,
+    expectedRuntimeGeneration: body.expectedRuntimeGeneration,
+    appServerProcessLimit: body.appServerProcessLimit,
+    text: body.context.userInput,
+    ...(body.context.conversationHistory === undefined
+      ? {}
+      : { conversationHistory: body.context.conversationHistory }),
+    ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
+    ...(body.context.automationExecution ? { automationExecution: true } : {}),
+    ...(body.context.officeSelectionContext === undefined
+      ? {}
+      : { officeSelectionContext: body.context.officeSelectionContext }),
+    collaborationMode: body.collaborationMode,
+    ...(body.goal === undefined
+      ? {}
+      : {
+          goal: {
+            objective: body.goal.objective,
+            ...(body.goal.tokenBudget === undefined ? {} : { tokenBudget: body.goal.tokenBudget }),
+          },
+        }),
+    ...(body.context.approvedPlanText === undefined
+      ? {}
+      : { approvedPlanText: body.context.approvedPlanText }),
+    ...(body.context.applicationInstructions === undefined
+      ? {}
+      : { applicationInstructions: body.context.applicationInstructions }),
+    ...(body.context.attachments.length === 0
+      ? {}
+      : { attachments: body.context.attachments }),
+    ...(body.context.selectedKnowledgeBases === undefined
+      ? {}
+      : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
+    ...(body.context.prioritySkills.length === 0
+      ? {}
+      : { prioritySkills: body.context.prioritySkills }),
+    model: body.model,
+    reasoningEffort: body.reasoningEffort,
+    modelProvider: {
+      revision: body.modelProvider.revision,
+      baseUrl: body.modelProvider.baseUrl,
+      protocolMode: body.modelProvider.protocolMode,
+      apiKey: body.modelProvider.apiKey,
+      ...(body.modelProvider.pricing ? { pricing: body.modelProvider.pricing } : {}),
+      ...(body.modelProvider.modelContextWindow === undefined
+        ? {} : { modelContextWindow: body.modelProvider.modelContextWindow }),
+      ...(body.modelProvider.modelAutoCompactTokenLimit === undefined
+        ? {} : { modelAutoCompactTokenLimit: body.modelProvider.modelAutoCompactTokenLimit }),
+      ...(body.modelProvider.supportsImageInput === undefined
+        ? {} : { supportsImageInput: body.modelProvider.supportsImageInput }),
+      ...(body.modelProvider.privacyMasking
+        ? { privacyMasking: body.modelProvider.privacyMasking } : {}),
+    },
+  };
+}
+
+export function projectStartOperation(state: StartOperationState) {
   return {
     conversationId: state.conversationId,
     projectionTurnId: state.projectionTurnId,
@@ -2407,7 +2703,7 @@ function projectStartOperation(state: StartOperationState) {
   };
 }
 
-function projectSteerOperation(
+export function projectSteerOperation(
   state: SteerOperationState | AlternativeSteerOperationState,
 ) {
   return {

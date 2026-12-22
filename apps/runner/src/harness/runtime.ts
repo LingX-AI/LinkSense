@@ -94,7 +94,7 @@ const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
 const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 
-type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
+export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
   text: string;
@@ -277,6 +277,14 @@ async function validateHarnessAttachments(home: string, attachments: NonNullable
   }
 }
 
+type DurableTurnAuthorization = {
+  turnId: string;
+  runtimeGeneration: string;
+  collaborationMode: StartTurnInput["collaborationMode"];
+  coreToolTokens: CoreToolTokens;
+  finishing: boolean;
+};
+
 type ActiveTurn = {
   turnId: string;
   runtimeGeneration: string;
@@ -324,6 +332,7 @@ type HarnessRuntimeOptions = {
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private readonly active = new Map<string, ActiveTurn>();
+  private readonly durableTurns = new Map<string, DurableTurnAuthorization>();
   private readonly conversationModes = new Map<string, StartTurnInput["collaborationMode"]>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly operations: StartOperationStore;
@@ -338,14 +347,20 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   }
 
   get size(): number {
-    return this.active.size;
+    return this.active.size + this.durableTurns.size;
   }
 
   activeDefaultCoreToolTurnIds(conversationId: string): ReadonlySet<string> {
+    const ids = new Set<string>();
     const run = this.active.get(conversationId);
-    return run?.coreToolTokens && run.collaborationMode === "default" && !run.finishing && !run.cancellation.signal.aborted
-      ? new Set([run.turnId])
-      : new Set();
+    if (run?.coreToolTokens && run.collaborationMode === "default" && !run.finishing && !run.cancellation.signal.aborted) {
+      ids.add(run.turnId);
+    }
+    const durable = this.durableTurns.get(conversationId);
+    if (durable && durable.collaborationMode === "default" && !durable.finishing) {
+      ids.add(durable.turnId);
+    }
+    return ids;
   }
 
   authorizeCoreToolTurn(
@@ -356,11 +371,92 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     const run = this.active.get(conversationId);
     // Tool calls are refused once the turn starts finishing so a late request
     // cannot attach results to a turn that already completed.
-    if (!run?.coreToolTokens || run.finishing || run.cancellation.signal.aborted) return null;
-    if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
-    return coreToolTokenMatches(run.coreToolTokens[service], token)
-      ? { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode }
-      : null;
+    if (run?.coreToolTokens && !run.finishing && !run.cancellation.signal.aborted) {
+      if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
+      if (coreToolTokenMatches(run.coreToolTokens[service], token)) {
+        return { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode };
+      }
+    }
+    const durable = this.durableTurns.get(conversationId);
+    if (durable && !durable.finishing) {
+      if (durable.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
+      if (coreToolTokenMatches(durable.coreToolTokens[service], token)) {
+        return { turnId: durable.turnId, runtimeGeneration: durable.runtimeGeneration, nativeTurnId: null, collaborationMode: durable.collaborationMode };
+      }
+    }
+    return null;
+  }
+
+  async prepareDurableTurn(input: HarnessStartInput): Promise<{
+    promptText: string;
+    promptInitialText: string;
+    readableAttachmentPaths: string[];
+    workspacePath: string;
+    workspaceDirectory: string;
+  }> {
+    return this.withLock(input.conversationId, async () => {
+      await this.assertRuntime(input);
+      if (!this.accepting) throw new ConversationRuntimeActiveError();
+      const existing = this.durableTurns.get(input.conversationId);
+      if (existing && existing.turnId !== input.projectionTurnId) throw new ConversationRuntimeActiveError();
+      if (this.active.has(input.conversationId)) throw new ConversationRuntimeActiveError();
+      const paths = this.options.workspaceManager.pathsFor(input.conversationId);
+      if ((input.collaborationMode === "plan" || this.options.harness === "claude") && input.attachments) {
+        await validateHarnessAttachments(paths.home, input.attachments);
+      }
+      const prompt = await prepareHarnessPrompt(input, paths);
+      if (prompt.initialText.length > maxHarnessTextCharacters) {
+        throw new HarnessPromptTooLargeError("Harness text is too large");
+      }
+      if (!existing) {
+        this.durableTurns.set(input.conversationId, {
+          turnId: input.projectionTurnId,
+          runtimeGeneration: input.expectedRuntimeGeneration,
+          collaborationMode: input.collaborationMode ?? "default",
+          coreToolTokens: issueCoreToolTokens(),
+          finishing: false,
+        });
+      }
+      return {
+        promptText: prompt.text,
+        promptInitialText: prompt.initialText,
+        readableAttachmentPaths: prompt.readableAttachmentPaths,
+        workspacePath: relative(paths.home, paths.workspace),
+        workspaceDirectory: paths.workspace,
+      };
+    });
+  }
+
+  durableCoreToolEnvironment(
+    conversationId: string,
+    projectionTurnId: string,
+  ): Record<string, string> | null {
+    const turn = this.durableTurns.get(conversationId);
+    if (!turn || turn.turnId !== projectionTurnId || turn.finishing) return null;
+    const environment = this.options.coreToolEnvironmentFor?.(
+      conversationId,
+      turn.coreToolTokens,
+      turn.collaborationMode,
+    );
+    if (!environment) return null;
+    const paths = this.options.workspaceManager.pathsFor(conversationId);
+    const scoped = turn.collaborationMode === "plan"
+      ? harnessPlanEnvironment(environment)
+      : environment;
+    return {
+      ...scoped,
+      LINKSENSE_COLLABORATION_MODE: turn.collaborationMode,
+      LINKSENSE_CORE_TOOL_PROFILE: "harness",
+      LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(paths.home, paths.workspace),
+    };
+  }
+
+  releaseDurableTurn(conversationId: string, projectionTurnId?: string): boolean {
+    const turn = this.durableTurns.get(conversationId);
+    if (!turn || (projectionTurnId !== undefined && turn.turnId !== projectionTurnId)) return false;
+    turn.finishing = true;
+    this.durableTurns.delete(conversationId);
+    return true;
   }
 
   async browserPanel(
@@ -644,7 +740,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
 
   withIdleConversation<T>(conversationId: string, action: () => Promise<T>): Promise<T> {
     return this.withLock(conversationId, async () => {
-      if (this.active.has(conversationId)) throw new ConversationRuntimeActiveError();
+      if (this.active.has(conversationId) || this.durableTurns.has(conversationId)) throw new ConversationRuntimeActiveError();
       try {
         return await action();
       } finally {
@@ -660,6 +756,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       if (!run.finishing) run.cancellation.abort();
     }
     await Promise.all(runs.map(({ done }) => done));
+    this.durableTurns.clear();
     this.conversationModes.clear();
   }
 

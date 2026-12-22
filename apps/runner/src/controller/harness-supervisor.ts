@@ -6,8 +6,10 @@ import {
   runtimeWorkspaceHeader,
   type AiHarnessKind,
   type HarnessSessionBinding,
+  type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAttachInput,
   type RunnerHarnessSessionAttachResult,
+  type RunnerHarnessSessionReserveInput,
 } from "@linksense/shared";
 import type { HarnessAgentMcpServerConfig } from "@ai-sdk/harness/agent";
 import {
@@ -117,6 +119,7 @@ export type OpenHarnessSessionInput = Omit<
   reasoningEffort: DurableAiSdkSessionContext["reasoningEffort"];
   gatewayToken: string;
   workspace?: string;
+  workspaceHeader?: string;
   collaborationMode?: DurableCollaborationMode;
   goal?: DurableGoal;
   readableAttachmentPaths?: readonly string[];
@@ -153,6 +156,7 @@ export type RegisteredHarnessSession = {
   readonly runtimeGeneration: string;
   readonly serviceSessionId?: string | undefined;
   readonly workspace?: string | undefined;
+  readonly workspaceHeader?: string | undefined;
   readonly projectionTurnId: string;
   readonly bindingRevision: number;
   readonly harness: AiHarnessKind;
@@ -375,6 +379,7 @@ export class HarnessSupervisor {
       reasoningEffort: input.reasoningEffort,
       gatewayToken: input.gatewayToken,
       ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+      ...(input.workspaceHeader === undefined ? {} : { workspaceHeader: input.workspaceHeader }),
       ...(input.collaborationMode === undefined
         ? {}
         : { collaborationMode: input.collaborationMode }),
@@ -540,8 +545,9 @@ export class HarnessSupervisor {
         if (context.serviceSessionId) {
           headers[runtimeServiceSessionHeader] = context.serviceSessionId;
         }
-        if (context.workspace) {
-          headers[runtimeWorkspaceHeader] = context.workspace;
+        const workspaceHeader = context.workspaceHeader ?? context.workspace;
+        if (workspaceHeader) {
+          headers[runtimeWorkspaceHeader] = workspaceHeader;
         }
         sandbox = await this.connectSandbox(
           context.sessionId,
@@ -695,6 +701,64 @@ export class HarnessSupervisor {
       session,
       ...(start === undefined ? {} : { start }),
     });
+  }
+
+  async reserveBinding(
+    input: Omit<RunnerHarnessSessionReserveInput, "deploymentId">,
+  ) {
+    return await this.bindingClient.reserve({
+      ...input,
+      deploymentId: this.settings.deploymentId,
+    });
+  }
+
+  async updateBinding(input: RunnerHarnessSessionAdvanceInput) {
+    return await this.bindingClient.advance(input);
+  }
+
+  async advanceBinding(
+    sessionId: string,
+    update: {
+      runId?: string;
+      submissionId?: string;
+      phase?: HarnessSessionBinding["phase"];
+    },
+  ) {
+    const context = this.contexts.get(sessionId);
+    if (!context) throw new Error(`Durable harness session ${sessionId} is unavailable`);
+    const result = await this.bindingClient.advance({
+      ownerId: context.ownerId,
+      conversationId: context.conversationId,
+      runtimeGeneration: context.runtimeGeneration,
+      harness: context.harness,
+      ...(context.serviceSessionId === undefined
+        ? {}
+        : { serviceSessionId: context.serviceSessionId }),
+      expectedRevision: context.bindingRevision,
+      projectionTurnId: context.projectionTurnId,
+      ...(update.runId === undefined ? {} : { runId: update.runId }),
+      ...(update.submissionId === undefined ? {} : { submissionId: update.submissionId }),
+      ...(update.phase === undefined ? {} : { phase: update.phase }),
+    });
+    if (result.applied || result.binding.revision !== context.bindingRevision) {
+      const updated: RegisteredHarnessSession = {
+        ...context,
+        bindingRevision: result.binding.revision,
+        runId: result.binding.runId,
+      };
+      this.contexts.set(sessionId, updated);
+    }
+    return result;
+  }
+
+  async steer(sessionId: string, prompt: string): Promise<{ submissionId: string }> {
+    const { agent, session } = this.requireSession(sessionId);
+    return await agent.steer({ session, prompt });
+  }
+
+  async cancel(sessionId: string): Promise<{ submissionId: string }> {
+    const { agent, session } = this.requireSession(sessionId);
+    return await agent.cancel({ session });
   }
 
   private clearIdleTimer(sessionId: string): void {

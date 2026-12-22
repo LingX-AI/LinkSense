@@ -198,6 +198,7 @@ export type ProcessExitReport = {
 
 type HttpRunnerEventSinkOptions = {
   serviceSessionId?: string;
+  serviceSessionIdForConversation?: (conversationId: string) => string | undefined;
   logger?: Pick<Logger, "warn" | "error">;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
@@ -1081,6 +1082,14 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       : pathname === "/internal/runner/process-exit"
         ? (this.options.processExitTimeoutMs ?? 150_000)
         : (this.options.requestTimeoutMs ?? 15_000));
+    const bodyConversationId = body && typeof body === "object" && "conversationId" in body &&
+      typeof (body as { conversationId?: unknown }).conversationId === "string"
+      ? (body as { conversationId: string }).conversationId
+      : undefined;
+    const serviceSessionId = this.options.serviceSessionId ??
+      (bodyConversationId === undefined
+        ? undefined
+        : this.options.serviceSessionIdForConversation?.(bodyConversationId));
     const requestSignal = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([
       requestSignal,
@@ -1095,7 +1104,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
         "content-type": "application/json",
         ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
         "x-linksense-owner-id": ownerId,
-        ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
+        ...(serviceSessionId ? { "x-linksense-service-session": serviceSessionId } : {}),
       },
       body: JSON.stringify(body),
       signal,

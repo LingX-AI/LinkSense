@@ -1061,6 +1061,55 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
 });
 
+it("prepares durable turns with scoped core-tool credentials and releases them", async () => {
+  const seen: { mode: string; token: string | undefined }[] = [];
+  const { runtime, input, workspaceManager } = await fixture({
+    coreToolEnvironmentFor: (conversationId, tokens, mode) => {
+      seen.push({ mode, token: tokens.currentUser });
+      return {
+        LINKSENSE_CONVERSATION_ID: conversationId,
+        LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+        LINKSENSE_CURRENT_USER_TOKEN: tokens.currentUser,
+        UNLISTED_WRITE_ENDPOINT: "http://mcp/write",
+      };
+    },
+  });
+  const prepared = await runtime.prepareDurableTurn({ ...input, collaborationMode: "default" });
+  expect(prepared.workspacePath).toBe("workspace");
+  expect(prepared.workspaceDirectory).toBe(workspaceManager.pathsFor(input.conversationId).workspace);
+  expect(prepared.promptText).toContain("Test prompt");
+  expect(runtime.size).toBe(1);
+  const environment = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
+  expect(seen[0]).toMatchObject({ mode: "default", token: expect.any(String) });
+  expect(environment).toMatchObject({
+    LINKSENSE_CONVERSATION_ID: input.conversationId,
+    LINKSENSE_COLLABORATION_MODE: "default",
+    LINKSENSE_CORE_TOOL_PROFILE: "harness",
+    LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+    LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+  });
+  expect(environment).toHaveProperty("LINKSENSE_CURRENT_USER_TOKEN");
+  expect(runtime.releaseDurableTurn(input.conversationId, input.projectionTurnId)).toBe(true);
+  expect(runtime.size).toBe(0);
+  expect(runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId)).toBeNull();
+
+  const plannedTurnId = randomUUID();
+  await runtime.prepareDurableTurn({
+    ...input,
+    projectionTurnId: plannedTurnId,
+    collaborationMode: "plan",
+  });
+  const planEnvironment = runtime.durableCoreToolEnvironment(input.conversationId, plannedTurnId);
+  expect(planEnvironment).toMatchObject({
+    LINKSENSE_COLLABORATION_MODE: "plan",
+    LINKSENSE_CORE_TOOL_PROFILE: "harness",
+    LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+  });
+  expect(planEnvironment).not.toHaveProperty("UNLISTED_WRITE_ENDPOINT");
+  expect(seen[1]).toMatchObject({ mode: "plan", token: expect.any(String) });
+  expect(runtime.releaseDurableTurn(input.conversationId, plannedTurnId)).toBe(true);
+});
+
 it("keeps the per-turn token comparison constant-time", () => {
   expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
   expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);

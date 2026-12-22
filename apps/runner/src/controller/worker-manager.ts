@@ -457,7 +457,7 @@ export class WorkerManager {
     // Restored tasks and Codex-specific features may need a different Agent
     // than the current default. Never fetch packages for a status or file read.
     if (this.options.packages && method === "POST") {
-      if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
+      if (/\/turns\/(?:start|durable\/prepare)(?:\?|$)/u.test(requestPath)) {
         await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
       } else if (/\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
         await this.prepareHarness(DEFAULT_AI_HARNESS)
