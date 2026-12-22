@@ -71,6 +71,7 @@ export type DurableTurnProjectorOptions = {
   runtimeGeneration: string;
   turnId: string;
   submissionId?: string | null | undefined;
+  bindingLeaseEpoch?: number | undefined;
   sink: DurableEventProjectionSink;
 };
 
@@ -171,6 +172,7 @@ export class DurableTurnProjector {
       harness: this.options.harness,
       turnId: this.state.turnId,
       runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
       eventType: "conversation.message.delta",
       visibility: "user_visible",
       payload: { schema_version: 1, item_id: this.state.turnId, delta: suffix },
@@ -193,6 +195,7 @@ export class DurableTurnProjector {
       harness: this.options.harness,
       turnId: this.state.turnId,
       runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
       eventType: "conversation.tool.started",
       visibility: "user_visible",
       payload: { schema_version: 1, item_id: toolItemId(toolCallId), activity },
@@ -212,6 +215,7 @@ export class DurableTurnProjector {
       harness: this.options.harness,
       turnId: this.state.turnId,
       runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
       eventType: "conversation.tool.completed",
       visibility: "user_visible",
       payload: { schema_version: 1, item_id: toolItemId(toolCallId), activity },
@@ -231,6 +235,7 @@ export class DurableTurnProjector {
       harness: this.options.harness,
       turnId: this.state.turnId,
       runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
       eventType: "linksense/harness/usage",
       visibility: "internal_sanitized",
       payload: measurement,
@@ -261,6 +266,7 @@ export class DurableTurnProjector {
         harness: this.options.harness,
         turnId: this.state.turnId,
         runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
         eventType: "conversation.message.completed",
         visibility: "user_visible",
         payload: { schema_version: 1, item_id: this.state.turnId, text: finalText },
@@ -274,6 +280,7 @@ export class DurableTurnProjector {
       harness: this.options.harness,
       turnId: this.state.turnId,
       runtimeGeneration: this.state.runtimeGeneration,
+      ...this.bindingEpochField(),
       eventType: "conversation.status.changed",
       visibility: "user_visible",
       payload: {
@@ -293,6 +300,12 @@ export class DurableTurnProjector {
 
   async fail(): Promise<boolean> {
     return this.complete(null, "failed");
+  }
+
+  private bindingEpochField(): { bindingLeaseEpoch?: number } {
+    return this.options.bindingLeaseEpoch === undefined
+      ? {}
+      : { bindingLeaseEpoch: this.options.bindingLeaseEpoch };
   }
 
   private identity(): string {

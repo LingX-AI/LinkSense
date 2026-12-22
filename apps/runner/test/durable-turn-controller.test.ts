@@ -319,6 +319,11 @@ describe("durable production turn controller", () => {
         ]);
       }, { timeout: 5_000 });
       const eventTypes = deliveredEvents.map((event) => event.eventType);
+      expect(deliveredEvents.every((event) =>
+        "bindingLeaseEpoch" in (event as unknown as Record<string, unknown>)
+          ? (event as unknown as { bindingLeaseEpoch?: number }).bindingLeaseEpoch === 4
+          : true,
+      )).toBe(true);
       expect(eventTypes).toContain("conversation.message.delta");
       expect(eventTypes).toContain("conversation.tool.started");
       expect(eventTypes).toContain("conversation.tool.completed");

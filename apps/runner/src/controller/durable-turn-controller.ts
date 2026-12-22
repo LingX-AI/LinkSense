@@ -844,6 +844,7 @@ export class DurableTurnController {
         runtimeGeneration: body.expectedRuntimeGeneration,
         turnId: body.projectionTurnId,
         submissionId: null,
+        bindingLeaseEpoch: binding?.ownerLeaseEpoch ?? 0,
         sink: this.eventSink,
       });
 
@@ -1931,6 +1932,7 @@ export class DurableTurnController {
         runtimeGeneration: record.runtimeGeneration,
         turnId: record.projectionTurnId,
         submissionId,
+        bindingLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
         sink: this.eventSink,
       });
       if (!submitting) {

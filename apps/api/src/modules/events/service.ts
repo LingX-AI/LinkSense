@@ -373,6 +373,21 @@ export class ConversationEventService {
       ) {
         return { status: "stale" } as const;
       }
+      if (input.bindingLeaseEpoch !== undefined) {
+        const binding = await tx.harnessSessionBinding.findUnique({
+          where: {
+            conversationId_runtimeGeneration_harness: {
+              conversationId,
+              runtimeGeneration: input.runtimeGeneration,
+              harness: input.harness,
+            },
+          },
+          select: { ownerLeaseEpoch: true },
+        });
+        if (binding && input.bindingLeaseEpoch < binding.ownerLeaseEpoch) {
+          return { status: "stale_epoch" } as const;
+        }
+      }
       if (input.eventType === "linksense/harness/usage") {
         return { status: "usage", measurement: input.payload } as const;
       }
@@ -517,9 +532,13 @@ export class ConversationEventService {
       return { accepted: true };
     }
     if (result.status !== "persisted") {
-      return result.status === "pending"
-        ? { accepted: false, reason_code: "TURN_PROJECTION_PENDING" }
-        : { accepted: true, ignored: true, reason_code: "STALE_BRANCH" };
+      if (result.status === "pending") {
+        return { accepted: false, reason_code: "TURN_PROJECTION_PENDING" };
+      }
+      if (result.status === "stale_epoch") {
+        return { accepted: true, ignored: true, reason_code: "STALE_BINDING_EPOCH" };
+      }
+      return { accepted: true, ignored: true, reason_code: "STALE_BRANCH" };
     }
     const event = projectEvent(result.event, asObject(result.event.payloadJson));
     await this.redis.publishConversationEvent(conversationId, event);
