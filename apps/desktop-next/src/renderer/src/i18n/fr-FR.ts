@@ -278,6 +278,7 @@ export const frFR: Messages = {
     settings: 'Réglages',
     newChat: 'Nouveau chat',
     chat: 'Chat',
+    pageLoading: 'Chargement…',
   },
   nextStepSuggestions: {
     title: 'Suggestions pour la suite',

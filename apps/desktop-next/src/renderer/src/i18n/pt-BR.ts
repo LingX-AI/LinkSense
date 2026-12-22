@@ -278,6 +278,7 @@ export const ptBR: Messages = {
     settings: 'Configurações',
     newChat: 'Novo chat',
     chat: 'Chat',
+    pageLoading: 'Carregando…',
   },
   nextStepSuggestions: {
     title: 'Sugestões do próximo passo',

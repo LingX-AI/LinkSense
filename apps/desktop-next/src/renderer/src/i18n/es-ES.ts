@@ -278,6 +278,7 @@ export const esES: Messages = {
     settings: 'Ajustes',
     newChat: 'Nuevo chat',
     chat: 'Chat',
+    pageLoading: 'Cargando…',
   },
   nextStepSuggestions: {
     title: 'Sugerencias para el siguiente paso',

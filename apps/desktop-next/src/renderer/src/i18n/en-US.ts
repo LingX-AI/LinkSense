@@ -277,6 +277,7 @@ export const enUS = {
     settings: 'Settings',
     newChat: 'New chat',
     chat: 'Chat',
+    pageLoading: 'Loading…',
   },
   nextStepSuggestions: {
     title: 'Next-step suggestions',

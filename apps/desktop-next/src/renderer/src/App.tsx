@@ -4,7 +4,7 @@ import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, se
 import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
 import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeftIcon, Globe } from 'lucide-react'
 import type {
@@ -60,23 +60,19 @@ import { runningMessageActionKey, runningMessageDelivery, type MessageDelivery }
 import { titleFrom } from './format'
 import { ButtonTooltip } from './ButtonTooltip'
 import { configuredModels, type DraftState } from './providerForm'
-import { Settings } from './Settings'
 import { SettingsNavigation, useSettingsSearch, type SettingsCategory } from './SettingsNavigation'
 import { desktopSettings, personalSettings, settingsIcons } from './settingsCatalog'
 import { settingsSearchText } from './settingsSearch'
 import type { CloudResource } from './cloudResources'
 import { HandoffStatus } from './HandoffStatus'
-import { CloudWorkspace } from './CloudWorkspace'
-import { CapabilitiesPage } from './CapabilitiesPage'
-import { AutomationsPage } from './AutomationsPage'
-import { KnowledgePage } from './KnowledgePage'
 import { readThemePreference, resolveThemePreference, THEME_KEY } from './theme'
 import { commandsFromEventData, type DesktopCommand } from './commandPresentation'
 import { shouldAutoPreviewArtifact } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
-import { WorkbenchPanel } from './WorkbenchPanel'
 import { ErrorBoundary } from './ErrorBoundary'
+import { lazyNamed } from './lazyWithRetry'
+import { PageLoading } from './PageLoading'
 import { rendererHydration } from './hydrationGate'
 import { appWorkbenchStore, useWorkbenchStore } from './useWorkbenchStore'
 import { quoteCount, type DraftQuote } from './promptQuotes'
@@ -161,6 +157,15 @@ const PROVIDER_SETUP_URLS: Record<CliAgent, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code',
   codex: 'https://github.com/openai/codex',
 }
+
+// Heavy screens and the workbench are split out of the initial shell bundle.
+// Their chunks load on first use and retry transient chunk failures.
+const Settings = lazyNamed<typeof import('./Settings')['Settings']>(() => import('./Settings'), 'Settings')
+const CloudWorkspace = lazyNamed<typeof import('./CloudWorkspace')['CloudWorkspace']>(() => import('./CloudWorkspace'), 'CloudWorkspace')
+const CapabilitiesPage = lazyNamed<typeof import('./CapabilitiesPage')['CapabilitiesPage']>(() => import('./CapabilitiesPage'), 'CapabilitiesPage')
+const AutomationsPage = lazyNamed<typeof import('./AutomationsPage')['AutomationsPage']>(() => import('./AutomationsPage'), 'AutomationsPage')
+const KnowledgePage = lazyNamed<typeof import('./KnowledgePage')['KnowledgePage']>(() => import('./KnowledgePage'), 'KnowledgePage')
+const WorkbenchPanel = lazyNamed<typeof import('./WorkbenchPanel')['WorkbenchPanel']>(() => import('./WorkbenchPanel'), 'WorkbenchPanel')
 
 function readEnabledProviders(): Record<AgentId, boolean> {
   try {
@@ -2275,7 +2280,7 @@ export function App() {
       <main className={`main${activeView !== 'chat' ? ' settings-open' : ''}`}>
         {mainTitlebar}
         {activeView === 'settings' ? (
-          <>
+          <Suspense fallback={<PageLoading />}>
             <Settings
               agents={agents}
               localDefault={localDefault}
@@ -2303,9 +2308,9 @@ export function App() {
               onThemeChange={updateTheme}
               projectPath={projectPath}
             />
-          </>
+          </Suspense>
         ) : activeView === 'capabilities' ? (
-          <>
+          <Suspense fallback={<PageLoading />}>
             <CapabilitiesPage
               key={account ?? 'signed-out'}
               tab={capabilityTab}
@@ -2318,23 +2323,23 @@ export function App() {
               onUseInCloud={useInCloud}
               onOpenSettings={openConnectionSettings}
             />
-          </>
+          </Suspense>
         ) : activeView === 'automations' ? (
-          <>
+          <Suspense fallback={<PageLoading />}>
             <AutomationsPage
               key={account ?? 'signed-out'}
               onOpenCloudTask={openCloud}
               onOpenSettings={openConnectionSettings}
             />
-          </>
+          </Suspense>
         ) : activeView === 'knowledge' ? (
-          <>
+          <Suspense fallback={<PageLoading />}>
             <KnowledgePage
               key={account ?? 'signed-out'}
               onUseInCloud={useInCloud}
               onOpenSettings={openConnectionSettings}
             />
-          </>
+          </Suspense>
         ) : (
           <ProjectFileReferenceProvider taskId={taskId} onOpen={previewProjectFile}>
             <div
@@ -2471,43 +2476,45 @@ export function App() {
                       </aside>
                     )}
                   >
-                    <WorkbenchPanel
-                      hidden={!workbenchOpen}
-                      tabs={displayWorkbenchTabs}
-                      active={workbenchPanelTab}
-                      messages={messages}
-                      projectPath={projectPath}
-                      onOpenChangedFile={path => void previewProjectFile({ path })}
-                      onHide={hideWorkbench}
-                      onBringToMain={bringSideChatToMain}
-                      onSendToMain={deliverSideChatToMain}
-                      commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
-                      onCommand={handleDesktopCommand}
-                      onRequestRevision={text => {
-                        setEditingMessage(null)
-                        addLocalReview(text)
-                        hideWorkbench()
-                      }}
-                      onSelect={selectWorkbenchTab}
-                      onClose={closePreviewTab}
-                      onOpen={(tab) => {
-                        const operation = tab.kind === 'artifact'
-                          ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
-                          : window.linksense.openProjectFile(tab.taskId, tab.preview)
-                        void operation.catch(fail)
-                      }}
-                      onReveal={(tab) => {
-                        const operation = tab.kind === 'artifact'
-                          ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
-                          : window.linksense.revealProjectFile(tab.taskId, tab.preview)
-                        void operation.catch(fail)
-                      }}
-                      onOpenPublished={(tab) => {
-                        if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
-                          void browser.open(tab.preview.sourceUrl).catch(fail)
-                        }
-                      }}
-                    />
+                    <Suspense fallback={<aside className="workbench-panel preview-pane" hidden={!workbenchOpen} />}>
+                      <WorkbenchPanel
+                        hidden={!workbenchOpen}
+                        tabs={displayWorkbenchTabs}
+                        active={workbenchPanelTab}
+                        messages={messages}
+                        projectPath={projectPath}
+                        onOpenChangedFile={path => void previewProjectFile({ path })}
+                        onHide={hideWorkbench}
+                        onBringToMain={bringSideChatToMain}
+                        onSendToMain={deliverSideChatToMain}
+                        commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
+                        onCommand={handleDesktopCommand}
+                        onRequestRevision={text => {
+                          setEditingMessage(null)
+                          addLocalReview(text)
+                          hideWorkbench()
+                        }}
+                        onSelect={selectWorkbenchTab}
+                        onClose={closePreviewTab}
+                        onOpen={(tab) => {
+                          const operation = tab.kind === 'artifact'
+                            ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
+                            : window.linksense.openProjectFile(tab.taskId, tab.preview)
+                          void operation.catch(fail)
+                        }}
+                        onReveal={(tab) => {
+                          const operation = tab.kind === 'artifact'
+                            ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
+                            : window.linksense.revealProjectFile(tab.taskId, tab.preview)
+                          void operation.catch(fail)
+                        }}
+                        onOpenPublished={(tab) => {
+                          if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
+                            void browser.open(tab.preview.sourceUrl).catch(fail)
+                          }
+                        }}
+                      />
+                    </Suspense>
                   </ErrorBoundary>
                 </>
               )}
@@ -2533,8 +2540,9 @@ export function App() {
       </main>
       )}
       {cloudMounted && (
-        <CloudWorkspace
-          key={account ?? 'signed-out'}
+        <Suspense fallback={<PageLoading />}>
+          <CloudWorkspace
+            key={account ?? 'signed-out'}
           initialConversationId={accountRef.current === account ? cloudTaskId : null}
           onCreated={id => {
             setCloudTaskId(id)
@@ -2563,6 +2571,7 @@ export function App() {
             await saveChatTitle({ location: 'cloud', id, title: nextTitle, account }, nextTitle)
           }}
         />
+        </Suspense>
       )}
       {browserVisible && browser.tabActive && activeView !== 'chat' && !cloudVisible && (
         <div className="browser-fallback" role="dialog" aria-label={t('inAppBrowser.title')}>

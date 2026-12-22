@@ -278,6 +278,7 @@ export const jaJP: Messages = {
     settings: '設定',
     newChat: '新しいチャット',
     chat: 'チャット',
+    pageLoading: '読み込み中…',
   },
   nextStepSuggestions: {
     title: '次のステップの提案',

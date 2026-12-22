@@ -278,6 +278,7 @@ export const zhCN: Messages = {
     settings: '设置',
     newChat: '新建任务',
     chat: '对话',
+    pageLoading: '加载中…',
   },
   nextStepSuggestions: {
     title: '下一步建议',
