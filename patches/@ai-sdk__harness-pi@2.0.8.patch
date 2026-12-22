@@ -51,7 +51,7 @@ index c5c0c41..678afdf 100644
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index 07a40ee..6ab4ffd 100644
+index 07a40ee..696f771 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -10,7 +10,7 @@ import { isJSONObject } from "@ai-sdk/provider";
@@ -67,7 +67,7 @@ index 07a40ee..6ab4ffd 100644
  import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
  import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
  import { McpClient, StreamableHttpTransport, toLlmContent } from "@earendil-works/pi-mcp";
-+import { buildPiCompactedMessages, estimatePiContextTokens, preparePiCompaction, shouldCompactPiContext, summarizePiCompaction } from "./pi-compaction.js";
++import { buildPiCompactedMessages, estimatePiContextTokens, preparePiCompaction, shouldBufferPiResponseParts, shouldCompactPiContext, summarizePiCompaction } from "./pi-compaction.js";
  //#region src/pi-auth.ts
  /**
  * Environment variable holding a JSON blob mirroring Pi's `auth.json` file.
@@ -443,7 +443,7 @@ index 07a40ee..6ab4ffd 100644
  	}
  	/**
  	* Returns the drive's model runtime, throwing if accessed before `run()`
-@@ -3723,6 +3832,116 @@ var PiDrive = class {
+@@ -3723,6 +3832,146 @@ var PiDrive = class {
  		if (this.runtime == null) throw new Error("Pi harness: model runtime has not been initialized.");
  		return this.runtime;
  	}
@@ -480,7 +480,10 @@ index 07a40ee..6ab4ffd 100644
 +							preparation: prepared,
 +							streamFn: this.getRuntime().streamFn,
 +							signal,
-+							sessionId: this.sessionId
++							sessionId: this.sessionId,
++							tokensBefore,
++							reserveTokens: settings.reserveTokens,
++							keepRecentTokens: settings.keepRecentTokens
 +						});
 +						if (signal.aborted) throw new HarnessCancellationError({ message: "Compaction was cancelled." });
 +						if (!summary.text.trim()) throw new Error("Summarization returned an empty summary.");
@@ -502,7 +505,7 @@ index 07a40ee..6ab4ffd 100644
 +							compactedMessages,
 +							tokensBefore,
 +							tokensAfter,
-+							usage: summary.usage
++							...summary.usage === void 0 ? {} : { usage: summary.usage }
 +						};
 +					} catch (error) {
 +						if (error instanceof HarnessCancellationError || this.turnCancelled || signal.aborted) throw error;
@@ -548,19 +551,46 @@ index 07a40ee..6ab4ffd 100644
 +		options.request.messages = compacted;
 +		options.request.context = retryContext;
 +		if (this.agent != null) this.agent.state.messages = compacted;
-+		return this.requestModel({
++		const retry = await this.requestModel({
 +			model: options.model,
 +			context: retryContext,
 +			options: options.options,
 +			effectContext: options.effectContext,
 +			out: options.out,
-+			forwardToOut: false
++			forwardToOut: false,
++			bufferParts: false
 +		});
++		return retry.message;
++	}
++	async compactAfterResponse(options) {
++		if (this.compaction == null) return;
++		const prepared = preparePiCompaction({
++			messages: options.request.context.messages,
++			keepRecentTokens: this.compaction.keepRecentTokens
++		});
++		if (prepared == null) return;
++		const compacted = await this.compactContext({
++			model: options.model,
++			messages: options.request.context.messages,
++			ordinal: options.ordinal,
++			force: true,
++			...(options.options?.signal == null ? {} : { signal: options.options.signal })
++		});
++		if (this.halted || this.turnCancelled || compacted == null) return;
++		const compactedContext = {
++			...options.request.context,
++			messages: compacted
++		};
++		this.pendingCompactedMessages = compacted;
++		this.recorded = compacted.length;
++		options.request.messages = compacted;
++		options.request.context = compactedContext;
++		if (this.agent != null) this.agent.state.messages = compacted;
 +	}
  	/**
  	* Runs the drive. Resolves when no work is left, or when the drive halted
  	* for a stop or a yield; rejects when a drive context call rejected.
-@@ -3785,6 +4004,7 @@ var PiDrive = class {
+@@ -3785,6 +4034,7 @@ var PiDrive = class {
  		});
  		this.recorded = restored.recorded;
  		this.nextModelOrdinal = restored.nextModelOrdinal;
@@ -568,7 +598,7 @@ index 07a40ee..6ab4ffd 100644
  		for (const entry of this.handed.splice(0)) for (const id of entry.ids) this.given.delete(id);
  		const [initialSkills, workDirResources] = restored.resume ? await Promise.all([this.hydrateSkills({ settings: initialSettings }), this.loadWorkDirTrustResources()]) : [[], {
  			projectContextFiles: [],
-@@ -3813,7 +4033,20 @@ var PiDrive = class {
+@@ -3813,7 +4063,20 @@ var PiDrive = class {
  				messages: restored.messages
  			},
  			streamFn: this.stream,
@@ -590,7 +620,7 @@ index 07a40ee..6ab4ffd 100644
  				if (!this.toolsDirty || this.agent == null) return;
  				this.toolsDirty = false;
  				return { context: {
-@@ -4010,6 +4243,7 @@ var PiDrive = class {
+@@ -4010,6 +4273,7 @@ var PiDrive = class {
  	startTurn(options) {
  		this.turnFirstOrdinal = options.firstOrdinal;
  		this.turnUsage = createEmptyHarnessV2Usage();
@@ -598,19 +628,26 @@ index 07a40ee..6ab4ffd 100644
  		this.lastResponse = void 0;
  		this.turnCancelled = false;
  		this.turnSuspended = false;
-@@ -4574,6 +4808,34 @@ var PiDrive = class {
+@@ -4574,9 +4838,59 @@ var PiDrive = class {
  	* error.
  	*/
  	async callModel(options) {
 +		const { model, effectContext, out, forwardToOut } = options;
-+		const message = await this.requestModel({
++		const bufferParts = options.allowRecovery && this.compaction != null && shouldBufferPiResponseParts({
++			messages: options.request.context.messages,
++			model,
++			settings: this.compaction
++		});
++		const result = await this.requestModel({
 +			model,
 +			context: options.request.context,
 +			options: options.options,
 +			effectContext,
 +			out,
-+			forwardToOut
++			forwardToOut,
++			bufferParts
 +		});
++		const { message } = result;
 +		if (this.compaction != null && options.allowRecovery && this.shouldRecoverContext({ message, model })) {
 +			const recovered = await this.recoverWithinEffect({
 +				model,
@@ -620,8 +657,18 @@ index 07a40ee..6ab4ffd 100644
 +				out,
 +				ordinal: options.ordinal
 +			});
-+			if (recovered != null) return recovered;
++			if (recovered != null) {
++				result.discard();
++				return recovered;
++			}
 +		}
++		result.flush();
++		if (this.compaction != null && options.allowRecovery && message.stopReason === "stop" && isContextOverflow(message, model.contextWindow)) await this.compactAfterResponse({
++			model,
++			request: options.request,
++			options: options.options,
++			ordinal: options.ordinal
++		});
 +		if (message.stopReason !== "error") return message;
 +		if (this.compaction != null && isContextOverflow(message, model.contextWindow)) return message;
 +		throw new HarnessEffectError({
@@ -633,7 +680,21 @@ index 07a40ee..6ab4ffd 100644
  		const { model, context, effectContext, out, forwardToOut } = options;
  		const signal = options.options?.signal == null ? effectContext.abortSignal : AbortSignal.any([options.options.signal, effectContext.abortSignal]);
  		const translator = createPiStreamPartTranslator({ isBuiltinTool: (toolName) => this.isBuiltinTool(toolName) });
-@@ -4594,11 +4856,7 @@ var PiDrive = class {
++		const buffered = [];
++		const emitPart = (part) => {
++			if (options.bufferParts) buffered.push(part);
++			else effectContext.emit(part);
++		};
+ 		const response = await this.getRuntime().streamFn(model, context, {
+ 			...options.options,
+ 			signal
+@@ -4589,16 +4903,21 @@ var PiDrive = class {
+ 			this.pendingReasoningWarnings = [];
+ 		}
+ 		for await (const event of response) {
+-			for (const part of translator.translate(event)) effectContext.emit(part);
++			for (const part of translator.translate(event)) emitPart(part);
+ 			if (forwardToOut && event.type !== "done" && event.type !== "error") out.push(event);
  		}
  		const message = await response.result();
  		if (signal.aborted || message.stopReason === "aborted") throw new Error(message.errorMessage ?? "The model call was aborted.");
@@ -642,11 +703,20 @@ index 07a40ee..6ab4ffd 100644
 -			message: message.errorMessage ?? "The model call failed.",
 -			isRetryable: true
 -		});
-+		return message;
++		return {
++			message,
++			flush: () => {
++				for (const part of buffered) effectContext.emit(part);
++				buffered.length = 0;
++			},
++			discard: () => {
++				buffered.length = 0;
++			}
++		};
  	}
  };
  //#endregion
-@@ -4621,6 +4879,7 @@ const PI_HARNESS_ID = "pi";
+@@ -4621,6 +4940,7 @@ const PI_HARNESS_ID = "pi";
  function createPi(settings) {
  	const providers = settings?.providers !== void 0 ? { ...settings.providers } : void 0;
  	const cacheRetention = settings?.cacheRetention;
@@ -654,7 +724,7 @@ index 07a40ee..6ab4ffd 100644
  	return {
  		specificationVersion: "harness-v2",
  		harnessId: PI_HARNESS_ID,
-@@ -4639,7 +4898,8 @@ function createPi(settings) {
+@@ -4639,7 +4959,8 @@ function createPi(settings) {
  				sessionId,
  				context,
  				providers,
@@ -666,15 +736,15 @@ index 07a40ee..6ab4ffd 100644
  	};
 diff --git a/dist/pi-compaction.js b/dist/pi-compaction.js
 new file mode 100644
-index 0000000..44edffa
+index 0000000..7e8c338
 --- /dev/null
 +++ b/dist/pi-compaction.js
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,193 @@
 +import {
 +	calculateContextTokens,
++	compact,
 +	estimateTokens,
 +	findCutPoint,
-+	generateSummaryWithUsage,
 +	shouldCompact
 +} from "@earendil-works/pi-coding-agent";
 +export const PI_COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n`;
@@ -685,6 +755,8 @@ index 0000000..44edffa
 +	baseDelayMs: 2e3,
 +	maxAgentDelayMs: 6e4
 +};
++const READ_FILES_PATTERN = /<read-files>\n([\s\S]*?)\n<\/read-files>/gu;
++const MODIFIED_FILES_PATTERN = /<modified-files>\n([\s\S]*?)\n<\/modified-files>/gu;
 +export function piCompactionSummaryText(message) {
 +	if (message.role !== "user") return void 0;
 +	const content = message.content;
@@ -730,6 +802,11 @@ index 0000000..44edffa
 +		keepRecentTokens: options.settings.keepRecentTokens
 +	});
 +}
++export function shouldBufferPiResponseParts(options) {
++	const contextWindow = options.model.contextWindow > 0 ? options.model.contextWindow : options.settings.maxContextTokens;
++	if (!(contextWindow > 0) || !(options.model.maxTokens > 0)) return false;
++	return estimatePiContextTokens(options.messages) + options.model.maxTokens > contextWindow;
++}
 +export function preparePiCompaction(options) {
 +	const systemMessages = [];
 +	const entries = [];
@@ -759,13 +836,18 @@ index 0000000..44edffa
 +	}));
 +	const cut = findCutPoint(sessionEntries, 0, sessionEntries.length, options.keepRecentTokens);
 +	if (cut.firstKeptEntryIndex <= 0) return void 0;
-+	const messagesToSummarize = entries.slice(0, cut.firstKeptEntryIndex).map((entry) => entry.message);
++	const splitTurn = cut.isSplitTurn && cut.turnStartIndex >= 0;
++	const historyEnd = splitTurn ? cut.turnStartIndex : cut.firstKeptEntryIndex;
++	const messagesToSummarize = entries.slice(0, historyEnd).map((entry) => entry.message);
++	const turnPrefixMessages = splitTurn ? entries.slice(cut.turnStartIndex, cut.firstKeptEntryIndex).map((entry) => entry.message) : [];
 +	const keptMessages = entries.slice(cut.firstKeptEntryIndex).map((entry) => entry.message);
-+	if (messagesToSummarize.length === 0 || keptMessages.length === 0) return void 0;
++	if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0 || keptMessages.length === 0) return void 0;
 +	return {
 +		systemMessages,
 +		messagesToSummarize,
++		turnPrefixMessages,
 +		keptMessages,
++		isSplitTurn: turnPrefixMessages.length > 0,
 +		...previousSummary === void 0 ? {} : { previousSummary }
 +	};
 +}
@@ -784,16 +866,61 @@ index 0000000..44edffa
 +		...options.preparation.keptMessages
 +	];
 +}
++function addFileOp(toolName, args, fileOps) {
++	if (typeof args !== "object" || args === null) return;
++	const path = args.path;
++	if (typeof path !== "string") return;
++	switch (toolName) {
++		case "read":
++			fileOps.read.add(path);
++			break;
++		case "write":
++			fileOps.written.add(path);
++			break;
++		case "edit":
++			fileOps.edited.add(path);
++			break;
++	}
++}
++function extractMessageFileOps(message, fileOps) {
++	if (message.role !== "assistant") return;
++	for (const block of message.content) if (block.type === "toolCall") addFileOp(block.name, block.arguments, fileOps);
++}
++function extractSummaryFileOps(previousSummary, fileOps) {
++	if (previousSummary == null) return;
++	for (const match of previousSummary.matchAll(READ_FILES_PATTERN)) for (const path of match[1].split("\n")) if (path) fileOps.read.add(path);
++	for (const match of previousSummary.matchAll(MODIFIED_FILES_PATTERN)) for (const path of match[1].split("\n")) if (path) fileOps.edited.add(path);
++}
 +export async function summarizePiCompaction(options) {
-+	return generateSummaryWithUsage(
-+		options.preparation.messagesToSummarize,
++	const fileOps = {
++		read: /* @__PURE__ */ new Set(),
++		written: /* @__PURE__ */ new Set(),
++		edited: /* @__PURE__ */ new Set()
++	};
++	extractSummaryFileOps(options.preparation.previousSummary, fileOps);
++	for (const message of options.preparation.messagesToSummarize) extractMessageFileOps(message, fileOps);
++	for (const message of options.preparation.turnPrefixMessages) extractMessageFileOps(message, fileOps);
++	const preparation = {
++		firstKeptEntryId: "kept",
++		messagesToSummarize: options.preparation.messagesToSummarize,
++		turnPrefixMessages: options.preparation.turnPrefixMessages,
++		isSplitTurn: options.preparation.isSplitTurn,
++		tokensBefore: options.tokensBefore,
++		...options.preparation.previousSummary === void 0 ? {} : { previousSummary: options.preparation.previousSummary },
++		fileOps,
++		settings: {
++			enabled: true,
++			reserveTokens: options.reserveTokens,
++			keepRecentTokens: options.keepRecentTokens
++		}
++	};
++	const result = await compact(
++		preparation,
 +		options.model,
 +		void 0,
 +		void 0,
 +		void 0,
 +		options.signal,
-+		void 0,
-+		options.preparation.previousSummary,
 +		void 0,
 +		options.streamFn,
 +		void 0,
@@ -801,19 +928,23 @@ index 0000000..44edffa
 +		void 0,
 +		options.sessionId
 +	);
++	return {
++		text: result.summary,
++		...result.usage === void 0 ? {} : { usage: result.usage }
++	};
 +}
 diff --git a/src/pi-compaction.ts b/src/pi-compaction.ts
 new file mode 100644
-index 0000000..f5a0c71
+index 0000000..f9a8845
 --- /dev/null
 +++ b/src/pi-compaction.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,412 @@
 +import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core';
 +import {
 +  calculateContextTokens,
++  compact,
 +  estimateTokens,
 +  findCutPoint,
-+  generateSummaryWithUsage,
 +  shouldCompact,
 +} from '@earendil-works/pi-coding-agent';
 +import type { Api, Message, Model, Usage } from '@earendil-works/pi-ai';
@@ -863,7 +994,9 @@ index 0000000..f5a0c71
 +export type PiCompactionPreparation = {
 +  readonly systemMessages: Message[];
 +  readonly messagesToSummarize: Message[];
++  readonly turnPrefixMessages: Message[];
 +  readonly keptMessages: Message[];
++  readonly isSplitTurn: boolean;
 +  readonly previousSummary?: string;
 +};
 +
@@ -875,6 +1008,16 @@ index 0000000..f5a0c71
 +  maxRetries: 3,
 +  baseDelayMs: 2000,
 +  maxAgentDelayMs: 60000,
++};
++
++const READ_FILES_PATTERN = /<read-files>\n([\s\S]*?)\n<\/read-files>/gu;
++const MODIFIED_FILES_PATTERN =
++  /<modified-files>\n([\s\S]*?)\n<\/modified-files>/gu;
++
++type PiFileOperations = {
++  read: Set<string>;
++  written: Set<string>;
++  edited: Set<string>;
 +};
 +
 +/**
@@ -977,8 +1120,30 @@ index 0000000..f5a0c71
 +}
 +
 +/**
++ * Returns whether a response could be clamped by the context window and might
++ * need an overflow recovery. Such responses buffer stream parts until their
++ * outcome is known so a discarded attempt never reaches the UI.
++ */
++export function shouldBufferPiResponseParts(options: {
++  messages: readonly Message[];
++  model: Model<Api>;
++  settings: PiCompactionSettings;
++}): boolean {
++  const contextWindow =
++    options.model.contextWindow > 0
++      ? options.model.contextWindow
++      : options.settings.maxContextTokens;
++  if (!(contextWindow > 0) || !(options.model.maxTokens > 0)) return false;
++  return (
++    estimatePiContextTokens(options.messages) + options.model.maxTokens >
++    contextWindow
++  );
++}
++
++/**
 + * Splits the transcript into the messages to summarize and the recent tail to
-+ * keep verbatim. Returns `undefined` when nothing can be compacted safely.
++ * keep verbatim, following Pi's split-turn cut. Returns `undefined` when
++ * nothing can be compacted safely.
 + */
 +export function preparePiCompaction(options: {
 +  messages: readonly Message[];
@@ -1014,19 +1179,31 @@ index 0000000..f5a0c71
 +    options.keepRecentTokens,
 +  );
 +  if (cut.firstKeptEntryIndex <= 0) return undefined;
++  const splitTurn = cut.isSplitTurn && cut.turnStartIndex >= 0;
++  const historyEnd = splitTurn ? cut.turnStartIndex : cut.firstKeptEntryIndex;
 +  const messagesToSummarize = entries
-+    .slice(0, cut.firstKeptEntryIndex)
++    .slice(0, historyEnd)
 +    .map(entry => entry.message);
++  const turnPrefixMessages = splitTurn
++    ? entries
++        .slice(cut.turnStartIndex, cut.firstKeptEntryIndex)
++        .map(entry => entry.message)
++    : [];
 +  const keptMessages = entries
 +    .slice(cut.firstKeptEntryIndex)
 +    .map(entry => entry.message);
-+  if (messagesToSummarize.length === 0 || keptMessages.length === 0) {
++  if (
++    (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0) ||
++    keptMessages.length === 0
++  ) {
 +    return undefined;
 +  }
 +  return {
 +    systemMessages,
 +    messagesToSummarize,
++    turnPrefixMessages,
 +    keptMessages,
++    isSplitTurn: turnPrefixMessages.length > 0,
 +    ...(previousSummary === undefined ? {} : { previousSummary }),
 +  };
 +}
@@ -1060,9 +1237,60 @@ index 0000000..f5a0c71
 +  ];
 +}
 +
++function addFileOp(
++  toolName: string,
++  args: unknown,
++  fileOps: PiFileOperations,
++): void {
++  if (typeof args !== 'object' || args === null) return;
++  const path = (args as { path?: unknown }).path;
++  if (typeof path !== 'string') return;
++  switch (toolName) {
++    case 'read':
++      fileOps.read.add(path);
++      break;
++    case 'write':
++      fileOps.written.add(path);
++      break;
++    case 'edit':
++      fileOps.edited.add(path);
++      break;
++  }
++}
++
++function extractMessageFileOps(
++  message: Message,
++  fileOps: PiFileOperations,
++): void {
++  if (message.role !== 'assistant') return;
++  for (const block of message.content) {
++    if (block.type === 'toolCall') {
++      addFileOp(block.name, block.arguments, fileOps);
++    }
++  }
++}
++
++function extractSummaryFileOps(
++  previousSummary: string | undefined,
++  fileOps: PiFileOperations,
++): void {
++  if (previousSummary == null) return;
++  for (const match of previousSummary.matchAll(READ_FILES_PATTERN)) {
++    for (const path of match[1]!.split('\n')) {
++      if (path) fileOps.read.add(path);
++    }
++  }
++  for (const match of previousSummary.matchAll(MODIFIED_FILES_PATTERN)) {
++    for (const path of match[1]!.split('\n')) {
++      if (path) fileOps.edited.add(path);
++    }
++  }
++}
++
 +/**
-+ * Generates the compaction summary with Pi's own summarization prompt and
-+ * retry policy, using the session's model and runtime stream function.
++ * Generates the compaction summary with Pi's own compaction implementation,
++ * split-turn handling, file-operation summary, and retry policy, using the
++ * session's model and runtime stream function.
 + */
 +export async function summarizePiCompaction(options: {
 +  model: Model<Api>;
@@ -1070,16 +1298,47 @@ index 0000000..f5a0c71
 +  streamFn: StreamFn;
 +  signal: AbortSignal;
 +  sessionId: string;
-+}): Promise<{ text: string; usage: Usage }> {
-+  return generateSummaryWithUsage(
-+    options.preparation.messagesToSummarize as unknown as AgentMessage[],
++  tokensBefore: number;
++  reserveTokens: number;
++  keepRecentTokens: number;
++}): Promise<{ text: string; usage?: Usage }> {
++  const fileOps: PiFileOperations = {
++    read: new Set(),
++    written: new Set(),
++    edited: new Set(),
++  };
++  extractSummaryFileOps(options.preparation.previousSummary, fileOps);
++  for (const message of options.preparation.messagesToSummarize) {
++    extractMessageFileOps(message, fileOps);
++  }
++  for (const message of options.preparation.turnPrefixMessages) {
++    extractMessageFileOps(message, fileOps);
++  }
++  const preparation = {
++    firstKeptEntryId: 'kept',
++    messagesToSummarize:
++      options.preparation.messagesToSummarize as unknown as AgentMessage[],
++    turnPrefixMessages:
++      options.preparation.turnPrefixMessages as unknown as AgentMessage[],
++    isSplitTurn: options.preparation.isSplitTurn,
++    tokensBefore: options.tokensBefore,
++    ...(options.preparation.previousSummary === undefined
++      ? {}
++      : { previousSummary: options.preparation.previousSummary }),
++    fileOps,
++    settings: {
++      enabled: true,
++      reserveTokens: options.reserveTokens,
++      keepRecentTokens: options.keepRecentTokens,
++    },
++  };
++  const result = await compact(
++    preparation as unknown as Parameters<typeof compact>[0],
 +    options.model,
 +    undefined,
 +    undefined,
 +    undefined,
 +    options.signal,
-+    undefined,
-+    options.preparation.previousSummary,
 +    undefined,
 +    options.streamFn,
 +    undefined,
@@ -1087,9 +1346,13 @@ index 0000000..f5a0c71
 +    undefined,
 +    options.sessionId,
 +  );
++  return {
++    text: result.summary,
++    ...(result.usage === undefined ? {} : { usage: result.usage }),
++  };
 +}
 diff --git a/src/pi-drive.ts b/src/pi-drive.ts
-index ce9d0b8..4069389 100644
+index ce9d0b8..8cd4c58 100644
 --- a/src/pi-drive.ts
 +++ b/src/pi-drive.ts
 @@ -26,7 +26,7 @@ import {
@@ -1110,7 +1373,7 @@ index ce9d0b8..4069389 100644
    type Api,
    type AssistantMessage,
    type AssistantMessageEventStream,
-@@ -83,6 +85,15 @@ import {
+@@ -83,6 +85,16 @@ import {
    type PiCacheRetention,
    type PiModelRuntime,
  } from './pi-model-runtime';
@@ -1118,6 +1381,7 @@ index ce9d0b8..4069389 100644
 +  buildPiCompactedMessages,
 +  estimatePiContextTokens,
 +  preparePiCompaction,
++  shouldBufferPiResponseParts,
 +  shouldCompactPiContext,
 +  summarizePiCompaction,
 +  type PiCompactionEffectResult,
@@ -1126,7 +1390,7 @@ index ce9d0b8..4069389 100644
  import {
    createPiMcpRuntime,
    toPiMcpToolValue,
-@@ -339,6 +350,16 @@ function normalizePiBuiltinInput<INPUT>(input: INPUT): INPUT {
+@@ -339,6 +351,24 @@ function normalizePiBuiltinInput<INPUT>(input: INPUT): INPUT {
    return input;
  }
  
@@ -1140,10 +1404,18 @@ index ce9d0b8..4069389 100644
 +  context: TranscriptContext;
 +};
 +
++type PiEffectStreamPart = Parameters<HarnessV2EffectContext['emit']>[0];
++
++type PiModelRequestResult = {
++  message: AssistantMessage;
++  flush: () => void;
++  discard: () => void;
++};
++
  /**
   * Options for constructing a `PiDrive` instance.
   */
-@@ -368,6 +389,12 @@ export type PiDriveOptions = {
+@@ -368,6 +398,12 @@ export type PiDriveOptions = {
     * Default prompt cache retention for model requests.
     */
    cacheRetention?: PiCacheRetention;
@@ -1156,7 +1428,7 @@ index ce9d0b8..4069389 100644
  };
  
  /**
-@@ -434,6 +461,17 @@ export class PiDrive {
+@@ -434,6 +470,17 @@ export class PiDrive {
     */
    private readonly cacheRetention: PiCacheRetention | undefined;
  
@@ -1174,7 +1446,7 @@ index ce9d0b8..4069389 100644
    /**
     * Pi's agent, created once the log was read.
     */
-@@ -451,6 +489,7 @@ export class PiDrive {
+@@ -451,6 +498,7 @@ export class PiDrive {
      prompts: [],
      pendingPrompts: [],
      modelEffects: [],
@@ -1182,7 +1454,7 @@ index ce9d0b8..4069389 100644
      toolOutputs: new Map(),
      loadedDeferredToolNames: new Set(),
    };
-@@ -585,6 +624,7 @@ export class PiDrive {
+@@ -585,6 +633,7 @@ export class PiDrive {
      this.providers =
        options.providers != null ? { ...options.providers } : undefined;
      this.cacheRetention = options.cacheRetention;
@@ -1190,7 +1462,7 @@ index ce9d0b8..4069389 100644
    }
  
    /**
-@@ -698,6 +738,7 @@ export class PiDrive {
+@@ -698,6 +747,7 @@ export class PiDrive {
      });
      this.recorded = restored.recorded;
      this.nextModelOrdinal = restored.nextModelOrdinal;
@@ -1198,7 +1470,7 @@ index ce9d0b8..4069389 100644
  
      for (const entry of this.handed.splice(0)) {
        for (const id of entry.ids) {
-@@ -736,7 +777,25 @@ export class PiDrive {
+@@ -736,7 +786,25 @@ export class PiDrive {
          messages: restored.messages,
        },
        streamFn: this.stream,
@@ -1225,7 +1497,7 @@ index ce9d0b8..4069389 100644
          if (!this.toolsDirty || this.agent == null) return;
          this.toolsDirty = false;
          return {
-@@ -1020,6 +1079,7 @@ export class PiDrive {
+@@ -1020,6 +1088,7 @@ export class PiDrive {
    }): void {
      this.turnFirstOrdinal = options.firstOrdinal;
      this.turnUsage = createEmptyHarnessV2Usage();
@@ -1233,7 +1505,7 @@ index ce9d0b8..4069389 100644
      this.lastResponse = undefined;
      this.turnCancelled = false;
      this.turnSuspended = false;
-@@ -1862,117 +1922,373 @@ export class PiDrive {
+@@ -1862,117 +1931,416 @@ export class PiDrive {
          ? [...recordedEffect.deliveredSubmissionIds]
          : this.claimSubmissions({ appended });
      const replayed = recordedEffect?.output?.type === 'result';
@@ -1547,6 +1819,9 @@ index ce9d0b8..4069389 100644
 +              streamFn: this.getRuntime().streamFn,
 +              signal,
 +              sessionId: this.sessionId,
++              tokensBefore,
++              reserveTokens: settings.reserveTokens,
++              keepRecentTokens: settings.keepRecentTokens,
 +            });
 +            if (signal.aborted) {
 +              throw new HarnessCancellationError({
@@ -1574,7 +1849,7 @@ index ce9d0b8..4069389 100644
 +              compactedMessages,
 +              tokensBefore,
 +              tokensAfter,
-+              usage: summary.usage,
++              ...(summary.usage === undefined ? {} : { usage: summary.usage }),
 +            };
 +            return result as unknown as SerializableValue;
 +          } catch (error) {
@@ -1668,20 +1943,60 @@ index ce9d0b8..4069389 100644
 +    options.request.messages = compacted;
 +    options.request.context = retryContext;
 +    if (this.agent != null) this.agent.state.messages = compacted;
-+    return this.requestModel({
++    const retry = await this.requestModel({
 +      model: options.model,
 +      context: retryContext,
 +      options: options.options,
 +      effectContext: options.effectContext,
 +      out: options.out,
 +      forwardToOut: false,
++      bufferParts: false,
 +    });
++    return retry.message;
++  }
++
++  /**
++   * Compacts the transcript after a successful response that still overflowed
++   * the model's context window, so the next request starts from the shortened
++   * history without retrying the completed response.
++   */
++  private async compactAfterResponse(options: {
++    model: Model<Api>;
++    request: PiModelRequestState;
++    options?: SimpleStreamOptions;
++    ordinal: number;
++  }): Promise<void> {
++    if (this.compaction == null) return;
++    const prepared = preparePiCompaction({
++      messages: options.request.context.messages,
++      keepRecentTokens: this.compaction.keepRecentTokens,
++    });
++    if (prepared == null) return;
++    const compacted = await this.compactContext({
++      model: options.model,
++      messages: options.request.context.messages,
++      ordinal: options.ordinal,
++      force: true,
++      ...(options.options?.signal == null
++        ? {}
++        : { signal: options.options.signal }),
++    });
++    if (this.halted || this.turnCancelled || compacted == null) return;
++    const compactedContext: TranscriptContext = {
++      ...options.request.context,
++      messages: compacted,
++    };
++    this.pendingCompactedMessages = compacted;
++    this.recorded = compacted.length;
++    options.request.messages = compacted;
++    options.request.context = compactedContext;
++    if (this.agent != null) this.agent.state.messages = compacted;
 +  }
 +
    /**
     * Runs a new attempt of a model call effect: up to three provider
     * requests, retrying failed ones after a growing delay.
-@@ -1991,9 +2307,9 @@ export class PiDrive {
+@@ -1991,9 +2359,9 @@ export class PiDrive {
      model: Model<Api>;
  
      /**
@@ -1693,7 +2008,7 @@ index ce9d0b8..4069389 100644
  
      /**
       * Request options passed by Pi.
-@@ -2015,13 +2331,72 @@ export class PiDrive {
+@@ -2015,16 +2383,108 @@ export class PiDrive {
       * attempt so retries do not open a second partial response).
       */
      forwardToOut: boolean;
@@ -1710,14 +2025,24 @@ index ce9d0b8..4069389 100644
 +    allowRecovery: boolean;
    }): Promise<PiRecorded<AssistantMessage>> {
 +    const { model, effectContext, out, forwardToOut } = options;
-+    const message = await this.requestModel({
++    const bufferParts =
++      options.allowRecovery &&
++      this.compaction != null &&
++      shouldBufferPiResponseParts({
++        messages: options.request.context.messages,
++        model,
++        settings: this.compaction,
++      });
++    const result = await this.requestModel({
 +      model,
 +      context: options.request.context,
 +      options: options.options,
 +      effectContext,
 +      out,
 +      forwardToOut,
++      bufferParts,
 +    });
++    const { message } = result;
 +    if (
 +      this.compaction != null &&
 +      options.allowRecovery &&
@@ -1731,7 +2056,24 @@ index ce9d0b8..4069389 100644
 +        out,
 +        ordinal: options.ordinal,
 +      });
-+      if (recovered != null) return recovered;
++      if (recovered != null) {
++        result.discard();
++        return recovered;
++      }
++    }
++    result.flush();
++    if (
++      this.compaction != null &&
++      options.allowRecovery &&
++      message.stopReason === 'stop' &&
++      isContextOverflow(message, model.contextWindow)
++    ) {
++      await this.compactAfterResponse({
++        model,
++        request: options.request,
++        options: options.options,
++        ordinal: options.ordinal,
++      });
 +    }
 +    if (message.stopReason !== 'error') return message;
 +    if (
@@ -1757,7 +2099,8 @@ index ce9d0b8..4069389 100644
 +    effectContext: HarnessV2EffectContext;
 +    out: AssistantMessageEventStream;
 +    forwardToOut: boolean;
-+  }): Promise<AssistantMessage> {
++    bufferParts: boolean;
++  }): Promise<PiModelRequestResult> {
      const { model, context, effectContext, out, forwardToOut } = options;
      const signal =
        options.options?.signal == null
@@ -1767,7 +2110,24 @@ index ce9d0b8..4069389 100644
      const translator = createPiStreamPartTranslator({
        isBuiltinTool: toolName => this.isBuiltinTool(toolName),
      });
-@@ -2048,12 +2423,6 @@ export class PiDrive {
++    const buffered: PiEffectStreamPart[] = [];
++    const emitPart = (part: PiEffectStreamPart) => {
++      if (options.bufferParts) buffered.push(part);
++      else effectContext.emit(part);
++    };
+     const response = await this.getRuntime().streamFn(model, context, {
+       ...options.options,
+       signal,
+@@ -2038,7 +2498,7 @@ export class PiDrive {
+     }
+     for await (const event of response) {
+       for (const part of translator.translate(event)) {
+-        effectContext.emit(part);
++        emitPart(part);
+       }
+       if (forwardToOut && event.type !== 'done' && event.type !== 'error') {
+         out.push(event);
+@@ -2048,12 +2508,15 @@ export class PiDrive {
      if (signal.aborted || message.stopReason === 'aborted') {
        throw new Error(message.errorMessage ?? 'The model call was aborted.');
      }
@@ -1778,7 +2138,16 @@ index ce9d0b8..4069389 100644
 -      message: message.errorMessage ?? 'The model call failed.',
 -      isRetryable: true,
 -    });
-+    return message;
++    return {
++      message,
++      flush: () => {
++        for (const part of buffered) effectContext.emit(part);
++        buffered.length = 0;
++      },
++      discard: () => {
++        buffered.length = 0;
++      },
++    };
    }
  }
 diff --git a/src/pi-harness.ts b/src/pi-harness.ts
