@@ -205,11 +205,8 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     const initial = await materializer.reconcile(input)
     const current = join(initial.ownerRoot, "managed", "agents", "current")
     await writeFile(join(source, "README.md"), "after")
-    renameHook.mockImplementation(async (oldPath: unknown, newPath: unknown) => {
-      if (
-        String(oldPath) === current
-        && String(newPath).includes("previous-projection")
-      ) {
+    renameHook.mockImplementation(async (oldPath: unknown) => {
+      if (String(oldPath) === current) {
         const error = new Error("simulated project-quota rename rejection") as NodeJS.ErrnoException
         error.code = "EXDEV"
         throw error
@@ -261,6 +258,7 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     try {
       await expect(materializer.reconcile(input)).rejects.toMatchObject({
         name: "UserHomeCapabilityMaterializationError",
+        cause: expect.objectContaining({ message: "simulated control commit failure" }),
       })
       await expect(readlink(current)).resolves.toBe(previousProjection)
       await expect(readFile(initial.generationPath, "utf8")).resolves.toBe(
