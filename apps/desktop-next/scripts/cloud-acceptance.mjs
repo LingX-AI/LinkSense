@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url)
 const { _electron } = require('playwright')
 
 const appRoot = resolve(import.meta.dirname, '..')
+const installedExecutable = process.env.LINKSENSE_ACCEPTANCE_EXECUTABLE || null
 const origin = process.env.LINKSENSE_ACCEPTANCE_ORIGIN?.replace(/\/$/u, '')
 const email = process.env.LINKSENSE_ACCEPTANCE_EMAIL
 const password = process.env.LINKSENSE_ACCEPTANCE_PASSWORD
@@ -46,13 +47,16 @@ function childEnvironment() {
   const env = {
     ...process.env,
     LINKSENSE_DATA_DIR: dataDir,
-    LINKSENSE_CORE_BIN:
-      process.env.LINKSENSE_CORE_BIN ?? join(appRoot, 'core/target/release/linksense-core'),
+  }
+  if (!installedExecutable) {
+    env.LINKSENSE_CORE_BIN =
+      process.env.LINKSENSE_CORE_BIN ?? join(appRoot, 'core/target/release/linksense-core')
   }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   delete env.LINKSENSE_AGENT_TRANSPORT
   delete env.LINKSENSE_ACCEPTANCE_PASSWORD
+  if (installedExecutable) delete env.LINKSENSE_CORE_BIN
   return env
 }
 
@@ -116,9 +120,9 @@ async function completeBrowserAuthorization(authorizationUrl, application) {
 
 async function launch() {
   const application = await _electron.launch({
-    executablePath: require('electron'),
-    args: [appRoot],
-    cwd: appRoot,
+    executablePath: installedExecutable ?? require('electron'),
+    args: installedExecutable ? [] : [appRoot],
+    ...(installedExecutable ? {} : { cwd: appRoot }),
     env: childEnvironment(),
   })
   const page = await application.firstWindow()
@@ -188,7 +192,7 @@ async function openCloud(page) {
 }
 
 async function sendAndWait(page, prompt, expected) {
-  await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await page.locator('.new-task-button').first().click()
   const composer = page.getByRole('textbox', { name: 'Message the cloud agent' })
   await composer.fill(prompt)
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -270,7 +274,7 @@ try {
   )
   await current.page.screenshot({ path: join(screenshotDir, '02-completed-task.png') })
 
-  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await current.page.locator('.new-task-button').first().click()
   const fileInput = current.page.locator('.cloud-file-input')
   await fileInput.setInputFiles(attachmentPath)
   await current.page
@@ -325,7 +329,7 @@ try {
 
   const artifactMarker = `desktop-artifact-${Date.now()}`
   const artifactName = `desktop-artifact-${Date.now()}.md`
-  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await current.page.locator('.new-task-button').first().click()
   const artifactComposer = current.page.getByRole('textbox', {
     name: 'Message the cloud agent',
   })
@@ -396,7 +400,7 @@ try {
   await current.page.screenshot({ path: join(screenshotDir, '03-restarted.png') })
 
   const interruptionBaseline = await cloudConversationIds(current.page)
-  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await current.page.locator('.new-task-button').first().click()
   const composer = current.page.getByRole('textbox', { name: 'Message the cloud agent' })
   await composer.fill(interruptionPrompt)
   await current.page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -431,7 +435,7 @@ try {
   await current.page.screenshot({ path: join(screenshotDir, '04-interrupted.png') })
 
   const formBaseline = await cloudConversationIds(current.page)
-  await current.page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await current.page.locator('.new-task-button').first().click()
   const formComposer = current.page.getByRole('textbox', { name: 'Message the cloud agent' })
   await formComposer.fill(formPrompt)
   await current.page.getByRole('button', { name: 'Send message', exact: true }).click()

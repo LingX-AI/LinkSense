@@ -649,8 +649,18 @@ export function CloudWorkspace({
     [flushEvents],
   )
 
+  // Callback identities in the event reducer change when the selected task or
+  // annotation scope changes. Keep the IPC subscription and its live event
+  // stream mounted across those renders instead of tearing both down.
+  const queueEventRef = useRef(queueEvent)
+  useLayoutEffect(() => {
+    queueEventRef.current = queueEvent
+  }, [queueEvent])
+
   useEffect(() => {
-    const offEvent = window.linksense.onLinkSenseCloudEvent(queueEvent)
+    const offEvent = window.linksense.onLinkSenseCloudEvent(message => {
+      queueEventRef.current(message)
+    })
     const offState = window.linksense.onLinkSenseCloudStreamState(state => {
       if (state.conversationId === selectedRef.current) setStreamState(state)
     })
@@ -662,7 +672,7 @@ export function CloudWorkspace({
       if (attentionTimer.current !== null) window.clearTimeout(attentionTimer.current)
       void window.linksense.linksenseCloudStopEvents().catch(() => undefined)
     }
-  }, [queueEvent])
+  }, [])
 
   const openCloudFile = useCallback((file: LinkSenseCloudFile) => {
     if (!cloudFileReference(file) || file.conversation_id !== selectedRef.current) return
