@@ -118,6 +118,26 @@ export function harnessAgentId(harness: z.infer<typeof aiHarnessKindSchema>): st
 }
 
 const harnessSessionGenerationPattern = /^[a-f0-9]{64}$/u;
+export const HARNESS_SESSION_DEFAULT_LEASE_TTL_MS = 60_000;
+const harnessSessionLeaseTtlSchema = z
+  .number()
+  .int()
+  .min(1_000)
+  .max(600_000);
+
+/** Stable execution environment facts that must match before resuming a binding. */
+export const harnessExecutionScopeSchema = z.strictObject({
+  workspace: z.string().min(1).max(4096),
+  workspaceHeader: z.string().min(1).max(4096),
+  // Execution fences beyond the workspace: a resumed turn may only attach to
+  // the same sandbox, model, and provider credential revision it was bound to.
+  sandboxId: z.uuid().optional(),
+  model: z.string().min(1).max(240).optional(),
+  modelProviderRevision: z.number().int().positive().optional(),
+});
+export type HarnessExecutionScope = z.infer<
+  typeof harnessExecutionScopeSchema
+>;
 
 export const harnessSessionBindingSchema = z.strictObject({
   ownerId: z.uuid(),
@@ -140,6 +160,11 @@ export const harnessSessionBindingSchema = z.strictObject({
     .regex(harnessSessionGenerationPattern)
     .nullable(),
   mcpGeneration: z.string().regex(harnessSessionGenerationPattern).nullable(),
+  ownerInstanceId: z.string().min(1).max(120).nullable().optional(),
+  ownerLeaseEpoch: z.number().int().min(0).optional(),
+  ownerLeaseExpiresAt: z.iso.datetime().nullable().optional(),
+  runIncarnationId: z.string().min(1).max(120).nullable().optional(),
+  executionScope: harnessExecutionScopeSchema.nullable().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -171,6 +196,8 @@ export const runnerHarnessSessionReserveInputSchema =
       .regex(harnessSessionGenerationPattern)
       .nullable()
       .optional(),
+    ownerInstanceId: z.string().min(1).max(120).optional(),
+    leaseTtlMs: harnessSessionLeaseTtlSchema.optional(),
   });
 export type RunnerHarnessSessionReserveInput = z.infer<
   typeof runnerHarnessSessionReserveInputSchema
@@ -186,6 +213,7 @@ export type RunnerHarnessSessionReserveResult = z.infer<
 export const runnerHarnessSessionAttachInputSchema =
   runnerHarnessSessionIdentitySchema.extend({
     deploymentId: z.string().min(1).max(120),
+    ownerInstanceId: z.string().min(1).max(120).optional(),
   });
 export type RunnerHarnessSessionAttachInput = z.infer<
   typeof runnerHarnessSessionAttachInputSchema
@@ -215,9 +243,13 @@ export type RunnerHarnessSessionAttachResult = z.infer<
 export const runnerHarnessSessionAdvanceInputSchema =
   runnerHarnessSessionIdentitySchema.extend({
     expectedRevision: z.number().int().positive(),
+    expectedOwnerInstanceId: z.string().min(1).max(120).optional(),
+    expectedLeaseEpoch: z.number().int().min(0).optional(),
     projectionTurnId: z.uuid(),
     runId: z.string().min(1).max(240).optional(),
     submissionId: z.string().min(1).max(240).optional(),
+    runIncarnationId: z.string().min(1).max(120).optional(),
+    executionScope: harnessExecutionScopeSchema.optional(),
     phase: harnessSessionBindingPhaseSchema.optional(),
   });
 export type RunnerHarnessSessionAdvanceInput = z.infer<
@@ -229,4 +261,37 @@ export const runnerHarnessSessionAdvanceResultSchema = z.strictObject({
 });
 export type RunnerHarnessSessionAdvanceResult = z.infer<
   typeof runnerHarnessSessionAdvanceResultSchema
+>;
+
+export const runnerHarnessSessionClaimInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+    ownerInstanceId: z.string().min(1).max(120),
+    leaseTtlMs: harnessSessionLeaseTtlSchema.optional(),
+  });
+export type RunnerHarnessSessionClaimInput = z.infer<
+  typeof runnerHarnessSessionClaimInputSchema
+>;
+export const runnerHarnessSessionClaimResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  acquired: z.boolean().optional(),
+});
+export type RunnerHarnessSessionClaimResult = z.infer<
+  typeof runnerHarnessSessionClaimResultSchema
+>;
+
+export const runnerHarnessSessionReleaseInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+    ownerInstanceId: z.string().min(1).max(120),
+    ownerLeaseEpoch: z.number().int().min(0),
+  });
+export type RunnerHarnessSessionReleaseInput = z.infer<
+  typeof runnerHarnessSessionReleaseInputSchema
+>;
+export const runnerHarnessSessionReleaseResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+});
+export type RunnerHarnessSessionReleaseResult = z.infer<
+  typeof runnerHarnessSessionReleaseResultSchema
 >;

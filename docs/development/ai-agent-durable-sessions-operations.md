@@ -95,6 +95,7 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
 4. 部署兼容切换前验证旧 World 绑定仍可读回；不兼容的旧 run 不能同时运行时，保留旧执行版本直到安全收尾，或阻断本次切换。不要把 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` 改为随机值来绕过冲突。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
+   - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
 6. 灾难恢复时**同时**还原业务库、World 库与工作区卷，并验证密钥版本一致。还原后先隔离出口、核对未结算绑定，再恢复模型和工具访问。
 7. 删除或撤权时先阻断授权和后台接管；未经确认不要开启破坏性自动清理，也不要通过删除数据、改写已发布迁移或强制切换运行时来“修复”问题。
 
@@ -121,7 +122,8 @@ pnpm --filter @linksense/runner exec vitest run \
   test/harness-supervisor-harnesses.test.ts \
   test/harness-binding-client.test.ts \
   test/harness-sandbox-channel.test.ts \
-  test/durable-projection.test.ts
+  test/durable-projection.test.ts \
+  test/durable-turn-controller.test.ts
 ```
 
 需要真实 PostgreSQL 的 World 集成与故障恢复验证见实施方案第 02、09 节与验证记录 [ai-agent-durable-sessions-validation.md](./ai-agent-durable-sessions-validation.md)。Docker 隔离、真实 CLI 故障矩阵、Desktop 双 Provider、安装升级和性能对照必须在对应环境执行后才能标记为通过。

@@ -1,22 +1,29 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   harnessAgentId,
+  harnessExecutionScopeSchema,
+  type HarnessExecutionScope,
   type HarnessSessionBinding,
   type HarnessSessionBindingPhase,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAdvanceResult,
   type RunnerHarnessSessionAttachInput,
   type RunnerHarnessSessionAttachResult,
+  type RunnerHarnessSessionClaimInput,
+  type RunnerHarnessSessionClaimResult,
+  type RunnerHarnessSessionReleaseInput,
+  type RunnerHarnessSessionReleaseResult,
   type RunnerHarnessSessionReserveInput,
   type RunnerHarnessSessionReserveResult,
 } from "@linksense/shared";
 
-import type {
-  Conversation,
-  HarnessSessionBinding as HarnessSessionBindingRow,
+import {
   Prisma,
-  PrismaClient,
+  type Conversation,
+  type HarnessSessionBinding as HarnessSessionBindingRow,
+  type PrismaClient,
 } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 
@@ -25,6 +32,12 @@ type ConversationLockClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 /** Only the runtime resolution path needed before a binding is executable. */
 export interface HarnessSessionModelRuntimeResolver {
   resolveRuntime(ownerId: string, conversationId?: string): Promise<unknown>;
+}
+
+function parseExecutionScope(value: unknown): HarnessExecutionScope | null {
+  if (value === null || value === undefined) return null;
+  const parsed = harnessExecutionScopeSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 function toBinding(row: HarnessSessionBindingRow): HarnessSessionBinding {
@@ -46,9 +59,68 @@ function toBinding(row: HarnessSessionBindingRow): HarnessSessionBinding {
     providerRevision: row.providerRevision,
     capabilityGeneration: row.capabilityGeneration,
     mcpGeneration: row.mcpGeneration,
+    ownerInstanceId: row.ownerInstanceId ?? null,
+    ownerLeaseEpoch: row.ownerLeaseEpoch ?? 0,
+    ownerLeaseExpiresAt: row.ownerLeaseExpiresAt?.toISOString() ?? null,
+    runIncarnationId: row.runIncarnationId ?? null,
+    executionScope: parseExecutionScope(row.executionScopeJson),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function leaseTtlMs(value: number | undefined): number {
+  return value ?? HARNESS_SESSION_DEFAULT_LEASE_TTL_MS;
+}
+
+/**
+ * Computes the next lease state. Active/reserved bindings cannot be stolen
+ * while their owner lease is live; idle bindings may be taken over because
+ * the previous turn is business-final and the old owner is fenced by epoch.
+ */
+function acquireLease(
+  existing: Pick<
+    HarnessSessionBindingRow,
+    "ownerInstanceId" | "ownerLeaseEpoch" | "ownerLeaseExpiresAt" | "phase"
+  >,
+  ownerInstanceId: string,
+  ttlMs: number,
+  now: Date,
+): {
+  ownerInstanceId: string;
+  ownerLeaseEpoch: number;
+  ownerLeaseExpiresAt: Date;
+} | null {
+  const currentOwner = existing.ownerInstanceId ?? null;
+  const currentEpoch = existing.ownerLeaseEpoch ?? 0;
+  const expiresAt = existing.ownerLeaseExpiresAt;
+  const leaseLive = currentOwner !== null && expiresAt !== null && expiresAt.getTime() > now.getTime();
+  if (currentOwner === ownerInstanceId) {
+    return {
+      ownerInstanceId,
+      ownerLeaseEpoch: currentEpoch,
+      ownerLeaseExpiresAt: new Date(now.getTime() + ttlMs),
+    };
+  }
+  if (leaseLive && existing.phase !== "idle") return null;
+  return {
+    ownerInstanceId,
+    ownerLeaseEpoch: currentEpoch + 1,
+    ownerLeaseExpiresAt: new Date(now.getTime() + ttlMs),
+  };
+}
+
+function sameExecutionScope(
+  existing: unknown,
+  incoming: HarnessExecutionScope,
+): boolean {
+  const stored = parseExecutionScope(existing);
+  return stored !== null &&
+    stored.workspace === incoming.workspace &&
+    stored.workspaceHeader === incoming.workspaceHeader &&
+    stored.sandboxId === incoming.sandboxId &&
+    stored.model === incoming.model &&
+    stored.modelProviderRevision === incoming.modelProviderRevision;
 }
 
 function bindingKeyOf(input: {
@@ -182,7 +254,29 @@ export class HarnessSessionBindingService {
           ) {
             throw new AppError("CONFLICT");
           }
-          return { binding: toBinding(existing), created: false };
+          if (input.ownerInstanceId === undefined) {
+            return { binding: toBinding(existing), created: false };
+          }
+          const lease = acquireLease(existing, input.ownerInstanceId, leaseTtlMs(input.leaseTtlMs), now);
+          if (!lease) throw new AppError("CONFLICT");
+          const updated = {
+            ...lease,
+            updatedAt: now,
+          };
+          const result = await tx.harnessSessionBinding.updateMany({
+            where: {
+              conversationId: input.conversationId,
+              runtimeGeneration: input.runtimeGeneration,
+              harness: input.harness,
+              revision: existing.revision,
+            },
+            data: updated,
+          });
+          if (result.count !== 1) throw new AppError("CONFLICT");
+          return {
+            binding: toBinding({ ...existing, ...updated }),
+            created: false,
+          };
         }
         if (existing.phase !== "idle") {
           throw new AppError("CONFLICT");
@@ -200,9 +294,23 @@ export class HarnessSessionBindingService {
         ) {
           throw new AppError("CONFLICT");
         }
+        const lease = input.ownerInstanceId === undefined
+          ? {}
+          : (() => {
+              const acquired = acquireLease(
+                existing,
+                input.ownerInstanceId,
+                leaseTtlMs(input.leaseTtlMs),
+                now,
+              );
+              if (!acquired) throw new AppError("CONFLICT");
+              return acquired;
+            })();
         const updated = {
           projectionTurnId: input.projectionTurnId,
           submissionId: null,
+          runIncarnationId: null,
+          executionScopeJson: Prisma.DbNull,
           operationFingerprint: input.operationFingerprint,
           providerRevision:
             input.providerRevision === undefined
@@ -216,6 +324,7 @@ export class HarnessSessionBindingService {
             input.mcpGeneration === undefined
               ? existing.mcpGeneration
               : input.mcpGeneration,
+          ...lease,
           phase: "reserved" as const,
           revision: existing.revision + 1,
           updatedAt: now,
@@ -232,12 +341,21 @@ export class HarnessSessionBindingService {
         });
         if (result.count !== 1) throw new AppError("CONFLICT");
         return {
-          binding: toBinding({ ...existing, ...updated }),
+          binding: toBinding({ ...existing, ...updated, executionScopeJson: null }),
           created: false,
         };
       }
 
       const sessionId = randomUUID();
+      const initialLease = input.ownerInstanceId === undefined
+        ? {}
+        : {
+            ownerInstanceId: input.ownerInstanceId,
+            ownerLeaseEpoch: 1,
+            ownerLeaseExpiresAt: new Date(
+              now.getTime() + leaseTtlMs(input.leaseTtlMs),
+            ),
+          };
       const row = {
         conversationId: input.conversationId,
         runtimeGeneration: input.runtimeGeneration,
@@ -256,6 +374,9 @@ export class HarnessSessionBindingService {
         providerRevision: input.providerRevision ?? null,
         capabilityGeneration: input.capabilityGeneration ?? null,
         mcpGeneration: input.mcpGeneration ?? null,
+        runIncarnationId: null,
+        executionScopeJson: Prisma.DbNull,
+        ...initialLease,
         createdAt: now,
         updatedAt: now,
       };
@@ -302,6 +423,38 @@ export class HarnessSessionBindingService {
       ) {
         throw new AppError("CONFLICT");
       }
+      if (input.expectedLeaseEpoch !== undefined) {
+        if ((existing.ownerLeaseEpoch ?? 0) !== input.expectedLeaseEpoch) {
+          throw new AppError("CONFLICT");
+        }
+        if (
+          input.expectedOwnerInstanceId !== undefined &&
+          existing.ownerInstanceId !== input.expectedOwnerInstanceId
+        ) {
+          throw new AppError("CONFLICT");
+        }
+        if (
+          !existing.ownerInstanceId ||
+          existing.ownerLeaseExpiresAt === null ||
+          existing.ownerLeaseExpiresAt.getTime() <= Date.now()
+        ) {
+          throw new AppError("CONFLICT");
+        }
+      }
+      if (
+        input.executionScope !== undefined &&
+        existing.executionScopeJson !== null &&
+        !sameExecutionScope(existing.executionScopeJson, input.executionScope)
+      ) {
+        throw new AppError("CONFLICT");
+      }
+      if (
+        input.runIncarnationId !== undefined &&
+        existing.runIncarnationId !== null &&
+        existing.runIncarnationId !== input.runIncarnationId
+      ) {
+        throw new AppError("CONFLICT");
+      }
 
       const storedPhase = existing.phase as HarnessSessionBindingPhase;
       const targetRunId = input.runId ?? existing.runId;
@@ -317,10 +470,15 @@ export class HarnessSessionBindingService {
         throw new AppError("CONFLICT");
       }
 
+      const targetRunIncarnationId =
+        input.runIncarnationId ?? existing.runIncarnationId ?? null;
       const changed =
         targetRunId !== existing.runId ||
         targetSubmissionId !== existing.submissionId ||
-        targetPhase !== storedPhase;
+        targetPhase !== storedPhase ||
+        targetRunIncarnationId !== (existing.runIncarnationId ?? null) ||
+        (input.executionScope !== undefined &&
+          !sameExecutionScope(existing.executionScopeJson, input.executionScope));
       if (!changed) {
         // A retried receipt is idempotent even after its revision was bumped.
         return { binding: toBinding(existing), applied: false };
@@ -332,6 +490,10 @@ export class HarnessSessionBindingService {
       const updated = {
         runId: targetRunId,
         submissionId: targetSubmissionId,
+        runIncarnationId: targetRunIncarnationId,
+        ...(input.executionScope === undefined
+          ? {}
+          : { executionScopeJson: input.executionScope as Prisma.InputJsonValue }),
         phase: targetPhase,
         revision: existing.revision + 1,
         updatedAt: new Date(),
@@ -349,9 +511,113 @@ export class HarnessSessionBindingService {
       });
       if (result.count !== 1) throw new AppError("CONFLICT");
       return {
-        binding: toBinding({ ...existing, ...updated }),
+        binding: toBinding({ ...existing, ...updated } as HarnessSessionBindingRow),
         applied: true,
       };
+    });
+  }
+
+  async claim(
+    input: RunnerHarnessSessionClaimInput,
+  ): Promise<RunnerHarnessSessionClaimResult> {
+    const agentId = harnessAgentId(input.harness);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockConversation(tx, input.conversationId);
+      const conversation = await this.loadOwnedConversation(
+        tx,
+        input.ownerId,
+        input.conversationId,
+      );
+      this.assertConversationIdentity(conversation, input, {
+        allowArchived: true,
+      });
+      const existing = await tx.harnessSessionBinding.findUnique({
+        where: bindingKeyOf(input),
+      });
+      if (
+        !existing ||
+        existing.agentId !== agentId ||
+        existing.deploymentId !== input.deploymentId
+      ) {
+        throw new AppError("CONFLICT");
+      }
+      if (existing.phase === "interrupted" || existing.phase === "failed") {
+        return { binding: toBinding(existing), acquired: false };
+      }
+      const now = new Date();
+      const lease = acquireLease(
+        existing,
+        input.ownerInstanceId,
+        leaseTtlMs(input.leaseTtlMs),
+        now,
+      );
+      if (!lease) throw new AppError("CONFLICT");
+      const updated = { ...lease, updatedAt: now };
+      const result = await tx.harnessSessionBinding.updateMany({
+        where: {
+          conversationId: input.conversationId,
+          runtimeGeneration: input.runtimeGeneration,
+          harness: input.harness,
+          revision: existing.revision,
+        },
+        data: updated,
+      });
+      if (result.count !== 1) throw new AppError("CONFLICT");
+      return { binding: toBinding({ ...existing, ...updated }), acquired: true };
+    });
+  }
+
+  async release(
+    input: RunnerHarnessSessionReleaseInput,
+  ): Promise<RunnerHarnessSessionReleaseResult> {
+    const agentId = harnessAgentId(input.harness);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockConversation(tx, input.conversationId);
+      const conversation = await this.loadOwnedConversation(
+        tx,
+        input.ownerId,
+        input.conversationId,
+      );
+      this.assertConversationIdentity(conversation, input, {
+        allowArchived: true,
+      });
+      const existing = await tx.harnessSessionBinding.findUnique({
+        where: bindingKeyOf(input),
+      });
+      if (
+        !existing ||
+        existing.agentId !== agentId ||
+        existing.deploymentId !== input.deploymentId
+      ) {
+        throw new AppError("CONFLICT");
+      }
+      if (
+        existing.ownerInstanceId !== input.ownerInstanceId ||
+        (existing.ownerLeaseEpoch ?? 0) !== input.ownerLeaseEpoch
+      ) {
+        throw new AppError("CONFLICT");
+      }
+      if (existing.ownerInstanceId === null) {
+        return { binding: toBinding(existing) };
+      }
+      const updated = {
+        ownerInstanceId: null,
+        ownerLeaseExpiresAt: null,
+        updatedAt: new Date(),
+      };
+      const result = await tx.harnessSessionBinding.updateMany({
+        where: {
+          conversationId: input.conversationId,
+          runtimeGeneration: input.runtimeGeneration,
+          harness: input.harness,
+          revision: existing.revision,
+          ownerInstanceId: input.ownerInstanceId,
+          ownerLeaseEpoch: input.ownerLeaseEpoch,
+        },
+        data: updated,
+      });
+      if (result.count !== 1) throw new AppError("CONFLICT");
+      return { binding: toBinding({ ...existing, ...updated }) };
     });
   }
 
@@ -406,6 +672,18 @@ export class HarnessSessionBindingService {
     }
     if (binding.phase === "interrupted" || binding.phase === "failed") {
       return terminated("binding_terminated", binding);
+    }
+    if (input.ownerInstanceId !== undefined) {
+      const leaseExpiresAt = binding.ownerLeaseExpiresAt
+        ? Date.parse(binding.ownerLeaseExpiresAt)
+        : Number.NaN;
+      if (
+        binding.ownerInstanceId !== input.ownerInstanceId ||
+        !Number.isFinite(leaseExpiresAt) ||
+        leaseExpiresAt <= Date.now()
+      ) {
+        return unavailable("lease_unavailable", binding);
+      }
     }
 
     const turn = await this.prisma.conversationTurn.findUnique({

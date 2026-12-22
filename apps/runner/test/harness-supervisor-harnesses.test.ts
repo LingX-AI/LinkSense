@@ -116,6 +116,12 @@ describe("HarnessSupervisor durable harness definitions", () => {
       })),
       reserve: vi.fn(async () => { throw new Error("not used"); }),
       advance: vi.fn(async () => { throw new Error("not used"); }),
+      claim: vi.fn(async (input) => ({
+        binding: bindings.get(input.harness)!,
+      })),
+      release: vi.fn(async (input) => ({
+        binding: bindings.get(input.harness)!,
+      })),
     };
     const worldClose = vi.fn(async () => undefined);
     const supervisor = await HarnessSupervisor.create({
@@ -163,10 +169,11 @@ describe("HarnessSupervisor durable harness definitions", () => {
           ...(harness === "claude" ? { contextWindow: 200_000 } : {}),
           ...(harness === "pi" ? { contextWindow: 128_000 } : {}),
         });
-        expect(opened).toEqual({
+        expect(opened).toMatchObject({
           sessionId: binding.sessionId,
           sandboxId: binding.sandboxId,
           runId: `run-${harness}`,
+          runIncarnationId: expect.any(String),
         });
         expect(agents.get(harness)!.createSession).toHaveBeenCalledWith({
           sessionId: binding.sessionId,
@@ -209,6 +216,8 @@ describe("HarnessSupervisor durable harness definitions", () => {
       })),
       reserve: vi.fn(async () => { throw new Error("not used"); }),
       advance: vi.fn(async () => { throw new Error("not used"); }),
+      claim: vi.fn(async () => ({ binding })),
+      release: vi.fn(async () => ({ binding })),
     };
     const supervisor = await HarnessSupervisor.create({
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

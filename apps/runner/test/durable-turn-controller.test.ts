@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -70,9 +71,15 @@ function context(): DurableTurnRequestContext {
   };
 }
 
-async function createController() {
-  const root = await mkdtemp(path.join(tmpdir(), "linksense-durable-controller-"));
-  roots.push(root);
+async function createController(options: {
+  root?: string;
+  blocksReadStream?: boolean;
+  supervisorOverrides?: Record<string, unknown>;
+} = {}) {
+  const root =
+    options.root ??
+    await mkdtemp(path.join(tmpdir(), "linksense-durable-controller-"));
+  if (options.root === undefined) roots.push(root);
   const config = parseRunnerConfig({
     LINKSENSE_RUNNER_MODE: "controller",
     LINKSENSE_USER_DATA_ROOT: path.join(root, "users"),
@@ -165,10 +172,15 @@ async function createController() {
       binding: { ...binding, ...input, revision },
       created: true,
     })),
-    openSession: vi.fn(async () => ({
+    openSession: vi.fn(async (input: { executionScope?: unknown } = {}) => ({
       sessionId,
       sandboxId,
       runId: "run-1",
+      runIncarnationId: "inc-1",
+      executionScope: input.executionScope ?? {
+        workspace: "/home/owner/workspace",
+        workspaceHeader: "workspace",
+      },
     })),
     advanceBinding: vi.fn(async (targetSessionId: string, update: Record<string, unknown>) => {
       revision += 1;
@@ -185,6 +197,9 @@ async function createController() {
     prompt: vi.fn(async () => ({ submissionId: "submission-1" })),
     drive: vi.fn(async () => "ran"),
     readStream: vi.fn(async () => {
+      if (options.blocksReadStream) {
+        return await new Promise<never>(() => undefined);
+      }
       const parts = [
         { type: "text-delta", text: "Hello" },
         { type: "tool-call", toolCallId: "call-1", toolName: "file_read" },
@@ -204,7 +219,13 @@ async function createController() {
     steer: vi.fn(async () => ({ submissionId: "steer-1" })),
     cancel: vi.fn(async () => ({ submissionId: "cancel-1" })),
     revokeSession: vi.fn(async () => undefined),
+    claimBinding: vi.fn(async () => ({
+      binding: { ...binding, phase: "active", runId: "run-1" },
+      acquired: true,
+    })),
+    releaseBinding: vi.fn(async () => undefined),
   };
+  Object.assign(supervisor, options.supervisorOverrides ?? {});
   const controller = new DurableTurnController({
     config,
     workers,
@@ -216,6 +237,7 @@ async function createController() {
     } as unknown as Logger,
   });
   return {
+    root,
     config,
     controller,
     workers,
@@ -270,7 +292,18 @@ describe("durable production turn controller", () => {
         prompt: "initial durable prompt",
       });
       expect(advanceCalls.map(({ update }) => update)).toEqual(expect.arrayContaining([
-        { runId: "run-1", phase: "active" },
+        expect.objectContaining({
+          runId: "run-1",
+          runIncarnationId: "inc-1",
+          phase: "active",
+          executionScope: {
+            workspace: "/home/owner/workspace",
+            workspaceHeader: "workspace",
+            sandboxId,
+            model: "test-model",
+            modelProviderRevision: 1,
+          },
+        }),
         { submissionId: "submission-1" },
       ]));
       await vi.waitFor(() => {
@@ -335,6 +368,203 @@ describe("durable production turn controller", () => {
       })).toBeNull();
     } finally {
       await legacy.close();
+    }
+  });
+
+  it("recovers an active durable turn from a persisted launch record after Controller restart", async () => {
+    const first = await createController({ blocksReadStream: true });
+    try {
+      const started = await first.controller.handleConversationRequest({
+        method: "POST",
+        pathname: `/conversations/${conversationId}/turns/start`,
+        body: startBody(),
+        ctx: context(),
+      });
+      expect(started?.statusCode).toBe(200);
+
+      const activeBinding = {
+        ownerId,
+        conversationId,
+        runtimeGeneration,
+        harness: "ai-sdk" as const,
+        agentId: "linksense-ai-sdk-v1",
+        sessionId,
+        sandboxId,
+        runId: "run-1",
+        deploymentId: "deployment-test",
+        projectionTurnId,
+        submissionId: "submission-1",
+        operationFingerprint: "f".repeat(64),
+        phase: "active" as const,
+        revision: 7,
+        providerRevision: "1",
+        capabilityGeneration,
+        mcpGeneration: null,
+        ownerInstanceId: "recovery-owner",
+        ownerLeaseEpoch: 2,
+        ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+        runIncarnationId: "inc-1",
+        executionScope: {
+          workspace: "/home/owner/workspace",
+          workspaceHeader: "workspace",
+          sandboxId,
+          model: "test-model",
+          modelProviderRevision: 1,
+        },
+        createdAt: "2026-12-22T00:00:00.000Z",
+        updatedAt: "2026-12-22T00:00:00.000Z",
+      };
+      const recoveryAdvance = vi.fn(async (
+        _sessionId: string,
+        update: Record<string, unknown>,
+      ) => ({
+        applied: true,
+        binding: { ...activeBinding, ...update, revision: activeBinding.revision + 1 },
+      }));
+      const claimBinding = vi.fn(async () => ({
+        binding: activeBinding,
+        acquired: true,
+      }));
+      const openSession = vi.fn(async (input: { executionScope?: unknown }) => ({
+        sessionId,
+        sandboxId,
+        runId: "run-1",
+        runIncarnationId: "inc-1",
+        executionScope: input.executionScope,
+      }));
+      const second = await createController({
+        root: first.root,
+        supervisorOverrides: {
+          claimBinding,
+          openSession,
+          advanceBinding: recoveryAdvance,
+        },
+      });
+
+      // Simulate a steer that was accepted locally but never acknowledged
+      // before the crash: recovery must keep it uncertain instead of replaying.
+      (second.controller as unknown as {
+        workspaceManager: { bindOwner(conversationId: string, ownerId: string): void };
+      }).workspaceManager.bindOwner(conversationId, ownerId);
+      const steerId = randomUUID();
+      const steerStore = (second.controller as unknown as {
+        steers: {
+          createStarting(input: Record<string, unknown>): Promise<unknown>;
+          readAlternative(conversationId: string, operationId: string): Promise<{ status: string } | null>;
+        };
+      }).steers;
+      await steerStore.createStarting({
+        harness: "ai-sdk",
+        operationId: steerId,
+        conversationId,
+        projectionTurnId,
+        ownerId,
+        inputFingerprint: "e".repeat(64),
+        runtimeGeneration,
+      });
+
+      await second.controller.recoverPendingTurns();
+      await vi.waitFor(() => {
+        const terminal = second.deliveredEvents.find((event) =>
+          event.eventType === "conversation.status.changed" &&
+          (event.payload as { turn_status?: unknown }).turn_status === "completed");
+        expect(terminal).toBeDefined();
+      }, { timeout: 5_000 });
+
+      expect(claimBinding).toHaveBeenCalledWith(expect.objectContaining({
+        ownerId,
+        conversationId,
+        harness: "ai-sdk",
+      }));
+      expect(openSession).toHaveBeenCalledWith(expect.objectContaining({
+        runIncarnationId: "inc-1",
+        executionScope: {
+          workspace: "/home/owner/workspace",
+          workspaceHeader: "workspace",
+          sandboxId,
+          model: "test-model",
+          modelProviderRevision: 1,
+        },
+      }));
+      expect(second.supervisor.prompt).not.toHaveBeenCalled();
+      expect(recoveryAdvance).toHaveBeenCalledWith(sessionId, { phase: "idle" });
+      expect((await steerStore.readAlternative(conversationId, steerId))?.status).toBe("uncertain");
+      const readLaunchRecord = (second.controller as unknown as {
+        readLaunchRecord(id: string): Promise<unknown>;
+      }).readLaunchRecord.bind(second.controller);
+      expect(await readLaunchRecord(conversationId)).toBeNull();
+      await second.controller.close();
+    } finally {
+      // The crashed controller is intentionally not closed: its pending read
+      // models a terminated process whose in-memory state never resumes.
+    }
+  });
+
+  it("acknowledges interrupt phase 1 once and does not duplicate the provider cancel on retry", async () => {
+    let resolveCancel: (value: { submissionId: string }) => void = () => undefined;
+    const cancelResult = new Promise<{ submissionId: string }>((resolve) => {
+      resolveCancel = resolve;
+    });
+    let releaseDrive: (value: string) => void = () => undefined;
+    const driveResult = new Promise<string>((resolve) => {
+      releaseDrive = resolve;
+    });
+    const cancel = vi.fn(async () => await cancelResult);
+    const { controller, advanceCalls } = await createController({
+      supervisorOverrides: {
+        cancel,
+        drive: vi.fn(async () => await driveResult),
+      },
+    });
+    try {
+      const started = await controller.handleConversationRequest({
+        method: "POST",
+        pathname: `/conversations/${conversationId}/turns/start`,
+        body: startBody(),
+        ctx: context(),
+      });
+      expect(started?.statusCode).toBe(200);
+      const interruptBody = {
+        ownerId,
+        expectedRuntimeGeneration: runtimeGeneration,
+      };
+      const first = await controller.handleConversationRequest({
+        method: "POST",
+        pathname: `/conversations/${conversationId}/turns/start/${projectionTurnId}/interrupt`,
+        body: interruptBody,
+        ctx: context(),
+      });
+      expect(first?.statusCode).toBe(200);
+      expect(first?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      // Retry while the provider cancel is still unacknowledged.
+      const retryPending = await controller.handleConversationRequest({
+        method: "POST",
+        pathname: `/conversations/${conversationId}/turns/start/${projectionTurnId}/interrupt`,
+        body: interruptBody,
+        ctx: context(),
+      });
+      expect(retryPending?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      resolveCancel({ submissionId: "cancel-1" });
+      await cancelResult;
+      await Promise.resolve();
+      const retrySubmitted = await controller.handleConversationRequest({
+        method: "POST",
+        pathname: `/conversations/${conversationId}/turns/start/${projectionTurnId}/interrupt`,
+        body: interruptBody,
+        ctx: context(),
+      });
+      expect(retrySubmitted?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      releaseDrive("aborted");
+      await vi.waitFor(() => {
+        expect(advanceCalls.map(({ update }) => update)).toContainEqual({ phase: "interrupted" });
+      }, { timeout: 2_000 });
+    } finally {
+      resolveCancel({ submissionId: "cancel-cleanup" });
+      releaseDrive("cleanup");
+      await controller.close();
     }
   });
 

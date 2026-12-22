@@ -47,6 +47,8 @@ async function setup() {
     binding,
   });
   const advance = vi.fn().mockResolvedValue({ binding, applied: true });
+  const claim = vi.fn().mockResolvedValue({ binding, acquired: true });
+  const release = vi.fn().mockResolvedValue({ binding });
   const app = Fastify();
   apps.push(app);
   app.setErrorHandler((error, request, reply) =>
@@ -56,10 +58,10 @@ async function setup() {
     prefix: "/internal",
     services: {
       config: { runnerSharedSecret: sharedSecret },
-      harnessSessionBindings: { reserve, attach, advance },
+      harnessSessionBindings: { reserve, attach, advance, claim, release },
     } as unknown as AppServices,
   });
-  return { app, reserve, attach, advance };
+  return { app, reserve, attach, advance, claim, release };
 }
 
 function headers(
@@ -193,6 +195,61 @@ describe("internal harness session binding routes", () => {
       expectedRevision: 1,
       projectionTurnId,
       runId: "wrun_one",
+    });
+
+    const claimResponse = await fixture.app.inject({
+      method: "POST",
+      url: "/internal/runner/harness-sessions/claim",
+      headers: headers(),
+      payload: {
+        ownerId,
+        conversationId,
+        runtimeGeneration,
+        harness: "ai-sdk",
+        deploymentId: "linksense-deploy-v1",
+        ownerInstanceId: "owner-1",
+        leaseTtlMs: 30_000,
+      },
+    });
+    expect(claimResponse.statusCode).toBe(200);
+    expect(claimResponse.json()).toMatchObject({
+      success: true,
+      data: { acquired: true },
+    });
+    expect(fixture.claim).toHaveBeenCalledWith({
+      ownerId,
+      conversationId,
+      runtimeGeneration,
+      harness: "ai-sdk",
+      deploymentId: "linksense-deploy-v1",
+      ownerInstanceId: "owner-1",
+      leaseTtlMs: 30_000,
+    });
+
+    const releaseResponse = await fixture.app.inject({
+      method: "POST",
+      url: "/internal/runner/harness-sessions/release",
+      headers: headers(),
+      payload: {
+        ownerId,
+        conversationId,
+        runtimeGeneration,
+        harness: "ai-sdk",
+        deploymentId: "linksense-deploy-v1",
+        ownerInstanceId: "owner-1",
+        ownerLeaseEpoch: 1,
+      },
+    });
+    expect(releaseResponse.statusCode).toBe(200);
+    expect(releaseResponse.json()).toMatchObject({ success: true });
+    expect(fixture.release).toHaveBeenCalledWith({
+      ownerId,
+      conversationId,
+      runtimeGeneration,
+      harness: "ai-sdk",
+      deploymentId: "linksense-deploy-v1",
+      ownerInstanceId: "owner-1",
+      ownerLeaseEpoch: 1,
     });
 
     const invalid = await fixture.app.inject({

@@ -296,6 +296,12 @@ async function main() {
       async advance() {
         throw new Error("not used");
       },
+      async claim() {
+        return { binding };
+      },
+      async release() {
+        return { binding };
+      },
     },
     openWorkerEndpoint: async () => ({
       endpoint: workerEndpoint,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
@@ -7,14 +7,17 @@ import type { Logger } from "pino";
 import {
   AI_HARNESS_TURN_FAILED,
   RUNNER_HARNESS_MISMATCH,
+  aiHarnessKindSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
   coreMcpServerKey,
+  reasoningEffortSchema,
   runnerHarnessStatusInputSchema,
   runtimeAiHarnessHeader,
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
+  type HarnessExecutionScope,
   type HarnessSessionBinding,
   type RunnerHarnessStatus,
   type RunnerHarnessStatusInput,
@@ -66,6 +69,93 @@ const controllerMetaSchema = z.strictObject({
   serviceSessionId: z.uuid().nullable(),
 });
 
+const launchPreparedTurnSchema = preparedDurableTurnSchema.pick({
+  readableAttachmentPaths: true,
+  workspacePath: true,
+  workspaceDirectory: true,
+  mcpServerUrl: true,
+  gatewayToken: true,
+  gatewayLeaseId: true,
+});
+type LaunchPreparedTurn = z.infer<typeof launchPreparedTurnSchema>;
+
+const launchResumeSchema = z.strictObject({
+  model: z.string().min(1),
+  modelProviderRevision: z.number().int().positive(),
+  reasoningEffort: reasoningEffortSchema,
+  collaborationMode: z.enum(["default", "plan"]).optional(),
+  goal: z
+    .strictObject({
+      objective: z.string().min(1),
+      tokenBudget: z.number().int().positive().nullable().optional(),
+    })
+    .optional(),
+});
+
+const durableLaunchRecordSchema = z.strictObject({
+  schema_version: z.literal(1),
+  conversationId: z.uuid(),
+  projectionTurnId: z.uuid(),
+  ownerId: z.uuid(),
+  harness: aiHarnessKindSchema,
+  runtimeGeneration: z.uuid(),
+  serviceSessionId: z.uuid().nullable(),
+  workspaceHeader: z.string().min(1).nullable(),
+  phase: z.enum(["reserved", "prepared", "opened", "submitted", "active"]),
+  binding: z.strictObject({
+    sessionId: z.uuid(),
+    sandboxId: z.uuid(),
+    runId: z.string().min(1).max(240).nullable(),
+    revision: z.number().int().positive(),
+    ownerInstanceId: z.string().min(1).max(120).nullable(),
+    ownerLeaseEpoch: z.number().int().min(0),
+  }),
+  preparedTurn: launchPreparedTurnSchema.nullable(),
+  resume: launchResumeSchema.nullable(),
+  opened: z
+    .strictObject({
+      sessionId: z.uuid(),
+      runId: z.string().min(1).max(240),
+      runIncarnationId: z.string().min(1).max(120),
+    })
+    .nullable(),
+  submissionId: z.string().min(1).max(240).nullable(),
+  updatedAt: z.iso.datetime(),
+});
+type DurableLaunchRecord = z.infer<typeof durableLaunchRecordSchema>;
+
+function launchPreparedTurnOf(prepared: PreparedDurableTurn): LaunchPreparedTurn {
+  return {
+    readableAttachmentPaths: prepared.readableAttachmentPaths,
+    workspacePath: prepared.workspacePath,
+    workspaceDirectory: prepared.workspaceDirectory,
+    mcpServerUrl: prepared.mcpServerUrl,
+    gatewayToken: prepared.gatewayToken,
+    gatewayLeaseId: prepared.gatewayLeaseId,
+  };
+}
+
+function launchResumeOf(
+  body: z.infer<typeof startTurnBodySchema>,
+): z.infer<typeof launchResumeSchema> {
+  return {
+    model: body.model,
+    modelProviderRevision: body.modelProvider.revision,
+    reasoningEffort: body.reasoningEffort,
+    ...(body.collaborationMode === undefined
+      ? {}
+      : { collaborationMode: body.collaborationMode }),
+    ...(body.goal === undefined
+      ? {}
+      : {
+          goal: {
+            objective: body.goal.objective,
+            tokenBudget: body.goal.tokenBudget,
+          },
+        }),
+  };
+}
+
 export type DurableTurnRequestContext = {
   conversationId: string;
   ownerId: string;
@@ -93,6 +183,8 @@ type ActiveDurableTurn = {
   submissionId: string;
   gatewayLeaseId: string;
   interrupted: boolean;
+  /** Two-phase interrupt: request accepted locally, provider cancel submitted. */
+  cancelState: "none" | "requested" | "submitted" | "failed";
   finishing: boolean;
   cancellation: AbortController;
   done: Promise<void>;
@@ -191,6 +283,8 @@ export class DurableTurnController {
   private readonly active = new Map<string, ActiveDurableTurn>();
   private readonly serviceSessions = new Map<string, string>();
   private initialization: Promise<void> | undefined;
+  private recoveryRun: Promise<void> | undefined;
+  private readonly recoveryTimer: ReturnType<typeof setInterval>;
   private closed = false;
 
   constructor(options: {
@@ -216,6 +310,86 @@ export class DurableTurnController {
           this.serviceSessions.get(conversationId),
       },
     );
+    this.recoveryTimer = setInterval(() => {
+      if (this.closed || !this.getSupervisor()) return;
+      void this.recoverPendingTurns().catch((error: unknown) => {
+        this.logger.warn(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable controller recovery scan failed",
+        );
+      });
+    }, 5_000);
+    this.recoveryTimer.unref?.();
+  }
+
+  private launchRecordPath(conversationId: string): string {
+    return path.join(
+      this.workspaceManager.pathsFor(conversationId).taskControl,
+      "durable-launch.json",
+    );
+  }
+
+  private async writeLaunchRecord(record: DurableLaunchRecord): Promise<void> {
+    const filePath = this.launchRecordPath(record.conversationId);
+    await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    const temporary = `${filePath}.tmp-${process.pid}`;
+    await writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
+    await rename(temporary, filePath);
+  }
+
+  private async readLaunchRecord(conversationId: string): Promise<DurableLaunchRecord | null> {
+    try {
+      const raw = await readFile(this.launchRecordPath(conversationId), "utf8");
+      return durableLaunchRecordSchema.parse(JSON.parse(raw));
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return null;
+      }
+      this.logger.warn(
+        { conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+        "durable launch record is unavailable",
+      );
+      return null;
+    }
+  }
+
+  private async clearLaunchRecord(conversationId: string): Promise<void> {
+    try {
+      await unlink(this.launchRecordPath(conversationId));
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        this.logger.warn(
+          { conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable launch record cleanup failed",
+        );
+      }
+    }
+  }
+
+  private coreMcpServers(
+    ownerId: string,
+    harness: AiHarnessKind,
+    serviceSessionId: string | undefined,
+    prepared: Pick<LaunchPreparedTurn, "mcpServerUrl" | "workspacePath">,
+  ) {
+    return {
+      [coreMcpServerKey]: {
+        type: "http" as const,
+        url: prepared.mcpServerUrl,
+        headers: {
+          authorization: `Bearer ${ownerWorkerSecret(
+            ownerId,
+            this.config.LINKSENSE_RUNNER_SHARED_SECRET,
+            serviceSessionId,
+          )}`,
+          "x-linksense-owner-id": ownerId,
+          [runtimeAiHarnessHeader]: harness,
+          [runtimeWorkspaceHeader]: prepared.workspacePath,
+          ...(serviceSessionId === undefined
+            ? {} : { [runtimeServiceSessionHeader]: serviceSessionId }),
+        },
+      },
+    };
   }
 
   private ensureInitialized(): Promise<void> {
@@ -389,6 +563,7 @@ export class DurableTurnController {
     const supervisor = this.readySupervisor(body.harness);
     if (!supervisor) return { statusCode: 200, body: { error_code: "RUNNER_START_OPERATION_UNAVAILABLE" } };
     const fingerprint = durableStartFingerprint(body);
+    const resume = launchResumeOf(body);
     let state: StartOperationState;
     try {
       const prepared = await this.withLock(ctx.conversationId, async () => {
@@ -480,7 +655,14 @@ export class DurableTurnController {
     }
 
     let binding: HarnessSessionBinding | undefined;
-    let openedSession: { sessionId: string; runId: string } | undefined;
+    let openedSession:
+      | {
+          sessionId: string;
+          runId: string;
+          runIncarnationId: string;
+          executionScope?: HarnessExecutionScope;
+        }
+      | undefined;
     let preparedTurn: PreparedDurableTurn | undefined;
     let projector: DurableTurnProjector | undefined;
     try {
@@ -500,6 +682,30 @@ export class DurableTurnController {
           ? {} : { mcpGeneration: body.mcpGeneration }),
       });
       binding = reserve.binding;
+      await this.writeLaunchRecord({
+        schema_version: 1,
+        conversationId: ctx.conversationId,
+        projectionTurnId: body.projectionTurnId,
+        ownerId: body.ownerId,
+        harness: body.harness,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+        serviceSessionId: ctx.serviceSessionId ?? null,
+        workspaceHeader: ctx.workspace ?? null,
+        phase: "reserved",
+        binding: {
+          sessionId: binding.sessionId,
+          sandboxId: binding.sandboxId,
+          runId: binding.runId,
+          revision: binding.revision,
+          ownerInstanceId: binding.ownerInstanceId ?? null,
+          ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+        },
+        preparedTurn: null,
+        resume,
+        opened: null,
+        submissionId: null,
+        updatedAt: new Date().toISOString(),
+      });
 
       const workerResponse = await this.requestWorker(
         ctx,
@@ -509,6 +715,30 @@ export class DurableTurnController {
         120_000,
       );
       preparedTurn = preparedDurableTurnSchema.parse(workerResponse);
+      await this.writeLaunchRecord({
+        schema_version: 1,
+        conversationId: ctx.conversationId,
+        projectionTurnId: body.projectionTurnId,
+        ownerId: body.ownerId,
+        harness: body.harness,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+        serviceSessionId: ctx.serviceSessionId ?? null,
+        workspaceHeader: preparedTurn.workspacePath,
+        phase: "prepared",
+        binding: {
+          sessionId: binding.sessionId,
+          sandboxId: binding.sandboxId,
+          runId: binding.runId,
+          revision: binding.revision,
+          ownerInstanceId: binding.ownerInstanceId ?? null,
+          ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+        },
+        preparedTurn: launchPreparedTurnOf(preparedTurn),
+        resume,
+        opened: null,
+        submissionId: null,
+        updatedAt: new Date().toISOString(),
+      });
 
       const opened = await supervisor.openSession({
         ownerId: body.ownerId,
@@ -533,28 +763,63 @@ export class DurableTurnController {
               },
             }),
         readableAttachmentPaths: preparedTurn.readableAttachmentPaths,
-        mcpServers: {
-          [coreMcpServerKey]: {
-            type: "http",
-            url: preparedTurn.mcpServerUrl,
-            headers: {
-              authorization: `Bearer ${ownerWorkerSecret(
-                body.ownerId,
-                this.config.LINKSENSE_RUNNER_SHARED_SECRET,
-                ctx.serviceSessionId,
-              )}`,
-              "x-linksense-owner-id": body.ownerId,
-              [runtimeAiHarnessHeader]: body.harness,
-              [runtimeWorkspaceHeader]: preparedTurn.workspacePath,
-              ...(ctx.serviceSessionId === undefined
-                ? {} : { [runtimeServiceSessionHeader]: ctx.serviceSessionId }),
-            },
-          },
+        mcpServers: this.coreMcpServers(
+          body.ownerId,
+          body.harness,
+          ctx.serviceSessionId,
+          preparedTurn,
+        ),
+        executionScope: {
+          workspace: preparedTurn.workspaceDirectory,
+          workspaceHeader: preparedTurn.workspacePath,
+          sandboxId: binding.sandboxId,
+          model: body.model,
+          modelProviderRevision: body.modelProvider.revision,
         },
       });
-      openedSession = { sessionId: opened.sessionId, runId: opened.runId };
+      openedSession = {
+        sessionId: opened.sessionId,
+        runId: opened.runId,
+        runIncarnationId: opened.runIncarnationId,
+        ...(opened.executionScope === undefined
+          ? {}
+          : { executionScope: opened.executionScope }),
+      };
+      const activeLaunchRecord = (): DurableLaunchRecord => ({
+        schema_version: 1,
+        conversationId: ctx.conversationId,
+        projectionTurnId: body.projectionTurnId,
+        ownerId: body.ownerId,
+        harness: body.harness,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+        serviceSessionId: ctx.serviceSessionId ?? null,
+        workspaceHeader: preparedTurn!.workspacePath,
+        phase: "opened",
+        binding: {
+          sessionId: opened.sessionId,
+          sandboxId: opened.sandboxId,
+          runId: opened.runId,
+          revision: binding!.revision,
+          ownerInstanceId: binding!.ownerInstanceId ?? null,
+          ownerLeaseEpoch: binding!.ownerLeaseEpoch ?? 0,
+        },
+        preparedTurn: launchPreparedTurnOf(preparedTurn!),
+        resume,
+        opened: {
+          sessionId: opened.sessionId,
+          runId: opened.runId,
+          runIncarnationId: opened.runIncarnationId,
+        },
+        submissionId: null,
+        updatedAt: new Date().toISOString(),
+      });
+      await this.writeLaunchRecord(activeLaunchRecord());
       await supervisor.advanceBinding(opened.sessionId, {
         runId: opened.runId,
+        runIncarnationId: opened.runIncarnationId,
+        ...(opened.executionScope === undefined
+          ? {}
+          : { executionScope: opened.executionScope }),
         phase: "active",
       });
 
@@ -584,6 +849,17 @@ export class DurableTurnController {
         prompt,
       });
       const submissionId = submitted.submissionId;
+      await this.writeLaunchRecord({
+        ...activeLaunchRecord(),
+        phase: "submitted",
+        opened: {
+          sessionId: opened.sessionId,
+          runId: opened.runId,
+          runIncarnationId: opened.runIncarnationId,
+        },
+        submissionId,
+        updatedAt: new Date().toISOString(),
+      });
 
       try {
         await supervisor.advanceBinding(opened.sessionId, { submissionId });
@@ -634,6 +910,7 @@ export class DurableTurnController {
           submissionId,
           gatewayLeaseId: preparedForTurn.gatewayLeaseId,
           interrupted,
+          cancelState: "none",
           finishing: false,
           cancellation: new AbortController(),
           done,
@@ -641,6 +918,20 @@ export class DurableTurnController {
         };
         this.pending.delete(ctx.conversationId);
         this.active.set(ctx.conversationId, entry);
+        await this.writeLaunchRecord({
+          ...activeLaunchRecord(),
+          phase: "active",
+          binding: {
+            sessionId: opened.sessionId,
+            sandboxId: opened.sandboxId,
+            runId: opened.runId,
+            revision: binding!.revision,
+            ownerInstanceId: binding!.ownerInstanceId ?? null,
+            ownerLeaseEpoch: binding!.ownerLeaseEpoch ?? 0,
+          },
+          submissionId,
+          updatedAt: new Date().toISOString(),
+        });
         return { entry, state: succeeded };
       });
       state = activeEntry.state;
@@ -745,6 +1036,12 @@ export class DurableTurnController {
             ...(ctx.serviceSessionId === undefined
               ? {} : { serviceSessionId: ctx.serviceSessionId }),
             expectedRevision: binding.revision,
+            ...(binding.ownerInstanceId === null || binding.ownerInstanceId === undefined
+              ? {}
+              : { expectedOwnerInstanceId: binding.ownerInstanceId }),
+            ...(binding.ownerLeaseEpoch === undefined
+              ? {}
+              : { expectedLeaseEpoch: binding.ownerLeaseEpoch }),
             projectionTurnId: body.projectionTurnId,
             phase: input.interrupted ? "interrupted" : "failed",
           });
@@ -796,6 +1093,7 @@ export class DurableTurnController {
         );
       }
     });
+    await this.clearLaunchRecord(ctx.conversationId);
   }
 
   private async requestWorker(
@@ -1046,6 +1344,7 @@ export class DurableTurnController {
       if (this.active.get(turn.conversationId) === turn) {
         this.active.delete(turn.conversationId);
       }
+      await this.clearLaunchRecord(turn.conversationId);
     });
     if (status !== "completed" && supervisor) {
       await supervisor.revokeSession(turn.sessionId).catch(() => undefined);
@@ -1188,14 +1487,35 @@ export class DurableTurnController {
         active.interrupted = true;
         await this.operations.requestInterrupt(ctx.conversationId, projectionTurnId);
         active.cancellation.abort();
-        const supervisor = this.getSupervisor();
-        if (supervisor) {
-          void supervisor.cancel(active.sessionId).catch((error: unknown) => {
-            this.logger.warn(
-              { sessionId: active.sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
-              "durable interrupt cancel failed",
-            );
-          });
+        // Phase 1 acknowledges the stop request; phase 2 submits and confirms
+        // the provider cancellation exactly once. A retry only re-submits when
+        // the prior submission explicitly failed, never duplicating a stop.
+        if (active.cancelState === "none" || active.cancelState === "failed") {
+          active.cancelState = "requested";
+          const supervisor = this.getSupervisor();
+          if (supervisor) {
+            void supervisor
+              .cancel(active.sessionId)
+              .then(async (result) => {
+                active.cancelState = "submitted";
+                this.logger.info(
+                  {
+                    sessionId: active.sessionId,
+                    cancelSubmissionId: result.submissionId,
+                  },
+                  "durable interrupt cancel submitted",
+                );
+              })
+              .catch((error: unknown) => {
+                active.cancelState = "failed";
+                this.logger.warn(
+                  { sessionId: active.sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
+                  "durable interrupt cancel failed",
+                );
+              });
+          } else {
+            active.cancelState = "failed";
+          }
         }
         return "requested" as const;
       }
@@ -1404,6 +1724,346 @@ export class DurableTurnController {
     });
   }
 
+  /**
+   * Scans persisted launch records and resumes turns left behind by a
+   * terminated Controller. A live lease owned by another Controller keeps the
+   * record untouched until expiry; stale lease epochs are fenced by the API.
+   */
+  public async recoverPendingTurns(): Promise<void> {
+    if (this.closed) return;
+    if (this.recoveryRun) return await this.recoveryRun;
+    this.recoveryRun = this.runRecovery().finally(() => {
+      this.recoveryRun = undefined;
+    });
+    return await this.recoveryRun;
+  }
+
+  private async runRecovery(): Promise<void> {
+    const supervisor = this.getSupervisor();
+    if (!supervisor || this.closed) return;
+    await this.ensureInitialized().catch(() => undefined);
+    const conversations = await this.workspaceManager.listConversationIds();
+    for (const conversationId of conversations) {
+      if (this.closed) return;
+      await this.withLock(conversationId, async () => {
+        if (this.active.has(conversationId) || this.pending.has(conversationId)) return;
+        const record = await this.readLaunchRecord(conversationId);
+        if (!record) return;
+        await this.recoverLaunchRecord(supervisor, record);
+      }).catch((error: unknown) => {
+        this.logger.warn(
+          {
+            conversationId,
+            errorClass: error instanceof Error ? error.name : "unknown",
+          },
+          "durable launch recovery failed",
+        );
+      });
+    }
+  }
+
+  private async recoverLaunchRecord(
+    supervisor: HarnessSupervisor,
+    record: DurableLaunchRecord,
+  ): Promise<void> {
+    await this.bindConversation(
+      record.conversationId,
+      record.ownerId,
+      record.serviceSessionId ?? undefined,
+    );
+    // An unacknowledged steer may or may not have reached the model. Preserve
+    // that uncertainty instead of replaying it after a Controller restart.
+    for (const steer of await this.steers
+      .listAlternativeStarting(record.conversationId)
+      .catch(() => [])) {
+      if (steer.projectionTurnId !== record.projectionTurnId) continue;
+      await this.steers
+        .settleAlternative(steer, "uncertain")
+        .catch(() => undefined);
+    }
+    const identity = {
+      ownerId: record.ownerId,
+      conversationId: record.conversationId,
+      runtimeGeneration: record.runtimeGeneration,
+      harness: record.harness,
+      ...(record.serviceSessionId === null
+        ? {}
+        : { serviceSessionId: record.serviceSessionId }),
+    };
+    let claimed: { binding: HarnessSessionBinding; acquired: boolean };
+    try {
+      claimed = await supervisor.claimBinding(identity);
+    } catch (error) {
+      if (error instanceof HarnessBindingClientError && error.statusCode === 409) {
+        this.logger.debug(
+          {
+            conversationId: record.conversationId,
+            projectionTurnId: record.projectionTurnId,
+          },
+          "durable launch recovery skipped: lease is held by another owner",
+        );
+        return;
+      }
+      this.logger.warn(
+        {
+          conversationId: record.conversationId,
+          projectionTurnId: record.projectionTurnId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable launch recovery could not claim binding lease",
+      );
+      return;
+    }
+    const binding = claimed.binding;
+    if (!claimed.acquired) {
+      await this.cleanupRecoveredLaunch(supervisor, record, binding, false);
+      return;
+    }
+    const resumable =
+      binding.phase === "active" &&
+      (record.phase === "submitted" || record.phase === "active") &&
+      record.submissionId !== null &&
+      record.preparedTurn !== null &&
+      record.resume !== null &&
+      record.opened !== null;
+    if (!resumable) {
+      await this.cleanupRecoveredLaunch(supervisor, record, binding, true);
+      return;
+    }
+    const prepared = record.preparedTurn!;
+    const resume = record.resume!;
+    try {
+      const opened = await supervisor.openSession({
+        ...identity,
+        model: resume.model,
+        reasoningEffort: resume.reasoningEffort,
+        gatewayToken: prepared.gatewayToken,
+        workspace: prepared.workspaceDirectory,
+        workspaceHeader: prepared.workspacePath,
+        ...(resume.collaborationMode === undefined
+          ? {}
+          : { collaborationMode: resume.collaborationMode }),
+        ...(resume.goal === undefined ? {} : { goal: resume.goal }),
+        readableAttachmentPaths: prepared.readableAttachmentPaths,
+        mcpServers: this.coreMcpServers(
+          record.ownerId,
+          record.harness,
+          record.serviceSessionId ?? undefined,
+          prepared,
+        ),
+        runIncarnationId: binding.runIncarnationId ?? record.opened!.runIncarnationId,
+        executionScope: {
+          workspace: prepared.workspaceDirectory,
+          workspaceHeader: prepared.workspacePath,
+          sandboxId: binding.sandboxId,
+          model: resume.model,
+          modelProviderRevision: resume.modelProviderRevision,
+        },
+      });
+      const submissionId = record.submissionId!;
+      const projector = await DurableTurnProjector.open({
+        conversationId: record.conversationId,
+        harness: record.harness,
+        runtimeGeneration: record.runtimeGeneration,
+        turnId: record.projectionTurnId,
+        submissionId,
+        sink: this.eventSink,
+      });
+      const latest = await this.operations.read(
+        record.conversationId,
+        record.projectionTurnId,
+      ).catch(() => null);
+      if (latest?.status === "starting") {
+        await this.operations.update(latest, {
+          status: "succeeded",
+          result: {
+            harness: record.harness,
+            codexThreadId: null,
+            codexTurnId: null,
+          },
+        }).catch(() => undefined);
+      }
+      const interrupted = await this.operations
+        .isInterruptRequested(record.conversationId, record.projectionTurnId)
+        .catch(() => false);
+      let cancelState: ActiveDurableTurn["cancelState"] = "none";
+      if (interrupted) {
+        // A stop request that survived the crash is re-submitted before the
+        // recovered stream is driven, so the native provider is actually fenced.
+        cancelState = "requested";
+        try {
+          await supervisor.cancel(opened.sessionId);
+          cancelState = "submitted";
+        } catch (error) {
+          cancelState = "failed";
+          this.logger.warn(
+            {
+              sessionId: opened.sessionId,
+              projectionTurnId: record.projectionTurnId,
+              errorClass: error instanceof Error ? error.name : "unknown",
+            },
+            "recovered durable interrupt cancel failed",
+          );
+        }
+      }
+      let resolveDone: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const turn: ActiveDurableTurn = {
+        conversationId: record.conversationId,
+        workspace: prepared.workspaceDirectory,
+        projectionTurnId: record.projectionTurnId,
+        ownerId: record.ownerId,
+        harness: record.harness,
+        runtimeGeneration: record.runtimeGeneration,
+        serviceSessionId: record.serviceSessionId ?? undefined,
+        sessionId: opened.sessionId,
+        runId: opened.runId,
+        submissionId,
+        gatewayLeaseId: prepared.gatewayLeaseId,
+        interrupted,
+        cancelState,
+        finishing: false,
+        cancellation: new AbortController(),
+        done,
+        resolveDone,
+      };
+      await this.writeLaunchRecord({
+        ...record,
+        phase: "active",
+        workspaceHeader: prepared.workspacePath,
+        binding: {
+          sessionId: opened.sessionId,
+          sandboxId: binding.sandboxId,
+          runId: opened.runId,
+          revision: binding.revision,
+          ownerInstanceId: binding.ownerInstanceId ?? null,
+          ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+        },
+        opened: {
+          sessionId: opened.sessionId,
+          runId: opened.runId,
+          runIncarnationId: opened.runIncarnationId,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+      this.active.set(record.conversationId, turn);
+      if (projector.terminalStatus) {
+        await this.finalizeTurn(turn, projector.terminalStatus);
+      } else {
+        void this.runTurn(turn, projector).catch((error: unknown) => {
+          this.logger.error(
+            {
+              conversationId: record.conversationId,
+              projectionTurnId: record.projectionTurnId,
+              errorClass: error instanceof Error ? error.name : "unknown",
+            },
+            "recovered durable turn execution crashed",
+          );
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        {
+          conversationId: record.conversationId,
+          projectionTurnId: record.projectionTurnId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable launch recovery could not resume session",
+      );
+      await this.cleanupRecoveredLaunch(supervisor, record, binding, true);
+    }
+  }
+
+  private async cleanupRecoveredLaunch(
+    supervisor: HarnessSupervisor,
+    record: DurableLaunchRecord,
+    binding: HarnessSessionBinding,
+    ownsLease: boolean,
+  ): Promise<void> {
+    const interrupted = await this.operations
+      .isInterruptRequested(record.conversationId, record.projectionTurnId)
+      .catch(() => false);
+    if (ownsLease && (binding.phase === "reserved" || binding.phase === "active")) {
+      try {
+        await supervisor.updateBinding({
+          ownerId: record.ownerId,
+          conversationId: record.conversationId,
+          runtimeGeneration: record.runtimeGeneration,
+          harness: record.harness,
+          ...(record.serviceSessionId === null
+            ? {}
+            : { serviceSessionId: record.serviceSessionId }),
+          expectedRevision: binding.revision,
+          ...(binding.ownerInstanceId
+            ? { expectedOwnerInstanceId: binding.ownerInstanceId }
+            : {}),
+          ...(binding.ownerLeaseEpoch === undefined
+            ? {}
+            : { expectedLeaseEpoch: binding.ownerLeaseEpoch }),
+          projectionTurnId: record.projectionTurnId,
+          phase: interrupted ? "interrupted" : "failed",
+        });
+      } catch (error) {
+        this.logger.warn(
+          {
+            conversationId: record.conversationId,
+            projectionTurnId: record.projectionTurnId,
+            errorClass: error instanceof Error ? error.name : "unknown",
+          },
+          "recovered launch binding cleanup failed",
+        );
+      }
+    }
+    if (ownsLease) {
+      await supervisor.revokeSession(binding.sessionId).catch(() => undefined);
+      await supervisor.releaseBinding(
+        {
+          ownerId: record.ownerId,
+          conversationId: record.conversationId,
+          runtimeGeneration: record.runtimeGeneration,
+          harness: record.harness,
+          ...(record.serviceSessionId === null
+            ? {}
+            : { serviceSessionId: record.serviceSessionId }),
+        },
+        binding,
+      ).catch(() => undefined);
+    }
+    if (record.preparedTurn) {
+      await this.releaseWorkerTurn(
+        {
+          conversationId: record.conversationId,
+          ownerId: record.ownerId,
+          harness: record.harness,
+          workspace: record.workspaceHeader ?? undefined,
+          serviceSessionId: record.serviceSessionId ?? undefined,
+          trace: { requestId: `durable-recovery-${record.projectionTurnId}` },
+        },
+        record.projectionTurnId,
+        record.preparedTurn.gatewayLeaseId,
+      );
+    }
+    try {
+      const latest = await this.operations.read(
+        record.conversationId,
+        record.projectionTurnId,
+      );
+      if (latest?.status === "starting") {
+        await this.operations.update(latest, {
+          status: "failed",
+          errorCode: interrupted
+            ? "RUNNER_TURN_START_SEALED"
+            : "RUNNER_TURN_START_FAILED",
+        });
+      }
+    } catch {
+      // best effort operation settlement
+    }
+    await this.clearLaunchRecord(record.conversationId);
+  }
+
   async closeConversation(ownerId: string, conversationId: string): Promise<void> {
     await this.ensureInitialized().catch(() => undefined);
     try {
@@ -1432,6 +2092,7 @@ export class DurableTurnController {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.recoveryTimer);
     const activeTurns = [...this.active.values()];
     for (const turn of activeTurns) {
       if (!turn.finishing) {

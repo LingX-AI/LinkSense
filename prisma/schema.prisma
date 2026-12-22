@@ -1133,6 +1133,11 @@ model HarnessSessionBinding {
   providerRevision     String?  @map("provider_revision") @db.VarChar(120)
   capabilityGeneration String?  @map("capability_generation") @db.VarChar(64)
   mcpGeneration        String?  @map("mcp_generation") @db.VarChar(64)
+  ownerInstanceId      String?  @map("owner_instance_id") @db.VarChar(120)
+  ownerLeaseEpoch      Int      @default(0) @map("owner_lease_epoch")
+  ownerLeaseExpiresAt  DateTime? @map("owner_lease_expires_at") @db.Timestamptz(6)
+  runIncarnationId     String?  @map("run_incarnation_id") @db.VarChar(120)
+  executionScopeJson   Json?    @map("execution_scope_json") @db.JsonB
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1140,6 +1145,8 @@ model HarnessSessionBinding {
   @@index([ownerId, phase, updatedAt], map: "harness_session_bindings_owner_phase_updated_idx")
   @@index([phase, updatedAt], map: "harness_session_bindings_phase_updated_idx")
   @@index([projectionTurnId], map: "harness_session_bindings_projection_turn_idx")
+  @@index([ownerInstanceId, ownerLeaseExpiresAt], map: "harness_session_bindings_owner_lease_idx")
+  @@index([ownerLeaseExpiresAt], map: "harness_session_bindings_lease_expiry_idx")
   @@map("harness_session_bindings")
 }
 

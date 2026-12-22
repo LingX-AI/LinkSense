@@ -6,7 +6,10 @@ import {
   HarnessSupervisorUnavailableError,
   loadSupervisorSettingsFromEnv,
 } from "../src/controller/harness-supervisor.js";
-import type { HarnessBindingClientLike } from "../src/harness/binding-client.js";
+import {
+  HarnessBindingClientError,
+  type HarnessBindingClientLike,
+} from "../src/harness/binding-client.js";
 import {
   harnessSessionBindingSchema,
   runtimeAiHarnessHeader,
@@ -136,6 +139,8 @@ function setup(overrides: {
   disposition?: "executable" | "unavailable";
   failFirstCreate?: boolean;
   idleSessionTtlMs?: number;
+  ownerInstanceId?: string;
+  leaseTtlMs?: number;
 } = {}) {
   const binding = overrides.binding ?? createBinding();
   const events: string[] = [];
@@ -161,6 +166,12 @@ function setup(overrides: {
     advance: vi.fn(async () => {
       throw new Error("not used");
     }),
+    claim: vi.fn(async () => ({
+      binding,
+    })),
+    release: vi.fn(async () => ({
+      binding,
+    })),
   };
   const fakeAgent = createFakeAgent({ failFirstCreate: overrides.failFirstCreate });
   const sandbox = createFakeSandbox();
@@ -213,6 +224,12 @@ function setup(overrides: {
       ...(overrides.idleSessionTtlMs === undefined
         ? {}
         : { idleSessionTtlMs: overrides.idleSessionTtlMs }),
+      ...(overrides.ownerInstanceId === undefined
+        ? {}
+        : { ownerInstanceId: overrides.ownerInstanceId }),
+      ...(overrides.leaseTtlMs === undefined
+        ? {}
+        : { leaseTtlMs: overrides.leaseTtlMs }),
     }),
   };
 }
@@ -243,10 +260,11 @@ describe("HarnessSupervisor", () => {
     expect(supervisor.agentId).toBe("linksense-ai-sdk-v1");
 
     const opened = await supervisor.openSession(openInput(context.binding));
-    expect(opened).toEqual({
+    expect(opened).toMatchObject({
       sessionId: context.binding.sessionId,
       sandboxId: context.binding.sandboxId,
       runId: "run-1",
+      runIncarnationId: expect.any(String),
     });
     expect(context.fakeAgent.createSession).toHaveBeenCalledWith({
       sessionId: context.binding.sessionId,
@@ -304,6 +322,13 @@ describe("HarnessSupervisor", () => {
       reasonCode: null,
       binding: input.ownerId === first.ownerId ? first : second,
     }));
+    vi.mocked(context.bindingClient.claim).mockImplementation(async (input) => ({
+      binding: {
+        ...(input.ownerId === first.ownerId ? first : second),
+        ownerInstanceId: input.ownerInstanceId,
+        ownerLeaseEpoch: 1,
+      },
+    }));
 
     await supervisor.openSession({
       ...openInput(first),
@@ -335,10 +360,11 @@ describe("HarnessSupervisor", () => {
       "world startup failed",
     );
     const opened = await supervisor.openSession(openInput(context.binding));
-    expect(opened).toEqual({
+    expect(opened).toMatchObject({
       sessionId: context.binding.sessionId,
       sandboxId: context.binding.sandboxId,
       runId: "run-1",
+      runIncarnationId: expect.any(String),
     });
     expect(context.fakeAgent.createSession).toHaveBeenCalledTimes(2);
     await supervisor.close();
@@ -404,6 +430,139 @@ describe("HarnessSupervisor", () => {
     await expect(mismatchSupervisor.openSession(openInput(mismatch.binding))).rejects.toThrow(
       /shutting down/u,
     );
+  });
+
+  it("fences owner leases with epochs, renews them, and revokes on a stale 409", async () => {
+    const ownerInstanceId = "controller-owner-a";
+    const binding = createBinding({
+      ownerInstanceId,
+      ownerLeaseEpoch: 3,
+      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+      runIncarnationId: "incarnation-1",
+      executionScope: {
+        workspace: "/home/owner/workspace",
+        workspaceHeader: "workspace",
+        sandboxId: randomUUID(),
+        model: "openai/gpt-5.4",
+        modelProviderRevision: 2,
+      },
+    });
+    const context = setup({ binding, ownerInstanceId, leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+
+    const opened = await supervisor.openSession({
+      ...openInput(binding),
+      runIncarnationId: "incarnation-1",
+      executionScope: binding.executionScope!,
+    });
+    expect(opened).toMatchObject({
+      runIncarnationId: "incarnation-1",
+      executionScope: binding.executionScope,
+    });
+    expect(context.bindingClient.attach).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerInstanceId }),
+    );
+
+    vi.mocked(context.bindingClient.advance).mockResolvedValueOnce({
+      applied: true,
+      binding: { ...binding, phase: "active", revision: 2 },
+    });
+    await supervisor.advanceBinding(binding.sessionId, { phase: "active" });
+    expect(context.bindingClient.advance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedOwnerInstanceId: ownerInstanceId,
+        expectedLeaseEpoch: 3,
+        phase: "active",
+      }),
+    );
+
+    vi.mocked(context.bindingClient.claim).mockResolvedValueOnce({ binding });
+    await (supervisor as unknown as { renewLeases(): Promise<void> }).renewLeases();
+    expect(context.bindingClient.claim).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerInstanceId,
+        leaseTtlMs: 30_000,
+      }),
+    );
+    expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeDefined();
+
+    vi.mocked(context.bindingClient.claim).mockRejectedValueOnce(
+      new HarnessBindingClientError(409, "stale_owner_lease"),
+    );
+    await (supervisor as unknown as { renewLeases(): Promise<void> }).renewLeases();
+    expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeUndefined();
+    await supervisor.close();
+  });
+
+  it("adopts a pre-lease binding by claiming the lease and re-attaching", async () => {
+    const binding = createBinding();
+    const ownerInstanceId = "controller-owner-legacy";
+    const adopted = {
+      ...binding,
+      ownerInstanceId,
+      ownerLeaseEpoch: 1,
+      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+    };
+    const context = setup({ binding, ownerInstanceId });
+    const supervisor = await context.supervisorPromise;
+    vi.mocked(context.bindingClient.attach)
+      .mockResolvedValueOnce({
+        disposition: "unavailable",
+        reasonCode: "lease_unavailable",
+        binding,
+      })
+      .mockResolvedValueOnce({
+        disposition: "executable",
+        reasonCode: null,
+        binding: adopted,
+      });
+    vi.mocked(context.bindingClient.claim).mockResolvedValueOnce({ binding: adopted });
+
+    const opened = await supervisor.openSession(openInput(binding));
+    expect(opened.sessionId).toBe(binding.sessionId);
+    expect(context.bindingClient.claim).toHaveBeenCalledWith(expect.objectContaining({
+      ownerInstanceId,
+    }));
+    expect(context.bindingClient.attach).toHaveBeenCalledTimes(2);
+    await supervisor.close();
+  });
+
+  it("claims a binding with the owner lease and reports fencing acquisition", async () => {
+    const ownerInstanceId = "controller-owner-b";
+    const binding = createBinding({
+      ownerInstanceId,
+      ownerLeaseEpoch: 5,
+      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+    });
+    const context = setup({ binding, ownerInstanceId, leaseTtlMs: 15_000 });
+    const supervisor = await context.supervisorPromise;
+    vi.mocked(context.bindingClient.claim).mockResolvedValueOnce({ binding });
+    const claimed = await supervisor.claimBinding({
+      ownerId: binding.ownerId,
+      conversationId: binding.conversationId,
+      runtimeGeneration: binding.runtimeGeneration,
+      harness: binding.harness,
+    });
+    expect(claimed).toEqual({ binding, acquired: true });
+    expect(context.bindingClient.claim).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerInstanceId,
+        leaseTtlMs: 15_000,
+      }),
+    );
+
+    vi.mocked(context.bindingClient.claim).mockResolvedValueOnce({
+      binding: { ...binding, phase: "idle" },
+      acquired: false,
+    });
+    const terminal = await supervisor.claimBinding({
+      ownerId: binding.ownerId,
+      conversationId: binding.conversationId,
+      runtimeGeneration: binding.runtimeGeneration,
+      harness: binding.harness,
+    });
+    expect(terminal.acquired).toBe(false);
+    await supervisor.close();
   });
 
   it("makes the Supervisor opt-in when both World variables are absent", () => {

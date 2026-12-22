@@ -3,12 +3,18 @@ import { z } from "zod";
 import {
   runnerHarnessSessionAdvanceResultSchema,
   runnerHarnessSessionAttachResultSchema,
+  runnerHarnessSessionClaimResultSchema,
+  runnerHarnessSessionReleaseResultSchema,
   runnerHarnessSessionReserveResultSchema,
   runtimeServiceSessionHeader,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAdvanceResult,
   type RunnerHarnessSessionAttachInput,
   type RunnerHarnessSessionAttachResult,
+  type RunnerHarnessSessionClaimInput,
+  type RunnerHarnessSessionClaimResult,
+  type RunnerHarnessSessionReleaseInput,
+  type RunnerHarnessSessionReleaseResult,
   type RunnerHarnessSessionReserveInput,
   type RunnerHarnessSessionReserveResult,
 } from "@linksense/shared";
@@ -34,6 +40,12 @@ export interface HarnessBindingClientLike {
   advance(
     input: RunnerHarnessSessionAdvanceInput,
   ): Promise<RunnerHarnessSessionAdvanceResult>;
+  claim(
+    input: RunnerHarnessSessionClaimInput,
+  ): Promise<RunnerHarnessSessionClaimResult>;
+  release(
+    input: RunnerHarnessSessionReleaseInput,
+  ): Promise<RunnerHarnessSessionReleaseResult>;
 }
 
 export type HarnessBindingHttpClientOptions = {
@@ -110,6 +122,26 @@ export class HarnessBindingHttpClient implements HarnessBindingClientLike {
       "/internal/runner/harness-sessions/advance",
       input,
       runnerHarnessSessionAdvanceResultSchema,
+    );
+  }
+
+  async claim(
+    input: RunnerHarnessSessionClaimInput,
+  ): Promise<RunnerHarnessSessionClaimResult> {
+    return this.post(
+      "/internal/runner/harness-sessions/claim",
+      input,
+      runnerHarnessSessionClaimResultSchema,
+    );
+  }
+
+  async release(
+    input: RunnerHarnessSessionReleaseInput,
+  ): Promise<RunnerHarnessSessionReleaseResult> {
+    return this.post(
+      "/internal/runner/harness-sessions/release",
+      input,
+      runnerHarnessSessionReleaseResultSchema,
     );
   }
 

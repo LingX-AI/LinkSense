@@ -61,6 +61,11 @@ type BindingRow = {
   providerRevision: string | null;
   capabilityGeneration: string | null;
   mcpGeneration: string | null;
+  ownerInstanceId: string | null;
+  ownerLeaseEpoch: number;
+  ownerLeaseExpiresAt: Date | null;
+  runIncarnationId: string | null;
+  executionScopeJson: unknown;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -125,7 +130,15 @@ class FakePrisma {
         ) {
           throw new Error("unique run constraint");
         }
-        const row: BindingRow = { ...data };
+        const row: BindingRow = {
+          ...data,
+          executionScopeJson:
+            data.executionScopeJson !== null &&
+            typeof data.executionScopeJson === "object" &&
+            "workspace" in data.executionScopeJson
+              ? data.executionScopeJson
+              : null,
+        };
         this.bindings.set(key, row);
         return { ...row };
       },
@@ -138,8 +151,10 @@ class FakePrisma {
           runtimeGeneration: string;
           harness: string;
           revision: number;
-          phase: string;
+          phase?: string;
           runId?: string | null;
+          ownerInstanceId?: string | null;
+          ownerLeaseEpoch?: number;
         };
         data: Partial<BindingRow>;
       }) => {
@@ -152,8 +167,12 @@ class FakePrisma {
         if (
           !row ||
           row.revision !== where.revision ||
-          row.phase !== where.phase ||
-          (where.runId !== undefined && row.runId !== where.runId)
+          (where.phase !== undefined && row.phase !== where.phase) ||
+          (where.runId !== undefined && row.runId !== where.runId) ||
+          (where.ownerInstanceId !== undefined &&
+            row.ownerInstanceId !== where.ownerInstanceId) ||
+          (where.ownerLeaseEpoch !== undefined &&
+            row.ownerLeaseEpoch !== where.ownerLeaseEpoch)
         ) {
           return { count: 0 };
         }
@@ -167,7 +186,16 @@ class FakePrisma {
         ) {
           throw new Error("unique run constraint");
         }
-        Object.assign(row, data);
+        const applied =
+          "executionScopeJson" in data &&
+          !(
+            data.executionScopeJson !== null &&
+            typeof data.executionScopeJson === "object" &&
+            "workspace" in data.executionScopeJson
+          )
+            ? { ...data, executionScopeJson: null }
+            : data;
+        Object.assign(row, applied);
         return { count: 1 };
       },
     },
@@ -555,6 +583,260 @@ describe("HarnessSessionBindingService.advance", () => {
     const { service: empty } = fixture();
     await expectAppError(
       () => empty.advance(advanceInput({ expectedRevision: 1 })),
+      "CONFLICT",
+    );
+  });
+});
+
+describe("HarnessSessionBindingService owner leases and execution fences", () => {
+  const identity = {
+    ownerId: OWNER_ID,
+    conversationId: CONVERSATION_ID,
+    runtimeGeneration: RUNTIME_GENERATION,
+    harness: "ai-sdk" as const,
+  };
+
+  it("fences live owners, steals only after expiry, and enforces epoch on release and advance", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "running" });
+    const reserved = await service.reserve(
+      reserveInput({ ownerInstanceId: "owner-a", leaseTtlMs: 60_000 }),
+    );
+    expect(reserved.binding).toMatchObject({
+      ownerInstanceId: "owner-a",
+      ownerLeaseEpoch: 1,
+      ownerLeaseExpiresAt: expect.any(String),
+    });
+    // The same owner renews without bumping its fencing epoch.
+    const renewed = await service.claim({
+      ...identity,
+      deploymentId: DEPLOYMENT_ID,
+      ownerInstanceId: "owner-a",
+      leaseTtlMs: 60_000,
+    });
+    expect(renewed.acquired).toBe(true);
+    expect(renewed.binding.ownerLeaseEpoch).toBe(1);
+
+    // Another owner cannot steal a live reserved binding.
+    await expectAppError(
+      () => service.claim({
+        ...identity,
+        deploymentId: DEPLOYMENT_ID,
+        ownerInstanceId: "owner-b",
+        leaseTtlMs: 60_000,
+      }),
+      "CONFLICT",
+    );
+
+    // A stale owner/epoch cannot advance the binding.
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: renewed.binding.revision,
+        expectedOwnerInstanceId: "owner-b",
+        expectedLeaseEpoch: 1,
+        runId: "wrun_one",
+        phase: "active",
+      })),
+      "CONFLICT",
+    );
+
+    // Simulate an expired lease; owner-b takes over and bumps the epoch.
+    const row = [...db.bindings.values()][0]!;
+    row.ownerLeaseExpiresAt = new Date(Date.now() - 1_000);
+    const stolen = await service.claim({
+      ...identity,
+      deploymentId: DEPLOYMENT_ID,
+      ownerInstanceId: "owner-b",
+      leaseTtlMs: 60_000,
+    });
+    expect(stolen.acquired).toBe(true);
+    expect(stolen.binding.ownerInstanceId).toBe("owner-b");
+    expect(stolen.binding.ownerLeaseEpoch).toBe(2);
+
+    // The old owner lease is fenced by epoch and cannot advance.
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: stolen.binding.revision,
+        expectedOwnerInstanceId: "owner-a",
+        expectedLeaseEpoch: 1,
+        runId: "wrun_stale",
+        phase: "active",
+      })),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () => service.release({
+        ...identity,
+        deploymentId: DEPLOYMENT_ID,
+        ownerInstanceId: "owner-a",
+        ownerLeaseEpoch: 1,
+      }),
+      "CONFLICT",
+    );
+    const released = await service.release({
+      ...identity,
+      deploymentId: DEPLOYMENT_ID,
+      ownerInstanceId: "owner-b",
+      ownerLeaseEpoch: 2,
+    });
+    expect(released.binding.ownerInstanceId).toBeNull();
+    expect(released.binding.ownerLeaseExpiresAt).toBeNull();
+
+    const next = await service.claim({
+      ...identity,
+      deploymentId: DEPLOYMENT_ID,
+      ownerInstanceId: "owner-a",
+      leaseTtlMs: 60_000,
+    });
+    expect(next.acquired).toBe(true);
+    expect(next.binding.ownerLeaseEpoch).toBe(3);
+  });
+
+  it("clears run incarnation and execution scope when a new turn reuses an idle binding", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "running" });
+    const reserved = await service.reserve(
+      reserveInput({ ownerInstanceId: "owner-a", leaseTtlMs: 60_000 }),
+    );
+    const firstScope = {
+      workspace: "/home/owner/workspace",
+      workspaceHeader: "workspace",
+      sandboxId: reserved.binding.sandboxId,
+      model: "openai/gpt-5.4",
+      modelProviderRevision: 1,
+    };
+    const active = await service.advance(advanceInput({
+      expectedRevision: reserved.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      runId: "wrun_one",
+      runIncarnationId: "inc-one",
+      executionScope: firstScope,
+      phase: "active",
+    }));
+    await service.advance(advanceInput({
+      expectedRevision: active.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      submissionId: "sub-one",
+    }));
+    const idle = await service.advance(advanceInput({
+      expectedRevision: active.binding.revision + 1,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      phase: "idle",
+    }));
+    db.turns.get(TURN_ONE)!.status = "completed";
+    const turnTwo = "01900000-0000-7000-8000-000000000099";
+    db.addTurn({ id: turnTwo, status: "running" });
+    const next = await service.reserve(reserveInput({
+      projectionTurnId: turnTwo,
+      operationFingerprint: "fingerprint-two",
+      ownerInstanceId: "owner-b",
+      leaseTtlMs: 60_000,
+    }));
+    expect(next.created).toBe(false);
+    expect(next.binding).toMatchObject({
+      ownerInstanceId: "owner-b",
+      ownerLeaseEpoch: 2,
+      runIncarnationId: null,
+      executionScope: null,
+      phase: "reserved",
+      projectionTurnId: turnTwo,
+    });
+    const nextActive = await service.advance(advanceInput({
+      projectionTurnId: turnTwo,
+      expectedRevision: next.binding.revision,
+      expectedOwnerInstanceId: "owner-b",
+      expectedLeaseEpoch: 2,
+      runId: "wrun_one",
+      runIncarnationId: "inc-two",
+      executionScope: { ...firstScope, model: "anthropic/claude-sonnet-4", modelProviderRevision: 2 },
+      phase: "active",
+    }));
+    expect(nextActive.binding).toMatchObject({
+      runId: "wrun_one",
+      runIncarnationId: "inc-two",
+      executionScope: {
+        workspace: "/home/owner/workspace",
+        workspaceHeader: "workspace",
+        sandboxId: reserved.binding.sandboxId,
+        model: "anthropic/claude-sonnet-4",
+        modelProviderRevision: 2,
+      },
+    });
+    expect(idle.binding.phase).toBe("idle");
+  });
+
+  it("enforces owner lease, run incarnation immutability, and execution scope fences on advance", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "running" });
+    const reserved = await service.reserve(
+      reserveInput({ ownerInstanceId: "owner-a", leaseTtlMs: 60_000 }),
+    );
+    const scope = {
+      workspace: "/home/owner/workspace",
+      workspaceHeader: "workspace",
+      sandboxId: "60000000-0000-4000-8000-000000000011",
+      model: "openai/gpt-5.4",
+      modelProviderRevision: 2,
+    };
+    const active = await service.advance(advanceInput({
+      expectedRevision: reserved.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      runId: "wrun_one",
+      runIncarnationId: "incarnation-1",
+      executionScope: scope,
+      phase: "active",
+    }));
+    expect(active.binding).toMatchObject({
+      runId: "wrun_one",
+      runIncarnationId: "incarnation-1",
+      executionScope: scope,
+      phase: "active",
+    });
+
+    // A changed sandbox/provider scope is rejected even with the right lease.
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: active.binding.revision,
+        expectedOwnerInstanceId: "owner-a",
+        expectedLeaseEpoch: 1,
+        executionScope: { ...scope, modelProviderRevision: 3 },
+      })),
+      "CONFLICT",
+    );
+    // The run incarnation cannot be rewritten within the same turn.
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: active.binding.revision,
+        expectedOwnerInstanceId: "owner-a",
+        expectedLeaseEpoch: 1,
+        runIncarnationId: "incarnation-2",
+      })),
+      "CONFLICT",
+    );
+    // A matching retry of the same run/scope is idempotent.
+    const replay = await service.advance(advanceInput({
+      expectedRevision: reserved.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      runId: "wrun_one",
+      runIncarnationId: "incarnation-1",
+      executionScope: scope,
+      phase: "active",
+    }));
+    expect(replay.applied).toBe(false);
+    // An expired lease blocks further owner writes even with the right epoch key.
+    [...db.bindings.values()][0]!.ownerLeaseExpiresAt = new Date(Date.now() - 1_000);
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: active.binding.revision,
+        expectedOwnerInstanceId: "owner-a",
+        expectedLeaseEpoch: 1,
+        submissionId: "sub_late",
+      })),
       "CONFLICT",
     );
   });

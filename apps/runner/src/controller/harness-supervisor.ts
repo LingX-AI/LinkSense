@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { createWorld, migrateDatabase } from "@workflow/world-postgres";
 import {
   aiHarnessKindSchema,
@@ -5,10 +7,12 @@ import {
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
+  type HarnessExecutionScope,
   type HarnessSessionBinding,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAttachInput,
   type RunnerHarnessSessionAttachResult,
+  type RunnerHarnessSessionClaimInput,
   type RunnerHarnessSessionReserveInput,
 } from "@linksense/shared";
 import type { HarnessAgentMcpServerConfig } from "@ai-sdk/harness/agent";
@@ -41,7 +45,10 @@ import type {
 import type { Logger } from "pino";
 
 import { ownerWorkerSecret } from "./storage-key.js";
-import type { HarnessBindingClientLike } from "../harness/binding-client.js";
+import {
+  HarnessBindingClientError,
+  type HarnessBindingClientLike,
+} from "../harness/binding-client.js";
 import {
   HarnessWorldConfigurationError,
   loadHarnessWorldSettings,
@@ -109,11 +116,15 @@ export type HarnessSupervisorOptions = {
   ) => Promise<HarnessWorkerSandbox>;
   /** Idle time after a driven turn before revoking session credentials and lease; 0 disables. */
   idleSessionTtlMs?: number;
+  /** Stable identity for this Controller process; generated when omitted. */
+  ownerInstanceId?: string;
+  /** Binding ownership lease duration; renewed while sessions are registered. */
+  leaseTtlMs?: number;
 };
 
 export type OpenHarnessSessionInput = Omit<
   RunnerHarnessSessionAttachInput,
-  "deploymentId"
+  "deploymentId" | "ownerInstanceId"
 > & {
   model: string;
   reasoningEffort: DurableAiSdkSessionContext["reasoningEffort"];
@@ -129,6 +140,8 @@ export type OpenHarnessSessionInput = Omit<
   modelAutoCompactTokenLimit?: number;
   activeTools?: readonly DurableAiSdkBuiltinToolName[];
   mcpServers?: Readonly<Record<string, HarnessAgentMcpServerConfig>>;
+  runIncarnationId?: string;
+  executionScope?: HarnessExecutionScope;
 };
 
 export class HarnessSupervisorUnavailableError extends Error {
@@ -176,6 +189,10 @@ export type RegisteredHarnessSession = {
   readonly activeTools?: readonly DurableAiSdkBuiltinToolName[] | undefined;
   readonly mcpServers?: Readonly<Record<string, HarnessAgentMcpServerConfig>> | undefined;
   readonly deploymentId: string;
+  readonly ownerInstanceId: string;
+  readonly ownerLeaseEpoch: number;
+  readonly runIncarnationId: string;
+  readonly executionScope?: HarnessExecutionScope | undefined;
 };
 
 type SandboxHandle = {
@@ -211,6 +228,9 @@ export class HarnessSupervisor {
   private readonly world: DurableHarnessWorld;
   private readonly connectSandbox: NonNullable<HarnessSupervisorOptions["connectSandbox"]>;
   private readonly idleSessionTtlMs: number;
+  private readonly ownerInstanceId: string;
+  private readonly leaseTtlMs: number;
+  private leaseHeartbeat: ReturnType<typeof setInterval> | undefined;
   private readonly contexts = new Map<string, RegisteredHarnessSession>();
   private readonly sandboxes = new Map<string, SandboxHandle>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -227,6 +247,8 @@ export class HarnessSupervisor {
   ) {
     this.logger = options.logger;
     this.bindingClient = options.bindingClient;
+    this.ownerInstanceId = options.ownerInstanceId ?? randomUUID();
+    this.leaseTtlMs = options.leaseTtlMs ?? 60_000;
     this.openWorkerEndpoint = options.openWorkerEndpoint;
     this.sharedSecret = options.sharedSecret;
     this.settings = settings;
@@ -336,6 +358,8 @@ export class HarnessSupervisor {
     sessionId: string;
     sandboxId: string;
     runId: string;
+    runIncarnationId: string;
+    executionScope?: HarnessExecutionScope;
   }> {
     if (this.closed) throw new HarnessSupervisorShutdownError();
     const harness = aiHarnessKindSchema.parse(input.harness);
@@ -352,8 +376,32 @@ export class HarnessSupervisor {
         ? {}
         : { serviceSessionId: input.serviceSessionId }),
       deploymentId: this.settings.deploymentId,
+      ownerInstanceId: this.ownerInstanceId,
     };
-    const attached = await this.bindingClient.attach(attachInput);
+    let attached = await this.bindingClient.attach(attachInput);
+    if (
+      attached.disposition === "unavailable" &&
+      attached.reasonCode === "lease_unavailable" &&
+      attached.binding !== null &&
+      !attached.binding.ownerInstanceId
+    ) {
+      // Bindings created before owner leases existed have no owner. Acquire
+      // one before attaching so all later advances are fenced by epoch.
+      const claimed = await this.bindingClient.claim({
+        ownerId: input.ownerId,
+        conversationId: input.conversationId,
+        runtimeGeneration: input.runtimeGeneration,
+        harness,
+        ...(input.serviceSessionId === undefined
+          ? {}
+          : { serviceSessionId: input.serviceSessionId }),
+        deploymentId: this.settings.deploymentId,
+        ownerInstanceId: this.ownerInstanceId,
+        leaseTtlMs: this.leaseTtlMs,
+      });
+      this.assertBindingMatches(claimed.binding, attachInput);
+      attached = await this.bindingClient.attach(attachInput);
+    }
     if (attached.disposition !== "executable" || attached.binding === null) {
       throw new HarnessSupervisorUnavailableError(
         attached.disposition,
@@ -362,6 +410,14 @@ export class HarnessSupervisor {
     }
     const binding = attached.binding;
     this.assertBindingMatches(binding, attachInput);
+    const executionScope = input.executionScope ??
+      binding.executionScope ??
+      (input.workspace !== undefined && input.workspaceHeader !== undefined
+        ? {
+            workspace: input.workspace,
+            workspaceHeader: input.workspaceHeader,
+          }
+        : undefined);
     const context: RegisteredHarnessSession = {
       ownerId: binding.ownerId,
       conversationId: binding.conversationId,
@@ -398,6 +454,12 @@ export class HarnessSupervisor {
       ...(input.activeTools === undefined ? {} : { activeTools: input.activeTools }),
       ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
       deploymentId: binding.deploymentId,
+      ownerInstanceId: binding.ownerInstanceId ?? this.ownerInstanceId,
+      ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+      runIncarnationId: input.runIncarnationId ??
+        binding.runIncarnationId ??
+        randomUUID(),
+      ...(executionScope === undefined ? {} : { executionScope }),
     };
     const existing = this.contexts.get(context.sessionId);
     if (
@@ -415,6 +477,7 @@ export class HarnessSupervisor {
     if (this.closed) throw new HarnessSupervisorShutdownError();
     this.clearIdleTimer(context.sessionId);
     this.contexts.set(context.sessionId, context);
+    this.startLeaseHeartbeat();
     const sessionOptions = {
       sessionId: context.sessionId,
       sandboxId: context.sandboxId,
@@ -431,6 +494,10 @@ export class HarnessSupervisor {
         sessionId: session.sessionId,
         sandboxId: session.sandboxId,
         runId: session.runId,
+        runIncarnationId: context.runIncarnationId,
+        ...(context.executionScope === undefined
+          ? {}
+          : { executionScope: context.executionScope }),
       };
     } catch (error) {
       this.contexts.delete(context.sessionId);
@@ -486,7 +553,10 @@ export class HarnessSupervisor {
       binding.conversationId !== input.conversationId ||
       binding.runtimeGeneration !== input.runtimeGeneration ||
       binding.harness !== input.harness ||
-      binding.deploymentId !== this.settings.deploymentId
+      binding.deploymentId !== this.settings.deploymentId ||
+      (binding.ownerInstanceId !== undefined &&
+        binding.ownerInstanceId !== null &&
+        binding.ownerInstanceId !== this.ownerInstanceId)
     ) {
       throw new HarnessSupervisorUnavailableError("unavailable", "binding_mismatch");
     }
@@ -703,12 +773,58 @@ export class HarnessSupervisor {
     });
   }
 
+  get controllerInstanceId(): string {
+    return this.ownerInstanceId;
+  }
+
   async reserveBinding(
-    input: Omit<RunnerHarnessSessionReserveInput, "deploymentId">,
+    input: Omit<
+      RunnerHarnessSessionReserveInput,
+      "deploymentId" | "ownerInstanceId" | "leaseTtlMs"
+    >,
   ) {
     return await this.bindingClient.reserve({
       ...input,
       deploymentId: this.settings.deploymentId,
+      ownerInstanceId: this.ownerInstanceId,
+      leaseTtlMs: this.leaseTtlMs,
+    });
+  }
+
+  async claimBinding(
+    input: Omit<
+      RunnerHarnessSessionClaimInput,
+      "deploymentId" | "ownerInstanceId" | "leaseTtlMs"
+    >,
+  ): Promise<{ binding: HarnessSessionBinding; acquired: boolean }> {
+    const result = await this.bindingClient.claim({
+      ...input,
+      deploymentId: this.settings.deploymentId,
+      ownerInstanceId: this.ownerInstanceId,
+      leaseTtlMs: this.leaseTtlMs,
+    });
+    return {
+      binding: result.binding,
+      acquired: result.acquired !== false,
+    };
+  }
+
+  async releaseBinding(
+    input: {
+      ownerId: string;
+      conversationId: string;
+      runtimeGeneration: string;
+      harness: AiHarnessKind;
+      serviceSessionId?: string | undefined;
+    },
+    binding: HarnessSessionBinding,
+  ): Promise<void> {
+    if (!binding.ownerInstanceId) return;
+    await this.bindingClient.release({
+      ...input,
+      deploymentId: this.settings.deploymentId,
+      ownerInstanceId: binding.ownerInstanceId,
+      ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
     });
   }
 
@@ -721,6 +837,8 @@ export class HarnessSupervisor {
     update: {
       runId?: string;
       submissionId?: string;
+      runIncarnationId?: string;
+      executionScope?: HarnessExecutionScope;
       phase?: HarnessSessionBinding["phase"];
     },
   ) {
@@ -735,9 +853,13 @@ export class HarnessSupervisor {
         ? {}
         : { serviceSessionId: context.serviceSessionId }),
       expectedRevision: context.bindingRevision,
+      expectedOwnerInstanceId: context.ownerInstanceId,
+      expectedLeaseEpoch: context.ownerLeaseEpoch,
       projectionTurnId: context.projectionTurnId,
       ...(update.runId === undefined ? {} : { runId: update.runId }),
       ...(update.submissionId === undefined ? {} : { submissionId: update.submissionId }),
+      ...(update.runIncarnationId === undefined ? {} : { runIncarnationId: update.runIncarnationId }),
+      ...(update.executionScope === undefined ? {} : { executionScope: update.executionScope }),
       ...(update.phase === undefined ? {} : { phase: update.phase }),
     });
     if (result.applied || result.binding.revision !== context.bindingRevision) {
@@ -745,6 +867,10 @@ export class HarnessSupervisor {
         ...context,
         bindingRevision: result.binding.revision,
         runId: result.binding.runId,
+        ownerLeaseEpoch: result.binding.ownerLeaseEpoch ?? context.ownerLeaseEpoch,
+        ...(result.binding.ownerInstanceId
+          ? { ownerInstanceId: result.binding.ownerInstanceId }
+          : {}),
       };
       this.contexts.set(sessionId, updated);
     }
@@ -785,13 +911,102 @@ export class HarnessSupervisor {
     this.idleTimers.set(sessionId, timer);
   }
 
+  private startLeaseHeartbeat(): void {
+    if (this.leaseHeartbeat || this.closed) return;
+    const interval = Math.max(1_000, Math.floor(this.leaseTtlMs / 3));
+    this.leaseHeartbeat = setInterval(() => {
+      void this.renewLeases();
+    }, interval);
+    this.leaseHeartbeat.unref?.();
+  }
+
+  private async renewLeases(): Promise<void> {
+    if (this.closed) return;
+    const contexts = [...this.contexts.values()];
+    await Promise.all(contexts.map(async (context) => {
+      try {
+        const result = await this.bindingClient.claim({
+          ownerId: context.ownerId,
+          conversationId: context.conversationId,
+          runtimeGeneration: context.runtimeGeneration,
+          harness: context.harness,
+          ...(context.serviceSessionId === undefined
+            ? {}
+            : { serviceSessionId: context.serviceSessionId }),
+          deploymentId: context.deploymentId,
+          ownerInstanceId: context.ownerInstanceId,
+          leaseTtlMs: this.leaseTtlMs,
+        });
+        const current = this.contexts.get(context.sessionId);
+        if (!current) return;
+        if (
+          result.binding.ownerInstanceId !== context.ownerInstanceId ||
+          (result.binding.ownerLeaseEpoch ?? 0) !== context.ownerLeaseEpoch
+        ) {
+          await this.revokeSession(context.sessionId, { releaseLease: false });
+          return;
+        }
+        if (result.binding.revision !== current.bindingRevision) {
+          this.contexts.set(context.sessionId, {
+            ...current,
+            bindingRevision: result.binding.revision,
+            runId: result.binding.runId,
+          });
+        }
+      } catch (error) {
+        this.logger.warn(
+          {
+            sessionId: context.sessionId,
+            errorClass: error instanceof Error ? error.name : "unknown",
+          },
+          "durable harness lease renewal failed",
+        );
+        if (error instanceof HarnessBindingClientError && error.statusCode === 409) {
+          await this.revokeSession(context.sessionId, { releaseLease: false });
+        }
+      }
+    }));
+  }
+
+  private async releaseBindingLease(context: RegisteredHarnessSession): Promise<void> {
+    try {
+      await this.bindingClient.release({
+        ownerId: context.ownerId,
+        conversationId: context.conversationId,
+        runtimeGeneration: context.runtimeGeneration,
+        harness: context.harness,
+        ...(context.serviceSessionId === undefined
+          ? {}
+          : { serviceSessionId: context.serviceSessionId }),
+        deploymentId: context.deploymentId,
+        ownerInstanceId: context.ownerInstanceId,
+        ownerLeaseEpoch: context.ownerLeaseEpoch,
+      });
+    } catch (error) {
+      this.logger.warn(
+        {
+          sessionId: context.sessionId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable harness lease release failed",
+      );
+    }
+  }
+
   /** Revokes one session's credentials and channel; does not cancel its run. */
-  async revokeSession(sessionId: string): Promise<void> {
+  async revokeSession(
+    sessionId: string,
+    options: { releaseLease?: boolean } = {},
+  ): Promise<void> {
     this.clearIdleTimer(sessionId);
+    const context = this.contexts.get(sessionId);
     this.contexts.delete(sessionId);
     this.sessions.delete(sessionId);
     const handle = this.sandboxes.get(sessionId);
     this.sandboxes.delete(sessionId);
+    if (context && options.releaseLease !== false) {
+      await this.releaseBindingLease(context);
+    }
     if (!handle) return;
     const opening = handle.opening;
     await this.disposeSandboxHandle(handle);
@@ -821,6 +1036,8 @@ export class HarnessSupervisor {
     if (this.closing) return this.closing;
     this.closing = (async () => {
       this.closed = true;
+      if (this.leaseHeartbeat) clearInterval(this.leaseHeartbeat);
+      this.leaseHeartbeat = undefined;
       for (const timer of this.idleTimers.values()) clearTimeout(timer);
       this.idleTimers.clear();
       const sessionIds = Array.from(

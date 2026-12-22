@@ -7,6 +7,8 @@ import {
   runnerEventBatchSchema,
   runnerHarnessSessionAdvanceInputSchema,
   runnerHarnessSessionAttachInputSchema,
+  runnerHarnessSessionClaimInputSchema,
+  runnerHarnessSessionReleaseInputSchema,
   runnerHarnessSessionReserveInputSchema,
   publicKnowledgeRunnerProgressSchema,
   runnerHeartbeatSchema,
@@ -131,6 +133,26 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       const input = withRunnerServiceSessionScope(request, body)
       return reply.send(
         ok(await services.harnessSessionBindings.advance(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/claim", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionClaimInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.claim(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/release", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionReleaseInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.release(input), request.id),
       )
     })
 
