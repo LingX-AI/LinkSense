@@ -28,6 +28,7 @@ import {
   StartOperationIdempotencyConflictError,
   StartOperationRuntimeGenerationMismatchError,
   SteerOperationIdempotencyConflictError,
+  type UserMcpProxyRuntime,
 } from "../src/process-pool.js";
 import { StartOperationStore } from "../src/start-operation.js";
 import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
@@ -1178,6 +1179,110 @@ it("bridges request_user_form through the projected Harness V2 turn", async () =
   })).rejects.toMatchObject({ name: "UserInputRequestUnavailableError" });
 });
 
+it("forwards personal stdio MCP servers with their resolved credential environment", async () => {
+  const { input, runtime, children } = await fixture();
+  const source = `LINKSENSE_MCP_STDIO_${"A".repeat(32)}`;
+  const serverKey = `user_${"b".repeat(32)}`;
+  await runtime.beginStartOperation({
+    ...input,
+    capabilities: [],
+    environment: { [source]: "stdio-secret" },
+    mcpServers: [{
+      id: randomUUID(),
+      serverKey,
+      name: "Cloud Stdio MCP",
+      revision: "rev-1",
+      startupTimeoutSeconds: 30,
+      toolTimeoutSeconds: 60,
+      transport: "stdio",
+      command: "node",
+      args: ["-e", "process.exit(0)"],
+      environmentVariables: [{ name: "SMOKE_TOKEN", source }],
+    }],
+  });
+  const child = await childAt(children, 0);
+  expect(child.messages[0]).toMatchObject({
+    type: "open",
+    mcpServers: {
+      [serverKey]: {
+        command: "node",
+        args: ["-e", "process.exit(0)"],
+        env: { PATH: expect.any(String), SMOKE_TOKEN: "stdio-secret" },
+      },
+    },
+  });
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  child.close(0);
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+});
+
+it("proxies personal HTTP MCP servers through a per-turn token and clears the binding after the turn", async () => {
+  const setUserMcpProxyRuntime = vi.fn<(conversationId: string, runtime: UserMcpProxyRuntime) => void>();
+  const clearUserMcpProxyRuntime = vi.fn<(conversationId: string, runtimeId: string) => void>();
+  const { input, runtime, children } = await fixture({
+    mcpProxyEndpointBase: "http://127.0.0.1:4010/mcp-user",
+    setUserMcpProxyRuntime,
+    clearUserMcpProxyRuntime,
+  });
+  const credentialSource = `LINKSENSE_MCP_CREDENTIAL_${"C".repeat(32)}`;
+  const headerSource = `LINKSENSE_MCP_CREDENTIAL_${"D".repeat(32)}`;
+  const serverKey = `user_${"e".repeat(32)}`;
+  const serverId = randomUUID();
+  await runtime.beginStartOperation({
+    ...input,
+    capabilities: [],
+    environment: {
+      [credentialSource]: "http-bearer-secret",
+      [headerSource]: "http-header-secret",
+    },
+    mcpServers: [{
+      id: serverId,
+      serverKey,
+      name: "Cloud HTTP MCP",
+      revision: "rev-1",
+      startupTimeoutSeconds: 30,
+      toolTimeoutSeconds: 60,
+      transport: "streamable_http",
+      url: "https://mcp.example.test/mcp",
+      credential: { type: "bearer", source: credentialSource },
+      requestHeaders: [{ headerName: "X-Smoke", source: headerSource }],
+    }],
+  });
+  const child = await childAt(children, 0);
+  const open = child.messages[0];
+  expect(open).toMatchObject({
+    type: "open",
+    mcpServers: {
+      [serverKey]: {
+        url: `http://127.0.0.1:4010/mcp-user/${input.conversationId}/${serverId}`,
+      },
+    },
+  });
+  const headers = open?.type === "open" ? open.mcpServers?.[serverKey] : undefined;
+  expect(headers && "headers" in headers ? headers.headers?.authorization : undefined)
+    .toMatch(/^Bearer [\w-]{43}$/u);
+  expect(setUserMcpProxyRuntime).toHaveBeenCalledTimes(1);
+  const [boundConversationId, proxyRuntime] = setUserMcpProxyRuntime.mock.calls[0]!;
+  expect(boundConversationId).toBe(input.conversationId);
+  const binding = proxyRuntime.bindings.get(serverId);
+  expect(binding?.target).toMatchObject({
+    url: "https://mcp.example.test/mcp",
+    startupTimeoutMs: 30_000,
+    toolTimeoutMs: 60_000,
+    auth: { type: "bearer", value: "http-bearer-secret" },
+    requestHeaders: [{ name: "X-Smoke", value: "http-header-secret" }],
+  });
+  expect(binding?.token).toBe(
+    headers && "headers" in headers ? headers.headers?.authorization?.replace(/^Bearer /u, "") : undefined,
+  );
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  child.close(0);
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  expect(clearUserMcpProxyRuntime).toHaveBeenCalledWith(input.conversationId, proxyRuntime.id);
+});
+
 it("keeps the per-turn token comparison constant-time", () => {
   expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
   expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);
@@ -1189,6 +1294,9 @@ async function fixture(options: {
   harness?: AiHarnessKind;
   coreMcpServer?: { command: string; args: string[] };
   coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens, mode: "default" | "plan") => Record<string, string>;
+  mcpProxyEndpointBase?: string;
+  setUserMcpProxyRuntime?: (conversationId: string, runtime: UserMcpProxyRuntime) => void;
+  clearUserMcpProxyRuntime?: (conversationId: string, runtimeId: string) => void;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -1231,6 +1339,11 @@ async function fixture(options: {
       ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),
       ...(options.coreToolEnvironmentFor
         ? { coreToolEnvironmentFor: options.coreToolEnvironmentFor }
+        : {}),
+      ...(options.mcpProxyEndpointBase ? { mcpProxyEndpointBase: options.mcpProxyEndpointBase } : {}),
+      ...(options.setUserMcpProxyRuntime ? { setUserMcpProxyRuntime: options.setUserMcpProxyRuntime } : {}),
+      ...(options.clearUserMcpProxyRuntime
+        ? { clearUserMcpProxyRuntime: options.clearUserMcpProxyRuntime }
         : {}),
       spawnChild: (_harness, home, signal) => {
         const child = createChild(home, signal);
