@@ -1,9 +1,8 @@
-import { Popover } from '@base-ui/react/popover'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { priorityCapabilityIdsSchema } from '@linksense/shared'
 import {
-  BookOpen as IconBookOpen, Check as IconCheck, ChevronDown, Sparkles,
+  BookOpen as IconBookOpen, Check as IconCheck, Sparkles,
   Search as IconSearch, Wrench as IconTools, X as IconClose,
 } from 'lucide-react'
 import {
@@ -72,7 +71,7 @@ async function loadResources(kind: CloudResourceKind, search: string, cursor?: s
   return { ...page, items: page.items.map(cloudKnowledge) }
 }
 
-function ResourceOptions({ selection, onChange, disabled, skillsAvailable = true }: Props) {
+export function ResourceOptions({ selection, onChange, disabled, skillsAvailable = true }: Props) {
   const { t } = useTranslation()
   const [kind, setKind] = useState<CloudResourceKind>(skillsAvailable ? 'skill' : 'knowledge')
   const [query, setQuery] = useState('')
@@ -197,30 +196,5 @@ function ResourceOptions({ selection, onChange, disabled, skillsAvailable = true
         ) : null}
       </div>
     </>
-  )
-}
-
-export function CloudResourcePicker(props: Props) {
-  const { t } = useTranslation()
-  const title = t(props.skillsAvailable === false ? 'knowledge.title' : 'cloud.resources.title')
-  const Icon = props.skillsAvailable === false ? IconBookOpen : IconTools
-  return (
-    <div className="cloud-resource-picker">
-      <Popover.Root>
-        <Popover.Trigger className="cloud-resource-trigger" disabled={props.disabled}>
-          <Icon size={15} />
-          <span>{title}</span>
-          <ChevronDown size={14} className="pill-chevron" />
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner side="top" align="start" sideOffset={6} className="menu-position"
-            collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }} collisionPadding={10}>
-            <Popover.Popup className="popover cloud-resource-panel" data-browser-occluder="" aria-label={title}>
-              <ResourceOptions {...props} />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
   )
 }

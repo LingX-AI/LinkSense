@@ -6,9 +6,10 @@ import {
   type RefObject,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CloudResourceChips, CloudResourcePicker } from './CloudResourcePicker'
+import { CloudResourceChips } from './CloudResourcePicker'
+import { CloudComposerAddMenu } from './CloudComposerAddMenu'
 import type { CloudResource } from './cloudResources'
-import { ArrowUp, BookOpen, CornerUpRight, FileIcon, ListPlus, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Square, X } from 'lucide-react'
 import type { RunningMessageAction } from '../../shared/linksense'
 import type { AgentId } from '../../shared/protocol'
 import { CloudModelPicker } from './CloudModelPicker'
@@ -223,27 +224,12 @@ export function CloudComposer({
 
   const composer = (
     <form
-      className={`cloud-composer-area${dragging ? ' is-dragging' : ''}`}
+      className={`composer-area cloud-composer-area${dragging ? ' is-dragging' : ''}`}
       onSubmit={formSubmit}
       {...dragHandlers}
     >
       {queue}
-      {disabledReason && (
-        <div id="cloud-composer-warning" className="cloud-composer-warning" role="status">
-          {disabledReason}
-        </div>
-      )}
-      {modelRequired && <div className="cloud-composer-warning" role="status">{t('workspace.noModel')}</div>}
-      {models?.error && models.error !== 'load' && (
-        <div className="cloud-composer-warning" role="alert">{t(`chat.model.${models.error}`)}</div>
-      )}
-      {unavailable && (
-        <div className="cloud-composer-warning" role="status">
-          {t(checking ? 'cloud.resources.checking' : 'cloud.resources.removeUnavailable')}
-        </div>
-      )}
-      {fileError && <div className="cloud-composer-warning" role="alert">{t('start.pickFailed')}</div>}
-      <div className={`cloud-composer${disabled ? ' is-disabled' : ''}`}>
+      <div className={`composer cloud-composer${disabled ? ' is-disabled' : ''}${dragging ? ' dragging' : ''}`}>
         {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
           highlightName="linksense-draft-quotes-cloud" />}
         <BrowserAnnotations
@@ -267,15 +253,15 @@ export function CloudComposer({
           }}
         />
         {attachments.length > 0 && (
-          <div className="cloud-composer-attachments" aria-label={t('cloud.composer.attachmentsAria')}>
+          <div className="attachments cloud-composer-attachments" aria-label={t('cloud.composer.attachmentsAria')}>
             {attachments.map(attachment => (
               <span
                 key={attachment.id}
-                className={`cloud-composer-attachment state-${attachment.state}`}
+                className={`attach attach-file cloud-composer-attachment state-${attachment.state}`}
                 title={attachment.path ?? attachment.name}
               >
-                <FileIcon size={13} />
-                <span className="cloud-composer-attachment-name">{attachment.name}</span>
+                <FileIcon size={14} />
+                <span className="attach-name cloud-composer-attachment-name">{attachment.name}</span>
                 <span className="cloud-composer-attachment-size">
                   {attachment.state === 'uploading'
                     ? t('cloud.composer.uploading')
@@ -285,7 +271,7 @@ export function CloudComposer({
                 </span>
                 <button
                   type="button"
-                  className="cloud-composer-attachment-remove"
+                  className="attach-remove cloud-composer-attachment-remove"
                   aria-label={t('cloud.composer.removeAria', { name: attachment.name })}
                   title={t('cloud.composer.removeTitle')}
                   disabled={submitting || attachment.state === 'uploading' || removing.includes(attachment.id)}
@@ -300,32 +286,42 @@ export function CloudComposer({
             ))}
           </div>
         )}
+        {disabledReason && (
+          <p id="cloud-composer-warning" className="composer-hint cloud-composer-warning" role="status">
+            {disabledReason}
+          </p>
+        )}
+        {modelRequired && (
+          <p className="composer-hint cloud-composer-warning" role="status">{t('workspace.noModel')}</p>
+        )}
+        {models?.error && models.error !== 'load' && (
+          <p className="composer-hint cloud-composer-warning is-error" role="alert">{t(`chat.model.${models.error}`)}</p>
+        )}
+        {unavailable && (
+          <p className="composer-hint cloud-composer-warning" role="status">
+            {t(checking ? 'cloud.resources.checking' : 'cloud.resources.removeUnavailable')}
+          </p>
+        )}
+        {fileError && (
+          <p className="composer-hint cloud-composer-warning is-error" role="alert">{t('start.pickFailed')}</p>
+        )}
         {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
         {busy && hasContent && !preparing && (
           <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
-        <div className="cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
-          <button
-            type="button"
-            className="cloud-add-files"
-            aria-label={t('cloud.composer.addFilesAria')}
-            title={t('cloud.composer.addFilesTitle')}
-            disabled={disabled || !allowFiles || submitting}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip size={16} />
-          </button>
-          <button
-            type="button"
-            className="cloud-add-files"
-            aria-label={t('promptLibrary.open')}
-            title={t('promptLibrary.open')}
-            disabled={disabled || submitting}
-            onClick={() => setPromptLibraryOpen(true)}
-          >
-            <BookOpen size={16} />
-          </button>
-          {resourcePickerAvailable && <CloudResourcePicker key={skillsAvailable ? 'all' : 'knowledge'} {...resourceProps} />}
+        <div className="composer-row cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
+          <div className="composer-group">
+            <CloudComposerAddMenu
+              disabled={disabled || submitting}
+              resourceDisabled={disabled || !allowFiles || submitting}
+              resourcePickerAvailable={resourcePickerAvailable}
+              skillsAvailable={skillsAvailable}
+              resources={resources}
+              onResourcesChange={onResourcesChange}
+              onPickFiles={() => fileInputRef.current?.click()}
+              onOpenPromptLibrary={() => setPromptLibraryOpen(true)}
+            />
+          </div>
           <ComposerTextInput
             inputRef={textareaRef}
             value={value}
@@ -347,16 +343,11 @@ export function CloudComposer({
             suggestion={suggestion && !value.trim() ? suggestion : null}
             onAcceptSuggestion={acceptSuggestion}
           />
-          {dragging && (
-            <span className="cloud-composer-hint" aria-hidden="true">
-              {t('cloud.composer.dropHint')}
-            </span>
-          )}
-          <div className="cloud-composer-actions">
+          <div className="composer-group">
             {busy && (
               <button
                 type="button"
-                className="cloud-stop"
+                className={`send stop cloud-stop${cancelling ? ' is-cancelling' : ''}`}
                 aria-busy={cancelling}
                 aria-keyshortcuts="Escape"
                 aria-label={t(cancelling ? 'chat.composer.stoppingResponseAria' : 'cloud.composer.stopAria')}
@@ -374,7 +365,7 @@ export function CloudComposer({
             {(!busy || hasContent) && (
               <button
                 type="submit"
-                className="cloud-send"
+                className="send cloud-send"
                 aria-busy={submitting}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
                 title={sendLabel}
@@ -394,12 +385,10 @@ export function CloudComposer({
           </div>
         </div>
       </div>
-      {(sessionContext || models) && (
-        <ComposerContextBar agent={agent} agentName={agentName} context={sessionContext}>
-          {contextIndicator}
-          {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
-        </ComposerContextBar>
-      )}
+      <ComposerContextBar agent={agent} agentName={agentName} context={sessionContext}>
+        {contextIndicator}
+        {models && <CloudModelPicker models={models} disabled={disabled || submitting} />}
+      </ComposerContextBar>
       {draftControls}
     </form>
   )

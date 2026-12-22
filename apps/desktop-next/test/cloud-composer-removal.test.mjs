@@ -40,7 +40,8 @@ async function composer(t) {
 
 test('saving or editing a prompt never submits the cloud draft or removes its attachment', async t => {
   const page = await composer(t)
-  await page.locator('button.cloud-add-files:has(.lucide-book-open)').click()
+  await page.locator('.composer-add-trigger').click()
+  await page.locator('[data-cloud-add="prompts"]').click()
   const dialog = page.locator('.prompt-library-dialog')
   await dialog.locator('.prompt-library-empty button').click()
   await dialog.locator('.prompt-library-input').fill('Review')

@@ -3279,9 +3279,6 @@ body.workbench-resize-active * {
 @container main-workspace (max-width: 400px) {
   .task-welcome-actions { grid-template-columns: minmax(0, 1fr); }
 }
-@container main-workspace (max-width: 440px) {
-  .cloud-composer-hint { display: none; }
-}
 
 .msg-user {
   display: flex;
@@ -4826,8 +4823,7 @@ body.workbench-resize-active * {
 .composer-disabled {
   opacity: 0.6;
 }
-.composer-row,
-.cloud-composer:not(.is-disabled) .cloud-composer-footer {
+.composer-row {
   cursor: text;
 }
 .composer-row {
@@ -4843,7 +4839,6 @@ body.workbench-resize-active * {
   min-width: 0;
 }
 .composer-group:first-child,
-.cloud-composer-actions .cloud-stop,
 .composer-group > .menu:not(.permission-menu, .model-picker) {
   flex-shrink: 0;
 }
@@ -4851,7 +4846,7 @@ body.workbench-resize-active * {
 .permission-menu .pill {
   max-width: min(172px, 31cqi);
 }
-.composer-group:last-child, .cloud-composer-actions {
+.composer-group:last-child {
   margin-left: auto;
   min-width: 0;
 }
@@ -6337,82 +6332,11 @@ body.workbench-resize-active * {
   color: var(--text-tertiary);
   font-size: 13px;
 }
-.cloud-composer-area {
-  grid-template-columns: minmax(0, 1fr);
-  display: grid;
-}
-.cloud-composer-warning {
-  padding: 0 8px;
-  color: var(--warn);
-  font-size: 11.5px;
-}
-.cloud-composer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
 .cloud-composer.is-disabled {
   opacity: 0.62;
 }
-.cloud-composer-footer {
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-start;
-  gap: 4px;
-}
-.cloud-composer-hint {
-  flex: none;
-  color: var(--text-tertiary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: center;
-  font-size: 11px;
-}
-.cloud-add-files {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  color: var(--text-secondary);
-}
-.cloud-add-files:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.cloud-add-files:disabled {
-  opacity: 0.36;
-}
-.cloud-composer-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 1px 3px 5px;
-}
 .cloud-file-input {
   display: none;
-}
-.cloud-composer-attachment {
-  min-width: 0;
-  max-width: min(100%, 280px);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 6px 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-.cloud-composer-attachment.state-uploading {
-  color: var(--brand);
-}
-.cloud-composer-attachment.state-error {
-  border-color: color-mix(in srgb, var(--danger) 32%, var(--border));
-  color: var(--danger);
 }
 .cloud-composer-attachment-name {
   min-width: 0;
@@ -6425,51 +6349,8 @@ body.workbench-resize-active * {
   color: var(--text-tertiary);
   font-size: 10px;
 }
-.cloud-composer-attachment-remove {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  color: var(--text-tertiary);
-}
-.cloud-composer-attachment-remove:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.cloud-composer-attachment-remove:disabled {
-  opacity: 0.4;
-}
-.cloud-composer-area.is-dragging .cloud-composer {
-  border-color: var(--brand);
-  background: color-mix(in srgb, var(--brand-soft) 48%, var(--bg-composer));
-}
 .cloud-file-chip {
   text-align: left;
-}
-.cloud-composer-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.cloud-stop {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
-.cloud-stop {
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-}
-.cloud-stop:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.cloud-stop:disabled {
-  opacity: 0.36;
 }
 .cloud-spinner {
   width: 13px;
@@ -6743,9 +6624,6 @@ body.workbench-resize-active * {
   user-select: text;
 }
 @container main-workspace (max-width: 580px) {
-  .cloud-composer-hint {
-    display: none;
-  }
   .cloud-attention-stack {
     padding-inline: var(--workspace-gutter);
   }

@@ -254,7 +254,8 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
       linksenseCloudSend: async () => { window.calls.push('send'); return { status: 'running', turnId: 'test' } },
     })
   })
-  await page.locator('.cloud-resource-trigger').click()
+  await page.locator('.composer-add-trigger').click()
+  await page.locator('[data-cloud-add="resources"]').click()
   await page.waitForFunction(() => window.calls.includes('knowledge'))
   assert.equal(await page.locator('.cloud-resource-types').count(), 0)
   await page.keyboard.press('Escape')
@@ -281,7 +282,8 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
       id: crypto.randomUUID(), type: 'skill', name: 'Draft helper', status: 'active', preference_status: 'enabled',
     }] })
   })
-  await page.locator('.cloud-resource-trigger').click()
+  await page.locator('.composer-add-trigger').click()
+  await page.locator('[data-cloud-add="resources"]').click()
   await page.locator('.cloud-resource-choices button').filter({ hasText: 'Draft helper' }).click()
   await page.keyboard.press('Escape')
   await input.fill('Review this selection')

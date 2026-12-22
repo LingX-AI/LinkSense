@@ -1,7 +1,3 @@
-.cloud-resource-picker {
-  flex: none;
-}
-.cloud-resource-trigger,
 .cloud-resource-chips button,
 .cloud-resource-choices button {
   display: inline-flex;
@@ -12,20 +8,18 @@
   color: var(--text-secondary);
   font-size: 13px;
 }
-.cloud-resource-trigger:hover:not(:disabled),
 .cloud-resource-types button:hover,
 .cloud-resource-choices button:hover:not(:disabled) {
   color: var(--text);
   background: var(--bg-hover);
 }
-.cloud-resource-trigger[data-popup-open],
 .cloud-resource-types button[aria-pressed='true'],
 .cloud-resource-choices button[aria-pressed='true'],
 .cloud-resource-chips button {
   color: var(--accent);
   background: var(--bg-selected);
 }
-.cloud-resource-picker button:disabled {
+.cloud-resource-choices button:disabled {
   opacity: 0.55;
 }
 .cloud-resource-chips {
@@ -57,9 +51,6 @@
   flex-direction: column;
   width: min(320px, var(--available-width));
   padding: 8px;
-}
-.cloud-resource-trigger {
-  height: 32px;
 }
 .cloud-resource-types {
   background: color-mix(in srgb, var(--text) 6%, transparent);
@@ -131,9 +122,16 @@
 .cloud-resource-chips svg {
   flex: none;
 }
-.cloud-composer-footer:has(.cloud-resource-picker) {
-  gap: 6px;
+
+.cloud-add-menu .popover-item {
+  width: 100%;
 }
-.cloud-composer-footer .cloud-composer-actions {
-  margin-left: auto;
+.cloud-add-menu .cloud-add-back {
+  flex: none;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--desktop-divider);
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+}
+.cloud-add-menu .cloud-add-back .popover-item-icon {
+  color: var(--text-secondary);
 }
