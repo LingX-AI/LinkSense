@@ -3,6 +3,7 @@ import type { HarnessV2 } from "@ai-sdk/harness";
 import type { ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createPi } from "@ai-sdk/harness-pi";
+import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 
 import {
   openHarnessV2Session,
@@ -35,6 +36,14 @@ export async function openPiSession(
   if (planning && configuration.goal) {
     throw unsupported("A Pi planning turn cannot execute a goal");
   }
+  const effectiveContextWindow = contextWindow ?? 128_000;
+  const reserveTokens =
+    effectiveContextWindow - modelAutoCompactTokenLimitFor(effectiveContextWindow);
+  const compaction = {
+    maxContextTokens: effectiveContextWindow,
+    reserveTokens,
+    keepRecentTokens: Math.min(20_000, reserveTokens),
+  };
   const sandbox = createWorkspaceSandbox(workspace, "Task workspace", sessionId, { ...(input.host && {
     inheritProcessEnvironment: false,
     bashPath: input.host.bashPath,
@@ -70,12 +79,13 @@ export async function openPiSession(
               reasoning: input.host ? reasoningEffort !== undefined : true,
               thinkingLevelMap: { xhigh: "xhigh", max: "max" },
               input: input.host?.imageInput ? ["text", "image"] : ["text"],
-              contextWindow: contextWindow ?? 128_000,
+              contextWindow: effectiveContextWindow,
               maxTokens: 16_384,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             }],
           },
         },
+        compaction,
       });
       return new HarnessAgent<HarnessV2, ToolSet>({
         harness,

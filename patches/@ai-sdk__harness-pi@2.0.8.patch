@@ -1,14 +1,181 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index c5c0c41..678afdf 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -235,6 +235,27 @@ declare const PI_BUILTIN_TOOLS: {
+  */
+ type PiCacheRetention = 'none' | 'short' | 'long';
+ //#endregion
++//#region src/pi-compaction.d.ts
++/**
++ * Automatic compaction settings of a Pi session.
++ */
++type PiCompactionSettings = {
++  /**
++   * Context window the compaction threshold is measured against when the
++   * model declares none.
++   */
++  readonly maxContextTokens: number;
++  /**
++   * Tokens reserved for the response; compaction triggers once the context
++   * exceeds `contextWindow - reserveTokens`.
++   */
++  readonly reserveTokens: number;
++  /**
++   * Approximate number of recent tokens kept verbatim after compaction.
++   */
++  readonly keepRecentTokens: number;
++};
++//#endregion
+ //#region src/pi-harness.d.ts
+ /**
+  * Configuration settings for `createPi()`.
+@@ -252,6 +273,11 @@ type PiHarnessSettings = {
+    * the 5-minute default. When omitted, Pi's default (`'short'`) applies.
+    */
+   readonly cacheRetention?: PiCacheRetention;
++  /**
++   * Automatic context compaction settings. Compaction is disabled when
++   * omitted.
++   */
++  readonly compaction?: PiCompactionSettings;
+ };
+ /**
+  * Creates the Pi harness adapter, which drives durable `HarnessAgent`
+@@ -446,5 +472,5 @@ export declare const pi: HarnessV2<{
+  */
+ export declare const VERSION: string;
+ //#endregion
+-export type { PiCacheRetention, PiHarnessSettings };
++export type { PiCacheRetention, PiCompactionSettings, PiHarnessSettings };
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index c36aed9e7723e91b28bfc4b103a50c17c6f0cb28..bbbeb67eecb59096774ef471cbc2004131f677dd 100644
+index 07a40ee..6ab4ffd 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1465 +1465 @@
+@@ -10,7 +10,7 @@ import { isJSONObject } from "@ai-sdk/provider";
+ import { z } from "zod/v4";
+ import { fileURLToPath } from "node:url";
+ import { Agent } from "@earendil-works/pi-agent-core";
+-import { clampThinkingLevel, createAssistantMessageEventStream, createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
++import { clampThinkingLevel, createAssistantMessageEventStream, createModels, getSupportedThinkingLevels, isContextOverflow, isRecoverableLength } from "@earendil-works/pi-ai";
+ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+ import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+@@ -23,6 +23,7 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+ import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
+ import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+ import { McpClient, StreamableHttpTransport, toLlmContent } from "@earendil-works/pi-mcp";
++import { buildPiCompactedMessages, estimatePiContextTokens, preparePiCompaction, shouldCompactPiContext, summarizePiCompaction } from "./pi-compaction.js";
+ //#region src/pi-auth.ts
+ /**
+ * Environment variable holding a JSON blob mirroring Pi's `auth.json` file.
+@@ -1462,7 +1463,7 @@ const READ_CHUNK_CHARS = Math.ceil(4194304 / 3) * 4;
+ async function readFileBytes(options) {
+ 	const { session, filePath, limitBytes } = options;
+ 	const quoted = shellQuote(filePath);
 -	const sized = await session.run({ command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | wc -c` });
 +	const sized = await session.run({ command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | wc -c` });
-@@ -1491 +1491 @@
+ 	if (sized.exitCode !== 0) return { status: "refused" };
+ 	const encodedLength = Number(sized.stdout.trim());
+ 	if (!Number.isSafeInteger(encodedLength) || encodedLength < 0) return { status: "refused" };
+@@ -1488,7 +1489,7 @@ async function readFileBytes(options) {
+ 	};
+ 	for (let start = 0; start < encodedLength && total <= limitBytes; start += READ_CHUNK_CHARS) {
+ 		const size = Math.min(READ_CHUNK_CHARS, encodedLength - start);
 -		const result = await session.run({ command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
 +		const result = await session.run({ command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}` });
-@@ -2722,6 +2722,7 @@ function applyCustomProviders(options) {
+ 		const encoded = result.stdout.replace(/\s+/g, "");
+ 		if (encoded.length !== size) return result.exitCode === 0 || result.exitCode === 141 ? { status: "changed" } : { status: "refused" };
+ 		const chunk = Buffer.from(encoded, "base64");
+@@ -2357,6 +2358,8 @@ function toRecordedAgentToolResult(options) {
+ //#endregion
+ //#region src/pi-log-state.ts
+ const MODEL_KEY_PATTERN = /^model:(\d+)$/;
++const COMPACT_KEY_PATTERN = /^compact:(\d+)$/;
++const COMPACT_KEY_PREFIX = "compact:";
+ const TOOL_KEY_PREFIX = "tool:";
+ const EMPTY_TURN_SETTINGS = {
+ 	skills: [],
+@@ -2452,6 +2455,18 @@ function readPiLogState(options) {
+ 		modelEffects.push(record);
+ 	}
+ 	modelEffects.sort((left, right) => left.ordinal - right.ordinal);
++	const compactEffects = [];
++	for (const { start, end } of log.getEffects({ keyPrefix: COMPACT_KEY_PREFIX })) {
++		const compactOrdinal = COMPACT_KEY_PATTERN.exec(start.data.key)?.[1];
++		if (compactOrdinal == null) continue;
++		const record = {
++			ordinal: Number.parseInt(compactOrdinal, 10),
++			input: start.data.input
++		};
++		if (end != null) record.output = end.data.output;
++		compactEffects.push(record);
++	}
++	compactEffects.sort((left, right) => left.ordinal - right.ordinal);
+ 	const toolOutputs = /* @__PURE__ */ new Map();
+ 	const toolSearchEffects = [];
+ 	const toolSearchEffectName = `tool.${PI_TOOL_SEARCH_TOOL_NAME}`;
+@@ -2506,6 +2521,7 @@ function readPiLogState(options) {
+ 		prompts: allPrompts,
+ 		pendingPrompts,
+ 		modelEffects,
++		compactEffects,
+ 		toolOutputs,
+ 		loadedDeferredToolNames,
+ 		currentTurn
+@@ -2547,22 +2563,43 @@ function hasPendingCancel(options) {
+ function restorePiTranscript(options) {
+ 	const { state, isBuiltinTool } = options;
+ 	const { modelEffects, currentTurn } = state;
++	const compactedByOrdinal = /* @__PURE__ */ new Map();
++	for (const record of state.compactEffects ?? []) {
++		const output = record.output;
++		if (output?.type !== "result" || output.value.status !== "compacted") continue;
++		compactedByOrdinal.set(record.ordinal, output.value.compactedMessages);
++	}
+ 	const last = modelEffects.at(-1);
+-	const resume = last != null && currentTurn != null && !currentTurn.ended && last.ordinal >= currentTurn.firstModelOrdinal;
++	const modelByOrdinal = new Map(modelEffects.map((record) => [record.ordinal, record]));
++	const ordinals = [.../* @__PURE__ */ new Set([...modelByOrdinal.keys(), ...compactedByOrdinal.keys()])].sort((left, right) => left - right);
+ 	const messages = [];
+-	modelEffects.forEach((record, index) => {
+-		messages.push(...record.input.appended);
+-		if (index < modelEffects.length - 1 && record.output?.type === "result") messages.push(record.output.value);
+-	});
++	for (const ordinal of ordinals) {
++		const record = modelByOrdinal.get(ordinal);
++		if (record != null) messages.push(...record.input.appended);
++		const compacted = compactedByOrdinal.get(ordinal);
++		if (compacted != null) {
++			messages.length = 0;
++			messages.push(...compacted);
++		}
++		if (record != null && record !== last && record.output?.type === "result") messages.push(record.output.value);
++	}
++	const maxCompactOrdinal = Math.max(-1, ...compactedByOrdinal.keys());
++	if (maxCompactOrdinal > (last?.ordinal ?? -1)) return {
++		messages,
++		recorded: messages.length,
++		nextModelOrdinal: maxCompactOrdinal,
++		resume: true
++	};
+ 	if (last == null) return {
+ 		messages,
+ 		recorded: 0,
+ 		nextModelOrdinal: 0,
+ 		resume: false
+ 	};
++	const resume = currentTurn != null && !currentTurn.ended && last.ordinal >= currentTurn.firstModelOrdinal;
+ 	if (resume) return {
+ 		messages,
+-		recorded: messages.length - last.input.appended.length,
++		recorded: compactedByOrdinal.has(last.ordinal) ? messages.length : messages.length - last.input.appended.length,
+ 		nextModelOrdinal: last.ordinal,
+ 		resume: true
+ 	};
+@@ -2722,6 +2759,7 @@ function applyCustomProviders(options) {
  				provider: providerId,
  				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
  				reasoning: entry.reasoning,
@@ -16,8 +183,1833 @@ index c36aed9e7723e91b28bfc4b103a50c17c6f0cb28..bbbeb67eecb59096774ef471cbc20041
  				input: entry.input,
  				cost: entry.cost,
  				contextWindow: entry.contextWindow,
+@@ -3563,6 +3601,7 @@ var PiDrive = class {
+ 			prompts: [],
+ 			pendingPrompts: [],
+ 			modelEffects: [],
++			compactEffects: [],
+ 			toolOutputs: /* @__PURE__ */ new Map(),
+ 			loadedDeferredToolNames: /* @__PURE__ */ new Set()
+ 		};
+@@ -3607,113 +3646,183 @@ var PiDrive = class {
+ 			const recordedEffect = this.state.modelEffects.find((record) => record.ordinal === ordinal);
+ 			const deliveredSubmissionIds = recordedEffect != null && recordedEffect.deliveredSubmissionIds.length > 0 ? [...recordedEffect.deliveredSubmissionIds] : this.claimSubmissions({ appended });
+ 			const replayed = recordedEffect?.output?.type === "result";
+-			const input = {
+-				appended,
+-				contextLength: messages.length,
+-				model: `${model.provider}/${model.id}`
+-			};
+ 			(async () => {
++				let requestMessages = messages;
++				let requestContext = context;
++				let requestRecorded = this.recorded;
++				let compactedBeforeCall = false;
+ 				let output;
+ 				let isFirstAttempt = true;
+ 				try {
+-					output = await this.context.effect({
+-						key,
+-						name: "model",
+-						replay: "safe",
+-						input: toJSONValue({ value: input }),
+-						deliveredSubmissionIds,
+-						fn: (effectContext) => {
+-							const forwardToOut = isFirstAttempt;
+-							isFirstAttempt = false;
+-							return this.translateCancel(() => this.callModel({
+-								model,
+-								context,
+-								options,
+-								effectContext,
+-								out,
+-								forwardToOut
+-							}));
+-						}
+-					});
+-				} catch (error) {
+-					this.halt({ error });
+-					out.push({
+-						type: "error",
+-						reason: "aborted",
+-						error: createErrorResponse({
++					if (this.compaction != null && !replayed) {
++						const compacted = await this.compactContext({
+ 							model,
+-							message: getErrorMessage(error),
+-							aborted: true
+-						})
+-					});
+-					return;
+-				}
+-				if (output.type === "result") {
+-					const message = output.value;
+-					if (replayed && recordedEffect.input.contextLength !== messages.length) {
+-						const error = /* @__PURE__ */ new Error(`Pi harness: the model call ${key} replayed with a different context than it recorded.`);
++							messages,
++							ordinal,
++							...(options?.signal == null ? {} : { signal: options.signal })
++						});
++						if (this.halted || this.turnCancelled) {
++							out.push({
++								type: "error",
++								reason: "aborted",
++								error: createErrorResponse({
++									model,
++									message: this.halted ? "The drive stopped." : "The turn was cancelled.",
++									aborted: true
++								})
++							});
++							return;
++						}
++						if (compacted != null) {
++							compactedBeforeCall = true;
++							requestMessages = compacted;
++							requestRecorded = compacted.length;
++							requestContext = {
++								...context,
++								messages: compacted
++							};
++							this.recorded = requestRecorded;
++							this.pendingCompactedMessages = compacted;
++							if (this.agent != null) this.agent.state.messages = compacted;
++						}
++					}
++					const input = {
++						appended: requestMessages.slice(requestRecorded),
++						contextLength: requestMessages.length,
++						model: `${model.provider}/${model.id}`
++					};
++					const request = {
++						messages: requestMessages,
++						context: requestContext
++					};
++					try {
++						output = await this.context.effect({
++							key,
++							name: "model",
++							replay: "safe",
++							input: toJSONValue({ value: input }),
++							deliveredSubmissionIds,
++							fn: (effectContext) => {
++								const forwardToOut = isFirstAttempt;
++								isFirstAttempt = false;
++								return this.translateCancel(() => this.callModel({
++									model,
++									request,
++									options,
++									effectContext,
++									out,
++									forwardToOut,
++									ordinal,
++									allowRecovery: !compactedBeforeCall
++								}));
++							}
++						});
++					} catch (error) {
+ 						this.halt({ error });
+ 						out.push({
+ 							type: "error",
+ 							reason: "aborted",
+ 							error: createErrorResponse({
+ 								model,
+-								message: error.message,
++								message: getErrorMessage(error),
+ 								aborted: true
+ 							})
+ 						});
+ 						return;
+ 					}
+-					this.recorded = messages.length + 1;
+-					out.push({
+-						type: "done",
+-						reason: toDoneReason({ message }),
+-						message
+-					});
+-					return;
+-				}
+-				if (output.type === "error") {
++					if (output.type === "result") {
++						const message = output.value;
++						const compactedAtOrdinal = this.state.compactEffects.some((record) => record.ordinal === ordinal && record.output?.type === "result" && record.output.value.status === "compacted");
++						if (replayed && !compactedAtOrdinal && recordedEffect.input.contextLength !== request.messages.length) {
++							const error = /* @__PURE__ */ new Error(`Pi harness: the model call ${key} replayed with a different context than it recorded.`);
++							this.halt({ error });
++							out.push({
++								type: "error",
++								reason: "aborted",
++								error: createErrorResponse({
++									model,
++									message: error.message,
++									aborted: true
++								})
++							});
++							return;
++						}
++						if (message.stopReason === "error") {
++							out.push({
++								type: "error",
++								reason: "error",
++								error: createErrorResponse({
++									model,
++									message: message.errorMessage ?? "The model call failed.",
++									aborted: false
++								})
++							});
++							return;
++						}
++						this.recorded = request.messages.length + 1;
++						out.push({
++							type: "done",
++							reason: toDoneReason({ message }),
++							message
++						});
++						return;
++					}
++					if (output.type === "error") {
++						out.push({
++							type: "error",
++							reason: "error",
++							error: createErrorResponse({
++								model,
++								message: output.error.message,
++								aborted: false
++							})
++						});
++						return;
++					}
++					if (this.turnCancelled) {
++						out.push({
++							type: "error",
++							reason: "aborted",
++							error: createErrorResponse({
++								model,
++								message: "The turn was cancelled.",
++								aborted: true
++							})
++						});
++						return;
++					}
++					this.halt();
+ 					out.push({
+ 						type: "error",
+-						reason: "error",
++						reason: "aborted",
+ 						error: createErrorResponse({
+ 							model,
+-							message: output.error.message,
+-							aborted: false
++							message: "The drive stopped before the model call finished.",
++							aborted: true
+ 						})
+ 					});
+-					return;
+-				}
+-				if (this.turnCancelled) {
++				} catch (error) {
++					this.halt({ error });
+ 					out.push({
+ 						type: "error",
+ 						reason: "aborted",
+ 						error: createErrorResponse({
+ 							model,
+-							message: "The turn was cancelled.",
++							message: getErrorMessage(error),
+ 							aborted: true
+ 						})
+ 					});
+-					return;
+ 				}
+-				this.halt();
+-				out.push({
+-					type: "error",
+-					reason: "aborted",
+-					error: createErrorResponse({
+-						model,
+-						message: "The drive stopped before the model call finished.",
+-						aborted: true
+-					})
+-				});
+ 			})();
+ 			return out;
+ 		};
++		this.pendingCompactedMessages = void 0;
+ 		this.sessionId = options.sessionId;
+ 		this.context = options.context;
+ 		this.runtime = options.runtime;
+ 		this.providers = options.providers != null ? { ...options.providers } : void 0;
+ 		this.cacheRetention = options.cacheRetention;
++		this.compaction = options.compaction;
+ 	}
+ 	/**
+ 	* Returns the drive's model runtime, throwing if accessed before `run()`
+@@ -3723,6 +3832,116 @@ var PiDrive = class {
+ 		if (this.runtime == null) throw new Error("Pi harness: model runtime has not been initialized.");
+ 		return this.runtime;
+ 	}
++	async compactContext(options) {
++		const settings = this.compaction;
++		if (settings == null) return void 0;
++		if (!options.force && !shouldCompactPiContext({
++			messages: options.messages,
++			model: options.model,
++			settings
++		})) return void 0;
++		const prepared = preparePiCompaction({
++			messages: options.messages,
++			keepRecentTokens: settings.keepRecentTokens
++		});
++		if (prepared == null) return void 0;
++		const tokensBefore = estimatePiContextTokens(options.messages);
++		const output = await this.context.effect({
++			key: `compact:${options.ordinal}`,
++			name: "compact",
++			replay: "safe",
++			input: toJSONValue({ value: {
++				model: `${options.model.provider}/${options.model.id}`,
++				tokensBefore
++			} }),
++			fn: (effectContext) => {
++				const signals = [effectContext.abortSignal];
++				if (options.signal != null) signals.push(options.signal);
++				const signal = AbortSignal.any(signals);
++				return this.translateCancel(async () => {
++					try {
++						const summary = await summarizePiCompaction({
++							model: options.model,
++							preparation: prepared,
++							streamFn: this.getRuntime().streamFn,
++							signal,
++							sessionId: this.sessionId
++						});
++						if (signal.aborted) throw new HarnessCancellationError({ message: "Compaction was cancelled." });
++						if (!summary.text.trim()) throw new Error("Summarization returned an empty summary.");
++						const compactedMessages = buildPiCompactedMessages({
++							preparation: prepared,
++							summary: summary.text
++						});
++						const tokensAfter = estimatePiContextTokens(compactedMessages);
++						effectContext.emit({
++							type: "compaction",
++							trigger: "auto",
++							summary: summary.text,
++							tokensBefore,
++							tokensAfter
++						});
++						return {
++							status: "compacted",
++							summary: summary.text,
++							compactedMessages,
++							tokensBefore,
++							tokensAfter,
++							usage: summary.usage
++						};
++					} catch (error) {
++						if (error instanceof HarnessCancellationError || this.turnCancelled || signal.aborted) throw error;
++						return {
++							status: "failed",
++							error: getErrorMessage(error)
++						};
++					}
++				});
++			}
++		});
++		if (output.type === "result" && output.value.status === "compacted") return output.value.compactedMessages;
++		if (output.type === "interrupted" && (this.turnCancelled || this.halted || options.signal?.aborted === true)) throw new HarnessCancellationError({ message: "Compaction was cancelled." });
++		return void 0;
++	}
++	shouldRecoverContext(options) {
++		if (this.compaction == null) return false;
++		const { message, model } = options;
++		if (message.stopReason === "length") return isRecoverableLength(message, model.maxTokens);
++		return message.stopReason === "error" && isContextOverflow(message, model.contextWindow);
++	}
++	async recoverWithinEffect(options) {
++		if (this.compaction == null) return void 0;
++		const prepared = preparePiCompaction({
++			messages: options.request.context.messages,
++			keepRecentTokens: this.compaction.keepRecentTokens
++		});
++		if (prepared == null) return void 0;
++		const compacted = await this.compactContext({
++			model: options.model,
++			messages: options.request.context.messages,
++			ordinal: options.ordinal,
++			force: true,
++			...(options.options?.signal == null ? {} : { signal: options.options.signal })
++		});
++		if (this.halted || this.turnCancelled || compacted == null) return void 0;
++		const retryContext = {
++			...options.request.context,
++			messages: compacted
++		};
++		this.pendingCompactedMessages = compacted;
++		this.recorded = compacted.length;
++		options.request.messages = compacted;
++		options.request.context = retryContext;
++		if (this.agent != null) this.agent.state.messages = compacted;
++		return this.requestModel({
++			model: options.model,
++			context: retryContext,
++			options: options.options,
++			effectContext: options.effectContext,
++			out: options.out,
++			forwardToOut: false
++		});
++	}
+ 	/**
+ 	* Runs the drive. Resolves when no work is left, or when the drive halted
+ 	* for a stop or a yield; rejects when a drive context call rejected.
+@@ -3785,6 +4004,7 @@ var PiDrive = class {
+ 		});
+ 		this.recorded = restored.recorded;
+ 		this.nextModelOrdinal = restored.nextModelOrdinal;
++		this.pendingCompactedMessages = void 0;
+ 		for (const entry of this.handed.splice(0)) for (const id of entry.ids) this.given.delete(id);
+ 		const [initialSkills, workDirResources] = restored.resume ? await Promise.all([this.hydrateSkills({ settings: initialSettings }), this.loadWorkDirTrustResources()]) : [[], {
+ 			projectContextFiles: [],
+@@ -3813,7 +4033,20 @@ var PiDrive = class {
+ 				messages: restored.messages
+ 			},
+ 			streamFn: this.stream,
+-			prepareNextTurn: () => {
++			prepareNextTurnWithContext: (lastCompletedTurn) => {
++				if (this.pendingCompactedMessages != null) {
++					const messages = [
++						...this.pendingCompactedMessages,
++						lastCompletedTurn.message,
++						...lastCompletedTurn.toolResults
++					];
++					this.pendingCompactedMessages = void 0;
++					this.toolsDirty = false;
++					return { context: {
++						messages,
++						tools: this.agent?.state.tools.slice() ?? lastCompletedTurn.context.tools?.slice() ?? []
++					} };
++				}
+ 				if (!this.toolsDirty || this.agent == null) return;
+ 				this.toolsDirty = false;
+ 				return { context: {
+@@ -4010,6 +4243,7 @@ var PiDrive = class {
+ 	startTurn(options) {
+ 		this.turnFirstOrdinal = options.firstOrdinal;
+ 		this.turnUsage = createEmptyHarnessV2Usage();
++		this.pendingCompactedMessages = void 0;
+ 		this.lastResponse = void 0;
+ 		this.turnCancelled = false;
+ 		this.turnSuspended = false;
+@@ -4574,6 +4808,34 @@ var PiDrive = class {
+ 	* error.
+ 	*/
+ 	async callModel(options) {
++		const { model, effectContext, out, forwardToOut } = options;
++		const message = await this.requestModel({
++			model,
++			context: options.request.context,
++			options: options.options,
++			effectContext,
++			out,
++			forwardToOut
++		});
++		if (this.compaction != null && options.allowRecovery && this.shouldRecoverContext({ message, model })) {
++			const recovered = await this.recoverWithinEffect({
++				model,
++				request: options.request,
++				options: options.options,
++				effectContext,
++				out,
++				ordinal: options.ordinal
++			});
++			if (recovered != null) return recovered;
++		}
++		if (message.stopReason !== "error") return message;
++		if (this.compaction != null && isContextOverflow(message, model.contextWindow)) return message;
++		throw new HarnessEffectError({
++			message: message.errorMessage ?? "The model call failed.",
++			isRetryable: true
++		});
++	}
++	async requestModel(options) {
+ 		const { model, context, effectContext, out, forwardToOut } = options;
+ 		const signal = options.options?.signal == null ? effectContext.abortSignal : AbortSignal.any([options.options.signal, effectContext.abortSignal]);
+ 		const translator = createPiStreamPartTranslator({ isBuiltinTool: (toolName) => this.isBuiltinTool(toolName) });
+@@ -4594,11 +4856,7 @@ var PiDrive = class {
+ 		}
+ 		const message = await response.result();
+ 		if (signal.aborted || message.stopReason === "aborted") throw new Error(message.errorMessage ?? "The model call was aborted.");
+-		if (message.stopReason !== "error") return message;
+-		throw new HarnessEffectError({
+-			message: message.errorMessage ?? "The model call failed.",
+-			isRetryable: true
+-		});
++		return message;
+ 	}
+ };
+ //#endregion
+@@ -4621,6 +4879,7 @@ const PI_HARNESS_ID = "pi";
+ function createPi(settings) {
+ 	const providers = settings?.providers !== void 0 ? { ...settings.providers } : void 0;
+ 	const cacheRetention = settings?.cacheRetention;
++	const compaction = settings?.compaction;
+ 	return {
+ 		specificationVersion: "harness-v2",
+ 		harnessId: PI_HARNESS_ID,
+@@ -4639,7 +4898,8 @@ function createPi(settings) {
+ 				sessionId,
+ 				context,
+ 				providers,
+-				cacheRetention
++				cacheRetention,
++				compaction
+ 			}).run();
+ 		}
+ 	};
+diff --git a/dist/pi-compaction.js b/dist/pi-compaction.js
+new file mode 100644
+index 0000000..44edffa
+--- /dev/null
++++ b/dist/pi-compaction.js
+@@ -0,0 +1,132 @@
++import {
++	calculateContextTokens,
++	estimateTokens,
++	findCutPoint,
++	generateSummaryWithUsage,
++	shouldCompact
++} from "@earendil-works/pi-coding-agent";
++export const PI_COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n`;
++export const PI_COMPACTION_SUMMARY_SUFFIX = `\n</summary>`;
++const PI_COMPACTION_RETRY_POLICY = {
++	enabled: true,
++	maxRetries: 3,
++	baseDelayMs: 2e3,
++	maxAgentDelayMs: 6e4
++};
++export function piCompactionSummaryText(message) {
++	if (message.role !== "user") return void 0;
++	const content = message.content;
++	const text = typeof content === "string" ? content : content[0]?.type === "text" ? content[0].text : void 0;
++	if (text == null || !text.startsWith(PI_COMPACTION_SUMMARY_PREFIX) || !text.endsWith(PI_COMPACTION_SUMMARY_SUFFIX)) return void 0;
++	return text.slice(PI_COMPACTION_SUMMARY_PREFIX.length, text.length - PI_COMPACTION_SUMMARY_SUFFIX.length);
++}
++export function estimatePiContextTokens(messages) {
++	let summaryIndex = -1;
++	let summaryTimestamp = -Infinity;
++	for (let index = messages.length - 1; index >= 0; index--) {
++		const message = messages[index];
++		if (piCompactionSummaryText(message) != null) {
++			summaryIndex = index;
++			summaryTimestamp = message.timestamp ?? 0;
++			break;
++		}
++	}
++	let usageIndex = -1;
++	for (let index = messages.length - 1; index > summaryIndex; index--) {
++		const message = messages[index];
++		if (message.role === "assistant" && message.usage != null && message.stopReason !== "error" && message.stopReason !== "aborted" && calculateContextTokens(message.usage) > 0 && (summaryIndex === -1 || (message.timestamp ?? 0) > summaryTimestamp)) {
++			usageIndex = index;
++			break;
++		}
++	}
++	if (usageIndex !== -1) {
++		const message = messages[usageIndex];
++		let tokens = message.role === "assistant" ? calculateContextTokens(message.usage) : 0;
++		for (let index = usageIndex + 1; index < messages.length; index++) tokens += estimateTokens(messages[index]);
++		return tokens;
++	}
++	let tokens = 0;
++	for (const message of messages) tokens += estimateTokens(message);
++	return tokens;
++}
++export function shouldCompactPiContext(options) {
++	const contextWindow = options.model.contextWindow > 0 ? options.model.contextWindow : options.settings.maxContextTokens;
++	if (!(contextWindow > 0)) return false;
++	return shouldCompact(estimatePiContextTokens(options.messages), contextWindow, {
++		enabled: true,
++		reserveTokens: options.settings.reserveTokens,
++		keepRecentTokens: options.settings.keepRecentTokens
++	});
++}
++export function preparePiCompaction(options) {
++	const systemMessages = [];
++	const entries = [];
++	let previousSummary;
++	for (const message of options.messages) {
++		if (message.role === "system") {
++			systemMessages.push(message);
++			continue;
++		}
++		const summary = piCompactionSummaryText(message);
++		if (summary != null) {
++			previousSummary = summary;
++			continue;
++		}
++		entries.push({
++			message,
++			id: `m${entries.length}`
++		});
++	}
++	if (entries.length < 2) return void 0;
++	const sessionEntries = entries.map(({ message, id }, index) => ({
++		type: "message",
++		id,
++		parentId: null,
++		timestamp: message.timestamp ?? index,
++		message
++	}));
++	const cut = findCutPoint(sessionEntries, 0, sessionEntries.length, options.keepRecentTokens);
++	if (cut.firstKeptEntryIndex <= 0) return void 0;
++	const messagesToSummarize = entries.slice(0, cut.firstKeptEntryIndex).map((entry) => entry.message);
++	const keptMessages = entries.slice(cut.firstKeptEntryIndex).map((entry) => entry.message);
++	if (messagesToSummarize.length === 0 || keptMessages.length === 0) return void 0;
++	return {
++		systemMessages,
++		messagesToSummarize,
++		keptMessages,
++		...previousSummary === void 0 ? {} : { previousSummary }
++	};
++}
++export function buildPiCompactedMessages(options) {
++	const summaryMessage = {
++		role: "user",
++		content: [{
++			type: "text",
++			text: PI_COMPACTION_SUMMARY_PREFIX + options.summary + PI_COMPACTION_SUMMARY_SUFFIX
++		}],
++		timestamp: options.timestamp ?? Date.now()
++	};
++	return [
++		...options.preparation.systemMessages,
++		summaryMessage,
++		...options.preparation.keptMessages
++	];
++}
++export async function summarizePiCompaction(options) {
++	return generateSummaryWithUsage(
++		options.preparation.messagesToSummarize,
++		options.model,
++		void 0,
++		void 0,
++		void 0,
++		options.signal,
++		void 0,
++		options.preparation.previousSummary,
++		void 0,
++		options.streamFn,
++		void 0,
++		PI_COMPACTION_RETRY_POLICY,
++		void 0,
++		options.sessionId
++	);
++}
+diff --git a/src/pi-compaction.ts b/src/pi-compaction.ts
+new file mode 100644
+index 0000000..f5a0c71
+--- /dev/null
++++ b/src/pi-compaction.ts
+@@ -0,0 +1,280 @@
++import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core';
++import {
++  calculateContextTokens,
++  estimateTokens,
++  findCutPoint,
++  generateSummaryWithUsage,
++  shouldCompact,
++} from '@earendil-works/pi-coding-agent';
++import type { Api, Message, Model, Usage } from '@earendil-works/pi-ai';
++
++/**
++ * Automatic compaction settings of a Pi session.
++ */
++export type PiCompactionSettings = {
++  /**
++   * Context window the compaction threshold is measured against when the
++   * model declares none.
++   */
++  readonly maxContextTokens: number;
++
++  /**
++   * Tokens reserved for the response; compaction triggers once the context
++   * exceeds `contextWindow - reserveTokens`.
++   */
++  readonly reserveTokens: number;
++
++  /**
++   * Approximate number of recent tokens kept verbatim after compaction.
++   */
++  readonly keepRecentTokens: number;
++};
++
++/**
++ * Result of one compaction effect.
++ */
++export type PiCompactionEffectResult =
++  | {
++      readonly status: 'compacted';
++      readonly summary: string;
++      readonly compactedMessages: Message[];
++      readonly tokensBefore: number;
++      readonly tokensAfter: number;
++      readonly usage?: Usage;
++    }
++  | {
++      readonly status: 'failed';
++      readonly error: string;
++    };
++
++/**
++ * Split of the transcript before compaction.
++ */
++export type PiCompactionPreparation = {
++  readonly systemMessages: Message[];
++  readonly messagesToSummarize: Message[];
++  readonly keptMessages: Message[];
++  readonly previousSummary?: string;
++};
++
++export const PI_COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n`;
++export const PI_COMPACTION_SUMMARY_SUFFIX = `\n</summary>`;
++
++const PI_COMPACTION_RETRY_POLICY = {
++  enabled: true,
++  maxRetries: 3,
++  baseDelayMs: 2000,
++  maxAgentDelayMs: 60000,
++};
++
++/**
++ * Returns the summary text of a compaction summary message, if the message is
++ * one.
++ */
++export function piCompactionSummaryText(message: Message): string | undefined {
++  if (message.role !== 'user') return undefined;
++  const content = message.content;
++  const text =
++    typeof content === 'string'
++      ? content
++      : content[0]?.type === 'text'
++        ? content[0].text
++        : undefined;
++  if (
++    text == null ||
++    !text.startsWith(PI_COMPACTION_SUMMARY_PREFIX) ||
++    !text.endsWith(PI_COMPACTION_SUMMARY_SUFFIX)
++  ) {
++    return undefined;
++  }
++  return text.slice(
++    PI_COMPACTION_SUMMARY_PREFIX.length,
++    text.length - PI_COMPACTION_SUMMARY_SUFFIX.length,
++  );
++}
++
++/**
++ * Estimates the context tokens of a transcript. Uses the latest provider usage
++ * after the newest compaction summary when one exists; older assistant usage
++ * predates compaction and no longer describes the request.
++ */
++export function estimatePiContextTokens(messages: readonly Message[]): number {
++  let summaryIndex = -1;
++  let summaryTimestamp = -Infinity;
++  for (let index = messages.length - 1; index >= 0; index--) {
++    const message = messages[index]!;
++    if (piCompactionSummaryText(message) != null) {
++      summaryIndex = index;
++      summaryTimestamp = message.timestamp ?? 0;
++      break;
++    }
++  }
++  let usageIndex = -1;
++  for (let index = messages.length - 1; index > summaryIndex; index--) {
++    const message = messages[index]!;
++    if (
++      message.role === 'assistant' &&
++      message.usage != null &&
++      message.stopReason !== 'error' &&
++      message.stopReason !== 'aborted' &&
++      calculateContextTokens(message.usage) > 0 &&
++      (summaryIndex === -1 || (message.timestamp ?? 0) > summaryTimestamp)
++    ) {
++      usageIndex = index;
++      break;
++    }
++  }
++  if (usageIndex !== -1) {
++    const message = messages[usageIndex]!;
++    let tokens =
++      message.role === 'assistant'
++        ? calculateContextTokens(message.usage)
++        : 0;
++    for (let index = usageIndex + 1; index < messages.length; index++) {
++      tokens += estimateTokens(messages[index]! as unknown as AgentMessage);
++    }
++    return tokens;
++  }
++  let tokens = 0;
++  for (const message of messages) {
++    tokens += estimateTokens(message as unknown as AgentMessage);
++  }
++  return tokens;
++}
++
++/**
++ * Returns whether the transcript exceeds the model's compaction threshold.
++ */
++export function shouldCompactPiContext(options: {
++  messages: readonly Message[];
++  model: Model<Api>;
++  settings: PiCompactionSettings;
++}): boolean {
++  const contextWindow =
++    options.model.contextWindow > 0
++      ? options.model.contextWindow
++      : options.settings.maxContextTokens;
++  if (!(contextWindow > 0)) return false;
++  return shouldCompact(
++    estimatePiContextTokens(options.messages),
++    contextWindow,
++    {
++      enabled: true,
++      reserveTokens: options.settings.reserveTokens,
++      keepRecentTokens: options.settings.keepRecentTokens,
++    },
++  );
++}
++
++/**
++ * Splits the transcript into the messages to summarize and the recent tail to
++ * keep verbatim. Returns `undefined` when nothing can be compacted safely.
++ */
++export function preparePiCompaction(options: {
++  messages: readonly Message[];
++  keepRecentTokens: number;
++}): PiCompactionPreparation | undefined {
++  const systemMessages: Message[] = [];
++  const entries: Array<{ message: Message; id: string }> = [];
++  let previousSummary: string | undefined;
++  for (const message of options.messages) {
++    if (message.role === 'system') {
++      systemMessages.push(message);
++      continue;
++    }
++    const summary = piCompactionSummaryText(message);
++    if (summary != null) {
++      previousSummary = summary;
++      continue;
++    }
++    entries.push({ message, id: `m${entries.length}` });
++  }
++  if (entries.length < 2) return undefined;
++  const sessionEntries = entries.map(({ message, id }, index) => ({
++    type: 'message' as const,
++    id,
++    parentId: null,
++    timestamp: message.timestamp ?? index,
++    message: message as unknown as AgentMessage,
++  }));
++  const cut = findCutPoint(
++    sessionEntries as unknown as Parameters<typeof findCutPoint>[0],
++    0,
++    sessionEntries.length,
++    options.keepRecentTokens,
++  );
++  if (cut.firstKeptEntryIndex <= 0) return undefined;
++  const messagesToSummarize = entries
++    .slice(0, cut.firstKeptEntryIndex)
++    .map(entry => entry.message);
++  const keptMessages = entries
++    .slice(cut.firstKeptEntryIndex)
++    .map(entry => entry.message);
++  if (messagesToSummarize.length === 0 || keptMessages.length === 0) {
++    return undefined;
++  }
++  return {
++    systemMessages,
++    messagesToSummarize,
++    keptMessages,
++    ...(previousSummary === undefined ? {} : { previousSummary }),
++  };
++}
++
++/**
++ * Builds the replacement transcript: system messages, the summary message,
++ * and the kept recent messages.
++ */
++export function buildPiCompactedMessages(options: {
++  preparation: PiCompactionPreparation;
++  summary: string;
++  timestamp?: number;
++}): Message[] {
++  const summaryMessage: Message = {
++    role: 'user',
++    content: [
++      {
++        type: 'text',
++        text:
++          PI_COMPACTION_SUMMARY_PREFIX +
++          options.summary +
++          PI_COMPACTION_SUMMARY_SUFFIX,
++      },
++    ],
++    timestamp: options.timestamp ?? Date.now(),
++  };
++  return [
++    ...options.preparation.systemMessages,
++    summaryMessage,
++    ...options.preparation.keptMessages,
++  ];
++}
++
++/**
++ * Generates the compaction summary with Pi's own summarization prompt and
++ * retry policy, using the session's model and runtime stream function.
++ */
++export async function summarizePiCompaction(options: {
++  model: Model<Api>;
++  preparation: PiCompactionPreparation;
++  streamFn: StreamFn;
++  signal: AbortSignal;
++  sessionId: string;
++}): Promise<{ text: string; usage: Usage }> {
++  return generateSummaryWithUsage(
++    options.preparation.messagesToSummarize as unknown as AgentMessage[],
++    options.model,
++    undefined,
++    undefined,
++    undefined,
++    options.signal,
++    undefined,
++    options.preparation.previousSummary,
++    undefined,
++    options.streamFn,
++    undefined,
++    PI_COMPACTION_RETRY_POLICY,
++    undefined,
++    options.sessionId,
++  );
++}
+diff --git a/src/pi-drive.ts b/src/pi-drive.ts
+index ce9d0b8..4069389 100644
+--- a/src/pi-drive.ts
++++ b/src/pi-drive.ts
+@@ -26,7 +26,7 @@ import {
+   readWorkDirSkillsV2,
+   type HarnessReasoningLevelV2,
+ } from '@ai-sdk/harness/utils';
+-import type { JSONSchema7 } from '@ai-sdk/provider';
++import type { JSONSchema7, SerializableValue } from '@ai-sdk/provider';
+ import type { UserModelMessage } from '@ai-sdk/provider-utils';
+ import { z } from 'zod/v4';
+ import {
+@@ -46,6 +46,8 @@ import {
+   clampThinkingLevel,
+   createAssistantMessageEventStream,
+   getSupportedThinkingLevels,
++  isContextOverflow,
++  isRecoverableLength,
+   type Api,
+   type AssistantMessage,
+   type AssistantMessageEventStream,
+@@ -83,6 +85,15 @@ import {
+   type PiCacheRetention,
+   type PiModelRuntime,
+ } from './pi-model-runtime';
++import {
++  buildPiCompactedMessages,
++  estimatePiContextTokens,
++  preparePiCompaction,
++  shouldCompactPiContext,
++  summarizePiCompaction,
++  type PiCompactionEffectResult,
++  type PiCompactionSettings,
++} from './pi-compaction';
+ import {
+   createPiMcpRuntime,
+   toPiMcpToolValue,
+@@ -339,6 +350,16 @@ function normalizePiBuiltinInput<INPUT>(input: INPUT): INPUT {
+   return input;
+ }
+ 
++/**
++ * Request state of the model call currently being recorded. Compaction during
++ * overflow recovery replaces the request transcript in place so the recorded
++ * model effect and live transcript stay aligned.
++ */
++type PiModelRequestState = {
++  messages: Message[];
++  context: TranscriptContext;
++};
++
+ /**
+  * Options for constructing a `PiDrive` instance.
+  */
+@@ -368,6 +389,12 @@ export type PiDriveOptions = {
+    * Default prompt cache retention for model requests.
+    */
+   cacheRetention?: PiCacheRetention;
++
++  /**
++   * Automatic context compaction settings. Compaction is disabled when
++   * omitted.
++   */
++  compaction?: PiCompactionSettings;
+ };
+ 
+ /**
+@@ -434,6 +461,17 @@ export class PiDrive {
+    */
+   private readonly cacheRetention: PiCacheRetention | undefined;
+ 
++  /**
++   * Automatic context compaction settings, if enabled.
++   */
++  private readonly compaction: PiCompactionSettings | undefined;
++
++  /**
++   * Compacted transcript replacing the loop's context before the next model
++   * call of the current run.
++   */
++  private pendingCompactedMessages: Message[] | undefined;
++
+   /**
+    * Pi's agent, created once the log was read.
+    */
+@@ -451,6 +489,7 @@ export class PiDrive {
+     prompts: [],
+     pendingPrompts: [],
+     modelEffects: [],
++    compactEffects: [],
+     toolOutputs: new Map(),
+     loadedDeferredToolNames: new Set(),
+   };
+@@ -585,6 +624,7 @@ export class PiDrive {
+     this.providers =
+       options.providers != null ? { ...options.providers } : undefined;
+     this.cacheRetention = options.cacheRetention;
++    this.compaction = options.compaction;
+   }
+ 
+   /**
+@@ -698,6 +738,7 @@ export class PiDrive {
+     });
+     this.recorded = restored.recorded;
+     this.nextModelOrdinal = restored.nextModelOrdinal;
++    this.pendingCompactedMessages = undefined;
+ 
+     for (const entry of this.handed.splice(0)) {
+       for (const id of entry.ids) {
+@@ -736,7 +777,25 @@ export class PiDrive {
+         messages: restored.messages,
+       },
+       streamFn: this.stream,
+-      prepareNextTurn: () => {
++      prepareNextTurnWithContext: lastCompletedTurn => {
++        if (this.pendingCompactedMessages != null) {
++          const messages = [
++            ...this.pendingCompactedMessages,
++            lastCompletedTurn.message,
++            ...lastCompletedTurn.toolResults,
++          ];
++          this.pendingCompactedMessages = undefined;
++          this.toolsDirty = false;
++          return {
++            context: {
++              messages,
++              tools:
++                this.agent?.state.tools.slice() ??
++                lastCompletedTurn.context.tools?.slice() ??
++                [],
++            },
++          };
++        }
+         if (!this.toolsDirty || this.agent == null) return;
+         this.toolsDirty = false;
+         return {
+@@ -1020,6 +1079,7 @@ export class PiDrive {
+   }): void {
+     this.turnFirstOrdinal = options.firstOrdinal;
+     this.turnUsage = createEmptyHarnessV2Usage();
++    this.pendingCompactedMessages = undefined;
+     this.lastResponse = undefined;
+     this.turnCancelled = false;
+     this.turnSuspended = false;
+@@ -1862,117 +1922,373 @@ export class PiDrive {
+         ? [...recordedEffect.deliveredSubmissionIds]
+         : this.claimSubmissions({ appended });
+     const replayed = recordedEffect?.output?.type === 'result';
+-    const input = {
+-      appended,
+-      contextLength: messages.length,
+-      model: `${model.provider}/${model.id}`,
+-    } satisfies PiModelEffectInput;
+ 
+     void (async () => {
++      let requestMessages: Message[] = messages;
++      let requestContext: TranscriptContext = context;
++      let requestRecorded = this.recorded;
++      let compactedBeforeCall = false;
+       let output: HarnessV2EffectOutput<PiRecorded<AssistantMessage>>;
+       let isFirstAttempt = true;
+       try {
+-        output = await this.context.effect({
+-          key,
+-          name: 'model',
+-          replay: 'safe',
+-          input: toJSONValue({ value: input }),
+-          deliveredSubmissionIds,
+-          fn: effectContext => {
+-            const forwardToOut = isFirstAttempt;
+-            isFirstAttempt = false;
+-            return this.translateCancel(() =>
+-              this.callModel({
++        if (this.compaction != null && !replayed) {
++          const compacted = await this.compactContext({
++            model,
++            messages,
++            ordinal,
++            ...(options?.signal == null ? {} : { signal: options.signal }),
++          });
++          if (this.halted || this.turnCancelled) {
++            out.push({
++              type: 'error',
++              reason: 'aborted',
++              error: createErrorResponse({
+                 model,
+-                context,
+-                options,
+-                effectContext,
+-                out,
+-                forwardToOut,
++                message: this.halted
++                  ? 'The drive stopped.'
++                  : 'The turn was cancelled.',
++                aborted: true,
+               }),
+-            );
+-          },
+-        });
+-      } catch (error) {
+-        this.halt({ error });
+-        out.push({
+-          type: 'error',
+-          reason: 'aborted',
+-          error: createErrorResponse({
+-            model,
+-            message: getErrorMessage(error),
+-            aborted: true,
+-          }),
+-        });
+-        return;
+-      }
+-      if (output.type === 'result') {
+-        const message: AssistantMessage = output.value;
+-        if (
+-          replayed &&
+-          recordedEffect.input.contextLength !== messages.length
+-        ) {
+-          const error = new Error(
+-            `Pi harness: the model call ${key} replayed with a different context than it recorded.`,
+-          );
++            });
++            return;
++          }
++          if (compacted != null) {
++            compactedBeforeCall = true;
++            requestMessages = compacted;
++            requestRecorded = compacted.length;
++            requestContext = { ...context, messages: compacted };
++            this.recorded = requestRecorded;
++            this.pendingCompactedMessages = compacted;
++            if (this.agent != null) this.agent.state.messages = compacted;
++          }
++        }
++        const input = {
++          appended: requestMessages.slice(requestRecorded),
++          contextLength: requestMessages.length,
++          model: `${model.provider}/${model.id}`,
++        } satisfies PiModelEffectInput;
++        const request: PiModelRequestState = {
++          messages: requestMessages,
++          context: requestContext,
++        };
++        try {
++          output = await this.context.effect({
++            key,
++            name: 'model',
++            replay: 'safe',
++            input: toJSONValue({ value: input }),
++            deliveredSubmissionIds,
++            fn: effectContext => {
++              const forwardToOut = isFirstAttempt;
++              isFirstAttempt = false;
++              return this.translateCancel(() =>
++                this.callModel({
++                  model,
++                  request,
++                  options,
++                  effectContext,
++                  out,
++                  forwardToOut,
++                  ordinal,
++                  allowRecovery: !compactedBeforeCall,
++                }),
++              );
++            },
++          });
++        } catch (error) {
+           this.halt({ error });
+           out.push({
+             type: 'error',
+             reason: 'aborted',
+             error: createErrorResponse({
+               model,
+-              message: error.message,
++              message: getErrorMessage(error),
+               aborted: true,
+             }),
+           });
+           return;
+         }
+-        this.recorded = messages.length + 1;
+-        out.push({
+-          type: 'done',
+-          reason: toDoneReason({ message }),
+-          message,
+-        });
+-        return;
+-      }
+-      if (output.type === 'error') {
++        if (output.type === 'result') {
++          const message: AssistantMessage = output.value;
++          const compactedAtOrdinal = this.state.compactEffects.some(
++            record =>
++              record.ordinal === ordinal &&
++              record.output?.type === 'result' &&
++              record.output.value.status === 'compacted',
++          );
++          if (
++            replayed &&
++            !compactedAtOrdinal &&
++            recordedEffect.input.contextLength !== request.messages.length
++          ) {
++            const error = new Error(
++              `Pi harness: the model call ${key} replayed with a different context than it recorded.`,
++            );
++            this.halt({ error });
++            out.push({
++              type: 'error',
++              reason: 'aborted',
++              error: createErrorResponse({
++                model,
++                message: error.message,
++                aborted: true,
++              }),
++            });
++            return;
++          }
++          if (message.stopReason === 'error') {
++            out.push({
++              type: 'error',
++              reason: 'error',
++              error: createErrorResponse({
++                model,
++                message: message.errorMessage ?? 'The model call failed.',
++                aborted: false,
++              }),
++            });
++            return;
++          }
++          this.recorded = request.messages.length + 1;
++          out.push({
++            type: 'done',
++            reason: toDoneReason({ message }),
++            message,
++          });
++          return;
++        }
++        if (output.type === 'error') {
++          out.push({
++            type: 'error',
++            reason: 'error',
++            error: createErrorResponse({
++              model,
++              message: output.error.message,
++              aborted: false,
++            }),
++          });
++          return;
++        }
++        if (this.turnCancelled) {
++          out.push({
++            type: 'error',
++            reason: 'aborted',
++            error: createErrorResponse({
++              model,
++              message: 'The turn was cancelled.',
++              aborted: true,
++            }),
++          });
++          return;
++        }
++        this.halt();
+         out.push({
+           type: 'error',
+-          reason: 'error',
++          reason: 'aborted',
+           error: createErrorResponse({
+             model,
+-            message: output.error.message,
+-            aborted: false,
++            message: 'The drive stopped before the model call finished.',
++            aborted: true,
+           }),
+         });
+-        return;
+-      }
+-      if (this.turnCancelled) {
++      } catch (error) {
++        this.halt({ error });
+         out.push({
+           type: 'error',
+           reason: 'aborted',
+           error: createErrorResponse({
+             model,
+-            message: 'The turn was cancelled.',
++            message: getErrorMessage(error),
+             aborted: true,
+           }),
+         });
+-        return;
+       }
+-      this.halt();
+-      out.push({
+-        type: 'error',
+-        reason: 'aborted',
+-        error: createErrorResponse({
+-          model,
+-          message: 'The drive stopped before the model call finished.',
+-          aborted: true,
+-        }),
+-      });
+     })();
+     return out;
+   };
+ 
++  /**
++   * Compacts the transcript before a model call when it exceeds the configured
++   * threshold. Returns the replacement messages, or `undefined` when the
++   * compaction is not needed, not possible, or failed.
++   */
++  private async compactContext(options: {
++    model: Model<Api>;
++    messages: readonly Message[];
++    ordinal: number;
++    signal?: AbortSignal;
++    force?: boolean;
++  }): Promise<Message[] | undefined> {
++    const settings = this.compaction;
++    if (settings == null) return undefined;
++    if (
++      !options.force &&
++      !shouldCompactPiContext({
++        messages: options.messages,
++        model: options.model,
++        settings,
++      })
++    ) {
++      return undefined;
++    }
++    const prepared = preparePiCompaction({
++      messages: options.messages,
++      keepRecentTokens: settings.keepRecentTokens,
++    });
++    if (prepared == null) return undefined;
++    const tokensBefore = estimatePiContextTokens(options.messages);
++    const output = await this.context.effect({
++      key: `compact:${options.ordinal}`,
++      name: 'compact',
++      replay: 'safe',
++      input: toJSONValue({
++        value: {
++          model: `${options.model.provider}/${options.model.id}`,
++          tokensBefore,
++        },
++      }),
++      fn: effectContext => {
++        const signals = [effectContext.abortSignal];
++        if (options.signal != null) signals.push(options.signal);
++        const signal = AbortSignal.any(signals);
++        return this.translateCancel(async () => {
++          try {
++            const summary = await summarizePiCompaction({
++              model: options.model,
++              preparation: prepared,
++              streamFn: this.getRuntime().streamFn,
++              signal,
++              sessionId: this.sessionId,
++            });
++            if (signal.aborted) {
++              throw new HarnessCancellationError({
++                message: 'Compaction was cancelled.',
++              });
++            }
++            if (!summary.text.trim()) {
++              throw new Error('Summarization returned an empty summary.');
++            }
++            const compactedMessages = buildPiCompactedMessages({
++              preparation: prepared,
++              summary: summary.text,
++            });
++            const tokensAfter = estimatePiContextTokens(compactedMessages);
++            effectContext.emit({
++              type: 'compaction',
++              trigger: 'auto',
++              summary: summary.text,
++              tokensBefore,
++              tokensAfter,
++            });
++            const result: PiCompactionEffectResult = {
++              status: 'compacted',
++              summary: summary.text,
++              compactedMessages,
++              tokensBefore,
++              tokensAfter,
++              usage: summary.usage,
++            };
++            return result as unknown as SerializableValue;
++          } catch (error) {
++            if (
++              error instanceof HarnessCancellationError ||
++              this.turnCancelled ||
++              signal.aborted
++            ) {
++              throw error;
++            }
++            const result: PiCompactionEffectResult = {
++              status: 'failed',
++              error: getErrorMessage(error),
++            };
++            return result as unknown as SerializableValue;
++          }
++        });
++      },
++    });
++    if (output.type === 'result') {
++      const result = output.value as unknown as PiCompactionEffectResult;
++      if (result.status === 'compacted') return result.compactedMessages;
++    }
++    if (
++      output.type === 'interrupted' &&
++      (this.turnCancelled || this.halted || options.signal?.aborted === true)
++    ) {
++      throw new HarnessCancellationError({
++        message: 'Compaction was cancelled.',
++      });
++    }
++    return undefined;
++  }
++
++  /**
++   * Returns whether a model response failed from context pressure and may be
++   * retried once after compaction.
++   */
++  private shouldRecoverContext(options: {
++    message: AssistantMessage;
++    model: Model<Api>;
++  }): boolean {
++    if (this.compaction == null) return false;
++    const { message, model } = options;
++    if (message.stopReason === 'length') {
++      return isRecoverableLength(message, model.maxTokens);
++    }
++    return (
++      message.stopReason === 'error' &&
++      isContextOverflow(message, model.contextWindow)
++    );
++  }
++
++  /**
++   * Compacts the request transcript and retries the model call once inside
++   * the same model effect, so the retry keeps the step's ordinal and recorded
++   * request state.
++   */
++  private async recoverWithinEffect(options: {
++    model: Model<Api>;
++    request: PiModelRequestState;
++    options?: SimpleStreamOptions;
++    effectContext: HarnessV2EffectContext;
++    out: AssistantMessageEventStream;
++    ordinal: number;
++  }): Promise<AssistantMessage | undefined> {
++    if (this.compaction == null) return undefined;
++    const prepared = preparePiCompaction({
++      messages: options.request.context.messages,
++      keepRecentTokens: this.compaction.keepRecentTokens,
++    });
++    if (prepared == null) return undefined;
++    const compacted = await this.compactContext({
++      model: options.model,
++      messages: options.request.context.messages,
++      ordinal: options.ordinal,
++      force: true,
++      ...(options.options?.signal == null
++        ? {}
++        : { signal: options.options.signal }),
++    });
++    if (this.halted || this.turnCancelled || compacted == null) {
++      return undefined;
++    }
++    const retryContext: TranscriptContext = {
++      ...options.request.context,
++      messages: compacted,
++    };
++    this.pendingCompactedMessages = compacted;
++    this.recorded = compacted.length;
++    options.request.messages = compacted;
++    options.request.context = retryContext;
++    if (this.agent != null) this.agent.state.messages = compacted;
++    return this.requestModel({
++      model: options.model,
++      context: retryContext,
++      options: options.options,
++      effectContext: options.effectContext,
++      out: options.out,
++      forwardToOut: false,
++    });
++  }
++
+   /**
+    * Runs a new attempt of a model call effect: up to three provider
+    * requests, retrying failed ones after a growing delay.
+@@ -1991,9 +2307,9 @@ export class PiDrive {
+     model: Model<Api>;
+ 
+     /**
+-     * Request context passed by Pi.
++     * Mutable request state of this model call, replaced on recovery.
+      */
+-    context: TranscriptContext;
++    request: PiModelRequestState;
+ 
+     /**
+      * Request options passed by Pi.
+@@ -2015,13 +2331,72 @@ export class PiDrive {
+      * attempt so retries do not open a second partial response).
+      */
+     forwardToOut: boolean;
++
++    /**
++     * Ordinal of the model effect, shared with its compaction effect.
++     */
++    ordinal: number;
++
++    /**
++     * Whether context-pressure recovery may compact and retry once. Skipped
++     * when the request was already compacted before this call.
++     */
++    allowRecovery: boolean;
+   }): Promise<PiRecorded<AssistantMessage>> {
++    const { model, effectContext, out, forwardToOut } = options;
++    const message = await this.requestModel({
++      model,
++      context: options.request.context,
++      options: options.options,
++      effectContext,
++      out,
++      forwardToOut,
++    });
++    if (
++      this.compaction != null &&
++      options.allowRecovery &&
++      this.shouldRecoverContext({ message, model })
++    ) {
++      const recovered = await this.recoverWithinEffect({
++        model,
++        request: options.request,
++        options: options.options,
++        effectContext,
++        out,
++        ordinal: options.ordinal,
++      });
++      if (recovered != null) return recovered;
++    }
++    if (message.stopReason !== 'error') return message;
++    if (
++      this.compaction != null &&
++      isContextOverflow(message, model.contextWindow)
++    ) {
++      return message;
++    }
++    throw new HarnessEffectError({
++      message: message.errorMessage ?? 'The model call failed.',
++      isRetryable: true,
++    });
++  }
++
++  /**
++   * Streams one provider request of a model call effect, emitting its parts
++   * through the effect and forwarding intermediate events to Pi.
++   */
++  private async requestModel(options: {
++    model: Model<Api>;
++    context: TranscriptContext;
++    options?: SimpleStreamOptions;
++    effectContext: HarnessV2EffectContext;
++    out: AssistantMessageEventStream;
++    forwardToOut: boolean;
++  }): Promise<AssistantMessage> {
+     const { model, context, effectContext, out, forwardToOut } = options;
+     const signal =
+       options.options?.signal == null
+         ? effectContext.abortSignal
+         : AbortSignal.any([options.options.signal, effectContext.abortSignal]);
+-
+     const translator = createPiStreamPartTranslator({
+       isBuiltinTool: toolName => this.isBuiltinTool(toolName),
+     });
+@@ -2048,12 +2423,6 @@ export class PiDrive {
+     if (signal.aborted || message.stopReason === 'aborted') {
+       throw new Error(message.errorMessage ?? 'The model call was aborted.');
+     }
+-    if (message.stopReason !== 'error') {
+-      return message;
+-    }
+-    throw new HarnessEffectError({
+-      message: message.errorMessage ?? 'The model call failed.',
+-      isRetryable: true,
+-    });
++    return message;
+   }
+ }
+diff --git a/src/pi-harness.ts b/src/pi-harness.ts
+index e8696c5..8ce4cff 100644
+--- a/src/pi-harness.ts
++++ b/src/pi-harness.ts
+@@ -3,6 +3,7 @@ import type { ProviderConfig } from '@earendil-works/pi-coding-agent';
+ import { PI_AUTHENTICATION } from './pi-auth';
+ import { PI_BUILTIN_TOOLS } from './pi-builtin-tools';
+ import { PiDrive } from './pi-drive';
++import type { PiCompactionSettings } from './pi-compaction';
+ import type { PiCacheRetention } from './pi-model-runtime';
+ 
+ const PI_HARNESS_ID = 'pi' as const;
+@@ -24,6 +25,12 @@ export type PiHarnessSettings = {
+    * the 5-minute default. When omitted, Pi's default (`'short'`) applies.
+    */
+   readonly cacheRetention?: PiCacheRetention;
++
++  /**
++   * Automatic context compaction settings. Compaction is disabled when
++   * omitted.
++   */
++  readonly compaction?: PiCompactionSettings;
+ };
+ 
+ /**
+@@ -46,6 +53,7 @@ export function createPi(
+   const providers =
+     settings?.providers !== undefined ? { ...settings.providers } : undefined;
+   const cacheRetention = settings?.cacheRetention;
++  const compaction = settings?.compaction;
+   return {
+     specificationVersion: 'harness-v2',
+     harnessId: PI_HARNESS_ID,
+@@ -65,6 +73,7 @@ export function createPi(
+         context,
+         providers,
+         cacheRetention,
++        compaction,
+       });
+       await drive.run();
+     },
+diff --git a/src/pi-log-state.ts b/src/pi-log-state.ts
+index 0efcda2..6af3caa 100644
+--- a/src/pi-log-state.ts
++++ b/src/pi-log-state.ts
+@@ -18,6 +18,7 @@ import {
+   PI_TOOL_SEARCH_TOOL_NAME,
+ } from './pi-tool-search';
+ import { toRecordedAgentToolResult } from './pi-tool-results';
++import type { PiCompactionEffectResult } from './pi-compaction';
+ import { toPiJsonValue } from './to-json-value';
+ 
+ /**
+@@ -119,6 +120,41 @@ export type PiModelEffectRecord = {
+   output?: HarnessV2EffectOutput<AssistantMessage>;
+ };
+ 
++/**
++ * Input recorded for each compaction effect.
++ */
++export type PiCompactEffectInput = {
++  /**
++   * Model of the request, as `provider/id`.
++   */
++  model: string;
++
++  /**
++   * Estimated context tokens before compaction.
++   */
++  tokensBefore: number;
++};
++
++/**
++ * The latest attempt of one compaction effect, read from the log.
++ */
++export type PiCompactEffectRecord = {
++  /**
++   * Ordinal of the model call the compaction precedes (`compact:${ordinal}`).
++   */
++  ordinal: number;
++
++  /**
++   * Input of the latest attempt.
++   */
++  input: PiCompactEffectInput;
++
++  /**
++   * Output of the latest attempt, if it ended.
++   */
++  output?: HarnessV2EffectOutput<PiCompactionEffectResult>;
++};
++
+ /**
+  * The turn started by the latest delivered prompt submissions.
+  */
+@@ -159,6 +195,11 @@ export type PiLogState = {
+    */
+   modelEffects: PiModelEffectRecord[];
+ 
++  /**
++   * The latest attempt of every compaction effect, ordered by ordinal.
++   */
++  compactEffects: PiCompactEffectRecord[];
++
+   /**
+    * Output of the latest ended attempt of every tool effect, by tool call ID.
+    */
+@@ -178,6 +219,8 @@ export type PiLogState = {
+ };
+ 
+ const MODEL_KEY_PATTERN = /^model:(\d+)$/;
++const COMPACT_KEY_PATTERN = /^compact:(\d+)$/;
++const COMPACT_KEY_PREFIX = 'compact:';
+ const TOOL_KEY_PREFIX = 'tool:';
+ const EMPTY_TURN_SETTINGS: HarnessV2TurnSettings = {
+   skills: [],
+@@ -348,6 +391,25 @@ export function readPiLogState(options: {
+   }
+   modelEffects.sort((left, right) => left.ordinal - right.ordinal);
+ 
++  const compactEffects: PiCompactEffectRecord[] = [];
++  for (const { start, end } of log.getEffects({
++    keyPrefix: COMPACT_KEY_PREFIX,
++  })) {
++    const compactOrdinal = COMPACT_KEY_PATTERN.exec(start.data.key)?.[1];
++    if (compactOrdinal == null) continue;
++    const record: PiCompactEffectRecord = {
++      ordinal: Number.parseInt(compactOrdinal, 10),
++      input: start.data.input as PiRecorded<PiCompactEffectInput>,
++    };
++    if (end != null) {
++      record.output = end.data.output as HarnessV2EffectOutput<
++        PiRecorded<PiCompactionEffectResult>
++      >;
++    }
++    compactEffects.push(record);
++  }
++  compactEffects.sort((left, right) => left.ordinal - right.ordinal);
++
+   const toolOutputs = new Map<
+     string,
+     HarnessV2EffectOutput<HarnessV2ToolExecutionValue>
+@@ -454,6 +516,7 @@ export function readPiLogState(options: {
+     prompts: allPrompts,
+     pendingPrompts,
+     modelEffects,
++    compactEffects,
+     toolOutputs,
+     loadedDeferredToolNames,
+     currentTurn,
+@@ -551,28 +614,66 @@ export function restorePiTranscript(options: {
+ }): PiRestoredTranscript {
+   const { state, isBuiltinTool } = options;
+   const { modelEffects, currentTurn } = state;
++  const compactedByOrdinal = new Map<number, Message[]>();
++  for (const record of state.compactEffects ?? []) {
++    const output = record.output;
++    if (output?.type !== 'result' || output.value.status !== 'compacted') {
++      continue;
++    }
++    compactedByOrdinal.set(record.ordinal, output.value.compactedMessages);
++  }
+   const last = modelEffects.at(-1);
+-  const resume =
+-    last != null &&
+-    currentTurn != null &&
+-    !currentTurn.ended &&
+-    last.ordinal >= currentTurn.firstModelOrdinal;
++  const modelByOrdinal = new Map(
++    modelEffects.map(record => [record.ordinal, record] as const),
++  );
++  const ordinals = [
++    ...new Set([...modelByOrdinal.keys(), ...compactedByOrdinal.keys()]),
++  ].sort((left, right) => left - right);
+ 
+   const messages: Message[] = [];
+-  modelEffects.forEach((record, index) => {
+-    messages.push(...record.input.appended);
+-    if (index < modelEffects.length - 1 && record.output?.type === 'result') {
++  for (const ordinal of ordinals) {
++    const record = modelByOrdinal.get(ordinal);
++    if (record != null) messages.push(...record.input.appended);
++    const compacted = compactedByOrdinal.get(ordinal);
++    if (compacted != null) {
++      messages.length = 0;
++      messages.push(...compacted);
++    }
++    if (
++      record != null &&
++      record !== last &&
++      record.output?.type === 'result'
++    ) {
+       messages.push(record.output.value);
+     }
+-  });
++  }
++
++  const maxCompactOrdinal = Math.max(
++    -1,
++    ...compactedByOrdinal.keys(),
++  );
++  if (maxCompactOrdinal > (last?.ordinal ?? -1)) {
++    return {
++      messages,
++      recorded: messages.length,
++      nextModelOrdinal: maxCompactOrdinal,
++      resume: true,
++    };
++  }
+ 
+   if (last == null) {
+     return { messages, recorded: 0, nextModelOrdinal: 0, resume: false };
+   }
++  const resume =
++    currentTurn != null &&
++    !currentTurn.ended &&
++    last.ordinal >= currentTurn.firstModelOrdinal;
+   if (resume) {
+     return {
+       messages,
+-      recorded: messages.length - last.input.appended.length,
++      recorded: compactedByOrdinal.has(last.ordinal)
++        ? messages.length
++        : messages.length - last.input.appended.length,
+       nextModelOrdinal: last.ordinal,
+       resume: true,
+     };
 diff --git a/src/pi-model-runtime.ts b/src/pi-model-runtime.ts
-index 44b88f363b44a3c9d8bb53bc8cee1908807b4ca4..dfed44ffb8af1168a666b95a30d130b2d987dd95 100644
+index 44b88f3..dfed44f 100644
 --- a/src/pi-model-runtime.ts
 +++ b/src/pi-model-runtime.ts
 @@ -191,6 +191,7 @@ function applyCustomProviders(options: {
@@ -29,11 +2021,24 @@ index 44b88f363b44a3c9d8bb53bc8cee1908807b4ca4..dfed44ffb8af1168a666b95a30d130b2
          cost: entry.cost,
          contextWindow: entry.contextWindow,
 diff --git a/src/pi-sandbox-operations.ts b/src/pi-sandbox-operations.ts
+index 5bd80e4..38e01a1 100644
 --- a/src/pi-sandbox-operations.ts
 +++ b/src/pi-sandbox-operations.ts
-@@ -94 +94 @@
+@@ -91,7 +91,7 @@ async function readFileBytes(options: {
+    * would hide behind its own exit status.
+    */
+   const sized = await session.run({
 -    command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | wc -c`,
 +    command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | wc -c`,
-@@ -122 +122 @@
+   });
+   if (sized.exitCode !== 0) return { status: 'refused' };
+   const encodedLength = Number(sized.stdout.trim());
+@@ -119,7 +119,7 @@ async function readFileBytes(options: {
+   ) {
+     const size = Math.min(READ_CHUNK_CHARS, encodedLength - start);
+     const result = await session.run({
 -      command: `set -o pipefail; base64 ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}`,
 +      command: `set -o pipefail; base64 < ${quoted} | tr -d '\\n' | head -c ${start + size} | tail -c ${size}`,
+     });
+     const encoded = result.stdout.replace(/\s+/g, '');
+     /*
