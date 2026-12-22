@@ -13,6 +13,7 @@ import { BrowserPanel } from './BrowserWorkspace'
 import type { AvailableCommand, Message } from '../../shared/protocol'
 import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
+import { ErrorBoundary } from './ErrorBoundary'
 
 interface Props {
   hidden?: boolean
@@ -73,6 +74,14 @@ export function WorkbenchPanel({
   const document = active.kind === 'artifact' || active.kind === 'project-file' ? active : null
   const size = document ? cloudFileSize(document.preview.size) : null
   const metadata = active.kind === 'artifact' && active.preview.version ? `${size} · v${active.preview.version}` : size
+
+  const tabCrash = (reset: () => void) => (
+    <div className="workbench-crash" role="alert">
+      <strong>{t('renderError.panelTitle')}</strong>
+      <p>{t('renderError.panelDescription')}</p>
+      <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
+    </div>
+  )
 
   return (
     <aside className={`workbench-panel preview-pane${active.kind === 'changes' ? ' change-workbench' : ''}`}
@@ -137,7 +146,13 @@ export function WorkbenchPanel({
                 id={`${id}-panel`}
                 aria-labelledby={`${id}-tab-${index}`}
               >
-                <BrowserPanel />
+                <ErrorBoundary
+                  resetKeys={[tab]}
+                  onReset={() => onClose(tab.key)}
+                  fallback={(_error, reset) => tabCrash(reset)}
+                >
+                  <BrowserPanel />
+                </ErrorBoundary>
               </section>
             )
           }
@@ -151,34 +166,40 @@ export function WorkbenchPanel({
               aria-labelledby={`${id}-tab-${index}`}
               tabIndex={selected && tab.kind !== 'side-chat' ? 0 : undefined}
             >
-              {tab.kind === 'side-chat' ? (
-                <SideChatPanel tab target={tab.target} hidden={!selected}
-                  onBringToMain={onBringToMain} onSendToMain={onSendToMain}
-                  commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
-              ) : tab.kind === 'changes' ? (
-                <ChangesTab tab={tab} messages={messages} projectPath={projectPath}
-                  onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
-              ) : tab.kind === 'artifact' ? (
-                <>
-                  <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} />
-                  <PreviewRevisionActions
-                    name={tab.preview.name}
-                    localFile={tab}
-                    previous={tab.previous}
-                    onRequestRevision={onRequestRevision}
-                  />
-                </>
-              ) : (
-                <>
-                  <ProjectFilePanel file={tab.preview} onOpen={() => onOpen(tab)} />
-                  <PreviewRevisionActions
-                    name={tab.preview.relativePath}
-                    localFile={tab}
-                    previous={tab.previous}
-                    onRequestRevision={onRequestRevision}
-                  />
-                </>
-              )}
+              <ErrorBoundary
+                resetKeys={[tab]}
+                onReset={() => onClose(tab.key)}
+                fallback={(_error, reset) => tabCrash(reset)}
+              >
+                {tab.kind === 'side-chat' ? (
+                  <SideChatPanel tab target={tab.target} hidden={!selected}
+                    onBringToMain={onBringToMain} onSendToMain={onSendToMain}
+                    commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
+                ) : tab.kind === 'changes' ? (
+                  <ChangesTab tab={tab} messages={messages} projectPath={projectPath}
+                    onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
+                ) : tab.kind === 'artifact' ? (
+                  <>
+                    <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} />
+                    <PreviewRevisionActions
+                      name={tab.preview.name}
+                      localFile={tab}
+                      previous={tab.previous}
+                      onRequestRevision={onRequestRevision}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <ProjectFilePanel file={tab.preview} onOpen={() => onOpen(tab)} />
+                    <PreviewRevisionActions
+                      name={tab.preview.relativePath}
+                      localFile={tab}
+                      previous={tab.previous}
+                      onRequestRevision={onRequestRevision}
+                    />
+                  </>
+                )}
+              </ErrorBoundary>
             </section>
           )
         })}
