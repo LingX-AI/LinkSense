@@ -502,6 +502,117 @@ describe("durable production turn controller", () => {
     }
   });
 
+  it("reconciles a crash during prompt submission without submitting twice when drive finds committed work", async () => {
+    const first = await createController({
+      supervisorOverrides: {
+        prompt: vi.fn(() => new Promise<never>(() => undefined)),
+      },
+    });
+    const startPromise = first.controller.handleConversationRequest({
+      method: "POST",
+      pathname: `/conversations/${conversationId}/turns/start`,
+      body: startBody(),
+      ctx: context(),
+    });
+    void startPromise;
+    await vi.waitFor(async () => {
+      const record = await (first.controller as unknown as {
+        readLaunchRecord(id: string): Promise<{
+          phase?: string;
+          preparedTurn?: { promptInitialText?: string } | null;
+        } | null>;
+      }).readLaunchRecord(conversationId);
+      expect(record?.phase).toBe("submitting");
+      expect(record?.preparedTurn?.promptInitialText).toBe("initial durable prompt");
+    }, { timeout: 2_000 });
+
+    const drive = vi.fn(async () => "ran" as const);
+    const prompt = vi.fn(async () => ({ submissionId: "must-not-submit" }));
+    const readStream = vi.fn(async () => ({
+      fullStream: {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "text-delta", text: "Recovered" };
+          yield { type: "finish", finishReason: "stop" };
+        },
+      },
+      text: Promise.resolve("Recovered"),
+    }));
+    const second = await createController({
+      root: first.root,
+      supervisorOverrides: { drive, prompt, readStream },
+    });
+    (second.controller as unknown as {
+      workspaceManager: { bindOwner(conversationId: string, ownerId: string): void };
+    }).workspaceManager.bindOwner(conversationId, ownerId);
+    try {
+      await second.controller.recoverPendingTurns();
+      await vi.waitFor(() => {
+        const terminal = second.deliveredEvents.find((event) =>
+          event.eventType === "conversation.status.changed" &&
+          (event.payload as { turn_status?: unknown }).turn_status === "completed");
+        expect(terminal).toBeDefined();
+      }, { timeout: 5_000 });
+      expect(prompt).not.toHaveBeenCalled();
+      expect(drive).toHaveBeenCalledWith(sessionId, expect.any(AbortSignal));
+      expect(readStream).toHaveBeenCalledWith(sessionId, { type: "latest-api-response" });
+      await vi.waitFor(async () => {
+        await expect((second.controller as unknown as {
+          readLaunchRecord(id: string): Promise<unknown>;
+        }).readLaunchRecord(conversationId)).resolves.toBeNull();
+      }, { timeout: 2_000 });
+    } finally {
+      await second.controller.close();
+    }
+  });
+
+  it("submits once during crash reconciliation when drive proves no prompt was committed", async () => {
+    const first = await createController({
+      supervisorOverrides: {
+        prompt: vi.fn(() => new Promise<never>(() => undefined)),
+      },
+    });
+    const startPromise = first.controller.handleConversationRequest({
+      method: "POST",
+      pathname: `/conversations/${conversationId}/turns/start`,
+      body: startBody(),
+      ctx: context(),
+    });
+    void startPromise;
+    await vi.waitFor(async () => {
+      const record = await (first.controller as unknown as {
+        readLaunchRecord(id: string): Promise<{ phase?: string } | null>;
+      }).readLaunchRecord(conversationId);
+      expect(record?.phase).toBe("submitting");
+    }, { timeout: 2_000 });
+
+    const drive = vi.fn(async () => "skipped" as const);
+    const prompt = vi.fn(async () => ({ submissionId: "reconciled-submission" }));
+    const second = await createController({
+      root: first.root,
+      supervisorOverrides: { drive, prompt },
+    });
+    (second.controller as unknown as {
+      workspaceManager: { bindOwner(conversationId: string, ownerId: string): void };
+    }).workspaceManager.bindOwner(conversationId, ownerId);
+    try {
+      await second.controller.recoverPendingTurns();
+      await vi.waitFor(() => {
+        const terminal = second.deliveredEvents.find((event) =>
+          event.eventType === "conversation.status.changed" &&
+          (event.payload as { turn_status?: unknown }).turn_status === "completed");
+        expect(terminal).toBeDefined();
+      }, { timeout: 5_000 });
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(prompt).toHaveBeenCalledWith({
+        sessionId,
+        prompt: "initial durable prompt",
+      });
+      expect(drive.mock.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      await second.controller.close();
+    }
+  });
+
   it("acknowledges interrupt phase 1 once and does not duplicate the provider cancel on retry", async () => {
     let resolveCancel: (value: { submissionId: string }) => void = () => undefined;
     const cancelResult = new Promise<{ submissionId: string }>((resolve) => {

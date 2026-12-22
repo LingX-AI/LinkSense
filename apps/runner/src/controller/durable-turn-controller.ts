@@ -79,6 +79,11 @@ const launchPreparedTurnSchema = preparedDurableTurnSchema.pick({
   mcpServerUrl: true,
   gatewayToken: true,
   gatewayLeaseId: true,
+}).extend({
+  // Persisted by newer Controllers so an unproved submit can be reconciled
+  // after a crash without calling the Worker prepare boundary again.
+  promptText: z.string().optional(),
+  promptInitialText: z.string().optional(),
 });
 type LaunchPreparedTurn = z.infer<typeof launchPreparedTurnSchema>;
 
@@ -104,7 +109,7 @@ const durableLaunchRecordSchema = z.strictObject({
   runtimeGeneration: z.uuid(),
   serviceSessionId: z.uuid().nullable(),
   workspaceHeader: z.string().min(1).nullable(),
-  phase: z.enum(["reserved", "prepared", "opened", "submitted", "active"]),
+  phase: z.enum(["reserved", "prepared", "opened", "submitting", "submitted", "active"]),
   binding: z.strictObject({
     sessionId: z.uuid(),
     sandboxId: z.uuid(),
@@ -129,6 +134,8 @@ type DurableLaunchRecord = z.infer<typeof durableLaunchRecordSchema>;
 
 function launchPreparedTurnOf(prepared: PreparedDurableTurn): LaunchPreparedTurn {
   return {
+    promptText: prepared.promptText,
+    promptInitialText: prepared.promptInitialText,
     readableAttachmentPaths: prepared.readableAttachmentPaths,
     workspacePath: prepared.workspacePath,
     workspaceDirectory: prepared.workspaceDirectory,
@@ -198,7 +205,7 @@ type ActiveDurableTurn = {
   serviceSessionId: string | undefined;
   sessionId: string;
   runId: string;
-  submissionId: string;
+  submissionId: string | null;
   gatewayLeaseId: string;
   workerFence: DurableWorkerFence | undefined;
   interrupted: boolean;
@@ -852,6 +859,18 @@ export class DurableTurnController {
       const prompt = binding.runId === null
         ? preparedTurn.promptInitialText
         : preparedTurn.promptText;
+      const submittingRecord = activeLaunchRecord();
+      await this.writeLaunchRecord({
+        ...submittingRecord,
+        phase: "submitting",
+        binding: {
+          ...submittingRecord.binding,
+          // Preserve whether this session had a prior run so recovery can
+          // choose the initial vs. resumed prompt exactly as the first attempt.
+          runId: binding!.runId,
+        },
+        updatedAt: new Date().toISOString(),
+      });
       const submitted = await supervisor.prompt({
         sessionId: opened.sessionId,
         prompt,
@@ -1185,15 +1204,17 @@ export class DurableTurnController {
   private async runTurn(
     turn: ActiveDurableTurn,
     projector: DurableTurnProjector,
+    options: { replayOnly?: boolean } = {},
   ): Promise<void> {
     const supervisor = this.getSupervisor();
+    const replayOnly = options.replayOnly === true;
     let status: "completed" | "interrupted" | "failed" =
       turn.interrupted ? "interrupted" : "completed";
     let fullText = "";
     let streamError: unknown;
     try {
       if (!supervisor) throw new Error("durable supervisor is unavailable");
-      if (turn.interrupted) {
+      if (turn.interrupted && !replayOnly) {
         await supervisor.cancel(turn.sessionId).catch((error: unknown) => {
           this.logger.warn(
             { sessionId: turn.sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
@@ -1201,11 +1222,23 @@ export class DurableTurnController {
           );
         });
       }
-      const stream = await supervisor.readStream(turn.sessionId, {
-        type: "submission",
-        submissionId: turn.submissionId,
-      });
-      const drivePromise = supervisor.drive(turn.sessionId, turn.cancellation.signal);
+      let stream: Awaited<ReturnType<HarnessSupervisor["readStream"]>>;
+      if (replayOnly) {
+        stream = await supervisor.readStream(turn.sessionId, {
+          type: "latest-api-response",
+        });
+      } else {
+        if (turn.submissionId === null) {
+          throw new Error("durable turn has no submission id");
+        }
+        stream = await supervisor.readStream(turn.sessionId, {
+          type: "submission",
+          submissionId: turn.submissionId,
+        });
+      }
+      const drivePromise = replayOnly
+        ? undefined
+        : supervisor.drive(turn.sessionId, turn.cancellation.signal);
       let driveError: unknown;
       try {
         for await (const rawPart of stream.fullStream) {
@@ -1251,11 +1284,13 @@ export class DurableTurnController {
         status = turn.interrupted ? "interrupted" : "failed";
         turn.cancellation.abort();
       }
-      try {
-        await drivePromise;
-      } catch (error) {
-        driveError = error;
-        status = turn.interrupted ? "interrupted" : "failed";
+      if (drivePromise !== undefined) {
+        try {
+          await drivePromise;
+        } catch (error) {
+          driveError = error;
+          status = turn.interrupted ? "interrupted" : "failed";
+        }
       }
       if (streamError || driveError) {
         this.logger.warn(
@@ -1840,13 +1875,20 @@ export class DurableTurnController {
       await this.cleanupRecoveredLaunch(supervisor, record, binding, false);
       return;
     }
-    const resumable =
-      binding.phase === "active" &&
-      (record.phase === "submitted" || record.phase === "active") &&
-      record.submissionId !== null &&
+    const submitting =
+      record.phase === "submitting" &&
+      record.submissionId === null &&
       record.preparedTurn !== null &&
       record.resume !== null &&
       record.opened !== null;
+    const resumable =
+      binding.phase === "active" &&
+      (submitting ||
+        ((record.phase === "submitted" || record.phase === "active") &&
+          record.submissionId !== null &&
+          record.preparedTurn !== null &&
+          record.resume !== null &&
+          record.opened !== null));
     if (!resumable) {
       await this.cleanupRecoveredLaunch(supervisor, record, binding, true);
       return;
@@ -1882,7 +1924,7 @@ export class DurableTurnController {
           modelProviderRevision: resume.modelProviderRevision,
         },
       });
-      const submissionId = record.submissionId!;
+      const submissionId = submitting ? null : record.submissionId!;
       const projector = await DurableTurnProjector.open({
         conversationId: record.conversationId,
         harness: record.harness,
@@ -1891,25 +1933,27 @@ export class DurableTurnController {
         submissionId,
         sink: this.eventSink,
       });
-      const latest = await this.operations.read(
-        record.conversationId,
-        record.projectionTurnId,
-      ).catch(() => null);
-      if (latest?.status === "starting") {
-        await this.operations.update(latest, {
-          status: "succeeded",
-          result: {
-            harness: record.harness,
-            codexThreadId: null,
-            codexTurnId: null,
-          },
-        }).catch(() => undefined);
+      if (!submitting) {
+        const latest = await this.operations.read(
+          record.conversationId,
+          record.projectionTurnId,
+        ).catch(() => null);
+        if (latest?.status === "starting") {
+          await this.operations.update(latest, {
+            status: "succeeded",
+            result: {
+              harness: record.harness,
+              codexThreadId: null,
+              codexTurnId: null,
+            },
+          }).catch(() => undefined);
+        }
       }
       const interrupted = await this.operations
         .isInterruptRequested(record.conversationId, record.projectionTurnId)
         .catch(() => false);
       let cancelState: ActiveDurableTurn["cancelState"] = "none";
-      if (interrupted) {
+      if (interrupted && !submitting) {
         // A stop request that survived the crash is re-submitted before the
         // recovered stream is driven, so the native provider is actually fenced.
         cancelState = "requested";
@@ -1954,12 +1998,12 @@ export class DurableTurnController {
       };
       await this.writeLaunchRecord({
         ...record,
-        phase: "active",
+        phase: submitting ? "submitting" : "active",
         workspaceHeader: prepared.workspacePath,
         binding: {
           sessionId: opened.sessionId,
           sandboxId: binding.sandboxId,
-          runId: opened.runId,
+          runId: submitting ? record.binding.runId : opened.runId,
           revision: binding.revision,
           ownerInstanceId: binding.ownerInstanceId ?? null,
           ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
@@ -1972,7 +2016,25 @@ export class DurableTurnController {
         updatedAt: new Date().toISOString(),
       });
       this.active.set(record.conversationId, turn);
-      if (projector.terminalStatus) {
+      if (submitting) {
+        void this.reconcileSubmittingTurn(
+          supervisor,
+          record,
+          binding,
+          prepared,
+          projector,
+          turn,
+        ).catch((error: unknown) => {
+          this.logger.error(
+            {
+              conversationId: record.conversationId,
+              projectionTurnId: record.projectionTurnId,
+              errorClass: error instanceof Error ? error.name : "unknown",
+            },
+            "recovered durable submission reconciliation crashed",
+          );
+        });
+      } else if (projector.terminalStatus) {
         await this.finalizeTurn(turn, projector.terminalStatus);
       } else {
         void this.runTurn(turn, projector).catch((error: unknown) => {
@@ -1996,6 +2058,166 @@ export class DurableTurnController {
         "durable launch recovery could not resume session",
       );
       await this.cleanupRecoveredLaunch(supervisor, record, binding, true);
+    }
+  }
+
+  private async settleRecoveredStartOperation(
+    record: DurableLaunchRecord,
+    outcome:
+      | { status: "succeeded" }
+      | {
+          status: "failed";
+          errorCode: "RUNNER_TURN_START_FAILED" | "RUNNER_TURN_START_SEALED";
+        }
+      | {
+          status: "uncertain";
+          errorCode: "RUNNER_TURN_START_RESULT_UNCERTAIN";
+        },
+  ): Promise<void> {
+    try {
+      const latest = await this.operations.read(
+        record.conversationId,
+        record.projectionTurnId,
+      );
+      if (latest?.status !== "starting") return;
+      if (outcome.status === "succeeded") {
+        await this.operations.update(latest, {
+          status: "succeeded",
+          result: {
+            harness: record.harness,
+            codexThreadId: null,
+            codexTurnId: null,
+          },
+        });
+      } else if (outcome.status === "failed") {
+        await this.operations.update(latest, {
+          status: "failed",
+          errorCode: outcome.errorCode,
+        });
+      } else {
+        await this.operations.update(latest, {
+          status: "uncertain",
+          errorCode: outcome.errorCode,
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        {
+          conversationId: record.conversationId,
+          projectionTurnId: record.projectionTurnId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "recovered durable start operation settlement failed",
+      );
+    }
+  }
+
+  private async reconcileSubmittingTurn(
+    supervisor: HarnessSupervisor,
+    record: DurableLaunchRecord,
+    binding: HarnessSessionBinding,
+    prepared: LaunchPreparedTurn,
+    projector: DurableTurnProjector,
+    turn: ActiveDurableTurn,
+  ): Promise<void> {
+    try {
+      const outcome = await supervisor.drive(turn.sessionId, turn.cancellation.signal);
+      if (outcome === "skipped") {
+        const interrupted = turn.interrupted || await this.operations
+          .isInterruptRequested(record.conversationId, record.projectionTurnId)
+          .catch(() => false);
+        if (interrupted) {
+          turn.interrupted = true;
+          await this.settleRecoveredStartOperation(record, {
+            status: "failed",
+            errorCode: "RUNNER_TURN_START_SEALED",
+          });
+          await projector.complete(null, "interrupted");
+          await this.eventSink.flushConversation(record.conversationId, 30_000).catch(() => undefined);
+          await this.finalizeTurn(turn, "interrupted");
+          return;
+        }
+        // drive() proved there is neither a committed prompt nor an unfinished
+        // turn in the durable session, so submitting it now cannot duplicate.
+        const prompt = record.binding.runId === null
+          ? prepared.promptInitialText
+          : prepared.promptText;
+        if (prompt === undefined) {
+          throw new Error("durable launch record has no prompt payload");
+        }
+        const submitted = await supervisor.prompt({
+          sessionId: turn.sessionId,
+          prompt,
+        });
+        turn.submissionId = submitted.submissionId;
+        await this.writeLaunchRecord({
+          ...record,
+          phase: "submitted",
+          workspaceHeader: prepared.workspacePath,
+          binding: {
+            sessionId: turn.sessionId,
+            sandboxId: binding.sandboxId,
+            runId: turn.runId,
+            revision: binding.revision,
+            ownerInstanceId: binding.ownerInstanceId ?? null,
+            ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+          },
+          opened: {
+            sessionId: turn.sessionId,
+            runId: turn.runId,
+            runIncarnationId: record.opened?.runIncarnationId ?? binding.runIncarnationId ?? "",
+          },
+          submissionId: submitted.submissionId,
+          updatedAt: new Date().toISOString(),
+        });
+        await this.settleRecoveredStartOperation(record, { status: "succeeded" });
+        await supervisor.advanceBinding(turn.sessionId, {
+          submissionId: submitted.submissionId,
+        }).catch((error: unknown) => {
+          this.logger.warn(
+            {
+              conversationId: record.conversationId,
+              projectionTurnId: record.projectionTurnId,
+              errorClass: error instanceof Error ? error.name : "unknown",
+            },
+            "recovered durable submission binding update failed",
+          );
+        });
+        await this.runTurn(turn, projector);
+        return;
+      }
+      // A committed prompt or unfinished turn was driven to completion by
+      // drive(); replay the latest durable response without submitting again.
+      await this.settleRecoveredStartOperation(record, { status: "succeeded" });
+      await this.runTurn(turn, projector, { replayOnly: true });
+    } catch (error) {
+      const status = turn.interrupted ? "interrupted" : "failed";
+      this.logger.error(
+        {
+          conversationId: record.conversationId,
+          projectionTurnId: record.projectionTurnId,
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "recovered durable submission reconciliation failed",
+      );
+      if (turn.interrupted) {
+        await this.settleRecoveredStartOperation(record, {
+          status: "failed",
+          errorCode: "RUNNER_TURN_START_SEALED",
+        });
+      } else {
+        await this.settleRecoveredStartOperation(record, {
+          status: "uncertain",
+          errorCode: "RUNNER_TURN_START_RESULT_UNCERTAIN",
+        });
+      }
+      try {
+        await projector.complete(null, status);
+        await this.eventSink.flushConversation(record.conversationId, 30_000);
+      } catch {
+        // best-effort terminal projection
+      }
+      await this.finalizeTurn(turn, status);
     }
   }
 
