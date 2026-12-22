@@ -28,6 +28,7 @@ import {
   shellQuote,
 } from "@ai-sdk/harness/utils";
 import {
+  modelAutoCompactContextRatio,
   modelContextWindowSchema,
   modelIdentifierSchema,
   reasoningEffortSchema,
@@ -645,21 +646,43 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   return { sandbox, sessionsRoot, closeReceipt, kill: () => terminate(), started: () => detachStartAbort() };
 }
 
-function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
+export function toolProfile(settings: Settings, sessionsRoot: string, previousModel: string | undefined): string {
   const { model, gatewayBaseUrl, contextWindow, reasoningEffort } = settings;
   const { workspace } = settings;
   const plan = settings.collaborationMode === "plan";
   const desktop = settings.desktopApproval !== undefined;
   const reasoningEfforts = desktop && reasoningEffort === undefined
     ? false : Object.fromEntries(effortSchema.options.map((effort) => [effort, effort]));
+  const effectiveContextWindow = contextWindow ?? 128_000;
   const models = [...new Set([model, ...(previousModel ? [previousModel] : [])])].map((id) => ({
     id,
     name: id,
-    contextWindow: contextWindow ?? 128_000,
+    contextWindow: effectiveContextWindow,
     maxTokens: 16_384,
     input: ["text"],
     reasoningEfforts,
   }));
+  // Keep DSH compaction valid for every configured window: the plugin rejects
+  // a retained budget at or above its threshold (W * ratio or W - output - headroom).
+  const compactionHeadroomTokens = 1_024;
+  const compactionThreshold = Math.floor(Math.min(
+    effectiveContextWindow * modelAutoCompactContextRatio,
+    effectiveContextWindow - 16_384 - compactionHeadroomTokens,
+  ));
+  const compactionRows = desktop && compactionThreshold > 1
+    ? [
+      { id: "compaction-tool-result-pruner", name: "@deepseek-ai/dsh-compaction-tool-result-pruner" },
+      {
+        id: "compaction-basic", name: "@deepseek-ai/dsh-compaction-basic",
+        config: {
+          thresholdRatio: modelAutoCompactContextRatio,
+          headroomTokens: compactionHeadroomTokens,
+          maxTokens: Math.min(16_384, Math.max(1_024, Math.floor(compactionThreshold / 2))),
+          retainTokens: Math.min(20_000, Math.max(1, Math.floor(compactionThreshold / 2))),
+        },
+      },
+    ]
+    : [];
   // Mount the session kernel plus the unsandboxed local toolchain, and leave out
   // the default base bundle's provider discovery, permission, and sandbox
   // services. Isolation comes from the Worker container, as it does for Codex.
@@ -681,6 +704,7 @@ function toolProfile(settings: Settings, sessionsRoot: string, previousModel: st
       "shell-env",
       "bash-local",
     ].map((id) => ({ id, name: `@deepseek-ai/dsh-${id}` })),
+    ...compactionRows,
     {
       id: "working-directory",
       name: "@deepseek-ai/dsh-working-directory",
