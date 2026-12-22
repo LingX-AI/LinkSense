@@ -27,6 +27,7 @@ import {
 import { DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
 import type { Project, Task } from '../../shared/protocol'
 import { cloudAgentName, mergeRecentTasks } from './taskStart'
+import { cloudAttention, localAttention, matchesTaskFilter, taskIndicator } from './taskAttention'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
@@ -514,14 +515,10 @@ export function Sidebar({
     const cloud = row.location === 'cloud' ? row.task : null
     const agent = local ? local.agent : cloud?.ai_harness ?? DEFAULT_AI_HARNESS
     if (agentFilter && agent !== agentFilter) return false
-    switch (taskFilter) {
-      case 'all': return true
-      case 'active': return local
-        ? workingTaskIds.has(local.id) || waitingTaskIds.has(local.id)
-        : Boolean(cloud && (cloud.needs_attention || cloud.execution_status === 'running' || cloud.execution_status === 'pending'))
-      case 'needs-input': return local ? waitingTaskIds.has(local.id) : Boolean(cloud?.needs_attention)
-      case 'unread': return local ? unreadTaskIds.has(local.id) : Boolean(cloud?.has_unread_completion)
-    }
+    const attention = local
+      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds })
+      : cloudAttention(cloud)
+    return matchesTaskFilter(taskFilter, attention)
   }), [recents, agentFilter, taskFilter, workingTaskIds, waitingTaskIds, unreadTaskIds])
   const chooseTaskFilter = (next: typeof taskFilter) => {
     if (!recentsExpanded) toggleSection('recents')
@@ -1054,6 +1051,11 @@ export function Sidebar({
                     const rename = renamingChat?.location === 'local' && renamingChat.id === task.id
                       ? renamingChat
                       : null
+                    const indicator = taskIndicator(localAttention(
+                      task.id,
+                      { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds },
+                      selected,
+                    ))
                     return (
                     <div
                       key={task.id}
@@ -1101,9 +1103,9 @@ export function Sidebar({
                           </span>
                         </button>
                       )}
-                      {waitingTaskIds.has(task.id) ? (
+                      {indicator === 'needs-input' ? (
                         <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
-                      ) : workingTaskIds.has(task.id) ? (
+                      ) : indicator === 'working' ? (
                         <span
                           className="nav-working"
                           role="status"
@@ -1111,7 +1113,7 @@ export function Sidebar({
                         >
                           <span className="nav-working-spinner" aria-hidden="true" />
                         </span>
-                      ) : unreadTaskIds.has(task.id) && task.id !== selectedTaskId ? (
+                      ) : indicator === 'unread' ? (
                         <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                       ) : null}
                       {quickDeleteButton(task)}
@@ -1159,9 +1161,10 @@ export function Sidebar({
                     const local = row.location === 'local' ? row.task : null
                     const cloud = row.location === 'cloud' ? row.task : null
                     const selected = task.id === (local ? selectedTaskId : selectedCloudId)
-                    const waiting = local ? waitingTaskIds.has(task.id) : cloud?.needs_attention
-                    const working = local ? workingTaskIds.has(task.id) : cloud?.execution_status === 'running'
-                    const scheduled = cloud?.execution_status === 'pending'
+                    const attention = local
+                      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds }, selected)
+                      : cloudAttention(cloud, selected)
+                    const indicator = taskIndicator(attention)
                     const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
                     const pinned = local ? local.pinned : cloud?.pinned_at != null
                     const label = t(`mode.${location}`)
@@ -1214,14 +1217,16 @@ export function Sidebar({
                             </span>
                           </button>
                         )}
-                        {waiting ? (
+                        {indicator === 'needs-input' ? (
                           <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
-                        ) : working || scheduled ? (
+                        ) : indicator === 'working' || indicator === 'scheduled' ? (
                           <span className="nav-working" role="status"
-                            aria-label={t(working ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
-                            {scheduled ? <Clock3 size={14} aria-hidden="true" /> : <span className="nav-working-spinner" aria-hidden="true" />}
+                            aria-label={t(indicator === 'working' ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
+                            {indicator === 'scheduled'
+                              ? <Clock3 size={14} aria-hidden="true" />
+                              : <span className="nav-working-spinner" aria-hidden="true" />}
                           </span>
-                        ) : (local ? unreadTaskIds.has(task.id) : cloud?.has_unread_completion) && !selected ? (
+                        ) : indicator === 'unread' ? (
                           <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                         ) : null}
                         {local && (
