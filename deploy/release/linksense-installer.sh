@@ -1400,6 +1400,7 @@ write_runtime_env() {
     awk '
       /^LINKSENSE_(CPU_QUOTA_MODE|(API|RUNNER)_(MEMORY_MB|NODE_OPTIONS)|(POSTGRES|REDIS|MINIO|ELASTICSEARCH)_MEMORY_MB)=/ { next }
       /^LINKSENSE_(KB_(PARSING|CHUNKING|PARENTING|EMBEDDING|INDEXING|ACTIVATION)_CONCURRENCY|DOCLING_(API|WORKER)_CPUS)=/ { next }
+      /^(WORKFLOW_POSTGRES_|LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=)/ { next }
       { print }
     ' "$env_tmp" > "$env_tmp.legacy"
     mv "$env_tmp.legacy" "$env_tmp"
