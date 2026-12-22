@@ -1928,6 +1928,18 @@ export function buildRunnerServer(
           ownerId: body.ownerId,
           expectedRuntimeGeneration: body.expectedRuntimeGeneration,
           appServerProcessLimit: body.appServerProcessLimit,
+          capabilityGeneration: body.capabilityGeneration,
+          mcpGeneration: body.mcpGeneration,
+          mcpServers: body.mcpServers,
+          capabilities: body.capabilities.map((capability) => ({
+            id: capability.id,
+            name: capability.name,
+            type: capability.type,
+            revision: capability.revision,
+            ...(capability.credentialEnvironment === undefined
+              ? {} : { credentialEnvironment: capability.credentialEnvironment }),
+          })),
+          environment: body.environment,
           text: body.context.userInput,
           ...(body.context.conversationHistory === undefined
             ? {}

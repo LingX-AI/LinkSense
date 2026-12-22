@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
   chown,
   lstat,
@@ -40,6 +40,8 @@ import {
   type RunnerHarnessTurnEvent,
 } from "@linksense/shared";
 import type { Logger } from "pino";
+
+import type { UserMcpProxyTarget } from "../mcp/http-egress-proxy.js";
 import { z } from "zod";
 
 import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-isolation.js";
@@ -73,6 +75,7 @@ import {
   type SealStartOperationInput,
   type StartTurnInput,
   type SteerTurnInput,
+  type UserMcpProxyRuntime,
 } from "../process-pool.js";
 import { StartOperationStore, type StartOperationState } from "../start-operation.js";
 import {
@@ -109,6 +112,11 @@ const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
+  capabilityGeneration?: string;
+  mcpGeneration?: string;
+  mcpServers?: StartTurnInput["mcpServers"];
+  capabilities?: StartTurnInput["capabilities"];
+  environment?: StartTurnInput["environment"];
   text: string;
   conversationHistory?: string;
   requireFinalResponse?: boolean;
@@ -339,9 +347,80 @@ type HarnessRuntimeOptions = {
   ) => Record<string, string>;
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
+  /** Local Runner route used by per-turn user MCP HTTP proxies. */
+  mcpProxyEndpointBase?: string;
+  setUserMcpProxyRuntime?: (conversationId: string, runtime: UserMcpProxyRuntime) => void;
+  clearUserMcpProxyRuntime?: (conversationId: string, runtimeId: string) => void;
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
   spawnChild?: typeof spawnHarnessChild;
 };
+
+type HarnessMcpChildServer =
+  | { command: string; args: string[]; env: Record<string, string> }
+  | { url: string; headers?: Record<string, string> };
+
+function preparePersonalMcpServers(
+  input: Pick<HarnessStartInput, "conversationId" | "mcpServers" | "environment">,
+  compact: boolean,
+  planning: boolean,
+  endpointBase: string | undefined,
+): { runtime: UserMcpProxyRuntime | null; servers: Record<string, HarnessMcpChildServer> } {
+  const configured = compact || planning ? [] : input.mcpServers ?? [];
+  if (configured.length === 0) return { runtime: null, servers: {} };
+  const environment = input.environment ?? {};
+  let runtime: UserMcpProxyRuntime | null = null;
+  const servers: Record<string, HarnessMcpChildServer> = {};
+  for (const server of configured) {
+    if (server.transport === "stdio") {
+      const env: Record<string, string> = {};
+      for (const mapping of server.environmentVariables) {
+        const value = environment[mapping.source];
+        if (value === undefined) throw new Error("MCP environment is unavailable");
+        env[mapping.name] = value;
+      }
+      servers[server.serverKey] = {
+        command: server.command,
+        args: server.args,
+        env: {
+          PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+          ...env,
+        },
+      };
+      continue;
+    }
+    if (!endpointBase) throw new Error("MCP proxy endpoint is unavailable");
+    runtime ??= { id: randomBytes(24).toString("base64url"), bindings: new Map() };
+    const token = randomBytes(32).toString("base64url");
+    let auth: UserMcpProxyTarget["auth"] = { type: "none" };
+    if (server.credential) {
+      const value = environment[server.credential.source];
+      if (!value) throw new Error("MCP credential is unavailable");
+      auth = server.credential.type === "bearer"
+        ? { type: "bearer", value }
+        : { type: "api_key", headerName: server.credential.headerName, value };
+    }
+    const requestHeaders = (server.requestHeaders ?? []).map((header) => {
+      const value = environment[header.source];
+      if (!value) throw new Error("MCP request header is unavailable");
+      return { name: header.headerName, value };
+    });
+    runtime.bindings.set(server.id, {
+      token,
+      target: {
+        url: server.url,
+        startupTimeoutMs: server.startupTimeoutSeconds * 1_000,
+        toolTimeoutMs: server.toolTimeoutSeconds * 1_000,
+        auth,
+        ...(requestHeaders.length > 0 ? { requestHeaders } : {}),
+      },
+    });
+    servers[server.serverKey] = {
+      url: `${endpointBase}/${input.conversationId}/${server.id}`,
+      headers: { authorization: `Bearer ${token}` },
+    };
+  }
+  return { runtime, servers };
+}
 
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
@@ -863,6 +942,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let outcome: "completed" | "interrupted" | "failed" = "failed";
     let deliveryFailure = false;
     let childTimer: ReturnType<typeof setTimeout> | undefined;
+    let personalMcpRuntimeId: string | undefined;
 
     try {
       signal.throwIfAborted();
@@ -909,6 +989,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         ? { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }
         : await this.options.runtimeEnvironmentForOwner(ownerId);
       signal.throwIfAborted();
+      const personalMcp = preparePersonalMcpServers(
+        input, compact, planning, this.options.mcpProxyEndpointBase,
+      );
+      if (personalMcp.runtime) {
+        if (!this.options.setUserMcpProxyRuntime) throw new Error("MCP proxy is unavailable");
+        this.options.setUserMcpProxyRuntime(conversationId, personalMcp.runtime);
+        personalMcpRuntimeId = personalMcp.runtime.id;
+      }
       // The core MCP server receives this turn's endpoints and tokens; the
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer, coreToolEnvironmentFor } = this.options;
@@ -957,6 +1045,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             }
           : {}),
         ...(coreMcpConfiguration ? { coreMcpServer: coreMcpConfiguration } : {}),
+        ...(Object.keys(personalMcp.servers).length > 0 ? { mcpServers: personalMcp.servers } : {}),
         gatewayBaseUrl: modelGateway.baseUrl, gatewayToken: lease.token, model: input.model,
         ...(input.modelProvider.modelContextWindow === undefined
           ? {} : { contextWindow: input.modelProvider.modelContextWindow }),
@@ -1102,6 +1191,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       release?.();
       try {
         await child?.closed;
+        if (personalMcpRuntimeId) {
+          this.options.clearUserMcpProxyRuntime?.(conversationId, personalMcpRuntimeId);
+          personalMcpRuntimeId = undefined;
+        }
         await run.releaseProcessSlot();
         if (runtimeHome) {
           try {

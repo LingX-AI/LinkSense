@@ -423,6 +423,11 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       coreToolEnvironmentFor: (conversationId, tokens, mode) =>
         pool.coreToolEnvironmentFor(conversationId, mode, tokens),
       coreMcpServer: { command: process.execPath, args: [...process.execArgv, mcpScript] },
+      mcpProxyEndpointBase: `http://127.0.0.1:${config.LINKSENSE_RUNNER_PORT}/mcp-user`,
+      setUserMcpProxyRuntime: (conversationId, runtime) =>
+        pool.setUserMcpProxyRuntime(conversationId, runtime),
+      clearUserMcpProxyRuntime: (conversationId, runtimeId) =>
+        pool.clearUserMcpProxyRuntime(conversationId, runtimeId),
       ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
     })
     additionalCoreToolAuthorizers.push(runtime)

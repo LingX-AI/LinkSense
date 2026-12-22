@@ -8,7 +8,7 @@ import { aiHarnessCapabilities, coreMcpServerKey, modelContextWindowSchema, mode
 import type { FinishReason } from "ai";
 import { z } from "zod";
 
-import { connectCoreMcpTools } from "./core-mcp-tools.js";
+import { connectHarnessMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
 import type { createWorkspaceSandbox, DevServerObserver, WorkspaceFileChange } from "./workspace-sandbox.js";
 import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
@@ -67,13 +67,19 @@ function stepUsageEvent(
     ...(requestTotal === undefined ? {} : { requestTotalTokens: requestTotal }),
   };
 }
-const mcpServerSchema = z.strictObject({
-  [coreMcpServerKey]: z.strictObject({
-    command: absolutePath,
-    args: z.array(z.string()),
-    env: z.record(z.string().min(1), z.string()),
-  }),
+const mcpStdioServerSchema = z.strictObject({
+  command: absolutePath,
+  args: z.array(z.string()),
+  env: z.record(z.string().min(1), z.string()),
 });
+const mcpHttpServerSchema = z.strictObject({
+  url: z.string().url().max(2_048),
+  headers: z.record(z.string().min(1), z.string()).optional(),
+});
+const mcpServerSchema = z.record(
+  z.string().min(1).max(160),
+  z.union([mcpStdioServerSchema, mcpHttpServerSchema]),
+);
 export const sessionConfigurationSchema = z.object({
   sessionId: z.uuid(),
   workspace: absolutePath,
@@ -232,9 +238,13 @@ export async function openHarnessV2Session(options: {
   const { harnessId, configuration, input, sandbox, transcriptDir } = options;
   const { sessionId, model, nativeHistoryPath, readableAttachmentPaths, mcpServers } = configuration;
   const planning = configuration.collaborationMode === "plan";
-  let mcp: Awaited<ReturnType<typeof connectCoreMcpTools>> | undefined;
+  const mcpConnections: Array<{ close(): Promise<void> }> = [];
+  const mcpTools: ToolSet = {};
   let cleanup: Promise<void> | undefined;
-  const close = () => cleanup ??= Promise.all([mcp?.close(), sandbox.stop()]).then(() => undefined);
+  const close = () => cleanup ??= Promise.all([
+    ...mcpConnections.map((connection) => connection.close()),
+    sandbox.stop(),
+  ]).then(() => undefined);
   try {
     const resumeFrom = await readSessionHistory(input.resumeFrom, harnessId, nativeHistoryPath, transcriptDir);
     const approval = input.host?.policy ?? options.approvalPolicy ?? (planning
@@ -243,12 +253,19 @@ export async function openHarnessV2Session(options: {
         ? await attachedReadonlyBuiltinToolApprovalPolicy(readableAttachmentPaths)
         : { status: "approved" as const });
     if (mcpServers) {
-      mcp = await connectCoreMcpTools({
-        sessionId, workspace: configuration.workspace,
-        server: mcpServers[coreMcpServerKey], signal: input.signal,
-      });
+      for (const [name, server] of Object.entries(mcpServers)) {
+        const connection = await connectHarnessMcpTools({
+          name, sessionId, workspace: configuration.workspace,
+          server: "url" in server
+            ? { url: server.url, ...(server.headers === undefined ? {} : { headers: server.headers }) }
+            : server,
+          signal: input.signal,
+        });
+        mcpConnections.push(connection);
+        Object.assign(mcpTools, connection.tools);
+      }
     }
-    const agent = options.createAgent({ ...mcp?.tools, ...input.host?.tools }, approval);
+    const agent = options.createAgent({ ...mcpTools, ...input.host?.tools }, approval);
     const session = await agent.createSession({
       sessionId, sandboxId: sessionId, sandboxSession: sandbox,
       ...(resumeFrom === undefined ? {} : { resumeFrom }),

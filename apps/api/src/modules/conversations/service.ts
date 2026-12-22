@@ -10022,8 +10022,9 @@ function buildRunnerStartInputFromIntent(
   const instructions = turnInstructionsForIntent(intent);
   const modelProvider = { ...modelRuntime.provider };
   delete modelProvider.memoryExtraction;
-  // Harness runtimes execute LinkSense's core tools and do not receive
-  // Codex-native plugins, personal MCP servers, or their credentials.
+  // Harness V2 runtimes keep LinkSense's core tools and share the turn
+  // contract for selected capabilities, personal MCP servers, and their
+  // short-lived credential environment.
   const harnessScoped = true;
   if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {
     throw new AppError("PLAN_REVIEW_UNAVAILABLE");
@@ -10042,7 +10043,7 @@ function buildRunnerStartInputFromIntent(
       ? EMPTY_MCP_GENERATION
       : intent.capabilityGeneration,
     mcpGeneration: isCompact ? EMPTY_MCP_GENERATION : intent.mcpGeneration,
-    mcpServers: isCompact || harnessScoped ? [] : intent.mcpServersJson,
+    mcpServers: isCompact ? [] : intent.mcpServersJson,
     codexThreadId: null,
     ...(intent.regenerationJson
       ? { forkFromCodexTurnId: intent.regenerationJson.codexTurnId }
@@ -10092,7 +10093,7 @@ function buildRunnerStartInputFromIntent(
                 ]
               : [],
           ),
-      priorityPlugins: isCompact || harnessScoped
+      priorityPlugins: isCompact
         ? []
         : runnerPriorityCapabilities(
             intent.priorityCapabilityIdsJson,
@@ -10107,8 +10108,8 @@ function buildRunnerStartInputFromIntent(
             "skill",
           ),
     },
-    capabilities: isCompact || harnessScoped ? [] : projectRunnerCapabilities(capabilities),
-    environment: isCompact || harnessScoped ? {} : environment,
+    capabilities: isCompact ? [] : projectRunnerCapabilities(capabilities),
+    environment: isCompact ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,
     modelProvider,
