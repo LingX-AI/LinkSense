@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "mammoth": "1.12.2",
+    "mammoth": "1.12.3",
     "smol-toml": "1.9.1",
     "tar": "8.1.7",
     "ufo": "^1.6.4"
