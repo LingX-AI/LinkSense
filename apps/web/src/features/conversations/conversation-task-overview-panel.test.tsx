@@ -91,7 +91,7 @@ describe("ConversationTaskOverviewPanel", () => {
       }
       observe(target: Element) {
         this.targets.add(target)
-        resizeCallbacks.set(target, () => this.callback([], this))
+        resizeCallbacks.set(target, () => this.callback([{ target } as unknown as ResizeObserverEntry], this))
       }
       unobserve(target: Element) {
         this.targets.delete(target)
