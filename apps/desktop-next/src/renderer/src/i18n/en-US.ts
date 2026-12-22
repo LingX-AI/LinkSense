@@ -1799,6 +1799,17 @@ export const enUS = {
       additional_other: 'Additional agent activity ({{count}})',
     },
   },
+  sessionRecovery: {
+    title_one: "{{count}} local task was interrupted when LinkSense last quit",
+    title_other: "{{count}} local tasks were interrupted when LinkSense last quit",
+    description: "Your conversation, drafts and paused queued messages are preserved. Open a task to continue or retry its last turn.",
+    openTask: "Continue {{title}}",
+    openTaskAria: "Open the interrupted task: {{title}}",
+    more: "{{count}} more",
+    dismiss: "Dismiss",
+    dismissAria: "Dismiss the interrupted-task notice",
+    untitled: "Untitled task",
+  },
   renderError: {
     title: 'The interface hit an error',
     description: 'Your chats and files are still saved. Reload the window to continue.',

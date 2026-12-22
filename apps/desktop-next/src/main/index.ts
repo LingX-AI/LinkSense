@@ -87,6 +87,7 @@ import {
   saveNotificationPreferences,
 } from './notification-preferences'
 import type { NotificationPreferences } from '../shared/notification-preferences'
+import { SessionRecoveryStore } from './session-recovery-store'
 import { resolveProjectFile } from './project-file-host'
 import { listProjectDirectory, searchProjectFiles, sideChatReferences } from './project-tree'
 import { taskFileRoot, type TaskContextRequest } from './task-file-context'
@@ -164,6 +165,7 @@ let coreGeneration = 0
 let desktopShell: ReturnType<typeof createDesktopShell> | null = null
 let notifications: NotificationController | null = null
 let notificationPreferences: NotificationPreferences = { approval: true, completed: true }
+let sessionRecovery: SessionRecoveryStore | null = null
 let linkSense: LinkSenseAuthClient | null = null
 let linkSenseEditor: LinkSenseWebEditor | null = null
 let desktopHandoff: DesktopHandoff | null = null
@@ -728,6 +730,7 @@ function startCore(bash: string | null): CoreClient {
         notifications?.dismissCompleted(update.task_id)
         powerLifecycle?.taskStarted(update.task_id)
         desktopHandoff?.changed(update.task_id)
+        if (method === 'chat.started') sessionRecovery?.turnStarted(update.task_id)
         if (method === 'chat.started' && typeof update.pending_id === 'string') {
           void desktopHandoff?.recordMessages(linkSenseAccountScope(linkSenseStatus()), update.task_id, params)
             .catch(() => console.warn('[main] Unable to record a queued device handoff message'))
@@ -737,6 +740,7 @@ function startCore(bash: string | null): CoreClient {
     if (method === 'chat.done') {
       const done = params as { task_id?: unknown; status?: unknown }
       if (typeof done.task_id === 'string') {
+        sessionRecovery?.turnDone(done.task_id)
         powerLifecycle?.taskFinished(done.task_id)
         void browserHost.computer(done.task_id)?.revoke()
         desktopHandoff?.changed(done.task_id)
@@ -1410,6 +1414,33 @@ ipcMain.handle('model-providers:probe', (event, input: unknown) => {
 ipcMain.handle('app:notification-preferences', event => {
   assertBrowserSender(event)
   return notificationPreferences
+})
+
+ipcMain.handle('session-recovery:status', event => {
+  assertBrowserSender(event)
+  return sessionRecovery?.snapshot() ?? null
+})
+
+const sessionRecoveryAcknowledgeSchema = z.union([
+  z.undefined(),
+  z.string().trim().min(1).max(128),
+])
+
+ipcMain.handle('session-recovery:acknowledge', (event, taskId: unknown) => {
+  assertBrowserSender(event)
+  const parsed = sessionRecoveryAcknowledgeSchema.parse(taskId)
+  return sessionRecovery?.acknowledge(parsed === undefined ? null : [parsed]) ?? null
+})
+
+const sessionRecoverySelectionSchema = z.strictObject({
+  taskId: z.string().trim().min(1).max(128).nullable(),
+  projectId: z.string().trim().min(1).max(128).nullable(),
+})
+
+ipcMain.handle('session-recovery:select', (event, input: unknown) => {
+  assertBrowserSender(event)
+  const parsed = sessionRecoverySelectionSchema.parse(input)
+  sessionRecovery?.selection(parsed.taskId, parsed.projectId)
 })
 
 ipcMain.handle('app:notification-preferences:set', (event, input: unknown) => {
@@ -2198,6 +2229,8 @@ app.whenReady().then(async () => {
     )
   }
   powerLifecycle = createSystemPowerLifecycle()
+  sessionRecovery = new SessionRecoveryStore(app.getPath('userData'))
+  sessionRecovery.load()
   const shPath = await loginPath
   if (shPath) process.env.PATH = shPath
   const bash = process.platform === 'win32' ? await windowsGitBash(process.env) : null
@@ -2278,6 +2311,7 @@ app.on('before-quit', createQuitHandler({
     try { inAppBrowser?.reset() } finally { await closing }
   },
   cleanup: () => [
+    () => { sessionRecovery?.finalizeBeforeQuit() },
     () => runtimes.cancel(),
     () => { for (const controller of nextStepSuggestionRuns.values()) controller.abort(); nextStepSuggestionRuns.clear() },
     () => computerGuide.dismiss(),

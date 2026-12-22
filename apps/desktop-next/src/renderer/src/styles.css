@@ -2815,6 +2815,64 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
+.session-recovery-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--desktop-divider);
+  background: color-mix(in srgb, var(--bg-elevated) 72%, var(--bg-selected));
+  color: var(--text);
+  font-size: 12.5px;
+}
+.session-recovery-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.session-recovery-copy strong {
+  font-weight: 500;
+}
+.session-recovery-copy span {
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.session-recovery-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.recovery-task {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recovery-task.is-current {
+  border-color: var(--accent);
+}
+.recovery-more {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.recovery-dismiss {
+  color: var(--text-secondary);
+}
+@media (max-width: 900px) {
+  .session-recovery-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .session-recovery-actions {
+    justify-content: flex-start;
+  }
+}
 .workspace-shell.has-workbench {
   grid-template-columns: minmax(0, 1.08fr) var(--workspace-splitter-size) minmax(0, 1fr);
 }

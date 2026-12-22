@@ -1809,6 +1809,17 @@ export const ptBR: Messages = {
       additional_other: 'Atividade adicional do agente ({{count}})',
     },
   },
+  sessionRecovery: {
+    title_one: "{{count}} tarefa local foi interrompida quando o LinkSense foi fechado",
+    title_other: "{{count}} tarefas locais foram interrompidas quando o LinkSense foi fechado",
+    description: "A conversa, os rascunhos e as mensagens enfileiradas pausadas foram preservados. Abra uma tarefa para continuar ou tentar novamente o último turno.",
+    openTask: "Continuar {{title}}",
+    openTaskAria: "Abrir a tarefa interrompida: {{title}}",
+    more: "Mais {{count}}",
+    dismiss: "Dispensar",
+    dismissAria: "Dispensar o aviso de tarefas interrompidas",
+    untitled: "Tarefa sem título",
+  },
   renderError: {
     title: 'A interface encontrou um erro',
     description: 'Suas conversas e arquivos continuam salvos. Recarregue a janela para continuar.',

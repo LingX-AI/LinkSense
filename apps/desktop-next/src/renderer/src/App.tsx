@@ -109,6 +109,9 @@ import {
   type AgentConfigCategory,
 } from './newChatPreferences'
 import { useNextStepSuggestion } from './useNextStepSuggestion'
+import { SessionRecoveryBanner } from './SessionRecoveryBanner'
+import { sessionRecoveryView, type RecoveredLocalTask } from './sessionRecoveryPresentation'
+import type { SessionRecoveryStatus } from '../../shared/session-recovery'
 import {
   deliverPending,
   pendingForTask,
@@ -309,6 +312,9 @@ export function App() {
   const [scanningProviders, setScanningProviders] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [tasksByProject, setTasksByProject] = useState<Record<string, Task[]>>({})
+  const [recoveryStatus, setRecoveryStatus] = useState<SessionRecoveryStatus | null>(null)
+  const recoverySelection = useRef('')
+  const selectTaskRef = useRef<(id: string, fromHistory?: boolean) => void>(() => {})
   const [taskId, setTaskId] = useState<string | null>(null)
   const [recentProjectId, setRecentProjectId] = useState<string | null>(() => readPreferredProjectId(localStorage))
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(activeView === 'chat' && !cloudOpen, taskId)
@@ -646,20 +652,45 @@ export function App() {
     if (bootstrapped.current) return
     bootstrapped.current = true
     void loadProviders().catch(fail)
-    request<Project[]>('project.list')
-      .then(async (ps) => {
+    Promise.all([
+      request<Project[]>('project.list'),
+      window.linksense.sessionRecoveryStatus().catch(() => null),
+    ])
+      .then(async ([ps, recovery]) => {
+        setRecoveryStatus(recovery)
         setProjects(ps)
         const savedDraft = readDraft(localStorage, draftKey('local', null))
+        const recoveryProject = recovery?.lastProjectId
+          ? ps.find(project => project.id === recovery.lastProjectId)?.id ?? null
+          : null
         const preferredProject = savedDraft
           ? savedDraft.projectId ?? null
-          : readPreferredProjectId(localStorage)
+          : recoveryProject ?? readPreferredProjectId(localStorage)
         const initial = ps.find(project => project.id === preferredProject)?.id ?? null
-        const tasks = await loadTasks(initial)
-        if (!taskRef.current) await openDraft(initial, tasks)
-        const otherTasks = await Promise.all([null, ...ps.map(p => p.id)].filter(id => id !== initial).map(loadTasks))
+        const buckets = await Promise.all(
+          [initial, ...ps.map(project => project.id).filter(id => id !== initial)]
+            .map(async id => [id, await loadTasks(id)] as const),
+        )
+        const allTasks = buckets.flatMap(([, list]) => list)
+        const initialTasks = buckets.find(([id]) => id === initial)?.[1] ?? []
+        const restoredTask = !savedDraft && recovery?.lastActiveTaskId
+          ? allTasks.find(task => task.id === recovery.lastActiveTaskId && !isDraft(task)) ?? null
+          : null
+        if (restoredTask) {
+          const saved = readDraft(localStorage, draftKey('local', restoredTask.id))
+          composerDrafts.current.set(restoredTask.id, {
+            text: saved?.text ?? '', attachments: [], missingFiles: saved?.fileNames, quotes: saved?.quotes, mentions: saved?.mentions,
+          })
+          taskRef.current = restoredTask.id
+          setTaskId(restoredTask.id)
+          setRecentProjectId(restoredTask.project_id)
+          savePreferredProjectId(localStorage, restoredTask.project_id)
+        } else if (!taskRef.current) {
+          await openDraft(initial, initialTasks)
+        }
         // Restored tabs can outlive the tasks that owned them; prune once every
         // project's task list has been loaded.
-        appWorkbenchStore.retainTasks(new Set([...tasks, ...otherTasks.flat()].map(task => task.id)))
+        appWorkbenchStore.retainTasks(new Set(allTasks.map(task => task.id)))
       })
       .catch(fail)
       .finally(() => {
@@ -1157,6 +1188,25 @@ export function App() {
     },
     [dropIfDraft, recordNavigation],
   )
+  selectTaskRef.current = selectTask
+
+  const acknowledgeRecovery = useCallback(async (taskIdToAck?: string) => {
+    try {
+      const next = await window.linksense.sessionRecoveryAcknowledge(taskIdToAck)
+      if (next) setRecoveryStatus(next)
+    } catch {
+      // Recovery acknowledgement is best effort; the banner stays usable.
+    }
+  }, [])
+
+  const openRecoveredTask = useCallback((recovered: RecoveredLocalTask) => {
+    if (recovered.projectId) {
+      savePreferredProjectId(localStorage, recovered.projectId)
+      setRecentProjectId(recovered.projectId)
+    }
+    selectTask(recovered.id)
+    void acknowledgeRecovery(recovered.id)
+  }, [acknowledgeRecovery, selectTask])
 
   const openNotifiedTask = useEffectEvent((id: string) => leaveSettings(() => selectTask(id)))
   useEffect(() => window.linksense.onOpenTask(id => openNotifiedTask(id)), [])
@@ -1800,6 +1850,20 @@ export function App() {
   }
 
   const draftProjectId = draft ? (task?.project_id ?? null) : null
+  const allLocalTasks = useMemo(() => Object.values(tasksByProject).flat(), [tasksByProject])
+  const recoveryView = useMemo(
+    () => sessionRecoveryView(recoveryStatus, allLocalTasks, t('sessionRecovery.untitled')),
+    [allLocalTasks, recoveryStatus, t],
+  )
+  useEffect(() => {
+    if (activeView !== 'chat' || cloudOpen) return
+    const selectedTaskId = task && !draft ? task.id : null
+    const projectId = task?.project_id ?? draftProjectId ?? null
+    const signature = `${selectedTaskId ?? ''}:${projectId ?? ''}`
+    if (recoverySelection.current === signature) return
+    recoverySelection.current = signature
+    void window.linksense.sessionRecoverySelect({ taskId: selectedTaskId, projectId }).catch(() => {})
+  }, [activeView, cloudOpen, draft, draftProjectId, task])
   const project = task?.project_id ? projects.find(project => project.id === task.project_id) : undefined
   const projectPath = project?.path ?? null
 
@@ -2361,6 +2425,14 @@ export function App() {
           </Suspense>
         ) : (
           <ProjectFileReferenceProvider taskId={taskId} onOpen={previewProjectFile}>
+            {recoveryView.interrupted.length > 0 && (
+              <SessionRecoveryBanner
+                interrupted={recoveryView.interrupted}
+                currentTaskId={taskId}
+                onOpen={openRecoveredTask}
+                onDismiss={() => void acknowledgeRecovery()}
+              />
+            )}
             <div
               ref={attachWorkspaceShell}
               className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}${workspaceSplit.customWidth ? ' has-custom-workbench' : ''}`}

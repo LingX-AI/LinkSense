@@ -533,6 +533,9 @@ export interface LinkSenseApi {
     kind: import('./notification-preferences').NotificationKind,
     enabled: boolean,
   ): Promise<import('./notification-preferences').NotificationPreferences>
+  sessionRecoveryStatus(): Promise<import('./session-recovery').SessionRecoveryStatus>
+  sessionRecoveryAcknowledge(taskId?: string): Promise<import('./session-recovery').SessionRecoveryStatus>
+  sessionRecoverySelect(input: { taskId: string | null; projectId: string | null }): Promise<void>
   /** Browse one level of an attached project. The empty string selects its root. */
   listProjectDirectory(taskId: string, directory: string): Promise<ProjectDirectory>
   /** Search visible files and folders under the active task workspace. */

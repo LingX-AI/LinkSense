@@ -1817,6 +1817,17 @@ export const frFR: Messages = {
       additional_other: 'Activité d’agent supplémentaire ({{count}})',
     },
   },
+  sessionRecovery: {
+    title_one: "{{count}} tâche locale a été interrompue lors de la fermeture de LinkSense",
+    title_other: "{{count}} tâches locales ont été interrompues lors de la fermeture de LinkSense",
+    description: "La conversation, les brouillons et les messages en file d’attente mis en pause sont conservés. Ouvrez une tâche pour continuer ou relancer son dernier tour.",
+    openTask: "Continuer {{title}}",
+    openTaskAria: "Ouvrir la tâche interrompue : {{title}}",
+    more: "{{count}} de plus",
+    dismiss: "Ignorer",
+    dismissAria: "Ignorer l’avis des tâches interrompues",
+    untitled: "Tâche sans titre",
+  },
   renderError: {
     title: 'L’interface a rencontré une erreur',
     description: 'Vos conversations et fichiers sont toujours enregistrés. Rechargez la fenêtre pour continuer.',

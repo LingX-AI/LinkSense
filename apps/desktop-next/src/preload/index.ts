@@ -291,6 +291,18 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('app:notification-preferences:set', { kind, enabled })
   },
 
+  sessionRecoveryStatus() {
+    return ipcRenderer.invoke('session-recovery:status')
+  },
+
+  sessionRecoveryAcknowledge(taskId) {
+    return ipcRenderer.invoke('session-recovery:acknowledge', taskId)
+  },
+
+  sessionRecoverySelect(input) {
+    return ipcRenderer.invoke('session-recovery:select', input)
+  },
+
   desktopHandoffStatus(taskId) {
     return ipcRenderer.invoke('linksense:handoff:status', taskId)
   },

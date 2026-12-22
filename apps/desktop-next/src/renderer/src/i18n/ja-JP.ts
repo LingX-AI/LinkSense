@@ -1811,6 +1811,17 @@ export const jaJP: Messages = {
       additional_other: 'その他のエージェントアクティビティ（{{count}}）',
     },
   },
+  sessionRecovery: {
+    title_one: "前回の終了時に {{count}} 件のローカルタスクが中断されました",
+    title_other: "前回の終了時に {{count}} 件のローカルタスクが中断されました",
+    description: "会話、下書き、一時停止中のキュー内メッセージは保持されています。タスクを開いて続行するか、最後のターンを再試行できます。",
+    openTask: "{{title}} を続行",
+    openTaskAria: "中断されたタスクを開く：{{title}}",
+    more: "他 {{count}} 件",
+    dismiss: "閉じる",
+    dismissAria: "中断タスクの通知を閉じる",
+    untitled: "無題のタスク",
+  },
   renderError: {
     title: '画面でエラーが発生しました',
     description: 'チャットとファイルは保存されています。続けるにはウィンドウを再読み込みしてください。',

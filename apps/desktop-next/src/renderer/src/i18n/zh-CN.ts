@@ -1785,6 +1785,17 @@ export const zhCN: Messages = {
       additional_other: '其他智能体活动（{{count}}）',
     },
   },
+  sessionRecovery: {
+    title_one: "上次退出时有 {{count}} 个本机任务被中断",
+    title_other: "上次退出时有 {{count}} 个本机任务被中断",
+    description: "对话、草稿和暂停的排队消息都已保留，可打开后继续发送或重试上一条。",
+    openTask: "继续「{{title}}」",
+    openTaskAria: "打开上次中断的任务：{{title}}",
+    more: "另有 {{count}} 个任务",
+    dismiss: "忽略",
+    dismissAria: "忽略上次中断的任务提示",
+    untitled: "未命名任务",
+  },
   renderError: {
     title: '界面出错了',
     description: '聊天记录和文件都还在。重新加载窗口即可继续。',

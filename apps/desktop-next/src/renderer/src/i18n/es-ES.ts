@@ -1810,6 +1810,17 @@ export const esES: Messages = {
       additional_other: 'Actividad adicional del agente ({{count}})',
     },
   },
+  sessionRecovery: {
+    title_one: "{{count}} tarea local se interrumpió al cerrar LinkSense",
+    title_other: "{{count}} tareas locales se interrumpieron al cerrar LinkSense",
+    description: "La conversación, los borradores y los mensajes en cola pausados se conservan. Abre una tarea para continuar o reintentar su último turno.",
+    openTask: "Continuar {{title}}",
+    openTaskAria: "Abrir la tarea interrumpida: {{title}}",
+    more: "{{count}} más",
+    dismiss: "Descartar",
+    dismissAria: "Descartar el aviso de tareas interrumpidas",
+    untitled: "Tarea sin título",
+  },
   renderError: {
     title: 'La interfaz encontró un error',
     description: 'Tus chats y archivos siguen guardados. Recarga la ventana para continuar.',
