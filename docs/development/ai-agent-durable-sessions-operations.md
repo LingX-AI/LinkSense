@@ -95,7 +95,10 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
 4. 部署兼容切换前验证旧 World 绑定仍可读回；不兼容的旧 run 不能同时运行时，保留旧执行版本直到安全收尾，或阻断本次切换。不要把 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` 改为随机值来绕过冲突。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
-   - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
+   - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
+   - Worker 的 durable prepare、release 与 Core MCP 请求都携带 binding owner/epoch；同一回合重复 prepare 必须保持请求指纹一致，旧 owner/epoch 的写请求会被拒绝（release 返回 `fenced`，MCP 返回 403），且带 `gatewayLeaseId` 的旧清理不会释放新 owner 的租约或运行时。
+   - 崩溃发生在 provider prompt 提交窗口时，launch record 停留在 `submitting`；恢复先执行一次 durable `drive()`：若已存在提交或未完成回合则直接回放最新响应、绝不重复 prompt；若 `drive()` 证明没有提交才补发一次 prompt。无法证明结果的恢复会将 start operation 标为 `uncertain`（`RUNNER_TURN_START_RESULT_UNCERTAIN`），而不是伪造为已失败。
+   - durable 投影事件携带产生它们的 `bindingLeaseEpoch`；API 对低于当前 binding epoch 的事件返回 `STALE_BINDING_EPOCH` 并确认丢弃，避免旧 Controller 的 outbox 或迟到请求污染已接管回合的时间线。
 6. 灾难恢复时**同时**还原业务库、World 库与工作区卷，并验证密钥版本一致。还原后先隔离出口、核对未结算绑定，再恢复模型和工具访问。
 7. 删除或撤权时先阻断授权和后台接管；未经确认不要开启破坏性自动清理，也不要通过删除数据、改写已发布迁移或强制切换运行时来“修复”问题。
 
