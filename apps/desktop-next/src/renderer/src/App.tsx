@@ -78,6 +78,7 @@ import { appWorkbenchStore, useWorkbenchStore } from './useWorkbenchStore'
 import { quoteCount, type DraftQuote } from './promptQuotes'
 import { usePromptHistory } from './usePromptHistory'
 import { sideChatMessageForMain } from './sideChatMessage'
+import { classifySendFailure, findDeliveredUserMessage } from './localSendOutcome'
 import type { SideChatSource } from './MessageSelection'
 import {
   activateWorkbenchTab,
@@ -1447,6 +1448,7 @@ export function App() {
     if (activeResponse || workingTasks.has(id)) return false
     const originalTask = currentTask()
     const firstMessage = isDraft(originalTask)
+    const priorIds = new Set(messages.map((message) => message.id))
     const optimisticKey = ++optimisticSequence.current
     const temporaryUserId = `optimistic-user-${optimisticKey}`
     const temporaryAssistantId = `optimistic-assistant-${optimisticKey}`
@@ -1491,6 +1493,14 @@ export function App() {
     }
     bumpTask(id, 2, agent)
 
+    const finishAcceptedBookkeeping = () => {
+      if (firstMessage) replaceCurrentDestination({ kind: 'local-task', taskId: id })
+      if (optimisticTitle && originalTask) {
+        saveDraft(localStorage, draftKey('local', null), { text: '', fileNames: [] })
+        void persistAutomaticTitle(id, optimisticTitle, originalTask.title).catch(fail)
+      }
+    }
+
     try {
       const r = await request<{ user_message_id: string; assistant_message_id: string }>(
         'chat.send',
@@ -1506,13 +1516,33 @@ export function App() {
           agent,
         ),
       )
-      if (firstMessage) replaceCurrentDestination({ kind: 'local-task', taskId: id })
-      if (optimisticTitle && originalTask) {
-        saveDraft(localStorage, draftKey('local', null), { text: '', fileNames: [] })
-        void persistAutomaticTitle(id, optimisticTitle, originalTask.title).catch(fail)
-      }
+      finishAcceptedBookkeeping()
       return true
     } catch (err) {
+      // A dropped reply does not mean the turn was refused: the core may have
+      // accepted and persisted it. Reconcile against the transcript journal
+      // before restoring the draft, so the user is never nudged into a duplicate send.
+      let failure = classifySendFailure(err)
+      if (failure === 'unknown') {
+        try {
+          const history = await request<Message[]>('chat.history', { task_id: id })
+          const delivered = findDeliveredUserMessage(history, priorIds, parts)
+          if (delivered) {
+            setMessages((prev) =>
+              mergeLoadedHistory(
+                history,
+                prev.filter((m) => m.id !== temporaryUserId && m.id !== temporaryAssistantId),
+              ),
+            )
+            finishAcceptedBookkeeping()
+            return true
+          }
+          // The durable journal has no such turn: it was genuinely rejected.
+          failure = 'rejected'
+        } catch {
+          // Neither the send reply nor history is reachable; keep the warning honest.
+        }
+      }
       setMessages((prev) =>
         prev.filter((m) => m.id !== temporaryUserId && m.id !== temporaryAssistantId),
       )
@@ -1526,7 +1556,8 @@ export function App() {
         }))
       }
       markTaskWorking(id, false)
-      if (String(err).includes('QUEUE_ADVANCING')) setError(t('start.wait'))
+      if (failure === 'unknown') setError(t('start.deliveryUnknown'))
+      else if (String(err).includes('QUEUE_ADVANCING')) setError(t('start.wait'))
       else fail(err)
       return false
     }

@@ -482,6 +482,7 @@ export const zhCN: Messages = {
     manageAgents: "管理本机智能体",
     serverAgent: "服务器默认智能体为 {{name}}",
     agentChanged: "服务器已将此任务分配给 {{name}}。请确认模型和资源后重新发送。",
+    deliveryUnknown: "未能确认消息是否已送达，请检查对话内容后再决定是否重发。",
     greetings: {
       morning: "早上好",
       afternoon: "下午好",

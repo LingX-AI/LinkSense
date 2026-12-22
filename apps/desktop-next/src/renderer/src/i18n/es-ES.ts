@@ -482,6 +482,7 @@ export const esES: Messages = {
     manageAgents: "Gestionar agentes locales",
     serverAgent: "El agente predeterminado del servidor es {{name}}",
     agentChanged: "El servidor asignó esta tarea a {{name}}. Revisa el modelo y los recursos antes de volver a enviarla.",
+    deliveryUnknown: "No se pudo confirmar si el mensaje se entregó. Revisa el chat antes de volver a enviarlo.",
     greetings: {
       morning: "Buenos días",
       afternoon: "Buenas tardes",

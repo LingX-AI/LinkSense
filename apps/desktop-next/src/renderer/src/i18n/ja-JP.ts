@@ -482,6 +482,7 @@ export const jaJP: Messages = {
     manageAgents: "ローカルエージェントを管理",
     serverAgent: "サーバーの既定のエージェントは {{name}} です",
     agentChanged: "このタスクにはサーバーによって {{name}} が割り当てられました。モデルとリソースを確認してから再送信してください。",
+    deliveryUnknown: "メッセージが送信されたか確認できませんでした。再送する前にチャットを確認してください。",
     greetings: {
       morning: "おはようございます",
       afternoon: "こんにちは",

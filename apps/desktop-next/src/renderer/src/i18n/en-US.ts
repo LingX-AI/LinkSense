@@ -481,6 +481,7 @@ export const enUS = {
     manageAgents: "Manage local agents",
     serverAgent: "Server default agent is {{name}}",
     agentChanged: "The server assigned this task to {{name}}. Review the model and resources before sending again.",
+    deliveryUnknown: "Couldn't confirm whether the message was delivered. Check the chat before sending it again.",
     greetings: {
       morning: "Good morning",
       afternoon: "Good afternoon",

@@ -482,6 +482,7 @@ export const ptBR: Messages = {
     manageAgents: "Gerenciar agentes locais",
     serverAgent: "O agente padrão do servidor é {{name}}",
     agentChanged: "O servidor atribuiu esta tarefa a {{name}}. Confira o modelo e os recursos antes de enviar novamente.",
+    deliveryUnknown: "Não foi possível confirmar se a mensagem foi entregue. Verifique o chat antes de enviá-la novamente.",
     greetings: {
       morning: "Bom dia",
       afternoon: "Boa tarde",
