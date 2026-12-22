@@ -23,6 +23,8 @@ import {
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
   runtimeAiHarnessHeader,
+  runtimeBindingOwnerHeader,
+  runtimeBindingEpochHeader,
   runtimeWorkspaceHeader,
   applicationBuilderRequestSchema,
   userWorkspacePathSchema,
@@ -102,6 +104,7 @@ import {
   HarnessSkillUnavailableError,
 } from "./harness/runtime.js";
 import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
+import { durableTurnRequestFingerprint } from "./harness/durable-request-fingerprint.js";
 import type { ModelGatewayRuntime, ModelGatewayLease } from "./model-gateway/model-gateway.js";
 import { createCoreServiceServer } from "./mcp/core-service-server-factory.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -2180,6 +2183,14 @@ export function buildRunnerServer(
     },
   );
 
+  type DurableTurnFence = {
+    ownerInstanceId: string;
+    ownerLeaseEpoch: number;
+  };
+  type DurableTurnScope = {
+    fingerprint: string;
+    fence?: DurableTurnFence;
+  };
   type DurableLeaseEntry = {
     lease: ModelGatewayLease;
     conversationId: string;
@@ -2188,6 +2199,51 @@ export function buildRunnerServer(
     expiry: ReturnType<typeof setTimeout>;
   };
   const durableLeases = new Map<string, DurableLeaseEntry>();
+  const durableTurnScopes = new Map<string, DurableTurnScope>();
+  const durableScopeKey = (
+    conversationId: string,
+    projectionTurnId: string,
+    harness: AiHarnessKind,
+  ) => `${conversationId}:${projectionTurnId}:${harness}`;
+  const readDurableFence = (
+    request: FastifyRequest,
+  ): { ok: true; fence?: DurableTurnFence } | { ok: false } => {
+    const owner = request.headers[runtimeBindingOwnerHeader];
+    const epochRaw = request.headers[runtimeBindingEpochHeader];
+    if (owner === undefined && epochRaw === undefined) return { ok: true };
+    if (typeof owner !== "string" || typeof epochRaw !== "string") return { ok: false };
+    const ownerInstanceId = owner.trim();
+    if (!ownerInstanceId || ownerInstanceId.length > 120 || !/^\d+$/u.test(epochRaw)) {
+      return { ok: false };
+    }
+    const ownerLeaseEpoch = Number(epochRaw);
+    if (!Number.isSafeInteger(ownerLeaseEpoch)) return { ok: false };
+    return { ok: true, fence: { ownerInstanceId, ownerLeaseEpoch } };
+  };
+  const fenceDisposition = (
+    current: DurableTurnFence | undefined,
+    incoming: DurableTurnFence | undefined,
+  ): "ok" | "takeover" | "stale" => {
+    if (incoming === undefined) return current === undefined ? "ok" : "stale";
+    if (current === undefined) return "takeover";
+    if (incoming.ownerLeaseEpoch < current.ownerLeaseEpoch) return "stale";
+    if (incoming.ownerLeaseEpoch === current.ownerLeaseEpoch) {
+      return incoming.ownerInstanceId === current.ownerInstanceId ? "ok" : "stale";
+    }
+    return "takeover";
+  };
+  const hasDurableLeaseForTurn = (
+    conversationId: string,
+    projectionTurnId: string,
+    harness: AiHarnessKind,
+  ) => {
+    for (const entry of durableLeases.values()) {
+      if (entry.conversationId === conversationId &&
+          entry.projectionTurnId === projectionTurnId &&
+          entry.harness === harness) return true;
+    }
+    return false;
+  };
   const releaseDurableLeaseEntry = (leaseId: string) => {
     const entry = durableLeases.get(leaseId);
     if (!entry) return;
@@ -2215,6 +2271,7 @@ export function buildRunnerServer(
   };
   app.addHook("onClose", async () => {
     for (const id of [...durableLeases.keys()]) releaseDurableLeaseEntry(id);
+    durableTurnScopes.clear();
   });
 
   app.post<{ Params: { conversationId: string } }>(
@@ -2230,6 +2287,24 @@ export function buildRunnerServer(
       const harnessRuntime = harnessRuntimes[body.harness];
       if (!harnessRuntime || !modelGateway?.issueLease || !publicEventSink) {
         return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      const host = request.headers.host;
+      if (!host) {
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+      const fenceResult = readDurableFence(request);
+      if (!fenceResult.ok) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const scopeKey = durableScopeKey(conversationId, body.projectionTurnId, body.harness);
+      const existingScope = durableTurnScopes.get(scopeKey);
+      const fingerprint = durableTurnRequestFingerprint(body);
+      if (existingScope && existingScope.fingerprint !== fingerprint) {
+        return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+      }
+      const fenceAction = fenceDisposition(existingScope?.fence, fenceResult.fence);
+      if (fenceAction === "stale") {
+        return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
       }
       let prepared: Awaited<ReturnType<HarnessRuntime["prepareDurableTurn"]>>;
       try {
@@ -2254,7 +2329,6 @@ export function buildRunnerServer(
         );
         return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
       }
-      releaseDurableLeases(conversationId, body.projectionTurnId, body.harness);
       const leaseId = randomUUID();
       const base = {
         harness: body.harness,
@@ -2296,7 +2370,10 @@ export function buildRunnerServer(
           },
         });
       } catch (error) {
-        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+        if (!hasDurableLeaseForTurn(conversationId, body.projectionTurnId, body.harness)) {
+          harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+          if (!existingScope) durableTurnScopes.delete(scopeKey);
+        }
         request.log.error(
           { errorClass: error instanceof Error ? error.name : "unknown" },
           "durable harness model lease issue failed",
@@ -2308,10 +2385,17 @@ export function buildRunnerServer(
         codexTurnId: null,
         modelTransitionNonce: null,
       });
+      // A newer, fingerprinted prepare supersedes older leases only after the
+      // replacement lease was issued successfully.
+      releaseDurableLeases(conversationId, body.projectionTurnId, body.harness);
+      const effectiveFence = fenceResult.fence ?? existingScope?.fence;
       const expiry = setTimeout(() => {
         if (!durableLeases.has(leaseId)) return;
         releaseDurableLeaseEntry(leaseId);
-        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+        if (!hasDurableLeaseForTurn(conversationId, body.projectionTurnId, body.harness)) {
+          harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+          durableTurnScopes.delete(scopeKey);
+        }
       }, 30 * 60_000);
       expiry.unref?.();
       durableLeases.set(leaseId, {
@@ -2321,12 +2405,10 @@ export function buildRunnerServer(
         harness: body.harness,
         expiry,
       });
-      const host = request.headers.host;
-      if (!host) {
-        releaseDurableLeases(conversationId, body.projectionTurnId, body.harness, leaseId);
-        harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
-        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
-      }
+      durableTurnScopes.set(scopeKey, {
+        fingerprint,
+        ...(effectiveFence === undefined ? {} : { fence: effectiveFence }),
+      });
       return reply.header("cache-control", "no-store").send({
         ...prepared,
         mcpServerUrl: `http://${host}/conversations/${conversationId}/internal/durable/mcp/${body.projectionTurnId}`,
@@ -2346,13 +2428,43 @@ export function buildRunnerServer(
       }).safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
       const harness = harnessForRequest(request);
-      harnessRuntimes[harness]?.releaseDurableTurn(conversationId, parsed.data.projectionTurnId);
-      releaseDurableLeases(
-        conversationId,
-        parsed.data.projectionTurnId,
-        harness,
-        parsed.data.gatewayLeaseId,
+      const fenceResult = readDurableFence(request);
+      if (!fenceResult.ok) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const scopeKey = durableScopeKey(conversationId, parsed.data.projectionTurnId, harness);
+      const scope = durableTurnScopes.get(scopeKey);
+      const fenceAction = fenceDisposition(scope?.fence, fenceResult.fence);
+      if (fenceAction === "stale") {
+        return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
+      }
+      const activeLeases = [...durableLeases.entries()].filter(([, entry]) =>
+        entry.conversationId === conversationId &&
+        entry.projectionTurnId === parsed.data.projectionTurnId &&
+        entry.harness === harness,
       );
+      if (
+        parsed.data.gatewayLeaseId !== undefined &&
+        activeLeases.length > 0 &&
+        !activeLeases.some(([id]) => id === parsed.data.gatewayLeaseId)
+      ) {
+        // An old owner's cleanup must not release the replacement lease.
+        return { released: false, fenced: true };
+      }
+      if (parsed.data.gatewayLeaseId !== undefined) {
+        releaseDurableLeases(
+          conversationId,
+          parsed.data.projectionTurnId,
+          harness,
+          parsed.data.gatewayLeaseId,
+        );
+      } else {
+        releaseDurableLeases(conversationId, parsed.data.projectionTurnId, harness);
+      }
+      if (!hasDurableLeaseForTurn(conversationId, parsed.data.projectionTurnId, harness)) {
+        harnessRuntimes[harness]?.releaseDurableTurn(conversationId, parsed.data.projectionTurnId);
+        durableTurnScopes.delete(scopeKey);
+      }
       return { released: true };
     },
   );
@@ -2370,6 +2482,19 @@ export function buildRunnerServer(
         return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
       }
       const harness = harnessForRequest(request);
+      const fenceResult = readDurableFence(request);
+      if (!fenceResult.ok) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const scopeKey = durableScopeKey(conversationId.data, projectionTurnId.data, harness);
+      const scope = durableTurnScopes.get(scopeKey);
+      const fenceAction = fenceDisposition(scope?.fence, fenceResult.fence);
+      if (fenceAction === "stale") {
+        return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      }
+      if (scope && fenceResult.fence && fenceAction === "takeover") {
+        scope.fence = fenceResult.fence;
+      }
       const environment = harnessRuntimes[harness]?.durableCoreToolEnvironment(
         conversationId.data,
         projectionTurnId.data,

@@ -23,6 +23,8 @@ import {
   DEFAULT_AI_HARNESS,
   codexModelReasoningCatalogSchema,
   runtimeAiHarnessHeader,
+  runtimeBindingOwnerHeader,
+  runtimeBindingEpochHeader,
   runtimeWorkspaceHeader,
   runtimeEnvironmentPath,
   userWorkspacePathSchema,
@@ -452,6 +454,7 @@ export class WorkerManager {
     serviceSessionId?: string,
     trace?: WorkerRequestTrace,
     harnessInput?: AiHarnessKind,
+    bindingFence?: { ownerInstanceId: string; ownerLeaseEpoch: number },
   ): Promise<WorkerHttpResponse> {
     const harness = aiHarnessKindSchema.optional().parse(harnessInput)
     // Restored tasks and Codex-specific features may need a different Agent
@@ -484,6 +487,10 @@ export class WorkerManager {
           "x-linksense-owner-id": ownerId,
           ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
           ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
+          ...(bindingFence === undefined ? {} : {
+            [runtimeBindingOwnerHeader]: bindingFence.ownerInstanceId,
+            [runtimeBindingEpochHeader]: String(bindingFence.ownerLeaseEpoch),
+          }),
           ...(body ? { "content-type": "application/json" } : {}),
         },
         body,

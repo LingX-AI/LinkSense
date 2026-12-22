@@ -14,6 +14,8 @@ import {
   reasoningEffortSchema,
   runnerHarnessStatusInputSchema,
   runtimeAiHarnessHeader,
+  runtimeBindingOwnerHeader,
+  runtimeBindingEpochHeader,
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
@@ -44,6 +46,7 @@ import {
   type AlternativeSteerOperationState,
 } from "../steer-operation.js";
 import { DurableTurnProjector } from "../harness/durable-projection.js";
+import { durableTurnRequestFingerprint } from "../harness/durable-request-fingerprint.js";
 import { HttpRunnerEventSink } from "../event-sink.js";
 import { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { HarnessBindingClientError } from "../harness/binding-client.js";
@@ -170,6 +173,21 @@ export type DurableTurnResponse = {
   body: unknown;
 };
 
+type DurableWorkerFence = {
+  ownerInstanceId: string;
+  ownerLeaseEpoch: number;
+};
+
+function workerFenceForBinding(
+  binding: Pick<HarnessSessionBinding, "ownerInstanceId" | "ownerLeaseEpoch"> | undefined,
+): DurableWorkerFence | undefined {
+  if (!binding?.ownerInstanceId) return undefined;
+  return {
+    ownerInstanceId: binding.ownerInstanceId,
+    ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+  };
+}
+
 type ActiveDurableTurn = {
   conversationId: string;
   workspace: string | undefined;
@@ -182,6 +200,7 @@ type ActiveDurableTurn = {
   runId: string;
   submissionId: string;
   gatewayLeaseId: string;
+  workerFence: DurableWorkerFence | undefined;
   interrupted: boolean;
   /** Two-phase interrupt: request accepted locally, provider cancel submitted. */
   cancelState: "none" | "requested" | "submitted" | "failed";
@@ -227,27 +246,7 @@ class DurableStartInterruptedError extends Error {
 }
 
 function durableStartFingerprint(body: DurableHarnessTurnBody): string {
-  return createHash("sha256").update(JSON.stringify([
-    body.context.userInput,
-    body.model,
-    body.reasoningEffort,
-    body.modelProvider.revision,
-    body.modelProvider.baseUrl,
-    body.modelProvider.protocolMode,
-    body.modelProvider.modelContextWindow,
-    body.modelProvider.pricing,
-    body.modelProvider.privacyMasking?.revision ?? null,
-    body.context.attachments,
-    body.context.selectedKnowledgeBases ?? [],
-    ...(body.context.applicationInstructions === undefined
-      ? [] : [body.context.applicationInstructions]),
-    ...(body.collaborationMode === "plan" ? [{ collaborationMode: "plan" }] : []),
-    ...(body.goal
-      ? [{ objective: body.goal.objective, tokenBudget: body.goal.tokenBudget ?? null }]
-      : []),
-    ...(body.context.approvedPlanText ? [{ approvedPlanText: body.context.approvedPlanText }] : []),
-    ...(body.operationKind === "compact" ? [{ operationKind: "compact" }] : []),
-  ])).digest("hex");
+  return durableTurnRequestFingerprint(body);
 }
 
 function isDurableHarness(harness: AiHarnessKind): boolean {
@@ -371,6 +370,7 @@ export class DurableTurnController {
     harness: AiHarnessKind,
     serviceSessionId: string | undefined,
     prepared: Pick<LaunchPreparedTurn, "mcpServerUrl" | "workspacePath">,
+    workerFence?: DurableWorkerFence,
   ) {
     return {
       [coreMcpServerKey]: {
@@ -385,6 +385,12 @@ export class DurableTurnController {
           "x-linksense-owner-id": ownerId,
           [runtimeAiHarnessHeader]: harness,
           [runtimeWorkspaceHeader]: prepared.workspacePath,
+          ...(workerFence === undefined
+            ? {}
+            : {
+                [runtimeBindingOwnerHeader]: workerFence.ownerInstanceId,
+                [runtimeBindingEpochHeader]: String(workerFence.ownerLeaseEpoch),
+              }),
           ...(serviceSessionId === undefined
             ? {} : { [runtimeServiceSessionHeader]: serviceSessionId }),
         },
@@ -713,6 +719,7 @@ export class DurableTurnController {
         "POST",
         body,
         120_000,
+        workerFenceForBinding(binding),
       );
       preparedTurn = preparedDurableTurnSchema.parse(workerResponse);
       await this.writeLaunchRecord({
@@ -768,6 +775,7 @@ export class DurableTurnController {
           body.harness,
           ctx.serviceSessionId,
           preparedTurn,
+          workerFenceForBinding(binding),
         ),
         executionScope: {
           workspace: preparedTurn.workspaceDirectory,
@@ -909,6 +917,7 @@ export class DurableTurnController {
           runId: opened.runId,
           submissionId,
           gatewayLeaseId: preparedForTurn.gatewayLeaseId,
+          workerFence: workerFenceForBinding(binding),
           interrupted,
           cancelState: "none",
           finishing: false,
@@ -1065,6 +1074,7 @@ export class DurableTurnController {
         ctx,
         body.projectionTurnId,
         preparedTurn.gatewayLeaseId,
+        workerFenceForBinding(binding),
       );
     }
     await this.withLock(ctx.conversationId, async () => {
@@ -1102,8 +1112,9 @@ export class DurableTurnController {
     method: string,
     payload?: unknown,
     timeoutMs?: number,
+    workerFence?: DurableWorkerFence,
   ): Promise<unknown> {
-    const response = await this.workers.request(
+    const requestArgs = [
       ctx.ownerId,
       requestPath,
       method,
@@ -1113,7 +1124,10 @@ export class DurableTurnController {
       ctx.serviceSessionId,
       ctx.trace,
       ctx.harness,
-    );
+    ] as const;
+    const response = workerFence === undefined
+      ? await this.workers.request(...requestArgs)
+      : await this.workers.request(...requestArgs, workerFence);
     let parsed: unknown;
     const text = response.body.toString("utf8");
     if (text.length > 0) {
@@ -1134,9 +1148,10 @@ export class DurableTurnController {
     ctx: DurableTurnRequestContext,
     projectionTurnId: string,
     gatewayLeaseId: string | undefined,
+    workerFence?: DurableWorkerFence,
   ): Promise<void> {
     try {
-      await this.workers.request(
+      const requestArgs = [
         ctx.ownerId,
         `/conversations/${ctx.conversationId}/turns/durable/release`,
         "POST",
@@ -1149,7 +1164,12 @@ export class DurableTurnController {
         ctx.serviceSessionId,
         ctx.trace,
         ctx.harness,
-      );
+      ] as const;
+      if (workerFence === undefined) {
+        await this.workers.request(...requestArgs);
+      } else {
+        await this.workers.request(...requestArgs, workerFence);
+      }
     } catch (error) {
       this.logger.warn(
         {
@@ -1339,6 +1359,7 @@ export class DurableTurnController {
       ctx,
       turn.projectionTurnId,
       turn.gatewayLeaseId || undefined,
+      turn.workerFence,
     );
     await this.withLock(turn.conversationId, async () => {
       if (this.active.get(turn.conversationId) === turn) {
@@ -1850,6 +1871,7 @@ export class DurableTurnController {
           record.harness,
           record.serviceSessionId ?? undefined,
           prepared,
+          workerFenceForBinding(binding),
         ),
         runIncarnationId: binding.runIncarnationId ?? record.opened!.runIncarnationId,
         executionScope: {
@@ -1922,6 +1944,7 @@ export class DurableTurnController {
         runId: opened.runId,
         submissionId,
         gatewayLeaseId: prepared.gatewayLeaseId,
+        workerFence: workerFenceForBinding(binding),
         interrupted,
         cancelState,
         finishing: false,
@@ -2031,7 +2054,7 @@ export class DurableTurnController {
         binding,
       ).catch(() => undefined);
     }
-    if (record.preparedTurn) {
+    if (ownsLease && record.preparedTurn) {
       await this.releaseWorkerTurn(
         {
           conversationId: record.conversationId,
@@ -2043,6 +2066,7 @@ export class DurableTurnController {
         },
         record.projectionTurnId,
         record.preparedTurn.gatewayLeaseId,
+        workerFenceForBinding(binding),
       );
     }
     try {

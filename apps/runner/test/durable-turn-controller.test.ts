@@ -162,6 +162,8 @@ async function createController(options: {
     providerRevision: "1",
     capabilityGeneration,
     mcpGeneration: null,
+    ownerInstanceId: "controller-1",
+    ownerLeaseEpoch: 4,
     createdAt: "2026-12-22T00:00:00.000Z",
     updatedAt: "2026-12-22T00:00:00.000Z",
   };
@@ -604,6 +606,7 @@ describe("durable production turn controller", () => {
         undefined,
         expect.any(Object),
         "ai-sdk",
+        { ownerInstanceId: "controller-1", ownerLeaseEpoch: 4 },
       );
       expect(request).not.toHaveBeenCalledWith(
         expect.anything(),
