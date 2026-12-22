@@ -57,7 +57,7 @@
     "dinero.js": "2.0.2",
     "dompurify": "3.5.1",
     "fast-xml-parser": "5.12.1",
-    "framer-motion": "^12.43.0",
+    "framer-motion": "^15.0.3",
     "html2canvas-pro": "2.6.8",
     "i18next": "^26.7.2",
     "jspdf": "^4.2.1",
