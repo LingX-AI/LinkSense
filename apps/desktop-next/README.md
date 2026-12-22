@@ -39,6 +39,13 @@ checking cancellation and normal exit. Run it after building.
 pnpm --filter @linksense/desktop-next exec node scripts/quit-browser-gui-smoke.mjs
 ```
 
+GUI smoke scripts drive Electron with Playwright. Set `LINKSENSE_BACKGROUND_LAUNCH=1`
+in the launch environment so the window is shown inactively (`showInactive`) and
+never steals keyboard focus from the machine running the smoke. Menu, second-instance
+and activate paths honour the same flag.
+
+See `AGENTS.md` for workspace rules and `STYLEGUIDE.md` for UI and copy conventions.
+
 ### Windows x64
 
 `pnpm desktop-next:package:win` builds the per-user NSIS installer. It can run

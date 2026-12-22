@@ -30,6 +30,7 @@ import { LocalRuntimes } from './local-runtimes'
 import { discoverRuntime, windowsGitBash } from './runtime-discovery'
 import { managedRuntimePaths, runtimeDownloadSize, installRuntime } from './runtime-download'
 import { closeDraftWindow, createQuitHandler, hideWindowOnClose, quitPrompt } from './quit'
+import { isBackgroundLaunch, windowShowMode } from './backgroundLaunch'
 import { capabilityPaths, codexHomePath, runtimeHomePath } from './desktop-paths'
 import { LocalCapabilities } from './local-capabilities'
 import {
@@ -910,11 +911,15 @@ const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#
 const windowClose = hideWindowOnClose(() => win?.hide())
 
 function createWindow(): void {
+  const backgroundLaunch = isBackgroundLaunch()
   win = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 760,
     minHeight: 520,
+    // Background (smoke-test) launches paint hidden, then reveal without
+    // activating so scripted runs never interrupt the person at the keyboard.
+    ...(backgroundLaunch ? { show: false } : {}),
     title: 'LinkSense',
     icon: process.platform === 'win32' && app.isPackaged ? undefined : desktopShell?.icon,
     backgroundColor: windowBackground(),
@@ -966,6 +971,11 @@ function createWindow(): void {
     clearSubscribers()
   })
   win.on('focus', () => notifications?.closeAll())
+  if (backgroundLaunch) {
+    win.once('ready-to-show', () => {
+      if (win && !win.isDestroyed()) win.showInactive()
+    })
+  }
   win.webContents.on('did-start-loading', clearSubscribers)
   win.webContents.on('render-process-gone', clearSubscribers)
 
@@ -979,6 +989,10 @@ function createWindow(): void {
 function showWindow(): void {
   if (!win || win.isDestroyed()) createWindow()
   if (win!.isMinimized()) win!.restore()
+  if (windowShowMode() === 'inactive') {
+    win!.showInactive()
+    return
+  }
   win!.show()
   win!.focus()
 }

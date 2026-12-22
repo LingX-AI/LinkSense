@@ -1,0 +1,43 @@
+# LinkSense Desktop Style Guide
+
+The desktop client should feel like a calm, native work surface: the conversation is the center, evidence (files, diffs, artifacts, browser) opens beside it, and chrome stays out of the way. These conventions describe how existing styles in `src/renderer/src/styles.css` are used.
+
+## Visual System
+
+- **Tokens first.** Colors come from the CSS variables defined in `styles.css` (`--bg`, `--bg-sidebar`, `--bg-elevated`, `--bg-hover`, `--bg-selected`, `--border`, `--text`, `--text-secondary`, `--text-tertiary`, `--accent`, `--danger`, `--success`, `--warn`). They alias the shared LinkSense palette (`linksense-tokens.css`) and desktop density variables. Do not introduce raw hex values when a token expresses the role.
+- **Themes.** Support light and dark through `:root[data-theme='light'|'dark']`; never assume one background color. New surfaces must be checked in both themes.
+- **Density.** Respect the compact desktop scale from `shared/desktop-density.css`; spacing steps come from existing patterns rather than one-off pixel values.
+- **Type.** System UI stack with Inter for Latin; sizes stay in the established 12 / 13 / 14 px range for chrome and body. Truncate single-line labels with `title` for the full text.
+
+## Layout
+
+- Three regions: sidebar (tasks/projects), conversation stage, and workbench panel on the right. Settings and secondary pages replace the stage inside the same shell frame.
+- The workbench is non-destructive: switching tabs or hiding the panel never discards drafts, scroll position or running streams. Keep the panel mounted with `[hidden]`.
+- The workbench header carries tabs, document metadata and actions; Escape hides the panel when nothing else handles it.
+- All interactive surfaces need a visible keyboard focus state. Use real `<button>`/`role="tabpanel"` semantics and `aria-label`s instead of clickable `<div>`s.
+
+## States
+
+- **Empty:** one sentence explaining what will appear here and, when useful, the action that creates it (`preview-empty`).
+- **Loading:** inline, non-blocking. Routed screens use a centered quiet label (`page-loading`); the workbench stays hidden while its lazy chunk loads so the conversation does not jump.
+- **Error:** name what survived and offer one concrete recovery action. Window-level crash: *“LinkSense hit an error — your conversations and files are still here. Reload the window to continue.”* Panel/tab crash: *“This panel couldn’t be shown — the rest of the app is still running. Close this panel to keep going.”* Never show dead-end alerts or raw stack traces.
+- **Uncertain delivery:** if a send reply is lost, check the transcript before asking the user to retry; when the outcome cannot be verified, say the delivery status is unknown rather than claiming it failed.
+
+## Copy & Localization
+
+- Every string exists in all six locales: `en-US`, `zh-CN`, `es-ES`, `fr-FR`, `ja-JP`, `pt-BR`. Keys are grouped by surface (`workbench.*`, `renderError.*`, `start.*`).
+- English copy is concise and specific: action labels name the outcome (*Close this panel*, *Reload window*), not *OK* or *Submit*.
+- Avoid exclamation marks, anthropomorphizing, and claims the UI cannot verify. Error copy explains state and next step in one short sentence each.
+- Use interpolation (`{{count}}`) instead of concatenated fragments so translators keep word order.
+
+## Motion
+
+- Transitions are short (roughly 120–200 ms, ease-out) and never delay input. Animate opacity/transform rather than layout properties.
+- Honor `prefers-reduced-motion: reduce`; decorative motion is removed there, state changes remain instant and clear.
+- Streaming and background work should look steady: no layout-shifting banners or bouncing toasts. Reuse the existing subtle working indicators.
+
+## Engineering Conventions
+
+- Pure decision logic (persistence validation, delivery reconciliation, retry policy, window show mode) is extracted into small modules tested with `node:test`.
+- New user preferences use namespaced `linksense.*` keys, validated reads and hydration-gated writes; schema changes bump a version and discard unreadable data without blocking boot.
+- Heavy screens are code-split with `lazyNamed` (retrying dynamic import) behind `Suspense`; errors are contained per surface/tab with `ErrorBoundary`.
