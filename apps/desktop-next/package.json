@@ -25,6 +25,8 @@
     "check": "pnpm typecheck",
     "test": "node --test --experimental-strip-types test/*.test.ts",
     "benchmark:chat": "node scripts/chat-performance-benchmark.mjs",
+    "benchmark:fleet": "node scripts/fleet-performance-benchmark.mjs",
+    "fixtures:shot": "node scripts/component-fixtures.mjs",
     "package:dir": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac dmg zip --publish never",
     "package:win": "pnpm build:win && electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never",
