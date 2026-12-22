@@ -203,7 +203,7 @@ overrides:
   ws@>=8.0.0 <8.23.2: 8.23.2
 
 patchedDependencies:
-  '@deepseek-ai/dsh-acp@0.3.0-rc.4': 5d0af8f2603b2ad3d2412fd2ec400bb3f006f088645151084edfecb4db1463f2
+  '@deepseek-ai/dsh-acp@0.3.0-rc.4': 836f6ac9c277f15efb04bdc28f0ed53f704a3f13b1ac9037415a40c3a32a75dc
 
 importers:
 
@@ -4171,7 +4171,7 @@ snapshots:
   '@deepseek-ai/dsh-acp-app@0.3.0-rc.4(c1f2ddb58194fa49cf8d9dc4a6a67ab1)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
-      '@deepseek-ai/dsh-acp': 0.3.0-rc.4(patch_hash=5d0af8f2603b2ad3d2412fd2ec400bb3f006f088645151084edfecb4db1463f2)(ec7c046ee378a3ede3d30940e6461019)
+      '@deepseek-ai/dsh-acp': 0.3.0-rc.4(patch_hash=836f6ac9c277f15efb04bdc28f0ed53f704a3f13b1ac9037415a40c3a32a75dc)(ec7c046ee378a3ede3d30940e6461019)
       '@deepseek-ai/dsh-cmdline': 0.3.0-rc.4(@deepseek-ai/cordis-plugin-loader@1.2.1)(@deepseek-ai/cordis@4.2.1)
       commander: 15.1.0
     transitivePeerDependencies:
@@ -4185,7 +4185,7 @@ snapshots:
       - '@deepseek-ai/dsh-token-meter'
       - '@deepseek-ai/dsh-user-approval'
 
-  '@deepseek-ai/dsh-acp@0.3.0-rc.4(patch_hash=5d0af8f2603b2ad3d2412fd2ec400bb3f006f088645151084edfecb4db1463f2)(ec7c046ee378a3ede3d30940e6461019)':
+  '@deepseek-ai/dsh-acp@0.3.0-rc.4(patch_hash=836f6ac9c277f15efb04bdc28f0ed53f704a3f13b1ac9037415a40c3a32a75dc)(ec7c046ee378a3ede3d30940e6461019)':
     dependencies:
       '@agentclientprotocol/sdk': 1.4.0(zod@4.6.6)
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)

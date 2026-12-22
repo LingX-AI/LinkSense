@@ -151,6 +151,22 @@ export function readDshContextUsage(value: unknown): Extract<HarnessTurnEvent, {
   return update ? { type: "context-usage", usedTokens: update.used, modelContextWindow: update.size } : null;
 }
 
+const dshCompactionUpdateSchema = z.object({
+  sessionUpdate: z.literal("session_info_update"),
+  _meta: z.object({
+    linksense: z.object({
+      contextCompacted: z.object({ id: z.string().min(1) }),
+    }),
+  }),
+});
+
+export function readDshCompaction(value: unknown): Extract<HarnessTurnEvent, { type: "compaction" }> | null {
+  const update = dshCompactionUpdateSchema.safeParse(value).data;
+  return update
+    ? { type: "compaction", toolCallId: `dsh-compaction-${update._meta.linksense.contextCompacted.id}` }
+    : null;
+}
+
 // The ACP adapter still speaks V1. Keep that protocol inside the DSH integration.
 export async function openDshTurn(input: OpenDshSessionInput) {
   const approval = input.approveTool && await serveToolApproval(input.approveTool, input.signal);
@@ -181,12 +197,15 @@ export async function openDshTurn(input: OpenDshSessionInput) {
               case "tool-result":
                 emit({ ...part, isError: part.isError === true });
                 break;
-              case "raw":
+              case "raw": {
+                const compaction = readDshCompaction(part.rawValue);
+                if (compaction) emit(compaction);
                 if (approval) {
                   const contextUsage = readDshContextUsage(part.rawValue);
                   if (contextUsage) emit(contextUsage);
                 }
                 break;
+              }
               case "finish-step":
                 if (approval) emit({
                   type: "usage",

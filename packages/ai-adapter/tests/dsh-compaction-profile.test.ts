@@ -4,7 +4,7 @@ import { modelAutoCompactContextRatio } from "@linksense/shared";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { toolProfile } from "../src/dsh-session.js";
+import { readDshCompaction, toolProfile } from "../src/dsh-session.js";
 
 const profileSchema = z.array(z.object({
   insert: z.array(z.object({
@@ -79,4 +79,20 @@ it("omits DSH compaction plugins when the window cannot fit the output reserve",
 it("does not mount DSH compaction plugins without desktop token metering", () => {
   const rows = profile(false, 200_000);
   expect(rows.some(row => row.name.includes("compaction"))).toBe(false);
+});
+
+it("reads DSH compaction updates from ACP session info metadata", () => {
+  expect(readDshCompaction({
+    sessionUpdate: "session_info_update",
+    _meta: { linksense: { contextCompacted: { id: "compact-1" } } },
+  })).toEqual({ type: "compaction", toolCallId: "dsh-compaction-compact-1" });
+  expect(readDshCompaction({
+    sessionUpdate: "usage_update",
+    used: 10,
+    size: 100,
+  })).toBeNull();
+  expect(readDshCompaction({
+    sessionUpdate: "session_info_update",
+    _meta: { linksense: { contextCompacted: { id: "" } } },
+  })).toBeNull();
 });
