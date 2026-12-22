@@ -56,7 +56,7 @@ export function useKnowledgeCitations(): readonly CitationForMarkdown[] {
   return useContext(KnowledgeCitationContext).citations
 }
 
-export { remarkKnowledgeCitations } from './knowledgeCitationMarkdown'
+export { knowledgeCitationRemarkPlugin, remarkKnowledgeCitations } from './knowledgeCitationMarkdown'
 
 interface ProjectFileReferenceContextValue {
   taskId: string

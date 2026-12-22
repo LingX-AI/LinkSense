@@ -29,7 +29,7 @@ import {
   toAttachment,
   type AttachmentDraft,
 } from './attachmentDrafts'
-import { AssistantRichOutputContext, markdownComponents, remarkKnowledgeCitations, useKnowledgeCitations } from './MarkdownBlocks'
+import { AssistantRichOutputContext, knowledgeCitationRemarkPlugin, markdownComponents, useKnowledgeCitations } from './MarkdownBlocks'
 import { RichOutputResourcePreview } from './RichOutput'
 import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
@@ -874,7 +874,7 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, o
 const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false }: { text: string; partial?: boolean }) {
   const citations = useKnowledgeCitations()
   const remarkPlugins = useMemo(
-    () => citations.length ? [remarkGfm, remarkKnowledgeCitations(citations)] : MARKDOWN_REMARK_PLUGINS,
+    () => citations.length ? [remarkGfm, knowledgeCitationRemarkPlugin(citations)] : MARKDOWN_REMARK_PLUGINS,
     [citations],
   )
   if (!text) return null

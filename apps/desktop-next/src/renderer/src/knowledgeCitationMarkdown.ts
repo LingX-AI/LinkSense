@@ -14,6 +14,11 @@ export interface CitationForMarkdown {
   anchors: { after_offset_utf16: number }[]
 }
 
+/** Remark attacher for plugin lists: unified invokes it and then runs the returned transformer. */
+export function knowledgeCitationRemarkPlugin(citations: readonly CitationForMarkdown[]) {
+  return () => remarkKnowledgeCitations(citations)
+}
+
 export function remarkKnowledgeCitations(citations: readonly CitationForMarkdown[]) {
   const numbers = new Set(citations.map(citation => citation.citation_no))
   return (tree: MarkdownParent) => {
