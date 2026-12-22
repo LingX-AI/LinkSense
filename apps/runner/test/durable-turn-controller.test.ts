@@ -476,6 +476,7 @@ describe("durable production turn controller", () => {
           event.eventType === "conversation.status.changed" &&
           (event.payload as { turn_status?: unknown }).turn_status === "completed");
         expect(terminal).toBeDefined();
+        expect(recoveryAdvance).toHaveBeenCalledWith(sessionId, { phase: "idle" });
       }, { timeout: 5_000 });
 
       expect(claimBinding).toHaveBeenCalledWith(expect.objectContaining({
