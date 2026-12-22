@@ -34,35 +34,53 @@ let browserUrl
 let browserAgent = ''
 let navigationSent = false
 const server = createServer((req, res) => {
-  req.resume()
   if (req.method === 'GET' && req.url === '/browser-check') {
+    req.resume()
     browserAgent = req.headers['user-agent'] ?? ''
     res.writeHead(200, { 'Content-Type': 'text/html' })
     res.end('<title>Browser check</title><h1>Fixture page</h1>')
     return
   }
   if (req.method !== 'POST' || req.url !== '/v1/responses') {
+    req.resume()
     res.writeHead(404).end()
     return
   }
-  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-  if (!navigationSent) {
-    navigationSent = true
-    res.end(sseBrowserNavigation(browserUrl))
-    return
-  }
-  res.end(sseResponse('installed-reply-' + ++requests))
+  let body = ''
+  req.on('data', chunk => { body += chunk })
+  req.on('end', () => {
+    // The restored task may request a next-step suggestion after a turn. Answer
+    // it without counting it as a user turn or consuming the browser navigation.
+    if (body.includes('Suggest the single most useful next action')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end(sseResponse('Review the next step'))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (!navigationSent) {
+      navigationSent = true
+      res.end(sseBrowserNavigation(browserUrl))
+      return
+    }
+    res.end(sseResponse('installed-reply-' + ++requests))
+  })
 })
 
 let app
 const errors = []
-async function launch() {
+async function launch({ restored = false } = {}) {
   app = await _electron.launch({ executablePath, args: [], env, timeout: 60_000 })
   const page = await app.firstWindow()
   page.on('pageerror', e => errors.push(e.name))
   assert.equal(await app.evaluate(({ app }) => app.isPackaged), true)
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
-  await page.locator('.task-welcome').waitFor({ timeout: 30_000 })
+  if (restored) {
+    // Session recovery restores the last local task instead of showing the welcome state.
+    await page.locator('.composer-area .composer-command-input [role="textbox"]').waitFor({ timeout: 30_000 })
+    assert.equal(await page.locator('.task-welcome').count(), 0)
+  } else {
+    await page.locator('.task-welcome').waitFor({ timeout: 30_000 })
+  }
   return page
 }
 
@@ -255,7 +273,9 @@ try {
   console.log('Downloaded Codex opened the fixture in the built-in browser and completed the first turn')
   await closeSmokeApp(app)
   app = null
-  const reopened = await launch()
+  const reopened = await launch({ restored: true })
+  assert.equal(await reopened.evaluate(() => window.linksense.sessionRecoveryStatus()
+    .then(status => status?.lastActiveTaskId)), task.id)
   assert.equal((await inventory(reopened)).find(item => item.id === 'codex').runtime.source, 'managed')
   await send(reopened, task.id, 2)
   assert.deepEqual(errors, [])
