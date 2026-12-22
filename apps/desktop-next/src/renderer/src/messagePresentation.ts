@@ -82,6 +82,13 @@ export function latestLiveToolId(parts: Part[], streaming: boolean): string | nu
   return null
 }
 
+/** Latest non-empty line of live reasoning for the collapsed status preview. */
+export function latestReasoningLine(text: string): string {
+  const trimmed = text.trimEnd()
+  const line = trimmed.slice(trimmed.lastIndexOf('\n') + 1).trim()
+  return line
+}
+
 /** Codex Desktop surfaces only the current reasoning summary as transient activity text. */
 export function latestLiveReasoning(parts: Part[], streaming: boolean): WorkStatusPart | null {
   if (!streaming) return null

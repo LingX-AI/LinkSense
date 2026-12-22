@@ -1640,6 +1640,10 @@ export const ptBR: Messages = {
     thread: {
       jumpLatestMessage: 'Ir para a mensagem mais recente',
       jumpLatest: 'Ir para o fim',
+      navLabel: 'Navegação de mensagens',
+      toTop: 'Ir para a primeira mensagem',
+      previousUserMessage: 'Mensagem anterior do usuário',
+      nextUserMessage: 'Próxima mensagem do usuário',
     },
     message: {
       copyMessage: 'Copiar mensagem',

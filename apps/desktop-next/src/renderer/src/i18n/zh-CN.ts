@@ -1617,6 +1617,10 @@ export const zhCN: Messages = {
     thread: {
       jumpLatestMessage: '跳到最新消息',
       jumpLatest: '跳到最新',
+      navLabel: '消息导航',
+      toTop: '跳到第一条消息',
+      previousUserMessage: '上一条用户消息',
+      nextUserMessage: '下一条用户消息',
     },
     message: {
       copyMessage: '复制消息',

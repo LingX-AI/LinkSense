@@ -1,10 +1,11 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ElicitationRequest, ElicitationResponse } from '../../shared/protocol'
 import { IconHand } from './icons'
 import { elicitationFields } from './elicitationPresentation'
 import { pendingRequestPresentation } from './pendingRequestPresentation'
 import { ApprovalFailure } from './ApprovalFailure'
+import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 
 type FormValue = string | number | boolean | string[]
@@ -20,6 +21,12 @@ export function ElicitationCard({
 }) {
   const { t } = useTranslation()
   const id = useId()
+  const armed = usePointerArmed()
+  const blockUnarmedPointer = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!blocksApprovalPointerClick(armed, event.detail)) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
   const inFlight = useRef(false)
@@ -93,7 +100,8 @@ export function ElicitationCard({
     }
     return (
       <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}
-        aria-describedby={`${id}-status`} data-request-kind={pendingView.kind}>
+        aria-describedby={`${id}-status`} data-request-kind={pendingView.kind}
+        onClickCapture={blockUnarmedPointer}>
         <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
         <div className="permission-head">
           <IconHand size={15} />
@@ -131,6 +139,7 @@ export function ElicitationCard({
       aria-describedby={`${id}-status`}
       aria-busy={pending}
       data-request-kind={pendingView.kind}
+      onClickCapture={blockUnarmedPointer}
       onSubmit={(event) => {
         event.preventDefault()
         if (!missingRequired) submit()

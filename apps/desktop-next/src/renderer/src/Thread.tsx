@@ -36,7 +36,9 @@ import type { DraftQuote } from './promptQuotes'
 import type { Part } from '../../shared/protocol'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
 import { IconArrowDown, IconArrowUp } from './icons'
+import { ChevronDown, ChevronUp, ChevronsDown, ChevronsUp } from 'lucide-react'
 import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threadWindow'
+import { adjacentUserMessageIndex } from './threadNavigation'
 import './threadWindow.css'
 
 const ThreadMessage = memo(MessageItem)
@@ -176,7 +178,12 @@ export function Thread({
   const pending = useRef<ThreadPosition | undefined>(savedScrollTop)
   const restoreTimer = useRef<number | undefined>(undefined)
   const [showJump, setShowJump] = useState(false)
+  const [visibleIndex, setVisibleIndex] = useState(() => Math.max(0, messages.length - 1))
+  const [navVisible, setNavVisible] = useState(false)
+  const [keyboardNavigation, setKeyboardNavigation] = useState(false)
+  const navTimer = useRef<number | null>(null)
   const [pages, setPages] = useState(() => new Set(savedScrollTop ? [savedScrollTop.firstId, savedScrollTop.id] : []))
+  const scrollFrame = useRef<number | null>(null)
 
   const { rows } = useMemo(() => {
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
@@ -251,8 +258,12 @@ export function Thread({
     if (pending.current) return
     stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
     setShowJump(!stick.current)
-    const position = stick.current ? undefined : readPosition(scroller)
-    onRememberScroll?.(position ?? null)
+    const position = !stick.current || userScroll ? readPosition(scroller) : undefined
+    if (position) {
+      const index = messages.findIndex(message => message.id === position.id)
+      if (index >= 0) setVisibleIndex(current => current === index ? current : index)
+    }
+    onRememberScroll?.(stick.current ? null : position ?? null)
     const gap = rows[0]?.gap
     if (userScroll && position && gap && upward && scroller.scrollTop < 80) {
       reveal(gap.loadId, position)
@@ -294,6 +305,10 @@ export function Thread({
   useEffect(() => () => {
     window.clearTimeout(restoreTimer.current)
     restoreTimer.current = undefined
+    window.clearTimeout(navTimer.current ?? undefined)
+    navTimer.current = null
+    if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current)
+    scrollFrame.current = null
   }, [])
 
   // The observer below handles height changes. Don't force a layout for each token.
@@ -309,8 +324,18 @@ export function Thread({
     }
     positioned.current = true
     previousCount.current = count
+    if (stick.current) setVisibleIndex(count - 1)
     place()
   }, [count, tailId, newTurn, waiting, pages, visible, releaseAnchor])
+
+  useEffect(() => {
+    if (keyboardNavigation) return
+    const enableForKeyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') setKeyboardNavigation(true)
+    }
+    window.addEventListener('keydown', enableForKeyboard, true)
+    return () => window.removeEventListener('keydown', enableForKeyboard, true)
+  }, [keyboardNavigation])
 
   const hasContent = messages.length > 0 || !!footerContent
   useLayoutEffect(() => {
@@ -323,6 +348,36 @@ export function Thread({
     return () => observer.disconnect()
   }, [hasContent, visible])
 
+  const showNavSoon = () => {
+    window.clearTimeout(navTimer.current ?? undefined)
+    navTimer.current = null
+    setNavVisible(true)
+  }
+  const hideNavSoon = () => {
+    window.clearTimeout(navTimer.current ?? undefined)
+    navTimer.current = window.setTimeout(() => {
+      navTimer.current = null
+      setNavVisible(false)
+    }, 2000)
+  }
+  const jumpToMessage = (index: number) => {
+    const target = messages[index]
+    if (!target) return
+    const first = rows[0] ? messages[rows[0].index] : target
+    reveal(target.id, { firstId: first.id, id: target.id, offset: 0 })
+    setNavVisible(true)
+  }
+  const jumpToTail = () => {
+    const el = ref.current
+    if (!el) return
+    releaseAnchor()
+    stick.current = true
+    el.scrollTop = el.scrollHeight
+    onRememberScroll?.(null)
+    setShowJump(false)
+  }
+  const previousUserIndex = adjacentUserMessageIndex(messages, visibleIndex, -1)
+  const nextUserIndex = adjacentUserMessageIndex(messages, visibleIndex, 1)
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id
 
   return (
@@ -337,7 +392,14 @@ export function Thread({
         onTouchStart={releaseAnchor}
         onPointerDown={releaseAnchor}
         onKeyDown={releaseAnchor}
-        onScroll={event => measure(event.currentTarget, true)}
+        onScroll={event => {
+          if (scrollFrame.current !== null) return
+          const scroller = event.currentTarget
+          scrollFrame.current = window.requestAnimationFrame(() => {
+            scrollFrame.current = null
+            measure(scroller, true)
+          })
+        }}
       >
         {messages.length === 0 && !footerContent ? (
           empty
@@ -389,6 +451,7 @@ export function Thread({
                       reviewScope={reviewScope}
                       hiddenDevServerIds={backgroundDevServerIds}
                       onAddReview={onAddReview}
+                      revealActions={keyboardNavigation}
                       {...actions}
                     />
                   </div>
@@ -430,19 +493,62 @@ export function Thread({
           className="jump-latest"
           aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
           title={t('chat.thread.jumpLatest')}
-          onClick={() => {
-            const el = ref.current
-            if (!el) return
-            releaseAnchor()
-            stick.current = true
-            el.scrollTop = el.scrollHeight
-            onRememberScroll?.(null)
-            setShowJump(false)
-          }}
+          onClick={jumpToTail}
         >
           <IconArrowDown size={20} />
           {(waiting || busy) && <span>{waiting ? waitingLabel : t('transcript.progress')}</span>}
         </button>
+      )}
+      {messages.length > 0 && (
+        <nav
+          className={`thread-nav${navVisible ? ' is-visible' : ''}`}
+          aria-label={t('chat.thread.navLabel')}
+          onMouseEnter={showNavSoon}
+          onMouseLeave={hideNavSoon}
+          onFocusCapture={showNavSoon}
+          onBlurCapture={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNavVisible(false)
+          }}
+        >
+          <button
+            type="button"
+            className="thread-nav-button"
+            aria-label={t('chat.thread.toTop')}
+            title={t('chat.thread.toTop')}
+            onClick={() => jumpToMessage(0)}
+          >
+            <ChevronsUp size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="thread-nav-button"
+            aria-label={t('chat.thread.previousUserMessage')}
+            title={t('chat.thread.previousUserMessage')}
+            disabled={previousUserIndex === null}
+            onClick={() => { if (previousUserIndex !== null) jumpToMessage(previousUserIndex) }}
+          >
+            <ChevronUp size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="thread-nav-button"
+            aria-label={t('chat.thread.nextUserMessage')}
+            title={t('chat.thread.nextUserMessage')}
+            disabled={nextUserIndex === null}
+            onClick={() => { if (nextUserIndex !== null) jumpToMessage(nextUserIndex) }}
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="thread-nav-button"
+            aria-label={t('chat.thread.jumpLatestMessage')}
+            title={t('chat.thread.jumpLatest')}
+            onClick={jumpToTail}
+          >
+            <ChevronsDown size={16} aria-hidden="true" />
+          </button>
+        </nav>
       )}
     </div>
   )

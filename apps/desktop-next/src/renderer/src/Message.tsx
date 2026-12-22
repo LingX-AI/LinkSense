@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -68,6 +69,7 @@ import {
   isContextCompaction,
   latestActiveToolId,
   latestLiveReasoning,
+  latestReasoningLine,
   latestLiveToolId,
   liveActivityLabel,
   partitionAssistantParts,
@@ -128,11 +130,21 @@ interface Props {
   reviewScope?: string
   hiddenDevServerIds?: ReadonlySet<string>
   extraActions?: ReactNode
+  revealActions?: boolean
 }
 
 type TextPart = Extract<Part, { type: 'text' }>
 type ImagePart = Extract<Part, { type: 'image' }>
 type FilePart = Extract<Part, { type: 'file' }>
+
+const EMPTY_CITATIONS: readonly PublicKnowledgeCitation[] = []
+const EMPTY_CLOUD_FILES: readonly LinkSenseCloudFile[] = []
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
+const MARKDOWN_NO_REHYPE: [] = []
+const MARKDOWN_REHYPE = [rehypeHighlight]
+const PARTIAL_PRE = ({ children }: { children?: ReactNode }) => <pre>{children}</pre>
+// Syntax highlighting and diagram generation wait until the block is stable.
+const partialMarkdown = { ...markdownComponents, pre: PARTIAL_PRE }
 
 function ResultFile({ name, fileName, title, size, onOpen }: {
   name: string
@@ -192,10 +204,29 @@ export function MessageItem({
   reviewScope,
   hiddenDevServerIds,
   extraActions,
+  revealActions = false,
 }: Props) {
   const { t } = useTranslation()
+  const [actionsReady, setActionsReady] = useState(false)
   // Parts arrive by index and can be sparse for a moment.
-  const parts = message.parts.filter((p): p is Part => Boolean(p))
+  const parts = useMemo(() => message.parts.filter((p): p is Part => Boolean(p)), [message.parts])
+  const streaming = message.status === 'streaming'
+  const citations = message.knowledge_citations ?? EMPTY_CITATIONS
+  const citationsByNumber = useMemo(() => new Map(citations.map(citation => [citation.citation_no, citation])), [citations])
+  const renderCitation = useCallback((number: number): ReactNode => {
+    const citation = citationsByNumber.get(number)
+    if (!citation) return <span className="rich-output-citation">{number}</span>
+    return (
+      <button
+        type="button"
+        className="knowledge-citation-badge"
+        title={`${citation.summary.knowledge_base_name} · ${citation.summary.document_name}`}
+        onClick={() => onOpenCitation?.(citation)}
+      >
+        {number}
+      </button>
+    )
+  }, [citationsByNumber, onOpenCitation])
 
   if (message.role === 'user') {
     const text = parts
@@ -206,8 +237,10 @@ export function MessageItem({
     const files = parts.filter((p): p is FilePart => p.type === 'file')
     const cloudFiles = cloudFilesFromParts(parts, 'cloud.attachment')
     const prompt = readPromptQuotes(text)
+    const userHasActions = Boolean(text) || !hideMessageActions
+    const actionsMounted = actionsReady || revealActions
     return (
-      <div className="msg msg-user">
+      <div className="msg msg-user" onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
         <div className={`msg-user-content${editing ? ' is-editing' : ''}`}>
           {editing ? (
             <InlineMessageEditor
@@ -276,11 +309,11 @@ export function MessageItem({
                     cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile} />
                 </div>}
               </div>
-              <div className="msg-actions msg-user-actions">
-                {text && (
+              <div className={`msg-actions msg-user-actions${!actionsMounted && userHasActions ? ' is-lazy' : ''}`}>
+                {actionsMounted && text && (
                   <CopyAction text={text} label={t('chat.message.copyMessage')} />
                 )}
-                {!hideMessageActions && (
+                {actionsMounted && !hideMessageActions && (
                   <button
                     type="button"
                     className="msg-action"
@@ -304,23 +337,6 @@ export function MessageItem({
     )
   }
 
-  const citations = message.knowledge_citations ?? []
-  const citationsByNumber = new Map(citations.map(citation => [citation.citation_no, citation]))
-  const renderCitation = (number: number): ReactNode => {
-    const citation = citationsByNumber.get(number)
-    if (!citation) return <span className="rich-output-citation">{number}</span>
-    return (
-      <button
-        type="button"
-        className="knowledge-citation-badge"
-        title={`${citation.summary.knowledge_base_name} · ${citation.summary.document_name}`}
-        onClick={() => onOpenCitation?.(citation)}
-      >
-        {number}
-      </button>
-    )
-  }
-  const streaming = message.status === 'streaming'
   const { workParts, visibleParts } = partitionAssistantParts(parts, streaming)
   const renderedParts = hiddenDevServerIds
     ? visibleParts.filter(part => {
@@ -338,25 +354,28 @@ export function MessageItem({
         : message.stop_reason === 'refusal' ? t('transcript.declined') : null
   const showThinking = shouldShowThinking(parts, streaming)
   const activeToolId = latestLiveToolId(parts, streaming)
-  const copyableText = visibleParts
+  const copyableText = streaming ? '' : visibleParts
     .filter((part): part is TextPart => part.type === 'text')
     .map((part) => part.text)
     .join('\n\n')
   const artifacts = fileOutputsFromParts(parts)
   const cloudArtifacts = cloudFilesFromParts(parts, 'cloud.artifact')
+  const richOutputFiles = cloudArtifacts.length ? cloudArtifacts : EMPTY_CLOUD_FILES
   const cloudImageArtifacts = cloudArtifacts.filter(file => file.mime_type?.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|svg)$/iu.test(file.filename))
-  const changes = changeGroups(messageFileEdits(message))
+  const changes = streaming ? [] : changeGroups(messageFileEdits(message))
   const changedPaths = changes.flatMap(({ edits }) =>
     edits.flatMap(edit => edit.previousPath ? [edit.path, edit.previousPath] : [edit.path]))
   const visibleArtifacts = withoutChangedFileOutputs(artifacts, changedPaths)
+  const partIndexes = new Map<Part, number>()
+  parts.forEach((part, index) => partIndexes.set(part, index))
   return (
     <AssistantRichOutputContext
-      files={cloudArtifacts}
+      files={richOutputFiles}
       onOpenFile={onOpenCloudFile}
       renderCitation={renderCitation}
       citations={citations}
     >
-      <div className={`msg msg-assistant status-${message.status}`}>
+      <div className={`msg msg-assistant status-${message.status}`} onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
         <div className="msg-body">
         {showWorkStatus && (
           <WorkDetails
@@ -370,7 +389,7 @@ export function MessageItem({
           />
         )}
         {renderedParts.map((part, index) => {
-          const originalIndex = parts.indexOf(part)
+          const originalIndex = partIndexes.get(part) ?? -1
           const key = part.type === 'tool_call' ? `tool:${part.id}` : `${part.type}:${originalIndex}`
           return (
             <PartView
@@ -453,7 +472,7 @@ export function MessageItem({
                 {output && <OutputCount output={output} />}
               </span>
             )}
-            <div className="msg-actions">
+            {(latest || actionsReady || revealActions || extraActions) && <div className="msg-actions">
               {copyableText && (
                 <CopyAction text={copyableText} label={t('chat.message.copyResponse')} />
               )}
@@ -500,7 +519,7 @@ export function MessageItem({
                   <RotateCwIcon size={14} />
                 </button>
               )}
-            </div>
+            </div>}
           </div>
         )}
         </div>
@@ -852,20 +871,18 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, o
   }
 }
 
-// Syntax highlighting and diagram generation wait until the block is stable.
-const partialMarkdown = {
-  ...markdownComponents,
-  pre: ({ children }: { children?: ReactNode }) => <pre>{children}</pre>,
-}
-
 const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false }: { text: string; partial?: boolean }) {
   const citations = useKnowledgeCitations()
+  const remarkPlugins = useMemo(
+    () => citations.length ? [remarkGfm, remarkKnowledgeCitations(citations)] : MARKDOWN_REMARK_PLUGINS,
+    [citations],
+  )
   if (!text) return null
   return (
     <Markdown
       urlTransform={markdownUrlTransform}
-      remarkPlugins={[remarkGfm, ...(citations.length ? [remarkKnowledgeCitations(citations)] : [])]}
-      rehypePlugins={partial ? [] : [rehypeHighlight]}
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={partial ? MARKDOWN_NO_REHYPE : MARKDOWN_REHYPE}
       components={partial ? partialMarkdown : markdownComponents}
     >
       {text}
@@ -943,7 +960,7 @@ function ThinkingOrb() {
   )
 }
 
-function WorkStatus({
+const WorkStatus = memo(function WorkStatus({
   part,
   active,
   contentId,
@@ -960,12 +977,12 @@ function WorkStatus({
       role={active ? 'status' : undefined}
       aria-live={active ? 'polite' : undefined}
     >
-      <Markdown urlTransform={markdownUrlTransform} remarkPlugins={[remarkGfm]} components={markdownComponents}>
+      <Markdown urlTransform={markdownUrlTransform} remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={markdownComponents}>
         {part.text}
       </Markdown>
     </div>
   )
-}
+})
 
 /** Tool output is shown verbatim in a monospace box; a wrapping code fence is noise. */
 function unfence(text: string): string {
@@ -1211,8 +1228,10 @@ function WorkDetails({
   const { t } = useTranslation()
   const streaming = message.status === 'streaming'
   const [liveDuration, setLiveDuration] = useState(() => elapsedSince(message.created_at))
-  const [expanded, setExpanded] = useState<boolean | null>(null)
-  const open = expanded ?? active
+  const [expanded, setExpanded] = useState(false)
+  // Streaming work starts collapsed so the live reasoning preview stays one line;
+  // expanding is remembered for the rest of this turn.
+  const open = expanded
 
   useEffect(() => {
     if (!streaming) return
@@ -1223,10 +1242,14 @@ function WorkDetails({
   }, [message.created_at, streaming])
 
   const duration = streaming ? liveDuration : message.duration_ms
-  const timeline = buildWorkTimeline(parts, t)
+  const timeline = useMemo(() => buildWorkTimeline(parts, t), [parts, t])
   const activeToolId = latestLiveToolId(parts, active && !waiting)
   const liveReasoning = latestLiveReasoning(parts, active && !waiting)
-  const failed = parts.filter(part => part.type === 'tool_call' && part.status === 'failed').length
+  const reasoningPreview = liveReasoning && !open ? latestReasoningLine(liveReasoning.text) : ''
+  const failed = useMemo(
+    () => parts.filter(part => part.type === 'tool_call' && part.status === 'failed').length,
+    [parts],
+  )
   const summary = !streaming ? summarizeWorkDetails(duration, false, t)
     : waiting ? t('transcript.waiting')
       : thinking || liveReasoning || output?.kind === 'thinking' ? t('chat.message.thinking')
@@ -1236,6 +1259,7 @@ function WorkDetails({
       {streaming && !waiting ? <ThinkingOrb />
         : waiting ? <CirclePauseIcon size={16} aria-hidden="true" /> : null}
       <span role={timeline.length === 0 && streaming ? 'status' : undefined}>{summary}</span>
+      {reasoningPreview && <span className="work-details-preview">{reasoningPreview}</span>}
       {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
       {output && <OutputCount output={output} />}
       {!open && failed > 0 && (
@@ -1244,11 +1268,10 @@ function WorkDetails({
     </>
   )
 
-  if (timeline.length === 0) {
+  if (timeline.length === 0 && !liveReasoning) {
     return (
       <div className="work-details work-details-static">
         <div className="work-details-summary">{title}</div>
-        {liveReasoning && <WorkStatus part={liveReasoning} active />}
       </div>
     )
   }

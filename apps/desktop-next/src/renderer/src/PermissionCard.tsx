@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState } from 'react'
+import { memo, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PermissionDetails, PermissionRequest } from '../../shared/protocol'
 import { IconFile, IconHand, IconTerminal } from './icons'
@@ -8,6 +8,7 @@ import { ComputerApprovalAccess } from './ComputerAccess'
 import { useComputerAccess } from './useComputerAccess'
 import { computerPermissionReady } from '../../shared/computer-permissions'
 import { ApprovalFailure } from './ApprovalFailure'
+import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 
 // Approval payloads can contain a large patch. Only materialize expanded previews.
@@ -41,6 +42,12 @@ export function PermissionCard({ request, agentName, onChoose }: {
   onChoose: (optionId: string | null) => Promise<boolean>
 }) {
   const { t } = useTranslation()
+  const armed = usePointerArmed()
+  const blockUnarmedPointer = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!blocksApprovalPointerClick(armed, event.detail)) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
   const model = useMemo(() => permissionPresentation(request, t), [request, t])
   const pendingView = useMemo(
     () => pendingRequestPresentation({ kind: 'permission', request }, t, { category: model.category }),
@@ -88,6 +95,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
   return (
     <form className="permission permission-approval" aria-busy={pending} aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-status`}
+      onClickCapture={blockUnarmedPointer}
       onSubmit={event => { event.preventDefault(); if (valid && !pending) choose(selected) }}
       onKeyDown={event => {
         // Scoped to this card: typing in the composer must not authorize a request.

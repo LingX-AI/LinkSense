@@ -1641,6 +1641,10 @@ export const esES: Messages = {
     thread: {
       jumpLatestMessage: 'Ir al mensaje más reciente',
       jumpLatest: 'Ir al final',
+      navLabel: 'Navegación de mensajes',
+      toTop: 'Ir al primer mensaje',
+      previousUserMessage: 'Mensaje anterior del usuario',
+      nextUserMessage: 'Mensaje siguiente del usuario',
     },
     message: {
       copyMessage: 'Copiar mensaje',

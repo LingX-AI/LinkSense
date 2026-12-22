@@ -1630,6 +1630,10 @@ export const enUS = {
     thread: {
       jumpLatestMessage: 'Jump to latest message',
       jumpLatest: 'Jump to latest',
+      navLabel: 'Message navigation',
+      toTop: 'Jump to first message',
+      previousUserMessage: 'Previous user message',
+      nextUserMessage: 'Next user message',
     },
     message: {
       copyMessage: 'Copy message',

@@ -3013,6 +3013,45 @@ body.workbench-resize-active * {
   align-items: center;
   justify-content: center;
 }
+.thread-nav {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  transform: translate(6px, -50%);
+  transition: opacity .16s ease, transform .16s ease;
+}
+.thread-nav.is-visible,
+.thread-nav:focus-within {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.thread-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+}
+.thread-nav-button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.thread-nav-button:disabled { opacity: .35; }
+@media (prefers-reduced-motion: reduce) {
+  .thread-nav { transition: none; }
+}
 .jump-latest {
   position: absolute;
   z-index: 5;
@@ -3301,6 +3340,7 @@ body.workbench-resize-active * {
   pointer-events: none;
 }
 .msg-actions:empty { display: none; }
+.msg-actions.is-lazy { display: flex; min-height: 28px; }
 .msg-body > :is(.msg-actions, .msg-response-footer) { margin-top: -3px; }
 .msg-response-footer {
   display: flex;
@@ -4182,6 +4222,15 @@ body.workbench-resize-active * {
 .tool-row:not(:disabled):is(:hover, :focus-visible),
 .tool-activity-row:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-hover); }
 .work-timer { padding-inline-start: 2px; }
+.work-details-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
 .tool:not(.tool-failed) .tool-status-label { color: var(--text-secondary); }
 .work-details-toggle:is(:hover, :focus-visible),
 .tool-activity-row:not(:disabled):is(:hover, :focus-visible),
@@ -6836,6 +6885,7 @@ body.workbench-resize-active * {
 .rich-output-text-fallback { margin-top: 9px; color: var(--text-secondary); font-size: 12px; }
 .markdown-html-block { position: relative; margin: 12px 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
 .markdown-html-block iframe { display: block; width: 100%; min-height: 320px; border: 0; background: #fff; }
+.markdown-html-placeholder { min-height: 320px; }
 .markdown-html-block pre { margin: 0; padding: 12px; max-height: 420px; overflow: auto; white-space: pre-wrap; }
 .markdown-html-actions { display: flex; justify-content: flex-end; gap: 4px; padding: 5px; border-bottom: 1px solid var(--desktop-divider); }
 .message-selected-resources { display: flex; flex-wrap: wrap; gap: 5px; }

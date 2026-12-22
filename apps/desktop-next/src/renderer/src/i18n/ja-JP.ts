@@ -1642,6 +1642,10 @@ export const jaJP: Messages = {
     thread: {
       jumpLatestMessage: '最新のメッセージへ移動',
       jumpLatest: '最新へ移動',
+      navLabel: 'メッセージのナビゲーション',
+      toTop: '最初のメッセージへ移動',
+      previousUserMessage: '前のユーザーメッセージ',
+      nextUserMessage: '次のユーザーメッセージ',
     },
     message: {
       copyMessage: 'メッセージをコピー',

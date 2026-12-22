@@ -14,6 +14,7 @@ import {
   initialStreamingText,
   latestActiveToolId,
   latestLiveReasoning,
+  latestReasoningLine,
   latestLiveToolId,
   liveActivityLabel,
   partitionAssistantParts,
@@ -604,4 +605,11 @@ test('a terminal error remains visible even if provider events follow it', () =>
   const error: Part = { type: 'error', message: 'Stopped' }
   const command = tool('file', 'failed')
   assert.deepEqual(partitionAssistantParts([error, command], false), { workParts: [command], visibleParts: [error] })
+})
+
+
+test('collapsed reasoning preview keeps only the latest non-empty line', () => {
+  assert.equal(latestReasoningLine('first line\n  second line  \n'), 'second line')
+  assert.equal(latestReasoningLine('single line'), 'single line')
+  assert.equal(latestReasoningLine('   \n\n'), '')
 })
