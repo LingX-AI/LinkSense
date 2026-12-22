@@ -1618,7 +1618,14 @@ async function applyMutation(input: {
   let backup: string | null = null
   if (existing !== null) {
     await mkdir(path.dirname(input.backup), { recursive: true, mode: 0o700 })
-    await rename(input.destination, input.backup)
+    if (input.expectedType === "projection" && existing.isSymbolicLink()) {
+      // Project-quota filesystems can reject moving a legacy symlink into
+      // a directory with a different project ID. Preserve its target for
+      // rollback instead of moving that inode across the quota boundary.
+      await symlink(await readlink(input.destination), input.backup)
+    } else {
+      await rename(input.destination, input.backup)
+    }
     backup = input.backup
   }
   try {
