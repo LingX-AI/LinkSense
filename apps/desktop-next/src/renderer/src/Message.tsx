@@ -18,6 +18,7 @@ import { FailureNotice } from './FailureNotice'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
+import { PlanActivity } from './PlanActivity'
 import { RuntimeActivity } from './RuntimeActivity'
 import thinkingOrb from '../../../../web/src/assets/figma/thinking-orb.webp'
 import thinkingStill from '../../../../web/src/assets/figma/thinking-orb.svg'
@@ -453,6 +454,7 @@ export function MessageItem({
             ))}
           </div>
         )}
+        <PlanActivity parts={parts} />
         <RuntimeActivity parts={parts} />
         {message.status === 'error' && !visibleParts.some(part => part.type === 'error') && (
           <FailureNotice onManageModels={onManageModels} />

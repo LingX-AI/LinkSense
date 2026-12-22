@@ -1823,6 +1823,37 @@ export const frFR: Messages = {
       noActivity: 'Aucune activité secondaire signalée pour le moment.',
       additional_one: 'Activité d’agent supplémentaire ({{count}})',
       additional_other: 'Activité d’agent supplémentaire ({{count}})',
+      activity: {
+        started: 'Démarré',
+        updated: 'Mis à jour',
+        completed: 'Terminé',
+        interrupted: 'Interrompu',
+        failed: 'Échoué',
+      },
+    },
+    plan: {
+      title: 'Plan de tâche',
+      summary: '{{completed}}/{{total}} terminés',
+      status: {
+        pending: 'En attente',
+        inProgress: 'En cours',
+        completed: 'Terminé',
+        unknown: 'Inconnu',
+      },
+    },
+    goal: {
+      regionLabel: 'Objectif de la tâche',
+      label: 'Objectif',
+      status: {
+        active: 'Actif',
+        paused: 'En pause',
+        blocked: 'Bloqué',
+        usageLimited: 'Limite d’utilisation atteinte',
+        budgetLimited: 'Limite de budget atteinte',
+        complete: 'Terminé',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {

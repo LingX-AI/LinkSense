@@ -428,6 +428,7 @@ export class LinkSenseCloudClient {
     return {
       conversation: projectConversation(detail.conversation),
       hasActiveGoal: !!detail.goal && detail.goal.status !== 'complete',
+      goal: detail.goal ?? null,
       messages: detail.messages.map(projectMessage),
       turns: detail.turns.map(projectTurn),
       ...(historyWindow && detail.history ? { history: detail.history } : {}),

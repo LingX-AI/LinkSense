@@ -18,6 +18,7 @@ import {
 import {
   cloudFilePart, cloudFilesFromParts, cloudMentionIndex, cloudMentionResults, cloudMentionResultsFromIndex,
 } from '../src/renderer/src/cloudFilePresentation.ts'
+import { latestPlan } from '../src/renderer/src/runtimePresentation.ts'
 
 test('a manual cloud title survives a delayed naming event and a pre-rename snapshot', () => {
   const stale = runningDetail()
@@ -863,4 +864,133 @@ test('a stopped cloud turn stays stopped after a later turn starts', () => {
   const view = transcriptFromCloud(detail)
   assert.equal(view.messages[0].status, 'cancelled')
   assert.equal(view.messages[1].status, 'done')
+})
+
+
+function goalUpdatedEvent(overrides: { status?: string; objective?: string; updatedAt?: number } = {}): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: 'thread/goal/updated',
+    turn_id: null,
+    payload: {
+      schema_version: 2,
+      source: 'codex_app_server',
+      method: 'thread/goal/updated',
+      params: {
+        threadId: 'thread-native',
+        turnId: null,
+        goal: {
+          threadId: 'thread-native',
+          objective: overrides.objective ?? 'Ship the unified composer',
+          status: overrides.status ?? 'active',
+          tokenBudget: 120_000,
+          tokensUsed: 18_400,
+          timeUsedSeconds: 125,
+          createdAt: 1_785_996_000,
+          updatedAt: overrides.updatedAt ?? 1_785_996_038,
+        },
+      },
+    },
+  })
+}
+
+function goalClearedEvent(): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: 'thread/goal/cleared',
+    turn_id: null,
+    payload: {
+      schema_version: 2,
+      source: 'codex_app_server',
+      method: 'thread/goal/cleared',
+      params: { threadId: 'thread-native' },
+    },
+  })
+}
+
+test('cloud detail and live events surface the thread goal snapshot', () => {
+  const detail = runningDetail()
+  detail.goal = {
+    thread_id: conversationId,
+    objective: 'Ship the unified composer',
+    status: 'active',
+    token_budget: 120_000,
+    tokens_used: 18_400,
+    time_used_seconds: 125,
+    created_at: '2026-12-10T11:00:00.000Z',
+    updated_at: '2026-12-10T12:00:00.000Z',
+  }
+  let view = transcriptFromCloud(detail)
+  assert.deepEqual(view.goal, {
+    objective: 'Ship the unified composer',
+    status: 'active',
+    tokenBudget: 120_000,
+    tokensUsed: 18_400,
+    timeUsedSeconds: 125,
+    updatedAt: '2026-12-10T12:00:00.000Z',
+  })
+  view = applyCloudEvent(view, goalUpdatedEvent({ status: 'paused', updatedAt: 1_785_996_100 }))
+  assert.equal(view.goal?.status, 'paused')
+  assert.equal(view.goal?.objective, 'Ship the unified composer')
+  assert.equal(view.goal?.tokensUsed, 18_400)
+  view = applyCloudEvent(view, goalClearedEvent())
+  assert.equal(view.goal, null)
+  const replayed = transcriptFromCloud({ ...detail, goal: null, events: [goalUpdatedEvent(), goalClearedEvent()] })
+  assert.equal(replayed.goal, null)
+  const restored = transcriptFromCloud({ ...detail, goal: null, events: [goalUpdatedEvent({ status: 'blocked' })] })
+  assert.equal(restored.goal?.status, 'blocked')
+})
+
+function planUpdatedEvent(plan: { step: string; status: 'pending' | 'inProgress' | 'completed' }[]): ConversationEvent {
+  return nativeConversationEventSchema.parse({
+    ...eventBase,
+    event_type: 'turn/plan/updated',
+    payload: {
+      schema_version: 2,
+      source: 'codex_app_server',
+      method: 'turn/plan/updated',
+      params: { threadId: 'thread-native', turnId: 'turn-native', plan },
+    },
+  })
+}
+
+test('cloud native plan snapshots stay one latest checklist across live updates and replay', () => {
+  let view = transcriptFromCloud(runningDetail())
+  view = applyCloudEvent(view, planUpdatedEvent([
+    { step: 'Inspect the composer', status: 'completed' },
+    { step: 'Align cloud controls', status: 'inProgress' },
+  ]))
+  const current = latestPlan(view.messages.flatMap(message => message.parts))
+  assert.deepEqual(current, {
+    entries: [
+      { text: 'Inspect the composer', status: 'completed' },
+      { text: 'Align cloud controls', status: 'inProgress' },
+    ],
+    completed: 1,
+    total: 2,
+  })
+  view = applyCloudEvent(view, planUpdatedEvent([
+    { step: 'Inspect the composer', status: 'completed' },
+    { step: 'Align cloud controls', status: 'completed' },
+    { step: 'Run smoke test', status: 'pending' },
+  ]))
+  const planParts = view.messages.flatMap(message => message.parts).filter(part => part.type === 'event' && part.kind === 'plan')
+  assert.equal(planParts.length, 1)
+  assert.deepEqual(latestPlan(view.messages.flatMap(message => message.parts)), {
+    entries: [
+      { text: 'Inspect the composer', status: 'completed' },
+      { text: 'Align cloud controls', status: 'completed' },
+      { text: 'Run smoke test', status: 'pending' },
+    ],
+    completed: 2,
+    total: 3,
+  })
+  const detail = runningDetail()
+  detail.events.push(planUpdatedEvent([{ step: 'Replay the plan', status: 'completed' }]))
+  const replayed = transcriptFromCloud(detail)
+  assert.deepEqual(latestPlan(replayed.messages.flatMap(message => message.parts)), {
+    entries: [{ text: 'Replay the plan', status: 'completed' }],
+    completed: 1,
+    total: 1,
+  })
 })

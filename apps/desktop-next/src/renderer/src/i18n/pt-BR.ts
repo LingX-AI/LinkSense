@@ -1815,6 +1815,37 @@ export const ptBR: Messages = {
       noActivity: 'Nenhuma atividade secundária informada ainda.',
       additional_one: 'Atividade adicional do agente ({{count}})',
       additional_other: 'Atividade adicional do agente ({{count}})',
+      activity: {
+        started: 'Iniciado',
+        updated: 'Atualizado',
+        completed: 'Concluído',
+        interrupted: 'Interrompido',
+        failed: 'Falhou',
+      },
+    },
+    plan: {
+      title: 'Plano da tarefa',
+      summary: '{{completed}}/{{total}} concluídos',
+      status: {
+        pending: 'Pendente',
+        inProgress: 'Em andamento',
+        completed: 'Concluído',
+        unknown: 'Desconhecido',
+      },
+    },
+    goal: {
+      regionLabel: 'Meta da tarefa',
+      label: 'Meta',
+      status: {
+        active: 'Ativa',
+        paused: 'Pausada',
+        blocked: 'Bloqueada',
+        usageLimited: 'Limite de uso atingido',
+        budgetLimited: 'Limite de orçamento atingido',
+        complete: 'Concluída',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {

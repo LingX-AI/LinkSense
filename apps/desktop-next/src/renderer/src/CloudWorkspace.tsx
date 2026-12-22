@@ -124,6 +124,7 @@ const EMPTY_TRANSCRIPT: CloudTranscript = {
   error: null,
   userInputRequests: [],
   planReviews: [],
+  goal: null,
 }
 const emptyTurns: NonNullable<CloudTranscript['turns']> = []
 
@@ -1634,6 +1635,7 @@ export function CloudWorkspace({
                       savedScrollTop={selectedId ? threadPositions.current.get(selectedId) : undefined}
                       onRememberScroll={rememberThreadScroll}
                       backgroundParts={[]}
+                      goal={transcript.goal}
                       messages={transcript.messages}
                       compacting={cloudContextCompacting(transcript)}
                       activeCloudTurnId={transcript.activeTurnId}

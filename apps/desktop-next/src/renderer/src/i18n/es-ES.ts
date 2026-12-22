@@ -1816,6 +1816,37 @@ export const esES: Messages = {
       noActivity: 'Aún no se ha informado actividad secundaria.',
       additional_one: 'Actividad adicional del agente ({{count}})',
       additional_other: 'Actividad adicional del agente ({{count}})',
+      activity: {
+        started: 'Iniciado',
+        updated: 'Actualizado',
+        completed: 'Completado',
+        interrupted: 'Interrumpido',
+        failed: 'Fallido',
+      },
+    },
+    plan: {
+      title: 'Plan de tarea',
+      summary: '{{completed}}/{{total}} completados',
+      status: {
+        pending: 'Pendiente',
+        inProgress: 'En curso',
+        completed: 'Completado',
+        unknown: 'Desconocido',
+      },
+    },
+    goal: {
+      regionLabel: 'Objetivo de la tarea',
+      label: 'Objetivo',
+      status: {
+        active: 'Activo',
+        paused: 'Pausado',
+        blocked: 'Bloqueado',
+        usageLimited: 'Límite de uso alcanzado',
+        budgetLimited: 'Límite de presupuesto alcanzado',
+        complete: 'Completado',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {

@@ -1805,6 +1805,37 @@ export const enUS = {
       noActivity: 'No child activity reported yet.',
       additional_one: 'Additional agent activity ({{count}})',
       additional_other: 'Additional agent activity ({{count}})',
+      activity: {
+        started: 'Started',
+        updated: 'Updated',
+        completed: 'Completed',
+        interrupted: 'Interrupted',
+        failed: 'Failed',
+      },
+    },
+    plan: {
+      title: 'Task plan',
+      summary: '{{completed}}/{{total}} completed',
+      status: {
+        pending: 'Pending',
+        inProgress: 'In progress',
+        completed: 'Completed',
+        unknown: 'Unknown',
+      },
+    },
+    goal: {
+      regionLabel: 'Task goal',
+      label: 'Goal',
+      status: {
+        active: 'Active',
+        paused: 'Paused',
+        blocked: 'Blocked',
+        usageLimited: 'Usage limit reached',
+        budgetLimited: 'Budget limit reached',
+        complete: 'Complete',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {

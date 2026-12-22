@@ -20,14 +20,39 @@ export const RuntimeActivity = memo(function RuntimeActivity({ parts }: { parts:
             })}
             <ChevronRightIcon size={14} className="tool-caret" aria-hidden="true" />
           </summary>
-          <ul>
+          <ul className="runtime-agent-list">
             {agents.map(agent => (
-              <li key={agent.id} className="runtime-agent">
-                <span>{agent.label ?? t('transcript.subtask')}</span>
-                {agent.model && <small translate="no">{agent.model}</small>}
-                <span className="runtime-agent-status" data-state={agent.state}>
-                  {t(agent.state === 'interrupted' ? 'transcript.interrupted' : 'chat.message.toolStatus.' + agent.state)}
-                </span>
+              <li
+                key={agent.id}
+                className="runtime-agent"
+                data-depth={agent.depth}
+                style={agent.depth ? { marginInlineStart: agent.depth * 14 } : undefined}
+              >
+                <details className="runtime-agent-details">
+                  <summary>
+                    <span className="runtime-agent-name">{agent.label ?? t('transcript.subtask')}</span>
+                    {agent.model && <small className="runtime-agent-model" translate="no">{agent.model}</small>}
+                    <span className="runtime-agent-status" data-state={agent.state}>
+                      {t(agent.state === 'interrupted' ? 'transcript.interrupted' : 'chat.message.toolStatus.' + agent.state)}
+                    </span>
+                    <ChevronRightIcon size={13} className="tool-caret" aria-hidden="true" />
+                  </summary>
+                  {agent.activities.length > 0 ? (
+                    <ul className="runtime-agent-activity-list">
+                      {agent.activities.map((activity, index) => (
+                        <li
+                          key={`${activity.kind}:${index}`}
+                          className="runtime-agent-activity"
+                          data-kind={activity.kind}
+                        >
+                          {t(`chat.runtime.activity.${activity.kind}`)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="runtime-agent-empty">{t('chat.runtime.noActivity')}</p>
+                  )}
+                </details>
               </li>
             ))}
           </ul>

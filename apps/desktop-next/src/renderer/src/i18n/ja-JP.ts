@@ -1817,6 +1817,37 @@ export const jaJP: Messages = {
       noActivity: '子エージェントのアクティビティはまだ報告されていません。',
       additional_one: 'その他のエージェントアクティビティ（{{count}}）',
       additional_other: 'その他のエージェントアクティビティ（{{count}}）',
+      activity: {
+        started: '開始済み',
+        updated: '更新済み',
+        completed: '完了',
+        interrupted: '中断',
+        failed: '失敗',
+      },
+    },
+    plan: {
+      title: 'タスク計画',
+      summary: '{{completed}}/{{total}} 完了',
+      status: {
+        pending: '未着手',
+        inProgress: '実行中',
+        completed: '完了',
+        unknown: '不明',
+      },
+    },
+    goal: {
+      regionLabel: 'タスクの目標',
+      label: '目標',
+      status: {
+        active: '進行中',
+        paused: '一時停止中',
+        blocked: 'ブロック中',
+        usageLimited: '使用量上限に到達',
+        budgetLimited: '予算上限に到達',
+        complete: '完了',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {

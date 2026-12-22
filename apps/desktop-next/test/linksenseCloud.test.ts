@@ -255,6 +255,31 @@ test('cloud detail projects optional context usage without invalidating legacy o
   })
 })
 
+test('cloud detail keeps the thread goal snapshot alongside the active goal flag', async () => {
+  const goal = {
+    thread_id: conversationId,
+    objective: 'Ship the unified composer',
+    status: 'active',
+    token_budget: 120_000,
+    tokens_used: 18_400,
+    time_used_seconds: 125,
+    created_at: '2026-12-10T11:00:00.000Z',
+    updated_at: '2026-12-10T12:00:00.000Z',
+  }
+  let rawGoal: unknown = goal
+  const auth = {
+    authorizedRequest: async () => envelope({ ...detail(), goal: rawGoal }),
+  } as unknown as LinkSenseAuthClient
+  const client = new LinkSenseCloudClient(auth)
+  const active = await client.get(conversationId)
+  assert.equal(active.hasActiveGoal, true)
+  assert.deepEqual(active.goal, goal)
+  rawGoal = null
+  const cleared = await client.get(conversationId)
+  assert.equal(cleared.hasActiveGoal, false)
+  assert.equal(cleared.goal, null)
+})
+
 test('the persisted harness survives list, create, detail and read receipts, including legacy snapshots', async () => {
   for (const harness of ['pi', 'dsh', 'codex', undefined]) {
     const row = { ...conversation(), ai_harness: harness, codex_thread_id: null }

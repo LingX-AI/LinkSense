@@ -31,6 +31,8 @@ import { CompactionActivity } from './CompactionActivity'
 import type { CloudMessage } from './cloudEvents'
 import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
+import { GoalBar } from './GoalBar'
+import type { TaskGoal } from './goalPresentation'
 import { MessageSelection, type SideChatSource } from './MessageSelection'
 import type { DraftQuote } from './promptQuotes'
 import type { Part } from '../../shared/protocol'
@@ -45,6 +47,7 @@ const ThreadMessage = memo(MessageItem)
 
 interface Props {
   backgroundParts: Part[]
+  goal?: TaskGoal | null
   messages: CloudMessage[]
   activeCloudTurnId?: string | null
   contextCompactions?: readonly ContextCompaction[]
@@ -89,6 +92,7 @@ interface Props {
 
 export function Thread({
   backgroundParts,
+  goal,
   messages,
   activeCloudTurnId,
   contextCompactions,
@@ -337,7 +341,7 @@ export function Thread({
     return () => window.removeEventListener('keydown', enableForKeyboard, true)
   }, [keyboardNavigation])
 
-  const hasContent = messages.length > 0 || !!footerContent
+  const hasContent = messages.length > 0 || !!footerContent || !!goal
   useLayoutEffect(() => {
     const scroller = ref.current
     const inner = innerRef.current
@@ -401,7 +405,7 @@ export function Thread({
           })
         }}
       >
-        {messages.length === 0 && !footerContent ? (
+        {messages.length === 0 && !footerContent && !goal ? (
           empty
         ) : (
           <div className="thread-inner" ref={innerRef}>
@@ -483,6 +487,7 @@ export function Thread({
                 onRespond={onElicitation}
               />
             )}
+            {goal && <GoalBar goal={goal} />}
             {footerContent}
           </div>
         )}

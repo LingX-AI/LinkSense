@@ -205,6 +205,7 @@ export interface LinkSenseCloudTurn {
 
 export interface LinkSenseCloudDetail {
   hasActiveGoal?: boolean
+  goal?: import('@linksense/shared').ThreadGoal | null
   conversation: LinkSenseCloudConversation
   messages: LinkSenseCloudMessage[]
   turns: LinkSenseCloudTurn[]

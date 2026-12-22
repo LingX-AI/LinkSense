@@ -18,6 +18,7 @@ import type {
 } from '../../shared/linksense'
 import { cloudFilePart } from './cloudFilePresentation.ts'
 import { readCodexContextUsage, type ContextUsage } from './contextUsage.ts'
+import { normalizeGoal, type TaskGoal } from './goalPresentation.ts'
 import { preserveManualCloudTitle } from './taskStart.ts'
 
 /** Stable UI sentinel; the renderer localizes it at display time. */
@@ -74,6 +75,7 @@ export interface CloudTranscript {
   error: string | null
   userInputRequests: ConversationUserInputRequest[]
   planReviews: ConversationPlanReview[]
+  goal?: TaskGoal | null
   queuedMessages?: CloudQueuedMessage[]
 }
 
@@ -236,6 +238,9 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
   const activeTurnId = detail.startingTurn?.id ?? detail.turns.findLast(turn => turn.status === 'running')?.id ?? null
   const turns = new Map(detail.turns.map(turn => [turn.id, turn]))
   let lastContextReading: ReturnType<typeof cloudUsageReading> = null
+  let goal = detail.goal !== undefined
+    ? normalizeGoal(detail.goal)
+    : previous?.conversationId === conversationId ? previous.goal ?? null : null
   let contextCompactedAt = previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
     ? previous.contextCompactedAt ?? null : null
   const compactingScope = running?.id === activeTurnId ? activeTurnId : null
@@ -244,6 +249,13 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     previous.activeTurnId === compactingScope && previous.contextCompactingTurnId === compactingScope
     ? compactingScope : null
   for (const event of detail.events ?? []) {
+    if (event.conversation_id === conversationId && event.visibility !== 'internal_sanitized' &&
+        (event.event_type === 'thread/goal/updated' || event.event_type === 'thread/goal/cleared')) {
+      const native = nativeEvent(event as unknown as EventRecord)
+      if (native?.method === 'thread/goal/updated') goal = normalizeGoal(native.params.goal)
+      else if (native?.method === 'thread/goal/cleared') goal = null
+      continue
+    }
     if (!event.turn_id || event.conversation_id !== conversationId ||
         event.visibility === 'internal_sanitized') continue
     if (event.event_type === 'thread/tokenUsage/updated') {
@@ -259,6 +271,16 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
       tools.set(event.turn_id, byId)
     } else if (turns.has(event.turn_id)) {
       const native = nativeEvent(event as unknown as EventRecord)
+      if (native?.method === 'turn/plan/updated') {
+        const part = cloudPlanPart(native, event.turn_id)
+        const id = part ? nativePartId(part) : null
+        if (part && id) {
+          const byId = nativeParts.get(event.turn_id) ?? new Map<string, Part>()
+          byId.set(id, part)
+          nativeParts.set(event.turn_id, byId)
+        }
+        continue
+      }
       if (native && (native.method === 'item/started' || native.method === 'item/completed')) {
         const item = native.params.item && typeof native.params.item === 'object'
           ? native.params.item as Record<string, unknown>
@@ -408,6 +430,7 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
     error: lastTurn?.status === 'failed' && !detail.startingTurn ? lastTurn.error_message : null,
     userInputRequests: detail.userInputRequests,
     planReviews: detail.planReviews,
+    goal,
     ...(detail.queuedMessages ? { queuedMessages: detail.queuedMessages } : {}),
   }
 }
@@ -503,9 +526,35 @@ function nativeItemPart(item: Record<string, unknown>, completed: boolean): Part
   return { type: 'tool_call', id, title, kind, status: nativeStatus(item.status, completed) }
 }
 
+function cloudPlanPart(
+  native: { params: Record<string, unknown> },
+  turnId: string | null | undefined,
+): Part | null {
+  if (!Array.isArray(native.params.plan)) return null
+  const entries: { step: string; status: string }[] = []
+  for (const item of native.params.plan.slice(0, 200)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const step = (item as Record<string, unknown>).step
+    const status = (item as Record<string, unknown>).status
+    if (typeof step !== 'string' || !step.trim()) continue
+    entries.push({
+      step: step.replace(/\s+/g, ' ').trim().slice(0, 2_000),
+      status: typeof status === 'string' ? status : 'unknown',
+    })
+  }
+  return {
+    type: 'event',
+    kind: 'plan',
+    data: { id: `cloud-plan:${turnId ?? 'turn'}`, entries },
+  }
+}
+
 function nativePartId(part: Part): string | null {
   if (part.type === 'tool_call') return part.id
-  if (part.type === 'event' && part.kind === 'agent.updated' && part.data && typeof part.data === 'object' && 'id' in part.data && typeof part.data.id === 'string') return part.data.id
+  if (part.type === 'event' && (part.kind === 'agent.updated' || part.kind === 'plan') &&
+      part.data && typeof part.data === 'object' && 'id' in part.data && typeof part.data.id === 'string') {
+    return part.data.id
+  }
   return null
 }
 
@@ -824,6 +873,20 @@ export function applyCloudEvent(
 
   const native = nativeEvent(record)
   if (!native) return transcript
+
+  if (native.method === 'thread/goal/updated') {
+    const goal = normalizeGoal(native.params.goal)
+    return goal ? { ...transcript, goal } : transcript
+  }
+
+  if (native.method === 'thread/goal/cleared') {
+    return { ...transcript, goal: null }
+  }
+
+  if (native.method === 'turn/plan/updated') {
+    const part = cloudPlanPart(native, record.turn_id ?? transcript.activeTurnId)
+    return part ? appendNativePart(transcript, part, record.turn_id ?? null) : transcript
+  }
 
   if (native.method === 'turn/started') {
     const turn =

@@ -1791,6 +1791,37 @@ export const zhCN: Messages = {
       noActivity: '尚未报告子任务活动。',
       additional_one: '其他智能体活动（{{count}}）',
       additional_other: '其他智能体活动（{{count}}）',
+      activity: {
+        started: '已开始',
+        updated: '已更新',
+        completed: '已完成',
+        interrupted: '已中断',
+        failed: '失败',
+      },
+    },
+    plan: {
+      title: '任务计划',
+      summary: '{{completed}}/{{total}} 已完成',
+      status: {
+        pending: '待处理',
+        inProgress: '进行中',
+        completed: '已完成',
+        unknown: '未知状态',
+      },
+    },
+    goal: {
+      regionLabel: '任务目标',
+      label: '目标',
+      status: {
+        active: '进行中',
+        paused: '已暂停',
+        blocked: '受阻',
+        usageLimited: '达到用量限制',
+        budgetLimited: '达到预算限制',
+        complete: '已完成',
+      },
+      tokens: '{{used}} tokens',
+      tokensBudget: '{{used}} / {{budget}} tokens',
     },
   },
   attentionCenter: {
