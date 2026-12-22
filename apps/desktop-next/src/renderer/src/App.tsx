@@ -1,7 +1,8 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
-import { displayedCurrentModel, localRuntimeError } from './modelPresentation'
+import { displayedCurrentModel } from './modelPresentation'
+import { userErrorMessage } from './errorPresentation'
 import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -194,19 +195,6 @@ function readNextStepSuggestionsEnabled(): boolean {
   } catch {
     return true
   }
-}
-
-/** Remove Electron/RPC implementation details before an error reaches the UI. */
-function userErrorMessage(err: unknown, t: (key: string) => string): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  const message = raw
-    .replace(/^Error:\s*/, '')
-    .replace(/^Error invoking remote method 'core:request': Error:\s*/, '')
-    .replace(/\s*\(code -?\d+\)\s*$/, '')
-  if (/auto mode disabled by settings/i.test(message)) {
-    return t('chat.autoModeDisabled')
-  }
-  return localRuntimeError(message, t)
 }
 
 function readSidebar(): boolean {
