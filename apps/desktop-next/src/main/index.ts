@@ -1417,6 +1417,15 @@ ipcMain.handle('app:notification-preferences', event => {
   return notificationPreferences
 })
 
+const attentionBadgeSchema = z.number().int().min(0).max(999)
+
+ipcMain.handle('app:attention-badge', (event, count: unknown) => {
+  assertBrowserSender(event)
+  const value = attentionBadgeSchema.parse(count)
+  if (process.platform === 'darwin' || process.platform === 'linux') app.setBadgeCount(value)
+  return value
+})
+
 ipcMain.handle('session-recovery:status', event => {
   assertBrowserSender(event)
   return sessionRecovery?.snapshot() ?? null

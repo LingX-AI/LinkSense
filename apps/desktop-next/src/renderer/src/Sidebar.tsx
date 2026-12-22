@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftIcon, ChevronRight, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
   FolderPlus as IconFolderPlus,
-  Clock3, ListFilter,
+  Bell, Clock3, ListFilter,
   MessageSquare as IconChat, Pencil as IconEdit, Plus as IconPlus,
   Pin, PinOff, Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
 } from 'lucide-react'
@@ -182,6 +182,8 @@ interface Props {
   onOpenKnowledge: () => void
   onOpenSettings: () => void
   onOpenSearch: () => void
+  attentionCount: number
+  onOpenAttention: () => void
   onBackToApp: () => void
   projects: Project[]
   tasksByProject: Record<string, Task[]>
@@ -222,6 +224,8 @@ export function Sidebar({
   onOpenKnowledge,
   onOpenSettings,
   onOpenSearch,
+  attentionCount,
+  onOpenAttention,
   onBackToApp,
   projects,
   tasksByProject,
@@ -873,6 +877,25 @@ export function Sidebar({
                   onClick={onOpenSearch}
                 >
                   <span className="nav-glyph nav-search" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn task-search-trigger attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
+                  aria-haspopup="dialog"
+                  aria-label={attentionCount > 0
+                    ? t('attentionCenter.openWithCount', { count: attentionCount })
+                    : t('attentionCenter.open')}
+                  title={attentionCount > 0
+                    ? t('attentionCenter.openWithCount', { count: attentionCount })
+                    : t('attentionCenter.open')}
+                  onClick={() => { hideSidebarPreview(); onOpenAttention() }}
+                >
+                  <Bell size={16} aria-hidden="true" />
+                  {attentionCount > 0 && (
+                    <span className="attention-badge" aria-hidden="true">
+                      {attentionCount > 99 ? '99+' : attentionCount}
+                    </span>
+                  )}
                 </button>
               </div>
 

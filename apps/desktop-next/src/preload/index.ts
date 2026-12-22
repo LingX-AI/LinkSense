@@ -291,6 +291,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('app:notification-preferences:set', { kind, enabled })
   },
 
+  setAttentionBadge(count) {
+    return ipcRenderer.invoke('app:attention-badge', count)
+  },
+
   sessionRecoveryStatus() {
     return ipcRenderer.invoke('session-recovery:status')
   },

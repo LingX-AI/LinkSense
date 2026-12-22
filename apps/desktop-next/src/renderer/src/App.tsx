@@ -7,7 +7,7 @@ import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon, Clock3, Globe } from 'lucide-react'
+import { ArrowLeftIcon, Bell, Clock3, Globe } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -42,6 +42,7 @@ import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
 import { TaskSearch } from './TaskSearch'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
+import { AttentionCenterDialog } from './AttentionCenterDialog'
 import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { IconClose, IconSettings, IconSidebarToggle } from './icons'
@@ -114,6 +115,17 @@ import { SessionRecoveryBanner } from './SessionRecoveryBanner'
 import { sessionRecoveryView, type RecoveredLocalTask } from './sessionRecoveryPresentation'
 import type { SessionRecoveryStatus } from '../../shared/session-recovery'
 import type { AgentSessionImportInput } from '../../shared/agent-session-history'
+import {
+  buildAttentionItems,
+  emptyAttentionPreferences,
+  parseAttentionPreferences,
+  visibleAttentionItems,
+  type AttentionItem,
+  type AttentionKind,
+  type AttentionPreferences,
+} from '../../shared/attention-center'
+
+const ATTENTION_PREFERENCES_KEY = 'linksense.attentionPreferences.v1'
 import {
   deliverPending,
   pendingForTask,
@@ -235,6 +247,12 @@ export function App() {
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
+  const [attentionOpen, setAttentionOpen] = useState(false)
+  const [attentionPreferences, setAttentionPreferences] = useState<AttentionPreferences>(() => {
+    try { return parseAttentionPreferences(localStorage.getItem(ATTENTION_PREFERENCES_KEY)) } catch {
+      return emptyAttentionPreferences()
+    }
+  })
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
@@ -351,6 +369,11 @@ export function App() {
   const [editingMessage, setEditingMessage] = useState<Message | null>(null)
   const [unreadTasks, setUnreadTasks] = useState<Set<string>>(() => new Set())
   const [workingTasks, setWorkingTasks] = useState<Set<string>>(() => new Set())
+  useEffect(() => {
+    try { localStorage.setItem(ATTENTION_PREFERENCES_KEY, JSON.stringify(attentionPreferences)) } catch {
+      // Private storage can be unavailable; in-memory preferences still apply for this session.
+    }
+  }, [attentionPreferences])
   const [localQueue, setLocalQueue] = useState<{ taskId: string; items: LocalQueuedMessage[] } | null>(null)
   const queueRead = useRef(0)
   const [coreExited, setCoreExited] = useState<string | null>(null)
@@ -2313,6 +2336,42 @@ export function App() {
     />
   )
 
+  const attentionLocalTasks = useMemo(() => Object.values(tasksByProject).flat(), [tasksByProject])
+  const attentionItems = useMemo(() => visibleAttentionItems(buildAttentionItems({
+    localTasks: attentionLocalTasks,
+    localProjects: projects,
+    unreadTaskIds: unreadTasks,
+    permissions: permissions.map(entry => entry.request),
+    elicitations: elicitations.map(entry => entry.request),
+    cloudTasks: cloudHistory.items,
+  }), attentionPreferences), [
+    attentionLocalTasks,
+    projects,
+    unreadTasks,
+    permissions,
+    elicitations,
+    cloudHistory.items,
+    attentionPreferences,
+  ])
+  useEffect(() => {
+    void window.linksense.setAttentionBadge(attentionItems.length).catch(() => undefined)
+  }, [attentionItems.length])
+  const toggleMutedId = (values: string[], id: string) =>
+    values.includes(id) ? values.filter(value => value !== id) : [...values, id]
+  const toggleAttentionKind = (kind: AttentionKind) => {
+    setAttentionPreferences(previous => ({
+      ...previous,
+      mutedKinds: previous.mutedKinds.includes(kind)
+        ? previous.mutedKinds.filter(value => value !== kind)
+        : [...previous.mutedKinds, kind],
+    }))
+  }
+  const openAttentionItem = (item: AttentionItem) => {
+    setAttentionOpen(false)
+    if (item.source === 'cloud') openCloud(item.taskId)
+    else selectTask(item.taskId)
+  }
+
   return (
     <div className={`app${activeView === 'settings' ? ' settings-active' : ''}`}>
       {setup && <RuntimeSetup
@@ -2353,6 +2412,8 @@ export function App() {
         onOpenKnowledge={browseKnowledge}
         onOpenSettings={() => openDesktopSettings(settingsCategory)}
         onOpenSearch={() => setCommandPaletteOpen(true)}
+        attentionCount={attentionItems.length}
+        onOpenAttention={() => setAttentionOpen(true)}
         onBackToApp={backToApp}
         projects={projects}
         tasksByProject={tasksByProject}
@@ -2720,6 +2781,22 @@ export function App() {
           }}>{t('leaveForm.discardChanges')}</button>
         </div>
       </dialog>
+      {attentionOpen && <AttentionCenterDialog
+        items={attentionItems}
+        preferences={attentionPreferences}
+        onClose={() => setAttentionOpen(false)}
+        onOpen={openAttentionItem}
+        onToggleTaskMute={taskId => setAttentionPreferences(previous => ({
+          ...previous,
+          mutedTaskIds: toggleMutedId(previous.mutedTaskIds, taskId),
+        }))}
+        onToggleProjectMute={projectId => setAttentionPreferences(previous => ({
+          ...previous,
+          mutedProjectIds: toggleMutedId(previous.mutedProjectIds, projectId),
+        }))}
+        onToggleKind={toggleAttentionKind}
+        onClearMutes={() => setAttentionPreferences(emptyAttentionPreferences())}
+      />}
       {sessionHistoryOpen && <SessionHistoryDialog
         onClose={() => setSessionHistoryOpen(false)}
         onImport={importCliSession}
@@ -2736,6 +2813,7 @@ export function App() {
           { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
           { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
           { label: t('sessionHistory.nav'), keywords: 'cli codex claude history session 会话历史', icon: <Clock3 size={16} aria-hidden="true" />, action: () => leaveSettings(() => setSessionHistoryOpen(true)) },
+          { label: t('attentionCenter.open'), keywords: 'attention inbox notification bell 通知 未读 待办', icon: <Bell size={16} aria-hidden="true" />, action: () => leaveSettings(() => setAttentionOpen(true)) },
           { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
           ...[...desktopSettings, ...personalSettings].map(id => {
             const Icon = settingsIcons[id]

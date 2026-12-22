@@ -533,6 +533,7 @@ export interface LinkSenseApi {
     kind: import('./notification-preferences').NotificationKind,
     enabled: boolean,
   ): Promise<import('./notification-preferences').NotificationPreferences>
+  setAttentionBadge(count: number): Promise<number>
   sessionRecoveryStatus(): Promise<import('./session-recovery').SessionRecoveryStatus>
   sessionRecoveryAcknowledge(taskId?: string): Promise<import('./session-recovery').SessionRecoveryStatus>
   sessionRecoverySelect(input: { taskId: string | null; projectId: string | null }): Promise<void>
