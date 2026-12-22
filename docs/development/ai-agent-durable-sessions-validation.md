@@ -75,3 +75,45 @@ T7 在本机完成了 World 初始化命令、配置校验加固、Controller �
 
 
 运维与安装步骤见 [ai-agent-durable-sessions-operations.md](./ai-agent-durable-sessions-operations.md)。
+
+## PR #194 收尾验证（2026-12-22 至 2026-12-23）
+
+在 `feat-self-hosted-durable-harness`（PR #194）上完成默认启用 durable harness 改造、Docker Worker 网关可达性修复，并在本机 dev host 与 devops server 的隔离 Core / Full 两套部署上完成白盒与黑盒冒烟。
+
+### 本机 dev host
+
+| 检查/场景 | 状态 | 结果说明 |
+| --- | --- | --- |
+| 现有产品路径 + 最新 local-process Worker 路径 | 通过 | API `http://127.0.0.1:4000`、Runner `http://127.0.0.1:4010`、Web `http://127.0.0.1:5273` 均健康；默认 durable harness 启用后，经现有 `/conversations/*` 产品入口使用真实模型依次跑通 AI SDK、Codex、Claude Code、Pi、DeepSeek Harness，全部完成并返回预期文本 |
+| Web UI 黑盒 | 通过 | Playwright 登录、新建任务、发送消息并收到回复；刷新会话页面后消息仍在，SSE 长连接不阻塞刷新 |
+
+### devops server 隔离部署
+
+部署使用独立 Compose project、端口、卷、数据目录、Postgres World 数据库与 deployment ID，不修改原有 `/opt/linksense` 与旧 dev 栈。
+
+| 版本 | 白盒检查 | 黑盒端到端 |
+| --- | --- | --- |
+| Core | API `/api/v1/system/health/ready` 200；Runner `/health/ready` 返回 `durable_harness.status=ready` 与四个 durable agent；`world-init` 应用 39 个迁移；Postgres World 作为长驻 workflow 运行 | 初始化管理员、配置 mock `openai_compatible` Provider 并完成初始设置；AI SDK、Codex、Claude Code、Pi（Postgres World）与 DSH（现有 journal）全部完成；Codex/Claude/Pi 在 Controller 重启后的同一会话续聊均完成，无重复提交/执行/计费 |
+| Full | Core 全部健康项；MinIO bucket/用户初始化、Elasticsearch 集群 `green` 且初始化角色用户、Docling API `ready`、RQ worker 监听 `convert`、隔离 tokenizer 卷挂载；知识库能力检查返回 `object_storage=available`、`document_parsing=available`、`search_and_indexing=available`（仅未配置 embedding model） | core 使用的管理员初始化与五种 Agent 全部完成；知识库 API 列表/配置/能力检查 200；Web UI（经 SSH 隧道）登录、新建会话、发送消息、收到回复并在刷新后保持消息 |
+
+验证使用本机 mock 模型上游，未验证真实外部模型调用路径；Full 使用服务器已缓存的 release 组件镜像与隔离卷验证，未修改生产栈。
+
+### 本轮发现并修复的问题
+
+- **Docker Worker 访问 Controller 网关代理不可达**：`createHarnessGatewayProxy` 原只监听 `127.0.0.1`，Worker 容器内的 Codex/Claude/Pi CLI 无法访问。现在按 `LINKSENSE_WORKER_PROVIDER` / `LINKSENSE_CONTROLLER_INTERNAL_URL` 在 Controller 可达地址监听并返回 Worker 可达 URL（本地进程仍用 loopback），并增加每个代理随机会话 capability 路径校验。
+- **代理路径与原请求变换匹配不一致**：新增 capability 前缀后，`applyGatewayRequestTransformations` 同时匹配原始请求 URL 与剥离 capability 后的转发 URL，保证 Codex/Claude 的占位凭据替换仍生效。
+- **Claude Code `ANTHROPIC_BASE_URL` 丢失 capability 前缀**：改为保留 capability 前缀并去掉末尾 `/v1`，适配 Claude Code 自身追加 `/v1/messages` 的行为，同时保留 `?beta=true` 查询串。
+- **Claude CLI 在非 release 镜像布局中的路径解析**：`@ai-sdk/harness-claude-code` 补丁支持 `LINKSENSE_CLAUDE_BIN` 覆盖；Docker Compose Runner 显式设置 `/opt/linksense/agents/claude/claude`（release Controller/Worker 镜像均包含该路径），本机 dev host 未设置时回退原有解析。
+- **Postgres World 队列并发过低**：`queueConcurrency` 从硬编码 1 改为 `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`（默认 10，范围 1–50），并同步提高 `maxPoolSize`，避免 Graphile Worker 连接池低于并发数的警告。
+- **部署接线缺口**：根 `docker-compose.yml` 为 API 显式传入 `LINKSENSE_EDITION`，避免非 core 部署启动校验缺失；dev compose 增加 `world-init` 覆盖以支持源码镜像下的 World 迁移初始化。
+- **此前已完成并保留的 durable 修复**：owner-scoped Worker 通道密钥校验、同一 Controller 会话续聊 lease epoch 轮换与 stale revoke fencing、Codex durable 占位凭据替换、Claude `?beta=true` 查询串保留，以及 durable 失败/通道鉴权/模型网关诊断日志。
+- **默认启用升级**：安装器与 Host/CLI 脚本在升级后自动准备 World 库角色/密钥与 `world-init`，默认启用 durable harness；Compose 与 `.env.example` 的 World 配置及部署回归测试同步更新。
+
+### 回归检查
+
+- `pnpm --filter @linksense/runner exec vitest run test/harness-sandbox-channel.test.ts test/harness-world-config.test.ts test/harness-supervisor-harnesses.test.ts`：9 项通过（含新增 capability 路径、404 防护与公开主机配置断言）。
+- `pnpm --filter @linksense/runner exec tsc --noEmit`：通过。
+- `pnpm --filter @linksense/api exec vitest run test/harness-session-bindings.test.ts`：通过（lease epoch / stale revoke）。
+- `pnpm --filter @linksense/ai-adapter exec vitest run tests/claude-session.test.ts`：通过。
+- `node --test scripts/durable-world-deployment.test.mjs` 与 `sh -n deploy/release/*.sh`：通过。
+- `pnpm typecheck`：全量通过。

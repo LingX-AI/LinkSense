@@ -4,7 +4,9 @@
 
 ## 1. 配置边界
 
-Durable 模式为显式 opt-in，必须**同时**提供以下两个变量才会在 Controller 中初始化 `HarnessSupervisor`：
+**新安装与升级默认启用 Durable 模式。** 发行版安装器会为所有 Core/Full 安装生成独立的受管 World 数据库、专用角色、随机密码与密钥环，并在每次安装、升级、修复、转换和 `linksense start` 前幂等执行 `world-db-init` 与 `world-init`；从旧版本升级时会自动补齐缺失配置并把旧 `.env` 中的空占位值替换为受管默认值。已有外部 World 数据库的部署会保留显式提供的连接串与密钥，不会自动创建或覆盖外部数据库。
+
+Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`；只配置其中一项时仍会立即拒绝启动（配置错误需要显式暴露，而不是静默降级）：
 
 | 变量 | 要求 |
 | --- | --- |
@@ -23,32 +25,28 @@ Durable 模式为显式 opt-in，必须**同时**提供以下两个变量才会�
 
 ## 2. 创建专用数据库和角色
 
-可以复用现有 PostgreSQL 16 实例，但每个安装/测试环境必须使用自己的数据库、角色、队列消费者与密钥。不要在业务库中仅换 schema 或加 job prefix。
+受管安装会在原有 PostgreSQL 16 实例中创建独立数据库 `linksense_world` 与专用角色 `linksense_world`，由一次性 `world-db-init` 服务幂等执行（修改角色密码、创建数据库并校正 owner）。配置项为：
 
-以本地 Docker Compose 的单机 PostgreSQL 为例（运行中的超级用户为 `POSTGRES_USER`，默认 `linksense`）：
+| 变量 | 受管默认值 |
+| --- | --- |
+| `WORKFLOW_POSTGRES_MANAGED` | `true`（外部 World 为 `false`） |
+| `WORKFLOW_POSTGRES_PASSWORD` | 安装/升级时生成的 64 位十六进制随机密码 |
+| `WORKFLOW_POSTGRES_URL` | `postgresql://linksense_world:<password>@postgres:5432/linksense_world` |
+| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 安装/升级时生成的 32 字节 base64 密钥环 |
+| `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` | `linksense-harness-v1` |
 
-```sh
-# 交互式设置密码，避免写入 shell 历史。
-read -rsp "World role password: " LINKSENSE_WORLD_PASSWORD; echo
+每个安装/测试环境必须使用自己的数据库、角色、队列消费者与密钥。不要在业务库中仅换 schema 或加 job prefix。
 
-docker compose exec -T postgres psql -v ON_ERROR_STOP=1 \
-  -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<SQL
-CREATE ROLE linksense_world LOGIN PASSWORD '${LINKSENSE_WORLD_PASSWORD}';
-CREATE DATABASE linksense_world OWNER linksense_world;
-REVOKE ALL ON DATABASE linksense_world FROM PUBLIC;
-SQL
-unset LINKSENSE_WORLD_PASSWORD
-```
-
-外部 PostgreSQL 由数据库管理员按同样原则预置：**应用运行时角色不得拥有集群管理员权限**，也不要把 `workflow` / `graphile_worker` schema 权限授予业务库角色。数据库迁移和表创建由一次性 `world-init` 任务使用该专用角色完成。
+外部 PostgreSQL 由数据库管理员按同样原则预置，并在 `.env` 中设置 `WORKFLOW_POSTGRES_MANAGED=false` 与完整连接串/密钥：**应用运行时角色不得拥有集群管理员权限**，也不要把 `workflow` / `graphile_worker` schema 权限授予业务库角色。数据库迁移和表创建由一次性 `world-init` 任务使用该专用角色完成。
 
 ## 3. 初始化 World schema
 
-Runner 镜像提供一次性命令 `node dist/harness/world-init.js`（等价于 `pnpm --filter @linksense/runner world:init`，需先构建）。它通过官方 `@workflow/world-postgres` 的 `migrateDatabase` 幂等执行迁移，不创建或篡改业务表：
+Runner 镜像提供一次性命令 `node dist/harness/world-init.js`（等价于 `pnpm --filter @linksense/runner world:init`，需先构建）。它通过官方 `@workflow/world-postgres` 的 `migrateDatabase` 幂等执行迁移，不创建或篡改业务表。发行版安装器、升级器、转换器和 `linksense start` 会自动完成受管数据库创建与 schema 初始化；手动 Compose 部署执行：
 
 ```sh
-# 开发/自托管 Compose（使用项目根目录 .env 中的 Workflow 配置）
+# 开发/自托管 Compose（使用项目根目录 .env 中的受管或外部 Workflow 配置）
 docker compose build runner
+docker compose --profile world run --rm world-db-init
 docker compose --profile world run --rm world-init
 ```
 
@@ -57,11 +55,13 @@ docker compose --profile world run --rm world-init
 ```sh
 cd /opt/linksense
 docker compose --env-file .env -f compose.common.yml -f compose.core.yml \
+  --profile world run --rm world-db-init
+docker compose --env-file .env -f compose.common.yml -f compose.core.yml \
   --profile world run --rm world-init
 # Full 版将 compose.core.yml 换为 compose.full.yml
 ```
 
-启动 Runner 之前先运行该命令。新实例接流量前，业务 Prisma 迁移仍需通过原有 `migrate` 服务完成。迁移失败时任务以非零退出码结束，日志只输出安全的数据库名、deploymentId 与迁移数量/错误码，不包含连接串或密钥。
+启动 Runner 之前先运行上述命令。新实例接流量前，业务 Prisma 迁移仍需通过原有 `migrate` 服务完成。迁移失败时任务以非零退出码结束，日志只输出安全的数据库名、deploymentId 与迁移数量/错误码，不包含连接串或密钥。
 
 ## 4. 生成密钥与轮换
 
@@ -92,7 +92,7 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 
 1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
 2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
-3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
+3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-db-init`（受管 World）→ `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
 4. 部署兼容切换前验证旧 World 绑定仍可读回；不兼容的旧 run 不能同时运行时，保留旧执行版本直到安全收尾，或阻断本次切换。不要把 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` 改为随机值来绕过冲突。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
    - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。

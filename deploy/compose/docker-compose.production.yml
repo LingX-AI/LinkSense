@@ -94,6 +94,15 @@ services:
           memory: 128M
           pids: 64
 
+  world-db-init:
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+          pids: 64
+
   world-init:
     logging: *default-logging
     deploy:

@@ -83,6 +83,51 @@ services:
       postgres:
         condition: service_healthy
 
+  world-db-init:
+    image: postgres:16-alpine
+    profiles: ["world"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      WORKFLOW_POSTGRES_MANAGED: ${WORKFLOW_POSTGRES_MANAGED:-false}
+      WORKFLOW_POSTGRES_DB: ${WORKFLOW_POSTGRES_DB:-linksense_world}
+      WORKFLOW_POSTGRES_USER: ${WORKFLOW_POSTGRES_USER:-linksense_world}
+      WORKFLOW_POSTGRES_PASSWORD: ${WORKFLOW_POSTGRES_PASSWORD:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ "$${WORKFLOW_POSTGRES_MANAGED:-false}" != "true" ]; then
+          echo "Durable harness World database is externally managed; skipping provisioning."
+          exit 0
+        fi
+        role="$${WORKFLOW_POSTGRES_USER:-linksense_world}"
+        database="$${WORKFLOW_POSTGRES_DB:-linksense_world}"
+        password="$${WORKFLOW_POSTGRES_PASSWORD:-}"
+        case "$$role:$$database" in
+          *[!A-Za-z0-9_:]*) echo "Invalid managed World role or database name." >&2; exit 1 ;;
+        esac
+        case "$$password" in
+          ''|*[!A-Za-z0-9_-]*) echo "Invalid managed World password." >&2; exit 1 ;;
+        esac
+        export PGPASSWORD="$$POSTGRES_PASSWORD"
+        psql -v ON_ERROR_STOP=1 -h postgres -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" \
+          -v world_role="$$role" -v world_database="$$database" -v world_password="$$password" <<'SQL'
+        SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'world_role', :'world_password')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'world_role') \gexec
+        SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', :'world_role', :'world_password') \gexec
+        SELECT format('CREATE DATABASE %I OWNER %I', :'world_database', :'world_role')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'world_database') \gexec
+        SELECT format('ALTER DATABASE %I OWNER TO %I', :'world_database', :'world_role') \gexec
+        SQL
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   world-init:
     image: linksense-runner-controller:${LINKSENSE_IMAGE_TAG:-local}
     profiles: ["world"]
@@ -139,6 +184,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOME: /home/node
       CODEX_BIN: ${CODEX_BIN:-codex}
+      LINKSENSE_CLAUDE_BIN: /opt/linksense/agents/claude/claude
       LINKSENSE_RUNNER_MODE: controller
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
       LINKSENSE_USER_DATA_ROOT: "${LINKSENSE_USER_DATA_ROOT:-${PWD}/.data/users}"
@@ -217,6 +263,7 @@ services:
       HOST: 0.0.0.0
       PORT: 4000
       LINKSENSE_VERSION: ${LINKSENSE_VERSION:-v0.0.0}
+      LINKSENSE_EDITION: ${LINKSENSE_EDITION:-core}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       LINKSENSE_CLAWHUB_SYNC_TIME_ZONE: ${LINKSENSE_CLAWHUB_SYNC_TIME_ZONE:-Asia/Shanghai}

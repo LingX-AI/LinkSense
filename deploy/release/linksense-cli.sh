@@ -399,7 +399,7 @@ compose() (
   while IFS='=' read -r setting _ || [ -n "$setting" ]; do
     case "$setting" in
       *[!A-Z0-9_]*) continue ;;
-      LINKSENSE_*|POSTGRES_*|REDIS_*|MINIO_*|DOCLING_*|ELASTICSEARCH_*) unset "$setting" ;;
+      LINKSENSE_*|WORKFLOW_*|POSTGRES_*|REDIS_*|MINIO_*|DOCLING_*|ELASTICSEARCH_*) unset "$setting" ;;
     esac
   done < "$ENV_FILE"
   host_compose --project-directory "$INSTALL_DIR" \
@@ -618,6 +618,7 @@ command_start() {
   lock_runtime_operation
   host_capabilities
   compose config --quiet
+  prepare_harness_world
   activate_release_services
   wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   say started "$PUBLIC_BASE_URL"

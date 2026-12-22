@@ -993,6 +993,12 @@ load_strict_env() {
           *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
         esac
         ;;
+      runtime:WORKFLOW_POSTGRES_MANAGED)
+        case "$value" in
+          true|false) ;;
+          *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
+        esac
+        ;;
       runtime:LINKSENSE_CPU_QUOTA_MODE|runtime:LINKSENSE_API_MEMORY_MB|runtime:LINKSENSE_API_NODE_OPTIONS|runtime:LINKSENSE_RUNNER_MEMORY_MB|runtime:LINKSENSE_RUNNER_NODE_OPTIONS|runtime:LINKSENSE_POSTGRES_MEMORY_MB|runtime:LINKSENSE_REDIS_MEMORY_MB|runtime:LINKSENSE_MINIO_MEMORY_MB|runtime:LINKSENSE_KB_PARSING_CONCURRENCY|runtime:LINKSENSE_KB_CHUNKING_CONCURRENCY|runtime:LINKSENSE_KB_PARENTING_CONCURRENCY|runtime:LINKSENSE_KB_EMBEDDING_CONCURRENCY|runtime:LINKSENSE_KB_INDEXING_CONCURRENCY|runtime:LINKSENSE_KB_ACTIVATION_CONCURRENCY|runtime:LINKSENSE_DOCLING_API_CPUS|runtime:LINKSENSE_DOCLING_WORKER_CPUS) ;;
       state:STATE_RELEASE_VERSION) printf '%s' "$value" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || host_fail invalid_config "$key" ;;
       state:STATE_EDITION) case "$value" in core|full) ;; *) host_fail invalid_config "$key" ;; esac ;;
@@ -1008,7 +1014,7 @@ load_strict_env() {
           *" ${key#UPGRADE_} "*) ;;
           *) host_fail invalid_config upgrade.pending ;;
         esac ;;
-      runtime:COMPOSE_PROJECT_NAME|runtime:LINKSENSE_EDITION|runtime:LINKSENSE_VERSION|runtime:LINKSENSE_PLATFORM|runtime:LINKSENSE_DOCKER_SOCKET_SOURCE|runtime:LINKSENSE_DOCKER_SOCKET_PATH|runtime:LINKSENSE_PUBLIC_BASE_URL|runtime:LINKSENSE_PUBLIC_SCHEME|runtime:LINKSENSE_HTTP_PORT|runtime:POSTGRES_DB|runtime:POSTGRES_USER|runtime:POSTGRES_PASSWORD|runtime:DATABASE_URL|runtime:REDIS_PASSWORD|runtime:REDIS_URL|runtime:DOCLING_REDIS_URL|runtime:LINKSENSE_JWT_SECRET|runtime:LINKSENSE_INITIALIZATION_TOKEN|runtime:LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_CREDENTIAL_MASTER_KEY|runtime:LINKSENSE_CREDENTIAL_KEY_ID|runtime:LINKSENSE_RUNNER_SHARED_SECRET|runtime:MINIO_ROOT_USER|runtime:MINIO_ROOT_PASSWORD|runtime:MINIO_ACCESS_KEY|runtime:MINIO_SECRET_KEY|runtime:MINIO_BUCKET|runtime:MINIO_KNOWLEDGE_BUCKET|runtime:MINIO_ENDPOINT|runtime:MINIO_PORT|runtime:MINIO_USE_SSL|runtime:MINIO_PUBLIC_URL|runtime:MINIO_REGION|runtime:LINKSENSE_MAX_CONCURRENT_CONVERSATIONS|runtime:LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT|runtime:LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_READY_TIMEOUT_SECONDS|runtime:LINKSENSE_WORKER_MEMORY_MB|runtime:LINKSENSE_WORKER_CPUS|runtime:LINKSENSE_WORKER_PIDS_LIMIT|runtime:LINKSENSE_WORKER_TMPFS_MB|runtime:LINKSENSE_WORKER_SHM_MB|runtime:LINKSENSE_BROWSER_SESSION_LIMIT|runtime:LINKSENSE_API_IMAGE|runtime:LINKSENSE_WEB_IMAGE|runtime:LINKSENSE_MIGRATE_IMAGE|runtime:LINKSENSE_RUNNER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE_REVISION|runtime:POSTGRES_IMAGE|runtime:REDIS_IMAGE|runtime:MINIO_IMAGE|runtime:MINIO_CLIENT_IMAGE|runtime:BUSYBOX_IMAGE|runtime:GATEWAY_IMAGE|runtime:ELASTICSEARCH_IMAGE|runtime:DOCLING_IMAGE|runtime:LINKSENSE_POSTGRES_VOLUME|runtime:LINKSENSE_REDIS_VOLUME|runtime:LINKSENSE_MINIO_VOLUME|runtime:LINKSENSE_USER_DATA_VOLUME|runtime:LINKSENSE_BACKUP_VOLUME|runtime:LINKSENSE_ELASTICSEARCH_VOLUME|runtime:LINKSENSE_TOKENIZER_VOLUME|runtime:LINKSENSE_INTERNAL_NETWORK|runtime:LINKSENSE_WORKER_CONTROL_NETWORK|runtime:LINKSENSE_WORKER_EGRESS_NETWORK|runtime:LINKSENSE_KNOWLEDGE_NETWORK|runtime:ELASTICSEARCH_ROOT_PASSWORD|runtime:ELASTICSEARCH_USERNAME|runtime:ELASTICSEARCH_PASSWORD|runtime:DOCLING_SERVE_API_KEY|runtime:LINKSENSE_KB_HYBRID_TOKENIZER|runtime:LINKSENSE_TOKENIZER_MOUNT_PATH|runtime:WORKFLOW_POSTGRES_URL|runtime:WORKFLOW_POSTGRES_ENCRYPTION_KEYS|runtime:LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID) ;;
+      runtime:COMPOSE_PROJECT_NAME|runtime:LINKSENSE_EDITION|runtime:LINKSENSE_VERSION|runtime:LINKSENSE_PLATFORM|runtime:LINKSENSE_DOCKER_SOCKET_SOURCE|runtime:LINKSENSE_DOCKER_SOCKET_PATH|runtime:LINKSENSE_PUBLIC_BASE_URL|runtime:LINKSENSE_PUBLIC_SCHEME|runtime:LINKSENSE_HTTP_PORT|runtime:POSTGRES_DB|runtime:POSTGRES_USER|runtime:POSTGRES_PASSWORD|runtime:DATABASE_URL|runtime:REDIS_PASSWORD|runtime:REDIS_URL|runtime:DOCLING_REDIS_URL|runtime:LINKSENSE_JWT_SECRET|runtime:LINKSENSE_INITIALIZATION_TOKEN|runtime:LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_CREDENTIAL_MASTER_KEY|runtime:LINKSENSE_CREDENTIAL_KEY_ID|runtime:LINKSENSE_RUNNER_SHARED_SECRET|runtime:MINIO_ROOT_USER|runtime:MINIO_ROOT_PASSWORD|runtime:MINIO_ACCESS_KEY|runtime:MINIO_SECRET_KEY|runtime:MINIO_BUCKET|runtime:MINIO_KNOWLEDGE_BUCKET|runtime:MINIO_ENDPOINT|runtime:MINIO_PORT|runtime:MINIO_USE_SSL|runtime:MINIO_PUBLIC_URL|runtime:MINIO_REGION|runtime:LINKSENSE_MAX_CONCURRENT_CONVERSATIONS|runtime:LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT|runtime:LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_READY_TIMEOUT_SECONDS|runtime:LINKSENSE_WORKER_MEMORY_MB|runtime:LINKSENSE_WORKER_CPUS|runtime:LINKSENSE_WORKER_PIDS_LIMIT|runtime:LINKSENSE_WORKER_TMPFS_MB|runtime:LINKSENSE_WORKER_SHM_MB|runtime:LINKSENSE_BROWSER_SESSION_LIMIT|runtime:LINKSENSE_API_IMAGE|runtime:LINKSENSE_WEB_IMAGE|runtime:LINKSENSE_MIGRATE_IMAGE|runtime:LINKSENSE_RUNNER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE_REVISION|runtime:POSTGRES_IMAGE|runtime:REDIS_IMAGE|runtime:MINIO_IMAGE|runtime:MINIO_CLIENT_IMAGE|runtime:BUSYBOX_IMAGE|runtime:GATEWAY_IMAGE|runtime:ELASTICSEARCH_IMAGE|runtime:DOCLING_IMAGE|runtime:LINKSENSE_POSTGRES_VOLUME|runtime:LINKSENSE_REDIS_VOLUME|runtime:LINKSENSE_MINIO_VOLUME|runtime:LINKSENSE_USER_DATA_VOLUME|runtime:LINKSENSE_BACKUP_VOLUME|runtime:LINKSENSE_ELASTICSEARCH_VOLUME|runtime:LINKSENSE_TOKENIZER_VOLUME|runtime:LINKSENSE_INTERNAL_NETWORK|runtime:LINKSENSE_WORKER_CONTROL_NETWORK|runtime:LINKSENSE_WORKER_EGRESS_NETWORK|runtime:LINKSENSE_KNOWLEDGE_NETWORK|runtime:ELASTICSEARCH_ROOT_PASSWORD|runtime:ELASTICSEARCH_USERNAME|runtime:ELASTICSEARCH_PASSWORD|runtime:DOCLING_SERVE_API_KEY|runtime:LINKSENSE_KB_HYBRID_TOKENIZER|runtime:LINKSENSE_TOKENIZER_MOUNT_PATH|runtime:WORKFLOW_POSTGRES_URL|runtime:WORKFLOW_POSTGRES_ENCRYPTION_KEYS|runtime:WORKFLOW_POSTGRES_MANAGED|runtime:WORKFLOW_POSTGRES_PASSWORD|runtime:LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID) ;;
       *) fail "Unexpected key $key in $(basename "$file")." invalid_config "$config_reason" ;;
     esac
     export "$key=$value"
@@ -1178,6 +1184,50 @@ random_hex() {
   fi
 }
 
+random_base64_32() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 32 | tr -d '\n'
+  else
+    dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n'
+  fi
+}
+
+# New installations and upgrades default to the self-hosted durable harness.
+# Operators can still supply an externally managed World database, while an
+# explicit empty opt-out from older .env files is replaced on migration.
+ensure_harness_world_env() {
+  if [ -z "${WORKFLOW_POSTGRES_MANAGED:-}" ]; then
+    if [ -n "${WORKFLOW_POSTGRES_URL:-}" ]; then
+      WORKFLOW_POSTGRES_MANAGED=false
+    else
+      WORKFLOW_POSTGRES_MANAGED=true
+    fi
+  fi
+  case "$WORKFLOW_POSTGRES_MANAGED" in
+    true|false) ;;
+    *) fail "WORKFLOW_POSTGRES_MANAGED must be true or false." invalid_config saved_state ;;
+  esac
+  if [ -z "${WORKFLOW_POSTGRES_URL:-}" ]; then
+    [ "$WORKFLOW_POSTGRES_MANAGED" = true ] || fail "WORKFLOW_POSTGRES_URL is required when the durable harness World is externally managed." invalid_config saved_state
+    [ -n "${WORKFLOW_POSTGRES_PASSWORD:-}" ] || WORKFLOW_POSTGRES_PASSWORD=$(random_hex)
+    WORKFLOW_POSTGRES_URL="postgresql://linksense_world:${WORKFLOW_POSTGRES_PASSWORD}@postgres:5432/linksense_world"
+  elif [ "$WORKFLOW_POSTGRES_MANAGED" = true ] && [ -z "${WORKFLOW_POSTGRES_PASSWORD:-}" ]; then
+    fail "WORKFLOW_POSTGRES_PASSWORD is required for the managed durable harness World." invalid_config saved_state
+  fi
+  if [ -z "${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}" ]; then
+    world_key=$(random_base64_32)
+    world_from=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    WORKFLOW_POSTGRES_ENCRYPTION_KEYS="[{\"id\":\"world-v1\",\"from\":\"$world_from\",\"key\":\"$world_key\"}]"
+    unset world_key world_from
+  fi
+  if [ -z "${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-}" ]; then
+    LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
+  fi
+  export WORKFLOW_POSTGRES_MANAGED WORKFLOW_POSTGRES_URL WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+  [ -z "${WORKFLOW_POSTGRES_PASSWORD:-}" ] || export WORKFLOW_POSTGRES_PASSWORD
+  export LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
+}
+
 validate_http_origin() {
   origin_value=$1
   case "$origin_value" in *[[:space:]]*) fail "The public URL must be a single HTTP(S) origin." invalid_config public_url ;; esac
@@ -1252,6 +1302,11 @@ write_runtime_env() {
       "LINKSENSE_CREDENTIAL_KEY_ID=v1" \
       "LINKSENSE_RUNNER_SHARED_SECRET=$LINKSENSE_RUNNER_SHARED_SECRET" \
       "LINKSENSE_INITIALIZATION_TOKEN=$LINKSENSE_INITIALIZATION_TOKEN" \
+      "WORKFLOW_POSTGRES_MANAGED=${WORKFLOW_POSTGRES_MANAGED:-true}" \
+      "WORKFLOW_POSTGRES_PASSWORD=${WORKFLOW_POSTGRES_PASSWORD:-}" \
+      "WORKFLOW_POSTGRES_URL=${WORKFLOW_POSTGRES_URL:-}" \
+      "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}" \
+      "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-linksense-harness-v1}" \
       "MINIO_ROOT_USER=linksense-root" \
       "MINIO_ROOT_PASSWORD=$MINIO_ROOT_PASSWORD" \
       "MINIO_ACCESS_KEY=linksense-app" \
@@ -1333,7 +1388,7 @@ write_runtime_env() {
       NR == FNR { if ($0 !~ /^#/ && index($0, "=")) old[$1]=substr($0,index($0,"=")+1); next }
       {
         key=$1; seen[key]=1
-        if (key in old && key !~ /_IMAGE$/ && key != "LINKSENSE_WORKER_IMAGE_REVISION" && key !~ /^LINKSENSE_(VERSION|EDITION|PLATFORM|DOCKER_SOCKET_SOURCE|DOCKER_SOCKET_PATH|CPU_QUOTA_MODE|DOCLING_API_CPUS|DOCLING_WORKER_CPUS)$/) print key "=" old[key]
+        if (key in old && key !~ /_IMAGE$/ && key != "LINKSENSE_WORKER_IMAGE_REVISION" && key !~ /^LINKSENSE_(VERSION|EDITION|PLATFORM|DOCKER_SOCKET_SOURCE|DOCKER_SOCKET_PATH|CPU_QUOTA_MODE|DOCLING_API_CPUS|DOCLING_WORKER_CPUS)$/ && !(old[key] == "" && key ~ /^(WORKFLOW_POSTGRES_|LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID$)/)) print key "=" old[key]
         else print
       }
       END {for (key in old) if (!(key in seen) && key !~ /^LINKSENSE_(INSTALLED_)?AI_HARNESS$/) print key "=" old[key]}
@@ -1354,6 +1409,7 @@ write_runtime_env() {
 }
 
 write_and_activate_runtime_env() {
+  ensure_harness_world_env
   write_runtime_env
   load_runtime_env
 }
@@ -2067,8 +2123,10 @@ verify_fresh_targets() {
 }
 
 start_stack() {
-  # Compose can migrate PostgreSQL and initialize object storage concurrently.
-  # The API depends on both completing successfully.
+  # Provision the durable harness World, then let Compose migrate PostgreSQL
+  # and initialize object storage concurrently. The API depends on both
+  # completing successfully.
+  prepare_harness_world
   activate_release_services
 }
 
@@ -2834,6 +2892,7 @@ upgrade_action() {
   UPGRADE_MIGRATION_STARTED=true
   write_upgrade_pending true
   compose run --rm migrate
+  prepare_harness_world
   activate_release_services
 
   log_stage "Stage 8/9: verify service readiness and edition capabilities."
@@ -2970,6 +3029,7 @@ convert_action() {
   UPGRADE_MIGRATION_STARTED=true
   write_upgrade_pending true
   compose run --rm migrate
+  prepare_harness_world
   activate_release_services
 
   log_stage "Stage 8/9: verify service readiness and edition capabilities."

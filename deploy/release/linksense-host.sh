@@ -25,6 +25,17 @@ activate_release_services() {
   compose up -d --no-deps --force-recreate gateway
 }
 
+# New installations and upgrades provision the durable harness World before the
+# Runner starts. Older compose bundles without these one-shot services are left
+# untouched so rollback to a previous release remains possible.
+prepare_harness_world() {
+  harness_world_services=$(compose --profile world config --services) || return
+  printf '%s\n' "$harness_world_services" | grep -qx world-db-init || return 0
+  printf '%s\n' "$harness_world_services" | grep -qx world-init || return 0
+  compose --profile world run --rm world-db-init || return
+  compose --profile world run --rm world-init
+}
+
 host_text() {
   host_key=$1
   shift
