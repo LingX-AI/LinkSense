@@ -66,7 +66,7 @@
     "lucide-react": "^1.94.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-to-string": "4.0.0",
-    "mermaid": "12.4.1",
+    "mermaid": "13.0.0",
     "mygo-runtime": "0.11.1",
     "papaparse": "^5.7.2",
     "pdfjs-dist": "6.5.438",
