@@ -77,7 +77,7 @@ import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
 import { WorkbenchPanel } from './WorkbenchPanel'
 import { quoteCount, type DraftQuote } from './promptQuotes'
-import { promptHistoryFromMessages } from './promptHistory'
+import { usePromptHistory } from './usePromptHistory'
 import { sideChatMessageForMain } from './sideChatMessage'
 import type { SideChatSource } from './MessageSelection'
 import {
@@ -149,6 +149,7 @@ function localPromptTitle(parts: Message['parts'], fallback: string, imageTitle:
 }
 
 const NO_TASK = '__none'
+const BACKGROUND_EVENT_LIMIT = 500
 const PROJECTLESS_TASKS = '__projectless'
 const SIDEBAR_KEY = 'linksense.sidebar'
 const PROVIDERS_ENABLED_KEY = 'linksense.providers.enabled'
@@ -316,7 +317,7 @@ export function App() {
   const [recentProjectId, setRecentProjectId] = useState<string | null>(() => readPreferredProjectId(localStorage))
   const browserAnnotationDrafts = useBrowserAnnotationDrafts(activeView === 'chat' && !cloudOpen, taskId)
   const [messages, setMessages] = useState<Message[]>([])
-  const promptHistory = useMemo(() => promptHistoryFromMessages(messages, taskId), [messages, taskId])
+  const promptHistory = usePromptHistory(messages, taskId)
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
   const [configs, setConfigs] = useState<Record<string, AgentConfigOption[]>>({})
   const [modelProviders, setModelProviders] = useState<ModelProviderSettingsSummary | null>(null)
@@ -830,7 +831,11 @@ export function App() {
           const e = n.params as AgentEvent
           applyCommandEvent(e)
           if (e.task_id === taskRef.current && (isRuntimeActivity(e.kind) || isContextUsageEvent(e.kind) || e.kind === 'runtime.part')) {
-            setBackgroundEvents(previous => [...previous, e])
+            setBackgroundEvents(previous => {
+              // Runtime activity is display-only; keep memory bounded on long turns.
+              const start = previous.length >= BACKGROUND_EVENT_LIMIT ? previous.length - BACKGROUND_EVENT_LIMIT + 1 : 0
+              return [...previous.slice(start), e]
+            })
           }
           if (import.meta.env.DEV) {
             console.log(`[chat.event] ${e.agent} ${e.kind}`, e.task_id)

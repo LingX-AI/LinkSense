@@ -186,6 +186,35 @@ function isNewerContextReading(next: ContextUsageCursor, previous: ContextUsageC
     (next.observedAt === previous.observedAt && next.sequence !== null)
 }
 
+function sameCloudValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (typeof left !== typeof right || left === null || right === null) return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((value, index) => sameCloudValue(value, right[index]))
+  }
+  if (typeof left !== 'object') return false
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord).filter(key => leftRecord[key] !== undefined)
+  const rightKeys = Object.keys(rightRecord).filter(key => rightRecord[key] !== undefined)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(key => sameCloudValue(leftRecord[key], rightRecord[key]))
+}
+
+/** Keep settled rows referentially stable across detail refreshes that only changed another row. */
+export function reuseCloudMessages(
+  previous: readonly CloudMessage[] | undefined,
+  next: readonly CloudMessage[],
+): CloudMessage[] {
+  if (!previous?.length) return next.slice()
+  const byId = new Map(previous.map(message => [message.id, message]))
+  return next.map(message => {
+    const prior = byId.get(message.id)
+    return prior && sameCloudValue(prior, message) ? prior : message
+  })
+}
+
 export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: CloudTranscript): CloudTranscript {
   const conversationId = detail.conversation.id
   const title = preserveManualCloudTitle(detail.conversation, previous?.conversationId === conversationId ? previous : undefined)
@@ -362,7 +391,12 @@ export function transcriptFromCloud(detail: LinkSenseCloudDetail, previous?: Clo
       running.collaboration_mode === 'default' && detail.conversation.collaboration_mode !== 'plan' &&
       !running.interruptRequested && !detail.hasActiveGoal && !detail.startingTurn &&
       !detail.conversation.modelLocked ? running.id : null,
-    messages,
+    messages: reuseCloudMessages(
+      previous?.conversationId === conversationId && (previous.harness ?? DEFAULT_AI_HARNESS) === harness
+        ? previous.messages
+        : undefined,
+      messages,
+    ),
     busy:
       detail.conversation.execution_status === 'running' ||
       detail.conversation.execution_status === 'pending' ||

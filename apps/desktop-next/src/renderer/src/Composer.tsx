@@ -315,13 +315,14 @@ export function Composer({
   const effortChoices = selectableEfforts(effortOption)
   const effortIndex = effortChoices.findIndex(choice => choice.value === effortOption?.current_value)
   const hasEffort = effortChoices.length > 1 || (effortIndex < 0 && effortChoices.length > 0)
+  const hasContext = !!contextIndicator
   const desktopCommands = useMemo(() => buildDesktopCommands(commands, {
     agent, hasChat, draft, streaming,
     hasModel: !!model,
     hasEffort,
     hasPermissions: !!modeOption,
-    hasContext: !!contextIndicator,
-  }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, contextIndicator, t])
+    hasContext,
+  }, key => t(key)), [commands, agent, hasChat, draft, streaming, model, hasEffort, modeOption, hasContext, t])
   const imageBlocked = blocksImageInput(model, [...attachments, ...annotationAttachments])
   const modelPending = !sharedProviderId || !model || status?.state !== 'ready'
   const connectionIssue = agentConnectionIssue(status)

@@ -23,6 +23,15 @@ pnpm desktop-next:test
 pnpm desktop-next:build
 ```
 
+The opt-in chat renderer benchmark builds the long-transcript fixture in
+`test/chat-benchmark.html` and prints initial, earlier-page and streaming
+Profiler/long-task metrics as JSON. Compare runs on the same machine; it is not
+a CI timing gate.
+
+```bash
+pnpm --filter @linksense/desktop-next benchmark:chat
+```
+
 The isolated native quit regression holds a local Browser Use turn while
 checking cancellation and normal exit. Run it after building.
 

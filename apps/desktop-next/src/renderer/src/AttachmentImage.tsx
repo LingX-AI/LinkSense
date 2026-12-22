@@ -1,5 +1,5 @@
 import { DownloadSimpleIcon as DownloadSimple } from '@phosphor-icons/react/dist/csr/DownloadSimple'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { IconCheck, IconClose, IconWarning } from './icons'
@@ -225,7 +225,7 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
   const [expanded, setExpanded] = useState(false)
   const [naturalSize, setNaturalSize] = useState<ImageSize | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const src = `data:${mimeType};base64,${data}`
+  const src = useMemo(() => `data:${mimeType};base64,${data}`, [mimeType, data])
   const alt = t('image.attached', { number: index + 1 })
 
   const close = () => {
@@ -246,6 +246,8 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
         <img
           src={src}
           alt={alt}
+          loading="lazy"
+          decoding="async"
           onLoad={(event) =>
             setNaturalSize({
               width: event.currentTarget.naturalWidth,

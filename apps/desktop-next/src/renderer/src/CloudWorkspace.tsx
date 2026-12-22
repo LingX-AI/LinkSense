@@ -77,7 +77,7 @@ import {
   type CloudResource,
 } from './cloudResources'
 import { CloudFilePanel } from './CloudFilePanel'
-import { cloudWorkspaceFiles } from './cloudFilePresentation'
+import { createCloudWorkspaceFilesCache } from './cloudFilePresentation'
 import { cloudFileReference, openCloudFileTab, restoreCloudFileTabs, type CloudFileTab } from './cloudFileTabs'
 import {
   activateWorkbenchTab,
@@ -112,7 +112,7 @@ import {
   IconSidebarToggle,
 } from './icons'
 import { Thread } from './Thread'
-import { promptHistoryFromMessages } from './promptHistory'
+import { usePromptHistory } from './usePromptHistory'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
   messages: [],
@@ -186,7 +186,7 @@ export function CloudWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRef = useRef<string | null>(null)
   const [transcript, setTranscript] = useState<CloudTranscript>(EMPTY_TRANSCRIPT)
-  const promptHistory = useMemo(() => promptHistoryFromMessages(transcript.messages, selectedId), [selectedId, transcript.messages])
+  const promptHistory = usePromptHistory(transcript.messages, selectedId)
   const transcriptRef = useRef<CloudTranscript>(EMPTY_TRANSCRIPT)
   const [detailLoading, setDetailLoading] = useState(false)
   const [sending, setSending] = useState(false)
@@ -321,8 +321,11 @@ export function CloudWorkspace({
     ? selectedTabForTask(previewTabs, selectedId) : null
   const previewFile = activeFileTab?.file ?? null
   const previewOpen = previewFile !== null && selectedId !== null && !previewTabs.hiddenByTask?.[selectedId]
-  const cloudMentionFiles = useMemo(() => selectedId ? cloudWorkspaceFiles(selectedId, transcript.messages) : undefined,
-    [selectedId, transcript.messages])
+  const cloudFileCache = useRef(createCloudWorkspaceFilesCache()).current
+  const cloudMentionFiles = useMemo(
+    () => selectedId ? cloudFileCache.files(selectedId, transcript.messages) : undefined,
+    [cloudFileCache, selectedId, transcript.messages],
+  )
   const browserActive = browser.scopeId === browserScope && browser.visible && browser.tabActive
   const activeSideChat = sideChat?.taskId === selectedId ? sideChat : null
   const workbenchOpen = previewOpen || Boolean(activeSideChat) || browserActive

@@ -326,6 +326,8 @@ export function ComposerTextInput({
   })
 
   useEffect(() => {
+    if (previousPromptHistory.current === promptHistory &&
+        previousHistoryEnabled.current === promptHistoryEnabled) return
     const changed = previousHistoryEnabled.current !== promptHistoryEnabled ||
       previousPromptHistory.current?.length !== promptHistory?.length ||
       previousPromptHistory.current?.some((entry, index) => entry !== promptHistory?.[index])

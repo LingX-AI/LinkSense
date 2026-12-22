@@ -172,18 +172,23 @@ export function ComposerMentionEditor(props: Props) {
     const view = editor.current
     if (!view) return
     const current = view.state.doc.toString()
-    if (value !== current) {
-      let from = 0, end = 0
-      while (from < current.length && current[from] === value[from]) from++
-      while (end < Math.min(current.length, value.length) - from &&
-        current.at(-end - 1) === value.at(-end - 1)) end++
-      view.dispatch({
-        changes: { from, to: current.length - end, insert: value.slice(from, value.length - end) },
-        selection: view.hasFocus ? { anchor: value.length } : undefined,
-        effects: !current && picker.mentions ? setMentionSpans.of(picker.mentions) : [],
-        annotations: Transaction.addToHistory.of(false),
-      })
-    }
+    if (value === current) return
+    let from = 0, end = 0
+    while (from < current.length && current[from] === value[from]) from++
+    while (end < Math.min(current.length, value.length) - from &&
+      current.at(-end - 1) === value.at(-end - 1)) end++
+    const { picker: latestPicker } = latest.current
+    view.dispatch({
+      changes: { from, to: current.length - end, insert: value.slice(from, value.length - end) },
+      selection: view.hasFocus ? { anchor: value.length } : undefined,
+      effects: !current && latestPicker.mentions ? setMentionSpans.of(latestPicker.mentions) : [],
+      annotations: Transaction.addToHistory.of(false),
+    })
+  }, [value])
+
+  useLayoutEffect(() => {
+    const view = editor.current
+    if (!view) return
     const attrs = {
       'aria-disabled': props.disabled ? 'true' : undefined,
       'aria-label': ariaLabel, 'aria-keyshortcuts': ariaKeyShortcuts, 'aria-describedby': ariaDescribedBy,
@@ -195,7 +200,11 @@ export function ComposerMentionEditor(props: Props) {
       if (val) view.contentDOM.setAttribute(key, val)
       else view.contentDOM.removeAttribute(key)
     }
-  })
+  }, [
+    ariaDescribedBy, ariaKeyShortcuts, ariaLabel, commands?.filterHint,
+    commands?.inputProps['aria-activedescendant'], commands?.inputProps['aria-controls'],
+    picker.activeDescendant, picker.controls, props.disabled,
+  ])
 
   return <div ref={host} className="composer-mention-editor" onBlur={() => { commands?.close(); picker.close() }}
     onCompositionStart={() => { commands?.close(); picker.close() }}

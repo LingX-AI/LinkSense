@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import { messageFileMentions } from './fileReferencePresentation'
 import { useProjectFileReference } from './MarkdownBlocks'
+import { useOnceInView } from './useOnceInView'
 
 export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile }: {
   text: string
@@ -14,11 +15,12 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile }: {
   const localTaskId = local?.taskId
   const hasCloudFiles = cloudFiles !== undefined
   const mentions = useMemo(() => messageFileMentions(text), [text])
+  const [viewRef, visible] = useOnceInView<HTMLSpanElement>('400px')
   const [resolved, setResolved] = useState<{ taskId: string; text: string; paths: Set<string> }>()
   const paths = resolved && resolved.taskId === localTaskId && resolved.text === text ? resolved.paths : undefined
 
   useEffect(() => {
-    if (!localTaskId || hasCloudFiles || !mentions.length) return
+    if (!visible || !localTaskId || hasCloudFiles || !mentions.length) return
     let current = true
     const paths = new Set<string>()
     const checked = new Map<string, Promise<boolean>>()
@@ -42,7 +44,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile }: {
       if (current) setResolved({ taskId: localTaskId, text, paths })
     })
     return () => { current = false }
-  }, [hasCloudFiles, localTaskId, mentions, text])
+  }, [hasCloudFiles, localTaskId, mentions, text, visible])
 
   let position = 0
   const links = mentions.flatMap(({ from, candidates }) => {
@@ -68,5 +70,5 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile }: {
       </Fragment>
     )
   })
-  return <>{links}{text.slice(position)}</>
+  return <span ref={viewRef} className="message-mentions">{links}{text.slice(position)}</span>
 }

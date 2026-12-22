@@ -41,7 +41,7 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
   const [searchError, setSearchError] = useState(false)
   const [index, setActive] = useState(0)
   const trigger = draft?.text === text && draft.taskId === taskId ? draft.trigger : null
-  const cloudIndex = useMemo(() => messages && taskId ? cloudMentionIndex(taskId, messages) : null, [messages, taskId])
+  const cloudIndex = useMemo(() => messages && taskId && trigger ? cloudMentionIndex(taskId, messages) : null, [messages, taskId, trigger])
   const cloudItems = useMemo(() => cloudIndex && trigger
     ? cloudMentionResultsFromIndex(cloudIndex, trigger.query) : null, [cloudIndex, trigger])
   const items = cloudItems ?? (trigger && matches?.trigger === trigger ? matches.items : [])

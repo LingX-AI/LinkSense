@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { mergeCloudPage, preserveManualCloudTitle } from './taskStart'
 import type { LinkSenseCloudConversation, LinkSenseConnectionState } from '../../shared/linksense'
 
@@ -91,7 +91,10 @@ export function useCloudHistory(account: string | null, search: string) {
     setItems(previous => [task, ...previous.filter(item => item.id !== task.id)])
   }, [account])
 
-  return { items, hasMore, loading, failed, refresh, add, updateSummary, updatePinned }
+  return useMemo(
+    () => ({ items, hasMore, loading, failed, refresh, add, updateSummary, updatePinned }),
+    [items, hasMore, loading, failed, refresh, add, updateSummary, updatePinned],
+  )
 }
 
 export type CloudHistory = ReturnType<typeof useCloudHistory>

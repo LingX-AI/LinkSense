@@ -464,28 +464,36 @@ export function Sidebar({
     }
   }
 
-  const projectActivity = (project: Project) => {
-    const latest = (tasksByProject[project.id] ?? []).reduce(
-      (value, task) =>
-        task.message_count > 0 && task.updated_at > value ? task.updated_at : value,
-      '',
-    )
-    return latest || project.created_at
-  }
-  const orderedProjects = [...projects].sort((a, b) => {
-    if (sort === 'name') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-    const recent = Number(b.id === recentProjectId) - Number(a.id === recentProjectId)
-    return recent || projectActivity(b).localeCompare(projectActivity(a))
-  })
-  const orderedTasks = (projectId: string) =>
-    [...(tasksByProject[projectId] ?? [])]
-      .filter((task) => task.message_count > 0)
-      .sort((a, b) =>
-        (Number(b.pinned) - Number(a.pinned)) ||
-        (sort === 'name'
-          ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
-          : b.updated_at.localeCompare(a.updated_at)),
+  const orderedProjects = useMemo(() => {
+    const projectActivity = (project: Project) => {
+      const latest = (tasksByProject[project.id] ?? []).reduce(
+        (value, task) =>
+          task.message_count > 0 && task.updated_at > value ? task.updated_at : value,
+        '',
       )
+      return latest || project.created_at
+    }
+    return [...projects].sort((a, b) => {
+      if (sort === 'name') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      const recent = Number(b.id === recentProjectId) - Number(a.id === recentProjectId)
+      return recent || projectActivity(b).localeCompare(projectActivity(a))
+    })
+  }, [projects, tasksByProject, sort, recentProjectId])
+  const orderedTasksByProject = useMemo(() => {
+    const ordered: Record<string, Task[]> = {}
+    for (const [projectId, tasks] of Object.entries(tasksByProject)) {
+      ordered[projectId] = [...tasks]
+        .filter((task) => task.message_count > 0)
+        .sort((a, b) =>
+          (Number(b.pinned) - Number(a.pinned)) ||
+          (sort === 'name'
+            ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+            : b.updated_at.localeCompare(a.updated_at)),
+        )
+    }
+    return ordered
+  }, [tasksByProject, sort])
+  const orderedTasks = (projectId: string) => orderedTasksByProject[projectId] ?? []
   const [recentLimit, setRecentLimit] = useState(12)
   const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'needs-input' | 'unread'>('all')
   const [agentFilter, setAgentFilter] = useState<AiHarnessKind | null>(null)
@@ -501,7 +509,7 @@ export function Sidebar({
     }
     return [...seen].sort((a, b) => cloudAgentName[a].localeCompare(cloudAgentName[b]))
   }, [recents])
-  const filteredRecents = recents.filter(row => {
+  const filteredRecents = useMemo(() => recents.filter(row => {
     const local = row.location === 'local' ? row.task : null
     const cloud = row.location === 'cloud' ? row.task : null
     const agent = local ? local.agent : cloud?.ai_harness ?? DEFAULT_AI_HARNESS
@@ -514,7 +522,7 @@ export function Sidebar({
       case 'needs-input': return local ? waitingTaskIds.has(local.id) : Boolean(cloud?.needs_attention)
       case 'unread': return local ? unreadTaskIds.has(local.id) : Boolean(cloud?.has_unread_completion)
     }
-  })
+  }), [recents, agentFilter, taskFilter, workingTaskIds, waitingTaskIds, unreadTaskIds])
   const chooseTaskFilter = (next: typeof taskFilter) => {
     if (!recentsExpanded) toggleSection('recents')
     setTaskFilter(next)

@@ -11,6 +11,7 @@ import {
   useContext,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -26,6 +27,7 @@ import {
 import { codeBlockPresentation, type CodeBlockPresentation } from './markdownPresentation'
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
+import { useOnceInView } from './useOnceInView'
 import { RichOutput, RichOutputProvider } from './RichOutput'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
@@ -292,6 +294,9 @@ export function useDarkAppearance(): boolean {
 }
 
 let mermaidQueue = Promise.resolve()
+let mermaidInitializedDark: boolean | null = null
+const MERMAID_CACHE_LIMIT = 80
+const mermaidSvgCache = new Map<string, string>()
 
 function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
   const result = mermaidQueue.then(task, task)
@@ -302,10 +307,19 @@ function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
+function mermaidCacheKey(source: string, dark: boolean): string {
+  return `${dark ? 'dark' : 'light'}\0${source}`
+}
+
 async function renderMermaid(source: string, id: string, dark: boolean): Promise<string> {
+  const cacheKey = mermaidCacheKey(source, dark)
+  const cached = mermaidSvgCache.get(cacheKey)
+  if (cached !== undefined) return cached
   return enqueueMermaid(async () => {
+    const queued = mermaidSvgCache.get(cacheKey)
+    if (queued !== undefined) return queued
     const { default: mermaid } = await import('mermaid')
-    mermaid.initialize({
+    if (mermaidInitializedDark !== dark) mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
@@ -353,7 +367,13 @@ async function renderMermaid(source: string, id: string, dark: boolean): Promise
       flowchart: { useMaxWidth: true },
       sequence: { useMaxWidth: true },
     })
+    if (mermaidInitializedDark !== dark) mermaidInitializedDark = dark
     const { svg } = await mermaid.render(id, source)
+    if (mermaidSvgCache.size >= MERMAID_CACHE_LIMIT) {
+      const oldest = mermaidSvgCache.keys().next().value
+      if (oldest !== undefined) mermaidSvgCache.delete(oldest)
+    }
+    mermaidSvgCache.set(cacheKey, svg)
     return svg
   })
 }
@@ -553,6 +573,7 @@ function MermaidDiagram({ source }: { source: string }) {
   const dark = useDarkAppearance()
   const reactId = useId()
   const inlineCanvas = useRef<HTMLDivElement>(null)
+  const [containerRef, visible] = useOnceInView<HTMLElement>('400px')
   const renderId = `mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const renderKey = `${dark ? 'dark' : 'light'}:${source}`
   const [rendered, setRendered] = useState({ key: '', svg: '', error: false })
@@ -562,6 +583,7 @@ function MermaidDiagram({ source }: { source: string }) {
   const error = rendered.key === renderKey && rendered.error
 
   useEffect(() => {
+    if (!visible) return
     let cancelled = false
     void renderMermaid(source, renderId, dark)
       .then((result) => {
@@ -573,7 +595,7 @@ function MermaidDiagram({ source }: { source: string }) {
     return () => {
       cancelled = true
     }
-  }, [dark, renderId, renderKey, source])
+  }, [dark, renderId, renderKey, source, visible])
 
   useEffect(() => {
     const canvas = inlineCanvas.current
@@ -613,7 +635,7 @@ function MermaidDiagram({ source }: { source: string }) {
 
   if (error) {
     return (
-      <div className="mermaid-error">
+      <div className="mermaid-error" ref={containerRef as RefObject<HTMLDivElement>}>
         <div className="mermaid-error-title">{t('markdown.renderError')}</div>
         <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')}>
           <pre>
@@ -625,7 +647,7 @@ function MermaidDiagram({ source }: { source: string }) {
   }
 
   return (
-    <figure className="mermaid-block" data-mermaid-overflow={overflowing ? '' : undefined}>
+    <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block" data-mermaid-overflow={overflowing ? '' : undefined}>
       <div className="mermaid-inline-actions">
         {svg && overflowing && (
           <button
@@ -672,8 +694,9 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: boolean }) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState(!codeOnly)
+  const [figureRef, visible] = useOnceInView<HTMLElement>('400px')
   return (
-    <figure className="markdown-html-block">
+    <figure className="markdown-html-block" ref={figureRef as RefObject<HTMLElement>}>
       {codeOnly && (
         <div className="markdown-html-actions">
           <button type="button" className="markdown-block-action" onClick={() => setPreview(value => !value)}>
@@ -682,7 +705,11 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
           <ClipboardButton value={source} />
         </div>
       )}
-      {preview ? <iframe title={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} /> : <pre><code>{source}</code></pre>}
+      {preview
+        ? visible
+          ? <iframe title={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} />
+          : <div className="markdown-html-placeholder" aria-hidden="true" />
+        : <pre><code>{source}</code></pre>}
     </figure>
   )
 }
