@@ -34,7 +34,7 @@
     "@ai-sdk/openai-compatible": "3.0.109",
     "@ai-sdk/revai": "3.0.96",
     "@azure/identity": "^4.14.1",
-    "@elastic/elasticsearch": "8.19.2",
+    "@elastic/elasticsearch": "9.6.1",
     "@fastify/cookie": "^11.1.6",
     "@fastify/cors": "^11.4.3",
     "@fastify/jwt": "^10.2.9",
