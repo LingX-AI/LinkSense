@@ -331,6 +331,7 @@ it("compacts old history on the session model, hides the summary, and resumes wi
     expect(after).toContain("private-summary");
     expect(after).toContain("new-detail");
     expect(after).not.toContain("old-detail");
+    expect(parts).toContainEqual(expect.objectContaining({ type: "compaction" }));
     const compacted = await session.exportCheckpoint();
     expect(JSON.stringify(compacted)).not.toContain(options.gatewayToken);
     session = (await openAiSdkSession({ ...options, contextWindow: 128_000, resumeFrom: compacted })).session;

@@ -136,6 +136,7 @@ export type HarnessTurnEvent =
   | ({ type: "tool-call"; canonicalKind?: string } & HarnessToolApproval)
   | { type: "tool-result"; toolCallId: string; toolName: string; canonicalKind?: string; isError: boolean; output?: unknown }
   | { type: "file-change"; toolCallId: string; files: WorkspaceFileChange[] }
+  | { type: "compaction"; toolCallId: string }
   | {
       type: "usage";
       inputTokens?: number;
@@ -289,7 +290,10 @@ export async function openHarnessV2Session(options: {
                 signal.throwIfAborted();
                 // The SDK represents compaction as a synthetic tool pair containing the private summary.
                 if ((part.type === "tool-call" || part.type === "tool-result") &&
-                    part.providerExecuted && part.toolName === "compaction") continue;
+                    part.providerExecuted && part.toolName === "compaction") {
+                  if (part.type === "tool-result") emit({ type: "compaction", toolCallId: part.toolCallId });
+                  continue;
+                }
                 switch (part.type) {
                   case "reasoning-delta":
                     if (input.host && part.text) emit({ type: part.type, id: part.id, delta: part.text });
