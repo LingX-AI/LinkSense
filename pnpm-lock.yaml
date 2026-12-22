@@ -213,7 +213,7 @@ overrides:
   lodash-es@<4.18.0: 4.18.1
   mermaid@>=11.0.0 <11.17.2: 11.17.2
   '@file-viewer/doc@<2.3.1': 2.3.1
-  mysql2@<3.22.0: 3.22.0
+  mysql2@<3.25.0: 3.25.0
   nanoid@>=3.0.0 <3.3.18: 3.3.18
   postcss@>=8.0.0 <8.5.26: 8.5.26
   proxy-addr@<2.0.8: 2.0.8
@@ -680,7 +680,7 @@ importers:
         version: 1.32.3(supports-color@8.1.1)(zod@4.6.7)
       '@workflow/world-postgres':
         specifier: 5.9.0
-        version: 5.9.0(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(@typescript/typescript6@6.0.2)(mysql2@3.22.0(@types/node@24.19.4))(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@8.1.1)
+        version: 5.9.0(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(@typescript/typescript6@6.0.2)(mysql2@3.25.0(@types/node@24.19.4))(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@8.1.1)
       eventsource-parser:
         specifier: ^3.1.1
         version: 3.1.1
@@ -7582,7 +7582,7 @@ packages:
       gel: '>=2'
       knex: '*'
       kysely: '*'
-      mysql2: 3.22.0
+      mysql2: 3.25.0
       pg: '>=8'
       postgres: '>=3'
       prisma: '*'
@@ -9948,15 +9948,11 @@ packages:
   mygo-runtime@0.11.1:
     resolution: {integrity: sha512-gIiMYrGPgbC/3kofFGPjQooDazAbZrUMBckxUXCl5kAGOkm1lRtmQoGEa5R94z9fqsjUEXzNb/Ldm9GRoGYoBw==}
 
-  mysql2@3.22.0:
-    resolution: {integrity: sha512-4jaJYBObj7FhD3lnZhqX1yDMuZN4mQNz+IolDySDXT7fbozMBpeGQNcuWXKUqo4ahkAEfkjUHPjnwuDI0/6VKw==}
+  mysql2@3.25.0:
+    resolution: {integrity: sha512-uImBgrg4QjhwsTPT345hT0hBV55/QVX14AaO9J2H9qpVck6OCJ6w/j4tARZLdR0O0K91qtoE1C8YfTqg/I3j+A==}
     engines: {node: '>= 8.0'}
     peerDependencies:
       '@types/node': '>= 8'
-
-  named-placeholders@1.1.6:
-    resolution: {integrity: sha512-Tz09sEL2EEuv5fFowm419c1+a/jSMiBjI9gHxVLrVdbUkkNUUfjsVYs9pVZu5oCon/kmRh9TfLEObFtkVxmY0w==}
-    engines: {node: '>=8.0.0'}
 
   nanoid@3.3.18:
     resolution: {integrity: sha512-DTg4MJbGMWkfi6VZFdNt2/caMbQy4Ou+Op/hJQvGEWcnVfoA1QA+xzRKAzw9jD6+GVOOeYr/mIcuDSdug6F6+w==}
@@ -19716,7 +19712,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
 
-  '@workflow/world-postgres@5.9.0(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(@typescript/typescript6@6.0.2)(mysql2@3.22.0(@types/node@24.19.4))(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@8.1.1)':
+  '@workflow/world-postgres@5.9.0(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(@typescript/typescript6@6.0.2)(mysql2@3.25.0(@types/node@24.19.4))(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@8.1.1)':
     dependencies:
       '@workflow/errors': 5.3.3
       '@workflow/utils': 5.2.2
@@ -19724,7 +19720,7 @@ snapshots:
       '@workflow/world-local': 5.7.3(@opentelemetry/api@1.10.0)
       cbor-x: 1.6.9
       dotenv: 17.4.2
-      drizzle-orm: 0.45.4(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(mysql2@3.22.0(@types/node@24.19.4))(pg@8.23.1)(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+      drizzle-orm: 0.45.4(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(mysql2@3.25.0(@types/node@24.19.4))(pg@8.23.1)(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       graphile-worker: 0.16.6(@typescript/typescript6@6.0.2)(supports-color@8.1.1)
       pg: 8.23.1
       ulid: 3.0.2
@@ -21351,13 +21347,13 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  drizzle-orm@0.45.4(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(mysql2@3.22.0(@types/node@24.19.4))(pg@8.23.1)(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
+  drizzle-orm@0.45.4(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.10.0)(@prisma/client@7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)))(@types/pg@8.23.1)(mysql2@3.25.0(@types/node@24.19.4))(pg@8.23.1)(postgres@3.4.7)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
     optionalDependencies:
       '@electric-sql/pglite': 0.4.1
       '@opentelemetry/api': 1.10.0
       '@prisma/client': 7.8.0(@typescript/typescript6@6.0.2)(prisma@7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@types/pg': 8.23.1
-      mysql2: 3.22.0(@types/node@24.19.4)
+      mysql2: 3.25.0(@types/node@24.19.4)
       pg: 8.23.1
       postgres: 3.4.7
       prisma: 7.8.0(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript/typescript6@6.0.2)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -24177,33 +24173,25 @@ snapshots:
 
   mygo-runtime@0.11.1: {}
 
-  mysql2@3.22.0(@types/node@24.19.4):
+  mysql2@3.25.0(@types/node@24.19.4):
     dependencies:
       '@types/node': 24.19.4
       aws-ssl-profiles: 1.1.2
-      denque: 2.1.0
       generate-function: 2.3.1
       iconv-lite: 0.7.3
       long: 5.3.2
       lru.min: 1.1.5
-      named-placeholders: 1.1.6
       sql-escaper: 1.10.0
 
-  mysql2@3.22.0(@types/node@26.6.11):
+  mysql2@3.25.0(@types/node@26.6.11):
     dependencies:
       '@types/node': 26.6.11
       aws-ssl-profiles: 1.1.2
-      denque: 2.1.0
       generate-function: 2.3.1
       iconv-lite: 0.7.3
       long: 5.3.2
       lru.min: 1.1.5
-      named-placeholders: 1.1.6
       sql-escaper: 1.10.0
-
-  named-placeholders@1.1.6:
-    dependencies:
-      lru.min: 1.1.5
 
   nanoid@3.3.18: {}
 
@@ -25272,7 +25260,7 @@ snapshots:
       '@prisma/dev': 0.24.3(@typescript/typescript6@6.0.2)
       '@prisma/engines': 7.8.0
       '@prisma/studio-core': 0.27.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      mysql2: 3.22.0(@types/node@24.19.4)
+      mysql2: 3.25.0(@types/node@24.19.4)
       postgres: 3.4.7
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
@@ -25290,7 +25278,7 @@ snapshots:
       '@prisma/dev': 0.24.3(typescript@7.0.2)
       '@prisma/engines': 7.8.0
       '@prisma/studio-core': 0.27.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      mysql2: 3.22.0(@types/node@26.6.11)
+      mysql2: 3.25.0(@types/node@26.6.11)
       postgres: 3.4.7
     optionalDependencies:
       typescript: 7.0.2

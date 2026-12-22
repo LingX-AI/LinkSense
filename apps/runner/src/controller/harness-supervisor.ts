@@ -453,8 +453,7 @@ export class HarnessSupervisor {
       if (this.worldStarted) return await agent.createSession(sessionOptions);
     }
     const first = agent.createSession(sessionOptions);
-    let marker!: Promise<HarnessSession>;
-    marker = first.then(
+    const marker = first.then(
       (session) => {
         this.worldStarted = true;
         return session;
