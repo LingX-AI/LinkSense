@@ -114,6 +114,8 @@ import {
   type LocalProviderGateway,
 } from './local-provider-gateway'
 import { checkForUpdate } from './updates'
+import { downloadUpdateDmg, UpdateDownloadError } from './update-download'
+import type { UpdateDownloadProgress, UpdateDownloadResult } from '../shared/model-providers'
 import {
   diagnosticsMenuLabel,
   type DiagnosticsSnapshot,
@@ -1512,6 +1514,66 @@ ipcMain.handle('app:notification-preferences:set', (event, input: unknown) => {
 
 ipcMain.handle('app:version', () => app.getVersion())
 ipcMain.handle('app:check-update', () => checkForUpdate(app.getVersion()))
+
+const updateVersion = z.string().trim().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u)
+
+async function verifyDmgFile(filePath: string): Promise<boolean> {
+  try {
+    await promisify(execFile)('hdiutil', ['verify', '-quiet', filePath], { timeout: 120_000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function downloadUpdate(versionInput: unknown): Promise<UpdateDownloadResult> {
+  const parsed = updateVersion.safeParse(versionInput)
+  if (!parsed.success || process.platform !== 'darwin' || process.arch !== 'arm64') {
+    return { ok: false, error: 'UPDATE_NOT_AVAILABLE' }
+  }
+  const update = await checkForUpdate(app.getVersion())
+  if (update.error) return { ok: false, error: 'UPDATE_CHECK_FAILED' }
+  if (!update.available || !update.latestVersion || !update.asset || update.latestVersion !== parsed.data) {
+    return { ok: false, error: 'UPDATE_NOT_AVAILABLE' }
+  }
+  const targetWindow = BrowserWindow.getAllWindows().find(window => !window.isDestroyed())
+  let lastProgress = 0
+  try {
+    const version = update.latestVersion
+    const downloaded = await downloadUpdateDmg({
+      version,
+      asset: update.asset,
+      destinationDir: app.getPath('downloads'),
+      onProgress: (received, total) => {
+        const now = Date.now()
+        if (received < total && now - lastProgress < 100) return
+        lastProgress = now
+        const progress: UpdateDownloadProgress = { version, received, total }
+        if (!targetWindow || targetWindow.isDestroyed()) return
+        try {
+          targetWindow.webContents.send('app:update-download-progress', progress)
+        } catch {
+          // The window may close while the download finishes; the DMG still opens independently.
+        }
+      },
+      verifyDmg: verifyDmgFile,
+    })
+    const openError = await shell.openPath(downloaded.filePath)
+    if (openError) return { ok: false, error: 'UPDATE_OPEN_FAILED' }
+    return {
+      ok: true,
+      version,
+      fileName: path.basename(downloaded.filePath),
+      size: downloaded.size,
+      opened: true,
+    }
+  } catch (error) {
+    if (error instanceof UpdateDownloadError) return { ok: false, error: error.code }
+    return { ok: false, error: 'UPDATE_DOWNLOAD_FAILED' }
+  }
+}
+
+ipcMain.handle('app:download-update', (_event, version: unknown) => downloadUpdate(version))
 
 ipcMain.handle('linksense:inspect-instance', async (_event, origin: unknown) => {
   if (typeof origin !== 'string') throw new Error('Invalid LinkSense server URL')

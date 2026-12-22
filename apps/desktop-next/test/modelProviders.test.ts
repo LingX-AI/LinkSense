@@ -341,6 +341,48 @@ test('checkForUpdate chooses the highest published compatible desktop release an
   assert.equal(result.latestVersion, '0.2.0')
   assert.equal(result.releaseUrl, 'https://github.com/LingX-AI/linksense/releases/tag/desktop-v0.2.0')
   assert.equal(result.error, null)
+  assert.equal(result.asset, undefined)
+})
+
+test('checkForUpdate reports the macOS DMG asset and its SHA-256 digest for in-app download', async () => {
+  const sha256 = 'a'.repeat(64)
+  const dmg = release('0.2.0')
+  const result = await checkForUpdate('0.1.0', async () => Response.json([{
+    ...dmg,
+    assets: [
+      { name: 'LinkSense-0.2.0-arm64.zip', state: 'uploaded', size: 2048 },
+      { ...dmg.assets[0], size: 4096, digest: `sha256:${'A'.repeat(64)}` },
+    ],
+  }]), mac)
+  assert.equal(result.available, true)
+  assert.deepEqual(result.asset, {
+    name: 'LinkSense-0.2.0-arm64.dmg',
+    size: 4096,
+    sha256,
+  })
+})
+
+test('checkForUpdate ignores malformed digests and exposes no asset for Windows or zip-only releases', async () => {
+  const dmg = release('0.2.0')
+  const malformed = await checkForUpdate('0.1.0', async () => Response.json([{
+    ...dmg,
+    assets: [{ ...dmg.assets[0], digest: 'md5:1234' }],
+  }]), mac)
+  assert.deepEqual(malformed.asset, {
+    name: 'LinkSense-0.2.0-arm64.dmg',
+    size: 1024,
+    sha256: null,
+  })
+  const zipOnly = await checkForUpdate('0.1.0', async () => Response.json([
+    release('0.2.0', 'LinkSense-0.2.0-arm64.zip'),
+  ]), mac)
+  assert.equal(zipOnly.available, true)
+  assert.equal(zipOnly.asset, undefined)
+  const windows = await checkForUpdate('0.1.0', async () => Response.json([
+    release('0.2.0', 'LinkSense-0.2.0-x64.exe'),
+  ]), { platform: 'win32', arch: 'x64' })
+  assert.equal(windows.available, true)
+  assert.equal(windows.asset, undefined)
 })
 
 test('Web, prerelease, draft, unpublished, malformed and missing or incompatible assets are not updates', async () => {

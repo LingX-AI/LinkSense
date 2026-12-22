@@ -423,7 +423,14 @@ Web consent and two text follow-ups, then revokes the test device.
 The desktop update check recognizes published stable `desktop-vX.Y.Z` tags
 with a matching `LinkSense-X.Y.Z-arm64.dmg` or `.zip` for Apple Silicon,
 or `LinkSense-X.Y.Z-x64.exe` for Windows x64 in GitHub Releases.
-It opens the release page for manual download.
+
+On macOS Apple Silicon, when the release includes the DMG, Settings → About &
+updates offers a semi-automatic flow: download the DMG from the pinned GitHub
+release URL, verify its exact size and SHA-256 digest (or run `hdiutil verify`
+when GitHub does not expose a digest), then open the verified DMG for the user
+to drag LinkSense into Applications. The update does not silently replace or
+restart the running app. Zip-only releases and Windows continue to open the
+GitHub release page for manual download.
 
 Acceptance builds use ad hoc signing on macOS and an unsigned installer on
 Windows. Developer ID signing, notarization and automatic installation of

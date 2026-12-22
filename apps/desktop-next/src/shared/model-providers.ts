@@ -157,10 +157,46 @@ export type ModelProbeResult =
   | 'timeout'
   | 'failed'
 
+export interface UpdateAsset {
+  name: string
+  size: number
+  /** Lower-case hex SHA-256 from the GitHub release asset digest when available. */
+  sha256: string | null
+}
+
 export interface UpdateCheckResult {
   currentVersion: string
   latestVersion: string | null
   available: boolean
   releaseUrl: string | null
   error: string | null
+  /** macOS arm64 DMG attachment for the semi-automatic in-app download flow. */
+  asset?: UpdateAsset
 }
+
+export interface UpdateDownloadProgress {
+  version: string
+  received: number
+  total: number
+}
+
+export type UpdateDownloadErrorCode =
+  | 'UPDATE_CHECK_FAILED'
+  | 'UPDATE_NOT_AVAILABLE'
+  | 'UPDATE_DOWNLOAD_FAILED'
+  | 'UPDATE_CHECKSUM_MISMATCH'
+  | 'UPDATE_VERIFY_FAILED'
+  | 'UPDATE_OPEN_FAILED'
+
+export type UpdateDownloadResult =
+  | {
+      ok: true
+      version: string
+      fileName: string
+      size: number
+      opened: boolean
+    }
+  | {
+      ok: false
+      error: UpdateDownloadErrorCode
+    }

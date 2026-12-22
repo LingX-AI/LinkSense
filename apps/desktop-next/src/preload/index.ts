@@ -639,6 +639,12 @@ const api: LinkSenseApi = {
   linksenseServerModel: () => ipcRenderer.invoke('linksense:server-model'),
   appVersion: () => ipcRenderer.invoke('app:version'),
   checkForUpdate: () => ipcRenderer.invoke('app:check-update'),
+  downloadUpdate: (version: string) => ipcRenderer.invoke('app:download-update', version),
+  onUpdateDownloadProgress(handler) {
+    const listener = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof handler>[0]) => handler(progress)
+    ipcRenderer.on('app:update-download-progress', listener)
+    return () => ipcRenderer.removeListener('app:update-download-progress', listener)
+  },
 }
 
 contextBridge.exposeInMainWorld('linksense', api)

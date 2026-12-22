@@ -728,6 +728,11 @@ export interface LinkSenseApi {
   appVersion(): Promise<string>
   /** Compare the running app against the latest published release. */
   checkForUpdate(): Promise<import('./model-providers').UpdateCheckResult>
+  /** Download, verify and open the latest macOS DMG for user-confirmed replacement. */
+  downloadUpdate(version: string): Promise<import('./model-providers').UpdateDownloadResult>
+  onUpdateDownloadProgress(
+    callback: (progress: import('./model-providers').UpdateDownloadProgress) => void,
+  ): () => void
 }
 
 declare global {
