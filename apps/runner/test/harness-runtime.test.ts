@@ -683,6 +683,31 @@ it("reports harness tool calls as sanitized activity events and completes the tu
     .toBe(true);
 });
 
+it("keeps the MCP user form available for Codex default turns but not Plan", async () => {
+  const envFor = (conversationId: string, tokens: CoreToolTokens) => ({
+    LINKSENSE_CONVERSATION_ID: conversationId,
+    LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+  });
+  const options = {
+    harness: "codex" as const,
+    coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
+    coreToolEnvironmentFor: envFor,
+  };
+  const first = await fixture(options);
+  await first.runtime.beginStartOperation(first.input);
+  const defaultChild = await childAt(first.children, 0);
+  const defaultOpen = defaultChild.messages[0];
+  if (defaultOpen?.type !== "open" || !defaultOpen.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(defaultOpen.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBe("1");
+
+  const second = await fixture(options);
+  await second.runtime.beginStartOperation({ ...second.input, collaborationMode: "plan" });
+  const planChild = await childAt(second.children, 0);
+  const planOpen = planChild.messages[0];
+  if (planOpen?.type !== "open" || !planOpen.coreMcpServer) throw new Error("missing core MCP configuration");
+  expect(planOpen.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBeUndefined();
+});
+
 it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
   const { input, runtime, children } = await fixture({
     coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
@@ -700,6 +725,7 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
   expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
+  expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBeUndefined();
   const fileToken = open.coreMcpServer.env.LINKSENSE_FILE_SERVICE_TOKEN;
   const knowledgeToken = open.coreMcpServer.env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN;
   expect(fileToken).toBeTruthy();

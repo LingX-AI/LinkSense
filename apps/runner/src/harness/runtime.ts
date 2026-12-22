@@ -771,6 +771,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
               ...(catalogEnvironment && { ...catalogEnvironment, LINKSENSE_CORE_TOOL_CATALOG: "default" }),
               ...(planning ? harnessPlanEnvironment(environment) : environment),
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
+              ...(harness === "codex" && !planning
+                ? { LINKSENSE_CORE_TOOL_ALLOW_USER_FORM: "1" }
+                : {}),
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
                 this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
               ),

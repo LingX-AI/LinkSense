@@ -48,6 +48,35 @@ describe("Core MCP module registry", () => {
     }
   })
 
+  it("exposes request_user_form in default harness turns when Codex allows it", async () => {
+    const client = new Client({ name: "core-form-fixture", version: "1" })
+    const environment = coreToolEnvironment({
+      conversationId,
+      collaborationMode: "default",
+      endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+      tokens: issueCoreToolTokens(),
+      knowledgeSearchTimeoutMs: 1_000,
+    })
+    try {
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", import.meta.resolve("tsx"), "--conditions=development",
+          fileURLToPath(new URL("../src/mcp/core-service-server.ts", import.meta.url))],
+        env: {
+          ...environment,
+          LINKSENSE_CORE_TOOL_PROFILE: "harness",
+          LINKSENSE_CORE_TOOL_ALLOW_USER_FORM: "1",
+          LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        },
+      }))
+      const { tools } = await client.listTools()
+      expect(tools.map(tool => tool.name)).toContain("request_user_form")
+      expect(tools.map(tool => tool.name).sort()).toEqual(coreMcpToolNamesFor("default").sort())
+    } finally {
+      await client.close()
+    }
+  })
+
   it("does not mount write or unrestricted modules with read-only harness credentials", async () => {
     const registry = createCoreMcpRegistry({
       environment: {

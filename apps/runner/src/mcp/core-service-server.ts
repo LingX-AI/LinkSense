@@ -14,7 +14,10 @@ import {
 } from "./core-service-registry.js"
 
 const harnessProfile = process.env.LINKSENSE_CORE_TOOL_PROFILE === "harness"
-const unavailableToolNames = harnessProfile ? ["request_user_form"] : []
+// Codex keeps the MCP form in default mode: custom models do not always get
+// Codex's native request_user_input tool, while plan stays form-free.
+const allowUserForm = process.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM === "1"
+const unavailableToolNames = harnessProfile && !allowUserForm ? ["request_user_form"] : []
 const registry = createCoreMcpRegistry({ unavailableToolNames })
 // The Codex thread needs both modes' declarations, but only the active registry handles calls.
 const tools = harnessProfile && registry.mode === "plan" && process.env.LINKSENSE_CORE_TOOL_CATALOG === "default"
