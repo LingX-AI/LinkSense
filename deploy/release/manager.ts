@@ -64,6 +64,7 @@ interface State {
   latest?: string
   upgrade?: Upgrade
   plan?: ReturnType<typeof approvedInstallation>
+  diagnosticArchive?: string
   credential?: string
   credentialCopied: boolean
   copyRequested: boolean
@@ -261,6 +262,7 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
   const title = action === "install" ? screen.completeTitle : copy.actions[action].label
   const body = header(frame, copy, title, state.simulate)
   const room = Math.max(1, body.columns - 4)
+  const archive = state.diagnosticArchive
   const credential = state.initialInstall ? state.credential : undefined
   const nav = credential ? "↑↓   enter   esc" : `enter ${screen.backHome} · esc · L`
   const bodyEnd = frame.rect.rows - wrap(nav, room).length - (credential ? 2 : 0)
@@ -269,7 +271,8 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
     if (y < bodyEnd) text(frame, 2, y++, value, style)
   }
   const help = action === "status" ? hostHelp(state, locale, screen) : ""
-  const result = help ? screen.host : state.simulate ? copy.simulationComplete : action === "install" ? copy.installationComplete : screen.operationComplete
+  const result = archive ? screen.diagnosticsSaved : help ? screen.host :
+    state.simulate ? copy.simulationComplete : action === "install" ? copy.installationComplete : screen.operationComplete
   const resultLines = wrap(result, Math.max(1, room - 2))
   const installed = Boolean(state.host.edition || action === "install")
   const showAddress = installed && (["ready", "running"].includes(state.host.code) || action === "install")
@@ -284,6 +287,9 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
   if (!credential || y + resultLines.length + Math.min(summaryRows, credentialRows + Number(installed) + addressLines.length) <= bodyEnd) {
     if (y < bodyEnd) text(frame, 2, y, "●", help ? danger : green)
     for (const line of resultLines) if (y < bodyEnd) text(frame, 4, y++, line, { ...white, bold: true })
+  }
+  if (archive) {
+    for (const line of lines(archive, room)) write(line, white)
   }
   if (installed) {
     const identityLines = credential && y + summaryRows > bodyEnd ? wrap(identity, room) : statusLines
@@ -312,7 +318,7 @@ function renderComplete(frame: Frame, state: State, copy: ReturnType<typeof copy
     } else {
       for (const line of wrap(copy.actions.credential.detail, room)) write(line, danger)
     }
-  } else {
+  } else if (!archive) {
     const message = action === "uninstall" ? state.purged ? screen.purged : screen.kept : help || copy.actions[action].detail
     if (y + 1 < bodyEnd) y++
     for (const line of wrap(message, room)) write(line, help ? danger : muted)
@@ -576,6 +582,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
     const refreshHost = force || state.screen === "error" || state.screen === "confirm" || state.screen === "uninstall"
     state.purge = undefined
     state.choice = 0
+    state.diagnosticArchive = undefined
     state.credential = undefined
     state.initialInstall = false
     state.screen = "home"
@@ -824,6 +831,7 @@ async function runInteractive(options: ManagerArgs, locale: Locale) {
       return
     }
     if (result.code !== 0 || !state.ok) return showError(events)
+    state.diagnosticArchive = events.find(event => event.type === "archive")?.archive
     state.purged = !!purge
     const overview = selected === "status" && events.length === 1 && events[0].type === "status" ? events[0] : undefined
     setHost(simulate ? simulatedHost(state.host, selected, state.edition, port, !!purge) : overview ?? await readOverview())

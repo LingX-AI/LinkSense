@@ -1,27 +1,29 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import { createElement, type ReactElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import type { ReactElement } from 'react'
 import { createInstance } from 'i18next'
-import { GlobeIcon } from 'lucide-react'
-import { tsImport } from 'tsx/esm/api'
+import { register as registerTsx } from 'tsx/cjs/api'
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
 import type { LinkSenseConnectionState } from '../src/shared/linksense.ts'
 import type { LinkSenseCapability, LinkSenseMarketplaceItem } from '../src/shared/capabilities.ts'
 
+// Load React, its renderer and the TSX components from one namespace so hooks share an instance.
+const tsx = registerTsx({ namespace: 'desktop-management-presentation' })
+const load = (specifier: string) => tsx.require(specifier, import.meta.url)
+const { createElement }: typeof import('react') = load('react')
+const { renderToStaticMarkup }: typeof import('react-dom/server') = load('react-dom/server')
+const { I18nextProvider }: typeof import('react-i18next') = load('react-i18next')
+const { GlobeIcon }: typeof import('lucide-react') = load('lucide-react')
+
 const { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary }:
   typeof import('../src/renderer/src/LinkSenseManagementPage.tsx') =
-    await tsImport('../src/renderer/src/LinkSenseManagementPage.tsx', import.meta.url)
+    load('../src/renderer/src/LinkSenseManagementPage.tsx')
 const { SettingsSelect }: typeof import('../src/renderer/src/SettingsSection.tsx') =
-  await tsImport('../src/renderer/src/SettingsSection.tsx', import.meta.url)
+  load('../src/renderer/src/SettingsSection.tsx')
 const { AccountSettings }: typeof import('../src/renderer/src/AccountSettings.tsx') =
-  await tsImport('../src/renderer/src/AccountSettings.tsx', import.meta.url)
+  load('../src/renderer/src/AccountSettings.tsx')
 const { CapabilitySummary }: typeof import('../src/renderer/src/CapabilitiesPage.tsx') =
-  await tsImport('../src/renderer/src/CapabilitiesPage.tsx', import.meta.url)
-
-// tsx resolves the renderer as CommonJS in this package. Use its provider instance.
-const { I18nextProvider }: typeof import('react-i18next') = createRequire(import.meta.url)('react-i18next')
+  load('../src/renderer/src/CapabilitiesPage.tsx')
 const i18n = createInstance()
 await i18n.init({ lng: 'en-US', resources: { 'en-US': { translation: enUS } } })
 
