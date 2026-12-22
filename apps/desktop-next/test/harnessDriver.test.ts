@@ -194,6 +194,40 @@ test('keeps canonical tool categories on completion and classifies calls without
   }
 })
 
+test('renders harness compaction as an inline context compaction activity without the summary', async () => {
+  const f = await fixture()
+  const parts: Array<{ key: string; part: Part }> = []
+  f.sink.part = (key, part) => { parts.push({ key, part }) }
+  const driver = f.make(async (_agent, options) => ({
+    async stream({ emit }) {
+      emit({ type: 'compaction', toolCallId: 'compact-1' })
+      emit({ type: 'finish', finishReason: 'stop' })
+    },
+    async exportCheckpoint() {
+      await writeFile(options.nativeHistoryPath!, 'fixture')
+      return { fixture: true }
+    },
+    async close() {},
+  }))
+  try {
+    await driver.open(f)
+    await driver.prompt(input)
+    assert.deepEqual(parts, [{
+      key: 'compaction:compact-1',
+      part: {
+        type: 'tool_call',
+        id: 'compact-1',
+        title: 'context compaction',
+        kind: 'compaction',
+        status: 'completed',
+        _meta: { contextCompaction: true },
+      },
+    }])
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('persists captured harness file changes as review events and redacts gateway tokens', async () => {
   const f = await fixture()
   let change: unknown

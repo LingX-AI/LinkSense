@@ -593,6 +593,14 @@ export class HarnessDriver implements NativeDriver {
       const part = { type, text: redact((previous?.type === type ? previous.text : '') + event.delta) } as const
       parts.set(key, part)
       this.sink.part(key, part)
+    } else if (event.type === 'compaction') {
+      const key = 'compaction:' + event.toolCallId
+      const part: Part = {
+        type: 'tool_call', id: event.toolCallId, title: 'context compaction', kind: 'compaction',
+        status: 'completed', _meta: { contextCompaction: true },
+      }
+      parts.set(key, part)
+      this.sink.part(key, part)
     } else if (event.type === 'tool-call' || event.type === 'tool-result') {
       const key = 'tool:' + event.toolCallId
       const previous = parts.get(key)
