@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import test from "node:test"
+import { stripVTControlCharacters } from "node:util"
 import { embeddedScripts } from "./embedded-scripts.js"
 import { runEngine, runInteractiveAction } from "./engine.js"
 import { failureAdvice } from "./failures.js"
@@ -43,6 +44,47 @@ test("the network error fills Apple Terminal and quitting restores the screen an
   assert.ok(output.includes("\x1b[33;1H" + " ".repeat(104)), "the final terminal row is filled across the full width")
   assert.ok(output.includes("\x1b[?1000l"), "quitting releases mouse reporting")
   assert.ok(output.endsWith("\x1b[?1049l"), "quitting restores the shell screen")
+})
+
+test("creating diagnostics displays the full archive path on a narrow terminal", { timeout: 10000 }, async ({ signal }) => {
+  const install = "/tmp/linksense-support"
+  const archive = `${install}/diagnostics/linksense-diagnostics-20261217T081522Z-347.tar.gz`
+  const overview = { state: "ready", edition: "full", version: "v0.3.16", http_port: 18081 }
+  const cli = `
+    case "$1 $2" in
+      'status --overview') printf '%s\\n' '${JSON.stringify(overview)}' ;;
+      'diagnose --json') printf '%s\\n' '${JSON.stringify({ archive })}' ;;
+      'upgrade --check') ;;
+      *) exit 1 ;;
+    esac
+  `
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+    const { embeddedScripts } = await import("./embedded-scripts.ts")
+    embeddedScripts["linksense-cli.sh"] = ${JSON.stringify(cli)}
+    Object.assign(process, { getuid: () => 0 })
+    Object.assign(process.stdin, { isTTY: true, setRawMode() {} })
+    Object.assign(process.stdout, { isTTY: true, columns: 44, rows: 13 })
+    process.argv.push("manager.ts", "--lang", "en-US")
+    await import("./manager.ts")
+  `], {
+    cwd: import.meta.dirname, signal, stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, LINKSENSE_INSTALL_DIR: install, TERM: "xterm-256color", REDUCE_MOTION: "1" },
+  })
+  const exited = once(child, "close")
+  let output = ""
+  let opened = false
+  for await (const chunk of child.stdout.setEncoding("utf8")) {
+    output += chunk
+    if (!opened && output.includes(copyFor("en-US").actions.diagnose.label)) {
+      opened = true
+      child.stdin.write("\x1b[B".repeat(6) + "\r")
+    }
+    if (output.includes("enter Return home") && !child.stdin.writableEnded) child.stdin.end("q")
+  }
+  assert.deepEqual(await exited, [0, null])
+  const visible = stripVTControlCharacters(output)
+  assert.ok(visible.replace(/\s+/gu, "").includes(archive), "the full archive path is visible")
+  assert.ok(visible.includes("Diagnostics archive saved"))
 })
 
 test("parses only the bounded manager event protocol", () => {
@@ -90,6 +132,7 @@ test("interactive copy covers every supported locale and action", () => {
     assert.ok(screens.installed)
     assert.ok(screens.pending)
     assert.ok(screens.credentialHint)
+    assert.ok(screens.diagnosticsSaved, locale)
     assert.ok(screens.languageTitle)
     const finish = simulationEvents("core", locale).at(-1)
     assert.equal(finish?.type, "finish")

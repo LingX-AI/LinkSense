@@ -6,7 +6,7 @@ import postcss from "postcss";
 import valueParser from "postcss-value-parser";
 import { init, parse as parseModules } from "es-module-lexer/minimal";
 import { lookup } from "mime-types";
-import srcset from "srcset";
+import { parseSrcset, stringifySrcset } from "srcset";
 import { z } from "zod";
 import { webBundleLimits, webBundleResourcePathSchema, type WebBundleManifest } from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
@@ -117,7 +117,7 @@ export async function prepareWebResource(data: Buffer, path: string, paths: Read
         }
         for (const attribute of node.attrs) {
           if (["src", "poster"].includes(attribute.name)) attribute.value = reference(attribute.value);
-          if (["srcset", "imagesrcset"].includes(attribute.name)) attribute.value = srcset.stringify(srcset.parse(attribute.value).map(item => ({ ...item, url: reference(item.url) })));
+          if (["srcset", "imagesrcset"].includes(attribute.name)) attribute.value = stringifySrcset(parseSrcset(attribute.value).map(item => ({ ...item, url: reference(item.url) })));
           if (attribute.name === "href" && node.tagName === "link") attribute.value = reference(attribute.value);
           if (attribute.name === "href" && node.tagName === "use") attribute.value = reference(attribute.value);
           if (attribute.name === "href" && node.tagName === "a") attribute.value = reference(attribute.value, false);
