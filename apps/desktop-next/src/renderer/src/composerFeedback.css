@@ -183,16 +183,6 @@
   flex: 1 1 0;
   min-width: 0;
 }
-}
-@container main-workspace (max-width: 490px) {
-  .cloud-composer .cloud-resource-trigger span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   :is(.composer, .cloud-composer) .cloud-spinner { animation: none; }
 }
