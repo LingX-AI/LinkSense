@@ -82,6 +82,7 @@ function createFakeSandbox() {
     sandbox: {
       destroy,
       gatewayRequest,
+      applyGatewayRequestTransformations: (input: { headers: Record<string, string> }) => input.headers,
     } as unknown as HarnessWorkerSandbox,
     destroy,
     gatewayRequest,
@@ -276,7 +277,7 @@ describe("HarnessSupervisor", () => {
     expect(resolved).toBeDefined();
     expect(resolved?.model).toBe("openai/gpt-5.4");
     expect(resolved?.gatewayToken).toBe("T".repeat(43));
-    expect(resolved?.gatewayBaseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
+    expect(resolved?.gatewayBaseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/v1$/u);
     const response = await fetch(`${resolved!.gatewayBaseUrl}/responses`, {
       method: "POST",
       headers: { "content-type": "application/json" },

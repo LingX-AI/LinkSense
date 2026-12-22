@@ -973,7 +973,7 @@ load_strict_env() {
         printf '%s\n' "$value" | grep -Eq '^[][A-Za-z0-9_./:=+,"{} -]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
         ;;
       WORKFLOW_POSTGRES_URL)
-        printf '%s\n' "$value" | grep -Eq '^[A-Za-z0-9_./:@?&=+,-%]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+        printf '%s\n' "$value" | grep -Eq '^[A-Za-z0-9_./:@?&=+,%-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
         ;;
       *)
         printf '%s\n' "$value" | tr -d '[]' | grep -Eq '^[A-Za-z0-9_./:@?&=+,-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
