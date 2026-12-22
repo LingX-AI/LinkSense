@@ -108,6 +108,27 @@ function messageInput({ role, content }: z.infer<typeof message>): JsonObject[] 
   return items;
 }
 
+export function claudeRequestDiagnostics(raw: unknown): {
+  hasMaxTokens: boolean;
+  issues: Array<{ path: string; code: string; message: string }>;
+} {
+  const result = requestSchema.safeParse(raw);
+  return {
+    hasMaxTokens: isRecord(raw) && raw.max_tokens !== undefined,
+    issues: result.success
+      ? []
+      : result.error.issues.slice(0, 6).map((issue) => ({
+          path: issue.path.join("."),
+          code: issue.code,
+          message: issue.message,
+        })),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Convert only the client-tool subset Claude Code uses. Never spread a client request into provider options. */
 export function claudeMessagesRequest(
   raw: unknown, countOnly: boolean, planning: boolean, effort: ReasoningEffort | undefined,

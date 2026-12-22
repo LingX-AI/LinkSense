@@ -81,7 +81,7 @@ export function createDurableClaudeAgent(options: {
         mode: "direct" as const,
         provider: "anthropic",
         env: {
-          ANTHROPIC_BASE_URL: new URL(context.gatewayBaseUrl).origin,
+          ANTHROPIC_BASE_URL: claudeGatewayBaseUrl(context.gatewayBaseUrl),
           ANTHROPIC_AUTH_TOKEN: context.gatewayToken,
         },
       };
@@ -141,7 +141,7 @@ export async function openClaudeSession(
   if (planning && configuration.goal) {
     throw unsupported("A Claude planning turn cannot execute a goal");
   }
-  const gatewayOrigin = new URL(gatewayBaseUrl).origin;
+  const claudeGatewayBaseUrlValue = claudeGatewayBaseUrl(gatewayBaseUrl);
   const claudeConfigDir = runtimeHome === undefined
     ? undefined
     : join(runtimeHome, ".claude");
@@ -174,7 +174,7 @@ export async function openClaudeSession(
           mode: "direct",
           provider: "anthropic",
           env: {
-            ANTHROPIC_BASE_URL: gatewayOrigin,
+            ANTHROPIC_BASE_URL: claudeGatewayBaseUrlValue,
             ANTHROPIC_AUTH_TOKEN: gatewayToken,
           },
         },
@@ -188,6 +188,17 @@ export async function openClaudeSession(
       });
     },
   });
+}
+
+/**
+ * Claude Code appends `/v1/messages` to `ANTHROPIC_BASE_URL`, while the
+ * gateway base URL already ends with `/v1`. Keep any capability prefix that
+ * precedes `/v1` but remove the trailing version segment.
+ */
+function claudeGatewayBaseUrl(gatewayBaseUrl: string): string {
+  const url = new URL(gatewayBaseUrl);
+  url.pathname = url.pathname.replace(/\/v1\/?$/u, "");
+  return url.toString().replace(/\/$/u, "");
 }
 
 function unsupported(message: string): HarnessCapabilityUnsupportedError {

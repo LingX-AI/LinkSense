@@ -37,6 +37,7 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 
 async function createChannelFixture(options: {
   runtimeEnvironment?: Record<string, string>;
+  ownerScopedSecret?: boolean;
 } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-sandbox-channel-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -83,6 +84,7 @@ async function createChannelFixture(options: {
   });
   const channel = attachHarnessSandboxChannel(server, {
     sharedSecret,
+    ...(options.ownerScopedSecret ? { sharedSecretIsOwnerScoped: true } : {}),
     workspaceManager: workspaceManager as never,
     ...(options.runtimeEnvironment
       ? { runtimeEnvironmentForOwner: async () => options.runtimeEnvironment! }
@@ -98,7 +100,7 @@ async function createChannelFixture(options: {
   if (!serverAddress || typeof serverAddress === "string") throw new Error("no server port");
   const endpoint = `http://127.0.0.1:${serverAddress.port}`;
   const headers = (revision = 1, overrides: Record<string, string> = {}) => ({
-    authorization: `Bearer ${ownerWorkerSecret(ownerId, sharedSecret, serviceSessionId)}`,
+    authorization: `Bearer ${options.ownerScopedSecret ? sharedSecret : ownerWorkerSecret(ownerId, sharedSecret, serviceSessionId)}`,
     "x-linksense-owner-id": ownerId,
     "x-linksense-conversation-id": conversationId,
     "x-linksense-runtime-generation": runtimeGeneration,
@@ -285,8 +287,36 @@ describe("harness worker sandbox channel", () => {
     expect(stderr).toBe("err");
     expect(exit.exitCode).toBe(0);
 
+    await sandbox.addRequestTransformations([{
+      match: {
+        host: "127.0.0.1",
+        path: { exact: "/v1/chat/completions" },
+        method: ["POST"],
+        headers: [{
+          key: { exact: "authorization" },
+          value: { exact: "Bearer gateway-token" },
+        }],
+      },
+      transform: { headers: { Authorization: "Bearer transformed-token" } },
+    }]);
     const proxy = await createHarnessGatewayProxy(sandbox);
     cleanups.push(() => proxy.close());
+    const proxyUrl = new URL(proxy.baseUrl);
+    expect(proxyUrl.pathname).toMatch(/^\/[0-9a-f]{32}\/v1$/u);
+    const gatewayRequestCount = gatewayRequests.length;
+    const withoutCapability = await fetch(`${proxyUrl.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: "Bearer gateway-token", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(withoutCapability.status).toBe(404);
+    expect(gatewayRequests.length).toBe(gatewayRequestCount);
+    const workerProxy = await createHarnessGatewayProxy(sandbox, {
+      bindHost: "127.0.0.1",
+      baseUrlHost: "runner",
+    });
+    expect(new URL(workerProxy.baseUrl).hostname).toBe("runner");
+    await workerProxy.close();
     const response = await fetch(`${proxy.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -302,10 +332,18 @@ describe("harness worker sandbox channel", () => {
     expect(await response.text()).toBe("data: one\n\ndata: two\n\n");
     const forwarded = gatewayRequests.at(-1);
     expect(forwarded?.url).toBe("/v1/chat/completions");
-    expect(forwarded?.headers.authorization).toBe("Bearer gateway-token");
+    expect(forwarded?.headers.authorization).toBe("Bearer transformed-token");
     expect(forwarded?.headers["ai-language-model-id"]).toBe("fixture-model");
     expect(forwarded?.headers["ai-language-model-streaming"]).toBe("true");
     expect(forwarded?.headers["x-not-allowed"]).toBeUndefined();
+
+    const messages = await fetch(`${proxy.baseUrl}/messages?beta=true`, {
+      method: "POST",
+      headers: { authorization: "Bearer gateway-token", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(messages.status).toBe(200);
+    expect(gatewayRequests.at(-1)?.url).toBe("/v1/messages?beta=true");
 
     const redirect = await fetch(`${proxy.baseUrl}/redirect`, {
       method: "POST",
@@ -388,5 +426,25 @@ describe("harness worker sandbox channel", () => {
     ).rejects.toThrow(/too large/u);
     expect((await sandbox.stat({ path: "large.bin" }))?.type).toBe("file");
   }, 15_000);
+
+  it("accepts the per-owner supported secret passed to worker processes", async () => {
+    const fixture = await createChannelFixture({ ownerScopedSecret: true });
+    const rootSecret = "s".repeat(40);
+    const derived = ownerWorkerSecret(fixture.ownerId, rootSecret, fixture.serviceSessionId);
+    await expect(
+      HarnessWorkerSandbox.connect(
+        fixture.endpoint,
+        fixture.headers(1, { authorization: `Bearer ${derived}` }),
+        { sessionId: "derived-rejected" },
+      ),
+    ).rejects.toThrow();
+    const sandbox = await HarnessWorkerSandbox.connect(
+      fixture.endpoint,
+      fixture.headers(1),
+      { sessionId: "owner-scoped-secret" },
+    );
+    cleanups.push(() => sandbox.destroy());
+    expect(sandbox).toBeDefined();
+  });
 
 });

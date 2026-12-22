@@ -1033,6 +1033,7 @@ export class DurableTurnController {
           conversationId: ctx.conversationId,
           projectionTurnId: body.projectionTurnId,
           errorClass: error instanceof Error ? error.name : "unknown",
+          err: error,
         },
         "durable turn start failed",
       );
@@ -1303,6 +1304,7 @@ export class DurableTurnController {
               : driveError instanceof Error
                 ? driveError.name
                 : "unknown",
+            err: streamError ?? driveError,
           },
           "durable turn stream ended with an error",
         );

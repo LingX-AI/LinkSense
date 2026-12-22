@@ -753,6 +753,7 @@ export function buildRunnerServer(
   app.decorateRequest(requestAiHarness, DEFAULT_AI_HARNESS);
   const sandboxChannel = attachHarnessSandboxChannel(app.server, {
     sharedSecret: config.LINKSENSE_RUNNER_SHARED_SECRET,
+    sharedSecretIsOwnerScoped: config.LINKSENSE_RUNNER_MODE === "worker",
     workspaceManager,
     ...(modelGateway ? { modelGatewayBaseUrl: modelGateway.baseUrl } : {}),
     ...(sandboxChannelOptions?.processIdentity

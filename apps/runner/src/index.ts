@@ -183,6 +183,10 @@ async function startController(config: RunnerConfig): Promise<void> {
           workers.openWorkerEndpoint(ownerId, serviceSessionId),
         sharedSecret,
         worldSettings: supervisorSettings,
+        gatewayProxyHost:
+          config.LINKSENSE_WORKER_PROVIDER === "docker"
+            ? new URL(config.LINKSENSE_CONTROLLER_INTERNAL_URL).hostname
+            : "127.0.0.1",
       })
       if (supervisorStopped) {
         await created.close()

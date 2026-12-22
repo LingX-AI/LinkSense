@@ -83,6 +83,8 @@ type SupervisorDurableContext = DurableHarnessSessionContextBase & {
 export type HarnessSupervisorOptions = {
   logger: Pick<Logger, "info" | "warn" | "error">;
   bindingClient: HarnessBindingClientLike;
+  /** Host workers use to reach the controller-side harness gateway proxy. */
+  gatewayProxyHost?: string;
   openWorkerEndpoint: (
     ownerId: string,
     serviceSessionId?: string,
@@ -204,6 +206,10 @@ type SandboxHandle = {
 
 type HarnessSession = Awaited<ReturnType<DurableAiSdkAgent["createSession"]>>;
 
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
 function onceAsync(operation: () => Promise<void>): () => Promise<void> {
   let pending: Promise<void> | undefined;
   return () => {
@@ -222,6 +228,7 @@ export class HarnessSupervisor {
   private readonly logger: HarnessSupervisorOptions["logger"];
   private readonly bindingClient: HarnessBindingClientLike;
   private readonly openWorkerEndpoint: HarnessSupervisorOptions["openWorkerEndpoint"];
+  private readonly gatewayProxyHost: string;
   private readonly sharedSecret: string;
   private readonly settings: HarnessSupervisorWorldSettings;
   private readonly agents = new Map<DurableV2HarnessKind, DurableHarnessAgent>();
@@ -250,6 +257,7 @@ export class HarnessSupervisor {
     this.ownerInstanceId = options.ownerInstanceId ?? randomUUID();
     this.leaseTtlMs = options.leaseTtlMs ?? 60_000;
     this.openWorkerEndpoint = options.openWorkerEndpoint;
+    this.gatewayProxyHost = options.gatewayProxyHost ?? "127.0.0.1";
     this.sharedSecret = options.sharedSecret;
     this.settings = settings;
     this.world = world;
@@ -472,7 +480,9 @@ export class HarnessSupervisor {
         existing.bindingRevision !== context.bindingRevision ||
         existing.serviceSessionId !== context.serviceSessionId)
     ) {
-      await this.revokeSession(context.sessionId);
+      // The new turn has already reserved and attached a fresh lease (and
+      // epoch). Revoke the stale local context without releasing that lease.
+      await this.revokeSession(context.sessionId, { releaseLease: false });
     }
     if (this.closed) throw new HarnessSupervisorShutdownError();
     this.clearIdleTimer(context.sessionId);
@@ -629,7 +639,10 @@ export class HarnessSupervisor {
         if (this.sandboxes.get(context.sessionId) !== handle) {
           throw new Error("worker sandbox channel was released while connecting");
         }
-        proxy = await createHarnessGatewayProxy(sandbox);
+        proxy = await createHarnessGatewayProxy(sandbox, {
+          bindHost: isLoopbackHost(this.gatewayProxyHost) ? "127.0.0.1" : "0.0.0.0",
+          baseUrlHost: this.gatewayProxyHost,
+        });
         if (this.sandboxes.get(context.sessionId) !== handle) {
           throw new Error("worker sandbox channel was released while connecting");
         }

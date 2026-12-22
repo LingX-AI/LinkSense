@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import { constants } from "node:os";
@@ -7,6 +8,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node
 import { createServer, request as httpRequest } from "node:http";
 import type { Duplex } from "node:stream";
 
+import type { HarnessV2RequestTransformation } from "@ai-sdk/harness";
 import { aiHarnessKindSchema, runtimeAiHarnessHeader, runtimeServiceSessionHeader, runtimeWorkspaceHeader, userWorkspacePathSchema } from "@linksense/shared";
 import type { Logger } from "pino";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
@@ -171,6 +173,12 @@ type ServerMessage = z.infer<typeof serverMessageSchema>;
 
 export type HarnessSandboxChannelOptions = {
   sharedSecret: string;
+  /**
+   * Worker processes receive a per-owner derived secret through
+   * LINKSENSE_RUNNER_SHARED_SECRET, so the channel must compare it directly.
+   * Controller/test hosts pass the root secret and derive the owner token.
+   */
+  sharedSecretIsOwnerScoped?: boolean;
   workspaceManager: Pick<
     WorkspaceManager,
     "bindOwner" | "bindWorkspace" | "ownerFor" | "pathsFor" | "readRuntimeGeneration"
@@ -214,6 +222,7 @@ export function attachHarnessSandboxChannel(
   };
 
   const reject = (socket: Duplex, status: string) => {
+    options.logger?.warn({ status }, "harness sandbox channel upgrade rejected");
     socket.write(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nX-Linksense-Error: ${status}\r\n\r\n`);
     socket.destroy();
   };
@@ -268,11 +277,13 @@ export function attachHarnessSandboxChannel(
       reject(socket, "INVALID_IDENTITY");
       return;
     }
-    const expected = ownerWorkerSecret(
-      ownerId.data,
-      options.sharedSecret,
-      service.data,
-    );
+    const expected = options.sharedSecretIsOwnerScoped
+      ? options.sharedSecret
+      : ownerWorkerSecret(
+          ownerId.data,
+          options.sharedSecret,
+          service.data,
+        );
     const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
     if (!token || token !== expected) {
       reject(socket, "INVALID_AUTH");
@@ -400,6 +411,70 @@ const allowedGatewayResponseHeaders = new Set([
 ]);
 const maxGatewayResponseBytes = 64 * 1024 * 1024;
 
+function matchesTransformationPart(
+  value: string,
+  matcher:
+    | { exact: string }
+    | { startsWith: string }
+    | { regex: string }
+    | undefined,
+  caseInsensitive = false,
+): boolean {
+  if (matcher === undefined) return true;
+  if ("exact" in matcher) {
+    return caseInsensitive
+      ? value.toLowerCase() === matcher.exact.toLowerCase()
+      : value === matcher.exact;
+  }
+  if ("startsWith" in matcher) {
+    return caseInsensitive
+      ? value.toLowerCase().startsWith(matcher.startsWith.toLowerCase())
+      : value.startsWith(matcher.startsWith);
+  }
+  return new RegExp(matcher.regex, caseInsensitive ? "iu" : "u").test(value);
+}
+
+function matchesGatewayTransformation(
+  transformation: HarnessV2RequestTransformation,
+  url: URL,
+  headers: Record<string, string>,
+  method: string,
+): boolean {
+  if (transformation.match.host !== url.hostname) return false;
+  if (transformation.match.method !== undefined &&
+      !transformation.match.method.includes(method)) {
+    return false;
+  }
+  if (transformation.match.path !== undefined &&
+      !matchesTransformationPart(url.pathname, transformation.match.path)) {
+    return false;
+  }
+  for (const matcher of transformation.match.queryString ?? []) {
+    const values = [...url.searchParams.entries()]
+      .filter(([key]) =>
+        matcher.key === undefined || matchesTransformationPart(key, matcher.key))
+      .map(([, value]) => value);
+    if (!values.some((value) =>
+      matcher.value === undefined || matchesTransformationPart(value, matcher.value))) {
+      return false;
+    }
+  }
+  for (const matcher of transformation.match.headers ?? []) {
+    const values = Object.entries(headers).flatMap(([key, value]) => {
+      if (matcher.key !== undefined &&
+          !matchesTransformationPart(key, matcher.key, true)) {
+        return [];
+      }
+      return [value];
+    });
+    if (!values.some((value) =>
+      matcher.value === undefined || matchesTransformationPart(value, matcher.value))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function resolveGatewayUrl(baseUrl: string, requestPath: string): URL {
   if (!requestPath.startsWith("/v1/") || requestPath.startsWith("//")) {
     throw new Error("gateway path must start with /v1/");
@@ -408,13 +483,18 @@ function resolveGatewayUrl(baseUrl: string, requestPath: string): URL {
   if (base.protocol !== "http:" || base.hostname !== "127.0.0.1") {
     throw new Error("worker model gateway must be loopback HTTP");
   }
+  const parsedRequest = new URL(requestPath, "http://127.0.0.1");
+  if (parsedRequest.origin !== "http://127.0.0.1") {
+    throw new Error("gateway path must stay on loopback");
+  }
   const basePath = base.pathname.replace(/\/+$/u, "");
-  let suffix = requestPath;
+  let suffix = parsedRequest.pathname;
   if (basePath === "/v1" && suffix.startsWith("/v1/")) {
     suffix = suffix.slice(3);
   }
   const target = new URL(base.origin);
   target.pathname = `${basePath}${suffix}`;
+  target.search = parsedRequest.search;
   if (!target.pathname.startsWith("/v1/")) {
     throw new Error("gateway path must resolve under /v1/");
   }
@@ -961,6 +1041,8 @@ export class HarnessWorkerSandbox {
       cleanup?: () => void;
     }
   >();
+  private readonly requestTransformations: HarnessV2RequestTransformation[] = [];
+
   private readonly gatewayPending = new Map<
     string,
     {
@@ -1067,9 +1149,38 @@ export class HarnessWorkerSandbox {
     return this;
   }
 
-  async addRequestTransformations(): Promise<void> {
-    // Request transformations belong to the Worker Model Gateway; the
-    // Controller-side sandbox proxy never injects credentials directly.
+  async addRequestTransformations(
+    transformations: ReadonlyArray<HarnessV2RequestTransformation>,
+  ): Promise<void> {
+    // Credentials stay outside the Worker sandbox: the Controller-side
+    // gateway proxy applies these transformations after filtering the
+    // placeholder request headers.
+    this.requestTransformations.push(...transformations);
+  }
+
+  applyGatewayRequestTransformations(input: {
+    method: string;
+    url: URL;
+    /** Additional URLs to match against (for example the stripped path when a
+     * capability prefix is part of the advertised base URL). */
+    alternateUrls?: URL[];
+    headers: Record<string, string>;
+  }): Record<string, string> {
+    let result = input.headers;
+    const urls = input.alternateUrls ? [input.url, ...input.alternateUrls] : [input.url];
+    for (const transformation of this.requestTransformations) {
+      if (!urls.some((url) => matchesGatewayTransformation(
+        transformation,
+        url,
+        input.headers,
+        input.method,
+      ))) continue;
+      if (result === input.headers) result = { ...input.headers };
+      for (const [name, value] of Object.entries(transformation.transform.headers)) {
+        result[name.toLowerCase()] = value;
+      }
+    }
+    return result;
   }
 
   async stop(): Promise<void> {
@@ -1547,9 +1658,19 @@ export class HarnessWorkerSandbox {
 
 export async function createHarnessGatewayProxy(
   sandbox: HarnessWorkerSandbox,
-  options: { maxRequestBytes?: number } = {},
+  options: {
+    maxRequestBytes?: number;
+    /** Address the proxy listens on. Defaults to loopback. */
+    bindHost?: string;
+    /** Host placed in the returned base URL. Defaults to loopback. */
+    baseUrlHost?: string;
+  } = {},
 ): Promise<{ baseUrl: string; close(): Promise<void> }> {
   const maxRequestBytes = options.maxRequestBytes ?? maxGatewayRequestBodyBytes;
+  const bindHost = options.bindHost ?? "127.0.0.1";
+  const baseUrlHost = options.baseUrlHost ?? "127.0.0.1";
+  const capability = randomBytes(16).toString("hex");
+  const prefix = `/${capability}`;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     void (async () => {
       try {
@@ -1558,7 +1679,13 @@ export async function createHarnessGatewayProxy(
           response.end(JSON.stringify({ error: "method_not_allowed" }));
           return;
         }
-        const path = request.url ?? "";
+        const rawPath = request.url ?? "";
+        if (!rawPath.startsWith(`${prefix}/v1/`)) {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: "not_found" }));
+          return;
+        }
+        const path = rawPath.slice(prefix.length);
         if (!path.startsWith("/v1/") || path.startsWith("//")) {
           response.writeHead(404, { "content-type": "application/json" });
           response.end(JSON.stringify({ error: "not_found" }));
@@ -1589,9 +1716,16 @@ export async function createHarnessGatewayProxy(
             headers[lower] = Array.isArray(value) ? value.join(", ") : value;
           }
         }
+        const requestHost = request.headers.host ?? "127.0.0.1";
+        const transformedHeaders = sandbox.applyGatewayRequestTransformations({
+          method: request.method,
+          url: new URL(rawPath, `http://${requestHost}`),
+          alternateUrls: [new URL(path, `http://${requestHost}`)],
+          headers,
+        });
         await sandbox.gatewayRequest({
           path,
-          headers,
+          headers: transformedHeaders,
           body: new Uint8Array(Buffer.concat(chunks)),
           signal: controller.signal,
           onHead(status, responseHeaders) {
@@ -1622,7 +1756,7 @@ export async function createHarnessGatewayProxy(
   server.requestTimeout = 130_000;
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, bindHost, () => {
       server.off("error", rejectListen);
       resolveListen();
     });
@@ -1630,10 +1764,10 @@ export async function createHarnessGatewayProxy(
   const address = server.address();
   if (!address || typeof address === "string") {
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-    throw new Error("gateway proxy failed to bind a loopback port");
+    throw new Error("gateway proxy failed to bind a port");
   }
   return {
-    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    baseUrl: `http://${baseUrlHost}:${address.port}${prefix}/v1`,
     close: async () => {
       server.closeAllConnections?.();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));

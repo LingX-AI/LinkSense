@@ -229,7 +229,7 @@ overrides:
   exceljs>uuid: 11.1.1
 
 patchedDependencies:
-  '@ai-sdk/harness-claude-code@2.0.9': 841dc9db10823a035003254fac4fc764cb6f21bd302ccc453666579b8db9289c
+  '@ai-sdk/harness-claude-code@2.0.9': 915589930afe68c69e2276e5fa750b9090f6c0503cd305de6933020be905eba6
   '@ai-sdk/harness-codex@2.0.9': 3df9e1d95ca7bc13ec814ad5a9cad7d42192671223974ff6834b9c3239d9f8ce
   '@ai-sdk/harness-pi@2.0.9': b8c0a2242a9953d332e22218c4c2e3144c464c971939551f98772323f34012e9
   '@ai-sdk/harness@2.0.9': 6a9dc5a165d8bd42e30755f1bb739492f59c9b3f8a6bee152ff3131853dd3274
@@ -1123,7 +1123,7 @@ importers:
         version: 1.0.9(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(ws@8.23.3)(zod@4.6.7)
       '@ai-sdk/harness-claude-code':
         specifier: 2.0.9
-        version: 2.0.9(patch_hash=841dc9db10823a035003254fac4fc764cb6f21bd302ccc453666579b8db9289c)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.3)(zod@4.6.7)
+        version: 2.0.9(patch_hash=915589930afe68c69e2276e5fa750b9090f6c0503cd305de6933020be905eba6)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.3)(zod@4.6.7)
       '@ai-sdk/harness-codex':
         specifier: 2.0.9
         version: 2.0.9(patch_hash=3df9e1d95ca7bc13ec814ad5a9cad7d42192671223974ff6834b9c3239d9f8ce)(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(ws@8.23.3)(zod@4.6.7)
@@ -13492,7 +13492,7 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@ai-sdk/harness-claude-code@2.0.9(patch_hash=841dc9db10823a035003254fac4fc764cb6f21bd302ccc453666579b8db9289c)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.3)(zod@4.6.7)':
+  '@ai-sdk/harness-claude-code@2.0.9(patch_hash=915589930afe68c69e2276e5fa750b9090f6c0503cd305de6933020be905eba6)(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(ws@8.23.3)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/harness': 2.0.9(patch_hash=6a9dc5a165d8bd42e30755f1bb739492f59c9b3f8a6bee152ff3131853dd3274)(@aws-sdk/credential-provider-web-identity@3.973.1)(@opentelemetry/api@1.10.0)(ws@8.23.3)(zod@4.6.7)
       '@ai-sdk/mcp': 2.0.120(zod@4.6.7)

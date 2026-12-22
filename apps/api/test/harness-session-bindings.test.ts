@@ -768,6 +768,61 @@ describe("HarnessSessionBindingService owner leases and execution fences", () =>
     expect(idle.binding.phase).toBe("idle");
   });
 
+  it("rotates the fencing epoch when the same controller starts a new turn on an idle binding", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "running" });
+    const reserved = await service.reserve(
+      reserveInput({ ownerInstanceId: "owner-a", leaseTtlMs: 60_000 }),
+    );
+    const active = await service.advance(advanceInput({
+      expectedRevision: reserved.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      runId: "wrun_one",
+      phase: "active",
+    }));
+    await service.advance(advanceInput({
+      expectedRevision: active.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 1,
+      phase: "idle",
+    }));
+    db.turns.get(TURN_ONE)!.status = "completed";
+    const turnTwo = "01900000-0000-7000-8000-000000000098";
+    db.addTurn({ id: turnTwo, status: "running" });
+    const next = await service.reserve(reserveInput({
+      projectionTurnId: turnTwo,
+      operationFingerprint: "fingerprint-same-owner",
+      ownerInstanceId: "owner-a",
+      leaseTtlMs: 60_000,
+    }));
+    expect(next.binding).toMatchObject({
+      ownerInstanceId: "owner-a",
+      ownerLeaseEpoch: 2,
+      phase: "reserved",
+      projectionTurnId: turnTwo,
+    });
+    // A stale release from the previous turn cannot clear the new lease.
+    await expectAppError(
+      () => service.release({
+        ...identity,
+        deploymentId: DEPLOYMENT_ID,
+        ownerInstanceId: "owner-a",
+        ownerLeaseEpoch: 1,
+      }),
+      "CONFLICT",
+    );
+    const nextActive = await service.advance(advanceInput({
+      projectionTurnId: turnTwo,
+      expectedRevision: next.binding.revision,
+      expectedOwnerInstanceId: "owner-a",
+      expectedLeaseEpoch: 2,
+      runId: "wrun_one",
+      phase: "active",
+    }));
+    expect(nextActive.binding.phase).toBe("active");
+  });
+
   it("enforces owner lease, run incarnation immutability, and execution scope fences on advance", async () => {
     const { db, service } = fixture();
     db.addTurn({ status: "running" });

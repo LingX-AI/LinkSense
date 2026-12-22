@@ -125,6 +125,19 @@ export function loadHarnessWorldSettings(
       "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID is invalid",
     );
   }
+  const rawQueueConcurrency = env.WORKFLOW_POSTGRES_WORKER_CONCURRENCY?.trim();
+  const queueConcurrency = rawQueueConcurrency
+    ? Number(rawQueueConcurrency)
+    : 10;
+  if (
+    !Number.isInteger(queueConcurrency) ||
+    queueConcurrency < 1 ||
+    queueConcurrency > 50
+  ) {
+    throw new HarnessWorldConfigurationError(
+      "WORKFLOW_POSTGRES_WORKER_CONCURRENCY must be an integer between 1 and 50",
+    );
+  }
   return {
     connectionString,
     encryptionKeys: parseHarnessWorldEncryptionKeys(
@@ -132,8 +145,8 @@ export function loadHarnessWorldSettings(
       now,
     ),
     deploymentId,
-    queueConcurrency: 1,
-    maxPoolSize: 4,
+    queueConcurrency,
+    maxPoolSize: Math.max(4, Math.min(queueConcurrency, 10) + 2),
   };
 }
 

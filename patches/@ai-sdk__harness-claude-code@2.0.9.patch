@@ -143,7 +143,7 @@ index 5787bc0a4a9ef782480556226c518fe9565a8753..2700d3a8bcb8bb70417000c376da222f
  
  /**
   * Directory of the bootstrap recipe, relative to the sandbox's harness state
-@@ -17,43 +16,30 @@ export const CLAUDE_CODE_BINARY_VERSION = '2.1.319';
+@@ -17,43 +16,32 @@ export const CLAUDE_CODE_BINARY_VERSION = '2.1.319';
  export const CLAUDE_CODE_BOOTSTRAP_DIR = '.harness-bootstrap/claude-code';
  
  /**
@@ -190,6 +190,8 @@ index 5787bc0a4a9ef782480556226c518fe9565a8753..2700d3a8bcb8bb70417000c376da222f
 -    harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }),
 -    CLAUDE_CODE_BOOTSTRAP_DIR,
 -    'node_modules/.bin/claude',
++  const override = process.env.LINKSENSE_CLAUDE_BIN?.trim();
++  if (override) return override;
 +  const sdk = createRequire(
 +    import.meta.resolve('@anthropic-ai/claude-agent-sdk'),
 +  );

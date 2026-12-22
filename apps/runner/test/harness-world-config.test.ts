@@ -58,8 +58,8 @@ describe("durable harness world configuration", () => {
     expect(settings).toMatchObject({
       connectionString: "postgresql://world:world@127.0.0.1:5432/world",
       deploymentId: "linksense-harness-v1",
-      queueConcurrency: 1,
-      maxPoolSize: 4,
+      queueConcurrency: 10,
+      maxPoolSize: 12,
     });
     const sameDatabase = env({
       WORKFLOW_POSTGRES_URL: "postgresql://build:build@127.0.0.1:5432/build",
@@ -70,6 +70,16 @@ describe("durable harness world configuration", () => {
     expect(() =>
       loadHarnessWorldSettings(env({ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "postgres" }), now),
     ).toThrow(HarnessWorldConfigurationError);
+    expect(
+      loadHarnessWorldSettings(env({ WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "4" }), now)
+        .queueConcurrency,
+    ).toBe(4);
+    expect(() =>
+      loadHarnessWorldSettings(env({ WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "0" }), now),
+    ).toThrow(/WORKFLOW_POSTGRES_WORKER_CONCURRENCY/u);
+    expect(() =>
+      loadHarnessWorldSettings(env({ WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "51" }), now),
+    ).toThrow(/WORKFLOW_POSTGRES_WORKER_CONCURRENCY/u);
   });
 
   it("treats an unconfigured controller as opt-in and rejects partial configuration", () => {

@@ -86,6 +86,7 @@ function acquireLease(
   ownerInstanceId: string,
   ttlMs: number,
   now: Date,
+  rotateSameOwner = false,
 ): {
   ownerInstanceId: string;
   ownerLeaseEpoch: number;
@@ -98,7 +99,7 @@ function acquireLease(
   if (currentOwner === ownerInstanceId) {
     return {
       ownerInstanceId,
-      ownerLeaseEpoch: currentEpoch,
+      ownerLeaseEpoch: rotateSameOwner ? currentEpoch + 1 : currentEpoch,
       ownerLeaseExpiresAt: new Date(now.getTime() + ttlMs),
     };
   }
@@ -302,6 +303,9 @@ export class HarnessSessionBindingService {
                 input.ownerInstanceId,
                 leaseTtlMs(input.leaseTtlMs),
                 now,
+                // Each turn reuses the idle session under a fresh fencing epoch,
+                // even when the same Controller instance currently owns it.
+                true,
               );
               if (!acquired) throw new AppError("CONFLICT");
               return acquired;
