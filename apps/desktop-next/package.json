@@ -26,6 +26,7 @@
     "test": "node --test --experimental-strip-types test/*.test.ts",
     "benchmark:chat": "node scripts/chat-performance-benchmark.mjs",
     "benchmark:fleet": "node scripts/fleet-performance-benchmark.mjs",
+    "reclaim:space": "node scripts/desktop-reclaim-space.mjs",
     "fixtures:shot": "node scripts/component-fixtures.mjs",
     "package:dir": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac dmg zip --publish never",
