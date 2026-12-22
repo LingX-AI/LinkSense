@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { harnessToolActivityKind, type AiHarnessKind, type RunnerHarnessTurnEvent } from "@linksense/shared";
+import {
+  conversationFormRequestedSchema,
+  harnessToolActivityKind,
+  type AiHarnessKind,
+  type RunnerHarnessTurnEvent,
+} from "@linksense/shared";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -1097,6 +1102,80 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
     payload: { turn_status: ending === "interrupt" ? "interrupted" : "failed" },
   });
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
+});
+
+it("bridges request_user_form through the projected Harness V2 turn", async () => {
+  let tokens: CoreToolTokens | undefined;
+  const { input, runtime, children, outbox } = await fixture({
+    harness: "codex",
+    coreMcpServer: { command: "node", args: [] },
+    coreToolEnvironmentFor: (_conversationId, issued) => {
+      tokens = issued;
+      return {
+        LINKSENSE_FORM_SERVICE_ENDPOINT: "http://127.0.0.1/mcp-interactive-form/request",
+        LINKSENSE_FORM_SERVICE_TOKEN: issued.interactiveForm,
+      };
+    },
+  });
+  await runtime.beginStartOperation(input);
+  const child = await childAt(children, 0);
+  child.emit({ type: "ready" });
+  await vi.waitFor(() => expect(child.messages.at(-1)?.type).toBe("prompt"));
+  await vi.waitFor(() => expect(tokens).toBeDefined());
+  const requestedSchema = conversationFormRequestedSchema.parse({
+    type: "object",
+    properties: { scope: { type: "string", enum: ["small", "full"] } },
+    required: ["scope"],
+  });
+  const form = {
+    message: "Choose scope",
+    requestedSchema,
+    uiHints: {},
+    responseSemantics: { kind: "input" as const },
+    waitingPolicy: { kind: "required" as const },
+  };
+  await expect(runtime.requestUserForm(input.conversationId, "invalid-token", form))
+    .rejects.toMatchObject({ code: "INTERACTIVE_FORM_FORBIDDEN" });
+  const pending = runtime.requestUserForm(input.conversationId, tokens!.interactiveForm, form);
+  let formEvent: Extract<RunnerHarnessTurnEvent, { eventType: "linksense/form/request" }> | undefined;
+  await vi.waitFor(async () => {
+    const events = (await outbox.list(input.conversationId)).map(({ event }) => event);
+    formEvent = events.find(
+      (event): event is Extract<RunnerHarnessTurnEvent, { eventType: "linksense/form/request" }> =>
+        "harness" in event && event.eventType === "linksense/form/request",
+    );
+    expect(formEvent).toBeDefined();
+  });
+  expect(formEvent).toMatchObject({
+    harness: "codex",
+    turnId: input.projectionTurnId,
+    runtimeGeneration: input.expectedRuntimeGeneration,
+    visibility: "user_visible",
+    payload: {
+      serverName: "linksense_core",
+      message: "Choose scope",
+      requestedSchema,
+      waitingPolicy: { kind: "required" },
+      autoResolutionMs: null,
+    },
+  });
+  await expect(runtime.respondUserInputRequest({
+    conversationId: input.conversationId,
+    ownerId: input.ownerId,
+    requestId: formEvent!.payload.requestId,
+    turnId: input.projectionTurnId,
+    itemId: formEvent!.payload.itemId,
+    response: { action: "accept", content: { scope: "full" } },
+  })).resolves.toEqual({ accepted: true });
+  await expect(pending).resolves.toEqual({ action: "accept", content: { scope: "full" } });
+  await expect(runtime.respondUserInputRequest({
+    conversationId: input.conversationId,
+    ownerId: input.ownerId,
+    requestId: formEvent!.payload.requestId,
+    turnId: input.projectionTurnId,
+    itemId: formEvent!.payload.itemId,
+    response: { action: "accept", content: { scope: "full" } },
+  })).rejects.toMatchObject({ name: "UserInputRequestUnavailableError" });
 });
 
 it("keeps the per-turn token comparison constant-time", () => {

@@ -5370,7 +5370,7 @@ export class ConversationService {
     input: { ownerId: string; conversationId: string; requestId: string; response?: ConversationUserInputResponse },
     context: AuditContext,
   ) {
-    const result = await respondToFormUserInput({ prisma: this.prisma, ...input });
+    const result = await respondToFormUserInput({ prisma: this.prisma, runner: this.runner, ...input });
     if (result.event) {
       await this.audit.write({
         ...context, actorId: input.response ? input.ownerId : null,

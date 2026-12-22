@@ -31,6 +31,7 @@ import {
   capabilitySelectionIdSchema,
   conversationFormRequestedSchema,
   conversationFormResponseSemanticsSchema,
+  conversationUserInputResponseSchema,
   conversationFormUiHintsSchema,
   conversationFormWaitingPolicySchema,
   emitInteractiveApplicationCustomEventInputSchema,
@@ -92,6 +93,7 @@ import {
   StartOperationRuntimeGenerationMismatchError,
   SteerOperationIdempotencyConflictError,
   ConversationRuntimeActiveError,
+  UserInputRequestUnavailableError,
   type AppServerProcessPool,
 } from "./process-pool.js";
 import type { HarnessRuntime } from "./harness/runtime.js";
@@ -148,6 +150,15 @@ const mcpInteractiveFormBodySchema = z.strictObject({
 });
 const mcpInteractiveApplicationEventBodySchema =
   emitInteractiveApplicationCustomEventInputSchema;
+const respondUserInputBodySchema = z.strictObject({
+  ownerId: uuid,
+  requestId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  turnId: uuid,
+  codexThreadId: z.string().min(1).max(240).optional(),
+  codexTurnId: z.string().min(1).max(240).optional(),
+  itemId: z.string().min(1).max(240),
+  response: conversationUserInputResponseSchema,
+});
 const mcpImageGenerationBodySchema = imageGenerationRequestSchema;
 const mcpKnowledgeSearchBodySchema = searchKnowledgeBaseInputSchema;
 const mcpKnowledgeDocumentListBodySchema = listKnowledgeDocumentsInputSchema;
@@ -1077,12 +1088,10 @@ export function buildRunnerServer(
       request.raw.once("aborted", abortRequest);
       reply.raw.once("close", abortDisconnectedReply);
       try {
-        return await pool.requestUserForm(
-          conversationId,
-          token,
-          body,
-          controller.signal,
-        );
+        const runtime = alternatives.find(candidate => candidate.hasActiveConversation(conversationId));
+        return runtime
+          ? await runtime.requestUserForm(conversationId, token, body, controller.signal)
+          : await pool.requestUserForm(conversationId, token, body, controller.signal);
       } catch (error) {
         const failure =
           error instanceof InteractiveFormRequestError
@@ -1107,6 +1116,46 @@ export function buildRunnerServer(
       } finally {
         request.raw.off("aborted", abortRequest);
         reply.raw.off("close", abortDisconnectedReply);
+      }
+    },
+  );
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/conversations/:conversationId/user-input/respond",
+    async (request, reply) => {
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const ownerHeader = request.headers["x-linksense-owner-id"];
+      const ownerId = uuid.safeParse(Array.isArray(ownerHeader) ? ownerHeader[0] : ownerHeader);
+      const body = respondUserInputBodySchema.safeParse(request.body);
+      if (!conversationId.success || !ownerId.success || !body.success) {
+        return reply.code(400).send({ error_code: "VALIDATION_ERROR" });
+      }
+      try {
+        const runtime = alternatives.find(candidate => candidate.hasActiveConversation(conversationId.data));
+        if (runtime) {
+          return await runtime.respondUserInputRequest({
+            conversationId: conversationId.data,
+            ownerId: ownerId.data,
+            requestId: body.data.requestId,
+            turnId: body.data.turnId,
+            itemId: body.data.itemId,
+            response: body.data.response,
+          });
+        }
+        return await pool.respondUserInputRequest({
+          conversationId: conversationId.data,
+          ownerId: ownerId.data,
+          requestId: body.data.requestId,
+          codexThreadId: body.data.codexThreadId ?? body.data.turnId,
+          codexTurnId: body.data.codexTurnId ?? body.data.turnId,
+          itemId: body.data.itemId,
+          response: body.data.response,
+        });
+      } catch (error) {
+        if (error instanceof UserInputRequestUnavailableError) {
+          return reply.code(409).send({ error_code: "USER_INPUT_REQUEST_UNAVAILABLE" });
+        }
+        throw error;
       }
     },
   );

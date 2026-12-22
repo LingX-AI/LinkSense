@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   AI_HARNESS_TURN_FAILED,
   DEFAULT_AI_HARNESS,
+  LINKSENSE_HARNESS_FORM_THREAD_ID,
   aiHarnessKindSchema,
   conversationFormRecommendationDelayMs,
   conversationFormWaitingPolicySchema,
@@ -460,6 +461,33 @@ export class ConversationEventService {
           item_id: input.payload.item_id,
           action: activityAction[input.payload.activity],
           safe_summary: activityAction[input.payload.activity],
+        };
+      } else if (input.eventType === "linksense/form/request") {
+        if (
+          !conversationFormResponseSemanticsMatchesSchema(input.payload.responseSemantics, input.payload.requestedSchema) ||
+          !conversationFormWaitingPolicyMatchesSchema(input.payload.waitingPolicy, input.payload.requestedSchema, input.payload.responseSemantics)
+        ) {
+          throw new AppError("INTERNAL_ERROR");
+        }
+        const request = await upsertHarnessFormUserInputRequest(tx, conversationId, turn, input.payload);
+        payload = {
+          schema_version: 1,
+          source: "linksense_runner",
+          method: "linksense/form/request",
+          params: {
+            threadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+            turnId: input.turnId,
+            itemId: input.payload.itemId,
+            requestId: input.payload.requestId,
+            serverName: input.payload.serverName,
+            message: input.payload.message,
+            requestedSchema: input.payload.requestedSchema,
+            uiHints: input.payload.uiHints,
+            responseSemantics: input.payload.responseSemantics,
+            waitingPolicy: input.payload.waitingPolicy,
+            autoResolutionMs: input.payload.autoResolutionMs,
+          },
+          local: { user_input_request_id: request.id },
         };
       } else {
         const status = input.payload.turn_status;
@@ -3456,6 +3484,64 @@ function nativeThreadId(params: Record<string, unknown>): string | null {
   return typeof params.threadId === "string" && params.threadId.length > 0
     ? params.threadId
     : null;
+}
+
+type HarnessFormRequestPayload = Extract<
+  RunnerHarnessTurnEvent,
+  { eventType: "linksense/form/request" }
+>["payload"];
+
+async function upsertHarnessFormUserInputRequest(
+  tx: Prisma.TransactionClient,
+  conversationId: string,
+  turn: { id: string; submittedBy: string },
+  form: HarnessFormRequestPayload,
+) {
+  const existing = await tx.conversationUserInputRequest.findFirst({
+    where: {
+      codexThreadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+      codexTurnId: turn.id,
+      codexItemId: form.itemId,
+    },
+  });
+  if (existing) {
+    if (
+      existing.conversationId !== conversationId ||
+      existing.turnId !== turn.id ||
+      existing.nativeRequestId !== BigInt(form.requestId) ||
+      existing.requestKind !== "form" ||
+      existing.serverName !== form.serverName ||
+      existing.messageText !== form.message ||
+      JSON.stringify(existing.formSchemaJson) !== JSON.stringify(form.requestedSchema) ||
+      JSON.stringify(existing.formUiHintsJson) !== JSON.stringify(form.uiHints) ||
+      JSON.stringify(existing.formResponseSemanticsJson) !== JSON.stringify(form.responseSemantics) ||
+      !isDeepStrictEqual(existing.formWaitingPolicyJson ?? { kind: "required" }, form.waitingPolicy)
+    ) {
+      throw new AppError("INTERNAL_ERROR");
+    }
+    return existing;
+  }
+  return tx.conversationUserInputRequest.create({
+    data: {
+      conversationId,
+      turnId: turn.id,
+      ownerId: turn.submittedBy,
+      codexThreadId: LINKSENSE_HARNESS_FORM_THREAD_ID,
+      codexTurnId: turn.id,
+      codexItemId: form.itemId,
+      nativeRequestId: BigInt(form.requestId),
+      requestKind: "form",
+      questionsJson: [],
+      serverName: form.serverName,
+      messageText: form.message,
+      formSchemaJson: form.requestedSchema,
+      formUiHintsJson: form.uiHints,
+      formResponseSemanticsJson: form.responseSemantics,
+      formWaitingPolicyJson: form.waitingPolicy,
+      status: "pending",
+      autoResolveAt: form.waitingPolicy.kind === "optional" ? new Date(Date.now() + conversationFormRecommendationDelayMs) : null,
+    },
+  });
 }
 
 async function upsertUserInputRequest(
