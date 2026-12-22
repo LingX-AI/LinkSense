@@ -1364,6 +1364,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     this.options.logger.error({
       conversationId: input.conversationId, turnId: input.projectionTurnId,
       harness: this.options.harness, errorClass: error instanceof Error ? error.name : "unknown",
+      errorMessage: error instanceof Error ? error.message : String(error),
     }, "harness worker operation failed");
   }
 
