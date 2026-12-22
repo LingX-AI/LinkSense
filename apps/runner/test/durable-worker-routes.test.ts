@@ -211,35 +211,34 @@ describe("worker durable harness HTTP routes", () => {
       "x-linksense-workspace": "workspace",
     };
     try {
-      worker.durableCoreToolEnvironment.mockReturnValue(null);
-      const inactive = await worker.server.inject({
-        method: "POST",
-        url: `/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`,
-        headers: {
-          ...headers,
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-        },
-        payload: {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-03-26",
-            capabilities: {},
-            clientInfo: { name: "test", version: "1.0.0" },
-          },
+      await worker.server.listen({ host: "127.0.0.1", port: 0 });
+      const address = worker.server.server.address();
+      if (!address || typeof address === "string") throw new Error("worker server has no port");
+      const base = `http://127.0.0.1:${address.port}`;
+      const mcpUrl = `${base}/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`;
+      const initializeBody = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0.0" },
         },
       });
-      expect(inactive.statusCode).toBe(403);
-      expect(inactive.json()).toEqual({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      const rpcHeaders = {
+        ...headers,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      };
 
-      const wrongMethod = await worker.server.inject({
-        method: "GET",
-        url: `/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`,
-        headers,
-      });
-      expect(wrongMethod.statusCode).toBe(405);
+      worker.durableCoreToolEnvironment.mockReturnValue(null);
+      const inactive = await fetch(mcpUrl, { method: "POST", headers: rpcHeaders, body: initializeBody });
+      expect(inactive.status).toBe(403);
+      expect(await inactive.json()).toEqual({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+
+      const wrongMethod = await fetch(mcpUrl, { method: "GET", headers });
+      expect(wrongMethod.status).toBe(405);
 
       worker.durableCoreToolEnvironment.mockReturnValue({
         LINKSENSE_CONVERSATION_ID: conversationId,
@@ -254,27 +253,13 @@ describe("worker durable harness HTTP routes", () => {
         LINKSENSE_WEB_SEARCH_ENDPOINT: "http://mcp/web",
         LINKSENSE_WEB_SEARCH_TOKEN: "t".repeat(32),
       });
-      const initialized = await worker.server.inject({
+      const initialized = await fetch(mcpUrl, {
         method: "POST",
-        url: `/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`,
-        headers: {
-          ...headers,
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-        },
-        payload: {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-03-26",
-            capabilities: {},
-            clientInfo: { name: "test", version: "1.0.0" },
-          },
-        },
+        headers: rpcHeaders,
+        body: initializeBody,
       });
-      expect(initialized.statusCode).toBe(200);
-      expect(initialized.json()).toMatchObject({
+      expect(initialized.status).toBe(200);
+      expect(await initialized.json()).toMatchObject({
         jsonrpc: "2.0",
         id: 1,
         result: {
