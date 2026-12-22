@@ -1808,4 +1808,12 @@ export const esES: Messages = {
       additional_other: 'Actividad adicional del agente ({{count}})',
     },
   },
+  renderError: {
+    title: 'La interfaz encontró un error',
+    description: 'Tus chats y archivos siguen guardados. Recarga la ventana para continuar.',
+    reload: 'Recargar ventana',
+    panelTitle: 'No se pudo mostrar este panel',
+    panelDescription: 'El resto de la aplicación sigue funcionando. Cierra este panel para continuar.',
+    closePanel: 'Cerrar este panel',
+  },
 }

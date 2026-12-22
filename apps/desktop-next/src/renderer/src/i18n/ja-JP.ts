@@ -1809,4 +1809,12 @@ export const jaJP: Messages = {
       additional_other: 'その他のエージェントアクティビティ（{{count}}）',
     },
   },
+  renderError: {
+    title: '画面でエラーが発生しました',
+    description: 'チャットとファイルは保存されています。続けるにはウィンドウを再読み込みしてください。',
+    reload: 'ウィンドウを再読み込み',
+    panelTitle: 'このパネルを表示できませんでした',
+    panelDescription: 'アプリの他の部分は動作しています。このパネルを閉じて続けてください。',
+    closePanel: 'このパネルを閉じる',
+  },
 }

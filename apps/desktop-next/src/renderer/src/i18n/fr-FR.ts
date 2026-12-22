@@ -1815,4 +1815,12 @@ export const frFR: Messages = {
       additional_other: 'Activité d’agent supplémentaire ({{count}})',
     },
   },
+  renderError: {
+    title: 'L’interface a rencontré une erreur',
+    description: 'Vos conversations et fichiers sont toujours enregistrés. Rechargez la fenêtre pour continuer.',
+    reload: 'Recharger la fenêtre',
+    panelTitle: 'Impossible d’afficher ce panneau',
+    panelDescription: 'Le reste de l’application fonctionne toujours. Fermez ce panneau pour continuer.',
+    closePanel: 'Fermer ce panneau',
+  },
 }

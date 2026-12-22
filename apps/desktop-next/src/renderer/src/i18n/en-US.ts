@@ -1797,6 +1797,14 @@ export const enUS = {
       additional_other: 'Additional agent activity ({{count}})',
     },
   },
+  renderError: {
+    title: 'The interface hit an error',
+    description: 'Your chats and files are still saved. Reload the window to continue.',
+    reload: 'Reload window',
+    panelTitle: 'This panel couldn’t be shown',
+    panelDescription: 'The rest of the app is still running. Close this panel to keep working.',
+    closePanel: 'Close this panel',
+  },
 }
 
 export type Messages = typeof enUS

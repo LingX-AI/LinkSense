@@ -3559,6 +3559,27 @@ body.workbench-resize-active * {
   border-left: 1px solid var(--border);
   background: var(--bg);
 }
+.workbench-panel[hidden] {
+  display: none;
+}
+.render-crash,
+.workbench-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 24px;
+  color: var(--text-secondary);
+}
+.render-crash {
+  min-height: 100vh;
+  justify-content: center;
+  background: var(--bg);
+}
+.render-crash strong,
+.workbench-crash strong {
+  color: var(--text);
+}
 .preview-topbar {
   min-height: 38px;
   flex: none;

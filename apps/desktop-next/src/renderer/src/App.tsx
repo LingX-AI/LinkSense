@@ -76,6 +76,9 @@ import { shouldAutoPreviewArtifact } from './artifactPresentation'
 import { fileOutputsFromParts } from './fileOutputPresentation'
 import { ProjectFileReferenceProvider } from './MarkdownBlocks'
 import { WorkbenchPanel } from './WorkbenchPanel'
+import { ErrorBoundary } from './ErrorBoundary'
+import { rendererHydration } from './hydrationGate'
+import { appWorkbenchStore, useWorkbenchStore } from './useWorkbenchStore'
 import { quoteCount, type DraftQuote } from './promptQuotes'
 import { usePromptHistory } from './usePromptHistory'
 import { sideChatMessageForMain } from './sideChatMessage'
@@ -87,13 +90,12 @@ import {
   browserWorkbenchTab,
   browserWorkbenchTabKey,
   closeWorkbenchTab,
-  emptyWorkbenchState,
   openWorkbenchTab,
   projectFileTab,
   removeTaskWorkbenchTabs,
+  selectedTabForTask,
   setWorkbenchVisibility,
   tabsForTask,
-  type LocalWorkbenchTab,
 } from './workbenchTabs'
 import { useWorkspaceSplit } from './workspaceSplit'
 import {
@@ -351,7 +353,7 @@ export function App() {
   const [coreExited, setCoreExited] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebar)
-  const [workbench, setWorkbench] = useState(() => emptyWorkbenchState<LocalWorkbenchTab>())
+  const [workbench, setWorkbench] = useWorkbenchStore()
   const browser = useInAppBrowser()
   const browserScope = cloudVisible
     ? null
@@ -631,6 +633,18 @@ export function App() {
     request('task.delete', { task_id: task.id }).catch(() => {})
   }, [])
 
+  // Restore persisted file previews once the host is reachable. Layout-only
+  // tabs are already restored synchronously by the workbench store.
+  const workbenchHydrationStarted = useRef(false)
+  useEffect(() => {
+    if (workbenchHydrationStarted.current) return
+    workbenchHydrationStarted.current = true
+    void appWorkbenchStore.hydrateFileTabs({
+      artifact: (taskId, path) => window.linksense.inspectArtifact(taskId, { path }),
+      projectFile: (taskId, path) => window.linksense.inspectProjectFile(taskId, { path }),
+    })
+  }, [])
+
   // Show the draft before unrelated project histories finish loading.
   useEffect(() => {
     // React Strict Mode intentionally replays effects in development. Creating a draft
@@ -648,9 +662,16 @@ export function App() {
         const initial = ps.find(project => project.id === preferredProject)?.id ?? null
         const tasks = await loadTasks(initial)
         if (!taskRef.current) await openDraft(initial, tasks)
-        await Promise.all([null, ...ps.map(p => p.id)].filter(id => id !== initial).map(loadTasks))
+        const otherTasks = await Promise.all([null, ...ps.map(p => p.id)].filter(id => id !== initial).map(loadTasks))
+        // Restored tabs can outlive the tasks that owned them; prune once every
+        // project's task list has been loaded.
+        appWorkbenchStore.retainTasks(new Set([...tasks, ...otherTasks.flat()].map(task => task.id)))
       })
       .catch(fail)
+      .finally(() => {
+        // Boot restore has settled: flush UI-state writes that were held back.
+        rendererHydration.markHydrated()
+      })
   }, [fail, loadProviders, loadTasks, openDraft])
 
   // Load history when a chat with messages is selected.
@@ -1837,12 +1858,15 @@ export function App() {
 
   const taskWorkbenchTabs = tabsForTask(workbench, taskId)
   const activeTaskWorkbenchTab = activeTabForTask(workbench, taskId)
+  const selectedTaskWorkbenchTab = selectedTabForTask(workbench, taskId)
   const browserTab = useMemo(() => browserWorkbenchTab(t('inAppBrowser.title')), [t])
   const browserVisible = browser.scopeId === browserScope && browser.visible
   const displayWorkbenchTabs = browserVisible ? [...taskWorkbenchTabs, browserTab] : taskWorkbenchTabs
   const activeWorkbenchTab = browserVisible && browser.tabActive
     ? browserTab
     : activeTaskWorkbenchTab ?? (browserVisible ? browserTab : null)
+  // Kept mounted while the panel is hidden so open tabs do not lose their state.
+  const workbenchPanelTab = activeWorkbenchTab ?? selectedTaskWorkbenchTab
   const workbenchOpen = activeWorkbenchTab !== null
   const browserActive = activeWorkbenchTab?.kind === 'browser'
   const workspaceShellRef = useRef<HTMLDivElement | null>(null)
@@ -2426,47 +2450,65 @@ export function App() {
                   ) : undefined
                 }
               />
-              {activeWorkbenchTab && workbenchOpen && (
+              {workbenchPanelTab && (
                 <>
-                  {workspaceSplit.handleProps && (
+                  {workbenchOpen && workspaceSplit.handleProps && (
                     <div className="workspace-splitter" {...workspaceSplit.handleProps} />
                   )}
-                  <WorkbenchPanel
-                    tabs={displayWorkbenchTabs}
-                    active={activeWorkbenchTab}
-                    messages={messages}
-                    projectPath={projectPath}
-                    onOpenChangedFile={path => void previewProjectFile({ path })}
-                    onHide={hideWorkbench}
-                    onBringToMain={bringSideChatToMain}
-                    onSendToMain={deliverSideChatToMain}
-                    commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
-                    onCommand={handleDesktopCommand}
-                    onRequestRevision={text => {
-                      setEditingMessage(null)
-                      addLocalReview(text)
-                      hideWorkbench()
+                  <ErrorBoundary
+                    resetKeys={[taskId, workbenchPanelTab.key]}
+                    onReset={() => {
+                      if (activeWorkbenchTab?.kind === 'browser') void browser.hide().catch(fail)
+                      else if (activeWorkbenchTab) closePreviewTab(activeWorkbenchTab.key)
                     }}
-                    onSelect={selectWorkbenchTab}
-                    onClose={closePreviewTab}
-                    onOpen={(tab) => {
-                      const operation = tab.kind === 'artifact'
-                        ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
-                        : window.linksense.openProjectFile(tab.taskId, tab.preview)
-                      void operation.catch(fail)
-                    }}
-                    onReveal={(tab) => {
-                      const operation = tab.kind === 'artifact'
-                        ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
-                        : window.linksense.revealProjectFile(tab.taskId, tab.preview)
-                      void operation.catch(fail)
-                    }}
-                    onOpenPublished={(tab) => {
-                      if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
-                        void browser.open(tab.preview.sourceUrl).catch(fail)
-                      }
-                    }}
-                  />
+                    fallback={(_error, reset) => (
+                      <aside className="workbench-panel preview-pane" role="alert">
+                        <div className="workbench-crash">
+                          <strong>{t('renderError.panelTitle')}</strong>
+                          <p>{t('renderError.panelDescription')}</p>
+                          <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
+                        </div>
+                      </aside>
+                    )}
+                  >
+                    <WorkbenchPanel
+                      hidden={!workbenchOpen}
+                      tabs={displayWorkbenchTabs}
+                      active={workbenchPanelTab}
+                      messages={messages}
+                      projectPath={projectPath}
+                      onOpenChangedFile={path => void previewProjectFile({ path })}
+                      onHide={hideWorkbench}
+                      onBringToMain={bringSideChatToMain}
+                      onSendToMain={deliverSideChatToMain}
+                      commands={agent && taskId ? commands[pairKey(taskId, agent)] ?? [] : []}
+                      onCommand={handleDesktopCommand}
+                      onRequestRevision={text => {
+                        setEditingMessage(null)
+                        addLocalReview(text)
+                        hideWorkbench()
+                      }}
+                      onSelect={selectWorkbenchTab}
+                      onClose={closePreviewTab}
+                      onOpen={(tab) => {
+                        const operation = tab.kind === 'artifact'
+                          ? window.linksense.openArtifact(tab.taskId, tab.preview.path)
+                          : window.linksense.openProjectFile(tab.taskId, tab.preview)
+                        void operation.catch(fail)
+                      }}
+                      onReveal={(tab) => {
+                        const operation = tab.kind === 'artifact'
+                          ? window.linksense.revealArtifact(tab.taskId, tab.preview.path)
+                          : window.linksense.revealProjectFile(tab.taskId, tab.preview)
+                        void operation.catch(fail)
+                      }}
+                      onOpenPublished={(tab) => {
+                        if (tab.kind === 'artifact' && tab.preview.sourceUrl) {
+                          void browser.open(tab.preview.sourceUrl).catch(fail)
+                        }
+                      }}
+                    />
+                  </ErrorBoundary>
                 </>
               )}
             </div>

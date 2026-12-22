@@ -1783,4 +1783,12 @@ export const zhCN: Messages = {
       additional_other: '其他智能体活动（{{count}}）',
     },
   },
+  renderError: {
+    title: '界面出错了',
+    description: '聊天记录和文件都还在。重新加载窗口即可继续。',
+    reload: '重新加载窗口',
+    panelTitle: '这个面板无法显示',
+    panelDescription: '应用的其余部分仍在运行，关闭这个面板即可继续。',
+    closePanel: '关闭这个面板',
+  },
 }

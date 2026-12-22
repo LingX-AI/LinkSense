@@ -1807,4 +1807,12 @@ export const ptBR: Messages = {
       additional_other: 'Atividade adicional do agente ({{count}})',
     },
   },
+  renderError: {
+    title: 'A interface encontrou um erro',
+    description: 'Suas conversas e arquivos continuam salvos. Recarregue a janela para continuar.',
+    reload: 'Recarregar janela',
+    panelTitle: 'Não foi possível mostrar este painel',
+    panelDescription: 'O restante do aplicativo continua funcionando. Feche este painel para continuar.',
+    closePanel: 'Fechar este painel',
+  },
 }

@@ -15,6 +15,7 @@ import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
 
 interface Props {
+  hidden?: boolean
   onHide?: () => void
   tabs: LocalWorkbenchTab[]
   active: LocalWorkbenchTab
@@ -49,6 +50,7 @@ function ChangesTab({ tab, messages, projectPath, onOpenChangedFile, onRequestRe
 }
 
 export function WorkbenchPanel({
+  hidden = false,
   tabs,
   active,
   messages,
@@ -74,6 +76,7 @@ export function WorkbenchPanel({
 
   return (
     <aside className={`workbench-panel preview-pane${active.kind === 'changes' ? ' change-workbench' : ''}`}
+      hidden={hidden}
       aria-label={t('workbench.panelLabel.file')} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && onHide) {
           event.preventDefault()
@@ -119,38 +122,66 @@ export function WorkbenchPanel({
         </div>
       </div>}
       <div className="workbench-tabpanels">
-        {active.kind !== 'side-chat' && <section
-          className={`workbench-tabpanel${active.kind === 'browser' ? ' browser-tabpanel' : ''}`}
-          role="tabpanel"
-          id={`${id}-panel`}
-          aria-labelledby={`${id}-tab-${tabs.findIndex(tab => tab.key === active.key)}`}
-          key={active.key}
-          tabIndex={active.kind === 'browser' ? undefined : 0}
-        >
-          {active.kind === 'browser' ? (
-            <BrowserPanel />
-          ) : active.kind === 'changes' ? (
-            <ChangesTab tab={active} messages={messages} projectPath={projectPath}
-              onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
-          ) : active.kind === 'artifact' ? (
-            <ArtifactPanel artifact={active.preview} onOpen={() => onOpen(active)} />
-          ) : (
-            <ProjectFilePanel file={active.preview} onOpen={() => onOpen(active)} />
-          )}
-          {active.kind !== 'changes' && active.kind !== 'browser' && <PreviewRevisionActions
-            name={active.kind === 'project-file' ? active.preview.relativePath : active.preview.name}
-            localFile={active}
-            previous={active.previous}
-            onRequestRevision={onRequestRevision}
-          />}
-        </section>}
-        {tabs.map((tab, index) => tab.kind === 'side-chat' && (
-          <section key={tab.key} className="workbench-tabpanel" role="tabpanel" hidden={tab.key !== active.key}
-            id={tab.key === active.key ? `${id}-panel` : undefined} aria-labelledby={`${id}-tab-${index}`}>
-            <SideChatPanel tab target={tab.target} onBringToMain={onBringToMain} onSendToMain={onSendToMain}
-              commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
-          </section>
-        ))}
+        {tabs.map((tab, index) => {
+          const selected = tab.key === active.key
+          // The browser is a single global guest view: only keep it mounted
+          // while its tab is selected. Other tabs stay mounted when hidden so
+          // scroll position, review drafts and side-chat turns survive switches.
+          if (tab.kind === 'browser') {
+            if (!selected) return null
+            return (
+              <section
+                key={tab.key}
+                className="workbench-tabpanel browser-tabpanel"
+                role="tabpanel"
+                id={`${id}-panel`}
+                aria-labelledby={`${id}-tab-${index}`}
+              >
+                <BrowserPanel />
+              </section>
+            )
+          }
+          return (
+            <section
+              key={tab.key}
+              className="workbench-tabpanel"
+              role="tabpanel"
+              hidden={!selected}
+              id={selected ? `${id}-panel` : undefined}
+              aria-labelledby={`${id}-tab-${index}`}
+              tabIndex={selected && tab.kind !== 'side-chat' ? 0 : undefined}
+            >
+              {tab.kind === 'side-chat' ? (
+                <SideChatPanel tab target={tab.target} hidden={!selected}
+                  onBringToMain={onBringToMain} onSendToMain={onSendToMain}
+                  commands={commands} onCommand={onCommand} onClose={() => onClose(tab.key)} />
+              ) : tab.kind === 'changes' ? (
+                <ChangesTab tab={tab} messages={messages} projectPath={projectPath}
+                  onOpenChangedFile={onOpenChangedFile} onRequestRevision={onRequestRevision} />
+              ) : tab.kind === 'artifact' ? (
+                <>
+                  <ArtifactPanel artifact={tab.preview} onOpen={() => onOpen(tab)} />
+                  <PreviewRevisionActions
+                    name={tab.preview.name}
+                    localFile={tab}
+                    previous={tab.previous}
+                    onRequestRevision={onRequestRevision}
+                  />
+                </>
+              ) : (
+                <>
+                  <ProjectFilePanel file={tab.preview} onOpen={() => onOpen(tab)} />
+                  <PreviewRevisionActions
+                    name={tab.preview.relativePath}
+                    localFile={tab}
+                    previous={tab.previous}
+                    onRequestRevision={onRequestRevision}
+                  />
+                </>
+              )}
+            </section>
+          )
+        })}
       </div>
     </aside>
   )
