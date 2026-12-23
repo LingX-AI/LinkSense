@@ -392,7 +392,8 @@ body.sidebar-resize-active * {
   padding-block-start: 6px;
 }
 .sidebar[data-ls-palette='web'] {
-  background: var(--ls-sidebar);
+  /* Keep the grouped band distinct from the canvas without changing theme tokens. */
+  background: color-mix(in srgb, var(--ls-sidebar) 97%, var(--ls-text));
 }
 .sidebar-settings-navigation {
   display: flex;
@@ -427,16 +428,25 @@ body.sidebar-resize-active * {
   align-items: center;
   gap: 9px;
   padding: 5px 9px;
-  border-radius: 7px;
+  border-radius: 8px;
   text-align: left;
   color: var(--text);
   font-size: var(--desktop-ui-size);
+  transition: background-color 120ms ease, color 120ms ease;
 }
 .nav-item:hover {
-  background: color-mix(in srgb, var(--ls-text) 4%, transparent);
+  background: color-mix(in srgb, var(--ls-text) 5%, transparent);
 }
 .nav-item:is(.selected, [aria-current='page']) {
-  background: color-mix(in srgb, var(--ls-text) 8%, transparent);
+  background: color-mix(in srgb, var(--ls-text) 8.5%, transparent);
+  font-weight: 500;
+}
+.nav-item:is(.selected, [aria-current='page']):hover {
+  background: color-mix(in srgb, var(--ls-text) 9.5%, transparent);
+}
+.nav-item:is(.selected, [aria-current='page']) > :is(svg, .nav-glyph) {
+  color: var(--text);
+  opacity: 1;
 }
 .nav-item:focus-visible {
   outline: 2px solid var(--ls-muted);
@@ -697,7 +707,7 @@ body.sidebar-resize-active * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 12px 0 3px;
+  margin: 13px 0 4px;
   padding-inline-end: 9px;
   font-size: 11.5px;
   font-weight: 600;
@@ -739,7 +749,7 @@ body.sidebar-resize-active * {
 }
 
 .project {
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 .project-tasks-shell {
   display: grid;
@@ -3061,10 +3071,10 @@ body.workbench-resize-active * {
 .thread-inner {
   max-width: var(--column);
   margin: 0 auto;
-  padding: 14px var(--workspace-gutter) 16px;
+  padding: 16px var(--workspace-gutter) 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 .thread-empty {
   display: flex;
@@ -3356,8 +3366,8 @@ body.workbench-resize-active * {
 .bubble {
   max-width: 100%;
   min-height: 36px;
-  padding: 7px 12px;
-  border-radius: var(--r-md);
+  padding: 8px 13px;
+  border-radius: 16px;
   background: var(--bg-bubble);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3370,7 +3380,7 @@ body.workbench-resize-active * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .msg-body {
   font-size: 14px;
@@ -4432,7 +4442,7 @@ body.workbench-resize-active * {
   gap: 4px;
   margin: 4px 0 6px 7px;
   padding-left: 15px;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--desktop-divider);
 }
 .work-details-body[hidden],
 .tool-activity-details[hidden] {
@@ -4959,11 +4969,11 @@ body.workbench-resize-active * {
 .composer,
 .cloud-composer {
   gap: 6px;
-  padding: 11px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--composer-border);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--bg-composer);
-  box-shadow: 0 2px 4px rgb(17 19 20 / 3%), 0 6px 20px rgb(17 19 20 / 3%);
+  box-shadow: 0 2px 4px rgb(17 19 20 / 3%), 0 8px 24px rgb(17 19 20 / 4%);
 }
 .chat-view.is-draft :is(.composer, .cloud-composer) {
   padding: 12px 14px;
@@ -5072,6 +5082,10 @@ body.workbench-resize-active * {
   font-weight: 450;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+:is(.composer, .cloud-composer) .pill {
+  padding-inline: 10px;
+  border-radius: 999px;
 }
 .pill:hover:not(:disabled),
 .pill[data-popup-open] {
@@ -6972,11 +6986,11 @@ body.workbench-resize-active * {
   font-size: 13px;
 }
 .workspace-heading {
-  margin: 10px 0 3px;
+  margin: 13px 0 4px;
   padding: 0 7px;
   color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 600;
   line-height: 1.4;
 }
 .workspace-navigation,
