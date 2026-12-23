@@ -1,6 +1,10 @@
 <p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
-<h2 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h2>
+<h3 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h3>
+
+<p align="center">For organizations that want to build and own their AI capabilities without compromising data security or governance.</p>
+
+<hr>
 
 <p align="center"> English | <a href="./README.zh-CN.md">简体中文</a> </p>
 
