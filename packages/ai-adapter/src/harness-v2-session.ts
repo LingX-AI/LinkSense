@@ -256,6 +256,17 @@ export async function durableBuiltinToolApprovalPolicy(options: {
     : { status: "approved" };
 }
 
+export const HARNESS_SHELL_GUIDANCE = [
+  "Shell and development-server rules:",
+  "- Start long-running servers with a recognized dev-server command (for example `npm run dev`, `pnpm dev`, `vite`, `uvicorn`, or `python -m http.server`). LinkSense detaches these commands as managed development servers.",
+  "- Do not mix starting a background server (`command &`) with probing it (`sleep`, `curl`, `wget`) in one shell call. Start the server first, then probe it in a separate short command.",
+  "- Always bound network probes with a timeout, for example `curl --max-time 5 --connect-timeout 3 -fsS http://127.0.0.1:3000`. Never run a command that can wait indefinitely.",
+].join("\n");
+
+export function mergeHarnessInstructions(instructions?: string): string {
+  return instructions?.trim() ? `${instructions.trim()}\n\n${HARNESS_SHELL_GUIDANCE}` : HARNESS_SHELL_GUIDANCE;
+}
+
 export async function openHarnessV2Session(options: {
   harnessId: V2Kind;
   configuration: Configuration;

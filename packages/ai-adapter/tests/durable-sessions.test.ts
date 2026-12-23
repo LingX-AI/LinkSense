@@ -73,7 +73,7 @@ const {
   createDurablePiAgent,
   DURABLE_PI_AGENT_ID,
 } = await import("../src/pi-session.js");
-const { durableBuiltinToolApprovalPolicy } = await import("../src/harness-v2-session.js");
+const { durableBuiltinToolApprovalPolicy, mergeHarnessInstructions } = await import("../src/harness-v2-session.js");
 
 import type { Experimental_SandboxSession } from "@ai-sdk/provider-utils";
 import type { DurableHarnessSessionContextBase, DurableHarnessWorld } from "../src/durable-agent.js";
@@ -216,7 +216,7 @@ describe("durable harness agent definitions", () => {
     expect(planned).toMatchObject({
       model: `model-${sessionA}`,
       reasoning: "high",
-      instructions: "instructions-a",
+      instructions: mergeHarnessInstructions("instructions-a"),
       activeTools: ["readFile"],
       toolsContext: {
         readFile: {

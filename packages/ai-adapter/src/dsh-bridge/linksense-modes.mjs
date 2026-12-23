@@ -3,10 +3,20 @@ import { completedHarnessGoal } from "@linksense/shared";
 // Run in the private ACP profile. The service is required by the transport, so
 // it cannot accept a session before policy and native mode hooks are installed.
 export const name = "linksense-modes";
-export const inject = ["agents", "goals", "planMode", "tools", "fs", "workingDirectory"];
+export const inject = ["agents", "goals", "planMode", "tools", "fs", "workingDirectory", "systemPrompt"];
 
 export async function apply(ctx, config) {
   const { plan, workspace, attachments, objective, desktopApproval } = JSON.parse(Buffer.from(config.settings, "base64url").toString());
+  ctx.systemPrompt.section({
+    name: "linksense:shell-guidance",
+    order: ctx.systemPrompt.getSectionOrder("TOOL_BASH") + 1,
+    text: [
+      "Shell and development-server rules:",
+      "- Start long-running servers with a recognized dev-server command (for example `npm run dev`, `pnpm dev`, `vite`, `uvicorn`, or `python -m http.server`). LinkSense detaches these commands as managed development servers.",
+      "- Do not mix starting a background server (`command &`) with probing it (`sleep`, `curl`, `wget`) in one shell call. Start the server first, then probe it in a separate short command.",
+      "- Always bound network probes with a timeout, for example `curl --max-time 5 --connect-timeout 3 -fsS http://127.0.0.1:3000`. Never run a command that can wait indefinitely.",
+    ].join("\n"),
+  });
   if (plan) {
     const root = await ctx.fs.resolve(workspace);
     const selected = new Set(await Promise.all(attachments.map(async (path) => (await ctx.fs.resolve(path)).targetKey)));

@@ -21,6 +21,7 @@ import type {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  mergeHarnessInstructions,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -241,7 +242,7 @@ export function createDurableCodexAgent(options: {
         ...rest,
         model: context.model,
         reasoning: context.reasoningEffort,
-        ...(context.instructions === undefined ? {} : { instructions: context.instructions }),
+        instructions: mergeHarnessInstructions(context.instructions),
         activeTools: activeTools as never,
         toolsContext: {
           readFile: {
@@ -378,7 +379,7 @@ export async function openCodexSession(
           },
         },
         getSandboxSession: async () => sandbox,
-        ...(configuration.instructions && { instructions: configuration.instructions }),
+        instructions: mergeHarnessInstructions(configuration.instructions),
         model,
         ...(reasoningEffort === undefined ? {} : { reasoning: reasoningEffort }),
         ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),

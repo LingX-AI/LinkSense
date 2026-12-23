@@ -15,6 +15,7 @@ import type {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  HARNESS_SHELL_GUIDANCE,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -106,6 +107,7 @@ export function createDurableAiSdkAgent(options: {
         reasoning: context.reasoningEffort,
         activeTools: [...activeTools],
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: HARNESS_SHELL_GUIDANCE,
         ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
       };
     },
@@ -184,6 +186,7 @@ export async function openAiSdkSession(
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: HARNESS_SHELL_GUIDANCE,
         sandboxConfig: { workDir: ".", ...(input.host && { trustPolicy: {} }) },
       });
     },

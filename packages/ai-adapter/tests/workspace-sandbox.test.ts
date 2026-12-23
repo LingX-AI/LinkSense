@@ -253,6 +253,109 @@ describe("createWorkspaceSandbox", () => {
     }
   });
 
+  it("settles a command that exits while a background job keeps the output pipes open", async () => {
+    const { sandbox } = await fixture();
+    const started = Date.now();
+
+    const result = await sandbox.run({ command: "sleep 10 & echo ready" });
+
+    expect(result).toEqual({ exitCode: 0, stdout: "ready\n", stderr: "" });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("reaps background jobs left behind by a finished command", async () => {
+    if (process.platform === "win32") return;
+    const { sandbox } = await fixture();
+
+    const result = await sandbox.run({ command: "sleep 30 & echo $!" });
+    const pid = Number(result.stdout.trim());
+    expect(pid).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      alive = false;
+      expect(error).toMatchObject({ code: "ESRCH" });
+    }
+    expect(alive).toBe(false);
+  });
+
+  it("times out a hung command with exit code 124 and a notice", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "timeout-test", {
+      commandTimeoutMs: 150,
+    });
+    const started = Date.now();
+
+    const result = await sandbox.run({ command: "echo start; sleep 10" });
+
+    expect(result.exitCode).toBe(124);
+    expect(result.stdout).toBe("start\n");
+    expect(result.stderr).toContain("timed out after 150ms");
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await sandbox.stop();
+  });
+
+  it("does not time out long-lived protocol processes that request stdin", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "stdin-test", {
+      commandTimeoutMs: 80,
+    });
+    const child = await sandbox.spawn({ command: "sleep 0.25; echo alive", stdin: true });
+
+    await expect(child.wait()).resolves.toEqual({ exitCode: 0 });
+    await expect(new Response(child.stdout).text()).resolves.toBe("alive\n");
+    await sandbox.stop();
+  });
+
+  it("bounds curl probes that omit a timeout even when a background job keeps the pipes open", async () => {
+    const { sandbox } = await fixture();
+    const server = createServer(() => {
+      // Accept the connection but never respond, like a wedged local server.
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as { port: number };
+    try {
+      const started = Date.now();
+      const result = await sandbox.run({
+        command: `sleep 30 & curl -sS -o /dev/null http://127.0.0.1:${port}/; echo after`,
+        env: { LINKSENSE_CURL_MAX_TIME: "1" },
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("after\n");
+      expect(result.stderr).toMatch(/timed out/iu);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("reaps background jobs in nested bash shells that inherit BASH_ENV", async () => {
+    if (process.platform === "win32") return;
+    const { root, sandbox } = await fixture();
+    const pidFile = join(root, "nested.pid");
+
+    const result = await sandbox.run({
+      command: [
+        `/bin/bash -c 'sleep 30 & echo $! > "${pidFile}"'`,
+        "sleep 0.2",
+        `pid="$(cat "${pidFile}")"`,
+        'if kill -0 "$pid" 2>/dev/null; then echo alive; else echo dead; fi',
+      ].join("; "),
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("dead\n");
+  });
+
   it("rejects a path containing a NUL byte", async () => {
     const { sandbox } = await fixture();
 

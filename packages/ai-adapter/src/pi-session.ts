@@ -13,6 +13,7 @@ import type {
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
+  mergeHarnessInstructions,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -107,6 +108,7 @@ export function createDurablePiAgent(options: {
         reasoning: context.reasoningEffort,
         activeTools: activeTools as never,
         builtinToolApprovalPolicy: approvalPolicy,
+        instructions: mergeHarnessInstructions(),
         ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
       };
     },
@@ -202,10 +204,10 @@ export async function openPiSession(
         ...(input.host?.skills?.length ? { skills: input.host.skills } : {}),
         // Pi's system prompt omits its working directory, so the model otherwise
         // guesses absolute paths from skill locations instead of the workspace.
-        instructions: [
+        instructions: mergeHarnessInstructions([
           `Current working directory: ${workspace}`,
           'Use this directory for relative paths and when a tool asks for a working directory.',
-        ].join('\n'),
+        ].join('\n')),
         tools: mcpTools,
         activeTools,
         builtinToolApprovalPolicy: approvalPolicy,
