@@ -437,12 +437,18 @@ export class HarnessSessionBindingService {
             created: false,
           };
         }
-        // A crash before opening World can leave a reservation without a launch record.
-        const abandonable = existing.phase === "reserved" &&
-          existing.runId === null && existing.submissionId === null &&
+        // A pre-launch crash can leave a previous round's runId on a fresh
+        // reservation. Only an untouched reservation can reuse that run.
+        const expiredReservation = existing.phase === "reserved" &&
+          existing.submissionId === null && existing.runIncarnationId === null &&
+          existing.executionScopeJson === null &&
           (!existing.ownerLeaseExpiresAt || existing.ownerLeaseExpiresAt <= now);
-        const rotateSession = terminal || abandonable;
-        if (!rotateSession && (existing.phase !== "idle" || existing.deploymentId !== input.deploymentId)) {
+        const replacing = terminal || expiredReservation;
+        const rotateSession = terminal || (expiredReservation && existing.runId === null);
+        if (
+          (!replacing && existing.phase !== "idle") ||
+          (!rotateSession && existing.deploymentId !== input.deploymentId)
+        ) {
           throw new AppError("CONFLICT");
         }
         const previousTurn = await tx.conversationTurn.findUnique({
@@ -456,10 +462,10 @@ export class HarnessSessionBindingService {
         )) {
           throw new AppError("CONFLICT");
         }
-        if (!rotateSession && previousTurn?.status !== "completed") {
+        if (!replacing && previousTurn?.status !== "completed") {
           throw new AppError("CONFLICT");
         }
-        if (rotateSession) {
+        if (replacing) {
           const nextIntent = await tx.conversationTurnStartIntent.findUnique({
             where: { projectionTurnId: input.projectionTurnId },
             select: {
@@ -474,7 +480,7 @@ export class HarnessSessionBindingService {
             nextIntent.aiHarness !== input.harness ||
             nextIntent.applicationId !== conversation.applicationId ||
             nextIntent.runnerStatus !== "prepared" ||
-            (!previousTurn && await tx.conversationTurnStartIntent.findUnique({
+            ((!previousTurn || expiredReservation) && await tx.conversationTurnStartIntent.findUnique({
               where: { projectionTurnId: existing.projectionTurnId },
               select: { projectionTurnId: true },
             }))
@@ -495,6 +501,8 @@ export class HarnessSessionBindingService {
             sandboxId: sessionId,
             runId: null,
             deploymentId: input.deploymentId,
+          } : {}),
+          ...(replacing ? {
             ownerInstanceId: null,
             ownerLeaseExpiresAt: null,
             ownerLeaseEpoch: (existing.ownerLeaseEpoch ?? 0) + 1,

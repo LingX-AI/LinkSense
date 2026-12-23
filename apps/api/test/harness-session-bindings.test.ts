@@ -566,6 +566,50 @@ describe("HarnessSessionBindingService.reserve", () => {
     });
   });
 
+  it("recovers a reused run only after its pre-submit reservation and start intent have expired", async () => {
+    const { db, service } = fixture();
+    db.addTurn({ status: "completed" });
+    const first = await service.reserve(reserveInput({ ownerInstanceId: "old" }));
+    const fence = { expectedLeaseEpoch: 1, expectedOwnerInstanceId: "old" };
+    await service.advance(advanceInput({
+      ...fence, runId: "run-first", submissionId: "sub-first", phase: "active",
+    }));
+    await service.advance(advanceInput({ ...fence, expectedRevision: 2, phase: "idle" }));
+
+    db.addIntent({ projectionTurnId: TURN_TWO });
+    const second = await service.reserve(reserveInput({
+      ownerInstanceId: "old", projectionTurnId: TURN_TWO, operationFingerprint: "second",
+    }));
+    expect(second.binding).toMatchObject({
+      sessionId: first.binding.sessionId, phase: "reserved", runId: "run-first", submissionId: null,
+    });
+
+    const next = reserveInput({
+      projectionTurnId: randomUUID(), operationFingerprint: "third", ownerInstanceId: "new",
+    });
+    db.addIntent({ projectionTurnId: next.projectionTurnId });
+    db.intents.delete(TURN_TWO);
+    await expectAppError(() => service.reserve(next), "CONFLICT");
+    const [row] = db.bindings.values();
+    if (!row) throw new Error("expected reservation");
+    row.ownerLeaseExpiresAt = new Date(0);
+    db.addIntent({ projectionTurnId: TURN_TWO, runnerStatus: "release_pending" });
+    await expectAppError(() => service.reserve(next), "CONFLICT");
+    db.intents.delete(TURN_TWO);
+    await expectAppError(() => service.reserve({ ...next, deploymentId: "another-build" }), "CONFLICT");
+    await expectAppError(() => service.reserve({ ...next, projectionTurnId: randomUUID() }), "CONFLICT");
+    const replacement = await service.reserve(next);
+    expect(replacement.binding).toMatchObject({
+      sessionId: first.binding.sessionId, sandboxId: first.binding.sandboxId,
+      phase: "reserved", runId: "run-first", projectionTurnId: next.projectionTurnId,
+      ownerInstanceId: "new", ownerLeaseEpoch: 3, submissionId: null,
+    });
+    await expectAppError(() => service.advance(advanceInput({
+      projectionTurnId: TURN_TWO, expectedRevision: second.binding.revision,
+      expectedLeaseEpoch: 2, expectedOwnerInstanceId: "old", phase: "active",
+    })), "CONFLICT");
+  });
+
   it("replaces an empty abandoned reservation only after its lease expires", async () => {
     const { db, service } = fixture();
     const { binding } = await service.reserve(reserveInput({ ownerInstanceId: "old" }));
