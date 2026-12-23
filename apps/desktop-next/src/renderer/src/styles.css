@@ -4669,73 +4669,9 @@ body.workbench-resize-active * {
 
 /* Attachments in the composer */
 
-.attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 2px 0 8px;
-}
-.attach {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 240px;
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: 0 0 0 1px var(--border);
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-.attach-file {
-  padding: 7px 10px;
-}
-.attach-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.attach-image {
-  width: 64px;
-  height: 64px;
-  overflow: visible;
-}
-.attach-image img {
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  object-fit: cover;
-  display: block;
-}
-.attach-remove {
-  position: absolute;
-  z-index: 1;
-  top: -7px;
-  right: -7px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--accent-fg);
-  box-shadow: 0 0 0 2px var(--bg-composer);
-}
 .attach:hover .attach-remove,
 .attach-remove:focus-visible {
   display: inline-flex;
-}
-.attachment-notice {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 2px 0 5px;
-  color: var(--warn);
-  font-size: 12.5px;
-}
-.attachment-notice span {
-  flex: 1;
 }
 .composer.dragging {
   box-shadow: 0 0 0 2px var(--blue);
@@ -4744,17 +4680,6 @@ body.workbench-resize-active * {
 /* Editing stays attached to the original turn. It deliberately omits agent/session
    controls: those belong to the persistent composer, not to message correction. */
 
-.inline-editor {
-  width: 100%;
-  align-self: flex-end;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--r-md);
-  background: var(--bg-bubble);
-  box-shadow: 0 0 0 1px var(--border);
-}
 .inline-editor:focus-within {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-secondary) 35%, var(--border));
 }
@@ -4772,112 +4697,12 @@ body.workbench-resize-active * {
 .inline-editor.is-submitting {
   cursor: progress;
 }
-.inline-editor textarea {
-  width: 100%;
-  min-height: 72px;
-  max-height: 260px;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  resize: none;
-  field-sizing: content;
-  line-height: 1.5;
-  user-select: text;
-}
-.inline-editor-footer,
-.inline-editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.inline-editor-footer {
-  min-height: 32px;
-  justify-content: space-between;
-}
-.inline-editor-actions { margin-left: auto; }
-.inline-editor-add {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-sm);
-  color: var(--text-secondary);
-}
-.inline-editor-add:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-.inline-editor-button {
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-}
-.inline-editor-button:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.inline-editor-submit {
-  min-width: 58px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-.inline-editor-submit:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, transparent);
-}
-.inline-editor-button:disabled,
-.inline-editor-add:disabled {
-  opacity: 0.45;
-}
 
 
 /* Attachments on sent messages */
 
-.msg-user-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-  max-width: min(82%, 596px);
-  gap: 8px;
-}
 @container (max-width: 440px) {
   .msg-user-stack { max-width: 90%; }
-}
-.attach-images {
-  display: flex;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.attach-image-preview-button {
-  display: block;
-  max-width: min(100%, 320px);
-  max-height: 320px;
-  overflow: hidden;
-  border-radius: var(--r-sm);
-  cursor: zoom-in;
-  -webkit-app-region: no-drag;
-}
-.attach-image-preview-button:hover {
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-.attach-image-preview-button:focus-visible {
-  outline: 2px solid var(--text-secondary);
-  outline-offset: 2px;
-}
-.attach-image-preview-button img {
-  display: block;
-  max-width: 100%;
-  max-height: 320px;
-  object-fit: contain;
 }
 .attach-images .attach-image-preview-button {
   width: 80px;
@@ -4905,35 +4730,6 @@ body.workbench-resize-active * {
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-}
-.attach-files {
-  display: flex;
-  max-width: 100%;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-}
-.attach-chip {
-  display: inline-flex;
-  min-width: 0;
-  max-width: min(100%, 420px);
-  min-height: 28px;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-}
-.attach-chip > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Mode pill colours come from the kind the agent tags the mode with */

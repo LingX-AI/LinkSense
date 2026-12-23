@@ -30,9 +30,18 @@ import {
   usePendingAttachments,
 } from './useComposer'
 import './composerFeedback.css'
+import {
+  ATTACH_CLASS,
+  ATTACH_FILE_CLASS,
+  ATTACH_IMAGE_CLASS,
+  ATTACHMENT_NOTICE_CLASS,
+  ATTACHMENTS_CLASS,
+  ATTACH_NAME_CLASS,
+  ATTACH_REMOVE_CLASS,
+} from './attachmentClasses'
 
 const ImageThumbnail = ({ image }: { image: Extract<AttachmentDraft, { type: 'image' }> }) => (
-  <img src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
+  <img className="w-full h-full rounded-[inherit] object-cover block" src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
 )
 
 export function useComposerAttachments({
@@ -159,23 +168,23 @@ export function ComposerAttachments({
   return (
     <>
       {attachments.length > 0 && (
-        <div className="attachments">
+        <div className={ATTACHMENTS_CLASS}>
           {attachments.map(file => (
             <div
               key={file.id}
-              className={`attach attach-${file.type}`}
+              className={`${ATTACH_CLASS} ${file.type === 'file' ? ATTACH_FILE_CLASS : ATTACH_IMAGE_CLASS} attach-${file.type}`}
             >
               {file.type === 'image' ? (
                 <ImageThumbnail image={file} />
               ) : (
                 <>
                   <IconFile size={14} />
-                  <span className="attach-name">{file.name}</span>
+                  <span className={ATTACH_NAME_CLASS}>{file.name}</span>
                 </>
               )}
               <button
                 type="button"
-                className="attach-remove"
+                className={ATTACH_REMOVE_CLASS}
                 aria-label={t('chat.composer.removeAttachment', { name: file.name })}
                 onClick={() => onRemove(file.id)}
               >
@@ -186,9 +195,9 @@ export function ComposerAttachments({
         </div>
       )}
       {notice && (
-        <div className="attachment-notice" role="status">
+        <div className={ATTACHMENT_NOTICE_CLASS} role="status">
           <TriangleAlert size={13} />
-          <span>{notice}</span>
+          <span className="flex-1">{notice}</span>
           <button
             type="button"
             className="icon-btn small"

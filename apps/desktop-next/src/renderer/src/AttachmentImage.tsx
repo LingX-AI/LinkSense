@@ -236,11 +236,12 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
       <button
         ref={trigger}
         type="button"
-        className="attach-image-preview-button"
+        className="attach-image-preview-button block max-w-[min(100%,320px)] max-h-[320px] overflow-hidden rounded-[var(--r-sm)] cursor-zoom-in [-webkit-app-region:no-drag] hover:shadow-[0_0_0_1px_var(--border-strong)] focus-visible:outline-2 focus-visible:outline-muted focus-visible:outline-offset-2"
         onClick={() => setExpanded(true)}
         aria-label={t('image.openAria', { name: alt })}
       >
         <img
+          className="block max-w-full max-h-[320px] object-contain"
           src={src}
           alt={alt}
           loading="lazy"

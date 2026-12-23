@@ -5,6 +5,13 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import {
+  ATTACH_CLASS,
+  ATTACH_FILE_CLASS,
+  ATTACHMENTS_CLASS,
+  ATTACH_NAME_CLASS,
+  ATTACH_REMOVE_CLASS,
+} from './attachmentClasses'
 import { useTranslation } from 'react-i18next'
 import { CloudResourceChips } from './CloudResourcePicker'
 import { CloudComposerAddMenu } from './CloudComposerAddMenu'
@@ -253,14 +260,14 @@ export function CloudComposer({
           }}
         />
         {attachments.length > 0 && (
-          <div className="attachments cloud-composer-attachments" aria-label={t('cloud.composer.attachmentsAria')}>
+          <div className={`${ATTACHMENTS_CLASS} cloud-composer-attachments`} aria-label={t('cloud.composer.attachmentsAria')}>
             {attachments.map(attachment => (
               <span
                 key={attachment.id}
-                className={`attach attach-file cloud-composer-attachment state-${attachment.state}`}
+                className={`${ATTACH_CLASS} ${ATTACH_FILE_CLASS} cloud-composer-attachment state-${attachment.state}`}
               >
                 <FileIcon size={14} />
-                <span className="attach-name cloud-composer-attachment-name">{attachment.name}</span>
+                <span className={`${ATTACH_NAME_CLASS} cloud-composer-attachment-name`}>{attachment.name}</span>
                 <span className="cloud-composer-attachment-size">
                   {attachment.state === 'uploading'
                     ? t('cloud.composer.uploading')
@@ -270,7 +277,7 @@ export function CloudComposer({
                 </span>
                 <button
                   type="button"
-                  className="attach-remove cloud-composer-attachment-remove"
+                  className={`${ATTACH_REMOVE_CLASS} cloud-composer-attachment-remove`}
                   aria-label={t('cloud.composer.removeAria', { name: attachment.name })}
                   disabled={submitting || attachment.state === 'uploading' || removing.includes(attachment.id)}
                   aria-busy={removing.includes(attachment.id)}

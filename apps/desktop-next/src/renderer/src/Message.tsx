@@ -10,6 +10,18 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react'
+import {
+  ATTACH_CHIP_CLASS,
+  ATTACH_CLASS,
+  ATTACH_FILES_CLASS,
+  ATTACH_FILE_CLASS,
+  ATTACH_IMAGES_CLASS,
+  ATTACH_IMAGE_CLASS,
+  ATTACHMENT_NOTICE_CLASS,
+  ATTACHMENTS_CLASS,
+  ATTACH_NAME_CLASS,
+  ATTACH_REMOVE_CLASS,
+} from './attachmentClasses'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -253,7 +265,7 @@ export function MessageItem({
             />
           ) : (
             <>
-              <div className="msg-user-stack">
+              <div className="msg-user-stack flex flex-col items-end min-w-0 max-w-[min(82%,596px)] gap-2">
                 {(message.selected_capabilities?.length || message.selected_knowledge_base_ids?.length) ? (
                   <div className="message-selected-resources" aria-label={t('chat.message.selectedResources')}>
                     {message.selected_capabilities?.map(capability => (
@@ -265,7 +277,7 @@ export function MessageItem({
                   </div>
                 ) : null}
                 {images.length > 0 && (
-                  <div className="attach-images">
+                  <div className={ATTACH_IMAGES_CLASS}>
                     {images.map((p, i) => (
                       <AttachmentImage
                         key={i}
@@ -277,26 +289,26 @@ export function MessageItem({
                   </div>
                 )}
                 {files.length > 0 && (
-                  <div className="attach-files">
+                  <div className={ATTACH_FILES_CLASS}>
                     {files.map(p => (
-                      <span key={p.path} className="attach-chip">
+                      <span key={p.path} className={ATTACH_CHIP_CLASS}>
                         <PreviewFileIcon name={p.name} />
-                        <span>{p.name}</span>
+                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{p.name}</span>
                       </span>
                     ))}
                   </div>
                 )}
                 {cloudFiles.length > 0 && (
-                  <div className="attach-files">
+                  <div className={ATTACH_FILES_CLASS}>
                     {cloudFiles.map(file => (
                       <button
                         key={file.id}
                         type="button"
-                        className="attach-chip cloud-file-chip"
+                        className={`${ATTACH_CHIP_CLASS} cloud-file-chip`}
                         onClick={() => onOpenCloudFile?.(file)}
                       >
                         <PreviewFileIcon name={file.filename} />
-                        <span>{file.filename}</span>
+                        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{file.filename}</span>
                       </button>
                     ))}
                   </div>
@@ -601,7 +613,7 @@ function InlineMessageEditor({
 
   return (
     <div
-      className={`inline-editor${dragging ? ' dragging' : ''}${submitting ? ' is-submitting' : ''}`}
+      className={`inline-editor w-full self-end flex flex-col gap-2 p-3 rounded-[var(--r-md)] bg-bubble shadow-[0_0_0_1px_var(--border)]${dragging ? ' dragging' : ''}${submitting ? ' is-submitting' : ''}`}
       aria-busy={submitting}
       onDragOver={(event) => {
         event.preventDefault()
@@ -611,26 +623,27 @@ function InlineMessageEditor({
       onDrop={onDrop}
     >
       {attachments.length > 0 && (
-        <div className="attachments">
+        <div className={ATTACHMENTS_CLASS}>
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className={`attach attach-${attachment.type}`}
+              className={`${ATTACH_CLASS} ${attachment.type === 'file' ? ATTACH_FILE_CLASS : ATTACH_IMAGE_CLASS} attach-${attachment.type}`}
             >
               {attachment.type === 'image' ? (
                 <img
+                  className="w-full h-full rounded-[inherit] object-cover block"
                   src={`data:${attachment.mime_type};base64,${attachment.data}`}
                   alt={attachment.name}
                 />
               ) : (
                 <>
                   <PreviewFileIcon name={attachment.name} />
-                  <span className="attach-name">{attachment.name}</span>
+                  <span className={ATTACH_NAME_CLASS}>{attachment.name}</span>
                 </>
               )}
               <button
                 type="button"
-                className="attach-remove"
+                className={ATTACH_REMOVE_CLASS}
                 aria-label={t('chat.composer.removeAttachment', {
                   name: attachment.name,
                 })}
@@ -647,9 +660,9 @@ function InlineMessageEditor({
         </div>
       )}
       {notice && (
-        <div className="attachment-notice" role="status">
+        <div className={ATTACHMENT_NOTICE_CLASS} role="status">
           <TriangleAlertIcon size={13} />
-          <span>{notice}</span>
+          <span className="flex-1">{notice}</span>
           <button
             type="button"
             className="icon-btn small"
@@ -661,6 +674,7 @@ function InlineMessageEditor({
         </div>
       )}
       <textarea
+        className="w-full min-h-[72px] max-h-[260px] p-0 border-0 outline-0 bg-transparent resize-none field-sizing-content leading-[1.5] select-text"
         autoFocus
         rows={1}
         value={text}
@@ -681,20 +695,20 @@ function InlineMessageEditor({
           }
         }}
       />
-      <div className="inline-editor-footer">
+      <div className="inline-editor-footer flex flex-wrap items-center gap-2 min-h-8 justify-between">
         <button
           type="button"
-          className="inline-editor-add"
+          className="inline-editor-add w-[30px] h-[30px] inline-flex items-center justify-center rounded-[var(--r-sm)] text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover disabled:opacity-[0.45]"
           onClick={() => void pickFiles()}
           disabled={submitting}
           aria-label={t('chat.composer.addFilesAria')}
         >
           <PlusIcon size={16} />
         </button>
-        <div className="inline-editor-actions">
+        <div className="inline-editor-actions flex flex-wrap items-center gap-2 ml-auto">
           <button
             type="button"
-            className="inline-editor-button"
+            className="inline-editor-button min-h-8 px-3 py-[5px] rounded-[var(--r-sm)] border border-[var(--border-strong)] text-ink text-[13px] font-medium hover:not-disabled:bg-hover disabled:opacity-[0.45]"
             onClick={onCancel}
             disabled={submitting}
           >
@@ -702,7 +716,7 @@ function InlineMessageEditor({
           </button>
           <button
             type="button"
-            className="inline-editor-button inline-editor-submit"
+            className="inline-editor-button inline-editor-submit min-h-8 px-3 py-[5px] rounded-[var(--r-sm)] border border-[var(--border-strong)] border-accent bg-accent text-accent-fg text-[13px] font-medium min-w-[58px] hover:not-disabled:bg-[color-mix(in_srgb,var(--accent)_88%,transparent)] disabled:opacity-[0.45]"
             onClick={() => void submit()}
             disabled={!hasContent || submitting}
           >
