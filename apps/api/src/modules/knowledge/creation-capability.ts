@@ -1,7 +1,7 @@
 import type { KnowledgeBaseCreationCapability } from "@linksense/shared"
 
 import { AppError } from "../../lib/errors.js"
-import type { KnowledgeProcessingHealthSnapshot } from "../knowledge-processing/health.js"
+import { embeddingModelStatus, type KnowledgeProcessingHealthSnapshot } from "../knowledge-processing/health.js"
 
 export function createNotInstalledKnowledgeBaseCreationCapability(
   now: () => number = Date.now,
@@ -16,16 +16,10 @@ export function createNotInstalledKnowledgeBaseCreationCapability(
 export function mapKnowledgeBaseCreationCapability(
   health: KnowledgeProcessingHealthSnapshot,
 ): KnowledgeBaseCreationCapability {
-  const embeddingModel: "available" | "not_configured" | "unavailable" =
-    health.embedding_model.status === "available"
-      ? "available"
-      : health.embedding_model.reason_code === "KNOWLEDGE_MODEL_NOT_CONFIGURED"
-        ? "not_configured"
-        : "unavailable"
   const checks = {
     object_storage: health.minio.status,
     document_parsing: health.document_parsing.status,
-    embedding_model: embeddingModel,
+    embedding_model: embeddingModelStatus(health.embedding_model),
     search_and_indexing: health.knowledge_search_and_indexing.status,
   }
   const ready = Object.values(checks).every(

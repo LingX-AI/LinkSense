@@ -2,6 +2,8 @@ import { createHash } from "node:crypto"
 
 import type { FullAppConfig } from "../../config.js"
 
+export const DOCLING_HYBRID_PROBE_TIMEOUT_MS = 10_000
+
 export const doclingRuntimeVersions = {
   serve: "1.40.0",
   core: "2.108.0",

@@ -25,7 +25,7 @@ import {
   requiredHybridMultipartFields,
 } from "./docling-hybrid.js"
 import { KnowledgeProcessingError } from "./errors.js"
-import { doclingRuntimeVersions } from "./config.js"
+import { DOCLING_HYBRID_PROBE_TIMEOUT_MS, doclingRuntimeVersions } from "./config.js"
 
 const failureCategorySchema = z.enum([
   "policy",
@@ -282,7 +282,7 @@ export class DoclingServeClient {
     )
     await this.waitForSuccess({
       taskId: submitted.task_id,
-      deadlineEpochMs: Date.now() + (options.taskTimeoutMs ?? 10_000),
+      deadlineEpochMs: Date.now() + (options.taskTimeoutMs ?? DOCLING_HYBRID_PROBE_TIMEOUT_MS),
       ...(signal ? { signal } : {}),
     })
     const result = await this.getHybridChunkResult(

@@ -45,9 +45,10 @@ import {
   type SafeRasterImageMimeType,
 } from "../../lib/safe-raster-image.js"
 import type { AuditContext, AuditService } from "../audit/service.js"
-import type {
-  KnowledgeHealthComponent,
-  KnowledgeProcessingHealthSnapshot,
+import {
+  embeddingModelStatus,
+  type KnowledgeHealthComponent,
+  type KnowledgeProcessingHealthSnapshot,
 } from "../knowledge-processing/health.js"
 import {
   resolveEnvironmentAuthenticationSettings,
@@ -1033,15 +1034,16 @@ export class SystemService {
         running_turn_recovery: runningTurnRecoveryComponent,
         ...(knowledge
           ? {
-              document_parsing: withTime(
-                knowledge.document_parsing,
-                checkedAt,
-              ),
+              document_parsing: withTime(knowledge.document_parsing, knowledge.checked_at),
+              embedding_model: withTime({
+                ...knowledge.embedding_model,
+                status: embeddingModelStatus(knowledge.embedding_model),
+              }, knowledge.checked_at),
               knowledge_search_and_indexing: withTime(
                 knowledge.knowledge_search_and_indexing,
-                checkedAt,
+                knowledge.checked_at,
               ),
-              rerank: withTime(knowledge.rerank, checkedAt),
+              rerank: withTime(knowledge.rerank, knowledge.checked_at),
             }
           : {}),
         smtp: smtpStatus,

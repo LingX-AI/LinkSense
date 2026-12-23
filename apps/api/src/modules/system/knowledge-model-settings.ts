@@ -112,6 +112,15 @@ export interface KnowledgeModelSettingsReader {
   getCurrentEmbeddingProfileHash?(): string | undefined
 }
 
+// Both channel credentials and knowledge model selections live in this row.
+export async function readKnowledgeSettingsVersion(prisma: PrismaClient): Promise<number> {
+  const row = await prisma.systemSetting.findUnique({
+    where: { id: SYSTEM_SETTINGS_ID },
+    select: { updatedAt: true },
+  })
+  return row?.updatedAt.getTime() ?? 0
+}
+
 export class KnowledgeModelSettingsService
   implements KnowledgeModelSettingsReader, ManagedModelReferenceReader
 {

@@ -1,7 +1,10 @@
 import { AppError } from "../../lib/errors.js"
+import { DOCLING_HYBRID_PROBE_TIMEOUT_MS } from "./config.js"
 import { KnowledgeProcessingError } from "./errors.js"
 
 const DEFAULT_HEALTH_CACHE_TTL_MS = 60_000
+const PARSING_FAILURE_CACHE_TTL_MS = 10_000
+const DEFAULT_PROBE_TIMEOUT_MS = 5_000
 
 export type KnowledgeCapabilityStatus = "available" | "unavailable"
 
@@ -9,6 +12,14 @@ export type KnowledgeHealthComponent = {
   status: KnowledgeCapabilityStatus
   reason_code: string | null
   latency_ms: number
+}
+
+export function embeddingModelStatus(
+  component: KnowledgeHealthComponent,
+): KnowledgeCapabilityStatus | "not_configured" {
+  return component.reason_code === "KNOWLEDGE_MODEL_NOT_CONFIGURED"
+    ? "not_configured"
+    : component.status
 }
 
 export type KnowledgeProcessingHealthSnapshot = {
@@ -31,15 +42,17 @@ export interface KnowledgeHealthDependency {
   health(signal?: AbortSignal): Promise<void>
 }
 
-/** Minute-cached, coalesced probes; failures expose stable codes only. */
+/** Coalesce probes for the same settings across capability and health requests. */
 export class KnowledgeProcessingHealthProbe {
   private cached:
     | { expiresAt: number; snapshot: KnowledgeProcessingHealthSnapshot }
     | undefined
   private inFlight: Promise<KnowledgeProcessingHealthSnapshot> | undefined
+  private settingsVersion: number | undefined
 
   constructor(
     private readonly dependencies: {
+      settingsVersion?: () => Promise<number>
       minio: KnowledgeHealthDependency
       docling: KnowledgeHealthDependency
       embedding:
@@ -58,17 +71,28 @@ export class KnowledgeProcessingHealthProbe {
     } = {},
   ) {}
 
-  check(): Promise<KnowledgeProcessingHealthSnapshot> {
+  async check(): Promise<KnowledgeProcessingHealthSnapshot> {
+    if (this.dependencies.settingsVersion) {
+      const version = await this.dependencies.settingsVersion()
+      if (version !== this.settingsVersion) {
+        this.settingsVersion = version
+        this.cached = undefined
+        this.inFlight = undefined
+      }
+    }
     const now = this.now()
     if (this.cached && this.cached.expiresAt > now) {
-      return Promise.resolve(this.cached.snapshot)
+      return this.cached.snapshot
     }
     if (this.inFlight) return this.inFlight
     const inFlight = this.runProbes().then((snapshot) => {
+      if (this.inFlight !== inFlight) return snapshot
+      const ttl = this.options.cacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS
+      const duration = snapshot.document_parsing.status === "available"
+        ? ttl
+        : Math.min(ttl, PARSING_FAILURE_CACHE_TTL_MS)
       this.cached = {
-        expiresAt:
-          this.now() +
-          (this.options.cacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS),
+        expiresAt: this.now() + duration,
         snapshot,
       }
       return snapshot
@@ -94,7 +118,12 @@ export class KnowledgeProcessingHealthProbe {
         : this.dependencies.rerank
     const [minio, docling, embedding, elasticsearch, rerank] = await Promise.all([
       this.probe(this.dependencies.minio, "MINIO_UNAVAILABLE"),
-      this.probe(this.dependencies.docling, "KNOWLEDGE_DOCLING_UNAVAILABLE"),
+      // Allow the Hybrid job its own deadline plus time for submission and result retrieval.
+      this.probe(
+        this.dependencies.docling,
+        "KNOWLEDGE_DOCLING_UNAVAILABLE",
+        DOCLING_HYBRID_PROBE_TIMEOUT_MS + DEFAULT_PROBE_TIMEOUT_MS,
+      ),
       this.probe(
         this.dependencies.embedding,
         "KNOWLEDGE_EMBEDDING_UNAVAILABLE",
@@ -145,10 +174,11 @@ export class KnowledgeProcessingHealthProbe {
       | KnowledgeHealthDependency
       | (() => Promise<KnowledgeHealthDependency>),
     reasonCode: string,
+    defaultTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
   ): Promise<KnowledgeHealthComponent> {
     const startedAt = this.now()
     const controller = new AbortController()
-    const timeoutMs = this.options.probeTimeoutMs ?? 5_000
+    const timeoutMs = this.options.probeTimeoutMs ?? defaultTimeoutMs
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     timer.unref()
     try {
