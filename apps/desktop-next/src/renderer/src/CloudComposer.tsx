@@ -267,8 +267,8 @@ export function CloudComposer({
                 className={`${ATTACH_CLASS} ${ATTACH_FILE_CLASS} cloud-composer-attachment state-${attachment.state}`}
               >
                 <FileIcon size={14} />
-                <span className={`${ATTACH_NAME_CLASS} cloud-composer-attachment-name`}>{attachment.name}</span>
-                <span className="cloud-composer-attachment-size">
+                <span className={`${ATTACH_NAME_CLASS} cloud-composer-attachment-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap`}>{attachment.name}</span>
+                <span className="cloud-composer-attachment-size flex-none text-subtle text-[10px]">
                   {attachment.state === 'uploading'
                     ? t('cloud.composer.uploading')
                     : attachment.state === 'error'
@@ -284,7 +284,7 @@ export function CloudComposer({
                   onClick={() => void removeFile(attachment.id)}
                 >
                   {removing.includes(attachment.id)
-                    ? <span className="cloud-spinner" aria-hidden="true" />
+                    ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                     : <X size={11} />}
                 </button>
               </span>
@@ -360,7 +360,7 @@ export function CloudComposer({
                 onClick={onCancel}
               >
                 {cancelling ? (
-                  <span className="cloud-spinner" aria-hidden="true" />
+                  <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                 ) : (
                   <Square size={13} fill="currentColor" />
                 )}
@@ -375,7 +375,7 @@ export function CloudComposer({
                 disabled={!canSend}
               >
                 {submitting ? (
-                  <span className="cloud-spinner" aria-hidden="true" />
+                  <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                 ) : (
                   delivery === 'queue' ? <ListPlus size={16} />
                     : delivery === 'steer' ? <CornerUpRight size={16} /> : <ArrowUp size={18} />

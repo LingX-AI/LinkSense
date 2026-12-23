@@ -644,7 +644,7 @@ export function Composer({
                     : t('chat.composer.stopResponseAria')
                 }
               >
-                {cancelling ? <span className="cloud-spinner" aria-hidden="true" />
+                {cancelling ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                   : <IconStop size={13} fill="currentColor" />}
               </button>
             )}
@@ -657,7 +657,7 @@ export function Composer({
                 onClick={() => submit()}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
               >
-                {submitting ? <span className="cloud-spinner" aria-hidden="true" />
+                {submitting ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                   : delivery === 'queue' ? <ListPlus size={16} />
                     : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
               </button>

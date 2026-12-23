@@ -26,6 +26,20 @@ import './decisionCards.css'
 
 const OTHER = '__other__'
 
+const ATTENTION_CARD_CLASS = 'cloud-attention-card grid gap-2.5 p-3 border border-[color-mix(in_srgb,var(--blue)_22%,var(--border))] rounded-2xl bg-[linear-gradient(135deg,color-mix(in_srgb,var(--brand-soft)_70%,transparent),transparent_55%),var(--bg-elevated)] shadow-[0_8px_26px_rgba(17,19,20,0.06)]'
+const ATTENTION_HEAD_CLASS = 'cloud-attention-head flex items-start justify-between gap-4 [@container_main-workspace_(max-width:580px)]:gap-2 [&_h2]:mt-1 [&_h2]:mx-0 [&_h2]:mb-0 [&_h2]:text-ink [&_h2]:text-section-title [&_h2]:font-[560] [&_h2]:leading-[1.4] [&_h2]:whitespace-pre-wrap'
+const ATTENTION_KICKER_CLASS = 'cloud-attention-kicker text-brand text-[10px] font-bold tracking-[0.07em] uppercase'
+const ATTENTION_STATUS_CLASS = 'cloud-attention-status flex-none py-[3px] px-[7px] rounded-full bg-selected text-muted text-[10px] font-semibold'
+const FORM_INPUT_CLASS = 'cloud-form-input w-full min-w-0 py-2 px-[9px] border border-edge rounded-[9px] outline-0 bg-canvas text-ink font-[inherit] text-[12.5px] font-normal select-text focus:border-[var(--border-strong)]'
+const CHOICE_CLASS = 'cloud-choice flex items-start gap-2 min-w-0 py-2 px-[9px] border border-[var(--desktop-group-edge)] rounded-[10px] bg-canvas cursor-pointer hover:border-[color-mix(in_srgb,var(--blue)_30%,var(--border))] hover:bg-hover [&_input]:mt-0.5 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--brand)]'
+const CHECKBOX_CLASS = 'cloud-checkbox flex items-start gap-2 min-w-0 py-2 px-[9px] border border-[var(--desktop-group-edge)] rounded-[10px] bg-canvas cursor-pointer hover:border-[color-mix(in_srgb,var(--blue)_30%,var(--border))] hover:bg-hover [&_input]:mt-0.5 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--brand)]'
+const CHECKBOX_LIST_ITEM_CLASS = 'cloud-checkbox flex items-center gap-2 min-w-0 py-1.5 px-2 border border-[var(--desktop-group-edge)] rounded-[10px] bg-canvas cursor-pointer font-[450] hover:border-[color-mix(in_srgb,var(--blue)_30%,var(--border))] hover:bg-hover [&_input]:mt-0 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--brand)]'
+const CHOICE_LIST_CLASS = 'cloud-choice-list grid gap-[5px]'
+const CHECKBOX_LIST_CLASS = 'cloud-checkbox-list flex flex-wrap gap-[5px]'
+const ATTENTION_ACTIONS_CLASS = 'cloud-attention-actions flex flex-wrap justify-end gap-[7px] [&_button]:min-h-[31px]'
+const PRIMARY_CLASS = 'cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106'
+const SECONDARY_CLASS = 'cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink'
+
 export function CloudUserInputCard({
   request,
   submitting,
@@ -124,21 +138,21 @@ function QuestionInputCard({
     void onSubmit({ action: 'accept', content })
   }
   return (
-    <form className="cloud-attention-card" aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit}>
-      <div className="cloud-attention-head">
+    <form className={ATTENTION_CARD_CLASS} aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit}>
+      <div className={ATTENTION_HEAD_CLASS}>
         <div>
-          <span className="cloud-attention-kicker">
+          <span className={ATTENTION_KICKER_CLASS}>
             {request.kind === 'async_questions'
               ? t('cloudAttention.question.kickerAsync')
               : t('cloudAttention.question.kicker')}
           </span>
           <h2 id={titleId}>{t('cloudAttention.question.title')}</h2>
         </div>
-        <span className="cloud-attention-status" role="status">
+        <span className={ATTENTION_STATUS_CLASS} role="status">
           {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
-      <div className="cloud-question-list">
+      <div className="cloud-question-list grid gap-2.5 [&_fieldset]:min-w-0 [&_fieldset]:grid [&_fieldset]:gap-[9px] [&_fieldset]:m-0 [&_fieldset]:p-0 [&_fieldset]:border-0 [&_legend]:p-0 [&_legend]:text-ink [&_legend]:text-[13px] [&_legend]:font-[550] [&_legend]:leading-[1.45]">
         {request.questions.map(question => {
           const options = question.options ?? []
           const selected = selections[question.id]
@@ -146,14 +160,14 @@ function QuestionInputCard({
             <fieldset key={question.id} disabled={disabled}>
               <legend>
                 {question.header && (
-                  <span className="cloud-question-header">{question.header}</span>
+                  <span className="cloud-question-header block mb-[3px] text-subtle text-[10px] font-[650] tracking-[0.04em] uppercase">{question.header}</span>
                 )}
                 {question.question}
               </legend>
               {options.length > 0 && (
-                <div className="cloud-choice-list">
+                <div className={CHOICE_LIST_CLASS}>
                   {options.map((option, index) => (
-                    <label key={`${option.label}:${index}`} className="cloud-choice">
+                    <label key={`${option.label}:${index}`} className={CHOICE_CLASS}>
                       <input
                         type="radio"
                         name={`${request.id}:${question.id}`}
@@ -166,14 +180,14 @@ function QuestionInputCard({
                           }))
                         }
                       />
-                      <span>
-                        <strong>{option.label}</strong>
-                        {option.description && <small>{option.description}</small>}
+                      <span className="min-w-0 grid gap-0.5">
+                        <strong className="text-[12.5px] font-[540]">{option.label}</strong>
+                        {option.description && <small className="text-subtle text-[11px] leading-[1.4]">{option.description}</small>}
                       </span>
                     </label>
                   ))}
                   {question.is_other && (
-                    <label className="cloud-choice">
+                    <label className={CHOICE_CLASS}>
                       <input
                         type="radio"
                         name={`${request.id}:${question.id}`}
@@ -186,8 +200,8 @@ function QuestionInputCard({
                           }))
                         }
                       />
-                      <span>
-                        <strong>{t('cloudAttention.question.other')}</strong>
+                      <span className="min-w-0 grid gap-0.5">
+                        <strong className="text-[12.5px] font-[540]">{t('cloudAttention.question.other')}</strong>
                       </span>
                     </label>
                   )}
@@ -195,7 +209,7 @@ function QuestionInputCard({
               )}
               {(options.length === 0 || selected === OTHER) && (
                 <input
-                  className="cloud-form-input"
+                  className={FORM_INPUT_CLASS}
                   type={question.is_secret ? 'password' : 'text'}
                   maxLength={4_000}
                   value={answers[question.id] ?? ''}
@@ -213,16 +227,16 @@ function QuestionInputCard({
           )
         })}
       </div>
-      <div className="cloud-attention-actions">
+      <div className={ATTENTION_ACTIONS_CLASS}>
         <button
           type="button"
-          className="cloud-secondary"
+          className={SECONDARY_CLASS}
           disabled={disabled}
           onClick={() => void onSubmit({ action: 'cancel' })}
         >
           {t('cloudAttention.cancel')}
         </button>
-        <button type="submit" className="cloud-primary" disabled={disabled || !complete}>
+        <button type="submit" className={PRIMARY_CLASS} disabled={disabled || !complete}>
           {submitting
             ? t('cloudAttention.submitting')
             : t('cloudAttention.question.submit')}
@@ -288,21 +302,21 @@ function StructuredInputCard({
     void onSubmit({ action: 'accept', content })
   }
   return (
-    <form className="cloud-attention-card" aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit} noValidate>
-      <div className="cloud-attention-head">
+    <form className={ATTENTION_CARD_CLASS} aria-labelledby={titleId} aria-busy={submitting} onSubmit={submit} noValidate>
+      <div className={ATTENTION_HEAD_CLASS}>
         <div>
-          <span className="cloud-attention-kicker">
+          <span className={ATTENTION_KICKER_CLASS}>
             {approval.kind === 'approval'
               ? t('cloudAttention.form.approvalKicker')
               : t('cloudAttention.form.inputKicker')}
           </span>
           <h2 id={titleId}>{request.message}</h2>
         </div>
-        <span className="cloud-attention-status" role="status">
+        <span className={ATTENTION_STATUS_CLASS} role="status">
           {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
-      <div className="cloud-form-grid">
+      <div className="cloud-form-grid grid gap-2.5">
         {fields.map(([fieldId, field]) => {
           const label = fieldLabel(field, fieldId)
           const options = fieldOptions(field)
@@ -333,17 +347,17 @@ function StructuredInputCard({
             placeholder: hint?.placeholder,
           }
           return (
-            <div key={fieldId} className="cloud-form-field">
+            <div key={fieldId} className="cloud-form-field min-w-0 grid gap-[5px] text-ink text-[12px] font-[540] [&>small]:text-subtle [&>small]:text-[10.5px] [&>small]:font-normal [&>small]:leading-[1.4]">
               {field.type !== 'boolean' && (
                 <label id={`${id}-label`} htmlFor={radio || field.type === 'array' ? undefined : id}>
                   {label}
-                  {input.required && <span className="cloud-required" aria-hidden="true"> *</span>}
+                  {input.required && <span className="cloud-required text-danger" aria-hidden="true"> *</span>}
                 </label>
               )}
               {field.description && <small id={`${id}-description`}>{field.description}</small>}
               {field.type === 'array' || radio ? (
                 <div
-                  className={radio ? 'cloud-choice-list' : 'cloud-checkbox-list'}
+                  className={radio ? CHOICE_LIST_CLASS : CHECKBOX_LIST_CLASS}
                   role={radio ? 'radiogroup' : 'group'}
                   aria-labelledby={`${id}-label`}
                   aria-describedby={describedBy}
@@ -351,7 +365,7 @@ function StructuredInputCard({
                   aria-invalid={input['aria-invalid']}
                 >
                   {options.map(option => (
-                    <label key={option.value} className={radio ? 'cloud-choice' : 'cloud-checkbox'}>
+                    <label key={option.value} className={radio ? CHOICE_CLASS : CHECKBOX_LIST_ITEM_CLASS}>
                       <input
                         type={radio ? 'radio' : 'checkbox'}
                         name={fieldId}
@@ -366,9 +380,9 @@ function StructuredInputCard({
                             : current.filter(item => item !== option.value))
                         }}
                       />
-                      <span>
-                        {option.label}
-                        {option.description && <small>{option.description}</small>}
+                      <span className="min-w-0 grid gap-0.5">
+                        <strong className="text-[12.5px] font-[540]">{option.label}</strong>
+                        {option.description && <small className="text-subtle text-[11px] leading-[1.4]">{option.description}</small>}
                       </span>
                     </label>
                   ))}
@@ -376,7 +390,7 @@ function StructuredInputCard({
               ) : options.length > 0 ? (
                 <select
                   {...input}
-                  className="cloud-form-input"
+                  className={FORM_INPUT_CLASS}
                   value={typeof value === 'string' ? value : ''}
                   onChange={event => setValue(event.currentTarget.value)}
                 >
@@ -388,7 +402,7 @@ function StructuredInputCard({
                   ))}
                 </select>
               ) : field.type === 'boolean' ? (
-                <label className="cloud-checkbox">
+                <label className={CHECKBOX_CLASS}>
                   <input
                     {...input}
                     type="checkbox"
@@ -401,7 +415,7 @@ function StructuredInputCard({
               ) : field.type === 'number' || field.type === 'integer' ? (
                 <input
                   {...input}
-                  className="cloud-form-input"
+                  className={FORM_INPUT_CLASS}
                   type="number"
                   step={field.type === 'integer' ? 1 : 'any'}
                   min={field.minimum}
@@ -413,35 +427,35 @@ function StructuredInputCard({
               ) : hint?.control === 'textarea' || ('maxLength' in field && (field.maxLength ?? 0) > 500) ? (
                 <textarea
                   {...text}
-                  className="cloud-form-input cloud-form-textarea"
+                  className={`${FORM_INPUT_CLASS} cloud-form-textarea resize-y leading-[1.45]`}
                   rows={4}
                   onChange={event => setValue(event.currentTarget.value)}
                 />
               ) : (
                 <input
                   {...text}
-                  className="cloud-form-input"
+                  className={FORM_INPUT_CLASS}
                   type={('format' in field && field.format === 'email') ? 'email'
                     : ('format' in field && field.format === 'uri') ? 'url'
                       : ('format' in field && field.format === 'date') ? 'date' : 'text'}
                   onChange={event => setValue(event.currentTarget.value)}
                 />
               )}
-              {error && <span id={`${id}-error`} className="cloud-form-error" role="alert">{error}</span>}
+              {error && <span id={`${id}-error`} className="cloud-form-error text-danger text-[10.5px] font-[450]" role="alert">{error}</span>}
             </div>
           )
         })}
       </div>
-      <div className="cloud-attention-actions">
+      <div className={ATTENTION_ACTIONS_CLASS}>
         <button
           type="button"
-          className="cloud-secondary"
+          className={SECONDARY_CLASS}
           disabled={disabled}
           onClick={() => void onSubmit({ action: 'cancel' })}
         >
           {t('cloudAttention.cancel')}
         </button>
-        <button type="submit" className="cloud-primary" disabled={disabled}>
+        <button type="submit" className={PRIMARY_CLASS} disabled={disabled}>
           {submitting
             ? t('cloudAttention.submitting')
             : approval.kind === 'approval'
@@ -495,30 +509,30 @@ export function CloudPlanReviewCard({
     }
   }, [revising])
   return (
-    <section className="cloud-attention-card cloud-plan-review" aria-busy={submitting} aria-labelledby={`plan-review-${review.id}`}>
-      <div className="cloud-attention-head">
+    <section className={`${ATTENTION_CARD_CLASS} cloud-plan-review`} aria-busy={submitting} aria-labelledby={`plan-review-${review.id}`}>
+      <div className={ATTENTION_HEAD_CLASS}>
         <div>
-          <span className="cloud-attention-kicker">
+          <span className={ATTENTION_KICKER_CLASS}>
             {t('cloudAttention.plan.kicker')}
           </span>
           <h2 id={`plan-review-${review.id}`}>
             {t('cloudAttention.plan.title')}
           </h2>
         </div>
-        <span className="cloud-attention-status" role="status">
+        <span className={ATTENTION_STATUS_CLASS} role="status">
           {review.status === 'preparing'
             ? t('cloudAttention.plan.preparing')
             : t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
         </span>
       </div>
       {planText && (
-        <div className="cloud-plan-excerpt" role="region" aria-label={t('cloudAttention.plan.title')} tabIndex={0}>
+        <div className="cloud-plan-excerpt max-h-[170px] overflow-auto py-2.5 px-[11px] border border-edge rounded-[10px] bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] text-muted text-[11.5px] leading-normal whitespace-pre-wrap select-text" role="region" aria-label={t('cloudAttention.plan.title')} tabIndex={0}>
           {planText}
         </div>
       )}
       {revising && (
         <textarea
-          className="cloud-form-input cloud-form-textarea"
+          className={`${FORM_INPUT_CLASS} cloud-form-textarea resize-y leading-[1.45]`}
           rows={3}
           disabled={disabled}
           ref={revisionField}
@@ -529,10 +543,10 @@ export function CloudPlanReviewCard({
           onChange={event => setFeedback(event.currentTarget.value)}
         />
       )}
-      <div className="cloud-attention-actions">
+      <div className={ATTENTION_ACTIONS_CLASS}>
         <button
           type="button"
-          className="cloud-secondary"
+          className={SECONDARY_CLASS}
           disabled={disabled || revising}
           onClick={() => void decide('exit')}
         >
@@ -540,7 +554,7 @@ export function CloudPlanReviewCard({
         </button>
         <button
           type="button"
-          className="cloud-secondary"
+          className={SECONDARY_CLASS}
           disabled={disabled || revising}
           onClick={() => void decide('skip')}
         >
@@ -550,7 +564,7 @@ export function CloudPlanReviewCard({
           <>
             <button
               type="button"
-              className="cloud-secondary"
+              className={SECONDARY_CLASS}
               disabled={disabled}
               onClick={() => { restoreFocus.current = true; setRevising(false) }}
             >
@@ -558,7 +572,7 @@ export function CloudPlanReviewCard({
             </button>
             <button
               type="button"
-              className="cloud-primary"
+              className={PRIMARY_CLASS}
               disabled={disabled || feedback.trim().length === 0}
               onClick={() => void decide('revise')}
             >
@@ -571,7 +585,7 @@ export function CloudPlanReviewCard({
           <>
             <button
               type="button"
-              className="cloud-secondary"
+              className={SECONDARY_CLASS}
               disabled={disabled}
               ref={reviseButton}
               onClick={() => setRevising(true)}
@@ -580,7 +594,7 @@ export function CloudPlanReviewCard({
             </button>
             <button
               type="button"
-              className="cloud-primary"
+              className={PRIMARY_CLASS}
               disabled={disabled}
               onClick={() => void decide('implement')}
             >

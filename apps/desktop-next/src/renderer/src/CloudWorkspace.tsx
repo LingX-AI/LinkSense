@@ -1489,7 +1489,7 @@ export function CloudWorkspace({
   }
   const attentionContent =
     activeReviews.length > 0 || activeRequests.length > 0 ? (
-      <div className="cloud-attention-stack">
+      <div className="cloud-attention-stack grid gap-2.5 max-w-[calc(var(--column)+16px)] mt-4 mx-auto mb-1 px-6 [@container_main-workspace_(max-width:580px)]:px-[var(--workspace-gutter)]">
         {activeReviews.map(review => (
           <CloudPlanReviewCard
             key={review.id}
@@ -1529,7 +1529,7 @@ export function CloudWorkspace({
             <>
               {streamState?.conversationId === selectedId && (
                 <span
-                  className={`cloud-connection state-${streamState.state}`}
+                  className={`cloud-connection inline-flex items-center gap-[5px] text-subtle text-[10.5px] [&>span]:w-1.5 [&>span]:h-1.5 [&>span]:rounded-full [&>span]:bg-current state-${streamState.state}`}
                 >
                   <span aria-hidden="true" />
                   {streamState.state === 'connected'
@@ -1588,40 +1588,40 @@ export function CloudWorkspace({
         >
           <div className="cloud-workspace min-w-0 min-h-0 flex flex-col">
             {!signedIn ? (
-              <section className="cloud-gate">
-                <div className="connection-state cloud-gate-card">
+              <section className="cloud-gate min-h-0 flex-1 grid place-items-center p-4">
+                <div className="connection-state cloud-gate-card w-[min(510px,100%)] p-3 text-center [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-2 [&_h1]:text-ink [&_h1]:text-[var(--desktop-page-title)] [&_h1]:font-[630] [&_h1]:tracking-[-0.025em] [&_h1]:leading-[1.2] [&_p]:m-0 [&_p]:text-muted [&_p]:text-[13px] [&_p]:leading-[1.6]">
                   <h1>{t('start.connectTitle')}</h1>
                   <p>{t('start.cloudDetail')}</p>
-                  <div className="cloud-gate-actions">
+                  <div className="cloud-gate-actions flex flex-wrap justify-center gap-2 mt-3.5">
                     {locationPicker}
-                    <button type="button" className="cloud-primary" onClick={onOpenSettings}>
+                    <button type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={onOpenSettings}>
                       {t('cloud.gate.connect')}
                     </button>
                   </div>
                 </div>
               </section>
             ) : cloudLoading ? (
-              <section className="cloud-gate">
-                <div className="cloud-detail-loading" role="status">
-                  <span className="cloud-spinner" aria-hidden="true" />
+              <section className="cloud-gate min-h-0 flex-1 grid place-items-center p-4">
+                <div className="cloud-detail-loading m-auto flex items-center gap-2 text-subtle text-[13px]" role="status">
+                  <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                   {t('cloud.blocker.loadingCapabilities')}
                 </div>
               </section>
             ) : cloudBlocker ? (
-              <section className="cloud-gate">
-                <div className="connection-state cloud-gate-card">
+              <section className="cloud-gate min-h-0 flex-1 grid place-items-center p-4">
+                <div className="connection-state cloud-gate-card w-[min(510px,100%)] p-3 text-center [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-2 [&_h1]:text-ink [&_h1]:text-[var(--desktop-page-title)] [&_h1]:font-[630] [&_h1]:tracking-[-0.025em] [&_h1]:leading-[1.2] [&_p]:m-0 [&_p]:text-muted [&_p]:text-[13px] [&_p]:leading-[1.6]">
                   <h1>
                     {selectionRequired
                       ? t('cloud.gate.chooseHarness')
                       : t('cloud.gate.unavailable')}
                   </h1>
                   <p>{cloudBlocker}</p>
-                  <div className="cloud-gate-actions">
+                  <div className="cloud-gate-actions flex flex-wrap justify-center gap-2 mt-3.5">
                     {locationPicker}
-                    <button type="button" className="cloud-primary" onClick={openWeb}>
+                    <button type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={openWeb}>
                       {t('cloud.gate.openWeb')}
                     </button>
-                    <button type="button" className="cloud-secondary" onClick={onOpenSettings}>
+                    <button type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={onOpenSettings}>
                       {t('cloud.gate.settings')}
                     </button>
                   </div>
@@ -1632,14 +1632,14 @@ export function CloudWorkspace({
                 draft={selectedId === null && !detailLoading}
                 thread={
                   missingSnapshot && !detailLoading && selectedId ? (
-                    <div className="cloud-detail-loading">
-                      <button type="button" className="cloud-secondary" onClick={() => void selectConversation(selectedId)}>
+                    <div className="cloud-detail-loading m-auto flex items-center gap-2 text-subtle text-[13px]">
+                      <button type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={() => void selectConversation(selectedId)}>
                         {t('cloud.list.retry')}
                       </button>
                     </div>
                   ) : detailLoading ? (
-                    <div className="cloud-detail-loading" role="status">
-                      <span className="cloud-spinner" aria-hidden="true" />
+                    <div className="cloud-detail-loading m-auto flex items-center gap-2 text-subtle text-[13px]" role="status">
+                      <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                       {t('cloud.detailLoading')}
                     </div>
                   ) : (

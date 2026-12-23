@@ -78,7 +78,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
             aria-busy={saveState === 'saving'}
             onClick={() => void save()}
           >
-            {saveState === 'saving' ? <span className="cloud-spinner" aria-hidden="true" /> :
+            {saveState === 'saving' ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" /> :
               saveState === 'saved' ? <CheckIcon size={15} /> :
                 saveState === 'error' ? <TriangleAlertIcon size={15} /> : <DownloadIcon size={15} />}
             <span className="preview-action-label" aria-live="polite">
@@ -97,12 +97,12 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
           aria-busy={loading}
         >
           {loading ? (
-            <div className="cloud-file-panel-state" role="status">
-              <span className="cloud-spinner" aria-hidden="true" />
+            <div className="cloud-file-panel-state m-auto flex min-w-0 max-w-full flex-col items-center gap-2 p-6 text-muted text-center [overflow-wrap:anywhere] text-[13px] [&_strong]:text-ink [&_strong]:text-[var(--desktop-ui-size)] [&_strong]:font-medium" role="status">
+              <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
               {t('filePreview.preparing')}
             </div>
           ) : error ? (
-            <div className="cloud-file-panel-state is-error" role="alert">
+            <div className="cloud-file-panel-state m-auto flex min-w-0 max-w-full flex-col items-center gap-2 p-6 text-muted text-center [overflow-wrap:anywhere] text-[13px] [&_strong]:text-ink [&_strong]:text-[var(--desktop-ui-size)] [&_strong]:font-medium is-error" role="alert">
               <TriangleAlertIcon size={22} />
               <strong>{t('filePreview.unavailableTitle')}</strong>
               <span>{error}</span>

@@ -304,7 +304,7 @@ export function MessageItem({
                       <button
                         key={file.id}
                         type="button"
-                        className={`${ATTACH_CHIP_CLASS} cloud-file-chip`}
+                        className={`${ATTACH_CHIP_CLASS} cloud-file-chip text-left`}
                         onClick={() => onOpenCloudFile?.(file)}
                       >
                         <PreviewFileIcon name={file.filename} />

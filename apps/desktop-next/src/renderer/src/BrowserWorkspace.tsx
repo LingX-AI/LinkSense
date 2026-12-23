@@ -372,7 +372,7 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
               <div className="browser-tab" key={tab.id} data-selected={selected || undefined}>
                 <button type="button" id={`${page}-${tab.id}`} role="tab" aria-controls={selected ? page : undefined}
                   className="browser-tab-label" aria-selected={selected} tabIndex={selected ? 0 : -1} onClick={() => send({ type: 'select', id: tab.id })}>
-                  {tab.loading ? <span className="cloud-spinner" aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
+                  {tab.loading ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
                   <bdi>{label}</bdi>
                 </button>
                 <button type="button" className="icon-btn browser-tab-close" tabIndex={selected ? 0 : -1} aria-label={t('inAppBrowser.closeTab', { title: label })}

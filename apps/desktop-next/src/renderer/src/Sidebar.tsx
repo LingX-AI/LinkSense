@@ -1261,7 +1261,7 @@ export function Sidebar({
                     )
                   })}
                   {recentsExpanded && (cloudHistory.failed ? (
-                    <div className="cloud-list-error" role="alert">
+                    <div className="cloud-list-error grid gap-[7px] m-2 p-[9px] border border-[color-mix(in_srgb,var(--danger)_34%,var(--border))] rounded-[9px] text-danger text-[11.5px] [overflow-wrap:anywhere] [&_button]:justify-self-start [&_button]:text-ink [&_button]:underline" role="alert">
                       {t('start.loadFailed')}
                       <button type="button" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</button>
                     </div>
