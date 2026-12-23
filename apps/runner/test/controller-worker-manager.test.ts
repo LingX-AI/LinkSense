@@ -1830,10 +1830,35 @@ describe("controller worker lifecycle", () => {
     )
   })
 
+  it("starts without any Agent and checks only the requested runtime without losing available peers", async () => {
+    const transport = new FakeTransport()
+    const manager = createDockerWorkerManager(createConfig(), new FakeDocker(), transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+      removeUserDirectories: async () => undefined,
+    })
+    await manager.initialize()
+    expect((await manager.health()).body).toMatchObject({
+      status: "available", available_ai_harnesses: [],
+      codex_app_server: { status: "unavailable", reason_code: "CODEX_APP_SERVER_NOT_PROBED", cached: false },
+    })
+    transport.harnessAvailability = { ...stateHealth({}), available_ai_harnesses: ["pi"] }
+    expect((await manager.health({ aiHarness: "pi" })).body.available_ai_harnesses).toEqual(["pi"])
+    transport.harnessAvailability = { ...stateHealth({}), available_ai_harnesses: [] }
+    expect((await manager.health({ aiHarness: "codex" })).body).toMatchObject({
+      status: "available", available_ai_harnesses: ["pi"],
+      codex_app_server: { status: "unavailable", reason_code: "CODEX_APP_SERVER_HANDSHAKE_FAILED", cached: true },
+    })
+    expect(transport.calls.map(call => call.path)).toEqual([
+      "/health/ready", "/health/ready?ai_harness=pi", "/health/ready?ai_harness=codex",
+    ])
+    expect((await manager.health({ aiHarness: "pi" })).body.available_ai_harnesses).toEqual([])
+  })
+
   it("does not fetch Agents on discovery and advertises Pi only after the installed package passes a worker probe", async () => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
     const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    transport.ready = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
     const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue([]), close: vi.fn() }
     const manager = createDockerWorkerManager(createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), docker, transport, pino({ level: "silent" }), {
@@ -1842,8 +1867,12 @@ describe("controller worker lifecycle", () => {
     })
     manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
     await manager.initialize()
+    expect(transport.calls.map(call => call.path)).toEqual(["/health/ready"])
+    expect(packages.installed).not.toHaveBeenCalled()
     const status = () => manager.health({ includeAiHarnesses: true })
     expect((await status()).body).toMatchObject({ available_ai_harnesses: [], downloadable_ai_harnesses: ["codex", "pi", "dsh", "claude"] })
+    expect(transport.calls.at(-1)?.path).toBe("/health/ready?ai_harness=ai-sdk")
+    expect(manager.prepareAgentPackage("ai-sdk", true)).toEqual({ status: "failed", error: "download_failed" })
     expect(packages.ensure).not.toHaveBeenCalled()
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "failed", error: "verification_failed" }))
@@ -1855,6 +1884,7 @@ describe("controller worker lifecycle", () => {
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
+    expect(transport.calls.at(-1)?.path).toBe("/health/ready?ai_harness=pi")
     expect(packages.ensure).toHaveBeenCalledTimes(3)
     expect(packages.ensure).toHaveBeenCalledWith(current, "pi", expect.any(Function))
     expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh", "claude"] })
@@ -1873,6 +1903,7 @@ describe("controller worker lifecycle", () => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
     const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    transport.ready = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
     let report: ((progress: AgentPackageDownloadProgress) => void) | undefined
     let finish!: () => void
@@ -1914,7 +1945,46 @@ describe("controller worker lifecycle", () => {
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
   })
 
-  it("probes optional harnesses on demand with one shared worker and caches the result", async () => {
+  it("dispatches built-in tasks without a package and prepares only the Agent of a restored task", async () => {
+    const transport = new FakeTransport()
+    const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    transport.ready = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue([]), close: vi.fn() }
+    const manager = createDockerWorkerManager(createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), new FakeDocker(), transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+      removeUserDirectories: async () => undefined, packages,
+    })
+    manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
+    await manager.initialize()
+    const route = "/conversations/01900000-0000-7000-8000-000000000021/turns/start"
+    const start = (kind: "ai-sdk" | "pi") =>
+      manager.request(ownerId, route, "POST", Buffer.from("{}"), undefined, undefined, undefined, undefined, kind)
+    expect((await start("ai-sdk")).statusCode).toBe(200)
+    expect(packages.ensure).not.toHaveBeenCalled()
+    const download = deferred<void>()
+    packages.ensure.mockReturnValueOnce(download.promise)
+    const starting = start("pi")
+    await vi.waitFor(() => expect(packages.ensure).toHaveBeenCalledOnce())
+    // The API lost the POST response while the restored Agent was being prepared.
+    const receipt = route + "/01900000-0000-7000-8000-000000000022"
+    const inspect = manager.request(ownerId, receipt, "GET")
+    const seal = manager.request(ownerId, receipt + "/seal", "POST")
+    const interrupt = receipt + "/interrupt"
+    await manager.request(ownerId, interrupt, "POST")
+    const peer = "/conversations/01900000-0000-7000-8000-000000000023/turns/start"
+    await manager.request(ownerId, peer, "POST", Buffer.from("{}"), undefined, undefined, undefined, undefined, "ai-sdk")
+    download.resolve()
+    const [started] = await Promise.all([starting, inspect, seal])
+    expect(started.statusCode).toBe(200)
+    expect(transport.calls.filter(call => call.path.includes("/turns/start")).map(call => call.path))
+      .toEqual([route, interrupt, peer, route, receipt, receipt + "/seal"])
+    expect(packages.ensure).toHaveBeenCalledExactlyOnceWith(current, "pi", expect.any(Function))
+    expect(transport.calls.filter(call => call.path.includes("ai_harness")).map(call => call.path))
+      .toEqual(["/health/ready?ai_harness=pi"])
+  })
+
+  it("shares discovery, then refreshes newly installed Agents after the cache expires", async () => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
     transport.ready = { ...stateHealth({}), available_ai_harnesses: ["codex"] }
@@ -1940,6 +2010,17 @@ describe("controller worker lifecycle", () => {
     expect(docker.createContainer).toHaveBeenCalledTimes(2)
     expect(docker.removeContainer).toHaveBeenCalledTimes(2)
     expect(removeUserDirectories).toHaveBeenCalledTimes(2)
+
+    transport.harnessAvailability = { ...stateHealth({}), available_ai_harnesses: ["pi", "claude"] }
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+    try {
+      await manager.health()
+      expect(docker.createContainer).toHaveBeenCalledTimes(2)
+      await expect(choices()).resolves.toMatchObject({ body: { available_ai_harnesses: ["pi", "claude"] } })
+      expect(docker.createContainer).toHaveBeenCalledTimes(3)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it("does not adopt a stale probe label or delete its non-reserved owner data", async () => {
@@ -2021,16 +2102,16 @@ describe("controller worker lifecycle", () => {
     expect(containerName.length).toBeLessThanOrEqual(63)
   })
 
-  it("keeps readiness unavailable when the startup Codex probe fails", async () => {
+  it("keeps readiness unavailable when the startup Worker probe fails", async () => {
     const docker = new FakeDocker()
     const probeWorkerRuntime = vi.fn(async () => {
-      throw new Error("Codex initialize failed")
+      throw new Error("Worker initialize failed")
     })
     const manager = createManager(docker, new FakeTransport(), {
       probeWorkerRuntime,
     })
 
-    await expect(manager.initialize()).rejects.toThrow("Codex initialize failed")
+    await expect(manager.initialize()).rejects.toThrow("Worker initialize failed")
     const health = await manager.health()
 
     expect(probeWorkerRuntime).toHaveBeenCalledTimes(1)
@@ -2162,10 +2243,24 @@ describe("Agent Runtime worker cutover", () => {
 
   it("rechecks the installed version on restart before accepting a runtime", async () => {
     const { manager, docker, transport } = fixture()
-    transport.harnessAvailability = { ...ready, runtime_version: { ...expected, version: "0.0.1" } }
+    transport.ready = { ...ready, runtime_version: { ...expected, version: "0.0.1" } }
     manager.configureRuntimeImages(candidate, original, expected)
     await expect(manager.initialize()).rejects.toThrow("does not match")
     expect(docker.removeContainer).toHaveBeenCalledWith("container-1")
+  })
+
+  it("checks the signed version of a previously promoted Worker that reports it only on full discovery", async () => {
+    const { manager, transport } = fixture()
+    transport.ready = stateHealth({})
+    transport.harnessAvailability = ready
+    manager.configureRuntimeImages(candidate, original, expected)
+    await manager.initialize()
+    expect(transport.calls.map(call => call.path)).toEqual(["/health/ready", "/health/ready?include_ai_harnesses=true"])
+    await expect(manager.health({ aiHarness: "pi" })).resolves.toMatchObject({
+      body: { status: "available", available_ai_harnesses: expect.arrayContaining(["pi"]) },
+    })
+    transport.harnessAvailability = { ...ready, runtime_version: { ...expected, version: "0.0.1" } }
+    await expect(manager.initialize()).rejects.toThrow("does not match")
   })
 
   it.each([
@@ -2620,7 +2715,7 @@ class FakeTransport implements WorkerTransport {
     if (path === "/health/ready") {
       return jsonResponse(this.ready, this.readyStatusCode)
     }
-    if (path === "/health/ready?include_ai_harnesses=true") {
+    if (path === "/health/ready?include_ai_harnesses=true" || path.startsWith("/health/ready?ai_harness=")) {
       return jsonResponse(this.harnessAvailability)
     }
     if (this.failNextApplicationRequest) {

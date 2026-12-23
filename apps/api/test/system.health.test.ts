@@ -47,6 +47,20 @@ describe("system health", () => {
     expect(runnerHealth).toHaveBeenLastCalledWith({ includeResourceUsage: false })
   })
 
+  it("keeps the API ready before any Agent is installed without reporting a Codex handshake", async () => {
+    const { service, runner } = createSystemService(directory)
+    const health = healthyRunnerMetadata()
+    health.available_ai_harnesses = []
+    health.codex_app_server = { ...health.codex_app_server, status: "unavailable", reason_code: "CODEX_APP_SERVER_NOT_PROBED" }
+    vi.spyOn(runner, "health").mockResolvedValue(health)
+    await expect(service.readiness()).resolves.toMatchObject({ readiness: "ready" })
+    await expect(service.health()).resolves.toMatchObject({
+      readiness: "ready", components: { codex_app_server: { status: "unavailable" } },
+    })
+    health.codex_home.status = "unavailable"
+    await expect(service.readiness()).resolves.toMatchObject({ readiness: "unready" })
+  })
+
   it("retains Runner resource statistics in full health diagnostics", async () => {
     const fixture = createSystemService(directory)
     const runnerHealth = vi.spyOn(fixture.runner, "health")

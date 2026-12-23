@@ -14,7 +14,6 @@ import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
-import { assertCodexRuntimeVersion } from "./codex/runtime-version.js"
 import { parseRunnerConfig, type RunnerConfig } from "./config.js"
 import { FetchWorkerTransport } from "./controller/worker-http-client.js"
 import { createAgentRuntimeUpdater } from "./controller/agent-runtime-updater.js"
@@ -91,13 +90,6 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
     flushCompileCache()
     return
   }
-  if (!config.LINKSENSE_AGENT_PACKAGES || existsSync(config.CODEX_BIN)) await assertCodexRuntimeVersion({
-    command: config.CODEX_BIN,
-    ...(config.LINKSENSE_RUNNER_MODE === "worker" &&
-    config.LINKSENSE_WORKER_PROVIDER === "docker"
-      ? { processIdentity: containerTaskProcessIdentity }
-      : {}),
-  })
   await startExecutionRunner(config)
   flushCompileCache()
 }

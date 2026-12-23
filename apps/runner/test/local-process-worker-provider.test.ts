@@ -1,11 +1,16 @@
 import { EventEmitter } from "node:events"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
   readlink,
+  realpath,
+  rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -24,6 +29,8 @@ import type { WorkerOwnerPaths } from "../src/controller/worker-provider.js"
 import { WorkerManager } from "../src/controller/worker-manager.js"
 import { TURN_START_CONTRACT_VERSION } from "../src/turn-start-contract.js"
 import type { WorkerTransport } from "../src/controller/worker-http-client.js"
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js"
+import { managedProjectionProbeFileName, managedProjectionProbeContents } from "@linksense/shared"
 
 const ownerId = "01900000-0000-7000-8000-000000000002"
 const temporaryRoots: string[] = []
@@ -46,6 +53,114 @@ afterEach(async () => {
 })
 
 describe("LocalProcessWorkerProvider", () => {
+  it("prepares only DSH on demand and verifies it independently of Codex", async () => {
+    const paths = await createOwnerPaths()
+    const config = createConfig(paths.root)
+    const logger = pino({ level: "silent" })
+    const provider = new LocalProcessWorkerProvider(config, logger)
+    provider.prepareHostDsh = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined)
+    provider.prepareOwnerFilesystem = vi.fn()
+    provider.acquire = vi.fn(async (input) => ({
+      ...input, id: "test", endpoint: "localhost", state: "running" as const,
+    }))
+    provider.release = vi.fn()
+    const directory = { status: "available", reason_code: null, checked_at: new Date().toISOString() }
+    const request = vi.fn<WorkerTransport["request"]>(async (_, url) => ({
+      statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({
+        ...directory, workspace: directory, codex_home: directory,
+        turn_start_contract_version: TURN_START_CONTRACT_VERSION,
+        running_turns: 0, user_processes: 0, app_server_processes: 0,
+        runtime_version: AGENT_RUNTIME_VERSION,
+        available_ai_harnesses: url.endsWith("=dsh") ? ["dsh"] : url.includes("?") ? ["pi"] : [],
+      })),
+    }))
+    const manager = new WorkerManager(config, provider, { request }, logger, {
+      prepareUserDirectories: async () => undefined, removeUserDirectories: async () => undefined,
+    })
+    await manager.initialize()
+    const settings = () => manager.health({ includeAiHarnesses: true })
+    expect((await settings()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["dsh"] })
+    expect(provider.prepareHostDsh).not.toHaveBeenCalled()
+    expect(manager.prepareAgentPackage("codex", true).status).toBe("failed")
+    expect(manager.prepareAgentPackage("dsh", true).status).toBe("preparing")
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false).status).toBe("failed"))
+    expect((await settings()).body.available_ai_harnesses).toEqual(["pi"])
+    expect(manager.prepareAgentPackage("dsh", true).status).toBe("preparing")
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false).status).toBe("ready"))
+    expect(provider.prepareHostDsh).toHaveBeenCalledTimes(2)
+    expect((await settings()).body.available_ai_harnesses).toEqual(["pi", "dsh"])
+    expect(request.mock.calls.at(-1)?.[1]).toBe("/health/ready?ai_harness=dsh")
+    await manager.shutdown(true)
+  })
+
+  it("starts a Windows host probe without POSIX ownership and reopens an existing task safely", async () => {
+    const paths = await createOwnerPaths()
+    const config = createConfig(paths.root)
+    const logger = pino({ level: "silent" })
+    const disconnect = vi.fn()
+    const spawnWorker = vi.fn<NonNullable<LocalProcessWorkerProviderOptions["spawnWorker"]>>(() => {
+      const child = fakeChild(41007)
+      return Object.assign(child, { connected: true, disconnect() {
+        disconnect()
+        child.exitCode = 0
+        child.emit("exit", 0, null)
+      } })
+    })
+    const directory = { status: "available", reason_code: null, checked_at: new Date().toISOString() }
+    const request = vi.fn(async () => ({
+      statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({
+        ...directory, workspace: directory, codex_home: directory,
+        turn_start_contract_version: TURN_START_CONTRACT_VERSION,
+        running_turns: 0, user_processes: 0, app_server_processes: 0,
+      })),
+    }))
+    vi.stubGlobal("process", Object.create(process, {
+      platform: { value: "win32" }, getuid: { value: undefined }, getgid: { value: undefined },
+      geteuid: { value: undefined }, getegid: { value: undefined },
+      env: { value: { ...process.env, NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+    }))
+    try {
+      const provider = new LocalProcessWorkerProvider(config, logger, {
+        allocatePort: async () => 45130, spawnWorker,
+        processEnvironment: { TEMP: paths.root, SystemRoot: "C:\\Windows", DATABASE_URL: "private" },
+      })
+      const manager = new WorkerManager(config, provider, { request }, logger)
+      await manager.initialize()
+      expect(provider.capabilities.workspaceIdentity).toBeNull()
+      expect(request).toHaveBeenCalledWith(expect.any(String), "/health/ready", "GET", expect.anything(), undefined, expect.any(Number))
+      expect(disconnect).toHaveBeenCalledOnce()
+      const options = spawnWorker.mock.calls[0]?.[2]
+      expect(options).toMatchObject({ detached: false, env: { TEMP: paths.root, SystemRoot: "C:\\Windows", USERPROFILE: options?.env.HOME } })
+      expect(options?.env).not.toHaveProperty("DATABASE_URL")
+      const id = "01900000-0000-7000-8000-000000000011"
+      const prepare = () => manager.request(ownerId, `/conversations/${id}/runtime`, "PUT")
+      const result = await prepare()
+      const generation = path.join(paths.control, "workspaces", id, "runtime-generation")
+      await chmod(generation, 0o666)
+      expect((await prepare()).body).toEqual(result.body)
+      const workspace = new WorkspaceManager(paths.root)
+      workspace.bindOwner(id, ownerId)
+      expect((await workspace.ensureConversation(id)).runtimeGeneration).toBe((await readFile(generation, "utf8")).trim())
+      const marker = path.join(paths.managedAgents, managedProjectionProbeFileName)
+      await writeFile(marker, "corrupt")
+      await expect(manager.prewarm(ownerId)).rejects.toThrow("marker contents")
+      expect(spawnWorker).toHaveBeenCalledOnce()
+      await writeFile(marker, managedProjectionProbeContents)
+      const other = path.join(paths.root, "other-managed")
+      await rename(paths.managed, other)
+      await symlink(other, paths.managed, "junction")
+      await expect(manager.prewarm(ownerId)).rejects.toThrow("real directories")
+      await rm(paths.managed, { recursive: true })
+      await rename(other, paths.managed)
+      await manager.prewarm(ownerId)
+      expect(await realpath(paths.homeAgentsMountpoint)).toBe(await realpath(paths.managedAgents))
+      await manager.shutdown(true)
+      expect(disconnect).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ["request", "request"],
     ["readiness", "request"],

@@ -5157,7 +5157,7 @@ export const ptBR = {
       verifying: "Verificando {{harness}}…",
       title: "Agente padrão",
       description:
-        "Novas tarefas comuns usam o agente escolhido aqui. As tarefas existentes continuam usando o agente original.",
+        "As novas tarefas, incluindo tarefas de aplicativos, desenvolvimento de aplicativos, automações e conversas laterais, usam o agente escolhido aqui. As tarefas existentes mantêm o agente original.",
       current: "Agente padrão atual",
       currentChoice: "Este é o agente padrão atual.",
       choose: "Escolha um agente",

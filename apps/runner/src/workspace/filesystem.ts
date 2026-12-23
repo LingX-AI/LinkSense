@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { isWindowsHostDevelopment } from "@linksense/shared"
 
 import {
   isolatedChildInvocation,
@@ -55,29 +56,48 @@ export function resolveChildPath(root: string, child: string): string {
   return target
 }
 
+export async function openPrivateRegularFile(
+  target: string,
+  expectedUid?: number,
+): Promise<FileHandle> {
+  if (!(await lstat(path.dirname(target))).isDirectory()) {
+    throw new IdentityOwnedFileBoundaryError("managed file directory boundary is invalid")
+  }
+  // Windows lacks O_NOFOLLOW. Check the directory entry and the opened handle agree.
+  const entry = isWindowsHostDevelopment() ? await lstat(target) : undefined
+  if (entry && (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1)) {
+    throw new IdentityOwnedFileBoundaryError("managed file boundary is invalid")
+  }
+  const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    const valid = entry
+      ? info.dev === entry.dev && info.ino === entry.ino && info.nlink === 1
+      : (info.mode & 0o777) === 0o600
+    if (!info.isFile() || !valid ||
+      (expectedUid !== undefined && (info.uid !== expectedUid || info.nlink !== 1))) {
+      throw new IdentityOwnedFileBoundaryError("managed file boundary is invalid")
+    }
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
 export async function readPrivateRegularFile(
   target: string,
   maxBytes: number,
 ): Promise<string | null> {
   let handle: FileHandle
   try {
-    const directory = await lstat(path.dirname(target))
-    if (!directory.isDirectory()) {
-      throw new IdentityOwnedFileBoundaryError(
-        "managed file directory boundary is invalid",
-      )
-    }
-    handle = await open(
-      target,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    )
+    handle = await openPrivateRegularFile(target)
   } catch (error) {
     if (isMissingPathError(error)) return null
     throw error
   }
   try {
-    const info = await handle.stat()
-    if (!info.isFile() || info.size > maxBytes || (info.mode & 0o777) !== 0o600) {
+    if ((await handle.stat()).size > maxBytes) {
       throw new IdentityOwnedFileBoundaryError("managed file boundary is invalid")
     }
     return await handle.readFile("utf8")
@@ -360,6 +380,8 @@ export function isolatedIdentityCommandEnvironment(): NodeJS.ProcessEnv {
 }
 
 export async function syncDirectory(directory: string): Promise<void> {
+  // Windows cannot flush directories through fs.open. Writers still flush each file before publishing.
+  if (isWindowsHostDevelopment()) return
   const handle = await open(directory, "r")
   try {
     await handle.sync()

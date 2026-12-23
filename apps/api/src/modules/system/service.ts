@@ -290,7 +290,7 @@ export class SystemService {
     // and exact encrypted model revision again before admitting any tasks.
     const tested = await readPending(this.prisma)
     await models.testInitialSetupModel(tested, input.expected_revision, input.harness)
-    const choices = await this.probeAvailableAiHarnesses()
+    const choices = await this.probeAvailableAiHarnesses(input.harness)
     if (!choices) throw new AppError("RUNNER_UNAVAILABLE")
     if (!choices.available.includes(input.harness)) throw new AppError("AI_HARNESS_UNSUPPORTED")
 
@@ -323,7 +323,7 @@ export class SystemService {
     harness: AiHarnessKind,
     context: AuditContext,
   ): Promise<AiHarnessSettings> {
-    const choices = await this.probeAvailableAiHarnesses()
+    const choices = await this.probeAvailableAiHarnesses(harness)
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
@@ -400,9 +400,9 @@ export class SystemService {
     }
   }
 
-  private async probeAvailableAiHarnesses() {
+  private async probeAvailableAiHarnesses(aiHarness?: AiHarnessKind) {
     const { value: health } = await probeValue(
-      () => this.runner.health({ includeResourceUsage: false, includeAiHarnesses: true }),
+      () => this.runner.health({ includeResourceUsage: false, ...(aiHarness ? { aiHarness } : { includeAiHarnesses: true }) }),
       "RUNNER_UNAVAILABLE",
     )
     return health?.status === "available" && health.available_ai_harnesses
@@ -880,7 +880,7 @@ export class SystemService {
     const ready = (recovery.status === "available" || recovery.status === "warning") && [
       database, redis, runningTurnCapacity, minio, knowledgeStorage,
       workspace, capabilityRoot, runnerHealth, runnerHealth?.workspace,
-      runnerHealth?.codex_home, runnerHealth?.codex_app_server,
+      runnerHealth?.codex_home,
     ].every((component) => component?.status === "available")
     return { checkedAt, database, redis, runningTurnCapacity, runningTurnRecovery, minio, runnerProbe, workspace, capabilityRoot, knowledgeStorage, ready }
   }

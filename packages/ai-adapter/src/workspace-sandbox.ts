@@ -11,11 +11,11 @@ import {
   type Server,
 } from "node:http";
 import { constants } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { isSensitiveFileChangePath, MAX_FILE_CHANGE_PREVIEW_BYTES } from "@linksense/shared";
-import { fromWindowsSandboxPath, killWindowsProcessTree, toWindowsSandboxPath } from "./desktop-sandbox-path.js";
+import { killWindowsProcessTree, windowsGitBash } from "@linksense/shared/windows-host";
 
 import type {
   HarnessV2NetworkSandboxSession,
@@ -94,6 +94,16 @@ async function readFileChangePreview(path: string, limit: number): Promise<strin
   }
 }
 
+// Harness uses POSIX paths even when Node and the local filesystem use drive letters.
+export function gitBashPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^([a-z]):\//iu, (_, drive: string) => "/" + drive.toLowerCase() + "/");
+}
+
+export function nativeWindowsPath(path: string): string {
+  const drive = /^\/([a-z])(?:\/|$)/iu.exec(path)?.[1];
+  return drive ? win32.join(drive.toUpperCase() + ":\\", path.slice(3)) : path;
+}
+
 // Drain the pipe while retaining a byte tail for Pi's own tool output truncation.
 async function readCommandOutput(stream: ReadableStream<Uint8Array>): Promise<string> {
   const reader = stream.getReader();
@@ -147,10 +157,13 @@ export function createWorkspaceSandbox(
 ): WorkspaceSandboxSession {
   const root = resolve(workspace);
   const windows = process.platform === "win32";
-  const shell = windows ? options.bashPath : "/bin/bash";
-  if (!shell || !isAbsolute(shell)) throw new Error("HARNESS_WINDOWS_BASH_REQUIRED");
-  const sandboxRoot = windows ? toWindowsSandboxPath(root) : root;
-  const native = (path: string) => windows ? fromWindowsSandboxPath(path) : path;
+  const resolveShell = (): string => {
+    const shell = windows ? (options.bashPath ?? windowsGitBash()) : "/bin/bash";
+    if (!shell || !isAbsolute(shell)) throw new Error("HARNESS_WINDOWS_BASH_REQUIRED");
+    return shell;
+  };
+  const sandboxRoot = windows ? gitBashPath(root) : root;
+  const native = (path: string) => windows ? nativeWindowsPath(path) : path;
   const pendingFileChanges: WorkspaceFileChange[] = [];
   // This sandbox instance serves one turn. Draining each tool's events does not reset the budget.
   let remainingPreviewBytes = MAX_FILE_CHANGE_PREVIEW_BYTES;
@@ -162,7 +175,7 @@ export function createWorkspaceSandbox(
   const processEnvironment = options.processEnvironment === undefined ? undefined : {
     ...options.processEnvironment,
     ...(windows && options.processEnvironment.HOME && {
-      HOME: toWindowsSandboxPath(options.processEnvironment.HOME),
+      HOME: gitBashPath(options.processEnvironment.HOME),
       USERPROFILE: options.processEnvironment.HOME,
       // Git Bash otherwise converts loopback URLs and JSON-bearing arguments heuristically.
       MSYS2_ARG_CONV_EXCL: "*",
@@ -180,8 +193,8 @@ export function createWorkspaceSandbox(
 
   const resolvePath = (target: string): string => {
     if (target.includes("\0")) throw new Error("path contains a NUL byte");
-    const path = native(target);
-    return isAbsolute(path) ? resolve(path) : resolve(root, path);
+    if (windows) target = nativeWindowsPath(target);
+    return isAbsolute(target) ? resolve(target) : resolve(root, target);
   };
   const isMissing = (error: unknown): boolean =>
     (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -299,15 +312,21 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
+    const shell = resolveShell();
+    const env: NodeJS.ProcessEnv = {
+      ...(options.inheritProcessEnvironment === false ? {} : process.env),
+      ...processEnvironment,
+      ...options.toolEnvironment,
+      ...(input.env ?? {}),
+    };
+    if (windows) {
+      if (env.HOME) env.HOME = gitBashPath(env.HOME);
+      if (env.CODEX_HOME) env.CODEX_HOME = native(env.CODEX_HOME);
+      env.PATH = [dirname(shell), env.PATH].filter(Boolean).join(delimiter);
+    }
     const spawnOptions: SpawnOptions = {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
-      env: {
-        ...(options.inheritProcessEnvironment === false ? {} : process.env),
-        ...processEnvironment,
-        ...options.toolEnvironment,
-        ...(input.env ?? {}),
-        ...(windows && input.env?.CODEX_HOME && { CODEX_HOME: native(input.env.CODEX_HOME) }),
-      },
+      env,
       windowsHide: true,
       detached: !windows,
       stdio: ["pipe", "pipe", "pipe"],
@@ -319,7 +338,16 @@ export function createWorkspaceSandbox(
       let stopping: Promise<void> | undefined;
       const kill = async (): Promise<void> => {
         if (closed || child.pid === undefined) return;
-        if (windows) return stopping ??= killWindowsProcessTree(child);
+        if (windows) {
+          stopping ??= (async () => {
+            try {
+              killWindowsProcessTree(child);
+            } catch (error) {
+              if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+            }
+          })();
+          return stopping;
+        }
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch (error) {
@@ -361,7 +389,16 @@ export function createWorkspaceSandbox(
     let stopping: Promise<void> | undefined;
     const killGroup = async (): Promise<void> => {
       if (closed || child.pid === undefined) return;
-      if (windows) return stopping ??= killWindowsProcessTree(child);
+      if (windows) {
+        stopping ??= (async () => {
+          try {
+            killWindowsProcessTree(child);
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+          }
+        })();
+        return stopping;
+      }
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch (error) {

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import type { AiHarnessKind } from "@linksense/shared";
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions";
+import { aiHarnessKindSchema, RUNNER_TURN_START_CONTRACT_VERSION, type AiHarnessKind } from "@linksense/shared";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -963,7 +964,7 @@ describe("runner health", () => {
     await server.close();
   });
 
-  it("caches a failed Codex V2 harness probe for readiness", async () => {
+  it("reports a failed explicit Codex probe without failing Worker readiness", async () => {
     const userDataRoot = join(directory, "users");
     const workspaceManager = new WorkspaceManager(userDataRoot);
     const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
@@ -989,18 +990,18 @@ describe("runner health", () => {
     );
     const request = {
       method: "GET" as const,
-      url: "/health/ready",
+      url: "/health/ready?ai_harness=codex",
       headers: { authorization: "Bearer runner-555555555555555555555555555555" },
     };
 
     const failed = await server.inject(request);
     const cached = await server.inject(request);
 
-    expect(failed.statusCode).toBe(503);
-    expect(cached.statusCode).toBe(503);
+    expect(failed.statusCode).toBe(200);
+    expect(cached.statusCode).toBe(200);
     expect(failed.json()).toMatchObject({
-      status: "unavailable",
-      codex_app_server: { status: "unavailable" },
+      status: "available", available_ai_harnesses: [],
+      codex_app_server: { status: "unavailable", reason_code: "CODEX_APP_SERVER_HANDSHAKE_FAILED" },
     });
     expect(failed.body).not.toContain("failed");
     expect(spawns).toBe(1);
@@ -1036,7 +1037,7 @@ describe("runner health", () => {
     await server.close();
   });
 
-  it("fails ready closed when the Codex harness probe fails and reuses that failure", async () => {
+  it("keeps other Agents available on discovery when the Codex probe fails", async () => {
     const userDataRoot = join(directory, "users");
     const workspaceManager = new WorkspaceManager(userDataRoot);
     const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
@@ -1050,20 +1051,23 @@ describe("runner health", () => {
       spawns += 1;
       return fakeHarnessChild('{"type":"failed"}\n');
     }, "codex");
-    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { codex: runtime });
+    const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, {
+      codex: runtime,
+      pi: createHarnessRuntime(workspaceManager, () => fakeHarnessChild('{"type":"ready"}\n')),
+    });
     const request = {
       method: "GET" as const,
-      url: "/health/ready",
+      url: "/health/ready?include_ai_harnesses=true",
       headers: { authorization: "Bearer runner-555555555555555555555555555555" },
     };
 
     const failed = await server.inject(request);
     const cached = await server.inject(request);
 
-    expect(failed.statusCode).toBe(503);
-    expect(cached.statusCode).toBe(503);
+    expect(failed.statusCode).toBe(200);
+    expect(cached.statusCode).toBe(200);
     expect(failed.json()).toMatchObject({
-      status: "unavailable",
+      status: "available", available_ai_harnesses: ["pi"],
       codex_app_server: { status: "unavailable" },
     });
     expect(failed.body).not.toContain("failed");
@@ -1071,7 +1075,7 @@ describe("runner health", () => {
     await server.close();
   });
 
-  it("fails ready when the Codex V2 runtime is missing", async () => {
+  it("checks storage and protocol without requiring an installed Agent", async () => {
     const userDataRoot = join(directory, "users");
     const workspaceManager = new WorkspaceManager(userDataRoot);
     const pool = createPool(workspaceManager, { childProcessFactory: fakeAppServer([], []) });
@@ -1088,13 +1092,19 @@ describe("runner health", () => {
       headers: { authorization: "Bearer runner-555555555555555555555555555555" },
     });
 
-    expect(response.statusCode).toBe(503);
+    expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      status: "unavailable",
+      status: "available", available_ai_harnesses: [], runtime_version: AGENT_RUNTIME_VERSION,
       workspace: { status: "available" },
       codex_home: { status: "available" },
-      codex_app_server: { status: "unavailable" },
+      codex_app_server: { status: "unavailable", reason_code: "CODEX_APP_SERVER_NOT_PROBED" },
     });
+    expect(response.json().turn_start_contract_version).toBe(RUNNER_TURN_START_CONTRACT_VERSION);
+    await rm(userDataRoot, { recursive: true });
+    await writeFile(userDataRoot, "not a data directory");
+    const failed = await server.inject({ url: "/health/ready", headers: { authorization: "Bearer " + config.LINKSENSE_RUNNER_SHARED_SECRET } });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.json()).toMatchObject({ status: "unavailable", workspace: { status: "unavailable" } });
     await server.close();
   });
 
@@ -1115,7 +1125,7 @@ describe("runner health", () => {
     const server = buildRunnerServer(config, pool, workspaceManager, undefined, undefined, undefined, undefined, { codex: runtime });
     const request = {
       method: "GET" as const,
-      url: "/health/ready",
+      url: "/health/ready?ai_harness=codex",
       headers: { authorization: "Bearer runner-555555555555555555555555555555" },
     };
 
@@ -1124,7 +1134,11 @@ describe("runner health", () => {
 
     expect(initial.statusCode).toBe(200);
     expect(cached.statusCode).toBe(200);
-    expect(initial.json()).toMatchObject({ status: "available" });
+    expect(initial.json()).toMatchObject({
+      status: "available", available_ai_harnesses: ["codex"],
+      codex_app_server: { status: "available", reason_code: null, cached: false },
+    });
+    expect(cached.json().codex_app_server.cached).toBe(true);
     expect(spawns).toBe(1);
     await server.close();
   });
@@ -1156,7 +1170,7 @@ describe("runner health", () => {
 
     const response = await server.inject({
       method: "GET",
-      url: "/health/ready",
+      url: "/health/ready?include_ai_harnesses=true",
       headers: { authorization: "Bearer runner-555555555555555555555555555555" },
     });
 
@@ -1230,7 +1244,7 @@ describe("runner health", () => {
       { codex: codexRuntime },
     );
     const poll = () => server.inject({
-      url: "/health/ready",
+      url: "/health/ready?ai_harness=codex",
       headers: { authorization: "Bearer " + config.LINKSENSE_RUNNER_SHARED_SECRET },
     });
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1288,15 +1302,33 @@ describe("runner health", () => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const ready = await server.inject({ method: "GET", url: "/health/ready", headers });
         expect(ready.statusCode).toBe(200);
-        expect(ready.json()).toMatchObject({ available_ai_harnesses: ["codex"] });
+        expect(ready.json()).toMatchObject({ available_ai_harnesses: [], runtime_version: AGENT_RUNTIME_VERSION });
       }
       expect(spawnChild).not.toHaveBeenCalled();
       expect(spawnDsh).not.toHaveBeenCalled();
-      expect(spawnCodex).toHaveBeenCalledOnce();
+      expect(spawnCodex).not.toHaveBeenCalled();
+      expect((await server.inject({ url: "/health/ready?ai_harness=codex" })).statusCode).toBe(401);
+      for (const query of [
+        "ai_harness=unknown", "ai_harness=pi&include_ai_harnesses=true",
+        "ai_harness=pi&ai_harness=invalid", Array(aiHarnessKindSchema.options.length + 1).fill("ai_harness=pi").join("&"),
+      ]) {
+        expect((await server.inject({ url: "/health/ready?" + query, headers })).statusCode).toBe(400);
+      }
+      const selected = await server.inject({ url: "/health/ready?ai_harness=pi", headers });
+      expect(selected.statusCode).toBe(200);
+      expect(selected.json()).toMatchObject({
+        available_ai_harnesses: ["pi"], codex_app_server: { reason_code: "CODEX_APP_SERVER_NOT_PROBED" },
+      });
+      expect(spawnChild).toHaveBeenCalledOnce();
+      expect(spawnDsh).not.toHaveBeenCalled();
+      const verified = await server.inject({ url: "/health/ready?ai_harness=pi&ai_harness=dsh&ai_harness=pi", headers });
+      expect(verified.json().available_ai_harnesses).toEqual(["pi", "dsh"]);
+      expect(spawnCodex).not.toHaveBeenCalled();
 
       const choices = await server.inject({ url: "/health/ready?include_ai_harnesses=true", headers });
       expect(choices.statusCode).toBe(200);
       expect(choices.json()).toMatchObject({ available_ai_harnesses: ["codex", "pi", "dsh"] });
+      expect(spawnCodex).toHaveBeenCalledOnce();
       expect(spawnChild).toHaveBeenCalledOnce();
       expect(spawnDsh).toHaveBeenCalledOnce();
 
@@ -1337,7 +1369,8 @@ describe("runner health", () => {
     try {
       const initial = await server.inject({ url: "/health/ready", headers });
       expect(initial.statusCode).toBe(200);
-      expect(initial.json()).toMatchObject({ status: "available", available_ai_harnesses: ["codex"] });
+      expect(initial.json()).toMatchObject({ status: "available", available_ai_harnesses: [] });
+      expect(spawnCodex).not.toHaveBeenCalled();
       expect(spawnPi).not.toHaveBeenCalled();
       expect(spawnDsh).not.toHaveBeenCalled();
 
@@ -1348,6 +1381,17 @@ describe("runner health", () => {
       }
       expect(spawnPi).toHaveBeenCalledOnce();
       expect(spawnDsh).toHaveBeenCalledOnce();
+      // Standalone keeps this Worker alive after the operator repairs the Agent.
+      spawnDsh.mockImplementation(() => fakeHarnessChild('{"type":"ready"}\n'));
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+      try {
+        const recovered = await server.inject({ url: "/health/ready?ai_harness=dsh", headers });
+        expect(recovered.json().available_ai_harnesses).toEqual(["dsh"]);
+        expect(spawnDsh).toHaveBeenCalledTimes(2);
+        expect(spawnPi).toHaveBeenCalledOnce();
+      } finally {
+        clock.mockRestore();
+      }
       expect((await server.inject({ url: "/health/ready", headers })).statusCode).toBe(200);
     } finally {
       await server.close();

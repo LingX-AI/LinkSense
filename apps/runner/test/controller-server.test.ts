@@ -409,6 +409,18 @@ describe("controller authentication and routing", () => {
     await server.close()
   })
 
+  it("validates a single Agent check separately from full discovery", async () => {
+    const { server, health } = await createServer()
+    const url = "/health/ready?ai_harness=pi"
+    const headers = { authorization: `Bearer ${secret}` }
+    expect((await server.inject({ url })).statusCode).toBe(401)
+    expect((await server.inject({ url: url + "&include_ai_harnesses=true", headers })).statusCode).toBe(400)
+    expect((await server.inject({ url: url + "x", headers })).statusCode).toBe(400)
+    expect((await server.inject({ url, headers })).statusCode).toBe(200)
+    expect(health).toHaveBeenCalledExactlyOnceWith({ includeResourceUsage: false, aiHarness: "pi" })
+    await server.close()
+  })
+
   it("requests harness availability only with an authenticated explicit query", async () => {
     const { server, health } = await createServer()
     const url = "/health/ready?include_ai_harnesses=true"

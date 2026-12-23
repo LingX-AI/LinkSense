@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 
-import { aiHarnessKindSchema, DEFAULT_AI_HARNESS, reasoningEffortSchema, automationNotificationTargetSchema, readAutomationMonitoring, automationRunContextSchema } from "@linksense/shared";
+import { AI_HARNESS_KINDS, aiHarnessCapabilities, aiHarnessKindSchema, reasoningEffortSchema, automationNotificationTargetSchema, readAutomationMonitoring, automationRunContextSchema } from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
 import { lockAutomationMonitoring } from "./monitoring.js";
 
@@ -52,6 +52,13 @@ const lockedAutomationConversationSchema = z.object({
   aiHarness: aiHarnessKindSchema,
 });
 const MANUAL_RUN_TIMESTAMP_ATTEMPTS = 1_000;
+const automationHarnesses = AI_HARNESS_KINDS.filter(kind => aiHarnessCapabilities(kind).tasks.automation);
+const pinnedTargetWhere = {
+  archiveStatus: "active",
+  pinnedAt: { not: null },
+  collaborationMode: "default",
+  aiHarness: { in: automationHarnesses },
+} satisfies Prisma.ConversationWhereInput;
 
 export class PrismaAutomationRepository implements AutomationRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -98,13 +105,7 @@ export class PrismaAutomationRepository implements AutomationRepository {
     ownerId: string,
   ): Promise<AutomationConversationRecord[]> {
     const rows = await this.prisma.conversation.findMany({
-      where: {
-        ownerId,
-        archiveStatus: "active",
-        pinnedAt: { not: null },
-        collaborationMode: "default",
-        aiHarness: DEFAULT_AI_HARNESS,
-      },
+      where: { ownerId, ...pinnedTargetWhere },
       select: {
         id: true,
         ownerId: true,
@@ -122,13 +123,7 @@ export class PrismaAutomationRepository implements AutomationRepository {
     conversationId: string,
   ): Promise<AutomationConversationRecord | null> {
     return this.prisma.conversation.findFirst({
-      where: {
-        id: conversationId,
-        ownerId,
-        archiveStatus: "active",
-        pinnedAt: { not: null },
-        collaborationMode: "default",
-      },
+      where: { id: conversationId, ownerId, ...pinnedTargetWhere },
       select: {
         id: true,
         ownerId: true,
@@ -677,7 +672,7 @@ async function lockPinnedConversation(
   if (conversation.collaborationMode !== "default") {
     throw new AutomationTargetCollaborationModeError();
   }
-  if (conversation.aiHarness !== DEFAULT_AI_HARNESS) {
+  if (!automationHarnesses.includes(conversation.aiHarness)) {
     throw new AppError("AI_HARNESS_UNSUPPORTED");
   }
   return {

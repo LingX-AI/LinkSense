@@ -11,7 +11,7 @@ import {
 } from "@linksense/shared"
 
 import type { ThreadGoal } from "./codex/protocol.js"
-import { resolveChildPath } from "./workspace/filesystem.js"
+import { resolveChildPath, syncDirectory } from "./workspace/filesystem.js"
 import type { WorkspaceManager } from "./workspace/workspace-manager.js"
 
 const uuid = z.uuid()
@@ -552,15 +552,6 @@ async function publishExclusiveDurable(
     return true
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined)
-  }
-}
-
-async function syncDirectory(path: string): Promise<void> {
-  const handle = await open(path, "r")
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
   }
 }
 

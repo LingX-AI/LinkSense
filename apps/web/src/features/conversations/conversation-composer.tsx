@@ -117,9 +117,11 @@ import {
   findConversationSlashCommandTrigger,
   isConversationContextCompactionCommand,
   isConversationContextCompactionPrefix,
+  matchesSlashCommand,
   removeConversationSkillCommandTrigger,
   removeConversationTaskReferenceTrigger,
   removeConversationSlashCommandTrigger,
+  taskSlashCommands,
 } from "@/features/conversations/conversation-slash-command"
 import { ConversationComposerUrlHighlightLayer } from "@/features/conversations/conversation-composer-url-highlight-layer"
 import {
@@ -527,11 +529,8 @@ type ConversationComposerProps = Readonly<{
   sendShortcut?: ComposerSendShortcut
   /** Public Q&A permits typed text only, without file uploads or the add menu. */
   addContentAvailable?: boolean
-  /**
-   * Pi and DSH turns run LinkSense's core business tools but not Codex-native
-   * plugins or Skills; their capability picker stays hidden while attachments
-   * and knowledge selection work like Codex.
-   */
+  /** Task creation is independent of the native plugin and Skill pickers. */
+  taskCommandsAvailable?: boolean
   capabilitiesAvailable?: boolean
   maxLength?: number
   value: string
@@ -631,6 +630,7 @@ export const ConversationComposer = forwardRef<
   {
     textOnly = false,
     sendShortcut,
+    taskCommandsAvailable = !textOnly,
     addContentAvailable = true,
     capabilitiesAvailable = true,
     maxLength,
@@ -851,15 +851,27 @@ export const ConversationComposer = forwardRef<
     [value]
   )
   const fullSlashMenu = !textOnly && capabilitiesAvailable
+  const slashTaskStartDisabled = !taskCommandsAvailable || taskStartDisabled
+  // Unmatched commands must still submit as ordinary text on other Agents.
+  const taskSlashMenu =
+    !fullSlashMenu &&
+    taskCommandsAvailable &&
+    (slashPanel === "applications" ||
+      (slashTrigger !== null &&
+        Object.values(taskSlashCommands(t)).some((command) =>
+          matchesSlashCommand(command, slashTrigger.query, i18n.language)
+        )))
   const slashRootOpen =
     slashPanel === null &&
     slashTrigger !== null &&
     dismissedSlashValue !== value &&
     (fullSlashMenu ||
+      taskSlashMenu ||
       (compactSupported &&
         compactAvailable &&
         isConversationContextCompactionPrefix(value)))
-  const slashMenuOpen = (fullSlashMenu && slashPanel !== null) || slashRootOpen
+  const slashMenuOpen =
+    ((fullSlashMenu || taskSlashMenu) && slashPanel !== null) || slashRootOpen
   const skillTrigger = useMemo(
     () => findConversationSkillCommandTrigger(value),
     [value]
@@ -1379,7 +1391,7 @@ export const ConversationComposer = forwardRef<
   }
 
   const startNewTaskFromSlash = () => {
-    if (taskStartDisabled || attachmentActionDisabled) return
+    if (slashTaskStartDisabled || attachmentActionDisabled) return
     consumeSlashTrigger()
     dismissSlashMenu()
     onStartNewTask()
@@ -1395,7 +1407,7 @@ export const ConversationComposer = forwardRef<
   }
 
   const startApplicationFromSlash = (application: Application) => {
-    if (taskStartDisabled || attachmentActionDisabled) return
+    if (slashTaskStartDisabled || attachmentActionDisabled) return
     consumeSlashTrigger()
     dismissSlashMenu()
     onStartApplication(application)
@@ -1856,7 +1868,7 @@ export const ConversationComposer = forwardRef<
       {slashMenuOpen && !skillMenuOpen && (
         <ConversationSlashCommandMenu
           ref={commandMenuRef}
-          compactOnly={!fullSlashMenu}
+          scope={fullSlashMenu ? "all" : taskSlashMenu ? "tasks" : "compact"}
           panel={slashPanel ?? "root"}
           query={slashPanel === null ? (slashTrigger?.query ?? "") : ""}
           capabilities={capabilities}
@@ -1888,7 +1900,7 @@ export const ConversationComposer = forwardRef<
             value.slice(0, slashTrigger.start).trim().length === 0
           }
           compacting={compacting}
-          taskStartDisabled={taskStartDisabled}
+          taskStartDisabled={slashTaskStartDisabled}
         />
       )}
       {(selected.length > 0 ||

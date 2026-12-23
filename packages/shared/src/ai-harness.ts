@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const AI_HARNESS_KINDS = ["codex", "pi", "dsh", "claude", "ai-sdk"] as const;
 export const DEFAULT_AI_HARNESS = "codex";
+// Public Q&A uses a restricted tool set and existing Codex V2 checkpoints.
+export const PUBLIC_KNOWLEDGE_AI_HARNESS = "codex";
 export const aiHarnessKindSchema = z.enum(AI_HARNESS_KINDS);
 export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"]);
 
@@ -10,7 +12,18 @@ export type AlternativeAiHarness = z.infer<typeof alternativeAiHarnessSchema>;
 
 type SessionControl = "native" | "unsupported";
 type ModeSupport = SessionControl | "managed";
+const workspaceTasks = {
+  conversation: true,
+  application: true,
+  development: true,
+  automation: true,
+  sideChat: true,
+  publicKnowledge: false,
+  publicSite: false,
+};
 export type AiHarnessCapabilities = Readonly<{
+  tasks: Readonly<typeof workspaceTasks>;
+  nativeAppServer: boolean;
   plan: ModeSupport;
   goal: ModeSupport;
   steer: SessionControl;
@@ -20,11 +33,15 @@ export type AiHarnessCapabilities = Readonly<{
 // The harness owns native mode state. LinkSense still owns review, resource
 // authorization and admission of each round on behalf of the user.
 const capabilities: Record<AiHarnessKind, AiHarnessCapabilities> = {
-  codex: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
-  pi: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
-  dsh: { plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
-  claude: { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
-  "ai-sdk": { plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
+  codex: {
+    // Public Q&A needs a tool allowlist and on-disk history. Site publishing needs native confirmations.
+    tasks: { ...workspaceTasks, publicKnowledge: true, publicSite: true },
+    nativeAppServer: true, plan: "managed", goal: "managed", steer: "native", compact: "unsupported",
+  },
+  pi: { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
+  dsh: { tasks: workspaceTasks, nativeAppServer: false, plan: "native", goal: "native", steer: "unsupported", compact: "unsupported" },
+  claude: { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
+  "ai-sdk": { tasks: workspaceTasks, nativeAppServer: false, plan: "managed", goal: "managed", steer: "native", compact: "unsupported" },
 };
 
 export function aiHarnessCapabilities(harness: AiHarnessKind): AiHarnessCapabilities {

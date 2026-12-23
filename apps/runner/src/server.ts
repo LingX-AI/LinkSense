@@ -1825,12 +1825,16 @@ export function buildRunnerServer(
     },
   );
 
+  const readinessQuery = z.object({
+    include_ai_harnesses: z.literal("true").optional(),
+    ai_harness: z.union([
+      aiHarnessKindSchema.transform(kind => [kind]),
+      z.array(aiHarnessKindSchema).min(1).max(aiHarnessKindSchema.options.length),
+    ]).optional(),
+  }).refine(query => !(query.include_ai_harnesses && query.ai_harness));
   app.get("/health/ready", { logLevel: "warn" }, async (request, reply) => {
-    const query = z.object({ include_ai_harnesses: z.literal("true").optional() }).safeParse(request.query);
+    const query = readinessQuery.safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" });
-    // A new release Worker can be ready to accept packages before any Agent
-    // has been chosen. Advertise only the Agents that actually started.
-    const probeOptionalHarnesses = query.data.include_ai_harnesses === "true";
     const checkedAt = new Date().toISOString();
     const [workspace, codexHome] = await Promise.all([
       probeDirectories(
@@ -1839,45 +1843,35 @@ export function buildRunnerServer(
       ),
       probeDirectory(healthRoots.codexHome, "CODEX_HOME_ROOT_UNAVAILABLE"),
     ]);
+    const available = workspace.status === "available" && codexHome.status === "available";
+    const requested = aiHarnessKindSchema.options.filter(kind =>
+      available && (query.data.include_ai_harnesses || query.data.ai_harness?.includes(kind)),
+    );
+    let codexProbeCached = false;
     const probedHarnesses = await Promise.all(
-      aiHarnessKindSchema.options.map(async (harness) => {
-        if (!probeOptionalHarnesses && harness !== DEFAULT_AI_HARNESS) return null;
+      requested.map(async (harness) => {
+        const runtime = harnessRuntimes[harness];
+        if (!runtime) return null;
         if (onDemand && !(await packagePresent(harness))) return null;
-        return harnessRuntimes[harness]?.probeStartup()
-          .then(() => harness, () => null);
+        if (harness === "codex") codexProbeCached = runtime.hasStartupProbe;
+        return runtime.probeStartup().then(() => harness, () => null);
       }),
     );
-    const codexAvailable = probedHarnesses.includes(DEFAULT_AI_HARNESS);
-    const codexAppServer = codexAvailable
-      ? {
-          status: "available" as const,
-          checked_at: checkedAt,
-          cached: false,
-        }
-      : {
-          status: "unavailable" as const,
-          reason_code: "CODEX_APP_SERVER_HANDSHAKE_FAILED" as const,
-          checked_at: checkedAt,
-          cached: false,
-        };
-    const dependenciesAvailable =
-      workspace.status === "available" &&
-      codexHome.status === "available" &&
-      (onDemand || probedHarnesses.includes(DEFAULT_AI_HARNESS));
-    const availableAiHarnesses: AiHarnessKind[] = dependenciesAvailable ? [
-      ...probedHarnesses.filter((harness) => harness != null),
-    ] : [];
-    const available = onDemand
-      ? dependenciesAvailable
-      : availableAiHarnesses.includes(DEFAULT_AI_HARNESS);
+    const codexAvailable = probedHarnesses.includes("codex");
     const response = {
       status: available ? ("available" as const) : ("unavailable" as const),
       checked_at: checkedAt,
-      available_ai_harnesses: availableAiHarnesses,
-      ...(probeOptionalHarnesses ? { runtime_version: AGENT_RUNTIME_VERSION } : {}),
+      available_ai_harnesses: probedHarnesses.filter((harness) => harness != null),
+      runtime_version: AGENT_RUNTIME_VERSION,
       workspace: { ...workspace, checked_at: checkedAt },
       codex_home: { ...codexHome, checked_at: checkedAt },
-      codex_app_server: codexAppServer,
+      codex_app_server: {
+        status: codexAvailable ? "available" : "unavailable",
+        reason_code: codexAvailable ? null : requested.includes("codex")
+          ? "CODEX_APP_SERVER_HANDSHAKE_FAILED" : "CODEX_APP_SERVER_NOT_PROBED",
+        checked_at: checkedAt,
+        cached: codexProbeCached,
+      },
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       user_processes: await userProcessCount(),
       running_turns: pool.runningCount + publicKnowledgeRuntime.size + alternativeProcessCount(),

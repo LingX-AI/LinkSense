@@ -71,7 +71,7 @@ export async function writeSessionHistory(
         if (!info.isFile() || info.nlink !== 1 || bytes > maxTranscriptBytes) {
           throw new Error("Invalid session transcript");
         }
-        files.push({ path: relative(transcriptDir, source).replaceAll(sep, "/"), data: await handle.readFile("base64") });
+        files.push({ path: relative(transcriptDir, source).split(sep).join("/"), data: await handle.readFile("base64") });
       } finally {
         await handle.close();
       }

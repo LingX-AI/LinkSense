@@ -72,6 +72,20 @@ describe("separate signed Agent downloads", () => {
     expect(request).toHaveBeenCalledTimes(2)
   })
 
+  it.each(["invalid", "missing"])("isolates a %s receipt during discovery but rejects it on use and upgrade", async damage => {
+    const { store, directory } = await fixture()
+    await store.ensure(version, "codex")
+    await store.ensure(version, "claude")
+    const record = path.join(directory, "codex/.verified.json")
+    if (damage === "missing") await rm(record)
+    else await writeFile(record, "{}")
+    const invalid = vi.fn()
+    expect(await store.installed(version, { onInvalid: invalid })).toEqual(["claude"])
+    expect(invalid).toHaveBeenCalledWith("codex")
+    await expect(store.installed(version)).rejects.toThrow()
+    await expect(store.ensure(version, "codex")).rejects.toThrow()
+  })
+
   it("reports actual bytes, total size, speed and verification progress", async () => {
     const { store, archive } = await fixture()
     const progress: AgentPackageDownloadProgress[] = []

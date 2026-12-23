@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next"
+
 export type ConversationSlashCommandTrigger = Readonly<{
   start: number
   end: number
@@ -27,6 +29,41 @@ export function isConversationContextCompactionPrefix(value: string) {
   return (
     prefix.startsWith("/") &&
     [...contextCompactionCommands].some((command) => command.startsWith(prefix))
+  )
+}
+
+type SlashCommandText = Readonly<{
+  label: string
+  description: string
+  keywords: readonly string[]
+}>
+
+export function taskSlashCommands(
+  t: TFunction
+): Record<"newTask" | "applications", SlashCommandText> {
+  return {
+    newTask: {
+      label: t("conversation.slashCommands.newTask"),
+      description: t("conversation.slashCommands.newTaskDescription"),
+      keywords: ["new", "task", "新建", "任务"],
+    },
+    applications: {
+      label: t("conversation.slashCommands.applications"),
+      description: t("conversation.slashCommands.applicationsDescription"),
+      keywords: ["app", "apps", "application", "applications", "应用"],
+    },
+  }
+}
+
+export function matchesSlashCommand(
+  command: SlashCommandText,
+  query: string,
+  language: string
+): boolean {
+  if (!query) return true
+  const normalizedQuery = query.trim().toLocaleLowerCase(language)
+  return [command.label, command.description, ...command.keywords].some(
+    (value) => value.toLocaleLowerCase(language).includes(normalizedQuery)
   )
 }
 

@@ -1218,6 +1218,22 @@ test("createApplicationShutdown skips exited children, ignores ESRCH, and is ide
   ]);
 });
 
+test("Windows shutdown terminates each active host service tree only once", () => {
+  const calls = [];
+  const shutdown = createApplicationShutdown([childFixture(101), childFixture(102, { exitCode: 0 })], {
+    platform: "win32",
+    detached: false,
+    spawnSync(file, args) {
+      assert.ok(file.endsWith("taskkill.exe"));
+      calls.push(args);
+      return { status: 0 };
+    },
+  });
+  shutdown("SIGINT");
+  shutdown("SIGTERM");
+  assert.deepEqual(calls, [["/pid", "101", "/t", "/f"]]);
+});
+
 function childFixture(pid, overrides = {}) {
   return {
     child: {

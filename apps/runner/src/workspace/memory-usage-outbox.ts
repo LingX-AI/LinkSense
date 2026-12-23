@@ -8,6 +8,7 @@ import {
 } from "@linksense/shared";
 
 import { WorkspaceManager } from "./workspace-manager.js";
+import { syncDirectory } from "./filesystem.js";
 
 const captureFilePattern = /^([0-9a-f-]{36})\.json$/iu;
 
@@ -121,15 +122,6 @@ export class MemoryUsageOutboxStore {
         this.appendLocks.delete(ownerId);
       }
     }
-  }
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
   }
 }
 

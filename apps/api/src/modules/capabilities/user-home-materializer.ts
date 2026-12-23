@@ -27,6 +27,7 @@ import {
   builtInSkillNames,
   browserUseToolName,
   coreMcpServerKey,
+  isWindowsHostDevelopment,
   managedProjectionProbeContents,
   managedProjectionProbeFileName,
   PUBLIC_SITE_SKILL_NAME,
@@ -34,7 +35,13 @@ import {
 } from "@linksense/shared"
 import { lock } from "proper-lockfile"
 
-import { CapabilitySnapshotStore, writeSnapshotFile } from "./capability-snapshot-store.js"
+import {
+  capabilityLinkTarget,
+  CapabilitySnapshotStore,
+  hasSnapshotPermissions,
+  syncDirectory,
+  writeSnapshotFile,
+} from "./capability-snapshot-store.js"
 
 import { writeBuiltInLinksenseDocs } from "./built-in-linksense-docs.js"
 import { writeBuiltInSkillCreator } from "./built-in-skill-creator.js"
@@ -686,7 +693,11 @@ export class UserHomeCapabilityMaterializer {
       }
       await mkdir(temporaryRoot, { mode: 0o700 })
       const projection = path.join(temporaryRoot, "projection")
-      await symlink(`${capabilitySnapshotDirectory}/${snapshot.id}`, projection)
+      await symlink(
+        capabilityLinkTarget(paths.managedRoot, `${capabilitySnapshotDirectory}/${snapshot.id}`),
+        projection,
+        isWindowsHostDevelopment() ? "junction" : "dir",
+      )
       await applyMutation({ destination: paths.managedAgentsRoot, staged: projection,
         backup: path.join(temporaryRoot, "previous-projection"), expectedType: "projection", mutations })
       await syncDirectory(paths.managedRoot)
@@ -999,6 +1010,7 @@ async function ensureManagedDirectory(
   mode: number,
 ): Promise<void> {
   await ensureDirectory(directory, mode)
+  if (isWindowsHostDevelopment()) return
   const info = await lstat(directory)
   const expectedUid = process.getuid?.()
   const expectedGid = process.getgid?.()
@@ -1044,7 +1056,7 @@ async function ensureManagedProjectionMarker(
       )
     }
     if (
-      (existing.mode & 0o7777) === 0o640 &&
+      (isWindowsHostDevelopment() || (existing.mode & 0o7777) === 0o640) &&
       existing.size <= 128 &&
       (await readFile(markerPath, "utf8")) ===
         managedProjectionProbeContents
@@ -1618,7 +1630,15 @@ async function applyMutation(input: {
   let backup: string | null = null
   if (existing !== null) {
     await mkdir(path.dirname(input.backup), { recursive: true, mode: 0o700 })
-    await rename(input.destination, input.backup)
+    // Windows cannot rename a directory junction over an existing one.
+    if (input.expectedType === "projection" && existing.isSymbolicLink() && !isWindowsHostDevelopment()) {
+      // Project-quota filesystems can reject moving a legacy symlink into
+      // a directory with a different project ID. Preserve its target for
+      // rollback instead of moving that inode across the quota boundary.
+      await symlink(await readlink(input.destination), input.backup)
+    } else {
+      await rename(input.destination, input.backup)
+    }
     backup = input.backup
   }
   try {
@@ -1884,16 +1904,7 @@ async function syncFileAndParent(filePath: string): Promise<void> {
 }
 
 async function syncFile(filePath: string): Promise<void> {
-  const handle = await open(filePath, "r")
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, "r")
+  const handle = await open(filePath, isWindowsHostDevelopment() ? "r+" : "r")
   try {
     await handle.sync()
   } finally {
@@ -2393,25 +2404,25 @@ async function readUserSnapshot(paths: UserHomeCapabilityPaths): Promise<Capabil
     throw error
   })
   if (!info || info.isDirectory()) return null
-  if (!info.isSymbolicLink() || info.uid !== process.getuid?.() || info.gid !== process.getgid?.()) {
+  if (!info.isSymbolicLink() || !hasSnapshotPermissions(info)) {
     throw new UserHomeCapabilityMaterializationError("task snapshot binding is invalid")
   }
   const target = await readlink(paths.managedAgentsRoot)
   const id = path.basename(target)
-  if (!capabilitySnapshotIdSchema.safeParse(id).success || target !== `${capabilitySnapshotDirectory}/${id}`) {
+  if (!capabilitySnapshotIdSchema.safeParse(id).success || target !== capabilityLinkTarget(paths.managedRoot, `${capabilitySnapshotDirectory}/${id}`)) {
     throw new UserHomeCapabilityMaterializationError("task snapshot target is invalid")
   }
   const snapshots = path.join(paths.ownerRoot, "managed", "agents", capabilitySnapshotDirectory)
   const root = path.join(snapshots, id)
   for (const directory of [snapshots, root]) {
     const entry = await lstat(directory)
-    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.uid !== process.getuid?.() || entry.gid !== process.getgid?.() || (entry.mode & 0o7777) !== 0o750) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !hasSnapshotPermissions(entry, 0o750)) {
       throw new UserHomeCapabilityMaterializationError("snapshot storage boundary is invalid")
     }
   }
   const manifestPath = path.join(root, capabilitySnapshotManifest)
   const manifest = await lstat(manifestPath)
-  if (!manifest.isFile() || manifest.isSymbolicLink() || manifest.size > 64 * 1024 || manifest.uid !== process.getuid?.() || manifest.gid !== process.getgid?.() || (manifest.mode & 0o7777) !== 0o640) {
+  if (!manifest.isFile() || manifest.isSymbolicLink() || manifest.size > 64 * 1024 || !hasSnapshotPermissions(manifest, 0o640)) {
     throw new UserHomeCapabilityMaterializationError("snapshot manifest boundary is invalid")
   }
   const snapshot = capabilitySnapshotSchema.parse(JSON.parse(await readFile(manifestPath, "utf8")))
@@ -2422,7 +2433,7 @@ async function readUserSnapshot(paths: UserHomeCapabilityPaths): Promise<Capabil
 async function ensureSharedCapabilityLinks(agents: string): Promise<void> {
   for (const name of ["skills", "plugin-sources", "plugins"]) {
     const destination = path.join(agents, name)
-    const target = `current/${name}`
+    const target = capabilityLinkTarget(agents, `current/${name}`)
     const existing = await lstat(destination).catch((error: unknown) => {
       if (isMissingPathError(error)) return null
       throw error
@@ -2432,7 +2443,7 @@ async function ensureSharedCapabilityLinks(agents: string): Promise<void> {
         throw new UserHomeCapabilityMaterializationError("shared capability projection is invalid")
       }
     } else {
-      try { await symlink(target, destination) } catch (error) {
+      try { await symlink(target, destination, isWindowsHostDevelopment() ? "junction" : "dir") } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST" && await readlink(destination) === target)) throw error
       }
     }

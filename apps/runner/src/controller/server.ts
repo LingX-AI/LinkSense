@@ -118,11 +118,15 @@ export function buildControllerServer(
       const query = z.object({
         include_resource_usage: z.literal("true").optional(),
         include_ai_harnesses: z.literal("true").optional(),
+        ai_harness: aiHarnessKindSchema.optional(),
       }).safeParse(request.query)
-      if (!query.success) return reply.code(400).send({ error_code: "INVALID_INPUT" })
+      if (!query.success || (query.data.include_ai_harnesses && query.data.ai_harness)) {
+        return reply.code(400).send({ error_code: "INVALID_INPUT" })
+      }
       const result = await workers.health({
         includeResourceUsage: query.data.include_resource_usage === "true",
         ...(query.data.include_ai_harnesses ? { includeAiHarnesses: true } : {}),
+        ...(query.data.ai_harness ? { aiHarness: query.data.ai_harness } : {}),
       })
       return reply.code(result.statusCode).send({
         ...result.body,

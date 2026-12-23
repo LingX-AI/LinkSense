@@ -2,7 +2,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -28,6 +27,8 @@ import {
   createDevelopmentProcessRegistry,
   removeDevelopmentProcessRegistry,
   stopDevelopmentApplications,
+  stopWindowsWatchChildren,
+  windowsHostProcessTag,
   writeDevelopmentProcessRegistry,
 } from "./dev-processes.mjs";
 
@@ -84,6 +85,7 @@ export function buildHostDevelopmentEnvironment(
     LINKSENSE_TRUST_PROXY: "false",
     LINKSENSE_RUNNER_MODE: "controller",
     LINKSENSE_WORKER_PROVIDER: "local-process",
+    LINKSENSE_AGENT_PACKAGES: "false",
     LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
     LINKSENSE_RUNNER_HOST: development.LINKSENSE_DEV_RUNNER_BIND_ADDRESS,
     LINKSENSE_RUNNER_PORT: development.LINKSENSE_DEV_RUNNER_PORT,
@@ -108,6 +110,21 @@ export function buildHostDevelopmentEnvironment(
 }
 
 const dshInstallStamp = ".linksense-install.json";
+
+function assertWindowsCommandArguments(args) {
+  if (args.some((arg) => !/^[a-z0-9_@./:-]+$/iu.test(arg))) {
+    throw new Error("Unsafe argument for Windows development command");
+  }
+}
+
+export function hostPnpmCommand(args, platform = process.platform, cli = process.env.npm_execpath) {
+  if (platform !== "win32") return ["pnpm", args];
+  assertWindowsCommandArguments(args);
+  // Prefer pnpm's active native or JS entry. A direct Node launch may only have a .cmd shim on PATH.
+  if (/pnpm\.exe$/iu.test(cli)) return [cli, args];
+  if (/pnpm\.[cm]?js$/iu.test(cli)) return [process.execPath, [cli, ...args]];
+  return [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "pnpm", ...args]];
+}
 
 export function assertHostDshNodeVersion(version) {
   const range = dshPackage.engines.node;
@@ -144,6 +161,11 @@ export function readDshInstallState(bootstrapDirectory) {
  */
 export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoot) {
   const bootstrapDirectory = environment.LINKSENSE_DSH_BOOTSTRAP_DIR;
+  if (!environment.LINKSENSE_USER_DATA_ROOT ||
+      bootstrapDirectory !== join(environment.LINKSENSE_USER_DATA_ROOT, ".dsh-runtime")) {
+    throw new Error("Invalid Host DSH directory");
+  }
+  assertHostDshNodeVersion(process.versions.node);
   // Package-manager and toolchain lookups need the developer's real PATH.
   const hostEnvironment = { ...process.env, ...environment };
   const materialize = spawnSync(
@@ -156,7 +178,7 @@ export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoo
       `import { writeDshBootstrap } from "./packages/ai-adapter/src/index.ts";
        await writeDshBootstrap(${JSON.stringify(bootstrapDirectory)});`,
     ],
-    { cwd: rootDirectory, env: hostEnvironment, stdio: "inherit" },
+    { cwd: rootDirectory, env: hostEnvironment, stdio: "inherit", timeout: 30_000 },
   );
   if (materialize.error) throw materialize.error;
   if (materialize.status !== 0) {
@@ -167,8 +189,9 @@ export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoo
   const { fingerprint, current } = readDshInstallState(bootstrapDirectory);
   if (current) return;
   const registry = environment.LINKSENSE_NODE_PACKAGE_REGISTRY_URL?.trim();
-  const install = spawnSync("pnpm", ["install", "--prod", "--frozen-lockfile"], {
+  const install = spawnSync(...hostPnpmCommand(["install", "--prod", "--frozen-lockfile"]), {
     cwd: bootstrapDirectory,
+    timeout: 5 * 60_000,
     env: {
       ...hostEnvironment,
       ...(registry ? { NPM_CONFIG_REGISTRY: registry } : {}),
@@ -240,8 +263,22 @@ function assertHostReachableName(name, hostname) {
   }
 }
 
-export function hostDevelopmentCommands(environment, { docs = false } = {}) {
-  return [
+function workspaceBinary(directory, packageName, name = packageName) {
+  const require = createRequire(join(directory, "package.json"));
+  const manifest = require.resolve(`${packageName}/package.json`);
+  const { bin } = require(manifest);
+  return resolve(dirname(manifest), typeof bin === "string" ? bin : bin[name]);
+}
+
+export function hostDevelopmentCommands(environment, { docs = false, windowsRegistry } = {}) {
+  const webArgs = [
+    "--host",
+    environment.LINKSENSE_DEV_WEB_BIND_ADDRESS,
+    "--port",
+    environment.LINKSENSE_DEV_WEB_PORT,
+    "--strictPort",
+  ];
+  const commands = [
     {
       label: "Runner",
       workspace: "@linksense/runner",
@@ -264,22 +301,33 @@ export function hostDevelopmentCommands(environment, { docs = false } = {}) {
     {
       label: "Web",
       workspace: "@linksense/web",
-      args: [
-        "--filter",
-        "@linksense/web",
-        "exec",
-        "vite",
-        "--host",
-        environment.LINKSENSE_DEV_WEB_BIND_ADDRESS,
-        "--port",
-        environment.LINKSENSE_DEV_WEB_PORT,
-        "--strictPort",
-      ],
+      args: ["--filter", "@linksense/web", "exec", "vite", ...webArgs],
     },
   ];
+  if (!windowsRegistry) return commands;
+  // Keep the actual watcher/server as the registered root. A pnpm or cmd
+  // wrapper may exit before Windows can terminate its descendants.
+  assertWindowsCommandArguments(webArgs);
+  return commands.map(({ workspace, label }) => {
+    const cwd = join(windowsRegistry.repositoryRoot, "apps", workspace.split("/")[1]);
+    const argv0 = windowsHostProcessTag(windowsRegistry, workspace);
+    const command = { workspace, label, cwd, argv0, file: process.execPath };
+    if (workspace === "@linksense/web") {
+      return { ...command, args: [workspaceBinary(cwd, "vite"), ...webArgs] };
+    }
+    if (workspace === "@linksense/docs") {
+      const cli = workspaceBinary(cwd, "@docusaurus/core", "docusaurus");
+      return { ...command, args: [cli, "serve", "--host", "0.0.0.0", "--port", "3001", "--no-open"] };
+    }
+    const cli = workspaceBinary(cwd, "tsx");
+    return {
+      ...command,
+      args: [cli, "watch", "--include", "../../packages/shared/src/**/*.ts", "src/index.ts", argv0],
+    };
+  });
 }
 
-export function hostPreparationCommands() {
+export function hostPreparationCommands({ windows = false, docs = false } = {}) {
   return [
     // ACP loads its profile and MCP subprocesses outside the Dev Host's
     // --conditions=development environment. Keep the shared JS export current.
@@ -287,6 +335,9 @@ export function hostPreparationCommands() {
     ["db:generate"],
     ["db:migrate:deploy"],
     ["db:seed"],
+    // Run the build steps from the dev scripts before starting Node directly.
+    ...(windows ? [["--filter", "@linksense/api", "build:browser-extension"]] : []),
+    ...(windows && docs ? [["--filter", "@linksense/docs", "build"]] : []),
   ];
 }
 
@@ -316,27 +367,20 @@ export function waitForHostDevelopmentApplicationReadiness(
   });
 }
 
-function loadHostEnvironment(rootDirectory) {
-  const configuredPath = process.env.LINKSENSE_ENV_FILE?.trim();
-  const environmentFile = resolve(rootDirectory, configuredPath || ".env");
+export function loadHostEnvironment(rootDirectory, source = process.env) {
+  const environmentFile = resolve(rootDirectory, source.LINKSENSE_ENV_FILE?.trim() || ".env.host");
   if (!existsSync(environmentFile)) {
-    if (configuredPath) {
-      throw new Error(
-        `Configured environment file does not exist: ${environmentFile}`,
-      );
-    }
-    copyFileSync(resolve(rootDirectory, ".env.example"), environmentFile);
-    console.log("Created .env from .env.example for local development.");
+    throw new Error(`Configured environment file does not exist: ${environmentFile}`);
   }
   return {
-    ...process.env,
+    ...source,
     ...parseEnv(readFileSync(environmentFile, "utf8")),
   };
 }
 
-function runPreparation(environment, rootDirectory) {
-  for (const args of hostPreparationCommands()) {
-    const result = spawnSync("pnpm", args, {
+function runPreparation(environment, rootDirectory, docs) {
+  for (const args of hostPreparationCommands({ windows: process.platform === "win32", docs })) {
+    const result = spawnSync(...hostPnpmCommand(args), {
       cwd: rootDirectory,
       env: environment,
       stdio: "inherit",
@@ -372,14 +416,20 @@ function startHostSession(environment, rootDirectory, docs = false) {
     if (shuttingDown) return;
     shuttingDown = true;
     shutdownChildren(signal);
+    if (!detached) stopWindowsWatchChildren(registry);
   };
 
-  for (const command of hostDevelopmentCommands(environment, { docs })) {
-    const child = spawn("pnpm", command.args, {
-      cwd: rootDirectory,
+  const commands = hostDevelopmentCommands(environment, {
+    docs,
+    windowsRegistry: detached ? undefined : registry,
+  });
+  for (const command of commands) {
+    const child = spawn(command.file ?? "pnpm", command.args, {
+      cwd: command.cwd ?? rootDirectory,
       env: environment,
       stdio: "inherit",
       detached,
+      argv0: command.argv0,
     });
     children.push({ ...command, child });
     if (child.pid) {
@@ -412,6 +462,9 @@ function startHostSession(environment, rootDirectory, docs = false) {
 }
 
 export async function main(argumentsList = process.argv.slice(2)) {
+  if (argumentsList[0] === "--prepare-dsh") {
+    return prepareHostDshRuntime(process.env);
+  }
   if (argumentsList.includes("--cleanup")) {
     const result = await stopDevelopmentApplications(repositoryRoot);
     for (const warning of result.warnings) console.warn(`Warning: ${warning}`);
@@ -423,7 +476,6 @@ export async function main(argumentsList = process.argv.slice(2)) {
     return;
   }
 
-  assertHostDshNodeVersion(process.versions.node);
   const source = loadHostEnvironment(repositoryRoot);
   const environment = buildHostDevelopmentEnvironment(source, repositoryRoot);
   assertHostDependencyEndpoints(environment);
@@ -437,18 +489,17 @@ export async function main(argumentsList = process.argv.slice(2)) {
     assertApiPortAvailable(environment),
     assertWebPortAvailable(environment),
   ]);
-  runPreparation(environment, repositoryRoot);
-  prepareHostDshRuntime(environment, repositoryRoot);
-
   // The Help Center is optional for application work; start it only on demand.
   const docs = argumentsList.includes("--docs");
+  runPreparation(environment, repositoryRoot, docs);
   const session = startHostSession(environment, repositoryRoot, docs);
+  const readinessController = new AbortController();
   const stopFromSignal = (signal) => session.shutdown(signal);
   process.once("SIGINT", stopFromSignal);
   process.once("SIGTERM", stopFromSignal);
   try {
     await Promise.race([
-      waitForHostDevelopmentApplicationReadiness(environment, { docs }),
+      waitForHostDevelopmentApplicationReadiness(environment, { docs, signal: readinessController.signal }),
       session.completion.then(() => {
         throw new Error("A host development service stopped during startup");
       }),
@@ -458,6 +509,7 @@ export async function main(argumentsList = process.argv.slice(2)) {
     );
     await session.completion;
   } finally {
+    readinessController.abort();
     session.shutdown();
     removeDevelopmentProcessRegistry(repositoryRoot, session.sessionId);
   }

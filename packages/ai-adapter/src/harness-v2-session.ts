@@ -10,8 +10,7 @@ import { z } from "zod";
 
 import { connectHarnessMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
-import type { createWorkspaceSandbox, DevServerObserver, WorkspaceFileChange } from "./workspace-sandbox.js";
-import { toWindowsSandboxPath } from "./desktop-sandbox-path.js";
+import { gitBashPath, type createWorkspaceSandbox, type DevServerObserver, type WorkspaceFileChange } from "./workspace-sandbox.js";
 
 const absolutePath = z.string().refine(isAbsolute);
 const tokenCount = z.int().nonnegative();
@@ -178,7 +177,7 @@ async function readableFilePathRules(
     readablePaths.add(await realpath(path));
   }
   return Array.from(readablePaths, (nativePath) => {
-    const path = process.platform === "win32" ? toWindowsSandboxPath(nativePath) : nativePath;
+    const path = process.platform === "win32" ? gitBashPath(nativePath) : nativePath;
     if (!path.startsWith("/") || path.includes("\0")) {
       throw new Error("Invalid planning readable path");
     }

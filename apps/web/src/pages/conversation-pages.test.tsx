@@ -487,6 +487,32 @@ describe("archived conversation pagination", () => {
       "href",
       "/admin/default-agent"
     )
+    await user.clear(input)
+    await user.type(input, "/")
+    for (const name of [/新建任务/, /应用列表/]) {
+      expect(screen.getByRole("option", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      )
+    }
+  })
+
+  it("keeps an existing task usable while slash commands that create tasks await the first Agent selection", async () => {
+    renderPrewarmPage("codex", "codex", true)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "测试切换已有任务" }))
+    await screen.findByRole("heading", { name: "已有任务" })
+    const input = await screen.findByRole("textbox", { name: "任务输入框" })
+    await user.type(input, "继续")
+    expect(screen.getByRole("button", { name: "发送" })).toBeEnabled()
+    await user.clear(input)
+    await user.type(input, "/")
+    for (const name of [/新建任务/, /应用列表/]) {
+      expect(screen.getByRole("option", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      )
+    }
   })
 
   it("explains to members who can unblock their first task", async () => {
@@ -646,7 +672,7 @@ describe("archived conversation pagination", () => {
     }
   )
 
-  it.each(["pi", "dsh", "claude"] as const)(
+  it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
     "starts a new %s task in Plan mode without Codex prewarm or personal capabilities",
     async (harness) => {
       seedLocalDraft("new", {
@@ -699,8 +725,7 @@ describe("archived conversation pagination", () => {
       const fixture = renderPrewarmPage(harness)
       const interaction = userEvent.setup()
       const input = await screen.findByRole("textbox", { name: "任务输入框" })
-      // Attachments and knowledge selection are shared with Codex; the add
-      // menu stays available while capabilities and slash commands do not.
+      // The task menu must not intercept unsupported commands.
       expect(
         screen.getByRole("button", { name: "添加内容" })
       ).toBeInTheDocument()
@@ -1613,6 +1638,20 @@ describe("existing task actions", () => {
     }
   )
 
+  it("offers Plan mode for a saved Pi application without exposing personal capabilities or Goal mode", async () => {
+    const { patch } = renderExistingTask({ harness: "pi", fixedApplication: true })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: "添加内容" }))
+    expect(screen.queryByRole("option", { name: /目标/ })).toBeNull()
+    expect(
+      screen.queryByRole("option", { name: i18n.t("conversation.skillGroup") })
+    ).toBeNull()
+    await user.click(screen.getByRole("option", { name: /计划模式/ }))
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledExactlyOnceWith({ collaboration_mode: "plan" })
+    )
+  })
+
   it("uses the historical window for a fixed-model application without enabling selection", async () => {
     renderExistingTask({
       harness: "pi",
@@ -1769,9 +1808,14 @@ describe("conversation knowledge base snapshots", () => {
     vi.unstubAllGlobals()
   })
 
-  it.each([false, true])(
-    "sends app annotations to the development conversation with its required Skill (queued: %s)",
-    async (queued) => {
+  it.each([
+    { harness: "codex", queued: false },
+    { harness: "codex", queued: true },
+    { harness: "pi", queued: false },
+    { harness: "claude", queued: true },
+  ] as const)(
+    "sends app annotations with only the development Agent's supported skills ($harness, queued: $queued)",
+    async ({ harness, queued }) => {
       const id = "20000000-0000-4000-8000-000000000001"
       const turnId = "20000000-0000-4000-8000-000000000002"
       const submitRef = createRef<ApplicationAnnotationSubmit | null>()
@@ -1824,6 +1868,7 @@ describe("conversation knowledge base snapshots", () => {
             return envelope({
               id,
               title: "开发应用",
+              ai_harness: harness,
               project_id: null,
               updated_at: "2026-09-18T00:00:00Z",
               messages: [],
@@ -1871,9 +1916,10 @@ describe("conversation knowledge base snapshots", () => {
         path: `/api/v1/conversations/${id}/${queued ? "pending-requests" : "turns"}`,
         body: {
           message_display: annotation,
-          priority_capability_ids: [
-            builtInCapabilityId(APPLICATION_BUILDER_SKILL_NAME),
-          ],
+          priority_capability_ids:
+            harness === "codex"
+              ? [builtInCapabilityId(APPLICATION_BUILDER_SKILL_NAME)]
+              : [],
         },
       })
       client.clear()
@@ -3963,7 +4009,7 @@ describe("conversation knowledge base snapshots", () => {
     }
   )
 
-  it("starts an application task from the Composer slash menu", async () => {
+  it.each(["codex", "pi", "dsh", "claude", "ai-sdk"] as const)("starts an application task from the Composer slash menu with %s", async (harness) => {
     const applicationId = "30000000-0000-4000-8000-000000000001"
     const conversationId = "30000000-0000-4000-8000-000000000002"
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -4050,19 +4096,37 @@ describe("conversation knowledge base snapshots", () => {
     render(
       <MemoryRouter initialEntries={["/conversations/new"]}>
         <QueryClientProvider client={queryClient}>
-          <Routes>
-            <Route path="/conversations/new" element={<ConversationPage />} />
-            <Route
-              path="/conversations/:conversationId"
-              element={<div>已进入应用任务</div>}
-            />
-          </Routes>
+          <BootstrapContext.Provider
+            value={{
+              bootstrap: bootstrapSchema.parse({
+                initialized: true,
+                ai_harness: harness,
+              }),
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            }}
+          >
+            <Routes>
+              <Route path="/conversations/new" element={<ConversationPage />} />
+              <Route
+                path="/conversations/:conversationId"
+                element={<div>已进入应用任务</div>}
+              />
+            </Routes>
+          </BootstrapContext.Provider>
         </QueryClientProvider>
       </MemoryRouter>
     )
 
     const composer = await screen.findByRole("textbox", { name: "任务输入框" })
     await interaction.type(composer, "/")
+    if (harness !== "codex") {
+      expect(screen.getByRole("option", { name: /新建任务/ })).toBeVisible()
+      expect(screen.getAllByRole("option")).toHaveLength(2)
+      await interaction.keyboard("app")
+      expect(screen.getAllByRole("option")).toHaveLength(1)
+    }
     await interaction.click(screen.getByRole("option", { name: /应用列表/ }))
     await interaction.click(
       await screen.findByRole("option", { name: /运营分析助手/ })

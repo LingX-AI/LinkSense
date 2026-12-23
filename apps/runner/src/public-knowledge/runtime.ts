@@ -15,6 +15,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  PUBLIC_KNOWLEDGE_AI_HARNESS,
   limitPublicKnowledgeOutput,
   publicKnowledgeConcurrencyLimit,
   publicKnowledgeOutputLimit,
@@ -31,7 +32,7 @@ import type { ProcessIdentity } from "../child-process-isolation.js";
 import { isNodeError, safeChildPath } from "../controller/worker-provider-utils.js";
 import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint } from "../harness/checkpoint.js";
 import { harnessChildOutputSchema, harnessNativeHistoryFile, readHarnessFrames, type HarnessChildOutput } from "../harness/protocol.js";
-import { spawnHarnessChild } from "../harness/runtime.js";
+import { bareToolPath, spawnHarnessChild, type HarnessChild } from "../harness/runtime.js";
 import { ModelGateway, type ModelGatewayLease } from "../model-gateway/model-gateway.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
 import { makeDirectoryTreeRemovable, syncDirectory } from "../workspace/filesystem.js";
@@ -46,9 +47,6 @@ const zeroPricing = {
   output_price_per_million: "0",
 };
 const itemId = "answer";
-const safePathEnvironment = {
-  PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
-};
 
 type LiveTurn = {
   operationId: string;
@@ -320,7 +318,7 @@ export class PublicKnowledgeRuntime {
 
     const gateway = new ModelGateway({ logger: this.options.logger });
     let lease: ModelGatewayLease | undefined;
-    let child: ReturnType<typeof spawnHarnessChild> | undefined;
+    let child: HarnessChild | undefined;
     let runtimeHome: string | undefined;
     let outputText = "";
     const progress = new OrderedBatchQueue<PublicKnowledgeProgress>(
@@ -418,13 +416,14 @@ export class PublicKnowledgeRuntime {
       if (identity) await chown(runtimeHome, identity.uid, identity.gid);
       const historyPath = path.join(runtimeHome, harnessNativeHistoryFile);
       if (saved) {
-        if (resumeFrom?.harnessId !== "codex" || resumeFrom.specificationVersion !== "harness-v2" || saved.historyOffset === null) {
+        if (resumeFrom?.harnessId !== PUBLIC_KNOWLEDGE_AI_HARNESS || resumeFrom.specificationVersion !== "harness-v2" || saved.historyOffset === null) {
           throw new Error("Invalid public harness checkpoint");
         }
         await restoreHarnessHistory(checkpointFile, saved.historyOffset, historyPath, signal, identity);
       }
       signal.throwIfAborted();
-      child = spawnHarnessChild("codex", runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
+      const safePathEnvironment = { PATH: bareToolPath() };
+      child = await spawnHarnessChild(PUBLIC_KNOWLEDGE_AI_HARNESS, runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
       const selectedSkills = input.skills.length === 0
         ? ""
         : [
@@ -448,7 +447,7 @@ export class PublicKnowledgeRuntime {
       ].filter(Boolean).join("\n\n");
       await child.send({
         type: "open",
-        harness: "codex",
+        harness: PUBLIC_KNOWLEDGE_AI_HARNESS,
         sessionId: input.conversationId,
         workspace,
         runtimeHome,
@@ -490,7 +489,7 @@ export class PublicKnowledgeRuntime {
             method: "item/agentMessage/delta",
             params: { threadId: input.conversationId, turnId: input.operationId, itemId, delta },
           }, "answer-delta");
-        } else if (frame.type === "complete" && frame.historyOnDisk && frame.resumeFrom.harnessId === "codex" && frame.resumeFrom.specificationVersion === "harness-v2") {
+        } else if (frame.type === "complete" && frame.historyOnDisk && frame.resumeFrom.harnessId === PUBLIC_KNOWLEDGE_AI_HARNESS && frame.resumeFrom.specificationVersion === "harness-v2") {
           completed = frame;
         } else {
           throw new Error("Unexpected public harness frame");

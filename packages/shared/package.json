@@ -18,6 +18,11 @@
       "development": "./src/model-gateway/index.ts",
       "import": "./dist/model-gateway/index.js"
     },
+    "./windows-host": {
+      "types": "./src/windows-host.ts",
+      "development": "./src/windows-host.ts",
+      "import": "./dist/windows-host.js"
+    },
     "./privacy-masking-engine": {
       "types": "./src/privacy-masking-engine/index.ts",
       "development": "./src/privacy-masking-engine/index.ts",

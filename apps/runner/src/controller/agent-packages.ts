@@ -162,17 +162,34 @@ export class AgentPackages {
 
   private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness): Promise<boolean> {
     const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
+    const entry = await lstat(directory).catch((error: unknown) => {
+      if (isNodeError(error, "ENOENT")) return null
+      throw error
+    })
+    if (!entry) return false
+    if (!entry.isDirectory()) throw new InvalidRuntimeSignature("Invalid Agent package directory")
     const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
-    if (!record) return false
+    if (!record) throw new InvalidRuntimeSignature("Missing Agent package receipt")
     this.verifyManifest(runtime, record)
     await assertEntry(directory, kind)
     return true
   }
 
-  async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
-    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind =>
-      await this.present(runtime, kind) ? kind : undefined,
-    ))
+  async installed(runtime: AgentRuntimeVersion, options?: {
+    only?: AiHarnessKind
+    onInvalid: (kind: PackagedAiHarness) => void
+  }): Promise<AiHarnessKind[]> {
+    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind => {
+      if (options?.only && options.only !== kind) return
+      try {
+        return await this.present(runtime, kind) ? kind : undefined
+      } catch (error) {
+        // Discovery may omit a broken package. Cutover must account for every installed Agent.
+        if (!options) throw error
+        options.onInvalid(kind)
+        return
+      }
+    }))
     return results.filter(kind => kind !== undefined)
   }
 

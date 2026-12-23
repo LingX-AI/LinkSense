@@ -20,7 +20,8 @@ import {
   type PublicKnowledgeRunnerInput,
 } from "@linksense/shared";
 import { harnessChildInputSchema, harnessNativeHistoryFile, type HarnessChildInput, type HarnessChildOutput } from "../src/harness/protocol.js";
-import type { spawnHarnessChild } from "../src/harness/runtime.js";
+import * as harnessRuntime from "../src/harness/runtime.js";
+import * as codexVersion from "../src/codex/runtime-version.js";
 import { PublicKnowledgeRuntime } from "../src/public-knowledge/runtime.js";
 import { projectPublicKnowledgeProgress } from "../src/public-knowledge/progress.js";
 
@@ -57,8 +58,9 @@ vi.mock("../src/model-gateway/model-gateway.js", () => ({
     }
   },
 }));
-vi.mock("../src/harness/runtime.js", () => ({
-  spawnHarnessChild: (...args: Parameters<typeof spawnHarnessChild>) => {
+vi.mock("../src/harness/runtime.js", async (original) => ({
+  ...await original<object>(),
+  spawnHarnessChild: (...args: Parameters<typeof harnessRuntime.spawnHarnessChild>) => {
     control.spawn(...args);
     const [, runtimeHome, signal] = args;
     const output = new PassThrough();
@@ -358,6 +360,27 @@ describe("public Vercel Harness durability", () => {
       { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
       "/example/bin/codex",
     );
+  });
+
+  it("fails once without a prompt when the public Codex executable has an incompatible version", async ({ onTestFinished }) => {
+    const actual = await vi.importActual<typeof harnessRuntime>("../src/harness/runtime.js");
+    const launch = vi.spyOn(harnessRuntime, "spawnHarnessChild").mockImplementationOnce(actual.spawnHarnessChild);
+    const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockRejectedValue(new Error("Version mismatch"));
+    onTestFinished(() => {
+      launch.mockRestore();
+      verify.mockRestore();
+    });
+    const { runtime, input } = fixture(root, { codexBin: process.execPath });
+    const result = await runtime.run(input);
+    expect(result.status).toBe("failed");
+    expect(await runtime.run(input)).toEqual(result);
+    expect(verify).toHaveBeenCalledExactlyOnceWith({
+      command: process.execPath, environment: expect.objectContaining({ HOME: launch.mock.calls[0]?.[1] }),
+    });
+    expect(launch).toHaveBeenCalledOnce();
+    expect(control.prompt).not.toHaveBeenCalled();
+    expect(control.release).toHaveBeenCalledOnce();
+    expect(control.close).toHaveBeenCalledOnce();
   });
 
   it("persists a checkpoint and resumes it without replaying a completed operation", async () => {

@@ -12,15 +12,18 @@ import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import type { Logger } from "pino"
-import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
+import { AGENT_RUNTIME_VERSION, PACKAGED_AGENT_KINDS } from "@linksense/ai-adapter/versions"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import { runtimeHarnesses, type AgentPackages } from "./agent-packages.js"
 import { z } from "zod"
 
 import {
   agentRuntimeVersionSchema,
+  aiHarnessCapabilities,
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
+  PUBLIC_KNOWLEDGE_AI_HARNESS,
+  isWindowsHostDevelopment,
   codexModelReasoningCatalogSchema,
   runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
@@ -38,6 +41,7 @@ import {
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
 
+import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js"
 import type { RunnerConfig } from "../config.js"
 import {
   controllerInstanceKey,
@@ -144,6 +148,8 @@ type PackagePreparationProgress = {
   bytes_per_second: number
 }
 
+type HarnessProbe = "all" | readonly AiHarnessKind[]
+
 const taskOwnedDirectoryPreparationDependencies: TaskOwnedDirectoryPreparationDependencies = {
   mkdir,
   assertSafeDirectory,
@@ -152,18 +158,22 @@ const taskOwnedDirectoryPreparationDependencies: TaskOwnedDirectoryPreparationDe
 }
 
 export class WorkerManager {
-  private get runtimeIdentities(): RuntimeIdentities {
+  private get runtimeIdentities(): RuntimeIdentities | null {
     const identity = this.provider.capabilities.workspaceIdentity
-    if (!identity) throw new Error("worker provider requires a workspace identity")
+    if (!identity && (this.provider.kind !== "local-process" || !isWindowsHostDevelopment())) {
+      throw new Error("worker provider requires a workspace identity")
+    }
     return identity
   }
   private readonly workers = new Map<string, ManagedWorker>()
   private readonly locks = new Map<string, Promise<void>>()
   private idleTimer: NodeJS.Timeout | undefined
   private runtimeProbeCheckedAt: string | undefined
+  private codexCheckedAt: string | undefined
   private runtimeModelCatalog: CodexModelReasoningCatalog | undefined
   private availableHarnesses: AiHarnessKind[] = []
   private harnessAvailabilityProbe: Promise<void> | undefined
+  private discoveryExpires = 0
   private runtimeRevision: string | undefined
   private expectedRuntime: AgentRuntimeVersion | undefined
   private readonly preparationErrors = new Map<AiHarnessKind, AgentPackageFailure>()
@@ -210,8 +220,9 @@ export class WorkerManager {
     if (packages) {
       await packages.open(expected)
       for (const kind of required) await packages.ensure(expected, kind)
+      await packages.installed(expected)
     }
-    const health = await this.probeWorkerRuntime(true, packages ? { ...candidate, packageVersion: expected.version } : candidate)
+    const health = await this.probeWorkerRuntime("all", packages ? { ...candidate, packageVersion: expected.version } : candidate)
     assertRuntimeHealth(health, expected, required)
     this.verifiedRuntime = { revision: candidate.revision, health }
   }
@@ -236,6 +247,7 @@ export class WorkerManager {
 
   async initialize(): Promise<void> {
     this.runtimeProbeCheckedAt = undefined
+    this.codexCheckedAt = undefined
     this.runtimeModelCatalog = undefined
     this.availableHarnesses = []
     this.harnessAvailabilityProbe = undefined
@@ -283,21 +295,19 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    const packages = this.options.packages
-    if (packages) {
-      await packages.open(this.activeRuntime)
-      await packages.installed(this.activeRuntime)
-    }
-    const checkAll = this.expectedRuntime !== undefined || !!packages
-    const startup = await this.probeWorkerRuntime(checkAll)
-    // A failed optional startup must not block other Agents or the admin retry flow.
-    if (packages) assertRuntimeHealth(startup, this.activeRuntime, [])
-    else if (this.expectedRuntime) assertRuntimeHealth(startup, this.expectedRuntime)
-    this.cacheProbe(startup, checkAll)
+    await this.options.packages?.open(this.activeRuntime)
+    const startup = await this.probeWorkerRuntime([])
+    if (this.options.packages || this.expectedRuntime) assertRuntimeHealth(startup, this.activeRuntime, [])
+    this.cacheProbe(startup, false)
   }
 
   private get activeRuntime(): AgentRuntimeVersion {
     return this.expectedRuntime ?? AGENT_RUNTIME_VERSION
+  }
+
+  private get downloadable(): readonly AiHarnessKind[] {
+    if (this.options.packages) return runtimeHarnesses(this.activeRuntime)
+    return this.provider.prepareHostDsh ? ["dsh"] : []
   }
 
   // The deployment has a single Controller with an exclusive runtime lock.
@@ -305,7 +315,7 @@ export class WorkerManager {
   prepareAgentPackage(kind: AiHarnessKind, start: boolean): AgentPackageProgress {
     if (this.availableHarnesses.includes(kind)) return { status: "ready" }
     if (this.preparations.has(kind)) return this.preparationStatus(kind)
-    if (!start || !this.options.packages) {
+    if (!start || !this.downloadable.includes(kind)) {
       return { status: "failed", error: this.preparationErrors.get(kind) ?? "download_failed" }
     }
     this.preparationProgress.set(kind, {
@@ -327,16 +337,26 @@ export class WorkerManager {
 
   private async prepareHarness(kind: AiHarnessKind): Promise<void> {
     const packages = this.options.packages
-    if (!packages || this.availableHarnesses.includes(kind)) return
+    if (this.availableHarnesses.includes(kind)) return
+    if (!this.downloadable.includes(kind)) {
+      if (packages && PACKAGED_AGENT_KINDS.some(packaged => packaged === kind)) {
+        throw new IncompatibleRuntime("Agent is unavailable in this runtime")
+      }
+      return
+    }
     const pending = this.preparations.get(kind)
     if (pending) return pending
     const runtime = this.activeRuntime
     this.preparationErrors.delete(kind)
     let failure: AgentPackageFailure = "download_failed"
     const prepare = async () => {
-      await packages.ensure(runtime, kind, (progress) => {
-        this.preparationProgress.set(kind, progress)
-      })
+      if (packages) {
+        await packages.ensure(runtime, kind, (progress) => {
+          this.preparationProgress.set(kind, progress)
+        })
+      } else if (kind === "dsh" && this.provider.prepareHostDsh) {
+        await this.provider.prepareHostDsh()
+      }
       const total = this.preparationProgress.get(kind)?.total_bytes ?? null
       this.preparationProgress.set(kind, {
         phase: "verifying",
@@ -345,10 +365,10 @@ export class WorkerManager {
         bytes_per_second: 0,
       })
       failure = "verification_failed"
-      const health = await this.probeWorkerRuntime(true)
+      const health = await this.probeWorkerRuntime([kind])
       assertRuntimeHealth(health, runtime, [kind])
       if (this.activeRuntime !== runtime) throw new Error("Agent runtime changed during preparation")
-      this.cacheProbe(health, true)
+      this.recordHarness(kind, true)
     }
     const operation = prepare().catch((error: unknown) => {
       this.preparationErrors.set(kind, error instanceof InvalidRuntimeSignature ? "invalid_signature"
@@ -366,7 +386,15 @@ export class WorkerManager {
     this.runtimeModelCatalog = startup?.model_catalog
     this.availableHarnesses = startup?.available_ai_harnesses ?? []
     this.runtimeProbeCheckedAt = new Date().toISOString()
+    this.codexCheckedAt = checkedAll || this.availableHarnesses.includes("codex") ? this.runtimeProbeCheckedAt : undefined
     this.harnessAvailabilityProbe = checkedAll ? Promise.resolve() : undefined
+    this.discoveryExpires = checkedAll ? Date.now() + HARNESS_DISCOVERY_TTL_MS : 0
+  }
+
+  private recordHarness(kind: AiHarnessKind, available: boolean): void {
+    if (kind === "codex") this.codexCheckedAt = new Date().toISOString()
+    this.availableHarnesses = aiHarnessKindSchema.options.filter(agent =>
+      agent === kind ? available : this.availableHarnesses.includes(agent))
   }
 
   startIdleReaper(): void {
@@ -433,15 +461,6 @@ export class WorkerManager {
     harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
     const harness = aiHarnessKindSchema.optional().parse(harnessInput)
-    // Restored tasks and Codex-specific features may need a different Agent
-    // than the current default. Never fetch packages for a status or file read.
-    if (this.options.packages && method === "POST") {
-      if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
-        await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
-      } else if (/\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
-        await this.prepareHarness(DEFAULT_AI_HARNESS)
-      }
-    }
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -452,28 +471,46 @@ export class WorkerManager {
       )
       if (prepared) return prepared
     }
-    const worker = await this.ensureWorker(ownerId, serviceSessionId, trace)
-    try {
-      return await this.transport.request(
-        worker.endpoint,
-        requestPath,
-        method,
-        {
-          authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
-          "x-linksense-owner-id": ownerId,
-          ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
-          ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
-          ...(body ? { "content-type": "application/json" } : {}),
-        },
-        body,
-        timeoutMs,
-      )
-    } catch (error) {
-      await this.removeStoppedWorker(worker)
-      throw error
-    } finally {
-      await this.releaseWorkerRequest(worker)
+    const dispatch = async (): Promise<WorkerHttpResponse> => {
+      const worker = await this.ensureWorker(ownerId, serviceSessionId, trace)
+      try {
+        return await this.transport.request(
+          worker.endpoint,
+          requestPath,
+          method,
+          {
+            authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
+            "x-linksense-owner-id": ownerId,
+            ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
+            ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
+            ...(body ? { "content-type": "application/json" } : {}),
+          },
+          body,
+          timeoutMs,
+        )
+      } catch (error) {
+        await this.removeStoppedWorker(worker)
+        throw error
+      } finally {
+        await this.releaseWorkerRequest(worker)
+      }
     }
+    // A slow install can outlive the API request. Recovery must not seal a missing
+    // receipt before the original start reaches the Worker. Interrupts stay immediate.
+    const start = /^\/conversations\/([^/?]+)\/turns\/start(\/[^/?]+(?:\/seal)?)?(?:\?|$)/u.exec(requestPath)
+    if (start) {
+      return this.withLock(`start:${ownerId}:${start[1]}`, async () => {
+        if (method === "POST" && !start[2]) await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
+        return dispatch()
+      })
+    }
+    if (method === "POST" && /\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
+      if (!aiHarnessCapabilities(PUBLIC_KNOWLEDGE_AI_HARNESS).tasks.publicKnowledge) {
+        throw new IncompatibleRuntime("Public knowledge requires a restricted Agent")
+      }
+      await this.prepareHarness(PUBLIC_KNOWLEDGE_AI_HARNESS)
+    }
+    return dispatch()
   }
 
   async requestPublicKnowledge(
@@ -520,9 +557,9 @@ export class WorkerManager {
           workspacePermissionPolicy.sharedDirectory, identity,
         )
       }
-      const runtime = await prepareConversationControl(directories, conversationId, workspacePath, {
+      const runtime = await prepareConversationControl(directories, conversationId, workspacePath, identity ? {
         uid: identity.apiUid, gid: identity.sharedGid,
-      })
+      } : undefined)
       return {
         statusCode: 200,
         headers: { "content-type": "application/json" },
@@ -786,7 +823,7 @@ export class WorkerManager {
     return this.runtimeModelCatalog
   }
 
-  async health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}): Promise<{
+  async health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean; aiHarness?: AiHarnessKind } = {}): Promise<{
     statusCode: 200 | 503
     body: Record<string, unknown>
   }> {
@@ -797,8 +834,9 @@ export class WorkerManager {
     } catch {
       dependenciesAvailable = false
     }
-    if (dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined && options.includeAiHarnesses) {
-      await this.probeHarnessAvailability()
+    if (dependenciesAvailable && this.runtimeProbeCheckedAt !== undefined) {
+      if (options.aiHarness) await this.checkHarnesses(options.aiHarness)
+      else if (options.includeAiHarnesses) await this.probeHarnessAvailability()
     }
     const healthResults = await Promise.all(
       [...this.workers.values()].map(async (worker) => {
@@ -852,23 +890,23 @@ export class WorkerManager {
           : "CODEX_HOME_ROOT_UNAVAILABLE",
       checked_at: checkedAt,
     })
+    const codexAvailable = runtimeProbeAvailable && this.availableHarnesses.includes("codex")
     const body = {
       status: available ? "available" : "unavailable",
       available_ai_harnesses: available ? this.availableHarnesses : [],
-      ...(available && this.options.packages ? {
-        downloadable_ai_harnesses: runtimeHarnesses(this.activeRuntime).filter(kind => !this.availableHarnesses.includes(kind)),
+      ...(available && this.downloadable.length ? {
+        downloadable_ai_harnesses: this.downloadable.filter(kind => !this.availableHarnesses.includes(kind)),
       } : {}),
       turn_start_contract_version: TURN_START_CONTRACT_VERSION,
       checked_at: checkedAt,
       workspace: component("workspace"),
       codex_home: component("codex_home"),
       codex_app_server: {
-        status: runtimeProbeAvailable ? "available" : "unavailable",
-        reason_code: runtimeProbeAvailable
-          ? null
-          : "CODEX_APP_SERVER_HANDSHAKE_FAILED",
-        checked_at: this.runtimeProbeCheckedAt ?? checkedAt,
-        cached: runtimeProbeAvailable,
+        status: codexAvailable ? "available" : "unavailable",
+        reason_code: codexAvailable ? null : runtimeProbeAvailable && !this.codexCheckedAt
+          ? "CODEX_APP_SERVER_NOT_PROBED" : "CODEX_APP_SERVER_HANDSHAKE_FAILED",
+        checked_at: this.codexCheckedAt ?? checkedAt,
+        cached: runtimeProbeAvailable && !!this.codexCheckedAt,
       },
       running_turns: healthResults.reduce(
         (total, result) => total + (result.health?.running_turns ?? 0),
@@ -1085,19 +1123,21 @@ export class WorkerManager {
       await assertSafeDirectory(directories.root, parent)
     }
     await assertSafeDirectory(directories.root, directories.owner)
-    await chown(directories.owner, identities.apiUid, identities.sharedGid)
-    await chmod(directories.owner, 0o770)
-
-    await mkdir(directories.home, { mode: 0o770 }).catch(
-      ignoreExistingDirectory,
-    )
-    await assertSafeDirectory(directories.root, directories.home)
-    await chown(directories.home, identities.taskUid, identities.sharedGid)
-    await chmod(directories.home, 0o770)
+    if (identities) {
+      await chown(directories.owner, identities.apiUid, identities.sharedGid)
+      await chmod(directories.owner, 0o770)
+    }
 
     const runtimeRoot = safeChildPath(
       safeChildPath(safeChildPath(directories.home, ".local"), "share"),
       "linksense",
+    )
+    await prepareTaskOwnedDirectory(
+      directories.root,
+      directories.home,
+      taskOwnedDirectoryPreparationDependencies,
+      0o770,
+      identities,
     )
     await prepareTaskOwnedDirectory(
       directories.root,
@@ -1129,6 +1169,8 @@ export class WorkerManager {
       ignoreExistingDirectory,
     )
     await assertSafeDirectory(directories.root, directories.control)
+    // Windows inherits the host account's ACL. Never mark a POSIX repair as applied there.
+    if (!identities) return
     await chown(directories.control, identities.apiUid, identities.sharedGid)
     await chmod(directories.control, 0o700)
 
@@ -1178,12 +1220,12 @@ export class WorkerManager {
     // production the controller never receives that override and always
     // validates the API-owned projection without changing it.
     if (this.options.prepareUserDirectories) return
-    const managedAgentsRoot = this.userDirectories(ownerId, serviceSessionId).managedAgents
-    const apiIdentity = {
-      uid: this.runtimeIdentities.apiUid,
-      gid: this.runtimeIdentities.sharedGid,
-    }
-    if (this.provider.capabilities.isolation === "container") {
+    const directories = this.userDirectories(ownerId, serviceSessionId)
+    const managedAgentsRoot = directories.managedAgents
+    const identities = this.runtimeIdentities
+    if (!identities) await assertSafeDirectory(directories.owner, directories.managed)
+    const apiIdentity = identities && { uid: identities.apiUid, gid: identities.sharedGid }
+    if (apiIdentity && this.provider.capabilities.isolation === "container") {
       await repairRootOwnedManagedProjectionBoundary(
         managedAgentsRoot,
         apiIdentity,
@@ -1226,11 +1268,13 @@ export class WorkerManager {
     }).catch((error: unknown) => {
       if (!isNodeError(error, "EEXIST")) throw error
     })
-    await chown(markerPath, identities.apiUid, identities.sharedGid)
-    await chmod(markerPath, 0o640)
+    if (identities) {
+      await chown(markerPath, identities.apiUid, identities.sharedGid)
+      await chmod(markerPath, 0o640)
+    }
     await assertManagedProjectionBoundary(
       directories.managedAgents,
-      { uid: identities.apiUid, gid: identities.sharedGid },
+      identities && { uid: identities.apiUid, gid: identities.sharedGid },
       {
         requireExactOwnership:
           this.provider.capabilities.isolation === "container",
@@ -1281,13 +1325,10 @@ export class WorkerManager {
   }
 
   private probeHarnessAvailability(): Promise<void> {
-    // Agent settings share one optional runtime probe. Controller startup
-    // checks the shared Worker dependencies and Codex handshake.
-    if (this.harnessAvailabilityProbe) return this.harnessAvailabilityProbe
-    const probe = this.probeWorkerRuntime(true).then((health) => {
-      if (this.harnessAvailabilityProbe === probe && health?.available_ai_harnesses) {
-        this.availableHarnesses = health.available_ai_harnesses
-      }
+    if (this.harnessAvailabilityProbe && Date.now() < this.discoveryExpires) return this.harnessAvailabilityProbe
+    this.discoveryExpires = Infinity
+    const probe = this.checkHarnesses().then(() => {
+      if (this.harnessAvailabilityProbe === probe) this.discoveryExpires = Date.now() + HARNESS_DISCOVERY_TTL_MS
     }).catch((error: unknown) => {
       if (this.harnessAvailabilityProbe === probe) this.harnessAvailabilityProbe = undefined
       this.logger.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "optional harness probe failed")
@@ -1296,7 +1337,27 @@ export class WorkerManager {
     return probe
   }
 
-  private async probeWorkerRuntime(includeAiHarnesses: boolean, probeImage?: WorkerImage): Promise<WorkerHealth | undefined> {
+  private async checkHarnesses(only?: AiHarnessKind): Promise<void> {
+    const runtime = this.activeRuntime
+    const packages = this.options.packages
+    let requested: HarnessProbe = only ? [only] : "all"
+    if (packages) {
+      const installed = await packages.installed(runtime, {
+        ...(only ? { only } : {}),
+        onInvalid: kind => this.logger.warn({ harness: kind }, "Agent package verification failed"),
+      })
+      requested = only ? (only === "ai-sdk" || installed.includes(only) ? [only] : []) : [...installed, "ai-sdk"]
+    }
+    const health = await this.probeWorkerRuntime(requested)
+    if (packages || this.expectedRuntime) assertRuntimeHealth(health, runtime, [])
+    if (this.activeRuntime !== runtime) throw new Error("Agent runtime changed during discovery")
+    const available = health?.available_ai_harnesses ?? []
+    for (const kind of only ? [only] : aiHarnessKindSchema.options) {
+      this.recordHarness(kind, (requested === "all" || requested.includes(kind)) && available.includes(kind))
+    }
+  }
+
+  private async probeWorkerRuntime(harnesses: HarnessProbe, probeImage?: WorkerImage): Promise<WorkerHealth | undefined> {
     if (this.options.probeWorkerRuntime && !probeImage) {
       await this.options.probeWorkerRuntime()
       return
@@ -1310,11 +1371,11 @@ export class WorkerManager {
         if (!existing.cleanupPending) throw new Error("Runtime probe workspace is in use")
         await this.releaseManagedWorker(existing)
       }
-      return this.runWorkerProbe(key, includeAiHarnesses, probeImage)
+      return this.runWorkerProbe(key, harnesses, probeImage)
     })
   }
 
-  private async runWorkerProbe(storageKey: string, includeAiHarnesses: boolean, probeImage?: WorkerImage): Promise<WorkerHealth> {
+  private async runWorkerProbe(storageKey: string, harnesses: HarnessProbe, probeImage?: WorkerImage): Promise<WorkerHealth> {
     const ownerId = STARTUP_PROBE_OWNER_ID
     const name = probeWorkerName(
       storageKey,
@@ -1345,7 +1406,16 @@ export class WorkerManager {
         cleanupPending: false,
       }
       workerRemoved = false
-      return await this.waitForHealthPath(worker, includeAiHarnesses ? "/health/ready?include_ai_harnesses=true" : "/health/ready")
+      const query = new URLSearchParams()
+      if (harnesses === "all") query.set("include_ai_harnesses", "true")
+      else for (const kind of harnesses) query.append("ai_harness", kind)
+      const health = await this.waitForHealthPath(worker, query.size ? `/health/ready?${query}` : "/health/ready")
+      // Previously promoted Workers expose their signed version only on full discovery.
+      if (this.expectedRuntime && !probeImage && health.runtime_version === undefined && harnesses !== "all") {
+        await this.options.packages?.installed(this.expectedRuntime)
+        return await this.waitForHealthPath(worker, "/health/ready?include_ai_harnesses=true")
+      }
+      return health
     } finally {
       if (worker) {
         this.workers.set(worker.storageKey, worker)
@@ -1362,7 +1432,7 @@ export class WorkerManager {
 
   private async waitForHealthPath(
     worker: ManagedWorker,
-    healthPath: "/health/ready" | "/health/ready?include_ai_harnesses=true" | "/health/state",
+    healthPath: "/health/ready" | `/health/ready?${string}` | "/health/state",
     trace?: WorkerRequestTrace,
   ): Promise<WorkerHealth> {
     return measureWorkerStage(this.logger, worker.name, trace, "ready", async () => {
@@ -1425,7 +1495,7 @@ function acquireWorkerRequest(worker: ManagedWorker): ManagedWorker {
 }
 
 function assertRuntimeHealth(health: WorkerHealth | undefined, expected: AgentRuntimeVersion,
-  required: readonly AiHarnessKind[] = runtimeHarnesses(expected)): asserts health is WorkerHealth {
+  required: readonly AiHarnessKind[]): asserts health is WorkerHealth {
   const version = agentRuntimeVersionSchema.safeParse(health?.runtime_version)
   if (
     !health || health.status !== "available" || health.workspace.status !== "available" ||
@@ -1444,12 +1514,13 @@ export async function prepareTaskOwnedDirectory(
   dependencies: TaskOwnedDirectoryPreparationDependencies =
     taskOwnedDirectoryPreparationDependencies,
   mode = 0o770,
-  identities: RuntimeIdentities = linksenseRuntimeIdentity,
+  identities: RuntimeIdentities | null = linksenseRuntimeIdentity,
 ): Promise<void> {
   await dependencies.mkdir(directory, { mode }).catch(
     ignoreExistingDirectory,
   )
   await dependencies.assertSafeDirectory(userDataRoot, directory)
+  if (!identities) return
   await dependencies.chown(
     directory,
     identities.taskUid,
@@ -1461,10 +1532,11 @@ export async function prepareTaskOwnedDirectory(
 async function prepareApiOwnedDirectory(
   userDataRoot: string,
   directory: string,
-  identities: RuntimeIdentities = linksenseRuntimeIdentity,
+  identities: RuntimeIdentities | null,
 ): Promise<void> {
   await mkdir(directory, { mode: 0o750 }).catch(ignoreExistingDirectory)
   await assertSafeDirectory(userDataRoot, directory)
+  if (!identities) return
   await chown(directory, identities.apiUid, identities.sharedGid)
   await chmod(directory, 0o750)
 }

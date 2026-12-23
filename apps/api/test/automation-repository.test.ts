@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { automationNotificationTargetSchema, readAutomationMonitoring } from "@linksense/shared";
+import { AI_HARNESS_KINDS, automationNotificationTargetSchema, readAutomationMonitoring } from "@linksense/shared";
 import type { Prisma } from "../src/generated/prisma/client.js";
 
 import { PrismaAutomationRepository } from "../src/modules/automations/repository.js";
@@ -118,21 +118,25 @@ describe("PrismaAutomationRepository owned record lookup", () => {
 });
 
 describe("PrismaAutomationRepository target mode locking", () => {
-  it("lists only pinned Codex tasks as automation targets", async () => {
+  it("lists and dispatches pinned default-mode tasks for every supported Agent", async () => {
     const findMany = vi.fn(async () => []);
+    const findFirst = vi.fn(async () => null);
     const repository = new PrismaAutomationRepository({
-      conversation: { findMany },
+      conversation: { findMany, findFirst },
     } as never);
 
+    const eligible = {
+      ownerId: OWNER_ID,
+      archiveStatus: "active",
+      collaborationMode: "default",
+      pinnedAt: { not: null },
+      aiHarness: { in: AI_HARNESS_KINDS },
+    };
     await repository.listPinnedConversations(OWNER_ID);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        ownerId: OWNER_ID,
-        archiveStatus: "active",
-        collaborationMode: "default",
-        pinnedAt: { not: null },
-        aiHarness: "codex",
-      },
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: eligible }));
+    await repository.findPinnedConversation(OWNER_ID, CONVERSATION_ID);
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ...eligible, id: CONVERSATION_ID },
     }));
   });
 
@@ -357,10 +361,16 @@ describe("automation creation and pinning transactions", () => {
     expect(f.transaction.automation.create).toHaveBeenCalledOnce();
   });
 
-  it.each(["pi", "dsh"])("does not save an automation for a %s task", async (harness) => {
+  it.each(AI_HARNESS_KINDS)("saves an automation for a locked %s task", async (harness) => {
     const f = fixture(NOW, harness);
-    await expect(f.repository.createWithinOwnerLimit(f.input, 100))
-      .rejects.toMatchObject({ code: "AI_HARNESS_UNSUPPORTED" });
+    await expect(f.repository.createWithinOwnerLimit(f.input, 100)).resolves.toMatchObject({ wasCreated: true });
+    expect(f.transaction.automation.create).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a locked target with an unknown Agent before pinning it or creating an automation", async () => {
+    const f = fixture(null, "unknown");
+    await expect(f.repository.createWithinOwnerLimit(f.input, 100, { pinTarget: true })).rejects.toMatchObject({ name: "ZodError" });
+    expect(f.transaction.conversation.update).not.toHaveBeenCalled();
     expect(f.transaction.automation.create).not.toHaveBeenCalled();
   });
 

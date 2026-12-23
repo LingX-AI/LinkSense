@@ -16,6 +16,19 @@ function fixture(owned = true) {
   return { repository, tx, transaction };
 }
 
+it("checks the task Agent before admitting a running turn to the legacy site tools", async () => {
+  const turnId = "60000000-0000-4000-8000-000000000001";
+  const findFirst = vi.fn().mockResolvedValueOnce({ aiHarness: "pi", codexThreadId: null })
+    .mockResolvedValueOnce({ aiHarness: "codex", codexThreadId: null });
+  const count = vi.fn().mockResolvedValue(1);
+  const repository = new WebSiteRepository({
+    conversation: { findFirst }, conversationTurn: { count },
+  } as unknown as PrismaClient);
+  await expect(repository.assertActiveTurn(ownerId, taskId, turnId)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(repository.assertActiveTurn(ownerId, taskId, turnId)).resolves.toBeUndefined();
+  expect(count).toHaveBeenCalledOnce();
+});
+
 describe("website permanent deletion", () => {
   it("deletes all releases, current and retired address reservations, and the owned site in one transaction", async () => {
     const { repository, tx, transaction } = fixture();

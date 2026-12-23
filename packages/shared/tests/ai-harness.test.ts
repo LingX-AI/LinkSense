@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { completedHarnessGoal } from "../src/ai-harness.js";
+import { aiHarnessCapabilities, completedHarnessGoal, PUBLIC_KNOWLEDGE_AI_HARNESS } from "../src/ai-harness.js";
+
+it("pins public Q&A to the restricted Agent that owns existing Codex V2 checkpoints", () => {
+  expect(PUBLIC_KNOWLEDGE_AI_HARNESS).toBe("codex");
+  expect(aiHarnessCapabilities(PUBLIC_KNOWLEDGE_AI_HARNESS).tasks.publicKnowledge).toBe(true);
+});
 
 describe("alternative harness Goal receipts", () => {
   it.each(["continue", "complete", "blocked"])("accepts a single final %s marker", (outcome) => {

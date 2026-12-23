@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AI_HARNESS_KINDS,
   AI_HARNESS_TURN_FAILED,
   aiHarnessCapabilities,
   conversationEventSchema,
@@ -83,12 +84,22 @@ describe("harness turn events", () => {
     }
   });
 
+  it.each(AI_HARNESS_KINDS)("declares supported tasks and native controls for %s", (kind) => {
+    expect(aiHarnessCapabilities(kind)).toMatchObject({
+      tasks: {
+        conversation: true, application: true, development: true, automation: true, sideChat: true,
+        publicKnowledge: kind === "codex", publicSite: kind === "codex",
+      },
+      nativeAppServer: kind === "codex",
+    });
+  });
+
   it("only offers native session controls exposed by the selected adapter", () => {
-    expect(aiHarnessCapabilities("codex")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
-    expect(aiHarnessCapabilities("pi")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
-    expect(aiHarnessCapabilities("claude")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
-    expect(aiHarnessCapabilities("dsh")).toEqual({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
-    expect(aiHarnessCapabilities("ai-sdk")).toEqual({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
+    expect(aiHarnessCapabilities("codex")).toMatchObject({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
+    expect(aiHarnessCapabilities("pi")).toMatchObject({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
+    expect(aiHarnessCapabilities("claude")).toMatchObject({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
+    expect(aiHarnessCapabilities("dsh")).toMatchObject({ plan: "native", goal: "native", compact: "unsupported", steer: "unsupported" });
+    expect(aiHarnessCapabilities("ai-sdk")).toMatchObject({ plan: "managed", goal: "managed", compact: "unsupported", steer: "native" });
   });
 
   it.each(["codex", "pi", "dsh", "claude", "ai-sdk"])("restricts %s goal outcomes to successful rounds", (harness) => {

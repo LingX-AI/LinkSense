@@ -15,6 +15,21 @@ const conversationId = "01900000-0000-7000-8000-000000000001"
 const token = "turn-token-00000000000000000000000000000000"
 
 describe("Core MCP module registry", () => {
+  it("omits public site tools from a harness without a website credential", async () => {
+    const registry = createCoreMcpRegistry({
+      environment: {
+        ...defaultEnvironment(),
+        LINKSENSE_CORE_TOOL_PROFILE: "harness",
+        LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+        LINKSENSE_WEB_SITE_TOKEN: undefined,
+      },
+    })
+    expect(registry.tools.map(tool => tool.name)).not.toContain("unpublish_site")
+    await expect(registry.callTool({
+      toolName: "unpublish_site", argumentsValue: {}, signal: new AbortController().signal,
+    })).rejects.toThrow("unavailable")
+  })
+
   it("declares Codex's default catalog in Plan while refusing writes and hiding the user form", async () => {
     const client = new Client({ name: "core-catalog-fixture", version: "1" })
     const environment = coreToolEnvironment({

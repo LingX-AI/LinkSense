@@ -142,6 +142,18 @@ describe("linksense-docs built-in Skill", () => {
     )
   })
 
+  it("reads Windows checkout front matter without changing the published Markdown", async () => {
+    const workspace = await temporaryDirectory()
+    const sourceRoots = await createSourceRoots(workspace)
+    const source = "---\r\ntitle: Start\r\ndescription: Get started\r\n---\r\n# Start\r\n"
+    for (const directory of Object.values(sourceRoots)) {
+      await writeFile(path.join(directory, "start.md"), source)
+    }
+    const outputRoot = path.join(workspace, "bundled")
+    await bundleLinksenseDocsSources({ sourceRoots, outputRoot })
+    await expect(readFile(path.join(outputRoot, "en-US", "start.md"), "utf8")).resolves.toBe(source)
+  })
+
   it("rejects locale drift and symbolic links before publishing", async () => {
     const workspace = await temporaryDirectory()
     const sourceRoots = await createSourceRoots(workspace)

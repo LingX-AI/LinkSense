@@ -4785,7 +4785,7 @@ export const enUS = {
       verifying: "Verifying {{harness}}…",
       title: "Default Agent",
       description:
-        "New regular tasks use the Agent chosen here. Existing tasks keep their original Agent.",
+        "New tasks, including app tasks, app development, automations and side chats, use the selected Agent. Existing tasks keep their original Agent.",
       current: "Current default Agent",
       currentChoice: "This is the current default Agent.",
       choose: "Choose an Agent",

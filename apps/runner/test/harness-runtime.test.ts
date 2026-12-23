@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,12 +16,14 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
+import * as codexVersion from "../src/codex/runtime-version.js";
 import {
   maxHarnessTextCharacters,
   type HarnessChildInput,
   type HarnessChildOutput,
 } from "../src/harness/protocol.js";
 import { readHarnessCheckpoint } from "../src/harness/checkpoint.js";
+import { readPrivateRegularFile } from "../src/workspace/filesystem.js";
 import { coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
 import {
   ConversationRuntimeActiveError,
@@ -42,6 +44,34 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it("reads Windows host checkpoints and receipts only through regular, unlinked files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-checkpoint-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "checkpoint");
+  const checkpoint = { projectionTurnId: randomUUID(), resumeFrom: {
+    type: "resume-session", harnessId: "codex", specificationVersion: "harness-v2", data: {},
+  } };
+  const text = JSON.stringify(checkpoint);
+  await writeFile(file, text);
+  await chmod(file, 0o666);
+  vi.stubGlobal("process", Object.create(process, {
+    platform: { value: "win32" },
+    env: { value: { ...process.env, NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+  }));
+  try {
+    await expect(readHarnessCheckpoint(file)).resolves.toMatchObject({ checkpoint });
+    await expect(readPrivateRegularFile(file, 512)).resolves.toBe(text);
+    await expect(readPrivateRegularFile(file, 10)).rejects.toThrow();
+    await link(file, join(root, "alias"));
+    await expect(readHarnessCheckpoint(file)).rejects.toThrow();
+    await expect(readPrivateRegularFile(file, 512)).rejects.toThrow();
+    await symlink(root, join(root, "directory-link"), "junction");
+    await expect(readPrivateRegularFile(join(root, "directory-link", "checkpoint"), 512)).rejects.toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   { problem: "failed destruction", frames: '{"type":"failed"}\n' },
   { problem: "invalid JSON", frames: '{\n' },
@@ -51,7 +81,7 @@ it.each([
   { problem: "missing ready", frames: '', exitCode: 0 },
   { problem: "nonzero exit after ready", frames: '{"type":"ready"}\n', exitCode: 1 },
   { problem: "signal exit after ready", frames: '{"type":"ready"}\n', exitCode: null },
-])("fails worker startup and removes the probe home on $problem", async ({ frames, exitCode }) => {
+])("fails the Agent probe and removes its home on $problem", async ({ frames, exitCode }) => {
   const { probe, launched, runtime, launches } = await launchProbe("dsh");
   const child = await launched;
   child.output.write(frames);
@@ -196,6 +226,25 @@ it("reserves only one launch, saves acceptance before prompting, and rejects a d
     status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
   });
   expect(children).toHaveLength(1);
+});
+
+it("rejects an unprobed incompatible Codex on a real start and never retries the same turn", async ({ onTestFinished }) => {
+  const { input, workspaceManager, modelGateway, sink } = await fixture();
+  const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockRejectedValue(new Error("Version mismatch"));
+  onTestFinished(() => { verify.mockRestore(); });
+  const runtime = new HarnessRuntime({
+    harness: "codex", codexBin: process.execPath, dshBootstrapDirectory: "/unused",
+    processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+    runtimeEnvironmentForOwner: async () => ({ PATH: "restricted" }),
+    logger: pino({ enabled: false }),
+  });
+  cleanup.push(() => runtime.closeAll());
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({ status: "starting" });
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({
+    status: "failed", errorCode: "RUNNER_TURN_START_FAILED",
+  });
+  expect(verify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: process.execPath }));
 });
 
 it("observes a legacy Codex receipt without launching or replaying a native turn", async () => {
@@ -715,13 +764,18 @@ it("keeps the MCP user form available for Codex default turns but not Plan", asy
 });
 
 it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
+  let siteToken = "";
   const { input, runtime, children } = await fixture({
     coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
-    coreToolEnvironmentFor: (conversationId, tokens) => ({
-      LINKSENSE_CONVERSATION_ID: conversationId,
-      LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
-      LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
-    }),
+    coreToolEnvironmentFor: (conversationId, tokens) => {
+      siteToken = tokens.webSite;
+      return {
+        LINKSENSE_CONVERSATION_ID: conversationId,
+        LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+        LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
+        LINKSENSE_WEB_SITE_TOKEN: siteToken,
+      };
+    },
   });
   await runtime.beginStartOperation(input);
   const child = await childAt(children, 0);
@@ -732,6 +786,9 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_ALLOW_USER_FORM).toBeUndefined();
+  expect(open.coreMcpServer.env).not.toHaveProperty("LINKSENSE_WEB_SITE_TOKEN");
+  expect(siteToken).toBeTruthy();
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken)).toBeNull();
   const fileToken = open.coreMcpServer.env.LINKSENSE_FILE_SERVICE_TOKEN;
   const knowledgeToken = open.coreMcpServer.env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN;
   expect(fileToken).toBeTruthy();
@@ -905,6 +962,7 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
         LINKSENSE_COLLABORATION_MODE: mode,
         LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
         LINKSENSE_SKILL_CREATOR_TOKEN: tokens.skillCreator,
+        LINKSENSE_WEB_SITE_TOKEN: tokens.webSite,
         LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
       };
     },
@@ -955,6 +1013,15 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
   expect(next.messages[0]).toMatchObject({ resumeFrom,
     coreMcpServer: { env: { LINKSENSE_COLLABORATION_MODE: "default", LINKSENSE_FILE_SERVICE_TOKEN: expect.any(String) } },
   });
+  const opened = next.messages[0];
+  if (opened?.type !== "open" || !opened.coreMcpServer) throw new Error("Missing implementation tools");
+  const siteToken = opened.coreMcpServer.env.LINKSENSE_WEB_SITE_TOKEN;
+  if (harness === "codex") {
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken ?? ""))
+      .toMatchObject({ turnId: implementation.projectionTurnId });
+  } else {
+    expect(siteToken).toBeUndefined();
+  }
   next.emit({ type: "ready" });
   await vi.waitFor(() => expect(next.messages[1]).toMatchObject({ text: expect.stringContaining(planMarkdown) }));
 });

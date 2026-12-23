@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, rename, rm, type FileHandle } from "node:fs/promises";
+import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { z } from "zod";
 
 import type { ProcessIdentity } from "../child-process-isolation.js";
-import { syncDirectory } from "../workspace/filesystem.js";
+import { openPrivateRegularFile, syncDirectory } from "../workspace/filesystem.js";
 import { harnessResumeStateSchema, maxHarnessStateBytes } from "./protocol.js";
 
 const checkpointSchema = z.strictObject({
@@ -16,31 +15,12 @@ const checkpointSchema = z.strictObject({
 });
 export type HarnessCheckpoint = z.infer<typeof checkpointSchema>;
 
-async function openPrivateFile(path: string, expectedUid?: number): Promise<FileHandle> {
-  if (!(await lstat(dirname(path))).isDirectory()) {
-    throw new Error("Invalid harness history directory");
-  }
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || (info.mode & 0o777) !== 0o600 || (
-      expectedUid !== undefined && (info.uid !== expectedUid || info.nlink !== 1)
-    )) {
-      throw new Error("Invalid harness history file");
-    }
-    return file;
-  } catch (error) {
-    await file.close();
-    throw error;
-  }
-}
-
 // The legacy inline checkpoint is one JSON object. A disk checkpoint has
 // the same receipt followed by a newline and the opaque native history.
 export async function readHarnessCheckpoint(path: string) {
   let file: FileHandle;
   try {
-    file = await openPrivateFile(path);
+    file = await openPrivateRegularFile(path);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
@@ -77,7 +57,7 @@ async function copyHistory(
   signal: AbortSignal,
   expectedUid?: number,
 ): Promise<void> {
-  const file = await openPrivateFile(source, expectedUid);
+  const file = await openPrivateRegularFile(source, expectedUid);
   try {
     const { size, mtimeMs } = await file.stat();
     if (size <= offset) throw new Error("Harness checkpoint history is missing");

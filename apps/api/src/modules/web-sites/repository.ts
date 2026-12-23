@@ -1,7 +1,15 @@
 import { Prisma, type ConversationFile, type PrismaClient, type WebArtifactBundle, type WebSite, type WebSiteRelease } from "../../generated/prisma/client.js";
-import type { WebSiteCreate, WebSiteSource, WebSiteStatus, WebSiteTarget, WebSiteUpdate, WebBundleManifest } from "@linksense/shared";
+import {
+  aiHarnessCapabilities, aiHarnessKindSchema,
+  type WebSiteCreate, type WebSiteSource, type WebSiteStatus, type WebSiteTarget, type WebSiteUpdate, type WebBundleManifest,
+} from "@linksense/shared";
 import { AppError } from "../../lib/errors.js";
 import { visibleConversationTurnSql, visibleConversationTurnWhere } from "../conversations/turn-branch.js";
+
+export function assertWebSiteToolHarness(aiHarness: string): void {
+  const harness = aiHarnessKindSchema.safeParse(aiHarness);
+  if (!harness.success || !aiHarnessCapabilities(harness.data).tasks.publicSite) throw new AppError("FORBIDDEN");
+}
 
 export type SiteAndRelease = { site: Omit<WebSite, "backendId"> & { backendId?: string | null }; release: WebSiteRelease };
 type SiteSource = {
@@ -26,9 +34,10 @@ export class WebSiteRepository {
         applicationId: null,
         collaborationMode: "default",
       },
-      select: { codexThreadId: true },
+      select: { codexThreadId: true, aiHarness: true },
     });
     if (!conversation) throw new AppError("FORBIDDEN");
+    assertWebSiteToolHarness(conversation.aiHarness);
     const active = await this.prisma.conversationTurn.count({
       where: {
         id: turnId,
