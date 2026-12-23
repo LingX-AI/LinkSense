@@ -4944,6 +4944,7 @@ describe("default Agent settings", () => {
     const user = userEvent.setup()
     const save = await screen.findByRole("button", { name: "保存默认 Agent" })
     expect(save).toBeDisabled()
+    expect(screen.getByText(/应用开发.*自动化.*旁聊/u)).toBeVisible()
     expect(
       screen.getByRole("radio", { name: "DeepSeek Harness" })
     ).toHaveAttribute("aria-disabled", "true")
@@ -4966,6 +4967,48 @@ describe("default Agent settings", () => {
     expect(screen.getByRole("radio", { name: "Pi" })).toBeChecked()
     expect(save).toBeDisabled()
     expect(screen.queryByText("默认 Agent 已保存，不能再次更改。")).toBeNull()
+  })
+
+  it("keeps other Agents selectable without rediscovery when saving only probes Pi", async () => {
+    const read = vi.fn(() =>
+      envelope({
+        ...initial,
+        effective: "ai-sdk",
+        selected: "ai-sdk",
+        available: ["pi", "ai-sdk"],
+        downloadable: ["dsh"],
+      })
+    )
+    mockHarnessSettings((init) =>
+      init?.method === "PUT"
+        ? envelope({
+            ...initial,
+            effective: "pi",
+            selected: "pi",
+            available: ["pi"],
+          })
+        : read()
+    )
+    renderSettings("default-agent")
+    const user = userEvent.setup()
+    const pi = await screen.findByRole("radio", { name: "Pi" })
+    const save = screen.getByRole("button", { name: "保存默认 Agent" })
+    await user.click(pi)
+    await user.click(save)
+    await waitFor(() =>
+      expect(
+        screen.getByText("当前默认 Agent").closest("label")
+      ).toContainElement(pi)
+    )
+    expect(save).toBeDisabled()
+
+    const sdk = screen.getByRole("radio", { name: "AI SDK" })
+    await user.click(sdk)
+    expect(sdk).toBeChecked()
+    expect(save).toBeEnabled()
+    await user.click(screen.getByRole("radio", { name: "DeepSeek Harness" }))
+    expect(screen.getByRole("button", { name: "下载 Agent" })).toBeEnabled()
+    expect(read).toHaveBeenCalledOnce()
   })
 
   it("keeps a saved choice editable", async () => {

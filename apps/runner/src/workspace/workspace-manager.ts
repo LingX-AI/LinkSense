@@ -21,6 +21,7 @@ import {
   conversationFormToolTimeoutSeconds,
   userWorkspacePathSchema,
   coreMcpServerKey,
+  isWindowsHostDevelopment,
   DEFAULT_TASK_AUTO_NAMING,
   linkSenseModelStreamMaxRetries,
   managedBrowserMcpServerKey,
@@ -48,6 +49,7 @@ import {
 import {
   chmodWithFallbackIdentity,
   resolveChildPath,
+  syncDirectory,
   writeSharedRegularFileAtomically,
   type DirectoryCleanupIdentity,
 } from "./filesystem.js"
@@ -717,7 +719,7 @@ export class WorkspaceManager {
         !info.isFile() ||
         info.isSymbolicLink() ||
         !isSupervisorOwned(info) ||
-        (info.mode & 0o777) !== 0o600 ||
+        (!isWindowsHostDevelopment() && (info.mode & 0o777) !== 0o600) ||
         info.size > 128_000
       ) {
         throw new WorkspaceBoundaryError(
@@ -903,7 +905,7 @@ async function ensureDirectoryLink(
   target: string,
 ): Promise<void> {
   try {
-    await symlink(target, destination, "dir")
+    await symlink(target, destination, isWindowsHostDevelopment() ? "junction" : "dir")
   } catch (error) {
     if (!isNodeError(error) || error.code !== "EEXIST") throw error
   }
@@ -951,7 +953,7 @@ async function inspectRuntimeGeneration(
     if (
       !generationInfo.isFile() ||
       !isSupervisorOwned(generationInfo, supervisorUid) ||
-      (generationInfo.mode & 0o777) !== 0o600 ||
+      (!isWindowsHostDevelopment() && (generationInfo.mode & 0o777) !== 0o600) ||
       generationInfo.size > 128
     ) {
       return { status: "invalid" }
@@ -1033,21 +1035,12 @@ function isSupervisorOwnedDirectory(info: Stats, mode: number, supervisorUid = p
   return (
     info.isDirectory() &&
     isSupervisorOwned(info, supervisorUid) &&
-    (info.mode & 0o7777) === mode
+    (isWindowsHostDevelopment() || (info.mode & 0o7777) === mode)
   )
 }
 
 function isSupervisorOwned(info: Stats, supervisorUid = process.geteuid?.()): boolean {
   return supervisorUid === undefined || info.uid === supervisorUid
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, "r")
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
 }
 
 function tomlString(value: string): string {

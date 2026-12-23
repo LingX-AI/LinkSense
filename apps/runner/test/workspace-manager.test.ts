@@ -50,6 +50,7 @@ const generation = "a".repeat(64)
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   )
@@ -1257,14 +1258,22 @@ describe("CapabilityRuntimeManager", () => {
     })
   })
 
-  it("validates the shared managed-agents mount used by a local worker", async () => {
-    const fixture = await publishedRuntimeFixture()
+  it.each(["posix", "win32"])("validates the shared managed-agents mount used by a %s local worker", async (platform) => {
+    const windows = platform === "win32"
+    const fixture = await publishedRuntimeFixture(windows)
     const agents = path.join(fixture.userHome, ".agents")
     const managedAgents = path.join(path.dirname(fixture.userHome), "managed", "agents")
     await mkdir(path.dirname(managedAgents))
     await rename(agents, managedAgents)
-    await symlink(managedAgents, agents)
-    await expect(localCapabilityRuntimeManager().resolvePublished({
+    await symlink(managedAgents, agents, windows ? "junction" : "dir")
+    if (windows) {
+      vi.stubGlobal("process", Object.create(process, {
+        platform: { value: "win32" },
+        env: { value: { ...process.env, NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+      }))
+      await chmod(managedAgents, 0o777)
+    }
+    const verify = () => localCapabilityRuntimeManager().resolvePublished({
       userHome: fixture.userHome,
       controlRoot: fixture.controlRoot,
       expectedGeneration: generation,
@@ -1272,7 +1281,14 @@ describe("CapabilityRuntimeManager", () => {
         { id: "019f45dd-a318-7d02-b03b-eaece8887881", name: "documents", type: "plugin", revision: "current" },
         { id: "019f45dd-a318-7d02-b03b-eaece8887882", name: "reports", type: "skill", revision: "current" },
       ],
-    })).resolves.toMatchObject({ generation })
+    })
+    await expect(verify()).resolves.toMatchObject({ generation })
+    if (windows) {
+      const current = path.join(managedAgents, "current")
+      await rm(current, { recursive: true })
+      await symlink(path.join(managedAgents, "other", fixture.manifest.id), current, "junction")
+      await expect(verify()).rejects.toBeInstanceOf(CapabilityRuntimeError)
+    }
   })
 
   it("accepts host-mapped UIDs when the shared GID and modes are correct", async () => {
@@ -1578,7 +1594,7 @@ describe("CapabilityRuntimeManager", () => {
   })
 })
 
-async function publishedRuntimeFixture() {
+async function publishedRuntimeFixture(windows = false) {
   const root = await tempRoot()
   const userHome = path.join(root, "home")
   const controlRoot = path.join(root, "control")
@@ -1743,7 +1759,11 @@ async function publishedRuntimeFixture() {
   const manifest = { version: 1, id, generation, contentDigest, sourceDigest: generation, pluginNames: ["documents"] }
   await writeFile(path.join(snapshotRoot, "capability-snapshot.json"), JSON.stringify(manifest), { mode: 0o640 })
   await writeFile(path.join(capabilityControl, "capability-source-sha256"), `${generation}\n`, { mode: 0o600 })
-  await symlink(`snapshots/${id}`, path.join(agentsRoot, "current"))
+  if (windows) {
+    await symlink(path.join(root, "managed", "agents", "snapshots", id), path.join(agentsRoot, "current"), "junction")
+  } else {
+    await symlink(`snapshots/${id}`, path.join(agentsRoot, "current"))
+  }
   return {
     userHome,
     controlRoot,

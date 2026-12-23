@@ -66,6 +66,7 @@ export interface WorkerProvider {
   readonly capabilities: WorkerProviderCapabilities
 
   configureRuntimeImages?(current: WorkerImage, draining?: WorkerImage): void
+  prepareHostDsh?(): Promise<void>
   initialize(): Promise<void>
   discover(): Promise<WorkerInstance[]>
   prepareOwnerFilesystem(paths: WorkerOwnerPaths): Promise<void>

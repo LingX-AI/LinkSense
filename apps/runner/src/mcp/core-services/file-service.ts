@@ -2,7 +2,7 @@ import type { Stats } from "node:fs"
 import { chmod, chown, lstat, realpath, readdir } from "node:fs/promises"
 import path from "node:path"
 
-import { workspacePermissionPolicy } from "@linksense/shared"
+import { isWindowsHostDevelopment, workspacePermissionPolicy } from "@linksense/shared"
 import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
@@ -193,6 +193,10 @@ async function prepareArtifactForSharedRead(
     directory = parent
   }
 
+  if (isWindowsHostDevelopment()) {
+    if (fileInfo.nlink !== 1) throw invalidArtifactRegistration()
+    return
+  }
   for (const entry of directories.reverse()) {
     await normalizeSharedEntry(
       entry.path,

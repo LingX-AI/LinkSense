@@ -2,12 +2,13 @@ import {
   mkdir,
   readFile,
   readdir,
+  readlink,
   rename,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { lock } from "proper-lockfile"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -30,8 +31,9 @@ import {
 const TASK_ID = "01900000-0000-7000-8000-000000000011"
 const { temporaryDirectory } = useCapabilityFilesystem()
 
-const { syncFileHandle } = vi.hoisted(() => ({
+const { syncFileHandle, renameHook } = vi.hoisted(() => ({
   syncFileHandle: vi.fn(async () => undefined),
+  renameHook: vi.fn(),
 }))
 
 // Publication rules exercise real files and atomic renames. Physical flushes
@@ -40,15 +42,63 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
   return {
     ...actual,
+    lstat: async (target: string) => {
+      const info = await actual.lstat(target)
+      if (process.platform === "win32") info.mode = (info.mode & ~0o7777) | (info.isDirectory() ? 0o777 : 0o666)
+      return info
+    },
+    symlink: async (...args: Parameters<typeof actual.symlink>) => {
+      if (process.platform === "win32" && args[2] !== "junction") throw new Error("unprivileged host requires a junction")
+      return actual.symlink(...args)
+    },
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      await renameHook(...args)
+      return actual.rename(...args)
+    },
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args)
-      handle.sync = syncFileHandle
+      handle.sync = process.platform === "win32" && args[1] === "r"
+        ? async () => { throw new Error("Windows flush needs a writable file") }
+        : syncFileHandle
       return handle
     },
   }
 })
 
 describe.concurrent("UserHomeCapabilityMaterializer", () => {
+  it("publishes and reuses Windows host junctions and rejects a substituted snapshot target", { concurrent: false }, async () => {
+    const root = await temporaryDirectory()
+    const options = { userDataRoot: join(root, "users"), managedBrowserEnabled: false }
+    const materializer = new UserHomeCapabilityMaterializer(options)
+    const input = { ownerId: OWNER_ID, conversationId: TASK_ID, capabilities: [] }
+    vi.stubGlobal("process", Object.create(process, {
+      platform: { value: "win32" }, getuid: { value: undefined }, getgid: { value: undefined },
+      env: { value: { ...process.env, NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+    }))
+    try {
+      const published = await materializer.reconcile(input)
+      const current = published.managedAgentsRoot
+      const target = await readlink(current)
+      expect(target).toBe(join(published.managedRoot, "snapshots", basename(target)))
+      expect(await readlink(join(published.managedRoot, "skills"))).toBe(published.skillsRoot)
+      const restarted = new UserHomeCapabilityMaterializer(options)
+      await expect(restarted.withPublishedRuntime({ ...input, verification: published.verification }, async () => true)).resolves.toBe(true)
+      const source = await createSkillSource(join(root, "sources"), "report-writer", "# New")
+      renameHook.mockImplementation(async (_from: unknown, to: unknown) => {
+        if (to === current) await expect(readlink(current)).rejects.toMatchObject({ code: "ENOENT" })
+      })
+      await restarted.reconcile({ ...input, capabilities: [skillCapability(source)] })
+      expect(await readlink(current)).not.toBe(target)
+      await rm(current, { recursive: true })
+      await symlink(join(root, basename(target)), current, "junction")
+      await expect(restarted.reconcile(input)).rejects.toThrow("task snapshot target is invalid")
+      await expect(readdir(target)).resolves.toContain("skills")
+    } finally {
+      renameHook.mockReset()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("keeps pre-existing public-site packages and publishes the built-in under an unused Skill name", async () => {
     const root = await temporaryDirectory()
     const name = "linksense-public-site"
@@ -179,6 +229,91 @@ describe.concurrent("UserHomeCapabilityMaterializer", () => {
     expect(await readdir(hostRuntime.skillsRoot)).not.toContain(
       "linksense-browser",
     )
+  })
+
+  it("replaces a legacy projection without moving its inode across quota projects", { concurrent: false }, async () => {
+    const root = await temporaryDirectory()
+    const source = await createPluginSource(
+      join(root, "sources"),
+      "calendar-tools",
+      "before",
+    )
+    const materializer = new UserHomeCapabilityMaterializer({
+      userDataRoot: join(root, "users"),
+    })
+    const input = {
+      ownerId: OWNER_ID,
+      conversationId: TASK_ID,
+      capabilities: [pluginCapability(source)],
+    }
+    const initial = await materializer.reconcile(input)
+    const current = join(initial.ownerRoot, "managed", "agents", "current")
+    await writeFile(join(source, "README.md"), "after")
+    renameHook.mockImplementation(async (oldPath: unknown) => {
+      if (String(oldPath) === current) {
+        const error = new Error("simulated project-quota rename rejection") as NodeJS.ErrnoException
+        error.code = "EXDEV"
+        throw error
+      }
+    })
+
+    try {
+      const published = await materializer.reconcile(input)
+      expect(published.generation).not.toBe(initial.generation)
+      await expect(
+        readFile(join(published.pluginsRoot, "calendar-tools", "README.md"), "utf8"),
+      ).resolves.toBe("after")
+    } finally {
+      renameHook.mockReset()
+    }
+  })
+
+  it("restores a copied projection backup when the control commit fails", { concurrent: false }, async () => {
+    const root = await temporaryDirectory()
+    const source = await createPluginSource(
+      join(root, "sources"),
+      "calendar-tools",
+      "before",
+    )
+    const materializer = new UserHomeCapabilityMaterializer({
+      userDataRoot: join(root, "users"),
+    })
+    const input = {
+      ownerId: OWNER_ID,
+      conversationId: TASK_ID,
+      capabilities: [pluginCapability(source)],
+    }
+    const initial = await materializer.reconcile(input)
+    const current = join(initial.ownerRoot, "managed", "agents", "current")
+    const previousProjection = await readlink(current)
+    await writeFile(join(source, "README.md"), "after")
+    let injected = false
+    renameHook.mockImplementation(async (oldPath: unknown, newPath: unknown) => {
+      if (
+        !injected
+        && String(oldPath).includes(".capabilities-binding-")
+        && String(newPath) === initial.generationPath
+      ) {
+        injected = true
+        throw new Error("simulated control commit failure")
+      }
+    })
+
+    try {
+      await expect(materializer.reconcile(input)).rejects.toMatchObject({
+        name: "UserHomeCapabilityMaterializationError",
+        cause: expect.objectContaining({ message: "simulated control commit failure" }),
+      })
+      await expect(readlink(current)).resolves.toBe(previousProjection)
+      await expect(readFile(initial.generationPath, "utf8")).resolves.toBe(
+        `${initial.generation}\n`,
+      )
+      await expect(
+        readFile(join(initial.pluginsRoot, "calendar-tools", "README.md"), "utf8"),
+      ).resolves.toBe("before")
+    } finally {
+      renameHook.mockReset()
+    }
   })
 
   it("publishes native display metadata while keeping the original Skill directory and name", async () => {

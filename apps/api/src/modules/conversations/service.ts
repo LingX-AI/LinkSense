@@ -4523,13 +4523,7 @@ export class ConversationService {
     | { status: "started"; turnId: string }
     | { status: "queued"; pendingRequestId: string }
   > {
-    const conversation = await this.assertOwner(ownerId, conversationId);
-    if (conversation.archiveStatus !== "active" || !conversation.pinnedAt) {
-      throw new AppError("AUTOMATION_TASK_NOT_PINNED");
-    }
-    if (conversation.collaborationMode !== "default") {
-      throw new AppError("COLLABORATION_MODE_UNAVAILABLE");
-    }
+    await this.assertAutomationCompatible(ownerId, conversationId);
     const context: AuditContext = {
       actorId: ownerId,
       ipAddress: null,
@@ -5884,6 +5878,9 @@ export class ConversationService {
     if (conversation.collaborationMode !== "default") {
       throw new AppError("COLLABORATION_MODE_UNAVAILABLE");
     }
+    if (!aiHarnessCapabilities(conversationHarness(conversation)).tasks.automation) {
+      throw new AppError("AI_HARNESS_UNSUPPORTED");
+    }
   }
 
   async forkConversationAtMessage(
@@ -6015,13 +6012,14 @@ export class ConversationService {
       });
       if (reused) return reused;
     }
-    // All newly created tasks require an initial Agent choice. Only ordinary
-    // tasks use the selected default.
-    const defaultAiHarness = await this.resolveDefaultAiHarness();
-    const aiHarness = application || options?.developmentSource || options?.pinned || options?.sideChat
-      ? DEFAULT_AI_HARNESS
-      : defaultAiHarness;
-    if (options?.collaborationMode === "plan" && aiHarnessCapabilities(aiHarness).plan === "unsupported") {
+    const aiHarness = await this.resolveDefaultAiHarness();
+    const { tasks, plan } = aiHarnessCapabilities(aiHarness);
+    const supportsTask = options?.sideChat ? tasks.sideChat
+      : options?.development || options?.developmentSource ? tasks.development
+      : application ? tasks.application
+      : options?.pinned ? tasks.automation
+      : tasks.conversation;
+    if (!supportsTask || (options?.collaborationMode === "plan" && plan === "unsupported")) {
       throw new AppError("AI_HARNESS_UNSUPPORTED");
     }
     let id = options?.conversationId ?? prewarmedConversationId ?? crypto.randomUUID();
@@ -10046,6 +10044,10 @@ function buildRunnerStartInputFromIntent(
   // Harness runtimes execute LinkSense's core tools and do not receive
   // Codex-native plugins, personal MCP servers, or their credentials.
   const harnessScoped = true;
+  const prioritySkills = isCompact
+    ? []
+    : runnerPriorityCapabilities(intent.priorityCapabilityIdsJson, capabilities, "skill");
+  const selectedSkillIds = new Set(prioritySkills.map(skill => skill.id));
   if (harnessScoped && intent.planReviewAction === "implement" && !intent.approvedPlanText) {
     throw new AppError("PLAN_REVIEW_UNAVAILABLE");
   }
@@ -10120,15 +10122,13 @@ function buildRunnerStartInputFromIntent(
             capabilities,
             "plugin",
           ),
-      prioritySkills: isCompact
-        ? []
-        : runnerPriorityCapabilities(
-            intent.priorityCapabilityIdsJson,
-            capabilities,
-            "skill",
-          ),
+      prioritySkills,
     },
-    capabilities: isCompact || harnessScoped ? [] : projectRunnerCapabilities(capabilities),
+    // Runner validates custom Skill selections against this authorized catalog.
+    // Built-ins are resolved separately from their stable IDs.
+    capabilities: capabilities
+      .filter(({ id, type }) => type === "skill" && selectedSkillIds.has(id))
+      .map(({ id, name, type, revision }) => ({ id, name, type, revision })),
     environment: isCompact || harnessScoped ? {} : environment,
     model: modelRuntime.model,
     reasoningEffort: modelRuntime.reasoningEffort,

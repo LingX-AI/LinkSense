@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { connectCoreMcpTools } from "./core-mcp-tools.js";
 import { readSessionHistory, writeSessionHistory } from "./session-history.js";
-import type { createWorkspaceSandbox } from "./workspace-sandbox.js";
+import { gitBashPath, type createWorkspaceSandbox } from "./workspace-sandbox.js";
 
 const absolutePath = z.string().refine(isAbsolute);
 const mcpServerSchema = z.strictObject({
@@ -73,7 +73,8 @@ export type HarnessTurn = {
 function readableFilePathRules(
   readableAttachmentPaths: readonly string[],
 ): Array<{ path: `/${string}`; status: "approved" }> {
-  return Array.from(new Set(readableAttachmentPaths), (path) => {
+  return Array.from(new Set(readableAttachmentPaths), (nativePath) => {
+    const path = process.platform === "win32" ? gitBashPath(nativePath) : nativePath;
     if (!path.startsWith("/") || path.includes("\0")) {
       throw new Error("Invalid planning readable path");
     }

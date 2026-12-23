@@ -130,6 +130,9 @@ async function assertEntry(directory: string, kind: PackagedAiHarness): Promise<
 // running Worker without restarting other turns or sharing staging files.
 export class AgentPackages {
   private readonly pending = new Map<string, Promise<void>>()
+  // Removing a damaged package from the mount must not make it look uninstalled
+  // to a subsequent ensure or runtime upgrade in the same Controller session.
+  private readonly rejected = new Set<string>()
   private readonly shutdown = new AbortController()
 
   constructor(
@@ -146,7 +149,7 @@ export class AgentPackages {
     await ownedDirectory(path.dirname(directory), 0o700)
     await ownedDirectory(directory, 0o755)
     // A resumed Worker sees every directory in this mount, even before the first probe.
-    await this.installed(runtime)
+    await Promise.all(PACKAGED_AGENT_KINDS.map(kind => this.present(runtime, kind, true)))
   }
 
   private verifyManifest(runtime: AgentRuntimeVersion, text: string) {
@@ -162,37 +165,53 @@ export class AgentPackages {
     return manifest.files[packageArchitecture(this.arch)]
   }
 
-  private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness): Promise<boolean> {
+  private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness, opening = false): Promise<boolean> {
     const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
     const directory = safeChildPath(root, kind)
-    try {
-      await lstat(directory)
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) return false
+    if (opening) this.rejected.delete(directory)
+    if (this.rejected.has(directory)) throw new InvalidRuntimeSignature("Rejected Agent package")
+    const entry = await lstat(directory).catch((error: unknown) => {
+      if (isNodeError(error, "ENOENT")) return null
       throw error
-    }
+    })
+    if (!entry) return false
     try {
+      if (!entry.isDirectory()) throw new InvalidRuntimeSignature("Invalid Agent package directory")
       const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
-      if (record && this.verifyManifest(runtime, record)[kind]) {
-        await assertEntry(directory, kind)
-        return true
-      }
+      if (!record) throw new InvalidRuntimeSignature("Missing Agent package receipt")
+      if (!this.verifyManifest(runtime, record)[kind]) throw new IncompatibleRuntime("Missing Agent package")
+      await assertEntry(directory, kind)
+      return true
     } catch (error) {
       if (!(error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature ||
           error instanceof SyntaxError || error instanceof z.ZodError || error instanceof IdentityOwnedFileBoundaryError ||
           isNodeError(error, "ENOENT") || isNodeError(error, "ELOOP") || isNodeError(error, "ENOTDIR") ||
           isNodeError(error, "EACCES"))) throw error
+      // Keep rejected files outside the Worker mount. A failed move must block the probe.
+      const rejected = [".rejected", path.basename(root), kind, randomUUID()].join("-")
+      await rename(directory, path.join(path.dirname(root), rejected))
+      if (opening) return false
+      this.rejected.add(directory)
+      if (error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature) throw error
+      throw new InvalidRuntimeSignature("Invalid Agent package", { cause: error })
     }
-    // Keep rejected files outside the Worker mount. A failed move must block the probe.
-    const rejected = [".rejected", path.basename(root), kind, randomUUID()].join("-")
-    await rename(directory, path.join(path.dirname(root), rejected))
-    return false
   }
 
-  async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
-    const results = await Promise.all(PACKAGED_AGENT_KINDS.map(async kind =>
-      await this.present(runtime, kind) ? kind : undefined,
-    ))
+  async installed(runtime: AgentRuntimeVersion, options?: {
+    only?: AiHarnessKind
+    onInvalid: (kind: PackagedAiHarness) => void
+  }): Promise<AiHarnessKind[]> {
+    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind => {
+      if (options?.only && options.only !== kind) return
+      try {
+        return await this.present(runtime, kind) ? kind : undefined
+      } catch (error) {
+        // Discovery may omit a broken package. Cutover must account for every installed Agent.
+        if (!options || !(error instanceof InvalidRuntimeSignature || error instanceof IncompatibleRuntime)) throw error
+        options.onInvalid(kind)
+        return
+      }
+    }))
     return results.filter(kind => kind !== undefined)
   }
 

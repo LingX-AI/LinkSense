@@ -792,7 +792,7 @@ export class HarnessSupervisor {
     sessionId: string,
     start?: Parameters<DurableAiSdkAgent["readStream"]>[0]["start"],
     abortSignal?: AbortSignal,
-  ) {
+  ): ReturnType<DurableAiSdkAgent["readStream"]> {
     const { agent, session } = this.requireSession(sessionId);
     return agent.readStream({
       session,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import dayjs from "dayjs";
 import { z } from "zod";
 import {
+  PUBLIC_KNOWLEDGE_AI_HARNESS,
   publicKnowledgeSettingsSchema,
   publicKnowledgeSaveInputSchema,
   publicKnowledgeManagementSchema,
@@ -203,7 +204,7 @@ export class PublicKnowledgeService {
       settings.model,
       settings.reasoning_effort,
       keepsSelection ? "persisted" : "requested",
-      "codex",
+      PUBLIC_KNOWLEDGE_AI_HARNESS,
     );
     if (!this.deps.knowledge || !this.deps.retrieve)
       throw new AppError("KNOWLEDGE_PROCESSING_UNAVAILABLE");
@@ -945,7 +946,7 @@ export class PublicKnowledgeService {
         definition.model,
         definition.reasoningEffort,
         "persisted",
-        "codex",
+        PUBLIC_KNOWLEDGE_AI_HARNESS,
       );
       const history = await prisma.publicKnowledgeTurn.findMany({
         where: { conversationId, status: "completed" },

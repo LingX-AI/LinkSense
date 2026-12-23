@@ -279,7 +279,7 @@ function readRequiredFrontMatterField(
   field: "title" | "description",
   relativePath: string,
 ): string {
-  const frontMatter = /^---\n([\s\S]*?)\n---(?:\n|$)/u.exec(source)?.[1]
+  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source)?.[1]
   const match = frontMatter
     ? new RegExp(`^${field}:\\s*(.+)$`, "mu").exec(frontMatter)?.[1]
     : undefined

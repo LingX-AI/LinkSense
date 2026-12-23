@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -14,7 +15,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { coreToolEndpoints, coreToolEnvironment, issueCoreToolTokens } from "../src/core-tool-authorization.js";
+import { fileServiceCoreMcpModule } from "../src/mcp/core-services/file-service.js";
 
 const children: ChildProcessWithoutNullStreams[] = [];
 const servers: Server[] = [];
@@ -36,6 +39,46 @@ afterEach(async () => {
 });
 
 describe("LinkSense Core MCP subprocess", () => {
+  it("registers regular Windows host artifacts without POSIX identities but rejects linked files", async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), "linksense-artifacts-"));
+    roots.push(workspaceRoot);
+    await mkdir(join(workspaceRoot, "generated"));
+    const file = join(workspaceRoot, "generated", "report.txt");
+    await writeFile(file, "report");
+    const conversationId = "01900000-0000-7000-8000-000000000001";
+    const request = vi.fn(async () => Response.json({
+      success: true, artifact_id: conversationId, file_id: conversationId,
+      display_name: "report.txt", download_card_event_id: conversationId,
+    }));
+    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("process", Object.create(process, {
+      platform: { value: "win32" }, getuid: { value: undefined }, getgid: { value: undefined },
+      env: { value: { NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+    }));
+    try {
+      const environment = coreToolEnvironment({
+        conversationId, collaborationMode: "default", tokens: issueCoreToolTokens(),
+        endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+        knowledgeSearchTimeoutMs: 1_000,
+      });
+      // The stdio subprocess only inherits the explicitly forwarded settings.
+      vi.stubGlobal("process", Object.create(process, { env: { value: environment } }));
+      const register = () => fileServiceCoreMcpModule.create({ environment, workspaceRoot }).callTool({
+        toolName: "register_artifact", signal: new AbortController().signal,
+        argumentsValue: { workspace_relative_path: "generated/report.txt", display_name: "report.txt" },
+      });
+      expect((await register()).isError).toBe(false);
+      environment.NODE_ENV = "production";
+      expect((await register()).isError).toBe(true);
+      environment.NODE_ENV = "development";
+      await link(file, join(workspaceRoot, "alias"));
+      expect((await register()).isError).toBe(true);
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("accepts MCP request metadata and forwards register_artifact over HTTP", async () => {
     let receivedBody: unknown;
     let receivedAuthorization: string | undefined;

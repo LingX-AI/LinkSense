@@ -11,6 +11,7 @@ import {
 import path from "node:path"
 
 import { workspacePermissionPolicy } from "@linksense/shared"
+import { syncDirectory } from "./filesystem.js"
 
 export class SharedWorkspaceBoundaryError extends Error {
   constructor(message: string) {
@@ -119,15 +120,6 @@ export async function removeSharedWorkspaceFile(
     )
   }
   await rm(target, { force: true })
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, "r")
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
 }
 
 function isNodeError(

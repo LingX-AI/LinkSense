@@ -165,7 +165,7 @@ describe.each(["zh-CN", "en-US"])(
   }
 )
 
-it.each(["pi", "dsh"] as const)(
+it.each(["pi", "dsh", "claude", "ai-sdk"] as const)(
   "opens chat creation by keyboard and keeps the Codex-only Web app action gated for %s",
   async (harness) => {
     await i18n.changeLanguage("en-US")
@@ -199,6 +199,11 @@ it.each(["pi", "dsh"] as const)(
         name: i18n.t("applications.creation.publicSiteTitle"),
       })
     ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("button", {
+        name: i18n.t("publicKnowledge.title"),
+      })
+    ).toBeVisible()
     expect(
       within(dialog).getByRole("button", {
         name: i18n.t("applications.createStandardApp"),

@@ -4458,7 +4458,7 @@ export const zhCN = {
       verifying: "正在校验 {{harness}}…",
       title: "默认 Agent",
       description:
-        "新建的普通任务会使用此处选择的 Agent。已有任务继续使用原来的 Agent。",
+        "新任务（包括应用任务、应用开发、自动化和旁聊）使用此处选择的 Agent。已有任务继续使用原来的 Agent。",
       current: "当前默认 Agent",
       currentChoice: "当前使用的默认 Agent。",
       choose: "选择 Agent",

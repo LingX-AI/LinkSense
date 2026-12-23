@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createWorkspaceSandbox } from "../src/workspace-sandbox.js";
+import { createWorkspaceSandbox, gitBashPath, nativeWindowsPath } from "../src/workspace-sandbox.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -19,6 +19,29 @@ async function fixture() {
 }
 
 describe("createWorkspaceSandbox", () => {
+  it("round trips Windows paths through the harness POSIX workspace without shell interpolation", () => {
+    const folder = "D:\\Link Sense\\项目 (1)\\$data";
+    expect(gitBashPath(folder)).toBe("/d/Link Sense/项目 (1)/$data");
+    expect(nativeWindowsPath(gitBashPath(folder))).toBe(folder);
+    expect(nativeWindowsPath("notes/file")).toBe("notes/file");
+    expect(nativeWindowsPath("C:\\home")).toBe("C:\\home");
+    expect(gitBashPath("C:/dev/home")).toBe("/c/dev/home");
+  });
+
+  it("shares the harness HOME and working directory between Bash and native file operations", async () => {
+    const { root } = await fixture();
+    const home = join(root, "session home");
+    const sandbox = createWorkspaceSandbox(root, "Workspace", "session", { processEnvironment: { HOME: home } });
+    const result = await sandbox.run({
+      command: 'mkdir -p "$HOME" && printf "%s" "$HOME"',
+      workingDirectory: sandbox.defaultWorkingDirectory,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toMatch(/^\//u);
+    await sandbox.writeTextFile({ path: `${result.stdout}/marker`, content: "ready" });
+    expect(await readFile(join(home, "marker"), "utf8")).toBe("ready");
+  });
+
   it("writes, reads, inspects, and deletes files relative to the workspace", async () => {
     const { root, sandbox } = await fixture();
 

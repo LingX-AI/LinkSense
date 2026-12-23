@@ -5,6 +5,7 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import {
   agentRuntimeStatusSchema,
+  agentRuntimeVersionSchema,
   agentPackageProgressSchema,
   prepareAgentPackageSchema,
   type AgentPackageProgress,
@@ -81,6 +82,7 @@ const runnerDurableHarnessHealthSchema = z.discriminatedUnion("status", [
 const runnerHealthSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
   durable_harness: runnerDurableHarnessHealthSchema.optional(),
+  runtime_version: agentRuntimeVersionSchema.optional(),
   ai_harness: aiHarnessKindSchema.optional(),
   available_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
   downloadable_ai_harnesses: z.array(aiHarnessKindSchema).optional(),
@@ -889,14 +891,15 @@ export class RunnerClient {
     }).then((result) => runnerMcpStdioProbeResultSchema.parse(result));
   }
 
-  health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean } = {}) {
+  health(options: { includeResourceUsage?: boolean; includeAiHarnesses?: boolean; aiHarness?: AiHarnessKind } = {}) {
     const query = new URLSearchParams();
     if (options.includeResourceUsage !== false) query.set("include_resource_usage", "true");
     if (options.includeAiHarnesses) query.set("include_ai_harnesses", "true");
+    if (options.aiHarness) query.set("ai_harness", options.aiHarness);
     const pathname = query.size ? `/health/ready?${query}` : "/health/ready";
     return this.request<unknown>(pathname, "GET", undefined, {
       acceptErrorResponse: true,
-      ...(options.includeAiHarnesses ? { coldStart: true } : {}),
+      ...(options.includeAiHarnesses || options.aiHarness ? { coldStart: true } : {}),
     }).then((result) => runnerHealthSchema.parse(result));
   }
 

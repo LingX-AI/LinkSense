@@ -604,11 +604,22 @@ describe("RunnerClient model catalog", () => {
       codex_app_server: { ...componentHealth(), cached: true }, running_turns: 0, app_server_processes: 0,
       concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION, disk_usage,
+      durable_harness: { status: "ready", deploymentId: "harness-v1", agentIds: ["linksense-ai-sdk-v1"] },
+      runtime_version: {
+        version: "1.2.3",
+        components: {
+          specification: "2.0", agUi: "1.0",
+          adapters: { codex: "1.0", pi: "1.0", dsh: "1.0" },
+          runtimes: { codex: "1.0", pi: "1.0", dsh: "1.0" },
+        },
+      },
     };
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(health))
       .mockResolvedValueOnce(jsonResponse({ ...health, disk_usage: { ...disk_usage, path: "/private/data" } }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({ disk_usage });
+    await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({
+      disk_usage, runtime_version: health.runtime_version, durable_harness: health.durable_harness,
+    });
     await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
   });
 
@@ -705,6 +716,7 @@ describe("RunnerClient model catalog", () => {
     { includeResourceUsage: true },
     { includeResourceUsage: false },
     { includeResourceUsage: false, includeAiHarnesses: true },
+    { includeResourceUsage: false, aiHarness: "pi" as const },
   ])("requests only enabled readiness checks (%o)", async (options) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
       status: "available",
@@ -724,6 +736,7 @@ describe("RunnerClient model catalog", () => {
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
     expect(url.searchParams.get("include_resource_usage")).toBe(options.includeResourceUsage ? "true" : null);
     expect(url.searchParams.get("include_ai_harnesses")).toBe(options.includeAiHarnesses ? "true" : null);
+    expect(url.searchParams.get("ai_harness")).toBe(options.aiHarness ?? null);
   });
 
   it("accepts the development runner instance identifier and measured CPU quota usage", async () => {

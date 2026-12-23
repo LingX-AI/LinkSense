@@ -239,7 +239,7 @@ export const adminMessages = {
       verifying: "Verificando {{harness}}…",
       title: "Agente predeterminado",
       description:
-        "Las nuevas tareas normales usan el agente elegido aquí. Las tareas existentes conservan su agente original.",
+        "Las nuevas tareas, incluidas las de aplicaciones, el desarrollo de aplicaciones, las automatizaciones y los chats laterales, usan el agente elegido aquí. Las tareas existentes conservan su agente original.",
       current: "Agente predeterminado actual",
       currentChoice: "Este es el agente predeterminado actual.",
       choose: "Elige un agente",

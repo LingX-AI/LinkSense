@@ -15,7 +15,7 @@
   "packageManager": "pnpm@12.25.1",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "dev:host": "LINKSENSE_ENV_FILE=.env.host node scripts/dev-host.mjs",
+    "dev:host": "node scripts/dev-host.mjs",
     "dev:dependencies": "node scripts/dev-dependencies.mjs",
     "dev:host:cleanup": "node scripts/dev-host.mjs --cleanup",
     "dev:apps": "pnpm --parallel --stream --filter @linksense/api --filter @linksense/runner --filter @linksense/web dev",

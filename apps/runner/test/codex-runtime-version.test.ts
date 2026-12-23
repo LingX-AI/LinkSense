@@ -70,14 +70,16 @@ describe("the repository-pinned Codex runtime", () => {
       stdout: `codex-cli ${runtimeVersion.version}\n`,
     });
 
+    const environment = { HOME: "/isolated", PATH: "/usr/bin:/bin" };
     await assertCodexRuntimeVersion({
       command: "/managed/codex",
       processIdentity: { uid: 1001, gid: 1000 },
+      environment,
     }, run);
 
     expect(run).toHaveBeenCalledExactlyOnceWith("/usr/bin/setpriv", [
       "--reuid=1001", "--regid=1000", "--keep-groups", "--bounding-set=-all",
       "--inh-caps=-all", "--ambient-caps=-all", "--", "/managed/codex", "--version",
-    ], { encoding: "utf8", timeout: 10_000, maxBuffer: 4096 });
+    ], { encoding: "utf8", timeout: 10_000, maxBuffer: 4096, env: environment });
   });
 });

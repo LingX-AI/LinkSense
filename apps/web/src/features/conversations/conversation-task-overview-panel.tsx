@@ -3,7 +3,12 @@ import type { VirtualElement } from "@floating-ui/react-dom"
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
-import { modelAutoCompactTokenLimitFor, type AiHarnessKind } from "@linksense/shared"
+import {
+  aiHarnessCapabilities,
+  DEFAULT_AI_HARNESS,
+  modelAutoCompactTokenLimitFor,
+  type AiHarnessKind,
+} from "@linksense/shared"
 
 import type {
   ConversationEvent,
@@ -86,7 +91,7 @@ export function ConversationTaskOverviewPanel({
   contextBreakdown: providedContextBreakdown,
   changedFileCount,
   compactAvailable = false,
-  harness = "codex",
+  harness = DEFAULT_AI_HARNESS,
   compacting = false,
   onCompact,
   onDownload,
@@ -155,9 +160,9 @@ export function ConversationTaskOverviewPanel({
       ? Math.round((usedTokens / totalTokens) * 100)
       : null
   const autoCompactLimit =
-    harness !== "codex" || totalTokens === null
-      ? null
-      : modelAutoCompactTokenLimitFor(totalTokens)
+    harness && aiHarnessCapabilities(harness).nativeAppServer && totalTokens !== null
+      ? modelAutoCompactTokenLimitFor(totalTokens)
+      : null
   const untilAutoCompact =
     autoCompactLimit === null || usedTokens === null
       ? null

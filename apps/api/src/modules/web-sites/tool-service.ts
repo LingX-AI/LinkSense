@@ -20,6 +20,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
 import { translateBackend } from "../../lib/i18n.js";
 import { normalizeLocale } from "../../lib/locale.js";
+import { assertWebSiteToolHarness } from "./repository.js";
 import { webSiteCursorSchema, withUrl, type WebSiteService } from "./service.js";
 
 type ToolPrisma = Pick<PrismaClient, "user" | "conversation" | "conversationTurn">;
@@ -142,7 +143,7 @@ export class WebSiteToolService {
       this.prisma.user.findFirst({ where: { id: ownerId, status: "active" }, select: { preferredLocale: true } }),
       this.prisma.conversation.findFirst({
         where: { id: conversationId, ownerId, archiveStatus: "active", applicationId: null },
-        select: { id: true },
+        select: { aiHarness: true },
       }),
       this.prisma.conversationTurn.findFirst({
         where: { id: turnId, conversationId, submittedBy: ownerId, status: "running", collaborationMode: "default", interruptRequestedAt: null },
@@ -150,6 +151,7 @@ export class WebSiteToolService {
       }),
     ]);
     if (!user || !conversation || !turn) throw new AppError("FORBIDDEN");
+    assertWebSiteToolHarness(conversation.aiHarness);
     return normalizeLocale(user.preferredLocale) ?? "zh-CN";
   }
 

@@ -26,7 +26,12 @@ import {
   type HarnessTurn,
   type SessionInput,
 } from "./harness-v2-session.js";
-import { createWorkspaceSandbox, maxCodexReadableFileBytes, readBoundedSandboxFile } from "./workspace-sandbox.js";
+import {
+  createWorkspaceSandbox,
+  maxCodexReadableFileBytes,
+  nativeWindowsPath,
+  readBoundedSandboxFile,
+} from "./workspace-sandbox.js";
 
 export type CodexSessionInput = SessionInput & {
   instructions?: string;
@@ -87,7 +92,7 @@ async function createCodexFileReader(
     ...sandbox,
     async readTextFile({ path, abortSignal }) {
       abortSignal?.throwIfAborted();
-      const absolute = resolve(workspace, path);
+      const absolute = resolve(workspace, process.platform === "win32" ? nativeWindowsPath(path) : path);
       const fromWorkspace = relative(workspace, absolute);
       let target = attachments.get(absolute);
       if (!target && isWithinRoot(fromWorkspace)) target = resolve(realWorkspace, fromWorkspace);

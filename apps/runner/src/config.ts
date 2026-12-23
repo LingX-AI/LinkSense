@@ -81,7 +81,7 @@ const runnerConfigSchema = z
     NODE_ENV: z
       .enum(["development", "test", "production"])
       .default("development"),
-    CODEX_BIN: z.string().trim().min(1).default("codex"),
+    CODEX_BIN: z.string().trim().transform(value => value || "codex").default("codex"),
     LINKSENSE_RUNNER_MODE: z
       .enum(["controller", "worker", "standalone"])
       .default("standalone"),

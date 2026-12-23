@@ -228,7 +228,7 @@ export const admin = {
     verifying: "Vérification de {{harness}}…",
     title: "Agent par défaut",
     description:
-      "Les nouvelles tâches ordinaires utilisent l’agent choisi ici. Les tâches existantes conservent leur agent d’origine.",
+      "Les nouvelles tâches utilisent l’agent choisi ici, y compris les tâches d’application, le développement d’applications, les automatisations et les discussions parallèles. Les tâches existantes conservent leur agent d’origine.",
     current: "Agent par défaut actuel",
     currentChoice: "C’est l’agent par défaut actuel.",
     choose: "Choisir un agent",
