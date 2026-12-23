@@ -50,12 +50,14 @@ import { DurableTurnProjector } from "../harness/durable-projection.js";
 import { completedHarnessPlan } from "../harness/task-mode.js";
 import { durableTurnRequestFingerprint } from "../harness/durable-request-fingerprint.js";
 import { HttpRunnerEventSink } from "../event-sink.js";
-import { WorkspaceManager } from "../workspace/workspace-manager.js";
+import { WorkspaceBoundaryError, WorkspaceManager, WorkspaceOwnerMismatchError, assertTaskDirectoryParents } from "../workspace/workspace-manager.js";
+import { RuntimeCleanupError } from "../runtime-cleanup.js";
 import { HarnessBindingClientError, HarnessBindingHttpClient } from "../harness/binding-client.js";
 import { writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
 import { HarnessSupervisorUnavailableError } from "./harness-supervisor.js";
 import type { HarnessSupervisor } from "./harness-supervisor.js";
 import type { WorkerManager } from "./worker-manager.js";
+import type { WorkerHttpResponse } from "./worker-http-client.js";
 import type { WorkerRequestTrace } from "./worker-lifecycle.js";
 import { ownerWorkerSecret } from "./storage-key.js";
 
@@ -246,6 +248,46 @@ class DurableStartInterruptedError extends Error {
   }
 }
 
+// Upstream errors may put response data into both message and name.
+function errorClass(error: unknown): string {
+  return [
+    HarnessBindingClientError, DurableWorkerRequestError, DurableHttpError,
+    HarnessSupervisorUnavailableError, z.ZodError, TypeError, Error,
+  ].find((known) => error instanceof known)?.name ?? "unknown";
+}
+
+function permanentRecoveryFailure(error: unknown): boolean {
+  if (error instanceof DurableHttpError) return error.errorCode === "RUNNER_RUNTIME_GENERATION_MISMATCH";
+  if (error instanceof HarnessBindingClientError) {
+    // API CONFLICT can mean a stale lease, so re-claim before drawing conclusions.
+    return (error.statusCode === 403 && error.errorCode === "FORBIDDEN") ||
+      (error.statusCode === 404 && error.errorCode === "CONVERSATION_NOT_FOUND");
+  }
+  if (!(error instanceof DurableWorkerRequestError)) return false;
+  const body = z.object({ error_code: z.string() }).safeParse(error.responseBody);
+  if (!body.success) return false;
+  const code = body.data.error_code;
+  // Fenced and malformed Worker responses provide no terminal evidence.
+  return (error.statusCode === 400 && code === "RUNNER_TURN_START_INVALID") ||
+    (error.statusCode === 409 && [
+      RUNNER_HARNESS_MISMATCH, "RUNNER_RUNTIME_GENERATION_MISMATCH", "RUNNER_START_OPERATION_CONFLICT",
+    ].includes(code));
+}
+
+async function waitForRuntimeStop(work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new RuntimeCleanupError("stop_runtime", "CLEANUP_RUNTIME_STATE_UNCERTAIN")), 5_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function attachmentPathsFingerprint(paths: readonly string[]): string | undefined {
   return paths.length ? createHash("sha256").update(JSON.stringify(paths)).digest("hex") : undefined;
 }
@@ -330,7 +372,7 @@ export class DurableTurnController {
       if (this.closed || !this.getSupervisor()) return;
       void this.recoverPendingTurns().catch((error: unknown) => {
         this.logger.warn(
-          { errorClass: error instanceof Error ? error.name : "unknown" },
+          { errorClass: errorClass(error) },
           "durable controller recovery scan failed",
         );
       });
@@ -361,7 +403,7 @@ export class DurableTurnController {
         return null;
       }
       this.logger.warn(
-        { conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+        { conversationId, errorClass: errorClass(error) },
         "durable launch record is unavailable",
       );
       throw error;
@@ -433,7 +475,7 @@ export class DurableTurnController {
         } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
             this.logger.warn(
-              { conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+              { conversationId, errorClass: errorClass(error) },
               "durable controller metadata is unavailable",
             );
           }
@@ -447,7 +489,7 @@ export class DurableTurnController {
         await this.eventSink.restore();
       } catch (error) {
         this.logger.warn(
-          { errorClass: error instanceof Error ? error.name : "unknown" },
+          { errorClass: errorClass(error) },
           "durable controller outbox restoration failed",
         );
       }
@@ -729,7 +771,7 @@ export class DurableTurnController {
         return errorResponse(error.statusCode, error.errorCode);
       }
       this.logger.error(
-        { conversationId: ctx.conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+        { conversationId: ctx.conversationId, errorClass: errorClass(error) },
         "durable turn start state preparation failed",
       );
       return errorResponse(503, "RUNNER_START_OPERATION_UNAVAILABLE");
@@ -960,7 +1002,7 @@ export class DurableTurnController {
           {
             conversationId: ctx.conversationId,
             projectionTurnId: body.projectionTurnId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
           "durable submission binding update failed",
         );
@@ -1037,7 +1079,7 @@ export class DurableTurnController {
         this.logger.error(
           {
             conversationId: activeTurn.projectionTurnId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
           "durable turn projection crashed",
         );
@@ -1110,8 +1152,7 @@ export class DurableTurnController {
         {
           conversationId: ctx.conversationId,
           projectionTurnId: body.projectionTurnId,
-          errorClass: error instanceof Error ? error.name : "unknown",
-          err: error,
+          errorClass: errorClass(error),
         },
         "durable turn start failed",
       );
@@ -1160,7 +1201,7 @@ export class DurableTurnController {
           {
             conversationId: ctx.conversationId,
             projectionTurnId: body.projectionTurnId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
           "durable failed-start binding cleanup failed",
         );
@@ -1197,7 +1238,7 @@ export class DurableTurnController {
           {
             conversationId: ctx.conversationId,
             projectionTurnId: body.projectionTurnId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
           "durable failed-start operation cleanup failed",
         );
@@ -1276,7 +1317,7 @@ export class DurableTurnController {
         {
           conversationId: ctx.conversationId,
           projectionTurnId,
-          errorClass: error instanceof Error ? error.name : "unknown",
+          errorClass: errorClass(error),
         },
         "durable worker turn release failed",
       );
@@ -1302,15 +1343,13 @@ export class DurableTurnController {
     const supervisor = this.getSupervisor();
     const planning = turn.collaborationMode === "plan";
     const structured = planning || turn.goal;
-    let status: "completed" | "interrupted" | "failed" =
-      turn.interrupted ? "interrupted" : "completed";
+    let status: "completed" | "interrupted" | "failed" | undefined;
     let fullText = "";
-    let streamError: unknown;
     try {
       if (!supervisor) throw new Error("durable supervisor is unavailable");
       if (turn.interrupted) {
         await this.writeProjection(() => projector.complete(null, "interrupted"));
-        if (!this.closed) await this.finalizeTurn(turn, "interrupted");
+        if (!this.closed && projector.terminalStatus) await this.finalizeTurn(turn, projector.terminalStatus);
         return;
       }
       const stream = await supervisor.readStream(turn.sessionId, {
@@ -1319,85 +1358,61 @@ export class DurableTurnController {
       }, turn.cancellation.signal);
       if (this.closed) return;
       const drive = supervisor.drive(turn.sessionId, turn.cancellation.signal)
-        .then(() => undefined, (error: unknown) => ({ error }));
-      let driveError: unknown;
+        .then(() => true, () => false);
+      let streamFailed = false;
       try {
-        for await (const rawPart of stream.fullStream) {
+        for await (const part of stream.fullStream) {
           if (this.closed) return;
-          const part = rawPart as {
-            type?: unknown;
-            text?: unknown;
-            toolCallId?: unknown;
-            toolName?: unknown;
-            error?: unknown;
-            finishReason?: unknown;
-          };
-          const type = String(part.type ?? "");
-          if (type === "text-delta") {
-            const delta = typeof part.text === "string" ? part.text : "";
-            if (delta.length > 0) {
-              fullText += delta;
-              if (!structured) await this.writeProjection(() => projector.pushText(fullText));
+          if (part.type === "text-delta" && !structured) {
+            fullText += part.text;
+            // Replayed output can diverge after a crash. Never append a different prefix.
+            if (fullText.startsWith(projector.confirmedText)) {
+              await this.writeProjection(() => projector.pushText(fullText));
             }
-          } else if (type === "tool-call") {
-            if (structured) fullText = "";
-            await this.writeProjection(() => projector.toolStarted(
-              String(part.toolCallId ?? ""),
-              String(part.toolName ?? "tool"),
-            ));
+          } else if (part.type === "tool-call") {
+            await this.writeProjection(() => projector.toolStarted(part.toolCallId, part.toolName));
           } else if (
-            type === "tool-result" || type === "tool-error" || type === "tool-output-denied"
+            part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
-            await this.writeProjection(() => projector.toolCompleted(
-              String(part.toolCallId ?? ""),
-              String(part.toolName ?? "tool"),
-            ));
-          } else if (type === "error") {
-            streamError = part.error ?? new Error("durable harness stream error");
-            status = turn.interrupted ? "interrupted" : "failed";
+            await this.writeProjection(() => projector.toolCompleted(part.toolCallId, part.toolName));
+          } else if (part.type === "error") {
+            streamFailed = true;
             turn.cancellation.abort();
-          } else if (type === "finish") {
-            if (part.finishReason === "error" || part.finishReason === "content-filter") {
-              status = turn.interrupted ? "interrupted" : "failed";
-            }
+          } else if (part.type === "finish") {
+            status = part.finishReason === "stop" || (part.finishReason === "length" && !structured)
+              ? "completed" : "failed";
           }
         }
-      } catch (error) {
-        streamError = error;
-        status = turn.interrupted ? "interrupted" : "failed";
+      } catch {
+        streamFailed = true;
         turn.cancellation.abort();
       }
       if (this.closed) return;
-      const failedDrive = await drive;
+      const driveSucceeded = await drive;
       if (this.closed) return;
-      if (failedDrive) {
-        driveError = failedDrive.error;
-        status = turn.interrupted ? "interrupted" : "failed";
-      }
-      if (streamError || driveError) {
+      if (streamFailed || !driveSucceeded) {
+        status = "failed";
         this.logger.warn(
           {
             sessionId: turn.sessionId,
             projectionTurnId: turn.projectionTurnId,
-            errorClass: streamError instanceof Error
-              ? streamError.name
-              : driveError instanceof Error
-                ? driveError.name
-                : "unknown",
-            err: streamError ?? driveError,
+            stage: streamFailed ? "stream" : "drive",
           },
           "durable turn stream ended with an error",
         );
       }
       if (turn.interrupted) status = "interrupted";
-      let finalText = fullText;
-      if (finalText.length === 0) {
-        try {
-          finalText = await stream.text;
-        } catch {
-          finalText = "";
-        }
+      if (!status) {
+        // A skipped drive or a reader ending before finish proves nothing about
+        // the submission. Let recovery reattach without submitting another prompt.
+        this.active.delete(turn.conversationId);
+        turn.resolveDone();
+        return;
       }
+      // fullStream may include drafts withdrawn during SDK recovery.
+      let finalText = status === "completed" ? await stream.text : "";
+      if (this.closed) return;
+      if (turn.interrupted) status = "interrupted";
       let goalOutcome: HarnessGoalOutcome | undefined;
       if (status === "completed") {
         if (planning) finalText = completedHarnessPlan(finalText);
@@ -1410,9 +1425,10 @@ export class DurableTurnController {
           throw new Error("Harness final response is required");
         }
       }
+      const terminalStatus = status;
       const terminal = await this.writeProjection(() => projector.complete(
-        finalText.length > 0 && (!structured || status === "completed") ? finalText : null,
-        status,
+        finalText || projector.confirmedText ? finalText : null,
+        terminalStatus,
         { streamText: !structured, goalOutcome },
       ));
       if (!terminal) {
@@ -1428,19 +1444,18 @@ export class DurableTurnController {
         {
           sessionId: turn.sessionId,
           projectionTurnId: turn.projectionTurnId,
-          errorClass: error instanceof Error ? error.name : "unknown",
+          errorClass: errorClass(error),
         },
         "durable turn execution failed",
       );
       try {
-        await this.writeProjection(() => projector.complete(
-          fullText.length > 0 && !structured ? fullText : null, status,
-        ));
+        const terminalStatus = status;
+        await this.writeProjection(() => projector.complete(null, terminalStatus));
       } catch (projectorError) {
         this.logger.warn(
           {
             conversationId: turn.conversationId,
-            errorClass: projectorError instanceof Error ? projectorError.name : "unknown",
+            errorClass: errorClass(projectorError),
           },
           "durable failure projection failed",
         );
@@ -1484,7 +1499,7 @@ export class DurableTurnController {
       });
     } catch (error) {
       this.logger.warn(
-        { projectionTurnId: turn.projectionTurnId, errorClass: error instanceof Error ? error.name : "unknown" },
+        { projectionTurnId: turn.projectionTurnId, errorClass: errorClass(error) },
         "durable terminal binding update failed",
       );
     } finally {
@@ -1578,10 +1593,35 @@ export class DurableTurnController {
         return errorResponse(error.statusCode, error.errorCode);
       }
       this.logger.error(
-        { conversationId: ctx.conversationId, errorClass: error instanceof Error ? error.name : "unknown" },
+        { conversationId: ctx.conversationId, errorClass: errorClass(error) },
         "durable start operation seal failed",
       );
       return errorResponse(503, "RUNNER_START_OPERATION_SEAL_UNAVAILABLE");
+    }
+  }
+
+  /** Interrupt and runtime cleanup share one cancellation, even when an ACK is slow. */
+  private async submitCancellation(active: ActiveDurableTurn): Promise<void> {
+    if (active.cancelState === "requested" || active.cancelState === "submitted") return;
+    const supervisor = this.getSupervisor();
+    if (!supervisor) {
+      active.cancelState = "failed";
+      return;
+    }
+    active.cancelState = "requested";
+    try {
+      const result = await supervisor.cancel(active.sessionId);
+      active.cancelState = "submitted";
+      this.logger.info(
+        { sessionId: active.sessionId, cancelSubmissionId: result.submissionId },
+        "durable interrupt cancel submitted",
+      );
+    } catch (error) {
+      active.cancelState = "failed";
+      this.logger.warn(
+        { sessionId: active.sessionId, errorClass: errorClass(error) },
+        "durable interrupt cancel failed",
+      );
     }
   }
 
@@ -1613,36 +1653,8 @@ export class DurableTurnController {
         active.interrupted = true;
         await this.operations.requestInterrupt(ctx.conversationId, projectionTurnId);
         active.cancellation.abort();
-        // Phase 1 acknowledges the stop request; phase 2 submits and confirms
-        // the provider cancellation exactly once. A retry only re-submits when
-        // the prior submission explicitly failed, never duplicating a stop.
-        if (active.cancelState === "none" || active.cancelState === "failed") {
-          active.cancelState = "requested";
-          const supervisor = this.getSupervisor();
-          if (supervisor) {
-            void supervisor
-              .cancel(active.sessionId)
-              .then(async (result) => {
-                active.cancelState = "submitted";
-                this.logger.info(
-                  {
-                    sessionId: active.sessionId,
-                    cancelSubmissionId: result.submissionId,
-                  },
-                  "durable interrupt cancel submitted",
-                );
-              })
-              .catch((error: unknown) => {
-                active.cancelState = "failed";
-                this.logger.warn(
-                  { sessionId: active.sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
-                  "durable interrupt cancel failed",
-                );
-              });
-          } else {
-            active.cancelState = "failed";
-          }
-        }
+        // The interrupt route acknowledges phase 1 without waiting for the provider.
+        void this.submitCancellation(active);
         return "requested" as const;
       }
       if (await this.hasRecoverableLaunch(ctx.conversationId, projectionTurnId)) {
@@ -1711,21 +1723,7 @@ export class DurableTurnController {
     if (body.harness !== ctx.harness) {
       return errorResponse(409, "RUNNER_HARNESS_MISMATCH");
     }
-    const active = this.active.get(ctx.conversationId);
-    if (
-      !active ||
-      active.projectionTurnId !== body.projectionTurnId ||
-      active.harness !== body.harness ||
-      active.ownerId !== body.ownerId ||
-      active.finishing ||
-      active.interrupted
-    ) {
-      return null;
-    }
-    if (active.collaborationMode === "plan" || active.goal ||
-        active.harness === "claude" || active.harness === "dsh") {
-      return errorResponse(409, "AI_HARNESS_UNSUPPORTED");
-    }
+    if (body.ownerId !== ctx.ownerId) return errorResponse(403, "RUNNER_OWNER_MISMATCH");
     const inputFingerprint = createHash("sha256").update(body.text).digest("hex");
     let state: AlternativeSteerOperationState;
     try {
@@ -1734,6 +1732,8 @@ export class DurableTurnController {
         const previous = await this.steers.readAlternative(ctx.conversationId, body.operationId);
         if (previous) {
           if (
+            previous.ownerId !== ctx.ownerId ||
+            previous.harness !== body.harness ||
             previous.projectionTurnId !== body.projectionTurnId ||
             previous.inputFingerprint !== inputFingerprint
           ) {
@@ -1752,6 +1752,10 @@ export class DurableTurnController {
         ) {
           return null;
         }
+        if (current.collaborationMode === "plan" || current.goal ||
+            current.harness === "claude" || current.harness === "dsh") {
+          throw new DurableHttpError(409, "AI_HARNESS_UNSUPPORTED");
+        }
         const starting = await this.steers.createStarting({
           harness: body.harness,
           operationId: body.operationId,
@@ -1762,7 +1766,7 @@ export class DurableTurnController {
           runtimeGeneration: current.runtimeGeneration,
         });
         if (!starting) throw new DurableHttpError(409, "RUNNER_STEER_OPERATION_CONFLICT");
-        return { state: starting, created: true as const };
+        return { state: starting, sessionId: current.sessionId, created: true as const };
       });
       if (created === null) return null;
       if (!created.created) {
@@ -1778,7 +1782,7 @@ export class DurableTurnController {
         return { statusCode: 200, body: projectSteerOperation(failed) };
       }
       try {
-        await supervisor.steer(active.sessionId, body.text);
+        await supervisor.steer(created.sessionId, body.text);
         state = await this.withLock(ctx.conversationId, () =>
           this.steers.settleAlternative(created.state, "succeeded"));
       } catch (error) {
@@ -1786,12 +1790,12 @@ export class DurableTurnController {
           {
             conversationId: ctx.conversationId,
             operationId: body.operationId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
-          "durable steer failed",
+          "durable steer acknowledgement is uncertain",
         );
         state = await this.withLock(ctx.conversationId, () =>
-          this.steers.settleAlternative(created.state, "failed"));
+          this.steers.settleAlternative(created.state, "uncertain"));
       }
       return {
         statusCode: state.status === "starting" ? 202 : 200,
@@ -1805,11 +1809,13 @@ export class DurableTurnController {
         {
           conversationId: ctx.conversationId,
           operationId: body.operationId,
-          errorClass: error instanceof Error ? error.name : "unknown",
+          errorClass: errorClass(error),
         },
         "durable steer operation failed",
       );
-      return errorResponse(409, "TURN_STEER_REQUEST_FAILED");
+      // A storage failure may hide a previously accepted operation. The API
+      // queries the original receipt on 503 instead of resending the input.
+      return errorResponse(503, "TURN_STEER_REQUEST_UNCERTAIN");
     }
   }
 
@@ -1869,7 +1875,7 @@ export class DurableTurnController {
         this.logger.warn(
           {
             conversationId,
-            errorClass: error instanceof Error ? error.name : "unknown",
+            errorClass: errorClass(error),
           },
           "durable launch recovery failed",
         );
@@ -2086,16 +2092,15 @@ export class DurableTurnController {
       this.active.set(record.conversationId, turn);
       void this.runTurn(turn, projector).catch((error: unknown) => {
         this.logger.error(
-          { projectionTurnId: record.projectionTurnId, errorClass: error instanceof Error ? error.name : "unknown" },
+          { projectionTurnId: record.projectionTurnId, errorClass: errorClass(error) },
           "recovered durable turn execution failed",
         );
       });
     } catch (error) {
       if (prepared) await this.releaseWorkerTurn(ctx, record.projectionTurnId, prepared.gatewayLeaseId, fence);
       await supervisor.revokeSession(binding.sessionId, { releaseLease: false }).catch(() => undefined);
-      const status = error instanceof HarnessBindingClientError || error instanceof DurableWorkerRequestError ||
-        error instanceof DurableHttpError ? error.statusCode : undefined;
-      if (status === undefined || status >= 500) throw error;
+      // Keep the original receipt for another scan on any inconclusive response.
+      if (!permanentRecoveryFailure(error)) throw error;
       // An expired authorization or missing persisted workspace cannot safely resume.
       if (operation?.status === "starting") {
         await this.operations.update(operation, { status: "uncertain", errorCode: "RUNNER_TURN_START_RESULT_UNCERTAIN" });
@@ -2106,29 +2111,75 @@ export class DurableTurnController {
     }
   }
 
-  async closeConversation(ownerId: string, conversationId: string): Promise<void> {
-    await this.ensureInitialized().catch(() => undefined);
+  private hasControllerState(ownerId: string, conversationId: string, serviceSessionId?: string): boolean {
     try {
-      if (this.workspaceManager.ownerFor(conversationId) !== ownerId) return;
-    } catch {
-      this.workspaceManager.bindOwner(conversationId, ownerId);
+      if (this.workspaceManager.ownerFor(conversationId) !== ownerId ||
+          this.serviceSessions.get(conversationId) !== serviceSessionId) {
+        throw new RuntimeCleanupError("reconcile", "CLEANUP_PATH_BOUNDARY_INVALID");
+      }
+      return true;
+    } catch (error) {
+      if (error instanceof WorkspaceOwnerMismatchError) return false; // Worker-only conversation
+      throw error;
     }
+  }
+
+  async cleanupConversation(
+    ownerId: string, conversationId: string, serviceSessionId: string | undefined, removeServiceEnvironment: boolean,
+  ): Promise<WorkerHttpResponse> {
+    await this.closeConversation(ownerId, conversationId, serviceSessionId);
+    return this.withLock(conversationId, async () => {
+      if (this.pending.has(conversationId) || this.active.has(conversationId)) {
+        throw new RuntimeCleanupError("stop_runtime", "CLEANUP_RUNTIME_ACTIVE");
+      }
+      const bound = this.hasControllerState(ownerId, conversationId, serviceSessionId);
+      if (bound) {
+        try {
+          await assertTaskDirectoryParents(
+            this.config.LINKSENSE_USER_DATA_ROOT, this.workspaceManager.pathsFor(conversationId).taskControl,
+          );
+        } catch (error) {
+          if (error instanceof WorkspaceBoundaryError) {
+            throw new RuntimeCleanupError("reconcile", "CLEANUP_PATH_BOUNDARY_INVALID");
+          }
+          throw error;
+        }
+      }
+      const result = await this.workers.cleanupConversation(ownerId, conversationId, serviceSessionId, removeServiceEnvironment);
+      if (!bound || result.statusCode !== 200) return result;
+      try {
+        z.object({ success: z.literal(true) }).parse(JSON.parse(result.body.toString("utf8")));
+      } catch {
+        throw new RuntimeCleanupError("reconcile", "CLEANUP_RUNTIME_STATE_UNCERTAIN");
+      }
+      await waitForRuntimeStop(this.eventSink.stopConversationDelivery(conversationId));
+      await this.workspaceManager.removeConversation(conversationId);
+      this.deferredTerminals.delete(conversationId);
+      this.serviceSessions.delete(conversationId);
+      return result;
+    });
+  }
+
+  async closeConversation(ownerId: string, conversationId: string, serviceSessionId?: string): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.hasControllerState(ownerId, conversationId, serviceSessionId)) return;
     const pending = this.pending.get(conversationId);
     if (pending) pending.interrupted = true;
     const active = this.active.get(conversationId);
     const supervisor = this.getSupervisor();
-    if (active) {
-      active.interrupted = true;
-      active.cancellation.abort();
-      if (supervisor) {
-        await supervisor.cancel(active.sessionId).catch(() => undefined);
+    if (!active) return;
+    if (active.finishing) return waitForRuntimeStop(active.done);
+    active.interrupted = true;
+    active.cancellation.abort();
+    const stop = async () => {
+      if (!supervisor) return;
+      await this.submitCancellation(active);
+      // A late cancel must not revoke a replacement session.
+      if (active.cancelState !== "requested" && this.active.get(conversationId) === active && !active.finishing) {
         await supervisor.revokeSession(active.sessionId).catch(() => undefined);
       }
-      await Promise.race([
-        active.done,
-        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-      ]);
-    }
+    };
+    await waitForRuntimeStop(Promise.all([stop(), active.done]));
   }
 
   async close(): Promise<void> {

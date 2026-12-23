@@ -29,6 +29,7 @@ export class HarnessBindingClientError extends Error {
   constructor(
     readonly statusCode: number,
     message: string,
+    readonly errorCode?: string,
   ) {
     super(message);
     this.name = "HarnessBindingClientError";
@@ -181,6 +182,7 @@ export class HarnessBindingHttpClient implements HarnessBindingClientLike {
         parsedError.success
           ? `LinkSense API rejected binding request: ${parsedError.data.error_code ?? "UNKNOWN"}`
           : "LinkSense API rejected binding request",
+        parsedError.data?.error_code,
       );
     }
     const envelope = envelopeSchema.safeParse(payload);

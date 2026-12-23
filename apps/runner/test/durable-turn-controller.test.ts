@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { Logger } from "pino";
+import { pino, type Logger } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
@@ -14,8 +14,14 @@ import {
   type DurableTurnRequestContext,
 } from "../src/controller/durable-turn-controller.js";
 import type { HarnessSupervisor } from "../src/controller/harness-supervisor.js";
-import type { WorkerManager } from "../src/controller/worker-manager.js";
+import { WorkerManager } from "../src/controller/worker-manager.js";
 import { deferred } from "./deferred.js";
+import { RuntimeCleanupError } from "../src/runtime-cleanup.js";
+import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+import { SteerOperationStore } from "../src/steer-operation.js";
+import { LocalProcessWorkerProvider } from "../src/controller/local-process-worker-provider.js";
+import { createLoggerOptions } from "../src/lib/logger.js";
+import { harnessExecutionScopeSchema, runtimeServiceSessionHeader } from "@linksense/shared";
 
 const ownerId = "01900000-0000-7000-8000-000000000002";
 const conversationId = "01900000-0000-7000-8000-000000000001";
@@ -74,6 +80,12 @@ function context(): DurableTurnRequestContext {
 }
 
 async function createController(options: {
+  logger?: Logger;
+  readableAttachmentPaths?: string[];
+  recoveredProvider?: ReturnType<typeof startBody>["modelProvider"] & {
+    modelContextWindow?: number;
+    modelAutoCompactTokenLimit?: number;
+  };
   root?: string;
   blocksReadStream?: boolean;
   backend?: "legacy" | "world" | "unbound";
@@ -105,7 +117,7 @@ async function createController(options: {
         data: {
           model: "test-model",
           reasoningEffort: "medium",
-          modelProvider: startBody().modelProvider,
+          modelProvider: options.recoveredProvider ?? startBody().modelProvider,
           appServerProcessLimit: 20,
         },
       });
@@ -165,7 +177,7 @@ async function createController(options: {
         body: Buffer.from(JSON.stringify({
           promptText: "run the durable turn",
           promptInitialText: "initial durable prompt",
-          readableAttachmentPaths: [],
+          readableAttachmentPaths: options.readableAttachmentPaths ?? [],
           workspacePath: "workspace",
           workspaceDirectory: "/home/owner/workspace",
           mcpServerUrl: `http://worker:8080/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`,
@@ -180,7 +192,10 @@ async function createController(options: {
       body: Buffer.from(JSON.stringify({ released: true })),
     };
   });
-  const workers = { request } as unknown as WorkerManager;
+  const cleanupConversation = vi.fn<WorkerManager["cleanupConversation"]>(async () => ({
+    statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true })),
+  }));
+  const workers = { request, cleanupConversation } as unknown as WorkerManager;
 
   let revision = 1;
   const binding = {
@@ -271,7 +286,7 @@ async function createController(options: {
     config,
     workers,
     getSupervisor: () => supervisor as unknown as HarnessSupervisor,
-    logger: {
+    logger: options.logger ?? {
       info: vi.fn(),
       warn: vi.fn(),
       error: vi.fn(),
@@ -289,6 +304,366 @@ async function createController(options: {
     advanceCalls,
   };
 }
+
+const start = {
+  method: "POST",
+  pathname: "/conversations/" + conversationId + "/turns/start",
+  ctx: context(),
+  body: startBody(),
+};
+const statusEvent = "conversation.status.changed";
+
+it.each(["ack", "receipt"])("keeps a dispatched steer uncertain after %s loss", async (lost) => {
+  const steer = vi.fn(async () => {
+    if (lost === "ack") throw new Error("ack lost");
+    return { submissionId: "accepted" };
+  });
+  const { controller } = await createController({ blocksReadStream: true, supervisorOverrides: { steer } });
+  const request = {
+    ...start,
+    pathname: "/conversations/" + conversationId + "/turns/steer",
+    body: { ownerId, projectionTurnId, operationId: randomUUID(), harness: "ai-sdk", text: "fixture" },
+  };
+  const settle = vi.spyOn(SteerOperationStore.prototype, "settleAlternative");
+  if (lost === "receipt") settle.mockRejectedValueOnce(new Error("receipt failed"));
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    for (const attempt of [1, 2]) {
+      const response = await controller.handleConversationRequest(request);
+      expect(response?.body, "attempt " + attempt).toMatchObject({ status: "uncertain" });
+    }
+    expect(steer).toHaveBeenCalledExactlyOnceWith(sessionId, "fixture");
+  } finally {
+    settle.mockRestore();
+    await controller.close();
+  }
+});
+
+it.each(["offline", "malformed", "busy", "unknown-404", "conflict", "worker-fenced"])("re-attaches the original submission when recovery was %s", async (kind) => {
+  const first = await createController({ blocksReadStream: true });
+  expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
+  await first.controller.close();
+  const { controller, supervisor, deliveredEvents, request } = await createController({ root: first.root, backend: "world" });
+  try {
+    if (kind === "offline") {
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError("connection reset"));
+    } else if (kind === "conflict") {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "CONFLICT" }, { status: 409 }));
+    } else if (kind === "worker-fenced") {
+      request.mockResolvedValueOnce({
+        statusCode: 409, headers: {}, body: Buffer.from(JSON.stringify({ error_code: "RUNNER_DURABLE_TURN_FENCED" })),
+      });
+    } else {
+      const status = kind === "busy" ? 429 : kind === "unknown-404" ? 404 : 200;
+      vi.mocked(fetch).mockResolvedValueOnce(new Response("invalid reply", { status }));
+    }
+    await controller.recoverPendingTurns();
+    expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toContain("/harness-sessions/recover");
+    expect(supervisor.updateBinding).not.toHaveBeenCalled();
+    expect(supervisor.openSession).not.toHaveBeenCalled();
+    await controller.recoverPendingTurns();
+    await vi.waitFor(() => expect(deliveredEvents).toContainEqual(expect.objectContaining({
+      eventType: statusEvent, payload: expect.objectContaining({ turn_status: "completed" }),
+    })));
+    expect(supervisor.readStream).toHaveBeenCalledExactlyOnceWith(
+      sessionId, { type: "submission", submissionId: "submission-1" }, expect.any(AbortSignal),
+    );
+    expect(supervisor.prompt).not.toHaveBeenCalled();
+  } finally {
+    await controller.close();
+  }
+});
+
+it.each(["access", "generation"])("settles a confirmed %s denial without resubmitting", async (denial) => {
+  const first = await createController({ blocksReadStream: true });
+  expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
+  await first.controller.close();
+  const { controller, supervisor, request } = await createController({ root: first.root, backend: "world" });
+  try {
+    if (denial === "access") {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "FORBIDDEN" }, { status: 403 }));
+    } else {
+      request.mockResolvedValueOnce({
+        statusCode: 409, headers: {}, body: Buffer.from(JSON.stringify({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" })),
+      });
+    }
+    await controller.recoverPendingTurns();
+    await controller.recoverPendingTurns();
+    expect(supervisor.updateBinding).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: "failed" }));
+    expect(supervisor.openSession).not.toHaveBeenCalled();
+    expect(supervisor.prompt).not.toHaveBeenCalled();
+  } finally {
+    await controller.close();
+  }
+});
+
+function streamResult(deltas: string[], text: string, finishReason?: string) {
+  return {
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        for (const value of deltas) yield { type: "text-delta", text: value };
+        if (finishReason) yield { type: "finish", finishReason };
+      },
+    },
+    text: Promise.resolve(text),
+  };
+}
+
+it.each(["Recovered complete answer.", ""])("corrects a withdrawn draft with final text %j", async (text) => {
+  const readStream = async () => streamResult(["Withdrawn draft.", text], text, "stop");
+  const { controller, deliveredEvents } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(deliveredEvents.some((e) => e.eventType === statusEvent)).toBe(true));
+    expect(deliveredEvents.find((e) => e.eventType === "conversation.message.completed")?.payload).toMatchObject({ text });
+  } finally {
+    await controller.close();
+  }
+});
+
+it.each(["plan", "goal", "default"])("respects the finish reason for a truncated %s response", async (mode) => {
+  const text = mode === "goal"
+    ? "Progress.\n<goal_outcome>continue</goal_outcome>"
+    : "<proposed_plan>\n# Plan\n## Changes\nUpdate.\n## Files\nRead.\n## Risks\nCheck.\n## Tests\nRun.\n</proposed_plan>";
+  const readStream = async () => streamResult([text], text, "length");
+  const { controller, deliveredEvents } = await createController({ supervisorOverrides: { readStream } });
+  try {
+    const body = mode === "goal"
+      ? { ...startBody(), goal: { objective: "Complete fixture", tokenBudget: 2000 } }
+      : { ...startBody(), collaborationMode: mode };
+    expect((await controller.handleConversationRequest({ ...start, body }))?.statusCode).toBe(200);
+    const event = (name: string) => deliveredEvents.find((e) => e.eventType === name)?.payload;
+    await vi.waitFor(() => expect(event(statusEvent)).toMatchObject({
+      turn_status: mode === "default" ? "completed" : "failed",
+    }));
+    expect(event(statusEvent)).not.toHaveProperty("goal_outcome");
+    if (mode !== "default") expect(event("conversation.message.completed")).toBeUndefined();
+  } finally {
+    await controller.close();
+  }
+});
+
+it("reattaches after a skipped drive without finish and corrects a divergent replay once", async () => {
+  const readStream = vi.fn()
+    .mockResolvedValueOnce(streamResult(["Old"], "Old"))
+    .mockResolvedValueOnce(streamResult(["Ne", "w"], "New", "stop"));
+  const { controller, supervisor, deliveredEvents } = await createController({
+    supervisorOverrides: { readStream, drive: async () => "skipped" },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(async () => {
+      await controller.recoverPendingTurns();
+      expect(deliveredEvents.some((e) => e.eventType === statusEvent)).toBe(true);
+    }, { timeout: 3_000 });
+    expect(supervisor.prompt).toHaveBeenCalledTimes(1);
+    expect(readStream).toHaveBeenCalledTimes(2);
+    expect(readStream.mock.calls.map(([, from]) => from)).toEqual(
+      Array(2).fill({ type: "submission", submissionId: "submission-1" }),
+    );
+    expect(deliveredEvents.map((e) => e.eventType)).toEqual([
+      "conversation.message.delta", "conversation.message.completed", statusEvent,
+    ]);
+    expect(deliveredEvents[1]?.payload).toMatchObject({ text: "New" });
+  } finally {
+    await controller.close();
+  }
+});
+
+it("passes the authorized model limits to Pi on initial open and recovery", async () => {
+  const first = await createController({ blocksReadStream: true });
+  const modelProvider = { ...start.body.modelProvider, modelContextWindow: 32_000, modelAutoCompactTokenLimit: 27_200 };
+  const limits = { contextWindow: 32_000, modelAutoCompactTokenLimit: 27_200 };
+  try {
+    const result = await first.controller.handleConversationRequest({
+      ...start,
+      body: { ...start.body, harness: "pi", modelProvider },
+      ctx: { ...context(), harness: "pi" },
+    });
+    expect(result?.statusCode).toBe(200);
+    expect(first.supervisor.openSession.mock.calls[0]?.[0]).toMatchObject(limits);
+  } finally {
+    await first.controller.close();
+  }
+  const recovered = await createController({ root: first.root, recoveredProvider: modelProvider, blocksReadStream: true });
+  try {
+    await recovered.controller.recoverPendingTurns();
+    expect(recovered.supervisor.openSession.mock.calls[0]?.[0]).toMatchObject(limits);
+    expect(recovered.supervisor.prompt).not.toHaveBeenCalled();
+  } finally {
+    await recovered.controller.close();
+  }
+});
+
+it.each([false, true])("only restores Worker attachment paths verified by the binding (changed=%s)", async (changed) => {
+  const paths = ["/home/owner/attachments/approved.txt"];
+  const first = await createController({ blocksReadStream: true, readableAttachmentPaths: paths });
+  expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
+  const scope = harnessExecutionScopeSchema.parse(first.supervisor.openSession.mock.calls[0]?.[0]?.executionScope);
+  await first.controller.close();
+  expect(scope.readableAttachmentPathsFingerprint).toMatch(/^[a-f0-9]{64}$/u);
+  expect(JSON.stringify(scope)).not.toContain(paths[0]);
+  const binding = (await first.supervisor.claimBinding()).binding;
+  const executionScope = changed ? { ...scope, readableAttachmentPathsFingerprint: "0".repeat(64) } : scope;
+  const recovered = await createController({
+    root: first.root,
+    blocksReadStream: true,
+    supervisorOverrides: { claimBinding: async () => ({ binding: { ...binding, executionScope }, acquired: true }) },
+  });
+  try {
+    await recovered.controller.recoverPendingTurns();
+    const request = recovered.workerRequests.find((entry) => entry.path.endsWith("/durable/recover"));
+    if (changed) {
+      expect(request).toBeUndefined();
+      expect(recovered.supervisor.openSession).not.toHaveBeenCalled();
+    } else {
+      expect(request?.body).toMatchObject({ readableAttachmentPaths: paths });
+      expect(recovered.supervisor.openSession.mock.calls[0]?.[0]).toMatchObject({ readableAttachmentPaths: paths });
+    }
+    expect(recovered.supervisor.prompt).not.toHaveBeenCalled();
+  } finally {
+    await recovered.controller.close();
+  }
+});
+
+it("rejects reuse of a turn ID with a different Office selection", async () => {
+  const c = await createController({ blocksReadStream: true });
+  const post = (selection: string) =>
+    c.controller.handleConversationRequest({
+      ...start,
+      body: {
+        ...start.body,
+        context: { ...start.body.context, officeSelectionContext: selection },
+      },
+    });
+  try {
+    expect((await post("selection 1"))?.statusCode).toBe(200);
+    expect((await post("selection 2"))?.statusCode).toBe(409);
+  } finally {
+    await c.controller.close();
+  }
+});
+
+it.each([false, true])("removes only authorized runtime state on deletion, preserving close and retry (service=%s)", async (service) => {
+  const serviceSessionId = service ? randomUUID() : undefined;
+  const c = await createController();
+  const logger = pino({ level: "silent" });
+  const manager = new WorkerManager(
+    c.config,
+    new LocalProcessWorkerProvider(c.config, logger),
+    { request: vi.fn() },
+    logger,
+  );
+  const server = buildControllerServer(
+    c.config,
+    manager,
+    undefined,
+    { status: "disabled" },
+    { getSupervisor: () => undefined },
+  );
+  try {
+    const ctx = { ...context(), serviceSessionId };
+    expect((await c.controller.handleConversationRequest({ ...start, ctx }))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(c.deliveredEvents.some((e) => e.eventType === statusEvent)).toBe(true));
+    await c.controller.closeConversation(ownerId, conversationId, serviceSessionId);
+    expect((await c.controller.handleConversationRequest({ ...start, ctx }))?.statusCode).toBe(200);
+    expect(c.supervisor.prompt).toHaveBeenCalledTimes(1);
+    await c.controller.close();
+    const control = path.join(
+      c.config.LINKSENSE_USER_DATA_ROOT,
+      ".harness-controller",
+      ownerId,
+      "control",
+      "workspaces",
+      conversationId,
+      "durable-projections",
+    );
+    const [filename] = await readdir(control);
+    if (!filename) throw Error("not persisted");
+    const file = path.join(control, filename);
+    const url = "/conversations/" + conversationId + "/runtime";
+    const ownerHeaders = { authorization: "Bearer " + secret, "x-linksense-owner-id": ownerId };
+    const headers = serviceSessionId ? { ...ownerHeaders, [runtimeServiceSessionHeader]: serviceSessionId } : ownerHeaders;
+    if (service) expect((await server.inject({ method: "DELETE", url, headers: ownerHeaders })).statusCode).toBe(503);
+    for (const mismatch of [{ "x-linksense-owner-id": randomUUID() }, { [runtimeServiceSessionHeader]: randomUUID() }]) {
+      expect((await server.inject({ method: "DELETE", url, headers: { ...headers, ...mismatch } })).statusCode).toBe(503);
+    }
+    expect((await server.inject({ method: "POST", url: url + "/close", headers })).statusCode).toBe(200);
+    vi.spyOn(manager, "cleanupConversation")
+      .mockResolvedValueOnce({ statusCode: 503, headers: {}, body: Buffer.from("{}") })
+      .mockResolvedValueOnce({ statusCode: 200, headers: {}, body: Buffer.from("malformed") });
+    expect((await server.inject({ method: "DELETE", url, headers })).statusCode).toBe(503);
+    const invalidReceipt = await server.inject({ method: "DELETE", url, headers });
+    expect(invalidReceipt.statusCode).toBe(503);
+    expect(invalidReceipt.json()).toMatchObject({ error_code: "CLEANUP_RUNTIME_STATE_UNCERTAIN" });
+    const removal = vi.spyOn(WorkspaceManager.prototype, "removeConversation")
+      .mockRejectedValueOnce(new RuntimeCleanupError("delete_control", "CLEANUP_PERMISSION_DENIED"));
+    try {
+      const failure = await server.inject({ method: "DELETE", url, headers });
+      expect(failure.statusCode).toBe(503);
+      expect(failure.json()).toMatchObject({ error_code: "CLEANUP_PERMISSION_DENIED" });
+    } finally {
+      removal.mockRestore();
+    }
+    expect(JSON.parse(await readFile(file, "utf8")).confirmedText).toBe("Hello world");
+    for (const attempt of [1, 2]) {
+      const result = await server.inject({ method: "DELETE", url, headers });
+      expect(result.statusCode, "attempt " + attempt).toBe(200);
+      expect(result.json()).toMatchObject({ success: true });
+      await expect(readdir(path.dirname(control))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  } finally {
+    await server.close();
+    await c.controller.close();
+  }
+});
+
+it("does not erase active writes when cancellation stalls during deletion", async () => {
+  const cancellation = deferred<void>();
+  const cancel = vi.fn(() => cancellation.promise);
+  const { controller, workers } = await createController({
+    blocksReadStream: true, supervisorOverrides: { cancel },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    vi.useFakeTimers();
+    for (const attempt of [1, 2]) {
+      const cleanup = controller.cleanupConversation(ownerId, conversationId, undefined, false);
+      const result = expect(cleanup, "attempt " + attempt).rejects.toMatchObject({ reasonCode: "CLEANUP_RUNTIME_STATE_UNCERTAIN" });
+      await vi.advanceTimersByTimeAsync(5_001);
+      await result;
+    }
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(workers.cleanupConversation).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    cancellation.resolve();
+    await controller.close();
+  }
+});
+
+it.each(["start", "stream", "drive"])("omits provider details from %s error logs", async (phase) => {
+  const logs: string[] = [];
+  const logger = pino(createLoggerOptions({ pretty: false, level: "info" }), {
+    write(line: string) { logs.push(line); },
+  });
+  const marker = "fixture-response-" + randomUUID();
+  const error = Object.assign(new Error(marker), { name: marker, responseBody: marker });
+  const fail = async () => { throw error; };
+  const readStream = async () => ({
+    fullStream: { async *[Symbol.asyncIterator]() { yield { type: "error", error }; } },
+    text: Promise.resolve(""),
+  });
+  const supervisorOverrides = phase === "start" ? { openSession: fail } : phase === "drive" ? { drive: fail } : { readStream };
+  const c = await createController({ logger, supervisorOverrides });
+  try {
+    expect((await c.controller.handleConversationRequest(start))?.statusCode).toBe(phase === "start" ? 503 : 200);
+    await vi.waitFor(() => expect(logs.join("")).toContain(projectionTurnId));
+    expect(logs.join("")).not.toContain(marker);
+  } finally {
+    await c.controller.close();
+  }
+});
 
 describe("durable production turn controller", () => {
   it("orchestrates reserve, Worker prepare, Supervisor open/prompt/drive and projection", async () => {

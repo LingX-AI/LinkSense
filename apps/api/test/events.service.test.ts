@@ -343,6 +343,24 @@ describe("alternative harness event projection", () => {
     expect(fixture.conversations.continueManagedGoal).not.toHaveBeenCalled();
   });
 
+  it.each(["Recovered answer", ""])("replaces withdrawn harness output with the final text %j", async (text) => {
+    const fixture = harnessEventFixture("ai-sdk");
+    const draft = harnessDelta("ai-sdk");
+    await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, draft, HARNESS_DELIVERY);
+    const receipt = await fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, {
+      ...draft,
+      eventType: "conversation.message.completed",
+      payload: { schema_version: 1, item_id: TURN_ID, text },
+    }, "90000000-0000-4000-8000-000000000003");
+    expect(fixture.tx.conversationMessage.create).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ turnId: TURN_ID, role: "assistant", contentText: text }),
+    });
+    expect(receipt).toMatchObject({
+      accepted: true, event: { payload: { item_id: TURN_ID, message_id: "70000000-0000-4000-8000-000000000001" } },
+    });
+    expect(receipt).not.toHaveProperty("event.payload.text");
+  });
+
   it("stores the assistant aggregate once and never publishes its full body in the completion event", async () => {
     const fixture = harnessEventFixture("dsh");
     const event = {

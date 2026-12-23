@@ -388,8 +388,9 @@ export function buildControllerServer(
       const conversationId = uuid.safeParse(request.params.conversationId)
       if (!ownerId || !conversationId.success) return reply.code(403).send({ error_code: "RUNNER_OWNER_REQUIRED" })
       try {
-        await durableTurnController?.closeConversation(ownerId, conversationId.data)
-        return sendWorkerResponse(reply, await workers.closeConversationRuntime(ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader])))
+        const serviceSessionId = uuid.optional().parse(request.headers[runtimeServiceSessionHeader])
+        await durableTurnController?.closeConversation(ownerId, conversationId.data, serviceSessionId)
+        return sendWorkerResponse(reply, await workers.closeConversationRuntime(ownerId, conversationId.data, serviceSessionId))
       } catch (error) {
         if (error instanceof RuntimeCleanupError) return reply.code(503).send({ error_code: error.reasonCode, cleanup_stage: error.stage })
         return sendWorkerTransportFailure(reply, error)
@@ -408,11 +409,11 @@ export function buildControllerServer(
           .send({ error_code: "RUNNER_OWNER_REQUIRED" })
       }
       try {
-        await durableTurnController?.closeConversation(ownerId, conversationId.data)
-        return sendWorkerResponse(
-          reply,
-          await workers.cleanupConversation(ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader]), z.literal("true").optional().parse(request.headers[runtimeCleanupEnvironmentHeader]) === "true"),
-        )
+        const cleanup = durableTurnController ?? workers
+        return sendWorkerResponse(reply, await cleanup.cleanupConversation(
+          ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader]),
+          z.literal("true").optional().parse(request.headers[runtimeCleanupEnvironmentHeader]) === "true",
+        ))
       } catch (error) {
         if (error instanceof RuntimeCleanupError) {
           return reply.code(503).send({

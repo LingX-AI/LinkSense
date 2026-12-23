@@ -118,6 +118,23 @@ describe("durable AI SDK turn projection", () => {
     await expect(projector.pushText("Goodbye")).rejects.toThrow("diverged");
   });
 
+  it("corrects the saved draft at completion without publishing a conflicting delta", async () => {
+    const { sink, delivered } = await fixture();
+    const options = { conversationId, harness: "ai-sdk" as const, runtimeGeneration, turnId, sink };
+    const projector = await DurableTurnProjector.open(options);
+    await projector.pushText("withdrawn");
+    await projector.complete("final", "completed");
+    await sink.flushConversation(conversationId, 2_000);
+    const events = delivered.flatMap(batch => batch.events.map(({ event }) => event));
+    expect(events.map(event => event.eventType)).toEqual([
+      "conversation.message.delta", "conversation.message.completed", "conversation.status.changed",
+    ]);
+    expect(events[1]?.payload).toMatchObject({ text: "final" });
+    const restored = await DurableTurnProjector.open(options);
+    expect(restored.confirmedText).toBe("final");
+    expect(restored.terminalStatus).toBe("completed");
+  });
+
   it("rejects reusing a deterministic delivery id with a different payload", async () => {
     const { outbox } = await fixture();
     const deliveryId = durableDeliveryId("fixed");

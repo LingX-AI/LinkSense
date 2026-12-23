@@ -156,6 +156,7 @@ export class DurableTurnProjector {
   /** Adds only the suffix beyond the already confirmed text prefix. */
   async pushText(fullText: string): Promise<void> {
     this.assertOpen();
+    if (this.state.completedMessageDeliveryId || this.state.terminal) return;
     const confirmed = this.state.confirmedText;
     if (fullText.length < confirmed.length) {
       if (confirmed.startsWith(fullText)) return;
@@ -259,22 +260,25 @@ export class DurableTurnProjector {
     if (this.state.terminal) {
       return this.state.terminal.status === status;
     }
-    if (status === "completed" && finalText !== null && options.streamText !== false) {
-      await this.pushText(finalText);
-    }
     if (status === "completed" && finalText !== null && this.state.completedMessageDeliveryId === null) {
+      // A retraction replaces the draft through message.completed. Only an
+      // extension of the confirmed prefix can also be emitted as a delta.
+      if (options.streamText !== false && finalText.startsWith(this.state.confirmedText)) {
+        await this.pushText(finalText);
+      }
       const deliveryId = durableDeliveryId(`message-completed:${this.identity()}:${this.state.turnId}`);
       const event: RunnerHarnessTurnEvent = {
         harness: this.options.harness,
         turnId: this.state.turnId,
         runtimeGeneration: this.state.runtimeGeneration,
-      ...this.bindingEpochField(),
+        ...this.bindingEpochField(),
         eventType: "conversation.message.completed",
         visibility: "user_visible",
         payload: { schema_version: 1, item_id: this.state.turnId, text: finalText },
       };
       await this.options.sink.publishBatchWithDeliveryIds(this.options.conversationId, [{ deliveryId, event }]);
       this.state.completedMessageDeliveryId = deliveryId;
+      this.state.confirmedText = finalText;
       await this.persist();
     }
     const terminalDeliveryId = durableDeliveryId(`status:${this.identity()}:${status}`);
@@ -350,6 +354,7 @@ export class DurableTurnProjector {
         case "conversation.message.completed":
           if (this.state.completedMessageDeliveryId === null) {
             this.state.completedMessageDeliveryId = deliveryId;
+            this.state.confirmedText = event.payload.text;
             changed = true;
           }
           break;

@@ -266,33 +266,106 @@ describe("LinkSense application", () => {
     ).toHaveLength(2)
   })
 
+  const localTurnId = "30000000-0000-4000-8000-000000000041"
+  const event = (
+    sequence: number,
+    eventType: string,
+    payload: Record<string, unknown>
+  ) => {
+    const eventId = `c1:${sequence}`
+    return `id: ${eventId}\nevent: ${eventType}\ndata: ${JSON.stringify({
+      id: `61000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+      conversation_id: "20000000-0000-4000-8000-000000000001",
+      turn_id: localTurnId,
+      sequence_no: sequence,
+      event_type: eventType,
+      visibility: "user_visible",
+      payload,
+      sse_event_id: eventId,
+      created_at: `2026-08-29T08:00:${String(sequence).padStart(2, "0")}.000Z`,
+    })}\n\n`
+  }
+
+  it.each(["恢复后的正式回答", ""])(
+    "replaces an echoed draft with the recovered answer %j on refresh and remount",
+    async (content) => {
+      const draft = "已撤回的草稿"
+      const messageId = "60000000-0000-4000-8000-000000000042"
+      const running = { id: localTurnId, status: "running" }
+      let refresh: (() => void) | undefined
+      const detailReady = new Promise<void>((resolve) => {
+        refresh = resolve
+      })
+      installApiMock({
+        eventStreamBody: [
+          event(41, "conversation.message.delta", {
+            schema_version: 1,
+            role: "assistant",
+            message_id: localTurnId,
+            delta: draft,
+          }),
+          event(42, "conversation.message.completed", {
+            schema_version: 1,
+            role: "assistant",
+            message_id: messageId,
+            item_id: localTurnId,
+          }),
+          event(43, "conversation.status.changed", {
+            schema_version: 1,
+            conversation_execution_status: "completed",
+          }),
+        ].join(""),
+        conversationGetResponse: async (callIndex) => {
+          if (callIndex > 1) await detailReady
+          return json({
+            success: true,
+            data: {
+              ...conversation,
+              ai_harness: "ai-sdk",
+              ...(callIndex === 1
+                ? { running_turn: running, turns: [running] }
+                : {
+                    execution_status: "completed",
+                    running_turn: null,
+                    turns: [{ id: localTurnId, status: "completed" }],
+                    last_event_id: "c1:43",
+                    messages: [
+                      ...conversation.messages,
+                      {
+                        id: messageId,
+                        turn_id: localTurnId,
+                        role: "assistant",
+                        content,
+                      },
+                    ],
+                  }),
+            },
+          })
+        },
+      })
+      const firstMount = renderApp()
+      expect(await screen.findByText(draft)).toBeVisible()
+      refresh?.()
+      const checkAnswer = async () => {
+        await screen.findByRole("log")
+        await waitFor(() => expect(screen.queryByText(draft)).toBeNull())
+        if (content) expect(screen.getAllByText(content)).toHaveLength(1)
+      }
+      await checkAnswer()
+      firstMount.unmount()
+      renderApp()
+      await checkAnswer()
+    }
+  )
+
   it("keeps interrupted streamed output after terminal refresh and page remount", async () => {
     const partialText = "这段已经输出的内容需要保留。"
     const partialMessageId = "60000000-0000-4000-8000-000000000041"
     const nativeItemId = "native-interrupted-message"
-    const localTurnId = "30000000-0000-4000-8000-000000000041"
     let releaseEventStream: (() => void) | undefined
     const eventStreamStart = new Promise<void>((resolve) => {
       releaseEventStream = resolve
     })
-    const event = (
-      sequence: number,
-      eventType: string,
-      payload: Record<string, unknown>
-    ) => {
-      const eventId = `c1:${sequence}`
-      return `id: ${eventId}\nevent: ${eventType}\ndata: ${JSON.stringify({
-        id: `61000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
-        conversation_id: "20000000-0000-4000-8000-000000000001",
-        turn_id: localTurnId,
-        sequence_no: sequence,
-        event_type: eventType,
-        visibility: "user_visible",
-        payload,
-        sse_event_id: eventId,
-        created_at: `2026-08-29T08:00:${String(sequence).padStart(2, "0")}.000Z`,
-      })}\n\n`
-    }
     const nativePayload = (
       method: string,
       params: Record<string, unknown>
