@@ -253,8 +253,8 @@ export function MessageItem({
     const userHasActions = Boolean(text) || !hideMessageActions
     const actionsMounted = actionsReady || revealActions
     return (
-      <div className="msg msg-user" onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
-        <div className={`msg-user-content${editing ? ' is-editing' : ''}`}>
+      <div className="msg msg-user flex justify-end" onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
+        <div className={`msg-user-content w-full flex flex-col items-end min-w-0${editing ? ' is-editing' : ''}`}>
           {editing ? (
             <InlineMessageEditor
               message={message}
@@ -316,20 +316,20 @@ export function MessageItem({
                 {prompt.quotes.map((quote, index) => (
                   <SentQuote key={quote + index} text={quote} />
                 ))}
-                {prompt.body && <div className="bubble" data-quote-content="body">
+                {prompt.body && <div className="bubble max-w-full min-h-9 px-[13px] py-2 rounded-2xl bg-bubble whitespace-pre-wrap [overflow-wrap:anywhere] text-[14px] leading-[22px]" data-quote-content="body">
                   <MessageMentions text={prompt.body} taskId={message.task_id}
                     cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
                     onOpenUrl={onOpenUrl} />
                 </div>}
               </div>
-              <div className={`msg-actions msg-user-actions${!actionsMounted && userHasActions ? ' is-lazy' : ''}`}>
+              <div className={`msg-actions flex items-center flex-wrap gap-0.5 min-h-7 opacity-0 pointer-events-none msg-user-actions justify-end${!actionsMounted && userHasActions ? ' is-lazy' : ''}`}>
                 {actionsMounted && text && (
                   <CopyAction text={text} label={t('chat.message.copyMessage')} />
                 )}
                 {actionsMounted && !hideMessageActions && (
                   <button
                     type="button"
-                    className="msg-action"
+                    className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                     onClick={() => onEdit(message)}
                     disabled={busy}
                     aria-label={t('chat.message.editMessage')}
@@ -383,8 +383,8 @@ export function MessageItem({
       renderCitation={renderCitation}
       citations={citations}
     >
-      <div className={`msg msg-assistant status-${message.status}`} onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
-        <div className="msg-body" ref={bodyRef}>
+      <div className={`msg msg-assistant min-w-0 flex flex-col gap-2 status-${message.status}`} onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
+        <div className="msg-body min-w-0 flex flex-col gap-2 text-[14px] leading-[1.6] [overflow-wrap:anywhere]" ref={bodyRef}>
         {showWorkStatus && (
           <WorkDetails
             message={message}
@@ -465,12 +465,12 @@ export function MessageItem({
           <FailureNotice onManageModels={onManageModels} />
         )}
         {stopNote && (
-          <div className="msg-note" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
+          <div className="msg-note inline-flex items-center gap-[5px] text-muted text-[13px] tabular-nums" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
         )}
         {!streaming && (showReplyMetadata || copyableText.length > 0 || extraActions || !hideMessageActions) && (
-          <div className="msg-response-footer">
+          <div className="msg-response-footer flex flex-wrap items-center gap-x-2 gap-y-0.5 min-h-7">
             {showReplyMetadata && (
-              <span className="msg-duration">
+              <span className="msg-duration inline-flex items-center gap-[5px] text-muted text-xs tabular-nums leading-[14px]">
                 {message.duration_ms != null && (
                   <span className="work-timer">
                     <Clock3Icon size={13} aria-hidden="true" />{formatWorkDuration(message.duration_ms, t)}
@@ -479,7 +479,7 @@ export function MessageItem({
                 {output && <OutputCount output={output} />}
               </span>
             )}
-            {(latest || actionsReady || revealActions || extraActions) && <div className="msg-actions">
+            {(latest || actionsReady || revealActions || extraActions) && <div className="msg-actions flex items-center flex-wrap gap-0.5 min-h-7 opacity-0 pointer-events-none">
               {copyableText && (
                 <CopyAction
                   text={copyableText}
@@ -489,7 +489,7 @@ export function MessageItem({
               )}
               {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
-                <button type="button" className="msg-action" aria-label={t('conversationActions.askSide')}
+                <button type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
                   onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
                   <MessageSquarePlus size={14} aria-hidden="true" />
                 </button>
@@ -497,7 +497,7 @@ export function MessageItem({
               {!hideMessageActions && message.status === 'cancelled' && (
                 <button
                   type="button"
-                  className="msg-action msg-action-wide"
+                  className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45] msg-action-wide w-auto px-2 gap-[5px] text-[13px]"
                   onClick={onContinue}
                   disabled={busy || !latest}
                   aria-label={t('chat.message.continueResponse')}
@@ -509,7 +509,7 @@ export function MessageItem({
               {!hideMessageActions && latest && (
                 <button
                   type="button"
-                  className="msg-action"
+                  className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                   onClick={() => onRetry(message)}
                   disabled={busy || !latest}
                   aria-label={t('chat.message.retryResponse')}
@@ -753,7 +753,7 @@ function CopyAction({ text, label, rich }: {
   return (
     <button
       type="button"
-      className="msg-action"
+      className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
       data-copy={state}
       onClick={() => void copy()}
       aria-label={status}
@@ -1205,7 +1205,7 @@ function OutputCount({ output }: { output: MessageOutput }) {
     amount: formats.exact.format(output.count),
   })
   return (
-    <span className="msg-output-count">
+    <span className="msg-output-count flex-none inline-flex items-center gap-[3px] text-muted text-xs tabular-nums whitespace-nowrap">
       <span className="sr-only">{exact}</span>
       {output.kind === 'tokens' && <ArrowDownIcon size={12} aria-hidden="true" />}
       <bdi aria-hidden="true">{label}</bdi>
