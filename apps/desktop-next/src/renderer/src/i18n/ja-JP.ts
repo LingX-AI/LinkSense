@@ -1516,6 +1516,9 @@ export const jaJP: Messages = {
       yes: 'はい',
       submit: '送信',
       skip: 'スキップ',
+      waitingForAnswer: '{{agent}} が回答を待っています',
+      showQuestion: '質問を表示',
+      minimizeQuestion: '質問を折りたたむ',
     },
   },
   chat: {

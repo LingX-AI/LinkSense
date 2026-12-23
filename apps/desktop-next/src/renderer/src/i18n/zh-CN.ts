@@ -1494,6 +1494,9 @@ export const zhCN: Messages = {
       yes: '是',
       submit: '提交',
       skip: '跳过',
+      waitingForAnswer: '{{agent}} 正在等待你的回答',
+      showQuestion: '显示问题',
+      minimizeQuestion: '收起问题',
     },
   },
   chat: {

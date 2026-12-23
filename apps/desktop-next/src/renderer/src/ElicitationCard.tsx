@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { ChevronDown, ChevronsDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ElicitationRequest, ElicitationResponse } from '../../shared/protocol'
 import { IconHand } from './icons'
@@ -29,6 +30,7 @@ export function ElicitationCard({
   }
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [minimized, setMinimized] = useState(false)
   const inFlight = useRef(false)
   const lastAttempt = useRef<(() => Promise<ElicitationResponse>) | null>(null)
   const attempt = (send: () => Promise<ElicitationResponse>) => {
@@ -91,6 +93,52 @@ export function ElicitationCard({
     respond({ action: 'accept', content })
   }
 
+  const questionTitle = request.presentation === 'linksense'
+    ? t('permission.question.defaultMessage')
+    : request.message
+  const minimizeButton = (
+    <button
+      type="button"
+      className="permission-head-action"
+      disabled={pending}
+      aria-label={t('permission.question.minimizeQuestion')}
+      title={t('permission.question.minimizeQuestion')}
+      onClick={() => setMinimized(true)}
+    >
+      <ChevronsDown size={14} aria-hidden="true" />
+      <span>{t('permission.question.minimizeQuestion')}</span>
+    </button>
+  )
+  const minimizedView = (
+    <div
+      className="permission elicitation is-minimized"
+      role="group"
+      aria-label={t('permission.question.waitingForAnswer', { agent: agentName })}
+      data-request-kind={pendingView.kind}
+      onClickCapture={blockUnarmedPointer}
+    >
+      <div className="elicitation-minimized-copy">
+        <IconHand size={15} aria-hidden="true" />
+        <span className="elicitation-minimized-label">
+          {t('permission.question.waitingForAnswer', { agent: agentName })}
+        </span>
+        {questionTitle && (
+          <span className="elicitation-minimized-title" title={questionTitle}>{questionTitle}</span>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn btn-ghost elicitation-show-question"
+        onClick={() => setMinimized(false)}
+      >
+        <ChevronDown size={14} aria-hidden="true" />
+        <span>{t('permission.question.showQuestion')}</span>
+      </button>
+    </div>
+  )
+
+  if (minimized) return minimizedView
+
   if (request.mode === 'url') {
     let host = request.url
     try {
@@ -104,8 +152,9 @@ export function ElicitationCard({
         onClickCapture={blockUnarmedPointer}>
         <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
         <div className="permission-head">
-          <IconHand size={15} />
-          <span>{t('permission.question.securePage', { agent: agentName })}</span>
+          <IconHand size={15} aria-hidden="true" />
+          <span className="permission-head-text">{t('permission.question.securePage', { agent: agentName })}</span>
+          {minimizeButton}
         </div>
         <div id={id} className="permission-title">{request.message}</div>
         <div className="elicitation-url-host">{host}</div>
@@ -147,13 +196,12 @@ export function ElicitationCard({
     >
       <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
       <div className="permission-head">
-        <IconHand size={15} />
-        <span>{t('permission.question.hasQuestion', { agent: agentName })}</span>
+        <IconHand size={15} aria-hidden="true" />
+        <span className="permission-head-text">{t('permission.question.hasQuestion', { agent: agentName })}</span>
+        {minimizeButton}
       </div>
       <div id={id} className="permission-title">
-        {request.presentation === 'linksense'
-          ? t('permission.question.defaultMessage')
-          : request.message}
+        {questionTitle}
       </div>
       <div className="elicitation-fields">
         {fields.map((field) => (

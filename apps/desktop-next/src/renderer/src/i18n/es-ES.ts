@@ -1515,6 +1515,9 @@ export const esES: Messages = {
       yes: 'Sí',
       submit: 'Enviar',
       skip: 'Omitir',
+      waitingForAnswer: '{{agent}} está esperando tu respuesta',
+      showQuestion: 'Mostrar pregunta',
+      minimizeQuestion: 'Minimizar pregunta',
     },
   },
   chat: {

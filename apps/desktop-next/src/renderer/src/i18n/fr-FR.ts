@@ -1520,6 +1520,9 @@ export const frFR: Messages = {
       yes: 'Oui',
       submit: 'Envoyer',
       skip: 'Ignorer',
+      waitingForAnswer: '{{agent}} attend votre réponse',
+      showQuestion: 'Afficher la question',
+      minimizeQuestion: 'Réduire la question',
     },
   },
   chat: {

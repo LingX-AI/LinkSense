@@ -1514,6 +1514,9 @@ export const ptBR: Messages = {
       yes: 'Sim',
       submit: 'Enviar',
       skip: 'Pular',
+      waitingForAnswer: '{{agent}} está aguardando sua resposta',
+      showQuestion: 'Mostrar pergunta',
+      minimizeQuestion: 'Minimizar pergunta',
     },
   },
   chat: {

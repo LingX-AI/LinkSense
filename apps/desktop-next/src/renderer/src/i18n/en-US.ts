@@ -1506,6 +1506,9 @@ export const enUS = {
       yes: 'Yes',
       submit: 'Submit',
       skip: 'Skip',
+      waitingForAnswer: '{{agent}} is waiting for your answer',
+      showQuestion: 'Show question',
+      minimizeQuestion: 'Minimize question',
     },
   },
   chat: {
