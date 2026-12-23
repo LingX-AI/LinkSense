@@ -618,6 +618,7 @@ check_service_volume() {
 command_start() {
   lock_runtime_operation
   host_capabilities
+  ensure_default_world_env
   compose config --quiet
   prepare_harness_world
   activate_release_services
@@ -664,10 +665,16 @@ command_stop() {
 command_restart() {
   lock_runtime_operation
   host_capabilities
+  ensure_default_world_env
   compose config --quiet
   compose stop -t 60 api runner >/dev/null 2>&1 || true
   remove_task_workers
-  compose restart -t 60
+  if [ "${WORLD_ENV_CHANGED:-false}" = true ]; then
+    prepare_harness_world
+    activate_release_services
+  else
+    compose restart -t 60
+  fi
   wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   say restarted "$PUBLIC_BASE_URL"
   host_unlock_installation
@@ -1344,6 +1351,13 @@ command_upgrade() {
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR LINKSENSE_VERSION=$target "$upgrade_script"
   else
     LINKSENSE_INSTALL_DIR=$INSTALL_DIR "$upgrade_script"
+  fi
+  ensure_default_world_env
+  if [ "${WORLD_ENV_CHANGED:-false}" = true ]; then
+    compose config --quiet
+    prepare_harness_world
+    activate_release_services
+    wait_until_ready "$HTTP_PORT" || die health_failed "$HTTP_PORT"
   fi
 }
 

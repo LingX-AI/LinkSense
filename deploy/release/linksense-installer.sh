@@ -1199,7 +1199,16 @@ random_base64_32() {
 }
 
 ensure_harness_world_env() {
-  WORKFLOW_POSTGRES_MANAGED=${WORKFLOW_POSTGRES_MANAGED:-false}
+  # Fresh installs and upgrades enable durable harness World by default. An explicit
+  # WORKFLOW_POSTGRES_MANAGED=false with no external URL opts out; an external URL
+  # with MANAGED unset implies MANAGED=false.
+  if [ -z "${WORKFLOW_POSTGRES_MANAGED:-}" ]; then
+    if [ -n "${WORKFLOW_POSTGRES_URL:-}" ]; then
+      WORKFLOW_POSTGRES_MANAGED=false
+    else
+      WORKFLOW_POSTGRES_MANAGED=true
+    fi
+  fi
   case "$WORKFLOW_POSTGRES_MANAGED" in
     true) ;;
     false)
@@ -1346,9 +1355,13 @@ write_runtime_env() {
       "LINKSENSE_INTERNAL_NETWORK=linksense-internal" \
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control" \
       "LINKSENSE_WORKER_EGRESS_NETWORK=linksense-worker-egress"
+    if [ "${TARGET_SUPPORTS_WORLD:-false}" = true ]; then
+      # Always persist the explicit mode so MANAGED=false (with empty URL and key
+      # ring) survives later upgrades and repairs launched from a clean shell.
+      printf '%s\n' "WORKFLOW_POSTGRES_MANAGED=${WORKFLOW_POSTGRES_MANAGED:-false}"
+    fi
     if [ "${TARGET_SUPPORTS_WORLD:-false}" = true ] && [ -n "${WORKFLOW_POSTGRES_URL:-}" ]; then
       printf '%s\n' \
-        "WORKFLOW_POSTGRES_MANAGED=$WORKFLOW_POSTGRES_MANAGED" \
         "WORKFLOW_POSTGRES_PASSWORD=${WORKFLOW_POSTGRES_PASSWORD:-}" \
         "WORKFLOW_POSTGRES_URL=$WORKFLOW_POSTGRES_URL" \
         "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=$WORKFLOW_POSTGRES_ENCRYPTION_KEYS" \
