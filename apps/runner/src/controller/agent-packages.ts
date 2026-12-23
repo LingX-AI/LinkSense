@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { createHash, verify, type KeyObject } from "node:crypto"
+import { createHash, randomUUID, verify, type KeyObject } from "node:crypto"
 import { constants } from "node:fs"
 import { access, chmod, lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -10,7 +10,7 @@ import {
 } from "@linksense/shared"
 import { PACKAGED_AGENT_KINDS } from "@linksense/ai-adapter/versions"
 import { z } from "zod"
-import { readPrivateRegularFile } from "../workspace/filesystem.js"
+import { IdentityOwnedFileBoundaryError, readPrivateRegularFile } from "../workspace/filesystem.js"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import { isNodeError, safeChildPath } from "./worker-provider-utils.js"
 
@@ -120,7 +120,7 @@ async function readAsset(
 async function assertEntry(directory: string, kind: PackagedAiHarness): Promise<void> {
   const entry = await realpath(path.join(directory, entries[kind]))
   if (!entry.startsWith(await realpath(directory) + path.sep) || !(await lstat(entry)).isFile()) {
-    throw new Error("Agent package entry is invalid")
+    throw new IncompatibleRuntime("Agent package entry is invalid")
   }
   await access(entry, kind === "pi" ? constants.R_OK : constants.X_OK)
 }
@@ -145,6 +145,8 @@ export class AgentPackages {
     await ownedDirectory(path.join(this.root, ".agent-runtime"), 0o700)
     await ownedDirectory(path.dirname(directory), 0o700)
     await ownedDirectory(directory, 0o755)
+    // A resumed Worker sees every directory in this mount, even before the first probe.
+    await this.installed(runtime)
   }
 
   private verifyManifest(runtime: AgentRuntimeVersion, text: string) {
@@ -161,27 +163,34 @@ export class AgentPackages {
   }
 
   private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness): Promise<boolean> {
-    const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
-    const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
-    if (!record) return false
+    const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
+    const directory = safeChildPath(root, kind)
     try {
-      this.verifyManifest(runtime, record)
+      await lstat(directory)
     } catch (error) {
-      if (error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature ||
-          error instanceof SyntaxError || error instanceof z.ZodError) {
-        // The persistent cache is shared across releases that can reuse the
-        // same package version with different signed component manifests.
-        // Treat unusable cache entries as absent so ensure() can replace them.
-        return false
-      }
+      if (isNodeError(error, "ENOENT")) return false
       throw error
     }
-    await assertEntry(directory, kind)
-    return true
+    try {
+      const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
+      if (record && this.verifyManifest(runtime, record)[kind]) {
+        await assertEntry(directory, kind)
+        return true
+      }
+    } catch (error) {
+      if (!(error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature ||
+          error instanceof SyntaxError || error instanceof z.ZodError || error instanceof IdentityOwnedFileBoundaryError ||
+          isNodeError(error, "ENOENT") || isNodeError(error, "ELOOP") || isNodeError(error, "ENOTDIR") ||
+          isNodeError(error, "EACCES"))) throw error
+    }
+    // Keep rejected files outside the Worker mount. A failed move must block the probe.
+    const rejected = [".rejected", path.basename(root), kind, randomUUID()].join("-")
+    await rename(directory, path.join(path.dirname(root), rejected))
+    return false
   }
 
   async installed(runtime: AgentRuntimeVersion): Promise<AiHarnessKind[]> {
-    const results = await Promise.all(runtimeHarnesses(runtime).map(async kind =>
+    const results = await Promise.all(PACKAGED_AGENT_KINDS.map(async kind =>
       await this.present(runtime, kind) ? kind : undefined,
     ))
     return results.filter(kind => kind !== undefined)
@@ -303,11 +312,7 @@ export class AgentPackages {
       await writeFile(path.join(unpacked, ".verified.json"), text, { flag: "wx", mode: 0o600 })
       await chmod(unpacked, 0o755)
       signal.throwIfAborted()
-      const target = safeChildPath(root, kind)
-      // Replace an older incompatible cache entry only after the new signed
-      // package has been fully downloaded, verified and unpacked.
-      await rm(target, { recursive: true, force: true })
-      await rename(unpacked, target)
+      await rename(unpacked, safeChildPath(root, kind))
     } finally {
       await rm(temp, { recursive: true, force: true })
     }

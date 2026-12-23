@@ -1830,6 +1830,36 @@ describe("controller worker lifecycle", () => {
     )
   })
 
+  it("requires verified packages on startup, preparation and promotion while preserving the built-in AI SDK", async () => {
+    const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    const transport = new FakeTransport()
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi", "ai-sdk"] }
+    const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue([]), close: vi.fn() }
+    const manager = createDockerWorkerManager(
+      createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), new FakeDocker(), transport, pino({ level: "silent" }),
+      { assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+        removeUserDirectories: async () => undefined, packages },
+    )
+    manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
+    await manager.initialize()
+    try {
+      expect(packages.installed).toHaveBeenCalledWith(current)
+      expect(manager.prepareAgentPackage("ai-sdk", true)).toEqual({ status: "ready" })
+      expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
+      await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({
+        status: "failed", error: "verification_failed",
+      }))
+      const next = { ...current, version: "1.2.4" }
+      transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi", "ai-sdk"] }
+      await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
+      manager.configureRuntimeImages({ image: "candidate", revision: "2" }, undefined, next)
+      expect(packages.installed).toHaveBeenCalledWith(next)
+      expect((await manager.health({ includeAiHarnesses: true })).body.available_ai_harnesses).toEqual(["ai-sdk"])
+    } finally {
+      await manager.shutdown(false)
+    }
+  })
+
   it("does not fetch Agents on discovery and advertises Pi only after the installed package passes a worker probe", async () => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
@@ -1851,6 +1881,7 @@ describe("controller worker lifecycle", () => {
     packages.ensure.mockRejectedValueOnce(new InvalidRuntimeSignature())
     expect(manager.prepareAgentPackage("dsh", true)).toMatchObject({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false)).toEqual({ status: "failed", error: "invalid_signature" }))
+    packages.installed.mockResolvedValue(["pi"])
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
@@ -1858,7 +1889,6 @@ describe("controller worker lifecycle", () => {
     expect(packages.ensure).toHaveBeenCalledTimes(3)
     expect(packages.ensure).toHaveBeenCalledWith(current, "pi", expect.any(Function))
     expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh", "claude"] })
-    packages.installed.mockResolvedValue(["pi"])
     const next = { ...current, version: "1.2.4" }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi"] }
     await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
@@ -1910,6 +1940,7 @@ describe("controller worker lifecycle", () => {
     })
 
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    packages.installed.mockResolvedValue(["pi"])
     finish()
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
   })

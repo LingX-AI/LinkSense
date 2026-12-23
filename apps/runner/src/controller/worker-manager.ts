@@ -213,7 +213,8 @@ export class WorkerManager {
       await packages.open(expected)
       for (const kind of required) await packages.ensure(expected, kind)
     }
-    const health = await this.probeWorkerRuntime(true, packages ? { ...candidate, packageVersion: expected.version } : candidate)
+    const image = packages ? { ...candidate, packageVersion: expected.version } : candidate
+    const health = await this.probeWorkerRuntime(true, image, expected)
     assertRuntimeHealth(health, expected, required)
     this.verifiedRuntime = { revision: candidate.revision, health }
   }
@@ -242,6 +243,8 @@ export class WorkerManager {
     this.availableHarnesses = []
     this.harnessAvailabilityProbe = undefined
     await this.assertInfrastructure()
+    const packages = this.options.packages
+    await packages?.open(this.activeRuntime)
     if (this.options.repairExistingUserDirectories) {
       await this.options.repairExistingUserDirectories()
     } else if (!this.options.prepareUserDirectories) {
@@ -285,11 +288,6 @@ export class WorkerManager {
       tasks,
       Math.min(20, this.config.LINKSENSE_MAX_CONCURRENT_CONVERSATIONS),
     )
-    const packages = this.options.packages
-    if (packages) {
-      await packages.open(this.activeRuntime)
-      await packages.installed(this.activeRuntime)
-    }
     const checkAll = this.expectedRuntime !== undefined || !!packages
     const startup = await this.probeWorkerRuntime(checkAll)
     // A failed optional startup must not block other Agents or the admin retry flow.
@@ -1324,7 +1322,9 @@ export class WorkerManager {
     return probe
   }
 
-  private async probeWorkerRuntime(includeAiHarnesses: boolean, probeImage?: WorkerImage): Promise<WorkerHealth | undefined> {
+  private async probeWorkerRuntime(
+    includeAiHarnesses: boolean, probeImage?: WorkerImage, runtime = this.activeRuntime,
+  ): Promise<WorkerHealth | undefined> {
     if (this.options.probeWorkerRuntime && !probeImage) {
       await this.options.probeWorkerRuntime()
       return
@@ -1338,7 +1338,14 @@ export class WorkerManager {
         if (!existing.cleanupPending) throw new Error("Runtime probe workspace is in use")
         await this.releaseManagedWorker(existing)
       }
-      return this.runWorkerProbe(key, includeAiHarnesses, probeImage)
+      const verified = await this.options.packages?.installed(runtime)
+      const health = await this.runWorkerProbe(key, includeAiHarnesses, probeImage)
+      if (!verified) return health
+      // Startup proves the binary runs. Only the Controller verifies the signed inventory.
+      const available = health.available_ai_harnesses?.filter(kind =>
+        kind === "ai-sdk" ? runtime.components.runtimes[kind] !== undefined : verified.includes(kind),
+      )
+      return { ...health, available_ai_harnesses: available ?? [] }
     })
   }
 

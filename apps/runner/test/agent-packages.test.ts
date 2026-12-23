@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash, generateKeyPairSync, sign } from "node:crypto"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { AGENT_RUNTIME_VERSION as version } from "@linksense/ai-adapter/versions"
@@ -120,13 +120,46 @@ describe("separate signed Agent downloads", () => {
     )
     const restarted = new AgentPackages(root, keys.publicKey, request, "arm64", cdn)
     await restarted.open(version)
+    expect(await readdir(directory)).toEqual([])
+    const parent = path.dirname(directory)
+    const rejected = (await readdir(parent)).find(name => name.startsWith(".rejected-"))
+    if (!rejected) throw new Error("Missing rejected cache")
+    expect(await readFile(path.join(parent, rejected, "bin/codex"), "utf8")).toBe("fixture")
     expect(await restarted.installed(version)).toEqual([])
     await restarted.ensure(version, "codex")
     expect(request).toHaveBeenCalledTimes(4)
     expect(await restarted.installed(version)).toEqual(["codex"])
     await writeFile(path.join(directory, "codex/.verified.json"), "{", { mode: 0o600 })
     expect(await restarted.installed(version)).toEqual([])
+    expect(await readdir(directory)).toEqual([])
   })
+
+  it.each(["missing receipt", "invalid signature", "linked receipt", "missing entry"])(
+    "isolates a cached Agent with %s before mounting without affecting offline Agents", async failure => {
+      const { root, store, request, directory, envelope } = await fixture()
+      await store.ensure(version, "codex")
+      await store.ensure(version, "claude")
+      const receipt = path.join(directory, "codex/.verified.json")
+      if (failure === "missing receipt") await rm(receipt)
+      if (failure === "invalid signature") {
+        await writeFile(receipt, JSON.stringify({ ...envelope(), signature: Buffer.alloc(64).toString("base64") }))
+      }
+      if (failure === "linked receipt") {
+        await rm(receipt)
+        await symlink(path.join(directory, "claude/.verified.json"), receipt)
+      }
+      if (failure === "missing entry") await rm(path.join(directory, "codex/bin/codex"))
+      request.mockClear().mockRejectedValue(new Error("offline"))
+      const restarted = new AgentPackages(root, keys.publicKey, request, "arm64")
+      await restarted.open(version)
+      expect(await readdir(directory)).toEqual(["claude"])
+      expect(await restarted.installed(version)).toEqual(["claude"])
+      await restarted.ensure(version, "claude")
+      expect(request).not.toHaveBeenCalled()
+      await expect(restarted.ensure(version, "codex")).rejects.toThrow("offline")
+      expect(await readdir(directory)).toEqual(["claude"])
+    },
+  )
 
   it("installs the signed Claude executable independently of Codex and Pi", async () => {
     const { store, request, directory } = await fixture()
