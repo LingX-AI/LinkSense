@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   createDevelopmentProcessRegistry,
@@ -32,6 +34,40 @@ if (process.platform === "win32") {
     const exited = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
     assert.deepEqual((await stopDevelopmentApplications(root)).stoppedServices, ["API"]);
     await exited;
+  });
+
+  test("Windows can stop the real tsx listener after its registered watcher exits first", async (context) => {
+    const root = mkdtempSync(join(tmpdir(), "linksense host "));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const registry = createDevelopmentProcessRegistry(root, "isolated-watch");
+    const workspace = "@linksense/api";
+    const tag = windowsHostProcessTag(registry, workspace);
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src/index.ts"), `
+      const server = require("node:net").createServer();
+      server.listen(0, "127.0.0.1", () => console.log(process.argv[2], server.address().port));
+      setTimeout(() => server.close(), 20000);
+    `);
+    const child = spawn(process.execPath, [
+      fileURLToPath(import.meta.resolve("tsx/cli")), "watch", "src/index.ts", tag,
+    ], { argv0: tag, cwd: root });
+    context.after(() => child.kill());
+    const timeout = { signal: AbortSignal.timeout(15_000) };
+    const [ready] = await once(child.stdout, "data", timeout);
+    const [received, port] = ready.toString().trim().split(" ");
+    assert.equal(received, tag);
+    assert.ok(Number(port) > 0);
+    registry.processes.push({ workspace, processGroupId: child.pid });
+    writeDevelopmentProcessRegistry(root, registry);
+    const exited = once(child, "exit", timeout);
+    const closed = once(child, "close", timeout);
+    child.kill();
+    await exited;
+    assert.deepEqual((await stopDevelopmentApplications(root)).stoppedServices, ["API"]);
+    await closed;
+    const replacement = createServer().listen(Number(port), "127.0.0.1");
+    context.after(() => replacement.close());
+    await once(replacement, "listening", timeout);
   });
 }
 
@@ -70,6 +106,45 @@ test("Windows cleanup stops only registered process trees for the same repositor
   const result = await stopDevelopmentApplications(root, options);
   assert.deepEqual(result.stoppedServices, ["Web"]);
   assert.deepEqual(killed, [["/pid", "101", "/t", "/f"]]);
+  assert.equal(existsSync(developmentProcessRegistryPath(root)), false);
+});
+
+test("Windows cleanup recovers a surviving watch child without trusting a reused watcher PID", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "linksense host "));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const registry = createDevelopmentProcessRegistry(root, "active");
+  const workspace = "@linksense/api";
+  registry.processes.push({ workspace, processGroupId: 101 });
+  writeDevelopmentProcessRegistry(root, registry);
+  const tag = windowsHostProcessTag(registry, workspace);
+  const killed = [];
+  const result = await stopDevelopmentApplications(root, {
+    platform: "win32",
+    spawnSync(file, args) {
+      if (file.endsWith("powershell.exe")) {
+        if (args.at(-1).includes("ProcessId = 101")) {
+          return { status: 0, stdout: "node.exe unrelated.js" };
+        }
+        assert.match(args.at(-1), /Get-CimInstance Win32_Process/u);
+        assert.ok(args.at(-1).includes(tag));
+        return { status: 0, stdout: [
+          `201 ${tag}`,
+          `202 ${windowsHostProcessTag({ ...registry, sessionId: "old" }, workspace)}`,
+          `203 ${windowsHostProcessTag({ ...registry, repositoryRoot: join(root, "other") }, workspace)}`,
+          `204 ${windowsHostProcessTag(registry, "@linksense/runner")}`,
+          `205 ${tag}extra`,
+          `${process.pid} ${tag}`,
+          `0 ${tag}`,
+          `not-a-pid ${tag}`,
+        ].join("\r\n") };
+      }
+      assert.ok(file.endsWith("taskkill.exe"));
+      killed.push(args);
+      return { status: 0 };
+    },
+  });
+  assert.deepEqual(killed, [["/pid", "201", "/t", "/f"]]);
+  assert.deepEqual(result.stoppedServices, ["API"]);
   assert.equal(existsSync(developmentProcessRegistryPath(root)), false);
 });
 

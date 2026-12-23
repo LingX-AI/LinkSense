@@ -347,33 +347,75 @@ function signalCandidate(processInspector, candidate, signal, warnings) {
   }
 }
 
-// argv[0] survives in Win32_Process.CommandLine even if pnpm runs outside the checkout.
+// argv[0] survives in Win32_Process.CommandLine even if Node runs outside the checkout.
 export function windowsHostProcessTag({ repositoryRoot, sessionId }, workspace) {
   return `linksense-host-${hash("sha256", JSON.stringify([repositoryRoot, sessionId, workspace]))}`;
 }
 
+function isWindowsChildPid(pid) {
+  return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid;
+}
+
+function inspectWindowsProcesses(command, run) {
+  const inspection = run(
+    join(windowsSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", command],
+    { encoding: "utf8", windowsHide: true, timeout: 5_000 },
+  );
+  if (inspection.error) throw inspection.error;
+  if (inspection.status !== 0) throw new Error("Unable to inspect Windows development processes");
+  return inspection.stdout;
+}
+
+// A watcher can exit before taskkill /T sees it. tsx forwards the final script
+// argument to every replacement listener, whose parent PID may already be reused.
+export function stopWindowsWatchChildren(registry, run = spawnSync) {
+  const labels = new Map();
+  for (const entry of registry?.processes ?? []) {
+    if (!isWindowsChildPid(entry?.processGroupId)) continue;
+    const service = serviceTemplates.find(({ workspace }) => workspace === entry.workspace);
+    if (service?.workspace !== "@linksense/runner" && service?.workspace !== "@linksense/api") continue;
+    labels.set(windowsHostProcessTag(registry, service.workspace), service.label);
+  }
+  if (!labels.size) return [];
+  const tags = [...labels.keys()].join("|");
+  const matches = inspectWindowsProcesses(
+    "Get-CimInstance Win32_Process -Filter 'Name = ''node.exe''' -ErrorAction Stop | " +
+    `ForEach-Object { if ($_.CommandLine -cmatch ' src/index\\.ts (${tags})$') ` +
+    "{ $_.ProcessId.ToString() + ' ' + $Matches[1] } }",
+    run,
+  );
+  const stopped = [];
+  for (const line of matches.split(/\r?\n/u)) {
+    const match = /^(\d+) (\S+)$/u.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const label = labels.get(match[2]);
+    if (label && isWindowsChildPid(pid) && stopWindowsProcessTree(pid, run)) stopped.push(label);
+  }
+  return stopped;
+}
+
 function stopWindowsApplications(registry, serviceByWorkspace, warnings, run = spawnSync) {
-  const stoppedServices = [];
+  const stopped = new Set();
   for (const entry of registry?.processes ?? []) {
     const service = serviceByWorkspace.get(entry?.workspace);
     const pid = entry?.processGroupId;
-    if (!service?.port || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue;
-    const inspection = run(
-      join(windowsSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"),
-      ["-NoProfile", "-NonInteractive", "-Command",
-        `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop).CommandLine`],
-      { encoding: "utf8", windowsHide: true, timeout: 5_000 },
+    if (!service?.port || !isWindowsChildPid(pid)) continue;
+    const command = inspectWindowsProcesses(
+      `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop).CommandLine`,
+      run,
     );
-    if (inspection.error) throw inspection.error;
-    if (inspection.status !== 0) throw new Error(`Unable to inspect Windows process ${pid}`);
     const expected = windowsHostProcessTag(registry, service.workspace);
-    if (!inspection.stdout.startsWith(`${expected} `)) {
+    if (!command.startsWith(`${expected} `)) {
       warnings.push(`Ignored stale Windows development process ${pid}.`);
       continue;
     }
-    if (stopWindowsProcessTree(pid, run)) stoppedServices.push(service.label);
+    if (stopWindowsProcessTree(pid, run)) stopped.add(service.label);
   }
+  for (const label of stopWindowsWatchChildren(registry, run)) stopped.add(label);
   if (registry) removeDevelopmentProcessRegistry(registry.repositoryRoot, registry.sessionId);
+  const stoppedServices = [...stopped];
   return { stoppedServices, forcedServices: stoppedServices, warnings };
 }
 

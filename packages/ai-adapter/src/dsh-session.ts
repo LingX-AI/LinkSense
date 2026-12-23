@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -12,7 +13,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, posix } from "node:path";
 
 import {
   HarnessCapabilityUnsupportedError,
@@ -30,11 +31,13 @@ import {
   modelIdentifierSchema,
   reasoningEffortSchema,
 } from "@linksense/shared";
+import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import { z } from "zod";
 
 import { assertDshRuntime, createDsh, dshCloseReceiptName, dshCompletedSessionEnvironment } from "./dsh.js";
 import type { HarnessTurn } from "./harness-v2-session.js";
 import { AI_HARNESS_VERSIONS } from "./versions.js";
+import { gitBashPath, nativeWindowsPath } from "./workspace-sandbox.js";
 
 const profileName = "linksense";
 const providerName = "linksense";
@@ -236,7 +239,7 @@ export async function openDshSession(
   try {
     native = await harness.doStart({
       sessionId: settings.sessionId,
-      sessionWorkDir: settings.workspace,
+      sessionWorkDir: runtime.sandbox.defaultWorkingDirectory,
       sandboxSession: runtime.sandbox,
       abortSignal: input.signal,
       permissionMode: settings.collaborationMode === "plan" ? "allow-reads" : "allow-all",
@@ -338,24 +341,30 @@ function unsupported(message: string): HarnessCapabilityUnsupportedError {
 
 async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefined) {
   const { runtimeHome, workspace, bootstrapDir, sessionId } = settings;
+  const windows = process.platform === "win32";
   const toolEnvironment = settings.toolEnvironment ?? {
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: windows ? windowsSystemDirectory() : "/usr/bin:/bin",
   };
-  const harnessHome = harnessStateDirectoryPath({ sandboxHomeDir: runtimeHome });
+  const bash = windows ? findWindowsGitBash() : undefined;
+  // ACP builds POSIX paths. Translate only allowlisted paths at the host boundary.
+  const sandboxHomeDir = windows ? gitBashPath(runtimeHome) : runtimeHome;
+  const sandboxWorkspace = windows ? gitBashPath(workspace) : workspace;
+  const nativePath = (path: string) => windows ? nativeWindowsPath(path) : path;
+  const harnessHome = harnessStateDirectoryPath({ sandboxHomeDir });
   const profile = join(runtimeHome, "profiles", profileName);
   const sessionsRoot = join(runtimeHome, "sessions");
   const temp = join(runtimeHome, "tmp");
-  const stateDirectory = join(harnessSessionDataDirectoryPath({ stateDirectory: harnessHome, sessionId }), "bridge");
-  const skills = join(runtimeHome, ".agents", "skills");
-  const logicalBootstrap = join(harnessHome, ".harness-bootstrap", "dsh");
-  const metadataFile = join(stateDirectory, "bridge-meta.json");
-  const manifestFile = join(skills, ".ai-sdk-harness-skills.json");
+  const stateDirectory = posix.join(harnessSessionDataDirectoryPath({ stateDirectory: harnessHome, sessionId }), "bridge");
+  const skills = posix.join(sandboxHomeDir, ".agents", "skills");
+  const logicalBootstrap = posix.join(harnessHome, ".harness-bootstrap", "dsh");
+  const metadataFile = posix.join(stateDirectory, "bridge-meta.json");
+  const manifestFile = posix.join(skills, ".ai-sdk-harness-skills.json");
   const manifestTemp = `${manifestFile}.tmp`;
   await Promise.all([mkdir(profile, { recursive: true, mode: 0o700 }),
-    mkdir(join(harnessHome, ".harness-bootstrap"), { recursive: true, mode: 0o700 }),
+    mkdir(dirname(nativePath(logicalBootstrap)), { recursive: true, mode: 0o700 }),
     mkdir(temp, { mode: 0o700 })]);
   await Promise.all([
-    symlink(bootstrapDir, logicalBootstrap, "dir"),
+    symlink(bootstrapDir, nativePath(logicalBootstrap), windows ? "junction" : "dir"),
     writeFile(join(profile, "package.json"), JSON.stringify({
       name: "dsh-profile-linksense",
       private: true,
@@ -369,10 +378,10 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
 
   type Sandbox = Extract<HarnessV1StartOptions["sandboxSession"], { getPortEndpoint: unknown }>;
   type SpawnInput = Parameters<Sandbox["spawn"]>[0];
-  const bridgePath = join(logicalBootstrap, "bridge.mjs");
-  const closeReceipt = join(stateDirectory, dshCloseReceiptName);
+  const bridgePath = posix.join(logicalBootstrap, "bridge.mjs");
+  const closeReceipt = join(nativePath(stateDirectory), dshCloseReceiptName);
   const bridgeArgs = [
-    "--workdir", workspace, "--bridge-state-dir", stateDirectory, "--bridge-type", "dsh",
+    "--workdir", workspace, "--bridge-state-dir", nativePath(stateDirectory), "--bridge-type", "dsh",
     "--host-disconnect-timeout-ms", String(disconnectTimeoutMs),
   ];
   let terminate = async () => {};
@@ -383,27 +392,39 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   async function spawnBridge(options: SpawnInput): Promise<Awaited<ReturnType<Sandbox["spawn"]>>> {
     options.abortSignal?.throwIfAborted();
     // Only the pinned adapter's private bridge can start; no shell is available.
-    const expected = `node ${shellQuote(bridgePath)} --workdir ${shellQuote(workspace)}` +
+    const expected = `node ${shellQuote(bridgePath)} --workdir ${shellQuote(sandboxWorkspace)}` +
       ` --bridge-state-dir ${shellQuote(stateDirectory)} --bridge-type 'dsh'` +
       ` --host-disconnect-timeout-ms ${shellQuote(String(disconnectTimeoutMs))}`;
     if (options.command !== expected || options.stdin) return denied();
     const bridgeEnvironment = bridgeEnvironmentSchema.parse(options.env);
-    z.strictObject({
+    const configuration = z.strictObject({
       agent: z.strictObject({
-        command: z.literal(join(logicalBootstrap, "node_modules", ".bin", "dsh")),
+        command: z.literal(posix.join(logicalBootstrap, "node_modules", ".bin", "dsh")),
         args: z.tuple([z.literal("--profile"), z.literal(profileName)]),
       }),
       hostToolMcpTransport: z.literal(hostToolMcpTransport),
     }).parse(JSON.parse(bridgeEnvironment.AI_SDK_ACP_BRIDGE_CONFIGURATION));
-    const child = spawn(process.execPath, [bridgePath, ...bridgeArgs], {
+    if (windows) {
+      // ACP spawns without a shell. Run the pinned package entry instead of a pnpm shim.
+      const bin = join(bootstrapDir, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+      bridgeEnvironment.AI_SDK_ACP_BRIDGE_CONFIGURATION = JSON.stringify({
+        ...configuration, agent: { command: process.execPath, args: [bin, ...configuration.agent.args] },
+      });
+    }
+    const child = spawn(process.execPath, [nativePath(bridgePath), ...bridgeArgs], {
       cwd: workspace,
+      windowsHide: true,
       env: {
         HOME: runtimeHome,
         TMPDIR: temp,
+        ...(windows ? {
+          SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
+          USERPROFILE: runtimeHome, TEMP: temp, TMP: temp,
+        } : {}),
         // DSH's builtin tools inherit this environment; the owner's toolchain
         // makes the same programs available that Codex can run. No LinkSense
         // secret is passed: the gateway token is scoped to this one session.
-        PATH: [dirname(process.execPath), toolEnvironment.PATH].join(":"),
+        PATH: [dirname(process.execPath), ...(bash ? [dirname(bash)] : []), toolEnvironment.PATH].join(delimiter),
         ...(toolEnvironment.BASH_ENV ? { BASH_ENV: toolEnvironment.BASH_ENV } : {}),
         DSH_HOME: runtimeHome,
         DSH_TELEMETRY_DISABLED: "1",
@@ -424,8 +445,9 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     terminate = () => stopped ??= (async () => {
       detachStartAbort();
       let deadline: ReturnType<typeof setTimeout> | undefined;
-      child.kill("SIGTERM");
-      const escalation = setTimeout(() => child.kill("SIGKILL"), 500);
+      if (windows) killWindowsProcessTree(child);
+      else child.kill("SIGTERM");
+      const escalation = windows ? undefined : setTimeout(() => child.kill("SIGKILL"), 500);
       try {
         await Promise.race([
           closed,
@@ -465,7 +487,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
   const sandbox: Sandbox = {
     id: sessionId,
     description: "DSH runtime", // Isolation comes from the Worker container.
-    defaultWorkingDirectory: workspace,
+    defaultWorkingDirectory: sandboxWorkspace,
     ports: [],
     getPortEndpoint: async ({ port }) => {
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Invalid DSH bridge port");
@@ -477,13 +499,13 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     spawn: spawnBridge,
     run: async ({ command, abortSignal }) => {
       abortSignal?.throwIfAborted();
-      if (command === 'printf "%s" "$HOME"') return { exitCode: 0, stdout: runtimeHome, stderr: "" };
-      if (command === `mkdir -p ${shellQuote(workspace)} ${shellQuote(stateDirectory)}`) {
-        await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+      if (command === 'printf "%s" "$HOME"') return { exitCode: 0, stdout: sandboxHomeDir, stderr: "" };
+      if (command === `mkdir -p ${shellQuote(sandboxWorkspace)} ${shellQuote(stateDirectory)}`) {
+        await mkdir(nativePath(stateDirectory), { recursive: true, mode: 0o700 });
       } else if (command === `mkdir -p ${shellQuote(skills)}`) {
-        await mkdir(skills, { recursive: true, mode: 0o700 });
+        await mkdir(nativePath(skills), { recursive: true, mode: 0o700 });
       } else if (command === `mv -f ${shellQuote(manifestTemp)} ${shellQuote(manifestFile)}`) {
-        await rename(manifestTemp, manifestFile);
+        await rename(nativePath(manifestTemp), nativePath(manifestFile));
       } else {
         return denied();
       }
@@ -493,7 +515,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
       abortSignal?.throwIfAborted();
       if (path !== metadataFile && path !== manifestFile) return denied();
       try {
-        return await readFile(path, "utf8");
+        return await readFile(nativePath(path), "utf8");
       } catch (error) {
         if (isMissing(error)) return null;
         throw error;
@@ -502,7 +524,7 @@ async function prepareHome(settings: Settings, checkpoint: Checkpoint | undefine
     writeTextFile: async ({ path, content, abortSignal }) => {
       abortSignal?.throwIfAborted();
       if (path !== metadataFile && path !== manifestTemp) return denied();
-      await writeFile(path, content, { mode: 0o600, flag: "wx" });
+      await writeFile(nativePath(path), content, { mode: 0o600, flag: "wx" });
     },
     readFile: denied,
     readBinaryFile: denied,
@@ -640,9 +662,17 @@ async function readCheckpoint(
 }
 
 async function openJournal(path: string): Promise<FileHandle> {
+  // Windows lacks O_NOFOLLOW. Reject links and verify that the opened file is the one inspected.
+  const entry = process.platform === "win32" ? await lstat(path) : undefined;
+  if (entry && (!entry.isFile() || entry.nlink !== 1 || !(await lstat(dirname(path))).isDirectory())) {
+    throw new Error("DSH session journal is invalid");
+  }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    if (!(await file.stat()).isFile()) throw new Error("DSH session journal is invalid");
+    const info = await file.stat();
+    if (!info.isFile() || (entry && (info.dev !== entry.dev || info.ino !== entry.ino || info.nlink !== 1))) {
+      throw new Error("DSH session journal is invalid");
+    }
     return file;
   } catch (error) {
     await file.close();

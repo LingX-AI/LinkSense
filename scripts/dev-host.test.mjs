@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { parseEnv } from "node:util";
 import { findWindowsGitBash, windowsGitBash } from "../packages/shared/src/windows-host.ts";
+import { createDevelopmentProcessRegistry, windowsHostProcessTag } from "./dev-processes.mjs";
 
 import {
   assertHostDependencyEndpoints,
@@ -103,7 +104,8 @@ test("Windows host pnpm uses the active CLI and handles command shims without sh
   assert.deepEqual(hostPnpmCommand(args, "win32", cli), [process.execPath, [cli, ...args]]);
   assert.deepEqual(hostPnpmCommand(args, "win32", native), [native, args]);
   assert.deepEqual(hostPnpmCommand(args, "linux", cli), ["pnpm", args]);
-  for (const command of [...hostPreparationCommands(), ["install", "--prod", "--frozen-lockfile"], args]) {
+  const preparation = hostPreparationCommands({ windows: true, docs: true });
+  for (const command of [...preparation, ["install", "--prod", "--frozen-lockfile"], args]) {
     assert.deepEqual(hostPnpmCommand(command, "win32", "pnpm.cmd"), [
       process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "pnpm", ...command],
     ]);
@@ -244,7 +246,7 @@ test("host development sends browser API requests through the same-origin Vite p
   );
 });
 
-test("host development starts every application with pnpm and passes the dynamic Web port", () => {
+test("POSIX host development starts every application with pnpm and passes the dynamic Web port", () => {
   const environment = buildHostDevelopmentEnvironment({
     ...dependencies,
     LINKSENSE_DEV_WEB_PORT: "5273",
@@ -282,6 +284,39 @@ test("host development starts every application with pnpm and passes the dynamic
     commands.some((command) => command.args.includes("docker")),
     false,
   );
+});
+
+test("Windows tags the actual service processes and passes the tag through tsx watch", () => {
+  const environment = buildHostDevelopmentEnvironment(dependencies);
+  const registry = createDevelopmentProcessRegistry(join(import.meta.dirname, ".."), "session");
+  const commands = hostDevelopmentCommands(environment, { docs: true, windowsRegistry: registry });
+  assert.deepEqual(commands.map(({ label }) => label), ["Runner", "API", "Docs", "Web"]);
+  for (const { file, args, workspace, cwd, argv0 } of commands) {
+    assert.equal(file, process.execPath);
+    assert.equal(argv0, windowsHostProcessTag(registry, workspace));
+    assert.equal(cwd, join(registry.repositoryRoot, "apps", workspace.split("/")[1]));
+    if (workspace === "@linksense/web") {
+      assert.match(args[0], /vite\.js$/u);
+      assert.deepEqual(args.slice(1), ["--host", "127.0.0.1", "--port", environment.LINKSENSE_DEV_WEB_PORT, "--strictPort"]);
+    } else if (workspace === "@linksense/docs") {
+      assert.match(args[0], /docusaurus\.mjs$/u);
+      assert.deepEqual(args.slice(1), ["serve", "--host", "0.0.0.0", "--port", "3001", "--no-open"]);
+    } else {
+      assert.match(args[0], /cli\.mjs$/u);
+      assert.deepEqual(args.slice(1), ["watch", "--include", "../../packages/shared/src/**/*.ts", "src/index.ts", argv0]);
+    }
+  }
+  assert.deepEqual(hostPreparationCommands({ windows: true, docs: true }).slice(-2), [
+    ["--filter", "@linksense/api", "build:browser-extension"],
+    ["--filter", "@linksense/docs", "build"],
+  ]);
+  assert.deepEqual(hostPreparationCommands({ windows: true }).at(-1), [
+    "--filter", "@linksense/api", "build:browser-extension",
+  ]);
+  assert.throws(() => hostDevelopmentCommands(
+    { ...environment, LINKSENSE_DEV_WEB_BIND_ADDRESS: "localhost&echo" },
+    { windowsRegistry: registry },
+  ), /unsafe/iu);
 });
 
 for (const workspace of ["api", "runner"]) {
