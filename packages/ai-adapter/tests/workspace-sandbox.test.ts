@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createWorkspaceSandbox, gitBashPath, nativeWindowsPath } from "../src/workspace-sandbox.js";
+import { createWorkspaceSandbox, gitBashPath, nativeWindowsPath, renderBashEnvPrelude } from "../src/workspace-sandbox.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -354,6 +354,73 @@ describe("createWorkspaceSandbox", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe("dead\n");
+  });
+
+  it("renders a prelude that sources an existing BASH_ENV and uses conversion-safe taskkill switches", () => {
+    const original = "/opt/linksense/runtime/shell/linksense-bash-env.sh";
+    const prelude = renderBashEnvPrelude(original);
+
+    expect(prelude.startsWith(`if [ -r '${original}' ]; then . '${original}'; fi\n`)).toBe(true);
+    expect(prelude).toContain('taskkill -F -T -PID "$winpid"');
+    expect(prelude).not.toContain("taskkill //");
+    expect(renderBashEnvPrelude().startsWith("__linksense_is_local_url() {")).toBe(true);
+  });
+
+  it("keeps a caller-provided BASH_ENV active while installing the sandbox prelude", async () => {
+    const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
+    roots.push(root);
+    const managed = join(root, "managed-bash-env.sh");
+    await writeFile(managed, "export LINKSENSE_PROBE_MANAGED=yes\n");
+    const sandbox = createWorkspaceSandbox(root, "Task workspace", "bash-env-test", {
+      toolEnvironment: { BASH_ENV: managed },
+    });
+    try {
+      const result = await sandbox.run({
+        command: 'echo "managed=${LINKSENSE_PROBE_MANAGED:-missing}"',
+      });
+      expect(result).toEqual({ exitCode: 0, stdout: "managed=yes\n", stderr: "" });
+    } finally {
+      await sandbox.stop();
+    }
+  });
+
+  it("bounds a local curl probe that only sets --connect-timeout", async () => {
+    const { sandbox } = await fixture();
+    const server = createServer(() => {
+      // Accept the connection but never respond, like a wedged local server.
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as { port: number };
+    try {
+      const started = Date.now();
+      const result = await sandbox.run({
+        command: `curl -sS --connect-timeout 5 -o /dev/null http://127.0.0.1:${port}/`,
+        env: { LINKSENSE_CURL_MAX_TIME: "1" },
+      });
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toMatch(/timed out/iu);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("only treats URL arguments whose host is local as local probes", async () => {
+    const { sandbox } = await fixture();
+    const result = await sandbox.run({
+      command: [
+        "for url in 'http://localhost:3000/x' 'http://127.0.0.1:9' 'https://[::1]:8443' 'http://localhost.evil.test/' 'http://example.com/?next=http://127.0.0.1'; do",
+        'if __linksense_is_local_url "$url"; then echo local; else echo remote; fi;',
+        "done",
+      ].join(" "),
+    });
+
+    expect(result.stdout).toBe("local\nlocal\nlocal\nremote\nremote\n");
   });
 
   it("rejects a path containing a NUL byte", async () => {

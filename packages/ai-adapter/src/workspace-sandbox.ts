@@ -74,12 +74,25 @@ export interface DevServerObserver {
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 10 * 60_000;
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 // A non-interactive command that leaves a background job holding stdout/stderr
 // would keep the tool call waiting for EOF forever, and a bare `curl` against a
 // wedged local server can wait without bound. BASH_ENV is sourced by every
 // non-interactive bash, including shells spawned by Codex/Claude app-servers,
 // so it is a single place to install cleanup and bound common network probes.
-const bashEnvPrelude = `__linksense_cleanup_background() {
+// Callers such as the cloud worker may supply their own BASH_ENV (for PATH
+// restoration), so the prelude sources it before installing the wrappers.
+export function renderBashEnvPrelude(originalBashEnv?: string): string {
+  const sourceOriginal = originalBashEnv === undefined
+    ? ""
+    : `if [ -r ${shellSingleQuote(originalBashEnv)} ]; then . ${shellSingleQuote(originalBashEnv)}; fi\n`;
+  return `${sourceOriginal}__linksense_is_local_url() {
+  [[ "$1" =~ ^https?://(127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0|\\[::1\\])([:/]|$) ]]
+}
+__linksense_cleanup_background() {
   local pids
   pids="$(jobs -p 2>/dev/null)"
   [ -z "$pids" ] && return
@@ -88,7 +101,7 @@ const bashEnvPrelude = `__linksense_cleanup_background() {
     if [ -r "/proc/$pid/winpid" ]; then
       winpid="$(cat "/proc/$pid/winpid" 2>/dev/null)"
       if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
-        taskkill //F //T //PID "$winpid" >/dev/null 2>&1 || true
+        taskkill -F -T -PID "$winpid" >/dev/null 2>&1 || true
       fi
     fi
   done
@@ -97,45 +110,61 @@ const bashEnvPrelude = `__linksense_cleanup_background() {
 trap __linksense_cleanup_background EXIT
 if ! declare -F curl >/dev/null 2>&1; then
   curl() {
-    local arg has_timeout=0 is_local=0
+    local arg has_max_time=0 has_connect_timeout=0 is_local=0
     for arg in "$@"; do
       case "$arg" in
-        -m|-m*|--max-time|--max-time=*|--connect-timeout|--connect-timeout=*) has_timeout=1 ;;
-        *://127.0.0.1*|*://localhost*|*://0.0.0.0*|*://\\[::1\\]*) is_local=1 ;;
+        -m|-m*|--max-time|--max-time=*) has_max_time=1 ;;
+        --connect-timeout|--connect-timeout=*) has_connect_timeout=1 ;;
       esac
+      if __linksense_is_local_url "$arg"; then is_local=1; fi
     done
-    if [ "$has_timeout" -eq 1 ] || [ "$is_local" -eq 0 ]; then command curl "$@"
+    if [ "$has_max_time" -eq 1 ] || [ "$is_local" -eq 0 ]; then command curl "$@"
+    elif [ "$has_connect_timeout" -eq 1 ]; then command curl --max-time "\${LINKSENSE_CURL_MAX_TIME:-20}" "$@"
     else command curl --connect-timeout "\${LINKSENSE_CURL_CONNECT_TIMEOUT:-5}" --max-time "\${LINKSENSE_CURL_MAX_TIME:-20}" "$@"; fi
   }
 fi
 if ! declare -F wget >/dev/null 2>&1; then
   wget() {
-    local arg has_timeout=0 is_local=0
+    local arg has_timeout=0 has_tries=0 is_local=0
     for arg in "$@"; do
       case "$arg" in
-        -T|-T*|--timeout|--timeout=*|--tries|--tries=*) has_timeout=1 ;;
-        *://127.0.0.1*|*://localhost*|*://0.0.0.0*|*://\\[::1\\]*) is_local=1 ;;
+        -T|-T*|--timeout|--timeout=*) has_timeout=1 ;;
+        --tries|--tries=*) has_tries=1 ;;
       esac
+      if __linksense_is_local_url "$arg"; then is_local=1; fi
     done
     if [ "$has_timeout" -eq 1 ] || [ "$is_local" -eq 0 ]; then command wget "$@"
+    elif [ "$has_tries" -eq 1 ]; then command wget --timeout="\${LINKSENSE_WGET_TIMEOUT:-15}" "$@"
     else command wget --timeout="\${LINKSENSE_WGET_TIMEOUT:-15}" --tries=1 "$@"; fi
   }
 fi`;
+}
 
-let sandboxBashEnvPath: string | undefined;
-function sandboxBashEnv(): string {
-  if (sandboxBashEnvPath !== undefined) return sandboxBashEnvPath;
+const sandboxBashEnvs = new Map<string, string>();
+const sandboxBashEnvDirs = new Set<string>();
+let sandboxBashEnvExitHookInstalled = false;
+
+function sandboxBashEnv(originalBashEnv?: string): string {
+  const key = originalBashEnv ?? "";
+  const cached = sandboxBashEnvs.get(key);
+  if (cached !== undefined) return cached;
   const dir = mkdtempSync(join(tmpdir(), "linksense-bash-env-"));
   const file = join(dir, "prelude.sh");
-  writeFileSync(file, bashEnvPrelude, { mode: 0o600 });
-  sandboxBashEnvPath = file;
-  process.once("exit", () => {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Best-effort cleanup of the per-process shell prelude.
-    }
-  });
+  writeFileSync(file, renderBashEnvPrelude(originalBashEnv), { mode: 0o600 });
+  sandboxBashEnvs.set(key, file);
+  sandboxBashEnvDirs.add(dir);
+  if (!sandboxBashEnvExitHookInstalled) {
+    sandboxBashEnvExitHookInstalled = true;
+    process.once("exit", () => {
+      for (const directory of sandboxBashEnvDirs) {
+        try {
+          rmSync(directory, { recursive: true, force: true });
+        } catch {
+          // Best-effort cleanup of the per-process shell preludes.
+        }
+      }
+    });
+  }
   return file;
 }
 
@@ -426,7 +455,10 @@ export function createWorkspaceSandbox(
       ...options.toolEnvironment,
       ...(input.env ?? {}),
     };
-    const bashEnvPath = sandboxBashEnv();
+    const originalBashEnv = env.BASH_ENV
+      ? (windows ? gitBashPath(env.BASH_ENV) : env.BASH_ENV)
+      : undefined;
+    const bashEnvPath = sandboxBashEnv(originalBashEnv);
     env.BASH_ENV = windows ? gitBashPath(bashEnvPath) : bashEnvPath;
     if (windows) {
       if (env.HOME) env.HOME = gitBashPath(env.HOME);
