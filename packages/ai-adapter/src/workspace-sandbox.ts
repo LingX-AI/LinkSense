@@ -525,7 +525,10 @@ export function createWorkspaceSandbox(
         kill: async () => undefined,
       };
     }
-    const child = spawn(shell, ["-c", input.command], spawnOptions);
+    // Inline the prelude for the top-level command so it never depends on bash
+    // finding/sourcing BASH_ENV under heavy load; BASH_ENV stays set for nested shells.
+    const script = windows ? input.command : `${renderBashEnvPrelude(originalBashEnv)}\n${input.command}`;
+    const child = spawn(shell, ["-c", script], spawnOptions);
     let closed = false;
     let stopping: Promise<void> | undefined;
     let timedOut = false;
@@ -592,9 +595,10 @@ export function createWorkspaceSandbox(
           timer = undefined;
         }
         // The shell has exited. Reap any background job it left behind so the
-        // output pipes reach EOF instead of keeping this tool call open forever.
+        // output pipes reach EOF naturally once buffered output has drained.
+        // Do not push EOF into stdout/stderr here: "exit" can fire before Node
+        // has read the remaining bytes from the OS pipe.
         void killGroup().catch(() => undefined);
-        finishStreams();
         if (input.abortSignal?.aborted) {
           reject(input.abortSignal.reason);
           return;

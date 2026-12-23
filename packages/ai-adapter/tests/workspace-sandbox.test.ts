@@ -298,6 +298,19 @@ describe("createWorkspaceSandbox", () => {
     await sandbox.stop();
   });
 
+  it("preserves buffered stdout when many short commands exit immediately", async () => {
+    const { sandbox } = await fixture();
+
+    const results = await Promise.all(
+      Array.from({ length: 24 }, (_, index) =>
+        sandbox.run({ command: `printf '%s' 'probe-${index}-end'` })),
+    );
+
+    for (const [index, result] of results.entries()) {
+      expect(result).toEqual({ exitCode: 0, stdout: `probe-${index}-end`, stderr: "" });
+    }
+  });
+
   it("does not time out long-lived protocol processes that request stdin", async () => {
     const root = await mkdtemp(join(tmpdir(), "linksense-workspace-sandbox-"));
     roots.push(root);
