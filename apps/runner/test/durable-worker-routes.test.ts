@@ -72,7 +72,7 @@ function recoveryBody(original: ReturnType<typeof startBody>) {
   };
 }
 
-async function createWorker() {
+async function createWorker(expectedConversationIds = [conversationId]) {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-durable-worker-routes-"));
   roots.push(root);
   const config = parseRunnerConfig({
@@ -94,7 +94,7 @@ async function createWorker() {
     release: releaseLease,
   } as unknown as ModelGatewayLease;
   const issueLease = vi.fn((input: ModelGatewayLeaseInput) => {
-    expect(input.conversationId).toBe(conversationId);
+    expect(expectedConversationIds).toContain(input.conversationId);
     expect(input.ownerId).toBe(ownerId);
     expect(input.model).toBe("test-model");
     expect(input.revision).toBe(3);
@@ -160,6 +160,54 @@ async function createWorker() {
 }
 
 describe("worker durable harness HTTP routes", () => {
+  it("limits authenticated prepares and recoveries independently per conversation without blocking release", async () => {
+    const otherConversationId = randomUUID();
+    const worker = await createWorker([conversationId, otherConversationId]);
+    const headers = {
+      authorization: "Bearer " + workerSecret,
+      "x-linksense-owner-id": ownerId,
+      "x-linksense-ai-harness": "ai-sdk",
+      "x-linksense-workspace": "workspace",
+      "x-linksense-binding-owner": "controller-a",
+      "x-linksense-binding-epoch": "1",
+    };
+    const original = startBody();
+    const post = (operation: string, payload: object, id = conversationId, requestHeaders = headers) =>
+      worker.server.inject({
+        method: "POST",
+        url: `/conversations/${id}/turns/durable/${operation}`,
+        headers: requestHeaders,
+        payload,
+      });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const operation of ["prepare", "recover"] as const) {
+        const payload = operation === "prepare" ? original : recoveryBody(original);
+        expect((await post(operation, payload, conversationId, { ...headers, authorization: "" })).statusCode).toBe(401);
+        expect((await post(operation, { ...payload, ownerId: randomUUID() })).statusCode).toBe(403);
+        for (let i = 0; i < 59; i++) {
+          expect((await post(operation, payload)).statusCode).toBe(200);
+        }
+        const last = await post(operation, payload);
+        expect(last.statusCode).toBe(200);
+        const blocked = await post(operation + "?retry=1", payload);
+        expect(blocked.statusCode).toBe(429);
+        expect(blocked.json()).toMatchObject({ error_code: "RUNNER_DURABLE_TURN_RATE_LIMITED" });
+        expect(blocked.headers["retry-after"]).toBe("60");
+        expect(operation === "prepare" ? worker.prepareDurableTurn : worker.recoverDurableTurn).toHaveBeenCalledTimes(60);
+        const released = await post("release", { projectionTurnId, gatewayLeaseId: last.json().gatewayLeaseId });
+        expect(released.json()).toEqual({ released: true });
+        expect(released.headers["x-ratelimit-limit"]).toBeUndefined();
+        expect((await post(operation, payload, otherConversationId)).statusCode).toBe(200);
+      }
+      vi.advanceTimersByTime(60_000);
+      expect((await post("prepare", original)).statusCode).toBe(200);
+    } finally {
+      vi.useRealTimers();
+      await worker.server.close();
+    }
+  });
+
   it("admits only the HTTP-prepared Controller lease and closes the channel on takeover and release", async () => {
     const worker = await createWorker();
     const endpoint = await worker.server.listen({ host: "127.0.0.1", port: 0 });

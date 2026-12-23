@@ -19,6 +19,7 @@
   "dependencies": {
     "@ai-sdk/openai": "4.0.141",
     "@ai-sdk/provider": "4.0.43",
+    "@fastify/rate-limit": "11.3.0",
     "@firecrawl/anydoc": "0.2.5",
     "@linksense/ai-adapter": "workspace:*",
     "@linksense/shared": "workspace:*",

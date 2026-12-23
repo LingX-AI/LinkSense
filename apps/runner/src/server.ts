@@ -14,6 +14,7 @@ import { constants } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { createLoggerOptions, RunnerLogController } from "./lib/logger.js";
 import { z } from "zod";
@@ -2388,15 +2389,28 @@ export function buildRunnerServer(
     });
   };
 
-  app.post<{ Params: { conversationId: string } }>(
-    "/conversations/:conversationId/turns/durable/prepare",
-    (request, reply) => openDurableTurn(request, reply, "prepare"),
-  );
-
-  app.post<{ Params: { conversationId: string } }>(
-    "/conversations/:conversationId/turns/durable/recover",
-    (request, reply) => openDurableTurn(request, reply, "recover"),
-  );
+  app.register(async (routes) => {
+    const params = z.object({ conversationId: uuid });
+    await routes.register(rateLimit, {
+      global: false,
+      hook: "preHandler",
+      keyGenerator: (request) => params.safeParse(request.params).data?.conversationId.toLowerCase() ?? "invalid",
+      errorResponseBuilder: (_request, { statusCode }) => ({ statusCode, error_code: "RUNNER_DURABLE_TURN_RATE_LIMITED" }),
+    });
+    // The Controller scans every five seconds. Keep a separate burst allowance per
+    // operation and conversation on this Worker so prepares cannot starve recovery.
+    const options = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+    routes.post<{ Params: { conversationId: string } }>(
+      "/conversations/:conversationId/turns/durable/prepare",
+      options,
+      (request, reply) => openDurableTurn(request, reply, "prepare"),
+    );
+    routes.post<{ Params: { conversationId: string } }>(
+      "/conversations/:conversationId/turns/durable/recover",
+      options,
+      (request, reply) => openDurableTurn(request, reply, "recover"),
+    );
+  });
 
   app.post<{ Params: { conversationId: string } }>(
     "/conversations/:conversationId/turns/durable/release",

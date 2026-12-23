@@ -106,6 +106,7 @@ async function createController(options: {
     LINKSENSE_ENABLE_DEVELOPMENT_ENDPOINTS: "false",
   });
   const deliveredEvents: Record<string, unknown>[] = [];
+  const terminalDelivered = deferred<void>();
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
     if (url.endsWith("/internal/runner/harness-sessions/route")) {
@@ -134,6 +135,7 @@ async function createController(options: {
               epoch < options.minimumDeliveryEpoch)) break;
         deliveredEvents.push(entry.event);
         accepted.push(entry.deliveryId);
+        if (entry.event.eventType === statusEvent) terminalDelivered.resolve();
       }
       return Response.json({ data: { accepted_delivery_ids: accepted } });
     }
@@ -301,6 +303,7 @@ async function createController(options: {
     supervisor,
     workerRequests,
     deliveredEvents,
+    terminalDelivered: terminalDelivered.promise,
     advanceCalls,
   };
 }
@@ -339,19 +342,29 @@ it.each(["ack", "receipt"])("keeps a dispatched steer uncertain after %s loss", 
   }
 });
 
-it.each(["offline", "malformed", "busy", "unknown-404", "conflict", "worker-fenced"])("re-attaches the original submission when recovery was %s", async (kind) => {
+it.each([
+  "offline", "malformed", "busy", "unknown-404", "conflict", "worker-fenced", "worker-rate-limited",
+])("re-attaches the original submission when recovery was %s", async (kind) => {
   const first = await createController({ blocksReadStream: true });
   expect((await first.controller.handleConversationRequest(start))?.statusCode).toBe(200);
   await first.controller.close();
-  const { controller, supervisor, deliveredEvents, request } = await createController({ root: first.root, backend: "world" });
+  const { controller, supervisor, deliveredEvents, terminalDelivered, request } = await createController({
+    root: first.root, backend: "world",
+  });
+  const workerFailure = kind === "worker-fenced" || kind === "worker-rate-limited";
   try {
     if (kind === "offline") {
       vi.mocked(fetch).mockRejectedValueOnce(new TypeError("connection reset"));
     } else if (kind === "conflict") {
       vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, error_code: "CONFLICT" }, { status: 409 }));
-    } else if (kind === "worker-fenced") {
+    } else if (workerFailure) {
+      const fenced = kind === "worker-fenced";
       request.mockResolvedValueOnce({
-        statusCode: 409, headers: {}, body: Buffer.from(JSON.stringify({ error_code: "RUNNER_DURABLE_TURN_FENCED" })),
+        statusCode: fenced ? 409 : 429,
+        headers: {},
+        body: Buffer.from(JSON.stringify({
+          error_code: fenced ? "RUNNER_DURABLE_TURN_FENCED" : "RUNNER_DURABLE_TURN_RATE_LIMITED",
+        })),
       });
     } else {
       const status = kind === "busy" ? 429 : kind === "unknown-404" ? 404 : 200;
@@ -359,12 +372,16 @@ it.each(["offline", "malformed", "busy", "unknown-404", "conflict", "worker-fenc
     }
     await controller.recoverPendingTurns();
     expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toContain("/harness-sessions/recover");
+    if (workerFailure) {
+      expect(request.mock.calls[0]?.[1]).toBe(`/conversations/${conversationId}/turns/durable/recover`);
+    }
     expect(supervisor.updateBinding).not.toHaveBeenCalled();
     expect(supervisor.openSession).not.toHaveBeenCalled();
     await controller.recoverPendingTurns();
-    await vi.waitFor(() => expect(deliveredEvents).toContainEqual(expect.objectContaining({
-      eventType: statusEvent, payload: expect.objectContaining({ turn_status: "completed" }),
-    })));
+    await terminalDelivered;
+    expect(deliveredEvents).toContainEqual(expect.objectContaining({
+      eventType: statusEvent, turnId: projectionTurnId, payload: expect.objectContaining({ turn_status: "completed" }),
+    }));
     expect(supervisor.readStream).toHaveBeenCalledExactlyOnceWith(
       sessionId, { type: "submission", submissionId: "submission-1" }, expect.any(AbortSignal),
     );
