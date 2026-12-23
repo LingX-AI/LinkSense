@@ -1834,6 +1834,13 @@ export const enUS = {
         failed: 'Failed',
       },
     },
+    composerActivity: {
+      region: 'Active tasks',
+      devServers: 'Development servers',
+      needsAttention_one: '{{count}} needs attention',
+      needsAttention_other: '{{count}} need attention',
+      stopping: 'Stopping…',
+    },
     plan: {
       title: 'Task plan',
       summary: '{{completed}}/{{total}} completed',

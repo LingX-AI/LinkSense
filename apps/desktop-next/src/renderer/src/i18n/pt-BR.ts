@@ -1844,6 +1844,13 @@ export const ptBR: Messages = {
         failed: 'Falhou',
       },
     },
+    composerActivity: {
+      region: 'Tarefas ativas',
+      devServers: 'Servidores de desenvolvimento',
+      needsAttention_one: '{{count}} requer atenção',
+      needsAttention_other: '{{count}} requerem atenção',
+      stopping: 'Interrompendo…',
+    },
     plan: {
       title: 'Plano da tarefa',
       summary: '{{completed}}/{{total}} concluídos',

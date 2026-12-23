@@ -1852,6 +1852,13 @@ export const frFR: Messages = {
         failed: 'Échoué',
       },
     },
+    composerActivity: {
+      region: 'Tâches actives',
+      devServers: 'Serveurs de développement',
+      needsAttention_one: '{{count}} nécessite votre attention',
+      needsAttention_other: '{{count}} nécessitent votre attention',
+      stopping: 'Arrêt…',
+    },
     plan: {
       title: 'Plan de tâche',
       summary: '{{completed}}/{{total}} terminés',

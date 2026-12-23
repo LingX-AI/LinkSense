@@ -49,6 +49,8 @@ import {
 import { appendRevisionRequest } from './previewRevision'
 import { appendSuggestion } from './taskStart'
 import { ChatSurface } from './ChatSurface'
+import { ComposerActivityBar } from './ComposerActivityBar'
+import { composerBackgroundActivity } from './composerActivityPresentation'
 import { ComposerSessionIdentity } from './ComposerContextBar'
 import { useCloudSessionStats } from './useCloudSessionStats'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
@@ -392,6 +394,13 @@ export function CloudWorkspace({
   const turnOutputs = useMemo(() => cloudOutputByTurn(sessionStats?.turn_outputs), [sessionStats?.turn_outputs])
   const outputTokensByMessage = useMemo(() => cloudOutputByMessage(transcript.messages, turnOutputs),
     [transcript.messages, turnOutputs])
+  const composerActivity = useMemo(() => composerBackgroundActivity(
+    transcript.messages.flatMap(message => message.parts).filter(
+      (part): part is NonNullable<typeof part> => Boolean(part) && part.type === 'event' &&
+        (part.kind === 'dev_server' || part.kind === 'agent.updated'),
+    ),
+    transcript.busy,
+  ), [transcript.messages, transcript.busy])
   const cloudTurns = useMemo(() => ({ turns, turnOutputs }), [turns, turnOutputs])
   const needsModel = showModels && !transcript.busy && harness !== 'codex' &&
     models.preference?.configured === true && !models.preference.selected_model
@@ -1633,6 +1642,16 @@ export function CloudWorkspace({
             ) : (
               <ChatSurface
                 draft={selectedId === null && !detailLoading}
+                aboveComposer={
+                  <ComposerActivityBar
+                    key={selectedId ?? 'cloud-new'}
+                    agents={composerActivity.agents}
+                    devServers={composerActivity.devServers}
+                    attentionCount={composerActivity.attentionCount}
+                    runningCount={composerActivity.runningCount}
+                    onOpenUrl={(url) => browser.open(url)}
+                  />
+                }
                 thread={
                   missingSnapshot && !detailLoading && selectedId ? (
                     <div className="cloud-detail-loading">

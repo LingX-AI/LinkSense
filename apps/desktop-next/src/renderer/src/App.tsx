@@ -36,6 +36,8 @@ import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
+import { ComposerActivityBar } from './ComposerActivityBar'
+import { composerBackgroundActivity } from './composerActivityPresentation'
 import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
@@ -1932,6 +1934,21 @@ export function App() {
     ? modelProviders.providers.find(item => item.id === modelProviders.activeId) ?? null
     : undefined
   const streaming = !!activeResponse || (!!taskId && workingTasks.has(taskId))
+  const composerActivityParts = useMemo(() => {
+    const events: Part[] = [...backgroundParts]
+    for (const message of messages) {
+      for (const part of message.parts) {
+        if (part?.type === 'event' && (part.kind === 'dev_server' || part.kind === 'agent.updated')) {
+          events.push(part)
+        }
+      }
+    }
+    return events
+  }, [messages, backgroundParts])
+  const composerActivity = useMemo(
+    () => composerBackgroundActivity(composerActivityParts, streaming),
+    [composerActivityParts, streaming],
+  )
   useEffect(() => {
     if (taskId && !draft && messages.length > 0) setPreparedTask(taskId)
   }, [taskId, draft, messages.length])
@@ -2526,6 +2543,17 @@ export function App() {
               <ChatSurface
                 draft={draft}
                 ariaLabel={t('chat.surfaceAria')}
+                aboveComposer={
+                  <ComposerActivityBar
+                    key={taskId ?? NO_TASK}
+                    agents={composerActivity.agents}
+                    devServers={composerActivity.devServers}
+                    attentionCount={composerActivity.attentionCount}
+                    runningCount={composerActivity.runningCount}
+                    onOpenUrl={(url) => browser.open(url).catch(fail)}
+                    onStopDevServer={taskId && agent ? stopDevServer : undefined}
+                  />
+                }
                 thread={
                   <Thread
                     key={`thread-${taskId ?? NO_TASK}`}
