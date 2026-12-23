@@ -58,7 +58,7 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
 
   if (unavailable || sheets === null) {
     return (
-      <div className="workbench-content artifact-empty" role="alert">
+      <div className="workbench-content artifact-empty flex-1 min-h-0 overflow-auto w-full" role="alert">
         <strong>{t('filePreview.unavailableTitle')}</strong>
         <span>{extension === 'xlsx' && truncated
           ? t('spreadsheet.tooLarge', { size: maxWorkbookBytes / 1024 / 1024 })
@@ -66,7 +66,7 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
       </div>
     )
   }
-  if (!sheets) return <div className="workbench-content artifact-empty" role="status">{t('filePreview.preparing')}</div>
+  if (!sheets) return <div className="workbench-content artifact-empty flex-1 min-h-0 overflow-auto w-full" role="status">{t('filePreview.preparing')}</div>
 
   const sheet = sheets[active]
   const columns = Array.from({ length: Math.max(0, ...sheet.rows.map(row => row.length)) }, (_, i) => spreadsheetColumn(i))
@@ -90,7 +90,7 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
   }
 
   return (
-    <div className="workbench-content spreadsheet-preview">
+    <div className="workbench-content spreadsheet-preview flex-1 min-h-0 overflow-auto">
       <div
         key={sheet.name + '/' + start}
         className="spreadsheet-scroll"

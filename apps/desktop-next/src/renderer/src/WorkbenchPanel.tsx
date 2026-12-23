@@ -1,4 +1,5 @@
 import { useDeferredValue, useId, useMemo } from 'react'
+import { PREVIEW_PANE_CLASS, PREVIEW_TOPBAR_CLASS, WORKBENCH_DOC_ACTIONS_CLASS, WORKBENCH_DOC_NAME_CLASS, WORKBENCH_DOC_TOOLBAR_CLASS, WORKBENCH_OPEN_CLASS, WORKBENCH_PANELS_CLASS, WORKBENCH_PANEL_CLASS } from './workbenchClasses'
 import { useTranslation } from 'react-i18next'
 import { ArtifactPanel } from './ArtifactPanel'
 import { ExternalLinkIcon, FolderOpenIcon, GlobeIcon, XIcon } from 'lucide-react'
@@ -76,7 +77,7 @@ export function WorkbenchPanel({
   const metadata = active.kind === 'artifact' && active.preview.version ? `${size} · v${active.preview.version}` : size
 
   const tabCrash = (reset: () => void) => (
-    <div className="workbench-crash" role="alert">
+    <div className="workbench-crash flex flex-col items-start gap-2.5 p-6 text-muted [&_strong]:text-ink" role="alert">
       <strong>{t('renderError.panelTitle')}</strong>
       <p>{t('renderError.panelDescription')}</p>
       <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
@@ -84,7 +85,7 @@ export function WorkbenchPanel({
   )
 
   return (
-    <aside className={`workbench-panel preview-pane${active.kind === 'changes' ? ' change-workbench' : ''}`}
+    <aside className={`workbench-panel ${PREVIEW_PANE_CLASS}${active.kind === 'changes' ? ' change-workbench' : ''}`}
       hidden={hidden}
       aria-label={t('workbench.panelLabel.file')} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && onHide) {
@@ -92,7 +93,7 @@ export function WorkbenchPanel({
           onHide()
         }
       }}>
-      <header className="workbench-header preview-topbar">
+      <header className={`workbench-header ${PREVIEW_TOPBAR_CLASS}`}>
         <PreviewTabs
           id={id}
           label={t('workbench.tabsAria')}
@@ -108,15 +109,15 @@ export function WorkbenchPanel({
         />
         {onHide && <button type="button" className="icon-btn small" aria-label={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></button>}
       </header>
-      {document && <div className="preview-document-toolbar">
-        <div className="preview-document-name">
+      {document && <div className={WORKBENCH_DOC_TOOLBAR_CLASS}>
+        <div className={WORKBENCH_DOC_NAME_CLASS}>
           <PreviewFileIcon name={document.preview.name} size={17} />
-          <strong>{document.preview.name}</strong>
-          <span>{metadata}</span>
+          <strong className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-ink text-[13px] font-medium">{document.preview.name}</strong>
+          <span className="flex-none max-w-[42%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-muted text-xs tabular-nums">{metadata}</span>
         </div>
-        <div className="preview-document-actions">
+        <div className={WORKBENCH_DOC_ACTIONS_CLASS}>
           {active.kind === 'artifact' && active.preview.sourceUrl && (
-            <button type="button" className="workbench-open" aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
+            <button type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
               <GlobeIcon size={15} />
               <span>{t('workbench.published')}</span>
             </button>
@@ -124,13 +125,13 @@ export function WorkbenchPanel({
           <button type="button" className="icon-btn small" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')}>
             <FolderOpenIcon size={16} />
           </button>
-          <button type="button" className="workbench-open" aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
+          <button type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
             <ExternalLinkIcon size={15} />
             <span>{t('workbench.open')}</span>
           </button>
         </div>
       </div>}
-      <div className="workbench-tabpanels">
+      <div className={WORKBENCH_PANELS_CLASS}>
         {tabs.map((tab, index) => {
           const selected = tab.key === active.key
           // The browser is a single global guest view: only keep it mounted
@@ -141,7 +142,7 @@ export function WorkbenchPanel({
             return (
               <section
                 key={tab.key}
-                className="workbench-tabpanel browser-tabpanel"
+                className={`${WORKBENCH_PANEL_CLASS} browser-tabpanel`}
                 role="tabpanel"
                 id={`${id}-panel`}
                 aria-labelledby={`${id}-tab-${index}`}
@@ -159,7 +160,7 @@ export function WorkbenchPanel({
           return (
             <section
               key={tab.key}
-              className="workbench-tabpanel"
+              className={WORKBENCH_PANEL_CLASS}
               role="tabpanel"
               hidden={!selected}
               id={selected ? `${id}-panel` : undefined}

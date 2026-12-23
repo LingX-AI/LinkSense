@@ -51,11 +51,11 @@ function SourcePreview({
   }, [line, name])
 
   return (
-    <div className="workbench-content project-file-content" ref={container}>
+    <div className="workbench-content project-file-content flex-1 min-h-0 overflow-auto block bg-canvas" ref={container}>
       <Highlight theme={dark ? themes.vsDark : themes.vsLight} code={content ?? ''} language={language}>
         {({ className, style, tokens, getLineProps, getTokenProps }) => (
           <pre
-            className={`${className} project-file-source`}
+            className={`${className} project-file-source min-w-max m-0 pt-3 pb-10 px-0 bg-transparent text-muted font-mono text-[12.5px] leading-[1.65] [tab-size:2]`}
             style={{ ...style, background: 'transparent' }}
             aria-label={name}
           >
@@ -65,12 +65,12 @@ function SourcePreview({
               return (
                 <span
                   {...lineProps}
-                  className={`${lineProps.className ?? ''} project-file-line${number === line ? ' is-target' : ''}`.trim()}
+                  className={`${lineProps.className ?? ''} project-file-line flex min-h-5 pr-5${number === line ? ' is-target' : ''}`.trim()}
                   data-line={number}
                   key={number}
                 >
-                  <span className="project-file-line-number" aria-hidden="true">{number}</span>
-                  <span className="project-file-line-text">
+                  <span className="project-file-line-number sticky left-0 w-[52px] flex-none pr-3 bg-canvas text-subtle text-right select-none" aria-hidden="true">{number}</span>
+                  <span className="project-file-line-text whitespace-pre">
                     {tokensForLine.map((token, tokenIndex) => (
                       <span {...getTokenProps({ token })} key={`${number}:${tokenIndex}`} />
                     ))}
@@ -78,7 +78,7 @@ function SourcePreview({
                 </span>
               )
             })}
-            {truncated && <span className="project-file-truncated">{t('filePreview.truncated')}</span>}
+            {truncated && <span className="project-file-truncated block pt-4 px-5 pb-0 pl-[52px] text-subtle font-sans text-[12px]">{t('filePreview.truncated')}</span>}
           </pre>
         )}
       </Highlight>
@@ -96,7 +96,7 @@ export function FilePreviewContent(props: Props) {
 
   if (kind === 'markdown') {
     return (
-      <div className={`workbench-content workbench-markdown ${MARKDOWN_PROSE}`}>
+      <div className={`workbench-content workbench-markdown flex-1 min-h-0 overflow-auto pt-4 pb-8 px-[clamp(12px,4cqi,20px)] text-muted select-text ${MARKDOWN_PROSE}`}>
         <Markdown
           urlTransform={markdownUrlTransform}
           remarkPlugins={[remarkGfm]}
@@ -105,15 +105,16 @@ export function FilePreviewContent(props: Props) {
         >
           {props.content ?? ''}
         </Markdown>
-        {props.truncated && <div className="file-preview-notice">{t('filePreview.truncated')}</div>}
+        {props.truncated && <div className="file-preview-notice mt-6 pt-3 border-t border-divider text-subtle text-xs">{t('filePreview.truncated')}</div>}
       </div>
     )
   }
 
   if (kind === 'html') {
     return (
-      <div className="workbench-content file-preview-frame">
+      <div className="workbench-content file-preview-frame flex-1 min-h-0 overflow-auto flex overflow-hidden bg-[color-mix(in_srgb,var(--text)_2%,var(--bg))]">
         <iframe
+          className="w-full h-full border-0 bg-white"
           src={props.previewUrl}
           aria-label={props.name}
           sandbox={props.trustedArtifact
@@ -126,16 +127,16 @@ export function FilePreviewContent(props: Props) {
 
   if (kind === 'pdf') {
     return (
-      <div className="workbench-content file-preview-frame">
-        <iframe src={props.previewUrl} aria-label={props.name} />
+      <div className="workbench-content file-preview-frame flex-1 min-h-0 overflow-auto flex overflow-hidden bg-[color-mix(in_srgb,var(--text)_2%,var(--bg))]">
+        <iframe className="w-full h-full border-0 bg-white" src={props.previewUrl} aria-label={props.name} />
       </div>
     )
   }
 
   if (kind === 'docx' && docx) {
     return (
-      <div className="workbench-content file-preview-frame file-preview-docx">
-        <iframe srcDoc={docx} aria-label={props.name} sandbox="" />
+      <div className="workbench-content file-preview-frame file-preview-docx flex-1 min-h-0 overflow-hidden flex bg-[#e9e9e7]">
+        <iframe className="w-full h-full border-0 bg-white" srcDoc={docx} aria-label={props.name} sandbox="" />
       </div>
     )
   }
@@ -155,8 +156,8 @@ export function FilePreviewContent(props: Props) {
 
   if (kind === 'image') {
     return (
-      <div className="workbench-content file-preview-image">
-        <img src={props.previewUrl} alt={props.name} />
+      <div className="workbench-content file-preview-image flex-1 min-h-0 overflow-auto flex p-3.5 bg-[color-mix(in_srgb,var(--text)_2%,var(--bg))]">
+        <img className="max-w-full max-h-full m-auto object-contain" src={props.previewUrl} alt={props.name} />
       </div>
     )
   }
@@ -174,7 +175,7 @@ export function FilePreviewContent(props: Props) {
   }
 
   return (
-    <div className="workbench-content artifact-empty">
+    <div className="workbench-content artifact-empty flex-1 min-h-0 overflow-auto w-full">
       <IconFile size={32} />
       <strong>{t('filePreview.unavailable')}</strong>
       <span>{t('filePreview.unavailableHint')}</span>

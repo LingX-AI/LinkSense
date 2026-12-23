@@ -238,7 +238,7 @@ export function SideChatPanel({
   }
 
   return (
-    <aside className={`side-chat-panel${tab ? '' : ' preview-pane'}`} aria-label={t('conversationActions.sideChat')}
+    <aside className={`side-chat-panel${tab ? '' : ' preview-pane [container-name:file-preview] [container-type:inline-size] min-w-0 min-h-0 flex flex-col overflow-hidden border-l border-edge bg-canvas'}`} aria-label={t('conversationActions.sideChat')}
       hidden={hidden}
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -246,7 +246,7 @@ export function SideChatPanel({
         if (pending) stop()
         else onClose()
       }}>
-      {!tab && <header className="preview-topbar side-chat-heading">
+      {!tab && <header className="preview-topbar min-h-[38px] flex-none flex items-center pr-2 gap-1 border-b border-divider side-chat-heading">
         <MessagesSquare size={16} aria-hidden="true" /><h2>{t('conversationActions.sideChat')}</h2>
         <button type="button" className="icon-btn small" onClick={onClose}
           aria-label={t('workbench.hidePanel')}><X size={16} aria-hidden="true" /></button>

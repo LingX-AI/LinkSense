@@ -11,7 +11,7 @@ import './tailwind.css'
 function RenderCrash() {
   const { t } = useTranslation()
   return (
-    <div className="render-crash" role="alert">
+    <div className="render-crash flex flex-col items-start gap-2.5 p-6 text-muted min-h-screen justify-center bg-canvas [&_strong]:text-ink" role="alert">
       <strong>{t('renderError.title')}</strong>
       <p>{t('renderError.description')}</p>
       <button type="button" className="btn" onClick={() => window.location.reload()}>

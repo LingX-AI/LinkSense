@@ -1754,7 +1754,7 @@ export function CloudWorkspace({
           {workspaceSplit.handleProps && (
             <div className="workspace-splitter" {...workspaceSplit.handleProps} />
           )}
-          {visible && browserActive && <BrowserPanel className="preview-pane" unsentAnnotations={browserAnnotationDrafts.annotations.length}
+          {visible && browserActive && <BrowserPanel className="preview-pane [container-name:file-preview] [container-type:inline-size] min-w-0 min-h-0 flex flex-col overflow-hidden border-l border-edge bg-canvas" unsentAnnotations={browserAnnotationDrafts.annotations.length}
             onHide={() => void browser.hide().catch(() => undefined)} />}
           {visible && !browserActive && activeSideChat && <SideChatPanel
             key={activeSideChat.source.messageId + ':' + activeSideChat.source.text} target={activeSideChat}

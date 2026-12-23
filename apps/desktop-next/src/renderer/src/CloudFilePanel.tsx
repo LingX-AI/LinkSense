@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { PREVIEW_PANE_CLASS, PREVIEW_TOPBAR_CLASS, WORKBENCH_DOC_ACTIONS_CLASS, WORKBENCH_DOC_NAME_CLASS, WORKBENCH_DOC_TOOLBAR_CLASS, WORKBENCH_OPEN_CLASS, WORKBENCH_PANELS_CLASS, WORKBENCH_PANEL_CLASS } from './workbenchClasses'
 import { useTranslation } from 'react-i18next'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { ArtifactPreview } from '../../shared/protocol'
@@ -62,16 +63,16 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
 
   return (
     <>
-      <div className="preview-document-toolbar">
-        <div className="preview-document-name">
+      <div className={WORKBENCH_DOC_TOOLBAR_CLASS}>
+        <div className={WORKBENCH_DOC_NAME_CLASS}>
           <PreviewFileIcon name={file.filename} size={17} />
-          <strong>{file.filename}</strong>
-          <span>{cloudFileSize(file.size_bytes)}</span>
+          <strong className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-ink text-[13px] font-medium">{file.filename}</strong>
+          <span className="flex-none max-w-[42%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-muted text-xs tabular-nums">{cloudFileSize(file.size_bytes)}</span>
         </div>
-        <div className="preview-document-actions">
+        <div className={WORKBENCH_DOC_ACTIONS_CLASS}>
           <button
             type="button"
-            className={`workbench-open cloud-file-save${saveState === 'error' ? ' is-error' : ''}`}
+            className={`${WORKBENCH_OPEN_CLASS} cloud-file-save${saveState === 'error' ? ' is-error' : ''}`}
             disabled={saveState === 'saving'}
             aria-label={actionLabel}
             aria-busy={saveState === 'saving'}
@@ -86,9 +87,9 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
           </button>
         </div>
       </div>
-      <div className="workbench-tabpanels">
+      <div className={WORKBENCH_PANELS_CLASS}>
         <section
-          className="workbench-tabpanel"
+          className={WORKBENCH_PANEL_CLASS}
           id={`${id}-panel`}
           role="tabpanel"
           aria-labelledby={tabId}
@@ -105,7 +106,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
               <TriangleAlertIcon size={22} />
               <strong>{t('filePreview.unavailableTitle')}</strong>
               <span>{error}</span>
-              <button type="button" className="workbench-open" onClick={onRetry}>{t('cloud.list.retry')}</button>
+              <button type="button" className={WORKBENCH_OPEN_CLASS} onClick={onRetry}>{t('cloud.list.retry')}</button>
             </div>
           ) : preview && (
             <FilePreviewContent
@@ -136,7 +137,7 @@ export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, on
 
   return (
     <aside
-      className="cloud-file-panel preview-pane"
+      className={`cloud-file-panel ${PREVIEW_PANE_CLASS}`}
       aria-label={label}
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -144,7 +145,7 @@ export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, on
         onHide()
       }}
     >
-      <header className="preview-topbar">
+      <header className={PREVIEW_TOPBAR_CLASS}>
         <PreviewTabs
           id={id}
           label={t('workbench.tabsAria')}

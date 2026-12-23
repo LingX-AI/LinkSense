@@ -2640,8 +2640,8 @@ export function App() {
                       else if (activeWorkbenchTab) closePreviewTab(activeWorkbenchTab.key)
                     }}
                     fallback={(_error, reset) => (
-                      <aside className="workbench-panel preview-pane" role="alert">
-                        <div className="workbench-crash">
+                      <aside className="workbench-panel preview-pane [container-name:file-preview] [container-type:inline-size] min-w-0 min-h-0 flex flex-col overflow-hidden border-l border-edge bg-canvas" role="alert">
+                        <div className="workbench-crash flex flex-col items-start gap-2.5 p-6 text-muted [&_strong]:text-ink">
                           <strong>{t('renderError.panelTitle')}</strong>
                           <p>{t('renderError.panelDescription')}</p>
                           <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
@@ -2649,7 +2649,7 @@ export function App() {
                       </aside>
                     )}
                   >
-                    <Suspense fallback={<aside className="workbench-panel preview-pane" hidden={!workbenchOpen} />}>
+                    <Suspense fallback={<aside className="workbench-panel preview-pane [container-name:file-preview] [container-type:inline-size] min-w-0 min-h-0 flex flex-col overflow-hidden border-l border-edge bg-canvas" hidden={!workbenchOpen} />}>
                       <WorkbenchPanel
                         hidden={!workbenchOpen}
                         tabs={displayWorkbenchTabs}

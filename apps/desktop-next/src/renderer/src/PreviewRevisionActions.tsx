@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { WORKBENCH_OPEN_CLASS } from './workbenchClasses'
 import { useTranslation } from 'react-i18next'
 import { HistoryIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
 import { spreadsheetReference } from './filePreviewPresentation'
@@ -93,7 +94,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
   return (
     <div className="preview-revision">
       {previous && (
-        <button className="workbench-open" type="button" aria-haspopup="dialog" onClick={() => setMode('previous')}>
+        <button className={WORKBENCH_OPEN_CLASS} type="button" aria-haspopup="dialog" onClick={() => setMode('previous')}>
           <HistoryIcon size={15} />
           {t('previewRevision.previous')}
         </button>
@@ -101,7 +102,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
       {onRequestRevision && (
         <button
           type="button"
-          className="workbench-open preview-revision-action"
+          className={`${WORKBENCH_OPEN_CLASS} preview-revision-action`}
           aria-haspopup="dialog"
           onMouseDown={event => event.preventDefault()}
           onClick={event => {

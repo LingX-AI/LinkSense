@@ -86,7 +86,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
 
   return (
     <div
-      className="workbench-tabbar"
+      className="workbench-tabbar flex flex-1 min-w-0 self-stretch items-center gap-1 px-2 overflow-x-auto overflow-y-hidden [overscroll-behavior-inline:contain] [scroll-padding-inline:8px] [scrollbar-width:thin]"
       ref={listRef}
       role="tablist"
       aria-label={label}
@@ -102,10 +102,10 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
       {tabs.map((tab, index) => {
         const selected = activeKey === tab.key
         return (
-          <div className={`workbench-tab${selected ? ' is-active' : ''}`} key={tab.key}>
+          <div className={`workbench-tab min-w-0 max-w-[min(210px,100%)] flex-[0_0_auto] min-h-8 flex items-center pr-[3px] rounded-[var(--r-sm)] text-muted text-[13px] leading-5${selected ? ' is-active' : ''}`} key={tab.key}>
             <button
               type="button"
-              className="workbench-tab-select"
+              className="workbench-tab-select min-w-0 flex-1 self-stretch flex items-center gap-1.5 py-0 pl-[9px] pr-1 rounded-[7px] text-left"
               role="tab"
               id={`${id}-tab-${index}`}
               aria-controls={selected ? `${id}-panel` : undefined}
@@ -119,11 +119,11 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
                 : tab.kind === 'side-chat' ? <MessagesSquare size={15} aria-hidden="true" />
                   : tab.kind === 'browser' ? <Globe size={15} aria-hidden="true" />
                     : <PreviewFileIcon name={tab.label} size={15} />}
-              <span>{tab.label}</span>
+              <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{tab.label}</span>
             </button>
             <button
               type="button"
-              className="workbench-tab-close"
+              className="workbench-tab-close w-6 h-6 flex-none inline-flex items-center justify-center rounded-md text-[inherit] opacity-0 hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:not-disabled:text-ink"
               tabIndex={-1}
               onClick={() => close(tab)}
               aria-label={t('workbench.closeTab', { name: tab.label })}

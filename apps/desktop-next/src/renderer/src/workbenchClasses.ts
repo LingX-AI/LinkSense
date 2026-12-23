@@ -1,0 +1,8 @@
+export const PREVIEW_PANE_CLASS = 'preview-pane [container-name:file-preview] [container-type:inline-size] min-w-0 min-h-0 flex flex-col overflow-hidden border-l border-edge bg-canvas'
+export const PREVIEW_TOPBAR_CLASS = 'preview-topbar min-h-[38px] flex-none flex items-center pr-2 gap-1 border-b border-divider'
+export const WORKBENCH_OPEN_CLASS = 'workbench-open min-h-7 inline-flex items-center justify-center gap-[5px] px-2 py-1 rounded-[7px] text-muted text-[13px] leading-5 hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.55]'
+export const WORKBENCH_DOC_TOOLBAR_CLASS = 'preview-document-toolbar min-h-[38px] flex-none flex items-center justify-between gap-2 py-1 pr-2 pl-3 border-b border-divider'
+export const WORKBENCH_DOC_NAME_CLASS = 'preview-document-name flex-1 min-w-0 flex items-center gap-[7px] text-muted'
+export const WORKBENCH_DOC_ACTIONS_CLASS = 'preview-document-actions flex flex-none items-center gap-1'
+export const WORKBENCH_PANELS_CLASS = 'workbench-tabpanels flex-1 min-h-0 grid'
+export const WORKBENCH_PANEL_CLASS = 'workbench-tabpanel min-w-0 min-h-0 flex flex-col [grid-area:1/1]'
