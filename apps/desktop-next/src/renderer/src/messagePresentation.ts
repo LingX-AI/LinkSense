@@ -595,6 +595,20 @@ export function partitionAssistantParts(
   )
   if (lastWorkIndex < 0) return { workParts: [], visibleParts: parts }
 
+  // A late reasoning summary can land after answer text has already been emitted. Text
+  // produced after the last tool call is still part of the reply and must not be folded
+  // away behind the work disclosure just because a thought trails it.
+  const lastToolIndex = parts.findLastIndex((part) => part.type === 'tool_call')
+  const answerStart = parts.findIndex((part, index) => part.type === 'text' && index > lastToolIndex)
+  if (answerStart >= 0 && answerStart <= lastWorkIndex) {
+    return {
+      workParts: parts.filter((part, index) =>
+        part.type === 'thought' || (part.type !== 'error' && index < answerStart)),
+      visibleParts: parts.filter((part, index) =>
+        part.type === 'error' || (index >= answerStart && part.type !== 'thought')),
+    }
+  }
+
   return {
     workParts: parts.slice(0, lastWorkIndex + 1).filter(part => part.type !== 'error'),
     visibleParts: parts.filter((part, index) => index > lastWorkIndex || part.type === 'error'),

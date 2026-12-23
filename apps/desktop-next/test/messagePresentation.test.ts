@@ -253,6 +253,45 @@ test('thought-only work is folded into worked instead of creating another disclo
   })
 })
 
+test('a late thought after answer text never hides the answer inside work details', () => {
+  const answer = text('DSH-RESUME-OK')
+  const lateThought = thought('Reasoning flushed after live text')
+
+  assert.deepEqual(partitionAssistantParts([answer, lateThought], false), {
+    workParts: [lateThought],
+    visibleParts: [answer],
+  })
+})
+
+test('answer text after the last tool stays visible when an earlier narration and late thought surround it', () => {
+  const intro = text('Checking the files first.')
+  const command = tool('ls', 'completed')
+  const lateThought = thought('Late reasoning summary')
+  const answer = text('Final report')
+
+  assert.deepEqual(partitionAssistantParts([intro, command, lateThought, answer], false), {
+    workParts: [intro, command, lateThought],
+    visibleParts: [answer],
+  })
+
+  // When reasoning trails text that followed the last tool, all post-tool answer text remains visible.
+  assert.deepEqual(partitionAssistantParts([command, answer, lateThought], false), {
+    workParts: [command, lateThought],
+    visibleParts: [answer],
+  })
+})
+
+test('development server cards after a last tool stay visible alongside late thoughts', () => {
+  const server: Part = { type: 'event', kind: 'dev_server', data: { schema_version: 1 } }
+  const answer = text('Server is up')
+  const lateThought = thought('Trailing thought')
+
+  assert.deepEqual(partitionAssistantParts([answer, server, lateThought], false), {
+    workParts: [lateThought],
+    visibleParts: [answer, server],
+  })
+})
+
 test('completed reasoning summaries stay out of the visible work timeline', () => {
   assert.deepEqual(
     buildWorkTimeline([thought('\n\n**Separating commands**\n\n')], t),
