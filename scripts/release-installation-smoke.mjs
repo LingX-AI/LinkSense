@@ -33,10 +33,15 @@ export async function createSmokeCertificates({ directory, certificate, privateK
   // dedicated server certificate with a temporary CA and trust only that CA.
   const caKey = path.join(directory, "ca-key.pem")
   const caCert = path.join(directory, "ca.pem")
+  const caConfig = path.join(directory, "ca-request.cnf")
   const csr = path.join(directory, "server.csr")
   const extensions = path.join(directory, "server-extensions.cnf")
   const openssl = args => execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] })
-  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=LinkSense Smoke Test CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", caKey, "-out", caCert])
+  // Pass a minimal request config without default x509_extensions ([v3_ca]):
+  // OpenSSL 1.1.1 appends -addext values on top of configured v3_ca extensions,
+  // producing duplicate Basic Constraints that fail issuer verification (error 20).
+  await writeFile(caConfig, "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = LinkSense Smoke Test CA\n")
+  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", caConfig, "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", caKey, "-out", caCert])
   openssl(["req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", privateKey, "-out", csr])
   await writeFile(extensions, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
   openssl(["x509", "-req", "-in", csr, "-CA", caCert, "-CAkey", caKey, "-CAcreateserial", "-days", "2", "-extfile", extensions, "-out", certificate])
