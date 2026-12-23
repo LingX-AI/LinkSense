@@ -3449,6 +3449,45 @@ test("speech-to-text model settings fetch and select an available model", async 
   await expect.poll(() => savedModel).toBe("speech-test")
 })
 
+test("task suggestions follow the installed edition on desktop and mobile", async ({
+  page,
+}) => {
+  await mockTaskHomeApi(page)
+  let enabled = false
+  await page.route("**/api/v1/system/bootstrap", (route) =>
+    ok(route, {
+      initialized: true,
+      system_name: "LinkSense",
+      default_language: "zh-CN",
+      knowledge: { enabled },
+    })
+  )
+  const group = page.getByRole("group", { name: "常见任务建议" })
+  const cards = group.getByRole("button")
+  const knowledge = group.getByRole("button", { name: /查询内部知识/u })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    enabled = false
+    await page.goto("/conversations/new")
+    await expect(cards).toHaveCount(3)
+    await expect(knowledge).toHaveCount(0)
+    const rows = await cards.evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().top))
+    )
+    expect(new Set(rows).size).toBe(width === 1440 ? 1 : 3)
+    await expectNoHorizontalOverflow(page)
+
+    enabled = true
+    await page.reload()
+    await expect(cards).toHaveCount(4)
+    await knowledge.click()
+    const composer = page.getByRole("textbox", { name: "任务输入框" })
+    await expect(composer).toHaveValue(/^请基于我选择的知识库/u)
+    await expect(composer).toBeFocused()
+    await expectNoHorizontalOverflow(page)
+  }
+})
+
 test("compact English task home keeps shortcuts and model controls readable", async ({
   page,
 }) => {
@@ -6947,6 +6986,40 @@ test("audit error banner vertically centers its icon, copy, and retry action", a
     expect(Math.abs(box.y + box.height / 2 - alertCenter)).toBeLessThanOrEqual(
       1
     )
+  }
+})
+
+test("system health reflects an embedding model configured after startup", async ({
+  page,
+}) => {
+  let configured = false
+  await page.route("**/api/v1/admin/health", (route) =>
+    ok(route, {
+      ...HEALTH_STATUS,
+      components: {
+        ...HEALTH_STATUS.components,
+        embedding_model: {
+          status: configured ? "available" : "not_configured",
+          checked_at: NOW,
+          reason_code: configured ? null : "KNOWLEDGE_MODEL_NOT_CONFIGURED",
+        },
+      },
+    })
+  )
+  const row = page.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "知识库嵌入模型" }),
+  })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    configured = false
+    await page.goto("/admin/health")
+    await expect(row).toContainText("未配置")
+    await expect(row).toContainText("选择嵌入模型")
+    await expectNoHorizontalOverflow(page)
+    configured = true
+    await page.getByRole("button", { name: "刷新", exact: true }).click()
+    await expect(row).toContainText("检查正常")
+    await expectNoHorizontalOverflow(page)
   }
 })
 

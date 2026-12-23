@@ -349,6 +349,7 @@ export const operationsResources = {
       teams: "Connexion Teams",
       workspace_root: "Racine de l’espace de travail",
       document_parsing: "Analyse des documents de connaissances",
+      embedding_model: "Modèle de vectorisation des bases de connaissances",
       knowledge_search_and_indexing:
         "Recherche et indexation des connaissances",
       rerank: "Reclassement des résultats de connaissances",
@@ -372,6 +373,10 @@ export const operationsResources = {
       available: "La vérification a réussi.",
       document_parsing_unavailable:
         "L’analyse des documents est indisponible. Vérifiez la configuration et le service Docling Serve.",
+      embedding_model_not_configured:
+        "Pour créer et interroger des bases de connaissances, sélectionnez un modèle de vectorisation dans « Paramètres des modèles ».",
+      embedding_model_unavailable:
+        "Le modèle de vectorisation est indisponible. Vérifiez sa configuration et l’état du service.",
       knowledge_search_and_indexing_unavailable:
         "La recherche et l’indexation sont indisponibles. Vérifiez Elasticsearch, la configuration du modèle de vectorisation et leurs services.",
       embedding_dimension_mismatch:

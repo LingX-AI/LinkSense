@@ -148,6 +148,22 @@ Host 模式还会关闭内置 `linksense-browser` Skill、托管浏览器 MCP �
 忽略且只由 `pnpm dev:host` 读取，Docker 流程继续使用 `.env` 或明确指定的 Compose
 环境文件。
 
+## 源码构建与签名发行版
+
+| 配置 | [源码 Compose](../../docker-compose.yml) | [发行版 Compose](../release/compose.common.yml) |
+| --- | --- | --- |
+| Agent 分包 | `worker-dev` 内置 Agent 运行时，Runner 默认使用 `LINKSENSE_AGENT_PACKAGES=false`。 | 模板固定设置 `LINKSENSE_AGENT_PACKAGES=true`。下载分包需要 Controller 内置受信任的发行公钥，Docker Worker 镜像必须固定到与发布记录一致的 SHA-256 摘要。 |
+| `LINKSENSE_VERSION` | 默认为 `v0.0.0`。API 只接受 `v主版本.次版本.补丁版本` 格式的正式版本号，不能填写 Git 提交号或预发布标签。 | 使用发行清单提供的版本号。 |
+| 用户数据 | 基础配置绑定挂载宿主机 `LINKSENSE_USER_DATA_ROOT` 目录，默认为 `.data/users`。 | 安装器创建外部命名卷，卷名由 `LINKSENSE_USER_DATA_VOLUME` 指定。 |
+
+在隔离测试中用 `worker-dev` 搭配发行版模板时，使用测试专用 Compose 覆盖文件将 `services.runner.environment.LINKSENSE_AGENT_PACKAGES` 设为 `"false"`。模板直接指定了这个值，只修改 `.env` 不会生效。签名分包下载需要使用正式发行镜像单独验证。
+
+使用命名用户卷时，Runner 会核对卷名，要求驱动为 `local` 且驱动选项为空。卷上必须有 `com.linksense.managed-by=linksense-production`、`com.linksense.persistence=critical` 和 `com.linksense.role=user-data` 三个标签。发行版安装器还会为新卷写入 `com.linksense.installation`。测试应使用独立卷并保留归属校验。持久会话配置与排查见 [World 运维与安装指南](../../docs/development/ai-agent-durable-sessions-operations.md)。
+
+## 知识库部署验收
+
+使用已登录的会话检查 `/api/v1/knowledge-bases/creation-capability` 和 `/api/v1/knowledge-bases/search-capability`。Core 两项均应为 `not_installed`。Full 未配置嵌入模型时应分别为 `unready` 和 `unavailable`，此时 `/api/v1/system/health/ready` 仍可能通过。配置模型且依赖正常后，两项应分别为 `ready` 和 `available`。再上传一份带唯一标记的文档，待索引完成后检索并核对引用。排查步骤见[系统健康与索引重建](../../apps/docs/docs/admin-guide/health.md)。
+
 ## 容器开发与生产一致性
 
 `pnpm dev` 与正式发布使用相同的环境基线校验，并通过独立镜像层缓存当前分支固定的 Codex CLI。Worker 在运行 Codex 前核对 CLI 版本。更新 CLI 可以复用原有基础环境，基础运行环境或第三方镜像配方变化仍要求维护基线。

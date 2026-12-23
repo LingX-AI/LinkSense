@@ -179,6 +179,22 @@ continues to create the existing per-user worker containers. `.env.host` is
 ignored by Git and is read only by `pnpm dev:host`; Docker workflows continue to
 use `.env` or their explicit Compose environment file.
 
+## Source builds and signed releases
+
+| Setting | [Source Compose](../../docker-compose.yml) | [Release Compose](../release/compose.common.yml) |
+| --- | --- | --- |
+| Agent packages | `worker-dev` includes the Agent runtimes. Runner defaults to `LINKSENSE_AGENT_PACKAGES=false`. | The template sets `LINKSENSE_AGENT_PACKAGES=true`. Downloads require a trusted release public key in the Controller and a Docker Worker image pinned to the matching SHA-256 digest. |
+| `LINKSENSE_VERSION` | The default is `v0.0.0`. The API accepts only stable versions in `vMAJOR.MINOR.PATCH` format. Keep Git revisions and prerelease tags out of this field. | Use the version from the release manifest. |
+| User data | The base stack bind-mounts `LINKSENSE_USER_DATA_ROOT` (default `.data/users`). | The installer provisions an external named volume selected by `LINKSENSE_USER_DATA_VOLUME`. |
+
+For an isolated test using `worker-dev` with the release templates, set `services.runner.environment.LINKSENSE_AGENT_PACKAGES` to `"false"` in a test-only Compose override. The template sets this value directly, so changing `.env` alone has no effect. Verify signed downloads separately with the release images.
+
+When using a named volume for user data, Runner checks its name and requires the `local` driver with no driver options. The volume must carry `com.linksense.managed-by=linksense-production`, `com.linksense.persistence=critical` and `com.linksense.role=user-data`. The release installer also records `com.linksense.installation` on new volumes. Keep test volumes separate and preserve ownership checks. See the [World setup and session diagnostics guide](../../docs/development/ai-agent-durable-sessions-operations.md) for persistent sessions.
+
+## Knowledge base deployment checks
+
+With an authenticated session, check `/api/v1/knowledge-bases/creation-capability` and `/api/v1/knowledge-bases/search-capability`. Core should return `not_installed` for both. In Full without an embedding model, expect `unready` and `unavailable` respectively, even if `/api/v1/system/health/ready` passes. With a configured model and healthy dependencies, expect `ready` and `available`. Upload a document with a unique marker, wait for indexing, then search for the marker and verify the citation. See [System health and index rebuilds](../../apps/docs/i18n/en-US/docusaurus-plugin-content-docs/current/admin-guide/health.md) for troubleshooting.
+
 ## Container development and production parity
 
 `pnpm dev` validates the same environment baseline as a product release and caches the current branch's pinned Codex CLI in a separate local image layer. The Worker verifies the CLI version before running Codex. A CLI update reuses the heavy baseline. Changes to the baseline's runtime or vendor recipes still require maintenance.

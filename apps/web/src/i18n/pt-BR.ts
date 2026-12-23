@@ -5974,6 +5974,7 @@ export const ptBR = {
       teams: "Acesso pelo Teams",
       workspace_root: "Raiz do espaço de trabalho",
       document_parsing: "Análise de documentos de conhecimento",
+      embedding_model: "Modelo de embeddings das bases de conhecimento",
       knowledge_search_and_indexing: "Pesquisa e indexação de conhecimento",
       rerank: "Reordenação dos resultados de conhecimento",
     },
@@ -5996,6 +5997,10 @@ export const ptBR = {
       available: "A verificação foi aprovada.",
       document_parsing_unavailable:
         "A análise de documentos está indisponível. Verifique a configuração e o serviço do Docling Serve.",
+      embedding_model_not_configured:
+        "Para criar bases de conhecimento e pesquisar nelas, selecione um modelo de embeddings em Configurações de modelos.",
+      embedding_model_unavailable:
+        "O modelo de embeddings está indisponível. Verifique a configuração do modelo e o status do serviço.",
       knowledge_search_and_indexing_unavailable:
         "A pesquisa e a indexação de conhecimento estão indisponíveis. Verifique o Elasticsearch, a configuração do modelo de embeddings e seus serviços.",
       embedding_dimension_mismatch:

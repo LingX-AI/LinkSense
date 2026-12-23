@@ -4,11 +4,13 @@ import {
   PencilIcon,
   SearchIcon,
 } from "lucide-react"
-import type { ReactNode } from "react"
+import { useContext, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
+import { BootstrapContext } from "@/app/bootstrap-state"
 import welcomeBackground from "@/assets/home/welcome-background.svg?raw"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 import { WelcomeOrb } from "./welcome-orb"
 
@@ -53,6 +55,11 @@ export function NewTaskWelcome({
   onSelect?: (prompt: string) => void
 }>) {
   const { t } = useTranslation()
+  const knowledgeEnabled =
+    useContext(BootstrapContext)?.bootstrap?.knowledge?.enabled !== false
+  const questions = knowledgeEnabled
+    ? starterQuestions
+    : starterQuestions.filter(({ id }) => id !== "searchKnowledge")
 
   return (
     <section
@@ -92,11 +99,16 @@ export function NewTaskWelcome({
       {guide}
       {onSelect && (
         <div
-          className="conversation-starter-questions grid min-w-0 grid-cols-1 gap-2 @min-[20rem]/task-home:grid-cols-2 @min-[44rem]/task-home:gap-3 @min-[64rem]/task-home:grid-cols-4"
+          className={cn(
+            "conversation-starter-questions grid min-w-0 grid-cols-1 gap-2 @min-[44rem]/task-home:gap-3",
+            knowledgeEnabled
+              ? "@min-[20rem]/task-home:grid-cols-2 @min-[64rem]/task-home:grid-cols-4"
+              : "@min-[44rem]/task-home:grid-cols-3"
+          )}
           role="group"
           aria-label={t("conversation.starterQuestions.label")}
         >
-          {starterQuestions.map(({ id, icon: Icon, tone, colors }) => (
+          {questions.map(({ id, icon: Icon, tone, colors }) => (
             <Button
               key={id}
               type="button"

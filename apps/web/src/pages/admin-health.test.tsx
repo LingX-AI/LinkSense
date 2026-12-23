@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import { setAccessToken } from "@/api/session"
-import i18n, { type SupportedLanguage } from "@/i18n"
+import i18n, { supportedLanguages, type SupportedLanguage } from "@/i18n"
+import { formatDateTime } from "@/i18n/date"
 import { AdminPages } from "@/pages/admin-pages"
 import {
   expectRequiredLabel,
@@ -338,6 +339,11 @@ describe("administrator health page", () => {
       expect(notObservedBadges[0]!).toBeVisible()
       expect(screen.getByText(processes)).toBeVisible()
       expect(screen.getByRole("heading", { name: parsing })).toBeVisible()
+      expect(
+        screen.queryByRole("heading", {
+          name: i18n.t("health.components.embedding_model"),
+        })
+      ).not.toBeInTheDocument()
       expect(screen.getByRole("heading", { name: search })).toBeVisible()
       expect(screen.getByRole("heading", { name: rerank })).toBeVisible()
       expect(screen.getByText(rerankReason)).toBeVisible()
@@ -363,6 +369,74 @@ describe("administrator health page", () => {
         expect(
           screen.queryByText(hiddenLabel, { selector: "h2", exact: true })
         ).not.toBeInTheDocument()
+      }
+    }
+  )
+
+  it.each([
+    ["available", null, "可用", "检查正常。"],
+    [
+      "not_configured",
+      "KNOWLEDGE_MODEL_NOT_CONFIGURED",
+      "未配置",
+      "要创建和检索知识库，请在「模型设置」中选择嵌入模型。",
+    ],
+    [
+      "unavailable",
+      "KNOWLEDGE_EMBEDDING_UNAVAILABLE",
+      "不可用",
+      "嵌入模型不可用，请检查模型配置和服务状态。",
+    ],
+    [
+      "unavailable",
+      "EMBEDDING_DIMENSION_MISMATCH",
+      "不可用",
+      "嵌入模型输出维度与 Elasticsearch 向量索引维度不匹配",
+    ],
+  ] as const)(
+    "shows the embedding model status and original probe time for %s (%s)",
+    async (status, reasonCode, badge, message) => {
+      await i18n.changeLanguage("zh-CN")
+      const probedAt = "2026-07-11T08:42:00.000Z"
+      vi.stubGlobal("fetch", async () =>
+        envelope({
+          ...healthStatus,
+          components: {
+            embedding_model: {
+              status,
+              checked_at: probedAt,
+              reason_code: reasonCode,
+            },
+          },
+        })
+      )
+      renderHealth()
+
+      const heading = await screen.findByRole("heading", {
+        name: "知识库嵌入模型",
+      })
+      const row = heading.closest("article")
+      expect(row?.querySelector('[data-slot="badge"]')?.textContent).toBe(badge)
+      expect(row).toHaveTextContent(message)
+      expect(row).toHaveTextContent(formatDateTime(probedAt, "zh-CN"))
+    }
+  )
+
+  it.each(supportedLanguages)(
+    "localizes embedding diagnostics in %s with Chinese fallback",
+    (lng) => {
+      const fallback = i18n.cloneInstance({ forkResourceStore: true })
+      if (lng !== "zh-CN") fallback.removeResourceBundle(lng, "translation")
+      for (const key of [
+        "health.components.embedding_model",
+        "health.reasons.embedding_model_not_configured",
+        "health.reasons.embedding_model_unavailable",
+      ]) {
+        const message = i18n.getResource(lng, "translation", key)
+        expect(message, key).toBeTypeOf("string")
+        const chinese = i18n.t(key, { lng: "zh-CN" })
+        if (lng !== "zh-CN") expect(message, key).not.toBe(chinese)
+        expect(fallback.t(key, { lng })).toBe(chinese)
       }
     }
   )

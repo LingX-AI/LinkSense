@@ -28,6 +28,7 @@ import { NotificationCenter } from "@/components/feedback/notification-toast"
 import i18n, { supportedLanguages } from "@/i18n"
 import { DefaultAgentSettingsPage } from "@/features/admin/default-agent-settings"
 import { agentRuntimeFixture } from "@/features/admin/agent-runtime-fixture"
+import { knowledgeBaseQueryKeys } from "@/features/knowledge-bases/knowledge-base-api"
 import { samlSettingsFixture } from "@/features/saml/test-fixture"
 import { AdminPages } from "@/pages/admin-pages"
 import { pendingResponse } from "@/test/pending-response"
@@ -2704,7 +2705,12 @@ describe("administrator authentication settings", () => {
     )
 
     const interaction = userEvent.setup()
-    renderSettings("models")
+    const { queryClient } = renderSettings("models")
+    const capabilityKeys = [
+      knowledgeBaseQueryKeys.creationCapability(),
+      knowledgeBaseQueryKeys.searchCapability(),
+    ]
+    for (const key of capabilityKeys) queryClient.setQueryData(key, {})
     await interaction.click(
       await screen.findByRole("tab", { name: "知识检索模型" })
     )
@@ -2761,6 +2767,9 @@ describe("administrator authentication settings", () => {
       },
     })
     expect(await screen.findByText("知识库检索模型设置已更新")).toBeVisible()
+    for (const key of capabilityKeys) {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
+    }
   })
 
   it("requires explicit confirmation before switching embedding models and points to index rebuild", async () => {

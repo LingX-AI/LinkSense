@@ -11,17 +11,25 @@ description: Inspect service dependencies and safely rebuild all knowledge index
 
 ## Health areas
 
-The page reports API, database, Redis, local-login protection, authentication email, document parsing, retrieval and indexing, optional reranking, runner, workspace access, authoritative running slots, actual running turns, recovery, child process count, and concurrency limits. In Docker deployments it also reports CPU, memory, PID, and state for API, Runner, workers, Web, gateway, PostgreSQL, Redis, and other observed containers.
+The page reports API, database, Redis, local-login protection, authentication email, runner, workspace access, authoritative running slots, actual running turns, recovery, child process count, and concurrency limits. Full also reports document parsing, the embedding model, search and indexing, and optional reranking. In Docker deployments it also reports CPU, memory, PID, and state for API, Runner, workers, Web, gateway, PostgreSQL, Redis, and other observed containers.
 
 It shows redacted summaries and recommendations, not credentials, connection strings, Redis keys, internal logs, or secrets.
 
 ## Interpret status
 
 - Liveness means the API process is running.
-- Readiness means critical dependencies can serve full traffic.
+- Readiness means critical dependencies can serve core traffic. Individual knowledge base features can still be unavailable.
 - A required storage failure makes readiness unavailable while liveness continues probing.
-- Document parsing or retrieval can be unavailable without making all LinkSense features unavailable.
-- An unconfigured ranker is valid; RRF remains available.
+
+## Check knowledge bases in Full
+
+**Knowledge search and indexing** checks Elasticsearch separately. Searching indexed content also requires a working embedding model. Creating a knowledge base additionally requires file storage and document parsing. Reranking is optional. Retrieval uses RRF when the ranker is missing or fails.
+
+1. If **Knowledge base embedding model** shows **Not configured**, select and save an embedding model in [Model settings](./model-settings.md). The next check reads the new settings immediately.
+2. If the model is unavailable, check the model channel and service connection. For a dimension mismatch, verify the model and index dimensions before following the rebuild steps below.
+3. If only document parsing is unavailable after startup, let Docling warm up and select **Check again** on the knowledge base creation page. The first probe runs a real chunking job. The parsing check waits up to 15 seconds. The API caches health snapshots for up to 60 seconds, or up to 10 seconds if parsing fails.
+
+The check time shows when the last probe ran. After switching embedding models, rebuild the indexes to make existing documents searchable again, even if all services are healthy.
 
 ## Disk usage
 

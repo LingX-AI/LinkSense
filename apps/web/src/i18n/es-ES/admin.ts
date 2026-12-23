@@ -1057,6 +1057,7 @@ export const adminMessages = {
       teams: "Inicio de sesión de Teams",
       workspace_root: "Raíz del espacio de trabajo",
       document_parsing: "Análisis de documentos de conocimiento",
+      embedding_model: "Modelo de embeddings de las bases de conocimiento",
       knowledge_search_and_indexing: "Búsqueda e indexación de conocimiento",
       rerank: "Reordenación de resultados de conocimiento",
     },
@@ -1079,6 +1080,10 @@ export const adminMessages = {
       available: "La comprobación ha sido correcta.",
       document_parsing_unavailable:
         "El análisis de documentos no está disponible. Revisa la configuración y el servicio de Docling Serve.",
+      embedding_model_not_configured:
+        "Para crear bases de conocimiento y buscar en ellas, selecciona un modelo de embeddings en Ajustes de modelos.",
+      embedding_model_unavailable:
+        "El modelo de embeddings no está disponible. Revisa la configuración del modelo y el estado del servicio.",
       knowledge_search_and_indexing_unavailable:
         "La búsqueda y la indexación de conocimiento no están disponibles. Revisa Elasticsearch, la configuración del modelo de embeddings y sus servicios.",
       embedding_dimension_mismatch:

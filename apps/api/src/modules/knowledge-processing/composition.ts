@@ -39,6 +39,7 @@ import {
 } from "../system/image-understanding-settings.js"
 import {
   KnowledgeModelSettingsService,
+  readKnowledgeSettingsVersion,
   type KnowledgeModelSettingsReader,
 } from "../system/knowledge-model-settings.js"
 import {
@@ -194,6 +195,7 @@ export function createKnowledgeProcessingRuntime(input: {
     input.usageRecorder
   )
   const health = new KnowledgeProcessingHealthProbe({
+    settingsVersion: () => readKnowledgeSettingsVersion(input.prisma),
     minio: objectStore,
     docling: {
       async health(signal?: AbortSignal): Promise<void> {

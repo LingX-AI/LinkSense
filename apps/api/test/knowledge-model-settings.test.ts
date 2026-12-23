@@ -6,16 +6,53 @@ import type { PrismaClient } from "../src/generated/prisma/client.js"
 import { encryptJson } from "../src/lib/crypto.js"
 import { AppError } from "../src/lib/errors.js"
 import { KnowledgeProcessingError } from "../src/modules/knowledge-processing/errors.js"
+import { KnowledgeBaseCreationCapabilityReader } from "../src/modules/knowledge/creation-capability.js"
+import { KnowledgeProcessingHealthProbe } from "../src/modules/knowledge-processing/health.js"
 import type {
   ManagedModelRuntimeSettingsReader,
   ResolvedManagedModelRuntime,
 } from "../src/modules/system/model-provider-settings.js"
-import { KnowledgeModelSettingsService } from "../src/modules/system/knowledge-model-settings.js"
+import {
+  KnowledgeModelSettingsService,
+  readKnowledgeSettingsVersion,
+} from "../src/modules/system/knowledge-model-settings.js"
 import { testConfig } from "./test-config.js"
 
 const ACTOR_ID = "00000000-0000-4000-8000-000000000099"
 
 describe("KnowledgeModelSettingsService", () => {
+  it("sees a committed model change on another API instance before the health TTL expires", async () => {
+    const { prisma } = inMemoryDatabase()
+    const createService = () => new KnowledgeModelSettingsService(
+      prisma, testConfig(), { probe: vi.fn(async () => {}) }, modelRuntimeReader()
+    )
+    const admin = createService()
+    const reader = createService()
+    const up = { health: async () => {} }
+    const probe = new KnowledgeProcessingHealthProbe({
+      settingsVersion: () => readKnowledgeSettingsVersion(prisma),
+      minio: up,
+      docling: up,
+      elasticsearch: up,
+      embedding: async () => {
+        await reader.resolveRuntime()
+        return up
+      },
+      rerank: async () => (await reader.resolveRuntime()).rerank ? up : null,
+    })
+    const creation = new KnowledgeBaseCreationCapabilityReader(probe)
+    expect((await creation.read()).status).toBe("unready")
+    expect((await probe.check()).rerank.status).toBe("not_configured")
+    await admin.update(ACTOR_ID, initialUpdate(0), {})
+    expect((await creation.read()).status).toBe("ready")
+    const current = await probe.check()
+    expect(current.rerank.status).toBe("available")
+    await expect(admin.update(ACTOR_ID, initialUpdate(0), {})).rejects.toMatchObject({ code: "CONFLICT" })
+    expect(await probe.check()).toBe(current)
+    await admin.update(ACTOR_ID, { ...initialUpdate(1), rerank: { enabled: false, model: null } }, {})
+    expect((await probe.check()).rerank.status).toBe("not_configured")
+  })
+
   it("stores only existing model references and resolves channel credentials at runtime", async () => {
     const database = inMemoryDatabase()
     const modelSettings = modelRuntimeReader()
@@ -267,16 +304,18 @@ function modelRuntimeReader(): ManagedModelRuntimeSettingsReader {
 
 function inMemoryDatabase() {
   let settingsJson: Record<string, unknown> = {}
+  let updatedAt = new Date(0)
   const auditCreate = vi.fn(async () => ({}))
   const prisma = {
     systemSetting: {
-      findUnique: vi.fn(async () => ({ settingsJson })),
+      findUnique: vi.fn(async () => ({ settingsJson, updatedAt })),
       upsert: vi.fn(
         async (input: {
           create: { settingsJson: Record<string, unknown> }
           update: { settingsJson: Record<string, unknown> }
         }) => {
           settingsJson = input.update.settingsJson ?? input.create.settingsJson
+          updatedAt = new Date(updatedAt.getTime() + 1)
           return { settingsJson }
         }
       ),

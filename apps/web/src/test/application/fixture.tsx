@@ -439,6 +439,7 @@ function capabilityPreviewResponse() {
 
 function installApiMock(options?: {
   aiHarness?: AiHarnessKind
+  knowledge?: { enabled: boolean }
   inheritedAgent?: boolean
   showReasoning?: boolean
   conversationSourcesResponse?: () => Response | Promise<Response>
@@ -615,6 +616,7 @@ function installApiMock(options?: {
             initialization_credential_required:
               options?.initializationCredentialRequired ?? false,
             system_name: options?.systemName ?? "LinkSense",
+            knowledge: options?.knowledge,
             ...(options?.aiHarness && { ai_harness: options.aiHarness }),
             default_ai_harness_inherited: options?.inheritedAgent,
             default_language: "zh-CN",

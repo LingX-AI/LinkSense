@@ -108,6 +108,13 @@ describe("system health", () => {
     })
   })
 
+  it("omits knowledge components in Core", async () => {
+    const { service } = createSystemService(directory)
+    const { components } = await service.health()
+    expect(components).not.toHaveProperty("embedding_model")
+    expect(components).not.toHaveProperty("knowledge_search_and_indexing")
+  })
+
   it("exposes the maintenance period beside the unchanged public status for existing pages", async () => {
     const maintenance = {
       enabled: true,
@@ -242,6 +249,7 @@ describe("system health", () => {
           checked_at: "2026-07-22T00:00:00.000Z",
           readiness: "ready",
           minio: healthCapability("available", null),
+          embedding_model: healthCapability("unavailable", "KNOWLEDGE_MODEL_NOT_CONFIGURED"),
           document_parsing: healthCapability(
             "unavailable",
             "KNOWLEDGE_DOCLING_UNAVAILABLE",
@@ -262,14 +270,24 @@ describe("system health", () => {
     const health = await service.health()
 
     expect(health.readiness).toBe("ready")
+    expect(health.components.embedding_model).toMatchObject({
+      status: "not_configured",
+      reason_code: "KNOWLEDGE_MODEL_NOT_CONFIGURED",
+      checked_at: "2026-07-22T00:00:00.000Z",
+    })
     expect(health.components.document_parsing).toMatchObject({
       status: "unavailable",
       reason_code: "KNOWLEDGE_DOCLING_UNAVAILABLE",
+      checked_at: "2026-07-22T00:00:00.000Z",
     })
     expect(health.components.knowledge_search_and_indexing).toMatchObject({
       status: "unavailable",
+      checked_at: "2026-07-22T00:00:00.000Z",
     })
-    expect(health.components.rerank).toMatchObject({ status: "not_configured" })
+    expect(health.components.rerank).toMatchObject({
+      status: "not_configured",
+      checked_at: "2026-07-22T00:00:00.000Z",
+    })
   })
 
   it("fails readiness when the private knowledge MinIO bucket is unavailable", async () => {
@@ -280,6 +298,7 @@ describe("system health", () => {
           checked_at: "2026-07-22T00:00:00.000Z",
           readiness: "unready",
           minio: healthCapability("unavailable", "MINIO_UNAVAILABLE"),
+          embedding_model: healthCapability("available", null),
           document_parsing: healthCapability("available", null),
           knowledge_search_and_indexing: healthCapability("available", null),
           rerank: healthCapability("available", null),
@@ -290,6 +309,7 @@ describe("system health", () => {
     const health = await service.health()
 
     expect(health.readiness).toBe("unready")
+    expect(health.components.embedding_model).toMatchObject({ status: "available" })
     await expect(service.readiness()).resolves.toMatchObject({ readiness: "unready" })
     expect(health.components.minio).toMatchObject({
       status: "unavailable",

@@ -373,6 +373,22 @@ describe("LinkSense application", () => {
     }
   )
 
+  it.each([false, true])(
+    "offers the knowledge starter only when installed (knowledge.enabled=%s)",
+    async (enabled) => {
+      installApiMock({ knowledge: { enabled } })
+      renderApp("/conversations/new")
+
+      const suggestions = within(
+        await screen.findByRole("group", { name: "常见任务建议" })
+      )
+      expect(suggestions.getAllByRole("button")).toHaveLength(enabled ? 4 : 3)
+      expect(
+        suggestions.queryAllByRole("button", { name: /查询内部知识/u })
+      ).toHaveLength(enabled ? 1 : 0)
+    }
+  )
+
   it("fills and focuses the Composer without sending when a starter question is selected", async () => {
     const { requests } = installApiMock()
     const interaction = userEvent.setup()

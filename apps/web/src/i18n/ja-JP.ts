@@ -5873,6 +5873,7 @@ export const jaJP = {
       teams: "Teams ログイン",
       workspace_root: "ワークスペースのルート",
       document_parsing: "ナレッジドキュメントの解析",
+      embedding_model: "ナレッジベースの埋め込みモデル",
       knowledge_search_and_indexing: "ナレッジの検索とインデックス作成",
       rerank: "ナレッジ検索結果の再ランキング",
     },
@@ -5894,6 +5895,10 @@ export const jaJP = {
       available: "確認に成功しました。",
       document_parsing_unavailable:
         "ドキュメント解析を利用できません。Docling Serve の設定とサービスを確認してください。",
+      embedding_model_not_configured:
+        "ナレッジベースの作成と検索には、「モデル設定」で埋め込みモデルを選択してください。",
+      embedding_model_unavailable:
+        "埋め込みモデルを利用できません。モデルの設定とサービスの状態を確認してください。",
       knowledge_search_and_indexing_unavailable:
         "ナレッジの検索とインデックス作成を利用できません。Elasticsearch と埋め込みモデルの設定およびサービスを確認してください。",
       embedding_dimension_mismatch:

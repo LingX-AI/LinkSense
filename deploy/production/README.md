@@ -203,4 +203,6 @@ curl --fail http://127.0.0.1:8080/health/live
 git status --short --branch
 ```
 
+维护页关闭后，启用了知识库的部署还应核对[知识库创建与检索状态](../development/README.zh-CN.md#知识库部署验收)。即使 API 就绪，嵌入模型未配置时仍无法创建或检索知识库。生产环境可用已有的授权文档验证检索和引用，在隔离环境验证上传和索引。遇到异常时，按[系统健康与索引重建](../../apps/docs/docs/admin-guide/health.md)逐项检查。
+
 每次成功发布会在维护仍开启时原子更新 root-only 的 `.data/deployment-metadata`，记录提交号、固定镜像 tag、Worker 输入指纹、卷名、上一提交和一次性迁移来源；元数据提交后才关闭维护页。预发布 PostgreSQL 备份保存在 `volume://linksense-backups/postgres/`。发布脚本不会执行 `docker compose down`、删除数据卷或全局 prune。由于生产标签固定为 `pro-latest`，脚本会在构建前记录上一组 image ID；仅当 migration/seed 尚未启动、可证明旧代码与数据库仍匹配时，失败处理才会把旧 image ID 重新标记为 `pro-latest` 并尝试恢复上一版运行配置。
