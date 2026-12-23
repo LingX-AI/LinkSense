@@ -6662,7 +6662,8 @@ describe("ConversationService pending and turn materialization", () => {;;;
           revision: "2026-07-19T00:00:00.000Z",
           sourceType: "local",
         }],
-        environment: { PRIVATE_TOKEN: "must-not-reach-the-harness" },
+        // Harness V2 turns now share the preflight credential environment contract.
+        environment: {},
         credentialUsageReceipts: [],
       });
       const workspaceFile = join(
@@ -6697,7 +6698,12 @@ describe("ConversationService pending and turn materialization", () => {;;;
       const runnerInput = fixture.runner.startTurn.mock.calls[0]?.[0];
       expect(runnerInput).toMatchObject({
         harness,
-        capabilities: [],
+        capabilities: [{
+          id: capabilityId,
+          name: "spreadsheet-helper",
+          revision: "2026-07-19T00:00:00.000Z",
+          type: "skill",
+        }],
         environment: {},
         mcpServers: [],
         context: {
@@ -6715,7 +6721,6 @@ describe("ConversationService pending and turn materialization", () => {;;;
           }],
         },
       });
-      expect(JSON.stringify(runnerInput)).not.toContain("must-not-reach-the-harness");
       // The selection stays durable on the intent for the turn's knowledge scope.
       expect(fixture.prisma.conversationTurnStartIntent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -7062,7 +7067,14 @@ describe("ConversationService pending and turn materialization", () => {;;;
               },
             ],
           },
-          capabilities: [],
+          capabilities: [
+            {
+              id: applicationCapabilityId,
+              name: applicationCapability.name,
+              revision: applicationCapability.revision,
+              type: "skill",
+            },
+          ],
         }), { workspacePath: "workspace", serviceSessionId: CONVERSATION_ID },
       );
       expect(
@@ -8948,11 +8960,25 @@ describe("ConversationService pending and turn materialization", () => {;;;
         userInput: "recover with the authorized plugin",
         selectedKnowledgeBases: [{ id: KNOWLEDGE_BASE_ID, name: "Knowledge base" }],
         attachments: [],
-        priorityPlugins: [],
+        priorityPlugins: [
+          {
+            id: capabilityId,
+            name: "reports",
+            description: "Generate reports",
+          },
+        ],
         prioritySkills: [],
       },
-      capabilities: [],
-      environment: {},
+      capabilities: [
+        {
+          id: capabilityId,
+          type: "plugin",
+          name: "reports",
+          revision: "2026-07-24T00:00:00.000Z",
+          credentialEnvironment: { REPORTS_API_KEY: credentialSource },
+        },
+      ],
+      environment: { [credentialSource]: "current-secret" },
       model: TEST_MODEL_RUNTIME.model,
       reasoningEffort: TEST_MODEL_RUNTIME.reasoningEffort,
       modelProvider: TEST_MODEL_RUNTIME.provider,
