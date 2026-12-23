@@ -98,9 +98,26 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           zig_dir="$RUNNER_TEMP/zig-aarch64-macos-0.14.1"
-          curl --fail --silent --show-error --location --proto '=https' --retry 2 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 600 \
-            https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz -o "$zig_dir.tar.xz"
-          printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_dir.tar.xz" | shasum -a 256 -c -
+          zig_verified=false
+          rm -f "$zig_dir.tar.xz"
+          for zig_url in \
+            "https://pkg.machengine.org/zig/zig-aarch64-macos-0.14.1.tar.xz" \
+            "https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz"; do
+            echo "Downloading zig 0.14.1 from $zig_url"
+            if curl --fail --silent --show-error --location --proto '=https' \
+              --retry 2 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 360 \
+              --speed-limit 65536 --speed-time 20 \
+              "$zig_url" -o "$zig_dir.tar.xz" && \
+              printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_dir.tar.xz" | shasum -a 256 -c -; then
+              zig_verified=true
+              break
+            fi
+            rm -f "$zig_dir.tar.xz"
+          done
+          if [ "$zig_verified" != true ]; then
+            echo "Failed to download and verify zig 0.14.1 from all sources" >&2
+            exit 1
+          fi
           tar -xf "$zig_dir.tar.xz" -C "$RUNNER_TEMP"
           export PATH="$zig_dir:$PATH"
 
