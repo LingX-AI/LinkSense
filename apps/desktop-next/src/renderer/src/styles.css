@@ -5083,7 +5083,7 @@ body.workbench-resize-active * {
   color: var(--text-secondary);
   white-space: nowrap;
 }
-:is(.composer, .cloud-composer) .pill {
+:is(.composer-area, .cloud-composer-area) .pill {
   padding-inline: 10px;
   border-radius: 999px;
 }
