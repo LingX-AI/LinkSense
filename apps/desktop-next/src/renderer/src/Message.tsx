@@ -309,7 +309,8 @@ export function MessageItem({
                 ))}
                 {prompt.body && <div className="bubble" data-quote-content="body">
                   <MessageMentions text={prompt.body} taskId={message.task_id}
-                    cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile} />
+                    cloudFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
+                    onOpenUrl={onOpenUrl} />
                 </div>}
               </div>
               <div className={`msg-actions msg-user-actions${!actionsMounted && userHasActions ? ' is-lazy' : ''}`}>

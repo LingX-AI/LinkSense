@@ -1,4 +1,4 @@
-import { history, historyKeymap, insertNewline, standardKeymap } from '@codemirror/commands'
+import { history, historyKeymap, insertNewline, isolateHistory, standardKeymap } from '@codemirror/commands'
 import { Compartment, EditorState, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, placeholder, WidgetType, type DecorationSet } from '@codemirror/view'
 import {
@@ -12,6 +12,7 @@ import { File, Folder } from 'lucide-react'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ComposerCommandController } from './ComposerCommands'
 import { commandInputSegments } from './commandPresentation'
+import { restorePastedLinks } from './composerLinkPaste'
 import { mentionSpans, setMentionSpans, validMentions } from './ComposerMentionPresentation'
 import type { ComposerMentionController } from './ComposerMentions'
 import type { PromptHistoryDirection } from './promptHistory'
@@ -121,6 +122,37 @@ export function ComposerMentionEditor(props: Props) {
         // File drops belong to the composer's attachment handler, never the text editor.
         EditorView.domEventHandlers({
           drop: event => !!event.dataTransfer?.files.length,
+          paste: (event, view) => {
+            const current = latest.current
+            const shiftKey = Boolean((event as ClipboardEvent & { shiftKey?: boolean }).shiftKey)
+            if (current.disabled || event.defaultPrevented || shiftKey) return false
+            const clipboard = event.clipboardData
+            if (!clipboard || clipboard.files.length) return false
+            const html = clipboard.getData('text/html')
+            const text = clipboard.getData('text/plain')
+            if (!html || !text) return false
+            const restored = restorePastedLinks(text, html)
+            if (!restored || restored === text) return false
+            const { from, to } = view.state.selection.main
+            const limit = current.maxLength
+            if (limit && view.state.doc.length - (to - from) + restored.length > limit) return false
+            event.preventDefault()
+            // Keep the plain-text paste as the first history step so Undo first
+            // restores the readable plain text, then the pre-paste draft.
+            view.dispatch({
+              changes: { from, to, insert: text },
+              selection: { anchor: from + text.length },
+              userEvent: 'input.paste',
+              annotations: isolateHistory.of('before'),
+            })
+            view.dispatch({
+              changes: { from, to: from + text.length, insert: restored },
+              selection: { anchor: from + restored.length },
+              userEvent: 'input.paste',
+              annotations: isolateHistory.of('full'),
+            })
+            return true
+          },
           compositionstart: () => { composing.current = true; return false },
           compositionend: () => { composing.current = false; return false },
         }),
