@@ -13,26 +13,6 @@ const prompts: Record<SupportedLocale, QuitPrompt> = {
     detail: 'Quitting will interrupt local tasks. Cloud tasks will keep running.',
     cancel: 'Keep running', quit: 'Stop and quit',
   },
-  'es-ES': {
-    message: '¿Salir de LinkSense con tareas locales en curso?',
-    detail: 'Al salir se interrumpirán las tareas locales. Las tareas en la nube seguirán en curso.',
-    cancel: 'Seguir ejecutando', quit: 'Detener y salir',
-  },
-  'pt-BR': {
-    message: 'Sair do LinkSense com tarefas locais em andamento?',
-    detail: 'Sair interromperá as tarefas locais. As tarefas na nuvem continuarão em execução.',
-    cancel: 'Continuar executando', quit: 'Parar e sair',
-  },
-  'fr-FR': {
-    message: 'Quitter LinkSense alors que des tâches locales sont en cours ?',
-    detail: 'Les tâches locales seront interrompues. Les tâches dans le cloud continueront.',
-    cancel: 'Continuer', quit: 'Arrêter et quitter',
-  },
-  'ja-JP': {
-    message: 'ローカルタスクの実行中に LinkSense を終了しますか？',
-    detail: '終了するとローカルタスクは中断されます。クラウドタスクは実行を継続します。',
-    cancel: '実行を続ける', quit: '中断して終了',
-  },
 }
 
 export function quitPrompt(locale: string): QuitPrompt {

@@ -119,26 +119,6 @@ const menuMessages: Record<SupportedLocale, Record<MenuKey, string>> = {
     exportDiagnostics: 'Export Diagnostics…',
     exportFailed: 'Diagnostics export failed',
   },
-  'es-ES': {
-    help: 'Ayuda',
-    exportDiagnostics: 'Exportar diagnóstico…',
-    exportFailed: 'No se pudo exportar el diagnóstico',
-  },
-  'pt-BR': {
-    help: 'Ajuda',
-    exportDiagnostics: 'Exportar diagnóstico…',
-    exportFailed: 'Falha ao exportar o diagnóstico',
-  },
-  'fr-FR': {
-    help: 'Aide',
-    exportDiagnostics: 'Exporter les diagnostics…',
-    exportFailed: 'Échec de l’export des diagnostics',
-  },
-  'ja-JP': {
-    help: 'ヘルプ',
-    exportDiagnostics: '診断情報を書き出す…',
-    exportFailed: '診断情報を書き出せませんでした',
-  },
 }
 
 export function diagnosticsMenuLabel(locale: string, key: MenuKey): string {

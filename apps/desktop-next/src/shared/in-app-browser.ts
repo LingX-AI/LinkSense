@@ -1,14 +1,10 @@
 import { z } from 'zod'
-import type { supportedLocales } from '@linksense/shared'
+import type { DesktopLocale } from './locale.ts'
 import { viewBoundsSchema } from './view-bounds.ts'
 
-export const desktopBrowserName: Readonly<Record<(typeof supportedLocales)[number], string>> = {
+export const desktopBrowserName: Readonly<Record<DesktopLocale, string>> = {
   'zh-CN': '内置浏览器',
   'en-US': 'In-app Browser',
-  'es-ES': 'Navegador integrado',
-  'pt-BR': 'Navegador integrado',
-  'fr-FR': 'Navigateur intégré',
-  'ja-JP': '内蔵ブラウザー',
 }
 
 export const globalDesktopBrowserScope = 'global'

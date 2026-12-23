@@ -70,11 +70,11 @@ test('the diagnostic report has a fixed content-free shape', () => {
   }
 })
 
-test('diagnostics menu labels cover all six supported languages', () => {
+test('diagnostics menu labels support Chinese and English and fall back to English', () => {
   assert.equal(diagnosticsMenuLabel('zh-CN', 'help'), '帮助')
   assert.equal(diagnosticsMenuLabel('en-GB', 'exportDiagnostics'), 'Export Diagnostics…')
-  assert.equal(diagnosticsMenuLabel('es-MX', 'exportFailed'), 'No se pudo exportar el diagnóstico')
-  assert.equal(diagnosticsMenuLabel('pt-PT', 'help'), 'Ajuda')
-  assert.equal(diagnosticsMenuLabel('fr-CA', 'exportDiagnostics'), 'Exporter les diagnostics…')
-  assert.equal(diagnosticsMenuLabel('ja-JP', 'exportFailed'), '診断情報を書き出せませんでした')
+  assert.equal(diagnosticsMenuLabel('es-MX', 'exportFailed'), 'Diagnostics export failed')
+  assert.equal(diagnosticsMenuLabel('pt-PT', 'help'), 'Help')
+  assert.equal(diagnosticsMenuLabel('fr-CA', 'exportDiagnostics'), 'Export Diagnostics…')
+  assert.equal(diagnosticsMenuLabel('ja-JP', 'exportFailed'), 'Diagnostics export failed')
 })

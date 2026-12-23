@@ -1,12 +1,8 @@
-import { supportedLocales, type Locale } from '@linksense/shared'
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 
+import { desktopLocales, type DesktopLocale } from '../../shared/locale'
 import { enUS } from './i18n/en-US'
-import { esES } from './i18n/es-ES'
-import { frFR } from './i18n/fr-FR'
-import { jaJP } from './i18n/ja-JP'
-import { ptBR } from './i18n/pt-BR'
 import {
   LANGUAGE_STORAGE_KEY,
   readLanguagePreference,
@@ -18,10 +14,6 @@ import { zhCN } from './i18n/zh-CN'
 const resources = {
   'zh-CN': { translation: zhCN },
   'en-US': { translation: enUS },
-  'es-ES': { translation: esES },
-  'pt-BR': { translation: ptBR },
-  'fr-FR': { translation: frFR },
-  'ja-JP': { translation: jaJP },
 }
 
 const storedLanguage = readLanguagePreference()
@@ -35,7 +27,7 @@ void i18n.use(initReactI18next).init({
   resources,
   lng: initialLanguage,
   fallbackLng: 'zh-CN',
-  supportedLngs: [...supportedLocales],
+  supportedLngs: [...desktopLocales],
   interpolation: { escapeValue: false },
   returnNull: false,
 })
@@ -45,7 +37,7 @@ i18n.on('languageChanged', (language) => {
 })
 document.documentElement.lang = initialLanguage
 
-export async function setAppLanguage(language: Locale): Promise<void> {
+export async function setAppLanguage(language: DesktopLocale): Promise<void> {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language)
   await i18n.changeLanguage(language)
 }

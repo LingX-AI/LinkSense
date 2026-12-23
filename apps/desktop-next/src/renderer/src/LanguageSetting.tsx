@@ -1,7 +1,7 @@
-import { supportedLocales, type Locale } from '@linksense/shared'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { desktopLocales, type DesktopLocale } from '../../shared/locale'
 import { setAppLanguage, useSystemLanguage } from './i18n'
 import { SettingsSelect } from './SettingsSection'
 import {
@@ -19,7 +19,7 @@ export function LanguageSetting() {
       setPreference('system')
       return
     }
-    const language = value as Locale
+    const language = value as DesktopLocale
     await setAppLanguage(language)
     setPreference(language)
   }
@@ -33,7 +33,7 @@ export function LanguageSetting() {
       onChange={event => void change(event.currentTarget.value)}
     >
       <option value="system">{t('appearance.systemLanguage')}</option>
-      {supportedLocales.map(locale => (
+      {desktopLocales.map(locale => (
         <option key={locale} value={locale}>{languageNames[locale]}</option>
       ))}
     </SettingsSelect>

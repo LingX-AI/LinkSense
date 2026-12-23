@@ -3,24 +3,16 @@ import test from 'node:test'
 import { createInstance } from 'i18next'
 
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
-import { esES } from '../src/renderer/src/i18n/es-ES.ts'
-import { frFR } from '../src/renderer/src/i18n/fr-FR.ts'
 import {
   normalizeLanguage,
   resolveBrowserLanguage,
   resolveInitialLanguage,
 } from '../src/renderer/src/i18n/language.ts'
-import { jaJP } from '../src/renderer/src/i18n/ja-JP.ts'
-import { ptBR } from '../src/renderer/src/i18n/pt-BR.ts'
 import { zhCN } from '../src/renderer/src/i18n/zh-CN.ts'
 
 const messagesByLocale = {
   'zh-CN': zhCN,
   'en-US': enUS,
-  'es-ES': esES,
-  'pt-BR': ptBR,
-  'fr-FR': frFR,
-  'ja-JP': jaJP,
 } as const
 
 function flattenMessages(value: unknown, prefix = ''): Map<string, string> {
@@ -216,23 +208,35 @@ test('computer permissions distinguish macOS access from task approval in every 
   )
 })
 
-test('language resolution uses stored choice, system language, then zh-CN', () => {
-  assert.equal(normalizeLanguage('fr-CA'), 'fr-FR')
+test('language resolution supports Chinese and English with stored choice, system language, then zh-CN', () => {
+  assert.equal(normalizeLanguage('fr-CA'), null)
+  assert.equal(normalizeLanguage('ja-JP'), null)
+  assert.equal(normalizeLanguage('zh-Hans'), 'zh-CN')
+  assert.equal(normalizeLanguage('en-GB'), 'en-US')
   assert.equal(
     resolveInitialLanguage({
       stored: 'ja-JP',
       languages: ['en-US'],
       language: 'en-US',
     }),
-    'ja-JP',
+    'en-US',
+  )
+  assert.equal(
+    resolveInitialLanguage({
+      stored: 'en-US',
+      languages: ['zh-CN'],
+      language: 'zh-CN',
+    }),
+    'en-US',
   )
   assert.equal(
     resolveInitialLanguage({
       languages: ['pt-BR', 'en-US'],
       language: 'en-US',
     }),
-    'pt-BR',
+    'en-US',
   )
   assert.equal(resolveBrowserLanguage(undefined, undefined), 'zh-CN')
+  assert.equal(resolveBrowserLanguage(['fr-FR'], 'fr-FR'), 'zh-CN')
   assert.equal(resolveBrowserLanguage(['unknown'], 'unknown'), 'zh-CN')
 })

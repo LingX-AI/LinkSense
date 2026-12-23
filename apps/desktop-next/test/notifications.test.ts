@@ -70,13 +70,13 @@ function setup(options: {
   }
 }
 
-test('notification copy follows the six supported language families', () => {
+test('notification copy supports Chinese and English and falls back to English', () => {
   assert.equal(notificationBody('zh-CN', 'approval'), '有任务在等待你的确认')
   assert.equal(notificationBody('en-GB', 'completed'), 'A local task completed')
-  assert.equal(notificationBody('es-MX', 'approval'), 'Una tarea espera tu aprobación')
-  assert.equal(notificationBody('pt-PT', 'completed'), 'Uma tarefa local foi concluída')
-  assert.equal(notificationBody('fr-CA', 'approval'), 'Une tâche attend votre approbation')
-  assert.equal(notificationBody('ja-JP', 'completed'), 'ローカルタスクが完了しました')
+  assert.equal(notificationBody('es-MX', 'approval'), 'A task is waiting for your approval')
+  assert.equal(notificationBody('pt-PT', 'completed'), 'A local task completed')
+  assert.equal(notificationBody('fr-CA', 'approval'), 'A task is waiting for your approval')
+  assert.equal(notificationBody('ja-JP', 'completed'), 'A local task completed')
   assert.equal(notificationBody('ko-KR', 'approval'), 'A task is waiting for your approval')
 })
 

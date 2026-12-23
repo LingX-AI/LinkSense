@@ -3,10 +3,6 @@ import test from 'node:test'
 import i18next from 'i18next'
 import type { ElicitationRequest, PermissionRequest } from '../src/shared/protocol.ts'
 import { enUS } from '../src/renderer/src/i18n/en-US.ts'
-import { esES } from '../src/renderer/src/i18n/es-ES.ts'
-import { frFR } from '../src/renderer/src/i18n/fr-FR.ts'
-import { jaJP } from '../src/renderer/src/i18n/ja-JP.ts'
-import { ptBR } from '../src/renderer/src/i18n/pt-BR.ts'
 import { zhCN } from '../src/renderer/src/i18n/zh-CN.ts'
 import {
   pendingRequestKind,
@@ -16,10 +12,6 @@ import {
 const resources = {
   'zh-CN': { translation: zhCN },
   'en-US': { translation: enUS },
-  'es-ES': { translation: esES },
-  'pt-BR': { translation: ptBR },
-  'fr-FR': { translation: frFR },
-  'ja-JP': { translation: jaJP },
 }
 const i18n = i18next.createInstance()
 await i18n.init({

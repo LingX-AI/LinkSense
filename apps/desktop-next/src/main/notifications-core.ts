@@ -11,22 +11,6 @@ const messages: Record<SupportedLocale, Record<NotificationKind, string>> = {
     approval: 'A task is waiting for your approval',
     completed: 'A local task completed',
   },
-  'es-ES': {
-    approval: 'Una tarea espera tu aprobación',
-    completed: 'Una tarea local ha finalizado',
-  },
-  'pt-BR': {
-    approval: 'Uma tarefa aguarda sua aprovação',
-    completed: 'Uma tarefa local foi concluída',
-  },
-  'fr-FR': {
-    approval: 'Une tâche attend votre approbation',
-    completed: 'Une tâche locale est terminée',
-  },
-  'ja-JP': {
-    approval: 'タスクの承認待ちです',
-    completed: 'ローカルタスクが完了しました',
-  },
 }
 
 /** User-visible notification copy. It never contains task content or paths. */
