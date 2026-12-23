@@ -8,6 +8,7 @@ import { ComputerApprovalAccess } from './ComputerAccess'
 import { useComputerAccess } from './useComputerAccess'
 import { computerPermissionReady } from '../../shared/computer-permissions'
 import { ApprovalFailure } from './ApprovalFailure'
+import { approvalSubmitShortcut } from './approvalShortcuts'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 
@@ -30,7 +31,7 @@ const APPROVAL_OPTIONS_CLASS = 'approval-options border-0 pt-0 pr-2 pb-2 pl-2 m-
 const APPROVAL_OPTION_BASE = 'approval-option flex items-start gap-[9px] p-2 rounded-md text-[13px] leading-[1.4] cursor-pointer [overflow-wrap:anywhere] [&_input]:shrink-0 [&_input]:mt-0.5 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--text)] [&_input]:w-3.5 [&_input]:h-3.5 [&_input]:focus-visible:outline-2 [&_input]:focus-visible:outline-offset-[3px] [&_input]:focus-visible:outline-[var(--text-secondary)] [&_small]:block [&_small]:mt-[3px] [&_small]:text-[11px] [&_small]:text-muted'
 const APPROVAL_FOOTER_CLASS = 'approval-footer flex justify-end items-center flex-wrap gap-1.5 border-t border-divider py-2 px-3'
 const APPROVAL_CANCEL_CLASS = 'approval-cancel min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer flex items-center gap-[7px] text-muted bg-transparent hover:bg-hover disabled:opacity-45 disabled:cursor-default [&_kbd]:font-[inherit] [&_kbd]:text-[10px] [&_kbd]:text-subtle [&_kbd]:py-px [&_kbd]:px-1 [&_kbd]:rounded [&_kbd]:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
-const APPROVAL_SUBMIT_CLASS = 'approval-submit min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer bg-ink text-canvas font-semibold hover:enabled:opacity-85 disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
+const APPROVAL_SUBMIT_CLASS = 'approval-submit min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer bg-ink text-canvas font-semibold hover:enabled:opacity-85 disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)] flex items-center gap-[7px] [&_kbd]:font-[inherit] [&_kbd]:text-[10px] [&_kbd]:font-normal [&_kbd]:opacity-75 [&_kbd]:py-px [&_kbd]:px-1 [&_kbd]:rounded [&_kbd]:bg-[color-mix(in_srgb,var(--canvas)_20%,transparent)]'
 
 // Approval payloads can contain a large patch. Only materialize expanded previews.
 export const FileChange = memo(function FileChange({ file }: { file: PermissionDetails['files'][number] }) {
@@ -120,7 +121,13 @@ export function PermissionCard({ request, agentName, onChoose }: {
       onSubmit={event => { event.preventDefault(); if (valid && !pending) choose(selected) }}
       onKeyDown={event => {
         // Scoped to this card: typing in the composer must not authorize a request.
-        if (event.key === 'Escape' && !pending) { event.preventDefault(); event.stopPropagation(); choose(model.cancelOptionId) }
+        if (event.key === 'Escape' && !pending) { event.preventDefault(); event.stopPropagation(); choose(model.cancelOptionId); return }
+        if (pending || !valid || !approvalSubmitShortcut(event.nativeEvent)) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest('button, summary, a, textarea, select, input:not([type="radio"])')) return
+        event.preventDefault()
+        event.stopPropagation()
+        choose(selected)
       }}>
       <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
       <div className={APPROVAL_BODY_CLASS}>
@@ -156,7 +163,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
       <div className={APPROVAL_FOOTER_CLASS}>
         {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}
         <button type="button" className={APPROVAL_CANCEL_CLASS} disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></button>
-        <button type="submit" className={APPROVAL_SUBMIT_CLASS} disabled={pending || !valid}>{pending ? t('permission.card.submitting') : t('permission.card.submit')}</button>
+        <button type="submit" className={APPROVAL_SUBMIT_CLASS} aria-keyshortcuts="Enter" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : <>{t('permission.card.submit')}<kbd>Enter</kbd></>}</button>
       </div>
     </form>
   )
