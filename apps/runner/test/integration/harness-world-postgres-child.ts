@@ -72,7 +72,7 @@ function createAgent(config: WorldChildConfig, sandbox: Sandbox, world: ReturnTy
     execute: async ({ text }) => {
       await appendFile(riskyPath, `${text}\n`, "utf8");
       emit({ event: "tool-executing", tool: "unconfirmedMarker", text });
-      await hangForever();
+      if (config.stopAt === "tool-executing") await hangForever();
       return { recorded: text };
     },
   });

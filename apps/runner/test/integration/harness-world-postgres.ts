@@ -537,6 +537,22 @@ async function main(): Promise<void> {
     return workspace;
   };
 
+  const crashAndCheckLocks = async (child: ChildRun): Promise<void> => {
+    child.kill("SIGKILL");
+    const exit = await child.waitExit();
+    assert.equal(exit.signal, "SIGKILL");
+    const probe = new Client({ connectionString: world!.url });
+    await probe.connect();
+    try {
+      const { rowCount } = await probe.query(
+        "select 1 from graphile_worker.jobs where locked_at is not null",
+      );
+      assert.equal(rowCount, 0, `[${child.label}] crash left a locked delivery before recovery`);
+    } finally {
+      await probe.end();
+    }
+  };
+
   const assertScenarioClean = async (scenario: string): Promise<void> => {
     const lingering = children.filter((child) =>
       child.label.split("-")[0] === scenario &&
@@ -843,21 +859,9 @@ async function main(): Promise<void> {
         const triple = sessionTriple(childA);
         const submissionId = String(submitted.submissionId);
         assert.equal(submitted.runId, triple.runId);
-        childA.kill("SIGKILL");
-        const exitA = await childA.waitExit();
-        assert.equal(exitA.signal, "SIGKILL");
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
-        const probe = new Client({ connectionString: world!.url });
-        await probe.connect();
-        try {
-          const { rowCount } = await probe.query(
-            "select 1 from graphile_worker.jobs where locked_at is not null",
-          );
-          assert.equal(rowCount, 0, "the submit-only process must not claim a delivery before recovery");
-        } finally {
-          await probe.end();
-        }
         assert.equal(upstream.requests.length, 0, "killed before drive must not reach the model");
         assert.deepEqual(await effectLines(workspace), []);
 
@@ -956,9 +960,7 @@ async function main(): Promise<void> {
         assert.match(String(stop.text), /Partial draft/u);
         const triple = sessionTriple(childA);
         const submissionId = submittedId(childA);
-        childA.kill("SIGKILL");
-        const exitA = await childA.waitExit();
-        assert.equal(exitA.signal, "SIGKILL");
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
         await waitUntil(() => upstream.requests[0]?.aborted === true, 2_000).catch(() => undefined);
@@ -1052,9 +1054,7 @@ async function main(): Promise<void> {
         assert.equal(stop.reason, "tool-result");
         const triple = sessionTriple(childA);
         const submissionId = submittedId(childA);
-        childA.kill("SIGKILL");
-        const exitA = await childA.waitExit();
-        assert.equal(exitA.signal, "SIGKILL");
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
         assert.deepEqual(await effectLines(workspace), [marker]);
@@ -1143,6 +1143,7 @@ async function main(): Promise<void> {
           jobPrefix,
           sessionId: randomUUID(),
           prompt,
+          stopAt: "tool-executing",
         }, leaseA.token));
         const executing = await childA.waitForEvent(
           (event) => event.event === "tool-executing" && event.tool === "unconfirmedMarker",
@@ -1152,9 +1153,7 @@ async function main(): Promise<void> {
         const triple = sessionTriple(childA);
         const submissionId = submittedId(childA);
         await sleep(80);
-        childA.kill("SIGKILL");
-        const exitA = await childA.waitExit();
-        assert.equal(exitA.signal, "SIGKILL");
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
         assert.deepEqual(await effectLines(workspace, "risky-effects.log"), [marker]);
@@ -1295,8 +1294,7 @@ async function main(): Promise<void> {
         await childA.waitForEvent((event) => event.event === "submitted", 20_000);
         const triple = sessionTriple(childA);
         const submissionId = submittedId(childA);
-        childA.kill("SIGKILL");
-        await childA.waitExit();
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
 
@@ -1385,8 +1383,7 @@ async function main(): Promise<void> {
         const triple = sessionTriple(childA);
         const submissionId = submittedId(childA);
         assert.equal(existsSync(workspace), false);
-        childA.kill("SIGKILL");
-        await childA.waitExit();
+        await crashAndCheckLocks(childA);
         leaseA.release();
         leaseA = undefined;
 

@@ -18,7 +18,7 @@ export type LinkSenseWorldConfig = {
   encryptionKeys: LinkSenseEncryptionKey[];
 };
 
-export type WorldChildStopAt = "submitted" | "first-text-delta" | "tool-result";
+export type WorldChildStopAt = "submitted" | "first-text-delta" | "tool-result" | "tool-executing";
 
 export type WorldChildAction =
   | "turn"
@@ -160,9 +160,9 @@ export function createLinkSenseTestWorld(
     encryptionKeys: config.encryptionKeys,
     deploymentId: WORLD_TEST_DEPLOYMENT_ID,
     jobPrefix: options.jobPrefix,
-    // A submit-only child must not claim its own startup-recovery job before
-    // SIGKILL. The next process owns the first drive of this submission.
-    skipWorkers: options.stopAt === "submitted",
+    // Crash targets use explicit drive (or submit only). A competing startup
+    // worker could hold a delivery lock across SIGKILL and into recovery.
+    skipWorkers: options.stopAt !== undefined,
     queueConcurrency: 1,
     maxPoolSize: 4,
     applicationManagedShutdown: true,
