@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover } from '@base-ui/react/popover'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
-import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS, POPOVER_SEPARATOR_CLASS } from './Menu'
+import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
 
 interface Props {
   projects: Project[]
@@ -11,6 +11,17 @@ interface Props {
   onChoose: (id: string | null) => void
   onAdd: () => void
 }
+
+
+const PROJECT_POPOVER_CLASS = 'popover project-popover flex flex-col w-[min(296px,var(--available-width))] [&>:not(.project-list)]:shrink-0'
+const PROJECT_SEARCH_CLASS = 'project-search h-[38px] flex items-center gap-[9px] px-[9px] text-subtle [&_svg]:flex-none'
+const PROJECT_SEARCH_INPUT_CLASS = 'w-full min-w-0 border-0 outline-0 bg-transparent text-ink font-[inherit] text-[length:var(--desktop-ui-size)] placeholder:text-subtle [&::-webkit-search-cancel-button]:opacity-55'
+const PROJECT_LIST_CLASS = 'project-list min-h-0 max-h-56 overflow-y-auto overscroll-contain pr-0.5 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:border-2'
+const PROJECT_OPTION_CLASS = 'project-option w-full min-h-[34px] flex items-center gap-[9px] px-2.5 py-[7px] rounded-[11px] text-left text-[length:var(--desktop-ui-size)] [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>span:first-child]:flex-1'
+const PROJECT_ACTION_CLASS = 'project-action w-full min-h-[34px] flex items-center gap-[9px] px-2.5 py-[7px] rounded-[11px] text-left text-[length:var(--desktop-ui-size)] [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>span]:flex-1'
+const PROJECT_EMPTY_CLASS = 'project-empty min-h-[42px] flex items-center justify-center p-4 text-subtle text-[13px]'
+const PROJECT_SEPARATOR_CLASS = 'popover-separator project-separator h-px mx-1 my-1 bg-divider'
+const PROJECT_CHECK_CLASS = 'project-check flex-none text-current'
 
 export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) {
   const { t } = useTranslation()
@@ -65,15 +76,16 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
 
         <Popover.Portal>
           <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={10} className="menu-position">
-            <Popover.Popup className="popover project-popover" data-browser-occluder=""
+            <Popover.Popup className={PROJECT_POPOVER_CLASS} data-browser-occluder=""
               initialFocus={projects.length ? searchRef : true}
               aria-label={t('chat.project.dialogAria')}>
               {projects.length > 0 && (
-                <label className="project-search">
+                <label className={PROJECT_SEARCH_CLASS}>
                   <Search size={16} />
                   <input
                     ref={searchRef}
                     type="search"
+                    className={PROJECT_SEARCH_INPUT_CLASS}
                     value={query}
                     placeholder={t('chat.project.search')}
                     aria-label={t('chat.project.searchAria')}
@@ -95,7 +107,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
 
               <div
                 ref={listRef}
-                className="project-list"
+                className={PROJECT_LIST_CLASS}
                 role="listbox"
                 aria-label={t('chat.project.listAria')}
                 onKeyDown={(event) => {
@@ -111,17 +123,17 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                       type="button"
                       role="option"
                       aria-selected={checked}
-                      className={`project-option${checked ? ' checked' : ''}`}
+                      className={`${PROJECT_OPTION_CLASS} ${checked ? 'checked bg-selected text-brand' : 'text-muted hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-0'}`}
                       onClick={() => choose(project.id)}
                     >
                       <Folder size={17} />
-                      <span>{project.name}<small className="project-option-path" dir="auto">{project.path}</small></span>
-                      {checked && <Check size={15} className="project-check" />}
+                      <span>{project.name}<small className="project-option-path block overflow-hidden text-ellipsis whitespace-nowrap text-[12px] font-normal text-muted" dir="auto">{project.path}</small></span>
+                      {checked && <Check size={15} className={PROJECT_CHECK_CLASS} />}
                     </button>
                   )
                 })}
                 {matches.length === 0 && (
-                  <div className="project-empty" role="status">
+                  <div className={PROJECT_EMPTY_CLASS} role="status">
                     {projects.length === 0
                       ? t('chat.project.noneYet')
                       : t('chat.project.noMatches')}
@@ -129,20 +141,20 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                 )}
               </div>
 
-              <div className={`${POPOVER_SEPARATOR_CLASS} project-separator`} />
+              <div className={PROJECT_SEPARATOR_CLASS} />
               <button
                 type="button"
                 aria-pressed={selectedId === null}
-                className={`project-action${selectedId === null ? ' checked' : ''}`}
+                className={`${PROJECT_ACTION_CLASS} ${selectedId === null ? 'checked bg-selected text-brand' : 'text-muted hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-0'}`}
                 onClick={() => choose(null)}
               >
                 <X size={16} />
                 <span>{t('chat.project.noProject')}</span>
-                {selectedId === null && <Check size={15} className="project-check" />}
+                {selectedId === null && <Check size={15} className={PROJECT_CHECK_CLASS} />}
               </button>
               <button
                 type="button"
-                className="project-action"
+                className={`${PROJECT_ACTION_CLASS} text-muted hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-0`}
                 onClick={() => {
                   close()
                   onAdd()

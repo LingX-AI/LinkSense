@@ -3257,120 +3257,49 @@ body.workbench-resize-active * {
 
 /* Composer */
 
-.task-agent-picker .pill-label {
-  max-width: min(150px, 35cqi);
-}
 
-.popover.project-popover {
-  display: flex;
-  flex-direction: column;
-  width: min(296px, var(--available-width));
-}
-.project-popover > :not(.project-list) { flex-shrink: 0; }
-.project-search {
-  height: 38px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 9px;
-  color: var(--text-tertiary);
-}
-.project-search svg {
-  flex: none;
-}
-.project-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--desktop-ui-size);
-}
-.project-search input::placeholder {
-  color: var(--text-tertiary);
-}
-.project-search input::-webkit-search-cancel-button {
-  opacity: 0.55;
-}
-.project-list {
-  min-height: 0;
-  max-height: 224px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-}
-.project-list::-webkit-scrollbar {
-  width: 8px;
-}
-.project-list::-webkit-scrollbar-thumb {
-  border-width: 2px;
-}
-.project-option,
-.project-action {
-  width: 100%;
-  min-height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  border-radius: 11px;
-  color: var(--text-secondary);
-  text-align: left;
-  font-size: var(--desktop-ui-size);
-}
-.project-option:hover,
-.project-option:focus-visible,
-.project-action:hover,
-.project-action:focus-visible {
-  outline: 0;
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.project-option.checked,
-.project-action.checked {
-  color: var(--brand);
-  background: var(--bg-selected);
-}
-.project-option > span,
-.project-action > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-option > span {
-  flex: 1;
-}
-.project-option-path {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
-.project-action > span {
-  flex: 1;
-}
-.project-check {
-  flex: none;
-  color: currentColor;
-}
-.project-empty {
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  color: var(--text-tertiary);
-  font-size: 13px;
-}
-.project-separator {
-  margin: 4px;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 .chat-view.is-draft :is(.composer, .cloud-composer) {
   padding: 12px 14px;
