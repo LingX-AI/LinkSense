@@ -7,6 +7,7 @@ import {
   aiHarnessKindSchema,
   runnerHarnessUsageSchema,
   type AiHarnessKind,
+  type HarnessGoalOutcome,
   type RunnerHarnessTurnEvent,
   type RunnerHarnessUsage,
 } from "@linksense/shared";
@@ -252,12 +253,13 @@ export class DurableTurnProjector {
   async complete(
     finalText: string | null,
     status: TerminalStatus,
+    options: { streamText?: boolean; goalOutcome?: HarnessGoalOutcome | undefined } = {},
   ): Promise<boolean> {
     this.assertOpen();
     if (this.state.terminal) {
       return this.state.terminal.status === status;
     }
-    if (status === "completed" && finalText !== null) {
+    if (status === "completed" && finalText !== null && options.streamText !== false) {
       await this.pushText(finalText);
     }
     if (status === "completed" && finalText !== null && this.state.completedMessageDeliveryId === null) {
@@ -286,6 +288,7 @@ export class DurableTurnProjector {
       payload: {
         schema_version: 1,
         turn_status: status,
+        ...(status === "completed" && options.goalOutcome ? { goal_outcome: options.goalOutcome } : {}),
         ...(status === "failed" ? { error_code: AI_HARNESS_TURN_FAILED } : {}),
       },
     };

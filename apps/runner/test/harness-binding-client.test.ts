@@ -4,7 +4,10 @@ import {
   HarnessBindingClientError,
   HarnessBindingHttpClient,
 } from "../src/harness/binding-client.js";
-import { harnessSessionBindingSchema } from "@linksense/shared";
+import {
+  harnessSessionBindingSchema,
+  runtimeServiceSessionHeader,
+} from "@linksense/shared";
 
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const conversationId = "22222222-2222-4222-8222-222222222222";
@@ -86,6 +89,47 @@ describe("HarnessBindingHttpClient", () => {
     expect(headers["x-linksense-service-session"]).toBe(serviceSessionId);
     expect(headers["content-type"]).toBe("application/json");
     expect(JSON.parse(String(calls[0]?.init.body)).harness).toBe("ai-sdk");
+  });
+
+  it("routes without a generation and sends a scoped recovery with the exact lease", async () => {
+    const calls: Array<{ pathname: string; headers: Headers; body: unknown }> = [];
+    const runtime = {
+      model: "example-model",
+      reasoningEffort: "medium",
+      modelProvider: {
+        revision: 1, baseUrl: "https://models.example.test/v1",
+        protocolMode: "native_responses", apiKey: "test-model-key",
+      },
+      appServerProcessLimit: 1,
+    };
+    const client = new HarnessBindingHttpClient({
+      apiBaseUrl: "http://127.0.0.1:3001",
+      sharedSecret: "secret",
+      fetch: async (url, init) => {
+        const pathname = new URL(String(url)).pathname;
+        calls.push({
+          pathname, headers: new Headers(init?.headers),
+          body: JSON.parse(String(init?.body)),
+        });
+        const data = pathname.endsWith("/route") ? { backend: "world" } : runtime;
+        return Response.json({ success: true, data });
+      },
+    });
+    const identity = { ownerId, conversationId, harness: "ai-sdk" as const, serviceSessionId };
+    await expect(client.route(identity)).resolves.toEqual({ backend: "world" });
+    const recovery = {
+      ...identity, runtimeGeneration, projectionTurnId, ownerInstanceId: "controller",
+      ownerLeaseEpoch: 7, model: "example-model", reasoningEffort: "medium" as const,
+    };
+    await expect(client.recover(recovery)).resolves.toEqual(runtime);
+    expect(calls.map(({ pathname, body }) => [pathname, body])).toEqual([
+      ["/internal/runner/harness-sessions/route", identity],
+      ["/internal/runner/harness-sessions/recover", recovery],
+    ]);
+    for (const { headers } of calls) {
+      expect(headers.get("x-linksense-owner-id")).toBe(ownerId);
+      expect(headers.get(runtimeServiceSessionHeader)).toBe(serviceSessionId);
+    }
   });
 
   it("rejects error envelopes and malformed payloads", async () => {

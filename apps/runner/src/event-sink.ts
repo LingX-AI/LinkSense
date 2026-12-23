@@ -199,6 +199,7 @@ export type ProcessExitReport = {
 type HttpRunnerEventSinkOptions = {
   serviceSessionId?: string;
   serviceSessionIdForConversation?: (conversationId: string) => string | undefined;
+  deferHarnessTerminal?: (conversationId: string, turnId: string) => boolean;
   logger?: Pick<Logger, "warn" | "error">;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
@@ -298,6 +299,17 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     this.startWorker(conversationId);
   }
 
+  async adoptDurableTurn(
+    conversationId: string,
+    input: Pick<RunnerHarnessStatusInput, "harness" | "expectedRuntimeGeneration" | "projectionTurnId">,
+    epoch: number,
+  ): Promise<void> {
+    await this.outbox.adoptDurableTurn(conversationId, input, epoch);
+    this.deliveryWakeVersions.set(conversationId, (this.deliveryWakeVersions.get(conversationId) ?? 0) + 1);
+    this.deliveryWaiters.get(conversationId)?.abort();
+    await this.resumeConversation(conversationId);
+  }
+
   readDurableProjection(
     conversationId: string,
     key: string,
@@ -383,7 +395,12 @@ export class HttpRunnerEventSink implements RunnerEventSink {
 
   async resumeConversation(conversationId: string): Promise<void> {
     const entry = await this.outbox.peek(conversationId);
-    if (entry) this.startWorker(conversationId);
+    if (entry && !this.isDeferredTerminal(entry)) this.startWorker(conversationId);
+  }
+
+  private isDeferredTerminal({ conversationId, event }: RunnerEventOutboxEntry): boolean {
+    return "harness" in event && event.eventType === "conversation.status.changed" &&
+      this.options.deferHarnessTerminal?.(conversationId, event.turnId) === true;
   }
 
   async reportStartSettled(input: RunnerStartSettled): Promise<void> {
@@ -903,11 +920,13 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     while (!this.stopController.signal.aborted) {
       const wakeVersion = this.deliveryWakeVersions.get(conversationId) ?? 0;
       try {
-        const entries = await this.outbox.peekBatch(
+        const pending = await this.outbox.peekBatch(
           conversationId,
           RUNNER_EVENT_BATCH_MAX_COUNT,
           RUNNER_EVENT_BATCH_TARGET_BYTES,
         );
+        const deferredIndex = pending.findIndex((entry) => this.isDeferredTerminal(entry));
+        const entries = deferredIndex < 0 ? pending : pending.slice(0, deferredIndex);
         if (entries.length === 0) return;
         const acceptedCount = await this.deliver(conversationId, entries);
         await this.outbox.removeBatch(entries.slice(0, acceptedCount));

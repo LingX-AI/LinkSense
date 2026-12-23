@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -5,11 +6,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
+import { durableTurnRequestFingerprint } from "../src/harness/durable-request-fingerprint.js";
 import type { HarnessRuntime } from "../src/harness/runtime.js";
 import type { ModelGatewayLease, ModelGatewayLeaseInput } from "../src/model-gateway/model-gateway.js";
 import type { AppServerProcessPool } from "../src/process-pool.js";
 import { buildRunnerServer } from "../src/server.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+import { deferred } from "./deferred.js";
 
 const ownerId = "01900000-0000-7000-8000-000000000002";
 const conversationId = "01900000-0000-7000-8000-000000000001";
@@ -52,6 +55,21 @@ function startBody(collaborationMode: "default" | "plan" = "default") {
   };
 }
 
+function recoveryBody(original: ReturnType<typeof startBody>) {
+  return {
+    ownerId: original.ownerId,
+    harness: original.harness,
+    projectionTurnId: original.projectionTurnId,
+    expectedRuntimeGeneration: original.expectedRuntimeGeneration,
+    collaborationMode: original.collaborationMode,
+    operationFingerprint: durableTurnRequestFingerprint(original),
+    appServerProcessLimit: original.appServerProcessLimit,
+    model: original.model,
+    reasoningEffort: original.reasoningEffort,
+    modelProvider: original.modelProvider,
+  };
+}
+
 async function createWorker() {
   const root = await mkdtemp(path.join(tmpdir(), "linksense-durable-worker-routes-"));
   roots.push(root);
@@ -78,7 +96,7 @@ async function createWorker() {
     expect(input.ownerId).toBe(ownerId);
     expect(input.model).toBe("test-model");
     expect(input.revision).toBe(3);
-    return lease;
+    return { ...lease, token: randomUUID() };
   });
   const modelGateway = {
     baseUrl: "http://127.0.0.1:4010",
@@ -92,7 +110,11 @@ async function createWorker() {
     workspacePath: "workspace",
     workspaceDirectory: paths.workspace,
   }));
-  const releaseDurableTurn = vi.fn(() => true);
+  const recoverDurableTurn = vi.fn(async () => ({
+    workspacePath: "workspace",
+    workspaceDirectory: paths.workspace,
+  }));
+  const releaseDurableTurn = vi.fn(async () => true);
   const durableCoreToolEnvironment = vi.fn<() => Record<string, string> | null>(() => ({
     LINKSENSE_CONVERSATION_ID: conversationId,
     LINKSENSE_COLLABORATION_MODE: "default",
@@ -102,6 +124,7 @@ async function createWorker() {
   const runtime = {
     size: 1,
     prepareDurableTurn,
+    recoverDurableTurn,
     releaseDurableTurn,
     durableCoreToolEnvironment,
     withIdleConversation: async (
@@ -128,6 +151,7 @@ async function createWorker() {
     releaseLease,
     publishBatch,
     prepareDurableTurn,
+    recoverDurableTurn,
     releaseDurableTurn,
     durableCoreToolEnvironment,
   };
@@ -156,7 +180,7 @@ describe("worker durable harness HTTP routes", () => {
         readableAttachmentPaths: [],
         workspacePath: "workspace",
         workspaceDirectory: worker.paths.workspace,
-        gatewayToken: "gateway-lease-token",
+        gatewayToken: expect.any(String),
       });
       expect(prepared.json().mcpServerUrl).toContain(
         `/conversations/${conversationId}/internal/durable/mcp/${projectionTurnId}`,
@@ -258,6 +282,14 @@ describe("worker durable harness HTTP routes", () => {
       expect(inactive.status).toBe(403);
       expect(await inactive.json()).toEqual({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
 
+      const prepared = await worker.server.inject({
+        method: "POST",
+        url: `/conversations/${conversationId}/turns/durable/prepare`,
+        headers,
+        payload: startBody("plan"),
+      });
+      expect(prepared.statusCode).toBe(200);
+
       const wrongMethod = await fetch(mcpUrl, { method: "GET", headers });
       expect(wrongMethod.status).toBe(405);
 
@@ -288,6 +320,148 @@ describe("worker durable harness HTTP routes", () => {
         },
       });
     } finally {
+      await worker.server.close();
+    }
+  });
+
+  it("reissues a scoped Worker lease after recovery and fences cleanup for older leases", async () => {
+    const worker = await createWorker();
+    const start = startBody("plan");
+    const privacyMasking = {
+      revision: 1, secrets: false, personal: false, kinds: {}, words: ["fixture"],
+      words_any_case: true, words_whole: true, actions: {}, allow: [], placeholder_key: "d".repeat(64),
+    };
+    const original = { ...start, modelProvider: { ...start.modelProvider, privacyMasking } };
+    const headers = {
+      authorization: `Bearer ${workerSecret}`,
+      "x-linksense-owner-id": ownerId,
+      "x-linksense-ai-harness": "ai-sdk",
+      "x-linksense-workspace": "workspace",
+    };
+    const fence = (instance: string, epoch: number) => ({
+      ...headers,
+      "x-linksense-binding-owner": instance,
+      "x-linksense-binding-epoch": String(epoch),
+    });
+    const request = (path: string, requestHeaders: Record<string, string>, payload: object) =>
+      worker.server.inject({
+        method: "POST",
+        url: `/conversations/${conversationId}/turns/durable/${path}`,
+        headers: requestHeaders,
+        payload,
+      });
+    try {
+      const prepared = await request("prepare", fence("controller-a", 1), original);
+      expect(prepared.statusCode).toBe(200);
+      const recovery = recoveryBody(original);
+      const missingFence = await request("recover", headers, recovery);
+      expect(missingFence.statusCode).toBe(409);
+      const wrongScope = await request("recover", {
+        ...fence("controller-b", 2), "x-linksense-service-session": randomUUID(),
+      }, recovery);
+      expect(wrongScope.statusCode).toBe(403);
+      const withPrompt = await request("recover", fence("controller-b", 2), { ...recovery, context: start.context });
+      expect(withPrompt.statusCode).toBe(400);
+      const conflicting = await request("recover", fence("controller-b", 2), {
+        ...recovery, operationFingerprint: "b".repeat(64),
+      });
+      expect(conflicting.statusCode).toBe(409);
+      expect(conflicting.json()).toEqual({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+      const stale = await request("recover", fence("controller-old", 0), recovery);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toEqual({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
+
+      const enteringRecovery = deferred<void>();
+      const resumeRecovery = deferred<void>();
+      worker.recoverDurableTurn.mockImplementationOnce(async () => {
+        enteringRecovery.resolve();
+        await resumeRecovery.promise;
+        return { workspacePath: "workspace", workspaceDirectory: worker.paths.workspace };
+      });
+      const recovering = request("recover", fence("controller-b", 2), {
+        ...recovery, modelProvider: { ...recovery.modelProvider, apiKey: "rotated-provider-fixture" },
+      }).then((response) => response);
+      await Promise.race([enteringRecovery.promise, recovering]);
+      const releasingOld = request("release", fence("controller-a", 1), {
+        projectionTurnId, gatewayLeaseId: prepared.json().gatewayLeaseId,
+      }).then((response) => response);
+      resumeRecovery.resolve();
+      const [recovered, oldOwnerRelease] = await Promise.all([recovering, releasingOld]);
+      expect(recovered.statusCode).toBe(200);
+      expect(oldOwnerRelease.statusCode).toBe(409);
+      expect(recovered.headers["cache-control"]).toBe("no-store");
+      expect(recovered.json()).toEqual({
+        workspacePath: "workspace",
+        workspaceDirectory: worker.paths.workspace,
+        mcpServerUrl: expect.stringContaining(`/internal/durable/mcp/${projectionTurnId}`),
+        gatewayLeaseId: expect.any(String),
+        gatewayToken: expect.any(String),
+      });
+      expect(recovered.json().gatewayLeaseId).not.toBe(prepared.json().gatewayLeaseId);
+      expect(recovered.json().gatewayToken).not.toBe(prepared.json().gatewayToken);
+      expect(worker.prepareDurableTurn).toHaveBeenCalledOnce();
+      expect(worker.recoverDurableTurn).toHaveBeenCalledOnce();
+      expect(worker.issueLease).toHaveBeenLastCalledWith(expect.objectContaining({
+        toolPolicy: "harness-plan",
+        apiKey: "rotated-provider-fixture",
+        privacyMasking,
+      }));
+
+      const oldId = await request("release", fence("controller-b", 2), {
+        projectionTurnId, gatewayLeaseId: prepared.json().gatewayLeaseId,
+      });
+      expect(oldId.json()).toEqual({ released: false, fenced: true });
+      const unknownId = await request("release", fence("controller-b", 2), { projectionTurnId });
+      expect(unknownId.json()).toEqual({ released: false, fenced: true });
+      expect(worker.releaseDurableTurn).not.toHaveBeenCalled();
+
+      const released = await request("release", fence("controller-b", 2), {
+        projectionTurnId, gatewayLeaseId: recovered.json().gatewayLeaseId,
+      });
+      expect(released.json()).toEqual({ released: true });
+      expect(worker.releaseDurableTurn).toHaveBeenCalledWith(conversationId, projectionTurnId);
+    } finally {
+      await worker.server.close();
+    }
+  });
+
+  it("returns reservations on model lease failure and expiry", async () => {
+    const worker = await createWorker();
+    const becomingUnavailable = deferred<void>();
+    const done = deferred<boolean>();
+    worker.issueLease.mockImplementationOnce(() => { throw new Error("fixture model gateway unavailable"); });
+    worker.releaseDurableTurn.mockImplementationOnce(async () => {
+      becomingUnavailable.resolve();
+      return await done.promise;
+    });
+    const prepare = () => worker.server.inject({
+      method: "POST",
+      url: `/conversations/${conversationId}/turns/durable/prepare`,
+      headers: {
+        authorization: `Bearer ${workerSecret}`,
+        "x-linksense-owner-id": ownerId,
+        "x-linksense-ai-harness": "ai-sdk",
+        "x-linksense-workspace": "workspace",
+      },
+      payload: startBody(),
+    });
+    try {
+      const response = vi.fn();
+      const failure = prepare().then(response);
+      await Promise.race([becomingUnavailable.promise, failure]);
+      expect(response).not.toHaveBeenCalled();
+      done.resolve(true);
+      await failure;
+      expect(response).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 503 }));
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      expect((await prepare()).statusCode).toBe(200);
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      expect(worker.releaseLease).toHaveBeenCalledOnce();
+      expect(worker.releaseDurableTurn).toHaveBeenCalledTimes(2);
+    } finally {
+      done.resolve(true);
+      vi.useRealTimers();
       await worker.server.close();
     }
   });
@@ -396,6 +570,12 @@ describe("worker durable harness HTTP routes", () => {
         body: initializeBody,
       });
       expect(staleMcp.status).toBe(403);
+      const unclaimedMcp = await fetch(mcpUrl, {
+        method: "POST",
+        headers: mcpHeaders(fence("controller-b", 2)),
+        body: initializeBody,
+      });
+      expect(unclaimedMcp.status).toBe(403);
 
       const takeover = await worker.server.inject({
         method: "POST",

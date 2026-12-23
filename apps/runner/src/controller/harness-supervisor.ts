@@ -405,6 +405,7 @@ export class HarnessSupervisor {
           : { serviceSessionId: input.serviceSessionId }),
         deploymentId: this.settings.deploymentId,
         ownerInstanceId: this.ownerInstanceId,
+        projectionTurnId: attached.binding.projectionTurnId,
         leaseTtlMs: this.leaseTtlMs,
       });
       this.assertBindingMatches(claimed.binding, attachInput);
@@ -778,11 +779,13 @@ export class HarnessSupervisor {
   readStream(
     sessionId: string,
     start?: Parameters<DurableAiSdkAgent["readStream"]>[0]["start"],
+    abortSignal?: AbortSignal,
   ) {
     const { agent, session } = this.requireSession(sessionId);
     return agent.readStream({
       session,
       ...(start === undefined ? {} : { start }),
+      ...(abortSignal === undefined ? {} : { abortSignal }),
     });
   }
 
@@ -948,6 +951,7 @@ export class HarnessSupervisor {
             : { serviceSessionId: context.serviceSessionId }),
           deploymentId: context.deploymentId,
           ownerInstanceId: context.ownerInstanceId,
+          projectionTurnId: context.projectionTurnId,
           leaseTtlMs: this.leaseTtlMs,
         });
         const current = this.contexts.get(context.sessionId);

@@ -914,6 +914,7 @@ export function createServices(input: {
   const harnessSessionBindings = new HarnessSessionBindingService(
     input.prisma,
     modelProviderSettings,
+    conversations,
   );
   const events = new ConversationEventService(
     input.prisma,

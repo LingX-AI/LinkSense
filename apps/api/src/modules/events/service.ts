@@ -349,6 +349,21 @@ export class ConversationEventService {
         FOR NO KEY UPDATE
       `;
       if (!branch.length) return { status: "stale" } as const;
+      let wrongEpoch = false;
+      if (input.bindingLeaseEpoch !== undefined) {
+        const binding = await tx.harnessSessionBinding.findUnique({
+          where: {
+            conversationId_runtimeGeneration_harness: {
+              conversationId,
+              runtimeGeneration: input.runtimeGeneration,
+              harness: input.harness,
+            },
+          },
+          select: { projectionTurnId: true, ownerLeaseEpoch: true },
+        });
+        if (binding?.projectionTurnId !== input.turnId) return { status: "stale" } as const;
+        wrongEpoch = input.bindingLeaseEpoch !== binding.ownerLeaseEpoch;
+      }
       const turn = await tx.conversationTurn.findUnique({ where: { id: input.turnId } });
       if (!turn) {
         const intent = await tx.conversationTurnStartIntent.findFirst({
@@ -362,7 +377,8 @@ export class ConversationEventService {
           },
           select: { projectionTurnId: true },
         });
-        return { status: intent ? "pending" : "stale" } as const;
+        if (!intent) return { status: "stale" } as const;
+        return { status: wrongEpoch ? "stale_epoch" : "pending" } as const;
       }
       if (
         turn.conversationId !== conversationId ||
@@ -373,20 +389,9 @@ export class ConversationEventService {
       ) {
         return { status: "stale" } as const;
       }
-      if (input.bindingLeaseEpoch !== undefined) {
-        const binding = await tx.harnessSessionBinding.findUnique({
-          where: {
-            conversationId_runtimeGeneration_harness: {
-              conversationId,
-              runtimeGeneration: input.runtimeGeneration,
-              harness: input.harness,
-            },
-          },
-          select: { ownerLeaseEpoch: true },
-        });
-        if (binding && input.bindingLeaseEpoch < binding.ownerLeaseEpoch) {
-          return { status: "stale_epoch" } as const;
-        }
+      if (wrongEpoch) {
+        // A new owner may re-deliver the same event ID under its current fence.
+        return { status: turn.status === "running" ? "stale_epoch" : "stale" } as const;
       }
       if (input.eventType === "linksense/harness/usage") {
         return { status: "usage", measurement: input.payload } as const;
@@ -536,7 +541,7 @@ export class ConversationEventService {
         return { accepted: false, reason_code: "TURN_PROJECTION_PENDING" };
       }
       if (result.status === "stale_epoch") {
-        return { accepted: true, ignored: true, reason_code: "STALE_BINDING_EPOCH" };
+        return { accepted: false, reason_code: "STALE_BINDING_EPOCH" };
       }
       return { accepted: true, ignored: true, reason_code: "STALE_BRANCH" };
     }

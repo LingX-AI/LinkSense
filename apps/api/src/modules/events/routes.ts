@@ -8,8 +8,10 @@ import {
   runnerHarnessSessionAdvanceInputSchema,
   runnerHarnessSessionAttachInputSchema,
   runnerHarnessSessionClaimInputSchema,
+  runnerHarnessSessionRecoverInputSchema,
   runnerHarnessSessionReleaseInputSchema,
   runnerHarnessSessionReserveInputSchema,
+  runnerHarnessSessionRouteInputSchema,
   publicKnowledgeRunnerProgressSchema,
   runnerHeartbeatSchema,
   runnerStartSettledSchema,
@@ -104,6 +106,23 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       await services.conversations.assertOwner(ownerId, body.conversationId)
       const settled = await services.conversations.settleStartOperation(ownerId, body)
       return reply.send(ok({ settled }, request.id))
+    })
+
+    app.post("/runner/harness-sessions/route", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionRouteInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(ok(await services.harnessSessionBindings.route(input), request.id))
+    })
+
+    app.post("/runner/harness-sessions/recover", async (request, reply) => {
+      reply.header("cache-control", "no-store")
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionRecoverInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(ok(await services.harnessSessionBindings.recover(input), request.id))
     })
 
     app.post("/runner/harness-sessions/reserve", async (request, reply) => {

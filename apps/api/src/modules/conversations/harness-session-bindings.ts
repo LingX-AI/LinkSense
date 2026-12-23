@@ -4,6 +4,7 @@ import {
   HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   harnessAgentId,
   harnessExecutionScopeSchema,
+  turnStatusSchema,
   type HarnessExecutionScope,
   type HarnessSessionBinding,
   type HarnessSessionBindingPhase,
@@ -13,10 +14,14 @@ import {
   type RunnerHarnessSessionAttachResult,
   type RunnerHarnessSessionClaimInput,
   type RunnerHarnessSessionClaimResult,
+  type RunnerHarnessRecoveryRuntime,
+  type RunnerHarnessSessionRecoverInput,
   type RunnerHarnessSessionReleaseInput,
   type RunnerHarnessSessionReleaseResult,
   type RunnerHarnessSessionReserveInput,
   type RunnerHarnessSessionReserveResult,
+  type RunnerHarnessSessionRouteInput,
+  type RunnerHarnessSessionRouteResult,
 } from "@linksense/shared";
 
 import {
@@ -26,6 +31,7 @@ import {
   type PrismaClient,
 } from "../../generated/prisma/client.js";
 import { AppError } from "../../lib/errors.js";
+import type { ConversationService } from "./service.js";
 
 type ConversationLockClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 
@@ -75,8 +81,8 @@ function leaseTtlMs(value: number | undefined): number {
 
 /**
  * Computes the next lease state. Active/reserved bindings cannot be stolen
- * while their owner lease is live; idle bindings may be taken over because
- * the previous turn is business-final and the old owner is fenced by epoch.
+ * while their owner lease is live. A new projection is admitted only after
+ * the previous turn settles and uses a new fencing epoch.
  */
 function acquireLease(
   existing: Pick<
@@ -86,7 +92,7 @@ function acquireLease(
   ownerInstanceId: string,
   ttlMs: number,
   now: Date,
-  rotateSameOwner = false,
+  newProjection = false,
 ): {
   ownerInstanceId: string;
   ownerLeaseEpoch: number;
@@ -99,11 +105,11 @@ function acquireLease(
   if (currentOwner === ownerInstanceId) {
     return {
       ownerInstanceId,
-      ownerLeaseEpoch: rotateSameOwner ? currentEpoch + 1 : currentEpoch,
+      ownerLeaseEpoch: newProjection ? currentEpoch + 1 : currentEpoch,
       ownerLeaseExpiresAt: new Date(now.getTime() + ttlMs),
     };
   }
-  if (leaseLive && existing.phase !== "idle") return null;
+  if (leaseLive && existing.phase !== "idle" && !newProjection) return null;
   return {
     ownerInstanceId,
     ownerLeaseEpoch: currentEpoch + 1,
@@ -121,7 +127,8 @@ function sameExecutionScope(
     stored.workspaceHeader === incoming.workspaceHeader &&
     stored.sandboxId === incoming.sandboxId &&
     stored.model === incoming.model &&
-    stored.modelProviderRevision === incoming.modelProviderRevision;
+    stored.modelProviderRevision === incoming.modelProviderRevision &&
+    stored.privacyMaskingRevision === incoming.privacyMaskingRevision;
 }
 
 function bindingKeyOf(input: {
@@ -137,6 +144,8 @@ function bindingKeyOf(input: {
     },
   };
 }
+
+const terminalTurnStatusSchema = turnStatusSchema.exclude(["running"]);
 
 const ALLOWED_PHASE_TRANSITIONS: Record<
   HarnessSessionBindingPhase,
@@ -160,6 +169,7 @@ export class HarnessSessionBindingService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly models?: HarnessSessionModelRuntimeResolver,
+    private readonly recovery?: Pick<ConversationService, "resolveHarnessSessionRecoveryRuntime">,
   ) {}
 
   private assertServiceScope(
@@ -179,7 +189,7 @@ export class HarnessSessionBindingService {
     conversation: Conversation,
     input: {
       ownerId: string;
-      runtimeGeneration: string;
+      runtimeGeneration?: string | undefined;
       harness: HarnessSessionBinding["harness"];
       serviceSessionId?: string | undefined;
     },
@@ -192,7 +202,7 @@ export class HarnessSessionBindingService {
     if (!options.allowArchived && conversation.archiveStatus !== "active") {
       throw new AppError("CONFLICT");
     }
-    if (conversation.runtimeGeneration !== input.runtimeGeneration) {
+    if (input.runtimeGeneration !== undefined && conversation.runtimeGeneration !== input.runtimeGeneration) {
       throw new AppError("CONFLICT");
     }
     if (conversation.aiHarness !== input.harness) {
@@ -224,6 +234,153 @@ export class HarnessSessionBindingService {
     return conversation;
   }
 
+  async route(
+    input: RunnerHarnessSessionRouteInput,
+  ): Promise<RunnerHarnessSessionRouteResult> {
+    const { ownerId, conversationId } = input;
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockConversation(tx, conversationId);
+      const conversation = await this.loadOwnedConversation(tx, ownerId, conversationId);
+      this.assertConversationIdentity(conversation, input, { allowArchived: false });
+      const binding = await tx.harnessSessionBinding.findUnique({
+        where: bindingKeyOf({ ...input, runtimeGeneration: conversation.runtimeGeneration }),
+        select: { ownerId: true },
+      });
+      if (binding) {
+        if (binding.ownerId !== ownerId) throw new AppError("CONFLICT");
+        return { backend: "world" };
+      }
+      if (
+        conversation.codexThreadId !== null ||
+        await tx.conversationTurn.findFirst({ where: { conversationId }, select: { id: true } }) ||
+        await tx.conversationMessage.findFirst({ where: { conversationId }, select: { id: true } })
+      ) {
+        return { backend: "legacy" };
+      }
+      return { backend: "unbound" };
+    });
+  }
+
+  async recover(
+    input: RunnerHarnessSessionRecoverInput,
+  ): Promise<RunnerHarnessRecoveryRuntime> {
+    const original = await this.loadRecoveryState(input);
+    if (!this.recovery) throw new AppError("RUNNER_UNAVAILABLE");
+    const runtime = await this.recovery.resolveHarnessSessionRecoveryRuntime(
+      original.conversation,
+      original.state,
+      input.harness,
+    );
+    if (
+      runtime.model !== input.model ||
+      runtime.reasoningEffort !== input.reasoningEffort ||
+      runtime.modelProvider.revision !== original.scope.modelProviderRevision ||
+      (runtime.modelProvider.privacyMasking?.revision ?? null) !== original.scope.privacyMaskingRevision
+    ) {
+      throw new AppError("CONFLICT");
+    }
+
+    // Resolution can take place outside the transaction. Refresh the fence
+    // before handing any credentials back to the Controller.
+    const current = await this.loadRecoveryState(input);
+    if (
+      current.revision !== original.revision ||
+      current.conversation.applicationVersionId !== original.conversation.applicationVersionId ||
+      current.conversation.applicationChannel !== original.conversation.applicationChannel ||
+      current.conversation.interactiveApplicationPackageId !== original.conversation.interactiveApplicationPackageId ||
+      current.conversation.workspaceRelPath !== original.conversation.workspaceRelPath
+    ) {
+      throw new AppError("CONFLICT");
+    }
+    return runtime;
+  }
+
+  private async loadRecoveryState(input: RunnerHarnessSessionRecoverInput) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockConversation(tx, input.conversationId);
+      const conversation = await this.loadOwnedConversation(tx, input.ownerId, input.conversationId);
+      this.assertConversationIdentity(conversation, input, { allowArchived: false });
+      const binding = await tx.harnessSessionBinding.findUnique({ where: bindingKeyOf(input) });
+      const scope = parseExecutionScope(binding?.executionScopeJson);
+      if (
+        !binding ||
+        binding.ownerId !== input.ownerId ||
+        binding.agentId !== harnessAgentId(input.harness) ||
+        binding.phase !== "active" ||
+        binding.projectionTurnId !== input.projectionTurnId ||
+        binding.runId === null ||
+        binding.ownerInstanceId !== input.ownerInstanceId ||
+        binding.ownerLeaseEpoch !== input.ownerLeaseEpoch ||
+        !binding.ownerLeaseExpiresAt ||
+        binding.ownerLeaseExpiresAt.getTime() <= Date.now() ||
+        !scope ||
+        scope.sandboxId !== binding.sandboxId ||
+        scope.model !== input.model ||
+        scope.modelProviderRevision === undefined ||
+        String(scope.modelProviderRevision) !== binding.providerRevision ||
+        scope.privacyMaskingRevision === undefined
+      ) {
+        throw new AppError("CONFLICT");
+      }
+
+      const stateFields = {
+        model: true, reasoningEffort: true, capabilityGeneration: true,
+        capabilitiesJson: true, mcpGeneration: true, mcpServersJson: true,
+      } as const;
+      const turn = await tx.conversationTurn.findUnique({
+        where: { id: input.projectionTurnId },
+        select: {
+          ...stateFields, conversationId: true, submittedBy: true, status: true,
+          codexThreadId: true, codexTurnId: true, interruptRequestedAt: true,
+        },
+      });
+      if (turn && (
+        turn.conversationId !== input.conversationId ||
+        turn.submittedBy !== input.ownerId ||
+        turn.status !== "running" ||
+        turn.codexThreadId !== null ||
+        turn.codexTurnId !== null ||
+        turn.interruptRequestedAt !== null
+      )) {
+        throw new AppError("CONFLICT");
+      }
+      const intent = turn ? null : await tx.conversationTurnStartIntent.findUnique({
+        where: { projectionTurnId: input.projectionTurnId },
+        select: {
+          ...stateFields, ownerId: true, conversationId: true, runtimeGeneration: true,
+          aiHarness: true, applicationId: true, runnerStatus: true,
+        },
+      });
+      if (intent && (
+        intent.ownerId !== input.ownerId ||
+        intent.conversationId !== input.conversationId ||
+        intent.runtimeGeneration !== input.runtimeGeneration ||
+        intent.aiHarness !== input.harness ||
+        intent.applicationId !== conversation.applicationId ||
+        (intent.runnerStatus !== "prepared" && intent.runnerStatus !== "runner_succeeded")
+      )) {
+        throw new AppError("CONFLICT");
+      }
+      const state = turn ?? intent;
+      if (
+        !state ||
+        state.model !== input.model ||
+        state.reasoningEffort !== input.reasoningEffort ||
+        state.capabilityGeneration !== binding.capabilityGeneration ||
+        state.mcpGeneration !== binding.mcpGeneration
+      ) {
+        throw new AppError("CONFLICT");
+      }
+      const { model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson } = state;
+      return {
+        conversation,
+        state: { model, reasoningEffort, capabilityGeneration, capabilitiesJson, mcpGeneration, mcpServersJson },
+        scope,
+        revision: binding.revision,
+      };
+    });
+  }
+
   async reserve(
     input: RunnerHarnessSessionReserveInput,
   ): Promise<RunnerHarnessSessionReserveResult> {
@@ -245,9 +402,10 @@ export class HarnessSessionBindingService {
       });
       const now = new Date();
       if (existing) {
-        if (existing.agentId !== agentId) {
+        if (existing.agentId !== agentId || existing.ownerId !== input.ownerId) {
           throw new AppError("CONFLICT");
         }
+        const terminal = existing.phase === "failed" || existing.phase === "interrupted";
         if (existing.projectionTurnId === input.projectionTurnId) {
           if (
             existing.operationFingerprint !== input.operationFingerprint ||
@@ -255,7 +413,7 @@ export class HarnessSessionBindingService {
           ) {
             throw new AppError("CONFLICT");
           }
-          if (input.ownerInstanceId === undefined) {
+          if (terminal || input.ownerInstanceId === undefined) {
             return { binding: toBinding(existing), created: false };
           }
           const lease = acquireLease(existing, input.ownerInstanceId, leaseTtlMs(input.leaseTtlMs), now);
@@ -279,55 +437,78 @@ export class HarnessSessionBindingService {
             created: false,
           };
         }
-        if (existing.phase !== "idle") {
-          throw new AppError("CONFLICT");
-        }
-        if (existing.deploymentId !== input.deploymentId) {
+        // A crash before opening World can leave a reservation without a launch record.
+        const abandonable = existing.phase === "reserved" &&
+          existing.runId === null && existing.submissionId === null &&
+          (!existing.ownerLeaseExpiresAt || existing.ownerLeaseExpiresAt <= now);
+        const rotateSession = terminal || abandonable;
+        if (!rotateSession && (existing.phase !== "idle" || existing.deploymentId !== input.deploymentId)) {
           throw new AppError("CONFLICT");
         }
         const previousTurn = await tx.conversationTurn.findUnique({
           where: { id: existing.projectionTurnId },
-          select: { status: true, conversationId: true },
+          select: { status: true, conversationId: true, submittedBy: true },
         });
-        if (
-          previousTurn?.conversationId !== input.conversationId ||
-          previousTurn.status !== "completed"
-        ) {
+        if (previousTurn && (
+          previousTurn.conversationId !== input.conversationId ||
+          previousTurn.submittedBy !== input.ownerId ||
+          !terminalTurnStatusSchema.safeParse(previousTurn.status).success
+        )) {
           throw new AppError("CONFLICT");
         }
+        if (!rotateSession && previousTurn?.status !== "completed") {
+          throw new AppError("CONFLICT");
+        }
+        if (rotateSession) {
+          const nextIntent = await tx.conversationTurnStartIntent.findUnique({
+            where: { projectionTurnId: input.projectionTurnId },
+            select: {
+              ownerId: true, conversationId: true, runtimeGeneration: true,
+              aiHarness: true, applicationId: true, runnerStatus: true,
+            },
+          });
+          if (
+            nextIntent?.ownerId !== input.ownerId ||
+            nextIntent.conversationId !== input.conversationId ||
+            nextIntent.runtimeGeneration !== input.runtimeGeneration ||
+            nextIntent.aiHarness !== input.harness ||
+            nextIntent.applicationId !== conversation.applicationId ||
+            nextIntent.runnerStatus !== "prepared" ||
+            (!previousTurn && await tx.conversationTurnStartIntent.findUnique({
+              where: { projectionTurnId: existing.projectionTurnId },
+              select: { projectionTurnId: true },
+            }))
+          ) {
+            throw new AppError("CONFLICT");
+          }
+        }
+        // A new projection fences the old one even with the same owner.
         const lease = input.ownerInstanceId === undefined
           ? {}
-          : (() => {
-              const acquired = acquireLease(
-                existing,
-                input.ownerInstanceId,
-                leaseTtlMs(input.leaseTtlMs),
-                now,
-                // Each turn reuses the idle session under a fresh fencing epoch,
-                // even when the same Controller instance currently owns it.
-                true,
-              );
-              if (!acquired) throw new AppError("CONFLICT");
-              return acquired;
-            })();
+          : acquireLease(existing, input.ownerInstanceId, leaseTtlMs(input.leaseTtlMs), now, true);
+        if (!lease) throw new AppError("CONFLICT");
+        const sessionId = rotateSession ? randomUUID() : existing.sessionId;
         const updated = {
           projectionTurnId: input.projectionTurnId,
+          ...(rotateSession ? {
+            sessionId,
+            sandboxId: sessionId,
+            runId: null,
+            deploymentId: input.deploymentId,
+            ownerInstanceId: null,
+            ownerLeaseExpiresAt: null,
+            ownerLeaseEpoch: (existing.ownerLeaseEpoch ?? 0) + 1,
+          } : {}),
           submissionId: null,
           runIncarnationId: null,
           executionScopeJson: Prisma.DbNull,
           operationFingerprint: input.operationFingerprint,
-          providerRevision:
-            input.providerRevision === undefined
-              ? existing.providerRevision
-              : input.providerRevision,
-          capabilityGeneration:
-            input.capabilityGeneration === undefined
-              ? existing.capabilityGeneration
-              : input.capabilityGeneration,
-          mcpGeneration:
-            input.mcpGeneration === undefined
-              ? existing.mcpGeneration
-              : input.mcpGeneration,
+          providerRevision: input.providerRevision === undefined && !rotateSession
+            ? existing.providerRevision : input.providerRevision ?? null,
+          capabilityGeneration: input.capabilityGeneration === undefined && !rotateSession
+            ? existing.capabilityGeneration : input.capabilityGeneration ?? null,
+          mcpGeneration: input.mcpGeneration === undefined && !rotateSession
+            ? existing.mcpGeneration : input.mcpGeneration ?? null,
           ...lease,
           phase: "reserved" as const,
           revision: existing.revision + 1,
@@ -541,7 +722,9 @@ export class HarnessSessionBindingService {
       if (
         !existing ||
         existing.agentId !== agentId ||
-        existing.deploymentId !== input.deploymentId
+        existing.ownerId !== input.ownerId ||
+        existing.deploymentId !== input.deploymentId ||
+        (input.projectionTurnId !== undefined && existing.projectionTurnId !== input.projectionTurnId)
       ) {
         throw new AppError("CONFLICT");
       }

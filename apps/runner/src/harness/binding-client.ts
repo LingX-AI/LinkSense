@@ -6,6 +6,8 @@ import {
   runnerHarnessSessionClaimResultSchema,
   runnerHarnessSessionReleaseResultSchema,
   runnerHarnessSessionReserveResultSchema,
+  runnerHarnessSessionRouteResultSchema,
+  runnerHarnessRecoveryRuntimeSchema,
   runtimeServiceSessionHeader,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAdvanceResult,
@@ -13,10 +15,14 @@ import {
   type RunnerHarnessSessionAttachResult,
   type RunnerHarnessSessionClaimInput,
   type RunnerHarnessSessionClaimResult,
+  type RunnerHarnessRecoveryRuntime,
+  type RunnerHarnessSessionRecoverInput,
   type RunnerHarnessSessionReleaseInput,
   type RunnerHarnessSessionReleaseResult,
   type RunnerHarnessSessionReserveInput,
   type RunnerHarnessSessionReserveResult,
+  type RunnerHarnessSessionRouteInput,
+  type RunnerHarnessSessionRouteResult,
 } from "@linksense/shared";
 
 export class HarnessBindingClientError extends Error {
@@ -93,6 +99,22 @@ export class HarnessBindingHttpClient implements HarnessBindingClientLike {
         "LinkSense API binding probe failed",
       );
     }
+  }
+
+  async route(input: RunnerHarnessSessionRouteInput): Promise<RunnerHarnessSessionRouteResult> {
+    return this.post(
+      "/internal/runner/harness-sessions/route",
+      input,
+      runnerHarnessSessionRouteResultSchema,
+    );
+  }
+
+  async recover(input: RunnerHarnessSessionRecoverInput): Promise<RunnerHarnessRecoveryRuntime> {
+    return this.post(
+      "/internal/runner/harness-sessions/recover",
+      input,
+      runnerHarnessRecoveryRuntimeSchema,
+    );
   }
 
   async reserve(

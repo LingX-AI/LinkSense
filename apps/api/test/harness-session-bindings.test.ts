@@ -4,6 +4,7 @@ import type {
   AiHarnessKind,
   RunnerHarnessSessionAdvanceInput,
   RunnerHarnessSessionAttachInput,
+  RunnerHarnessRecoveryRuntime,
   RunnerHarnessSessionReserveInput,
 } from "@linksense/shared";
 import { describe, expect, it, vi } from "vitest";
@@ -30,18 +31,37 @@ type ConversationRow = {
   aiHarness: AiHarnessKind;
   archiveStatus: string;
   applicationId: string | null;
+  codexThreadId: string | null;
 };
 type TurnRow = {
   id: string;
   conversationId: string;
   submittedBy: string;
   status: string;
+  codexThreadId: string | null;
+  codexTurnId: string | null;
+  interruptRequestedAt: Date | null;
+  model: string | null;
+  reasoningEffort: string | null;
+  capabilityGeneration: string;
+  capabilitiesJson: [];
+  mcpGeneration: string;
+  mcpServersJson: [];
 };
 type IntentRow = {
   projectionTurnId: string;
   ownerId: string;
   conversationId: string;
   runtimeGeneration: string;
+  aiHarness: AiHarnessKind;
+  applicationId: string | null;
+  runnerStatus: string;
+  model: string | null;
+  reasoningEffort: string | null;
+  capabilityGeneration: string;
+  capabilitiesJson: [];
+  mcpGeneration: string;
+  mcpServersJson: [];
 };
 type BindingRow = {
   conversationId: string;
@@ -85,6 +105,7 @@ class FakePrisma {
   readonly conversations = new Map<string, ConversationRow>();
   readonly turns = new Map<string, TurnRow>();
   readonly intents = new Map<string, IntentRow>();
+  readonly messageHistory = new Set<string>();
   readonly bindings = new Map<string, BindingRow>();
   readonly updateManyCalls: Array<Record<string, unknown>> = [];
 
@@ -100,7 +121,13 @@ class FakePrisma {
         return { ...row };
       },
     },
+    conversationMessage: {
+      findFirst: async ({ where }: { where: { conversationId: string } }) =>
+        this.messageHistory.has(where.conversationId) ? { id: "previous-message" } : null,
+    },
     conversationTurn: {
+      findFirst: async ({ where }: { where: { conversationId: string } }) =>
+        [...this.turns.values()].find((turn) => turn.conversationId === where.conversationId) ?? null,
       findUnique: async ({ where }: { where: { id: string } }) => {
         const row = this.turns.get(where.id);
         return row ? { ...row } : null;
@@ -219,6 +246,7 @@ class FakePrisma {
       aiHarness: "ai-sdk",
       archiveStatus: "active",
       applicationId: null,
+      codexThreadId: null,
       ...overrides,
     };
     this.conversations.set(row.id, row);
@@ -231,6 +259,15 @@ class FakePrisma {
       conversationId: CONVERSATION_ID,
       submittedBy: OWNER_ID,
       status: "running",
+      codexThreadId: null,
+      codexTurnId: null,
+      interruptRequestedAt: null,
+      model: "model-original",
+      reasoningEffort: "medium",
+      capabilityGeneration: "a".repeat(64),
+      capabilitiesJson: [],
+      mcpGeneration: "b".repeat(64),
+      mcpServersJson: [],
       ...overrides,
     };
     this.turns.set(row.id, row);
@@ -243,6 +280,15 @@ class FakePrisma {
       ownerId: OWNER_ID,
       conversationId: CONVERSATION_ID,
       runtimeGeneration: RUNTIME_GENERATION,
+      aiHarness: "ai-sdk",
+      applicationId: null,
+      runnerStatus: "prepared",
+      model: "model-original",
+      reasoningEffort: "medium",
+      capabilityGeneration: "a".repeat(64),
+      capabilitiesJson: [],
+      mcpGeneration: "b".repeat(64),
+      mcpServersJson: [],
       ...overrides,
     };
     this.intents.set(row.projectionTurnId, row);
@@ -256,11 +302,22 @@ function fixture(options: { withModels?: boolean } = {}) {
   const models: HarnessSessionModelRuntimeResolver = {
     resolveRuntime: vi.fn().mockResolvedValue({}),
   };
+  const runtime: RunnerHarnessRecoveryRuntime = {
+    model: "model-original",
+    reasoningEffort: "medium",
+    modelProvider: {
+      revision: 1, baseUrl: "https://models.example.test/v1",
+      protocolMode: "native_responses", apiKey: "test-model-key",
+    },
+    appServerProcessLimit: 2,
+  };
+  const resolveHarnessSessionRecoveryRuntime = vi.fn().mockResolvedValue(runtime);
   const service = new HarnessSessionBindingService(
     db.prisma as unknown as PrismaClient,
     options.withModels === false ? undefined : models,
+    { resolveHarnessSessionRecoveryRuntime },
   );
-  return { db, models, service };
+  return { db, models, service, runtime, resolveHarnessSessionRecoveryRuntime };
 }
 
 function reserveInput(
@@ -316,6 +373,48 @@ async function expectAppError(
     (error: unknown) => error instanceof AppError && error.code === code,
   );
 }
+
+describe("HarnessSessionBindingService.route", () => {
+  const identity = {
+    conversationId: CONVERSATION_ID,
+    ownerId: OWNER_ID,
+    harness: "ai-sdk" as const,
+  };
+
+  it("distinguishes a pending first start, legacy history, and an existing World binding", async () => {
+    const { db, service } = fixture();
+    db.addIntent();
+    await expect(service.route(identity)).resolves.toEqual({ backend: "unbound" });
+
+    db.messageHistory.add(CONVERSATION_ID);
+    await expect(service.route(identity)).resolves.toEqual({ backend: "legacy" });
+    db.messageHistory.clear();
+    db.addTurn({ status: "completed" });
+    await expect(service.route(identity)).resolves.toEqual({ backend: "legacy" });
+
+    await service.reserve(reserveInput());
+    await service.advance(advanceInput({ phase: "failed" }));
+    await expect(service.route(identity)).resolves.toEqual({ backend: "world" });
+  });
+
+  it("validates the owner, current generation and application scope before routing", async () => {
+    const { db, service } = fixture();
+    await expectAppError(
+      () => service.route({ ...identity, ownerId: OTHER_OWNER_ID }),
+      "CONVERSATION_NOT_FOUND",
+    );
+    await expectAppError(
+      () => service.route({ ...identity, runtimeGeneration: randomUUID() }),
+      "CONFLICT",
+    );
+    const applicationId = randomUUID();
+    db.addConversation({ applicationId });
+    await expectAppError(() => service.route(identity), "FORBIDDEN");
+    await expect(service.route({
+      ...identity, serviceSessionId: applicationId, runtimeGeneration: RUNTIME_GENERATION,
+    })).resolves.toEqual({ backend: "unbound" });
+  });
+});
 
 describe("HarnessSessionBindingService.reserve", () => {
   it("creates a stable session identity once and treats an identical reserve as idempotent", async () => {
@@ -378,12 +477,7 @@ describe("HarnessSessionBindingService.reserve", () => {
       "CONFLICT",
     );
 
-    db.turns.set(TURN_ONE, {
-      id: TURN_ONE,
-      conversationId: CONVERSATION_ID,
-      submittedBy: OWNER_ID,
-      status: "completed",
-    });
+    db.addTurn({ status: "completed" });
     const next = await service.reserve(
       reserveInput({
         projectionTurnId: TURN_TWO,
@@ -418,6 +512,76 @@ describe("HarnessSessionBindingService.reserve", () => {
         ),
       "CONFLICT",
     );
+  });
+
+  it.each(["failed", "interrupted"] as const)(
+    "rotates a %s binding only for a new prepared projection after its previous turn settles",
+    async (phase) => {
+      const { db, service } = fixture();
+      db.addTurn();
+      const { binding: first } = await service.reserve(reserveInput({ ownerInstanceId: "old" }));
+      const { binding: terminal } = await service.advance(advanceInput({
+        runId: "old-run", submissionId: "old-submission", phase,
+      }));
+      const next = reserveInput({
+        projectionTurnId: TURN_TWO, operationFingerprint: "fingerprint-two",
+        ownerInstanceId: "new",
+      });
+      db.addIntent({ projectionTurnId: TURN_TWO });
+      await expectAppError(() => service.reserve(next), "CONFLICT");
+
+      db.addTurn({ status: phase });
+      db.intents.delete(TURN_TWO);
+      await expectAppError(() => service.reserve(next), "CONFLICT");
+      await expect(service.reserve(reserveInput({ ownerInstanceId: "new" })))
+        .resolves.toEqual({ binding: terminal, created: false });
+
+      db.addIntent({ projectionTurnId: TURN_TWO });
+      const replacement = await service.reserve(next);
+      expect(replacement.binding).toMatchObject({
+        phase: "reserved", projectionTurnId: TURN_TWO, runId: null,
+        submissionId: null, runIncarnationId: null, executionScope: null,
+        ownerInstanceId: "new", ownerLeaseEpoch: 2, revision: terminal.revision + 1,
+      });
+      expect(replacement.binding.sessionId).toBe(replacement.binding.sandboxId);
+      expect(replacement.binding.sessionId).not.toBe(first.sessionId);
+      const repeated = await service.reserve(next);
+      expect(repeated.binding.sessionId).toBe(replacement.binding.sessionId);
+      expect(repeated.binding.revision).toBe(replacement.binding.revision);
+      expect(repeated.binding.ownerLeaseEpoch).toBe(replacement.binding.ownerLeaseEpoch);
+    },
+  );
+
+  it("keeps a terminal binding fenced while its unprojected start intent is unsettled", async () => {
+    const { db, service } = fixture();
+    await service.reserve(reserveInput());
+    await service.advance(advanceInput({ phase: "failed" }));
+    db.addIntent({ runnerStatus: "release_pending" });
+    db.addIntent({ projectionTurnId: TURN_TWO });
+    const next = reserveInput({ projectionTurnId: TURN_TWO });
+    await expectAppError(() => service.reserve(next), "CONFLICT");
+    db.intents.delete(TURN_ONE);
+    await expect(service.reserve(next)).resolves.toMatchObject({
+      binding: { projectionTurnId: TURN_TWO, phase: "reserved", ownerLeaseEpoch: 1 },
+    });
+  });
+
+  it("replaces an empty abandoned reservation only after its lease expires", async () => {
+    const { db, service } = fixture();
+    const { binding } = await service.reserve(reserveInput({ ownerInstanceId: "old" }));
+    db.addIntent({ projectionTurnId: TURN_TWO });
+    const next = reserveInput({ projectionTurnId: TURN_TWO, ownerInstanceId: "new" });
+    await expectAppError(() => service.reserve(next), "CONFLICT");
+
+    const [previous] = db.bindings.values();
+    if (!previous) throw new Error("expected reservation");
+    previous.ownerLeaseExpiresAt = new Date(0);
+    const replacement = await service.reserve(next);
+    expect(replacement.binding).toMatchObject({
+      phase: "reserved", runId: null, projectionTurnId: TURN_TWO,
+      ownerInstanceId: "new", ownerLeaseEpoch: 2, revision: 2,
+    });
+    expect(replacement.binding.sessionId).not.toBe(binding.sessionId);
   });
 
   it("rejects stale generations, mismatched harnesses, archived conversations, and invalid service scope", async () => {
@@ -692,6 +856,18 @@ describe("HarnessSessionBindingService owner leases and execution fences", () =>
     expect(next.binding.ownerLeaseEpoch).toBe(3);
   });
 
+  it("does not renew or acquire a lease for an obsolete projection", async () => {
+    const { db, service } = fixture();
+    const reserved = await service.reserve(reserveInput());
+    await expectAppError(() => service.claim({
+      ...attachInput(), projectionTurnId: TURN_TWO, ownerInstanceId: "new",
+    }), "CONFLICT");
+    expect(db.updateManyCalls).toHaveLength(0);
+    expect(await service.claim({
+      ...attachInput(), projectionTurnId: TURN_ONE, ownerInstanceId: "new",
+    })).toMatchObject({ acquired: true, binding: { sessionId: reserved.binding.sessionId } });
+  });
+
   it("clears run incarnation and execution scope when a new turn reuses an idle binding", async () => {
     const { db, service } = fixture();
     db.addTurn({ status: "running" });
@@ -897,6 +1073,96 @@ describe("HarnessSessionBindingService owner leases and execution fences", () =>
   });
 });
 
+describe("HarnessSessionBindingService.recover", () => {
+  const input = {
+    ownerId: OWNER_ID,
+    conversationId: CONVERSATION_ID,
+    runtimeGeneration: RUNTIME_GENERATION,
+    harness: "ai-sdk" as const,
+    projectionTurnId: TURN_ONE,
+    ownerInstanceId: "controller",
+    ownerLeaseEpoch: 1,
+    model: "model-original",
+    reasoningEffort: "medium" as const,
+  };
+
+  async function activeBinding(options: {
+    privacyMaskingRevision?: number | null;
+    withTurn?: boolean;
+  } = { privacyMaskingRevision: null }) {
+    const setup = fixture();
+    if (options.withTurn === false) setup.db.addIntent();
+    else setup.db.addTurn();
+    const { binding } = await setup.service.reserve(reserveInput({
+      ownerInstanceId: "controller", providerRevision: "1",
+    }));
+    await setup.service.advance(advanceInput({
+      runId: "bound-run", phase: "active", runIncarnationId: "incarnation",
+      executionScope: {
+        workspace: "/runner/workspace", workspaceHeader: "workspace",
+        sandboxId: binding.sandboxId, model: input.model, modelProviderRevision: 1,
+        ...(options.privacyMaskingRevision === undefined
+          ? {} : { privacyMaskingRevision: options.privacyMaskingRevision }),
+      },
+    }));
+    return setup;
+  }
+
+  it.each([true, false])("authorizes only the exact live projection and acquired epoch (projected: %s)", async (withTurn) => {
+    const { runtime, service, resolveHarnessSessionRecoveryRuntime, db } = await activeBinding({
+      withTurn, privacyMaskingRevision: null,
+    });
+    await expectAppError(() => service.recover({ ...input, ownerLeaseEpoch: 2 }), "CONFLICT");
+    await expectAppError(() => service.recover({ ...input, projectionTurnId: TURN_TWO }), "CONFLICT");
+    await expectAppError(() => service.recover({ ...input, model: "substituted-model" }), "CONFLICT");
+    await expectAppError(() => service.recover({ ...input, reasoningEffort: "low" }), "CONFLICT");
+    expect(resolveHarnessSessionRecoveryRuntime).not.toHaveBeenCalled();
+    await expect(service.recover(input)).resolves.toEqual(runtime);
+    expect(resolveHarnessSessionRecoveryRuntime).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: CONVERSATION_ID, ownerId: OWNER_ID }),
+      {
+        model: input.model, reasoningEffort: input.reasoningEffort,
+        capabilityGeneration: "a".repeat(64), capabilitiesJson: [],
+        mcpGeneration: "b".repeat(64), mcpServersJson: [],
+      },
+      input.harness,
+    );
+
+    if (withTurn) db.addTurn({ interruptRequestedAt: new Date() });
+    else db.addIntent({ runnerStatus: "release_pending" });
+    await expectAppError(() => service.recover(input), "CONFLICT");
+  });
+
+  it("fails closed for expired leases, unknown initial privacy policy and changed runtime", async () => {
+    const old = await activeBinding({});
+    await expectAppError(() => old.service.recover(input), "CONFLICT");
+    expect(old.resolveHarnessSessionRecoveryRuntime).not.toHaveBeenCalled();
+
+    const changed = await activeBinding();
+    changed.resolveHarnessSessionRecoveryRuntime.mockResolvedValueOnce({
+      ...changed.runtime, modelProvider: { ...changed.runtime.modelProvider, revision: 2 },
+    });
+    await expectAppError(() => changed.service.recover(input), "CONFLICT");
+
+    const masked = await activeBinding({ privacyMaskingRevision: 5 });
+    await expectAppError(() => masked.service.recover(input), "CONFLICT");
+
+    const [binding] = changed.db.bindings.values();
+    if (!binding) throw new Error("expected live binding");
+    binding.ownerLeaseExpiresAt = new Date(0);
+    await expectAppError(() => changed.service.recover(input), "CONFLICT");
+  });
+
+  it("withholds the runtime when the business turn settles during resolution", async () => {
+    const { db, runtime, service, resolveHarnessSessionRecoveryRuntime } = await activeBinding();
+    resolveHarnessSessionRecoveryRuntime.mockImplementationOnce(async () => {
+      db.addTurn({ status: "failed" });
+      return runtime;
+    });
+    await expectAppError(() => service.recover(input), "CONFLICT");
+  });
+});
+
 describe("HarnessSessionBindingService.attach", () => {
   it("classifies authorization, build compatibility, and business state before resolving a provider", async () => {
     const { db, models, service } = fixture();
@@ -945,12 +1211,7 @@ describe("HarnessSessionBindingService.attach", () => {
       reasonCode: "provider_unavailable",
     });
 
-    db.turns.set(TURN_ONE, {
-      id: TURN_ONE,
-      conversationId: CONVERSATION_ID,
-      submittedBy: OWNER_ID,
-      status: "completed",
-    });
+    db.addTurn({ status: "completed" });
     vi.mocked(models.resolveRuntime).mockClear();
     expect(await service.attach(attachInput())).toMatchObject({
       disposition: "redeliver",
@@ -958,7 +1219,7 @@ describe("HarnessSessionBindingService.attach", () => {
     });
     expect(models.resolveRuntime).not.toHaveBeenCalled();
 
-    db.turns.set(TURN_ONE, {
+    db.addTurn({
       id: TURN_ONE,
       conversationId: CONVERSATION_ID,
       submittedBy: OWNER_ID,

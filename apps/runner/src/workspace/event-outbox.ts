@@ -26,6 +26,7 @@ import { readPrivateRegularFile, resolveChildPath, writeSharedRegularFileAtomica
 
 const outboxFilePattern = /^(\d{16})-([0-9a-f-]{36})\.json$/iu;
 const maxHarnessTerminalReceiptBytes = 32;
+const maxDurableProjectionStateBytes = 16 * 1024 * 1024;
 const persistedOutboxEntrySchema = z.discriminatedUnion("schema_version", [
   z.strictObject({
     schema_version: z.literal(1),
@@ -222,7 +223,7 @@ export class RunnerEventOutboxStore {
     key: string,
   ): Promise<unknown | null> {
     const path = this.durableProjectionPath(conversationId, key);
-    const contents = await readPrivateRegularFile(path, 16 * 1024 * 1024);
+    const contents = await readPrivateRegularFile(path, maxDurableProjectionStateBytes);
     return contents === null ? null : JSON.parse(contents) as unknown;
   }
 
@@ -234,7 +235,7 @@ export class RunnerEventOutboxStore {
     if (value === undefined) throw new Error("durable projection state must be serializable");
     const path = this.durableProjectionPath(conversationId, key);
     await mkdir(join(this.workspaceManager.pathsFor(conversationId).taskControl, "durable-projections"), { recursive: true, mode: 0o700 });
-    await writeSharedRegularFileAtomically(path, JSON.stringify(value), 0o600);
+    await writeSharedRegularFileAtomically(path, JSON.stringify(value), 0o600, undefined, maxDurableProjectionStateBytes);
   }
 
   private durableProjectionPath(conversationId: string, key: string): string {
@@ -274,6 +275,26 @@ export class RunnerEventOutboxStore {
       if (restoredEntry) restored.push(restoredEntry);
     }
     return restored;
+  }
+
+  async adoptDurableTurn(
+    conversationId: string,
+    input: Pick<RunnerHarnessStatusInput, "harness" | "expectedRuntimeGeneration" | "projectionTurnId">,
+    epoch: number,
+  ): Promise<void> {
+    await this.withAppendLock(conversationId, async () => {
+      for (const { event, deliveryId, path } of await this.list(conversationId)) {
+        if (!("harness" in event) ||
+            event.harness !== input.harness ||
+            event.runtimeGeneration !== input.expectedRuntimeGeneration ||
+            event.turnId !== input.projectionTurnId ||
+            event.bindingLeaseEpoch === undefined ||
+            event.bindingLeaseEpoch >= epoch) continue;
+        // Preserve identity and ordering if the API already committed this delivery.
+        const record = JSON.stringify(this.persistedRecord({ ...event, bindingLeaseEpoch: epoch }, deliveryId));
+        await writeSharedRegularFileAtomically(path, record, 0o600, undefined, Buffer.byteLength(record));
+      }
+    });
   }
 
   async peek(conversationId: string): Promise<RunnerEventOutboxEntry | null> {

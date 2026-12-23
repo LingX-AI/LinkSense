@@ -40,6 +40,16 @@ afterEach(async () => {
 });
 
 async function setup() {
+  const route = vi.fn().mockResolvedValue({ backend: "legacy" });
+  const runtime = {
+    model: "model-original", reasoningEffort: "medium",
+    modelProvider: {
+      revision: 1, baseUrl: "https://models.example.test/v1",
+      protocolMode: "native_responses", apiKey: "test-model-key",
+    },
+    appServerProcessLimit: 3,
+  };
+  const recover = vi.fn().mockResolvedValue(runtime);
   const reserve = vi.fn().mockResolvedValue({ binding, created: true });
   const attach = vi.fn().mockResolvedValue({
     disposition: "executable",
@@ -58,10 +68,10 @@ async function setup() {
     prefix: "/internal",
     services: {
       config: { runnerSharedSecret: sharedSecret },
-      harnessSessionBindings: { reserve, attach, advance, claim, release },
+      harnessSessionBindings: { route, recover, reserve, attach, advance, claim, release },
     } as unknown as AppServices,
   });
-  return { app, reserve, attach, advance, claim, release };
+  return { app, route, recover, runtime, reserve, attach, advance, claim, release };
 }
 
 function headers(
@@ -90,6 +100,46 @@ const reservePayload = {
 };
 
 describe("internal harness session binding routes", () => {
+  it("routes a scoped request without requiring a runtime generation", async () => {
+    const fixture = await setup();
+    const payload = { ownerId, conversationId, harness: "ai-sdk" };
+    const response = await fixture.app.inject({
+      method: "POST", url: "/internal/runner/harness-sessions/route",
+      headers: headers({ [runtimeServiceSessionHeader]: serviceSessionId }), payload,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ data: { backend: "legacy" } });
+    expect(fixture.route).toHaveBeenCalledWith({ ...payload, serviceSessionId });
+  });
+
+  it("authenticates recovery and returns only the scoped runtime with no-store", async () => {
+    const fixture = await setup();
+    const url = "/internal/runner/harness-sessions/recover";
+    const payload = {
+      ownerId, conversationId, harness: "ai-sdk", projectionTurnId, runtimeGeneration,
+      ownerInstanceId: "controller", ownerLeaseEpoch: 2,
+      model: "model-original", reasoningEffort: "medium",
+    };
+    const unauthorized = await fixture.app.inject({
+      method: "POST", url, headers: headers({ authorization: undefined }), payload,
+    });
+    expect(unauthorized.statusCode).toBe(401);
+    const invalid = await fixture.app.inject({
+      method: "POST", url, headers: headers(),
+      payload: { ...payload, ownerLeaseEpoch: 0 },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(fixture.recover).not.toHaveBeenCalled();
+
+    const response = await fixture.app.inject({
+      method: "POST", url, headers: headers({ [runtimeServiceSessionHeader]: serviceSessionId }), payload,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json().data).toEqual(fixture.runtime);
+    expect(fixture.recover).toHaveBeenCalledExactlyOnceWith({ ...payload, serviceSessionId });
+  });
+
   it("requires the runner shared secret", async () => {
     const fixture = await setup();
     const response = await fixture.app.inject({

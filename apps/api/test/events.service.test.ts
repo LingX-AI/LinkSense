@@ -152,34 +152,43 @@ describe("alternative harness event projection", () => {
     }
   });
 
-  it("ignores harness events from a stale binding lease epoch", async () => {
+  it("keeps a live terminal delivery pending until the current epoch projects and deduplicates it", async () => {
     const fixture = harnessEventFixture("ai-sdk");
-    fixture.tx.harnessSessionBinding.findUnique.mockResolvedValue({ ownerLeaseEpoch: 3 });
-    const stale = { ...harnessDelta("ai-sdk"), bindingLeaseEpoch: 2 };
-    await expect(fixture.service.ingestHarnessEvent(
-      OWNER_ID, CONVERSATION_ID, stale, HARNESS_DELIVERY,
-    )).resolves.toEqual({
-      accepted: true,
-      ignored: true,
-      reason_code: "STALE_BINDING_EPOCH",
+    fixture.tx.harnessSessionBinding.findUnique.mockResolvedValue({
+      ownerLeaseEpoch: 3, projectionTurnId: TURN_ID,
     });
-    expect(fixture.tx.harnessSessionBinding.findUnique).toHaveBeenCalledWith({
-      where: {
-        conversationId_runtimeGeneration_harness: {
-          conversationId: CONVERSATION_ID,
-          runtimeGeneration: HARNESS_GENERATION,
-          harness: "ai-sdk",
-        },
-      },
-      select: { ownerLeaseEpoch: true },
+    const stale = { ...harnessTerminal("ai-sdk", "completed"), bindingLeaseEpoch: 2 };
+    const ingest = (event: RunnerHarnessTurnEvent) =>
+      fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, event, HARNESS_DELIVERY);
+    await expect(ingest(stale)).resolves.toEqual({
+      accepted: false, reason_code: "STALE_BINDING_EPOCH",
     });
     expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
 
-    const current = { ...harnessDelta("ai-sdk"), bindingLeaseEpoch: 3 };
-    await expect(fixture.service.ingestHarnessEvent(
-      OWNER_ID, CONVERSATION_ID, current, HARNESS_DELIVERY,
-    )).resolves.toMatchObject({ accepted: true, event: { event_type: "conversation.message.delta" } });
+    const current = { ...stale, bindingLeaseEpoch: 3 };
+    fixture.tx.conversationTurn.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(ingest(current)).resolves.toMatchObject({
+      accepted: true, event: { event_type: "conversation.status.changed" },
+    });
+    const event = await fixture.tx.conversationEvent.create.mock.results[0]?.value;
+    fixture.tx.conversationEvent.findUnique.mockResolvedValueOnce(event);
+    fixture.transactionFindTurn.mockResolvedValue({ ...fixture.running, status: "completed" });
+    await expect(ingest(current)).resolves.toMatchObject({ accepted: true });
+    await expect(ingest(stale)).resolves.toMatchObject({ accepted: true, ignored: true });
     expect(fixture.tx.conversationEvent.create).toHaveBeenCalledOnce();
+  });
+
+  it("acknowledges a fenced delivery for a superseded projection without writing a terminal receipt", async () => {
+    const fixture = harnessEventFixture("ai-sdk");
+    fixture.tx.harnessSessionBinding.findUnique.mockResolvedValue({
+      ownerLeaseEpoch: 3, projectionTurnId: OTHER_ID,
+    });
+    const stale = { ...harnessTerminal("ai-sdk", "failed"), bindingLeaseEpoch: 2 };
+    await expect(fixture.service.ingestHarnessEvent(OWNER_ID, CONVERSATION_ID, stale, HARNESS_DELIVERY))
+      .resolves.toEqual({ accepted: true, ignored: true, reason_code: "STALE_BRANCH" });
+    expect(fixture.tx.conversationEvent.create).not.toHaveBeenCalled();
+    expect(fixture.tx.conversationTurn.updateMany).not.toHaveBeenCalled();
   });
 
   it("retains a delivery only while the exact start intent can project it", async () => {
@@ -6202,7 +6211,9 @@ function transactionFixture(options?: {
       create: conversationEventCreate,
     },
     harnessSessionBinding: {
-      findUnique: vi.fn(async () => null as { ownerLeaseEpoch: number } | null),
+      findUnique: vi.fn(async (): Promise<{
+        ownerLeaseEpoch: number; projectionTurnId: string;
+      } | null> => null),
     },
     conversationMessage: {
       findFirst: vi.fn(async () => null),
