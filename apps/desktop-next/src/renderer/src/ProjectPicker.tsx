@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover } from '@base-ui/react/popover'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
-import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
+import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS, POPOVER_SEPARATOR_CLASS } from './Menu'
 
 interface Props {
   projects: Project[]
@@ -129,7 +129,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                 )}
               </div>
 
-              <div className="popover-separator project-separator" />
+              <div className={`${POPOVER_SEPARATOR_CLASS} project-separator`} />
               <button
                 type="button"
                 aria-pressed={selectedId === null}

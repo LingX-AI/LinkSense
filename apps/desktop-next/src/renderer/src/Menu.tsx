@@ -14,6 +14,14 @@ import { Check, ChevronDown } from 'lucide-react'
 export const PILL_CLASS = 'pill inline-flex items-center gap-1.5 max-w-full h-8 px-2 rounded-[9px] text-xs font-[450] text-muted whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
 export const PILL_LABEL_CLASS = 'pill-label min-w-0 truncate'
 export const PILL_CHEVRON_CLASS = 'pill-chevron text-muted'
+export const POPOVER_ITEM_CLASS = 'popover-item min-h-[34px] w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--r-sm)] text-left text-[13px] leading-[18px] hover:not-disabled:bg-hover focus-visible:not-disabled:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ls-selection-border)] focus-visible:outline-offset-[-1px] disabled:opacity-50 data-[highlighted]:bg-hover [&[aria-pressed=true]:not(.mp-fast)]:bg-selected [&[aria-checked=true]:not(.mp-fast)]:bg-selected [&[aria-pressed=true]:not(.mp-fast):hover]:bg-selected [&[aria-checked=true]:not(.mp-fast):hover]:bg-selected'
+export const POPOVER_ITEM_ICON_CLASS = 'popover-item-icon inline-flex text-muted'
+export const POPOVER_ITEM_BODY_CLASS = 'popover-item-body flex-1 min-w-0 flex flex-col gap-px'
+export const POPOVER_ITEM_LABEL_CLASS = 'popover-item-label overflow-hidden text-ellipsis whitespace-nowrap'
+export const POPOVER_ITEM_DESC_CLASS = 'popover-item-desc text-xs text-subtle overflow-hidden text-ellipsis [overflow-wrap:anywhere]'
+export const POPOVER_ITEM_CHECK_CLASS = 'popover-item-check flex-none text-brand'
+export const POPOVER_SECTION_CLASS = 'popover-section m-0 px-[9px] py-1.5 text-xs font-semibold text-subtle'
+export const POPOVER_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-1.5 bg-divider'
 
 export interface MenuItem {
   id: string
@@ -83,12 +91,12 @@ interface Props {
 function MenuContents({ entry }: { entry: MenuItem }) {
   return (
     <>
-      {entry.icon && <span className="popover-item-icon">{entry.icon}</span>}
-      <span className="popover-item-body">
-        <span className="popover-item-label">{entry.label}</span>
-        {entry.description && <span className="popover-item-desc">{entry.description}</span>}
+      {entry.icon && <span className={POPOVER_ITEM_ICON_CLASS}>{entry.icon}</span>}
+      <span className={POPOVER_ITEM_BODY_CLASS}>
+        <span className={POPOVER_ITEM_LABEL_CLASS}>{entry.label}</span>
+        {entry.description && <span className={POPOVER_ITEM_DESC_CLASS}>{entry.description}</span>}
       </span>
-      {entry.checked ? <Check size={15} aria-hidden="true" className="popover-item-check" /> : entry.endIcon}
+      {entry.checked ? <Check size={15} aria-hidden="true" className={POPOVER_ITEM_CHECK_CLASS} /> : entry.endIcon}
     </>
   )
 }
@@ -129,10 +137,10 @@ export function MenuSurface({
     >
       {entries.map(entry => {
         if ('separator' in entry)
-          return <div key={menuEntryKey(entry)} className="popover-separator" role="separator" />
+          return <div key={menuEntryKey(entry)} className={POPOVER_SEPARATOR_CLASS} role="separator" />
         if ('section' in entry)
           return (
-            <div key={menuEntryKey(entry)} className="popover-section">
+            <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
               {entry.section}
             </div>
           )
@@ -142,7 +150,7 @@ export function MenuSurface({
             type="button"
             role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={entry.checked === undefined ? undefined : entry.checked}
-            className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+            className={`${POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
             disabled={entry.disabled}
             onClick={() => {
               onSelect?.()
@@ -205,7 +213,7 @@ export function ContextMenu({
     <MenuSurface
       entries={entries}
       compact={compact}
-      className={`popover-context${className ? ` ${className}` : ''}`}
+      className={`popover-context fixed z-[120]${className ? ` ${className}` : ''}`}
       style={position}
       surfaceRef={ref}
       autoFocus={autoFocus}
@@ -252,15 +260,15 @@ export function Menu({
               {entries.map(entry => {
                 if ('separator' in entry) return <Dropdown.Separator
                   key={menuEntryKey(entry)}
-                  className="popover-separator" />
-                if ('section' in entry) return <div key={menuEntryKey(entry)} className="popover-section">
+                  className={POPOVER_SEPARATOR_CLASS} />
+                if ('section' in entry) return <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
                   {entry.section}
                 </div>
                 return (
                   <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
                     role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
                     aria-checked={entry.checked} label={entry.label}
-                    className={`popover-item${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+                    className={`${POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
                     disabled={entry.disabled} onClick={entry.onSelect}>
                     <MenuContents entry={entry} />
                   </Dropdown.Item>

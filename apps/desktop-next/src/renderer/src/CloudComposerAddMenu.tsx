@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { BookOpen, ChevronLeft, ChevronRight, Paperclip, Plus, Sparkles } from 'lucide-react'
 import { ResourceOptions } from './CloudResourcePicker'
 import { COMPOSER_PLUS_TRIGGER } from './ComposerInput'
-import { PILL_CHEVRON_CLASS } from './Menu'
+import { PILL_CHEVRON_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CLASS, POPOVER_ITEM_DESC_CLASS, POPOVER_ITEM_ICON_CLASS, POPOVER_ITEM_LABEL_CLASS } from './Menu'
 import type { CloudResource } from './cloudResources'
 
 interface Props {
@@ -74,13 +74,13 @@ export function CloudComposerAddMenu({
                 <>
                   <button
                     type="button"
-                    className="popover-item cloud-add-back"
+                    className={`${POPOVER_ITEM_CLASS} cloud-add-back`}
                     role="menuitem"
                     onClick={() => setView('menu')}
                   >
-                    <span className="popover-item-icon"><ChevronLeft size={16} /></span>
-                    <span className="popover-item-body">
-                      <span className="popover-item-label">{t('cloud.resources.title')}</span>
+                    <span className={POPOVER_ITEM_ICON_CLASS}><ChevronLeft size={16} /></span>
+                    <span className={POPOVER_ITEM_BODY_CLASS}>
+                      <span className={POPOVER_ITEM_LABEL_CLASS}>{t('cloud.resources.title')}</span>
                     </span>
                   </button>
                   <ResourceOptions
@@ -94,7 +94,7 @@ export function CloudComposerAddMenu({
                 <div ref={rootRef}>
                   <button
                     type="button"
-                    className="popover-item"
+                    className={POPOVER_ITEM_CLASS}
                     role="menuitem"
                     data-cloud-add="files"
                     disabled={resourceDisabled}
@@ -103,31 +103,31 @@ export function CloudComposerAddMenu({
                       setOpen(false)
                     }}
                   >
-                    <span className="popover-item-icon"><Paperclip size={16} /></span>
-                    <span className="popover-item-body">
-                      <span className="popover-item-label">{t('conversationActions.attachFiles')}</span>
-                      <span className="popover-item-desc">{t('chat.composer.pasteAndDrop')}</span>
+                    <span className={POPOVER_ITEM_ICON_CLASS}><Paperclip size={16} /></span>
+                    <span className={POPOVER_ITEM_BODY_CLASS}>
+                      <span className={POPOVER_ITEM_LABEL_CLASS}>{t('conversationActions.attachFiles')}</span>
+                      <span className={POPOVER_ITEM_DESC_CLASS}>{t('chat.composer.pasteAndDrop')}</span>
                     </span>
                   </button>
                   {resourcePickerAvailable && (
                     <button
                       type="button"
-                      className="popover-item"
+                      className={POPOVER_ITEM_CLASS}
                       role="menuitem"
                       data-cloud-add="resources"
                       disabled={resourceDisabled}
                       onClick={() => setView('resources')}
                     >
-                      <span className="popover-item-icon"><Sparkles size={16} /></span>
-                      <span className="popover-item-body">
-                        <span className="popover-item-label">{t('cloud.resources.title')}</span>
+                      <span className={POPOVER_ITEM_ICON_CLASS}><Sparkles size={16} /></span>
+                      <span className={POPOVER_ITEM_BODY_CLASS}>
+                        <span className={POPOVER_ITEM_LABEL_CLASS}>{t('cloud.resources.title')}</span>
                       </span>
                       <ChevronRight size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />
                     </button>
                   )}
                   <button
                     type="button"
-                    className="popover-item"
+                    className={POPOVER_ITEM_CLASS}
                     role="menuitem"
                     data-cloud-add="prompts"
                     onClick={() => {
@@ -135,10 +135,10 @@ export function CloudComposerAddMenu({
                       onOpenPromptLibrary()
                     }}
                   >
-                    <span className="popover-item-icon"><BookOpen size={16} /></span>
-                    <span className="popover-item-body">
-                      <span className="popover-item-label">{t('promptLibrary.open')}</span>
-                      <span className="popover-item-desc">{t('promptLibrary.openDescription')}</span>
+                    <span className={POPOVER_ITEM_ICON_CLASS}><BookOpen size={16} /></span>
+                    <span className={POPOVER_ITEM_BODY_CLASS}>
+                      <span className={POPOVER_ITEM_LABEL_CLASS}>{t('promptLibrary.open')}</span>
+                      <span className={POPOVER_ITEM_DESC_CLASS}>{t('promptLibrary.openDescription')}</span>
                     </span>
                   </button>
                 </div>

@@ -5,7 +5,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
-import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
+import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CHECK_CLASS, POPOVER_ITEM_CLASS, POPOVER_ITEM_DESC_CLASS, POPOVER_ITEM_LABEL_CLASS, POPOVER_SECTION_CLASS, POPOVER_SEPARATOR_CLASS } from './Menu'
 
 const modelPageSize = 40
 
@@ -50,14 +50,14 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose 
   const label = t('chat.model.effort')
   return (
     <Dropdown.Root modal={false}>
-      <Dropdown.Trigger openOnHover closeDelay={140} disabled={disabled} className="popover-item mp-effort-trigger"
+      <Dropdown.Trigger openOnHover closeDelay={140} disabled={disabled} className={`${POPOVER_ITEM_CLASS} mp-effort-trigger`}
         aria-label={label} onKeyDown={event => {
           if (event.key !== 'ArrowRight' || event.currentTarget.ariaExpanded === 'true') return
           event.preventDefault()
           event.currentTarget.click()
         }}>
         <Gauge size={15} aria-hidden="true" />
-        <span className="popover-item-body">{label}</span>
+        <span className={POPOVER_ITEM_BODY_CLASS}>{label}</span>
         {level && <span className="mp-effort-current">{level}</span>}
         <ChevronRight size={14} aria-hidden="true" />
       </Dropdown.Trigger>
@@ -74,13 +74,13 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose 
             <Dropdown.RadioGroup value={effort ?? null}>
               {choices.map(choice => (
                 <Dropdown.RadioItem key={choice.value} value={choice.value} label={choice.name}
-                  render={<button type="button" />} nativeButton className="popover-item"
+                  render={<button type="button" />} nativeButton className={POPOVER_ITEM_CLASS}
                   disabled={disabled} onClick={() => onChoose(choice)}>
-                  <span className="popover-item-label">{choice.name}</span>
+                  <span className={POPOVER_ITEM_LABEL_CLASS}>{choice.name}</span>
                   {choice.value !== '' && choice.value === defaultEffort && (
                     <span className="mp-effort-default">{t('chat.model.levels.providerDefault')}</span>
                   )}
-                  <Dropdown.RadioItemIndicator className="popover-item-check">
+                  <Dropdown.RadioItemIndicator className={POPOVER_ITEM_CHECK_CLASS}>
                     <Check size={15} aria-hidden="true" />
                   </Dropdown.RadioItemIndicator>
                 </Dropdown.RadioItem>
@@ -179,7 +179,7 @@ export function ReasoningModelPicker({
                   choose(choice)
                 }
               }}>
-              <Popover.Title className="popover-section">{t('chat.model.label')}</Popover.Title>
+              <Popover.Title className={POPOVER_SECTION_CLASS}>{t('chat.model.label')}</Popover.Title>
               {choices.length > 6 && (
                 <label className="project-search">
                   <Search size={15} />
@@ -204,20 +204,20 @@ export function ReasoningModelPicker({
                     const checked = selected === choice.value
                     const description = describe(choice)
                     return (
-                      <button key={choice.value} type="button" className="popover-item" aria-pressed={checked}
+                      <button key={choice.value} type="button" className={POPOVER_ITEM_CLASS} aria-pressed={checked}
                         data-model-limits={choice.contextWindow || choice.maxOutputTokens ? '' : undefined}
                         ref={checked ? active : undefined} disabled={disabled || choice.disabled}
                         onClick={() => choose(choice)}>
-                        <span className="popover-item-body">
-                          <span className="popover-item-label">{choice.name}</span>
-                          {description && <span className="popover-item-desc">{description}</span>}
+                        <span className={POPOVER_ITEM_BODY_CLASS}>
+                          <span className={POPOVER_ITEM_LABEL_CLASS}>{choice.name}</span>
+                          {description && <span className={POPOVER_ITEM_DESC_CLASS}>{description}</span>}
                         </span>
-                        {checked && <Check size={16} className="popover-item-check" aria-hidden="true" />}
+                        {checked && <Check size={16} className={POPOVER_ITEM_CHECK_CLASS} aria-hidden="true" />}
                       </button>
                     )
                   })}
                   {filtered.length > visible.length && (
-                    <button type="button" className="popover-item mp-more" onClick={() => setLimit(limit + modelPageSize)}>
+                    <button type="button" className={`${POPOVER_ITEM_CLASS} mp-more`} onClick={() => setLimit(limit + modelPageSize)}>
                       {t('providerCatalog.more', { total: filtered.length - visible.length })}
                     </button>
                   )}
@@ -228,7 +228,7 @@ export function ReasoningModelPicker({
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
               {canChooseEffort && <>
-                <div className="popover-separator" />
+                <div className={POPOVER_SEPARATOR_CLASS} />
                 <EffortMenu choices={efforts} effort={effort} level={level} defaultEffort={defaultEffort}
                   disabled={disabled} onChoose={choice => {
                     if (disabled) return
@@ -237,15 +237,15 @@ export function ReasoningModelPicker({
                   }} />
               </>}
               {fast && (
-                <button type="button" role="switch" aria-checked={fast.enabled} className="popover-item mp-fast"
+                <button type="button" role="switch" aria-checked={fast.enabled} className={`${POPOVER_ITEM_CLASS} mp-fast`}
                   disabled={disabled || fastDisabled} onClick={fast.toggle}>
                   <Zap size={15} />{t('chat.model.fast')}<span aria-hidden="true" />
                 </button>
               )}
               {onManage && (
                 <>
-                  <div className="popover-separator" />
-                  <button type="button" className="popover-item mp-manage"
+                  <div className={POPOVER_SEPARATOR_CLASS} />
+                  <button type="button" className={`${POPOVER_ITEM_CLASS} mp-manage`}
                     onClick={() => { toggle(false); onManage() }}>
                     <Settings2 size={15} />{t('chat.model.manage')}
                   </button>
