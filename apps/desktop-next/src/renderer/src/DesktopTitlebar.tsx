@@ -57,7 +57,7 @@ export function SidebarTitlebar({ open, onClose, navigation }: {
     </button>
   )
   return (
-    <div className={`titlebar sidebar-titlebar h-[var(--titlebar)] flex-none flex items-center gap-2 px-[13px] [-webkit-app-region:drag]${isMac ? ' with-traffic-lights' : ''}`}>
+    <div className={`titlebar sidebar-titlebar h-[var(--titlebar)] flex-none flex items-center gap-2 px-[13px] [-webkit-app-region:drag] ${isMac ? ' with-traffic-lights' : ''}`}>
       {!isMac && toggle}
       {open && navigation && <TitlebarNavigationButtons navigation={navigation} />}
       {isMac && toggle}
@@ -155,7 +155,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
   }
 
   return (
-    <header className={`titlebar main-titlebar h-[var(--titlebar)] flex-none flex items-center gap-[10px] [-webkit-app-region:drag] pr-[14px] pl-[18px] border-b border-edge bg-[var(--workspace-bg)]${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
+    <header className={`titlebar main-titlebar h-[var(--titlebar)] flex-none flex items-center gap-[10px] [-webkit-app-region:drag] pr-[14px] pl-[18px] border-b border-edge bg-[var(--workspace-bg)] ${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
       {!sidebarOpen && (
         <button
           type="button"
@@ -167,7 +167,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
         </button>
       )}
       {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
-      <div className={`main-title min-w-0 max-w-full flex items-center px-2 py-1 -mx-2 -my-1 rounded-lg text-[13px] font-semibold whitespace-nowrap${editing ? ' is-editing' : ''}`}
+      <div className={`main-title min-w-0 max-w-full flex items-center px-2 py-1 -mx-2 -my-1 rounded-lg text-[13px] font-semibold whitespace-nowrap ${editing ? ' is-editing' : ''}`}
         role={pageHeading ? 'heading' : undefined} aria-level={pageHeading ? 1 : undefined}>
         {editing ? (
           <span className="main-title-edit flex min-w-0 max-w-full items-center">

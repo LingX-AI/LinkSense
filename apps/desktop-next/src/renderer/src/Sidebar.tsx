@@ -813,7 +813,7 @@ export function Sidebar({
 
   return (
     <aside
-      className={`sidebar relative w-[var(--sidebar)] flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))]${open ? '' : ' collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
+      className={`sidebar relative w-[var(--sidebar)] flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))] ${open ? '' : ' collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
       aria-hidden={!open}
       data-ls-palette="web"
       style={{ '--sidebar': `${sidebarWidth}px` } as CSSProperties}
@@ -822,7 +822,7 @@ export function Sidebar({
         <SidebarTitlebar open={open} onClose={onToggle} navigation={navigation} />
 
         <div
-          className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)]${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' overflow-y-auto pt-[6px] pb-[14px]'}`}
+          className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)] ${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' overflow-y-auto pt-[6px] pb-[14px]'}`}
           onScroll={hideSidebarPreview}
         >
           {settingsOpen ? (
@@ -845,7 +845,7 @@ export function Sidebar({
               <div className="new-task-actions">
                 <button
                   type="button"
-                  className={`nav-item new-task-button w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] font-medium${draft && draftProjectId === null ? ' selected' : ''}`}
+                  className={`nav-item new-task-button w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] font-medium ${draft && draftProjectId === null ? ' selected' : ''}`}
                   onClick={onNewChat}
                 >
                   <span className="nav-glyph nav-plus inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
@@ -946,7 +946,7 @@ export function Sidebar({
             return (
             <div
               key={project.id}
-              className={`project mb-1${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
+              className={`project mb-1 ${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
             >
               <div
                 className="nav-row relative flex items-center project-nav-row"
@@ -956,7 +956,7 @@ export function Sidebar({
               >
                 <button
                   type="button"
-                  className={`nav-item pr-16 w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`nav-item pr-16 w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
@@ -1062,7 +1062,7 @@ export function Sidebar({
                     >
                       {rename ? (
                         <div
-                          className={`nav-item nav-task is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`nav-item nav-task is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
@@ -1076,7 +1076,7 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`nav-item nav-task w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`nav-item nav-task w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
@@ -1090,7 +1090,7 @@ export function Sidebar({
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
                           {task.pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
-                          <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate${selected ? ' is-renameable' : ''}`}
+                          <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
                             onClick={event => startChatRenameFromLabel(
                               event, selected, 'local', task.id, task.title,
                             )}>
@@ -1172,7 +1172,7 @@ export function Sidebar({
                       >
                         {rename ? (
                           <div
-                            className={`nav-item is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`nav-item is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                           >
@@ -1187,7 +1187,7 @@ export function Sidebar({
                         ) : (
                           <button
                             type="button"
-                            className={`nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                             aria-label={title}
@@ -1200,7 +1200,7 @@ export function Sidebar({
                           >
                             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
                             {pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
-                            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate${selected ? ' is-renameable' : ''}`}
+                            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
                               onClick={event => startChatRenameFromLabel(
                                 event, selected, location, task.id, task.title,
                               )}>
