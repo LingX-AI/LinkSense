@@ -102,7 +102,8 @@ function MenuContents({ entry, compact }: { entry: MenuItem; compact?: boolean }
         <span className={POPOVER_ITEM_LABEL_CLASS}>{entry.label}</span>
         {entry.description && <span className={POPOVER_ITEM_DESC_CLASS}>{entry.description}</span>}
       </span>
-      {entry.checked ? <Check size={15} aria-hidden="true" className={POPOVER_ITEM_CHECK_CLASS} /> : entry.endIcon}
+      {entry.endIcon}
+      {entry.checked ? <Check size={15} aria-hidden="true" className={POPOVER_ITEM_CHECK_CLASS} /> : null}
     </>
   )
 }

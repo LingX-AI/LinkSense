@@ -17,6 +17,8 @@ export type DesktopCommandAction =
   | 'add-dir'
   | 'diff'
   | 'new-chat'
+  | 'export'
+  | 'rewind'
 
 export interface DesktopCommand extends AvailableCommand {
   action?: DesktopCommandAction
@@ -139,6 +141,20 @@ const clientCommands: readonly ClientCommandSpec[] = [
     available: context => context.hasChat && !context.draft,
   },
   {
+    name: 'export',
+    aliases: ['export-md'],
+    description: 'commands.exportMarkdown',
+    action: 'export',
+    available: context => context.hasChat && !context.draft,
+  },
+  {
+    name: 'rewind',
+    aliases: ['branch'],
+    description: 'commands.rewind',
+    action: 'rewind',
+    available: context => context.hasChat && !context.draft && !context.streaming,
+  },
+  {
     name: 'clear',
     aliases: ['reset', 'new'],
     description: 'commands.newChat',
@@ -150,7 +166,7 @@ const clientCommands: readonly ClientCommandSpec[] = [
 
 const quickPriority = [
   'compact', 'model', 'effort', 'permissions', 'context', 'rename', 'resume',
-  'skills', 'mcp', 'diff', 'add-dir', 'config', 'theme', 'autocompact',
+  'skills', 'mcp', 'diff', 'export', 'rewind', 'add-dir', 'config', 'theme', 'autocompact',
 ] as const
 
 const hiddenNativeCommands = new Set([

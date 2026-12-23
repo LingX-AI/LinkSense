@@ -32,6 +32,7 @@ export interface WorkActivity {
 
 export type WorkTimelineEntry =
   | { type: 'narrative'; part: WorkNarrativePart; partIndex: number }
+  | { type: 'thought'; part: WorkStatusPart; partIndex: number }
   | { type: 'activity'; activity: WorkActivity; partIndex: number }
 
 export function isContextCompaction(part: Part): boolean {
@@ -403,7 +404,7 @@ export function liveActivityLabel(
  * Build the disclosure in transport order. Codex groups only adjacent, groupable tool
  * events; prose, reasoning summaries, errors, and compaction markers are boundaries.
  */
-export function buildWorkTimeline(parts: Part[], t: TFunction): WorkTimelineEntry[] {
+export function buildWorkTimeline(parts: Part[], t: TFunction, options?: { includeThoughts?: boolean }): WorkTimelineEntry[] {
   const entries: WorkTimelineEntry[] = []
   let pendingTools: ToolPart[] = []
   let pendingIndex = -1
@@ -445,8 +446,13 @@ export function buildWorkTimeline(parts: Part[], t: TFunction): WorkTimelineEntr
       })
       return
     }
-    // Reasoning summaries are transient status, not durable activity rows.
-    if (part.type === 'thought') return
+    // Reasoning stays out of the Normal timeline; Thinking and Verbose views opt in.
+    if (part.type === 'thought') {
+      if (options?.includeThoughts && part.text.trim()) {
+        entries.push({ type: 'thought', part, partIndex })
+      }
+      return
+    }
     if (part.type === 'text' || part.type === 'error') {
       entries.push({ type: 'narrative', part, partIndex })
     }

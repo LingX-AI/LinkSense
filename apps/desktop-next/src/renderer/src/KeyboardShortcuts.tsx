@@ -13,7 +13,13 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
   const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'
   const shortcuts = [
     [t('nav.newChat'), modifier, 'N'],
-    [t('start.search'), modifier, 'K'],
+    [t('commands.commandPalette'), modifier, 'K'],
+    [t('commands.commandPalette'), modifier, 'Shift', 'P'],
+    [t('quickOpen.label'), modifier, 'P'],
+    [t('nav.settings'), modifier, ','],
+    [t('commands.toggleSidebar'), modifier, 'B'],
+    [t('transcriptView.shortcutLabel'), 'Ctrl', 'O'],
+    [t('rewind.openAction'), 'Esc', 'Esc'],
     [t('workspace.cycle'), 'Ctrl Tab', 'Ctrl Shift Tab'],
     [t('chat.model.pick'), modifier, 'Shift', menuKeys.model],
     [t('chat.model.effort'), modifier, 'Shift', menuKeys.effort],

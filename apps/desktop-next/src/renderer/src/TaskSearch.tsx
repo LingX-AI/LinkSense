@@ -13,7 +13,7 @@ interface SearchProps {
   history: CloudHistory
   tasks: Record<string, Task[]>
   projects: Project[]
-  navigation: { label: string; icon: ReactNode; action: () => void; hint?: string; keywords?: string; whenSearching?: boolean }[]
+  navigation: { label: string; icon: ReactNode; action: () => void; hint?: string; shortcut?: string; keywords?: string; whenSearching?: boolean }[]
   onTask: (item: ReturnType<typeof mergeRecentTasks>[number]) => void
   onProject: (id: string) => void
   onClose: () => void
@@ -36,6 +36,7 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
   const options = [
     ...matches.slice(0, limit).map(item => ({
       value: item.key,
+      shortcut: undefined as string | undefined,
       label: item.task.title,
       icon: <LocationIcon location={item.location} />,
       hint: item.location === 'local' && item.task.project_id
@@ -43,14 +44,14 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
       action: () => onTask(item),
     })),
     ...matchingProjects.slice(0, limit).map(project => ({
-      value: 'project:' + project.id, label: t('nav.startProjectChat', { name: project.name }),
+      value: 'project:' + project.id, shortcut: undefined as string | undefined, label: t('nav.startProjectChat', { name: project.name }),
       icon: <Folder size={15} />,
       hint: project.path, action: () => onProject(project.id),
     })),
     ...navigation
       .filter(item => !item.whenSearching || query.length > 0)
       .filter(item => includes(item.label) || (item.keywords ? item.keywords.toLocaleLowerCase().includes(normalized) : false))
-      .map(item => ({ ...item, value: 'nav:' + item.label, hint: item.hint ?? '' })),
+      .map(item => ({ ...item, shortcut: item.shortcut as string | undefined, value: 'nav:' + item.label, hint: item.shortcut ? '' : item.hint ?? '' })),
   ]
   useLayoutEffect(() => {
     const element = dialog.current
@@ -85,6 +86,7 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
             <Combobox.Item key={item.value} value={item.value}>
               {item.icon}<bdi>{item.label}</bdi>
               {item.hint && <small dir="auto">{item.hint}</small>}
+              {item.shortcut && <kbd className="ml-auto flex-none rounded border border-edge px-1.5 py-0.5 text-[10.5px] font-normal leading-4 text-subtle">{item.shortcut}</kbd>}
             </Combobox.Item>
           ))}
         </Combobox.List>

@@ -184,3 +184,29 @@ test('command submission helpers remove the token and resolve aliases', () => {
   assert.equal(findSubmittedCommand(commands, 'compact'), undefined)
   assert.equal(findSubmittedCommand(commands, 'documents'), undefined)
 })
+
+test('offers /export and /rewind as desktop client commands with aliases and context guards', () => {
+  const base = {
+    agent: 'ai-sdk' as const,
+    hasChat: true,
+    draft: false,
+    streaming: false,
+    hasModel: true,
+    hasEffort: true,
+    hasPermissions: true,
+    hasContext: true,
+  }
+  const idle = buildDesktopCommands([], base, key => key)
+  assert.equal(idle.find(c => c.name === 'export')?.action, 'export')
+  assert.equal(idle.find(c => c.name === 'rewind')?.action, 'rewind')
+  assert.ok(idle.find(c => c.name === 'rewind')?.aliases?.includes('branch'))
+  assert.ok(idle.find(c => c.name === 'export')?.aliases?.includes('export-md'))
+  assert.ok(commandPriority({ name: 'export', description: '' }) < commandPriority({ name: 'unknown', description: '' }))
+
+  const streaming = buildDesktopCommands([], { ...base, streaming: true }, key => key)
+  assert.equal(streaming.some(c => c.action === 'rewind'), false)
+  assert.equal(streaming.some(c => c.action === 'export'), true)
+
+  const draft = buildDesktopCommands([], { ...base, draft: true, hasChat: false }, key => key)
+  assert.equal(draft.some(c => c.action === 'export' || c.action === 'rewind'), false)
+})

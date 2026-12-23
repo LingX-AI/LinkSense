@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
 import { App } from './App'
 import { BrowserWorkspaceProvider } from './BrowserWorkspace'
+import { TranscriptViewProvider } from './TranscriptViewContext'
 import { ErrorBoundary } from './ErrorBoundary'
 import './i18n'
 import './styles.css'
@@ -25,7 +26,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary fallback={<RenderCrash />}>
       <BrowserWorkspaceProvider>
-        <App />
+        <TranscriptViewProvider>
+          <App />
+        </TranscriptViewProvider>
       </BrowserWorkspaceProvider>
     </ErrorBoundary>
   </StrictMode>,

@@ -1,6 +1,9 @@
 import type { ThreadPosition } from './threadWindow'
 import { DEFAULT_AI_HARNESS } from '@linksense/shared'
 import { Bot, Globe } from 'lucide-react'
+import { TranscriptViewMenu } from './TranscriptViewMenu'
+import { useTranscriptViewControls } from './TranscriptViewContext'
+import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
 import { cloudAgentName } from './taskStart'
 import {
   useCallback,
@@ -182,7 +185,8 @@ export function CloudWorkspace({
   onBrowseKnowledge,
   navigation,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const { notify: transcriptNotify } = useTranscriptViewControls()
   const [includePageInfo] = useBrowserAnnotationPageInfo()
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const { items, refresh: refreshList, updateSummary, add } = history
@@ -1514,6 +1518,34 @@ export function CloudWorkspace({
     <TaskLocationPicker location="cloud" onChange={() => { onChooseLocal(draft); setDraft('') }} disabled={sending} />
   )
 
+  const exportCloudMarkdown = async () => {
+    if (!selectedId || !connectionScope) return
+    try {
+      const detail = await window.linksense.linksenseCloudExportHistory(selectedId, connectionScope)
+      const exportedMessages = transcriptFromCloud(detail).messages
+      const markdown = sessionMarkdown(
+        exportedMessages,
+        {
+          title,
+          source: 'cloud',
+          taskId: selectedId,
+          project: sessionProject,
+          agent: cloudAgentName[harness],
+          model: sessionModel?.display_name ?? sessionModelId,
+          exportedAt: new Date().toISOString(),
+        },
+        t,
+        i18n.language,
+      )
+      const saved = await window.linksense.saveMarkdown(
+        markdown,
+        sessionMarkdownFileName(title || t('sessionExport.untitled')),
+      )
+      if (saved) transcriptNotify(t('sessionExport.saved'))
+    } catch {
+      setError(t('sessionExport.saveError'))
+    }
+  }
   return (
       <main className={`main cloud-app${visible ? '' : ' is-hidden'}`} aria-hidden={!visible} inert={!visible}>
         <DesktopTitlebar
@@ -1538,6 +1570,9 @@ export function CloudWorkspace({
                       ? t('cloud.stream.reconnecting')
                       : t('cloud.stream.offline')}
                 </span>
+              )}
+              {visible && selectedId && (
+                <TranscriptViewMenu onExport={() => void exportCloudMarkdown()} />
               )}
               {visible && selectedId && connectionScope && !detailLoading && !missingSnapshot && !cloudBlocker && (
                 <SessionReview key={reviewScope} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}

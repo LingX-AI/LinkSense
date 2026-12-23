@@ -7,7 +7,7 @@ import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeftIcon, Bell, Clock3, Globe } from 'lucide-react'
+import { ArrowLeftIcon, Bell, Clock3, Download, GitBranch, Globe, Moon, Search } from 'lucide-react'
 import type {
   Agent,
   AgentConfig,
@@ -36,19 +36,21 @@ import { Sidebar } from './Sidebar'
 import { Thread } from './Thread'
 import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
+import { useTranscriptViewControls } from './TranscriptViewContext'
+import { appShortcut, formatShortcutBadge } from './appShortcuts'
+import { branchAgentFor, branchTaskTitle, buildRewindPlan, listRewindOptions, priorHistoryMessageIds, type RewindMode } from './rewindPlan'
+import { setAppLanguage } from './i18n'
+import { TranscriptViewMenu } from './TranscriptViewMenu'
+import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
 import { TaskWelcome } from './TaskWelcome'
 import { ProjectPicker } from './ProjectPicker'
 import { RuntimeSetup } from './RuntimeSetup'
 import { SessionReview } from './SessionReview'
-import { TaskSearch } from './TaskSearch'
-import { SessionHistoryDialog } from './SessionHistoryDialog'
-import { AttentionCenterDialog } from './AttentionCenterDialog'
 import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { IconClose, IconSettings, IconSidebarToggle } from './icons'
 import { DesktopTitlebar } from './DesktopTitlebar'
 import { cloudAccount, useCloudHistory } from './useCloudHistory'
-import { ChatRenameDialog } from './ChatRenameDialog'
 import { forgetReviews } from './revisionHistory'
 import { useBrowserAnnotationDrafts } from './browserAnnotationBridge'
 import { draftKey, readDraft, saveDraft } from './taskDrafts'
@@ -184,6 +186,12 @@ const CapabilitiesPage = lazyNamed<typeof import('./CapabilitiesPage')['Capabili
 const AutomationsPage = lazyNamed<typeof import('./AutomationsPage')['AutomationsPage']>(() => import('./AutomationsPage'), 'AutomationsPage')
 const KnowledgePage = lazyNamed<typeof import('./KnowledgePage')['KnowledgePage']>(() => import('./KnowledgePage'), 'KnowledgePage')
 const WorkbenchPanel = lazyNamed<typeof import('./WorkbenchPanel')['WorkbenchPanel']>(() => import('./WorkbenchPanel'), 'WorkbenchPanel')
+const AttentionCenterDialog = lazyNamed<typeof import('./AttentionCenterDialog')['AttentionCenterDialog']>(() => import('./AttentionCenterDialog'), 'AttentionCenterDialog')
+const SessionHistoryDialog = lazyNamed<typeof import('./SessionHistoryDialog')['SessionHistoryDialog']>(() => import('./SessionHistoryDialog'), 'SessionHistoryDialog')
+const ChatRenameDialog = lazyNamed<typeof import('./ChatRenameDialog')['ChatRenameDialog']>(() => import('./ChatRenameDialog'), 'ChatRenameDialog')
+const TaskSearch = lazyNamed<typeof import('./TaskSearch')['TaskSearch']>(() => import('./TaskSearch'), 'TaskSearch')
+const QuickOpenFile = lazyNamed<typeof import('./QuickOpenFile')['QuickOpenFile']>(() => import('./QuickOpenFile'), 'QuickOpenFile')
+const RewindDialog = lazyNamed<typeof import('./RewindDialog')['RewindDialog']>(() => import('./RewindDialog'), 'RewindDialog')
 
 function readEnabledProviders(): Record<AgentId, boolean> {
   try {
@@ -226,7 +234,8 @@ function taskBucket(projectId: string | null): string {
 }
 
 export function App() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const { cycle: cycleTranscriptView, setMode: setTranscriptView, notify: notifyStatus } = useTranscriptViewControls()
   const [reviewHost, setReviewHost] = useState<HTMLDivElement | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
   const [setup, setSetup] = useState<{ agent: Agent; draftId?: string } | null>(null)
@@ -245,6 +254,11 @@ export function App() {
   }, [])
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('connection')
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
+  const [rewindOpen, setRewindOpen] = useState(false)
+  const [rewindBusy, setRewindBusy] = useState(false)
+  const [rewindTargetId, setRewindTargetId] = useState<string | null>(null)
+  const lastEscAt = useRef(0)
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [attentionOpen, setAttentionOpen] = useState(false)
   const [attentionPreferences, setAttentionPreferences] = useState<AttentionPreferences>(() => {
@@ -252,18 +266,6 @@ export function App() {
       return emptyAttentionPreferences()
     }
   })
-  useEffect(() => {
-    const handleShortcut = (event: KeyboardEvent) => {
-      if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
-          event.repeat || event.keyCode === 229 || event.defaultPrevented ||
-          document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
-      if (event.key.toLowerCase() !== 'k') return
-      event.preventDefault()
-      setCommandPaletteOpen(true)
-    }
-    window.addEventListener('keydown', handleShortcut)
-    return () => window.removeEventListener('keydown', handleShortcut)
-  }, [])
   const [cloudOpen, setCloudOpen] = useState(false)
   const [cloudMounted, setCloudMounted] = useState(false)
   const [cloudTaskId, setCloudTaskId] = useState<string | null>(null)
@@ -2200,6 +2202,178 @@ export function App() {
     publishHistory(step.history)
     applyHistoryDestination(step.destination)
   })
+  const exportLocalMarkdown = async () => {
+    if (!taskId) return
+    if (!messages.length) {
+      notifyStatus(t('rewind.nothingToCopy'))
+      return
+    }
+    try {
+      const markdown = sessionMarkdown(
+        messages,
+        {
+          title: task?.title || t('app.newChat'),
+          source: 'local',
+          taskId,
+          project: project?.name ?? projectPath,
+          agent: preferredName,
+          model: sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name,
+          exportedAt: new Date().toISOString(),
+        },
+        t,
+        i18n.language,
+      )
+      const saved = await window.linksense.saveMarkdown(
+        markdown,
+        sessionMarkdownFileName(task?.title || t('sessionExport.untitled')),
+      )
+      if (saved) notifyStatus(t('sessionExport.saved'))
+    } catch (err) {
+      fail(err)
+    }
+  }
+  const rewindOptions = useMemo(
+    () => rewindOpen ? listRewindOptions(messages) : [],
+    [rewindOpen, messages],
+  )
+  const rewindPriorIds = useMemo(
+    () => rewindOpen ? priorHistoryMessageIds(messages) : new Set<string>(),
+    [rewindOpen, messages],
+  )
+  const openRewind = useCallback((preselectMessageId?: string | null) => {
+    if (!taskId || !task || draft) {
+      notifyStatus(t('rewind.noConversation'))
+      return
+    }
+    if (streaming || compacting) {
+      notifyStatus(t('rewind.busy'))
+      return
+    }
+    const options = listRewindOptions(messages)
+    if (!options.length) {
+      notifyStatus(t('rewind.nothingToCopy'))
+      return
+    }
+    setRewindTargetId(preselectMessageId ?? options[options.length - 1].messageId)
+    setRewindOpen(true)
+  }, [taskId, task, draft, streaming, compacting, messages, notifyStatus, t])
+
+  const executeRewindBranch = async (mode: RewindMode, targetMessageId: string) => {
+    if (!taskId || !task) return
+    const plan = buildRewindPlan(messages, targetMessageId, mode)
+    if (!plan) return
+    setRewindBusy(true)
+    try {
+      const projectId = task.project_id ?? null
+      const title = branchTaskTitle(
+        task.title,
+        plan.prefillText || task.title || '',
+        t('rewind.branchSuffix'),
+        t('sessionExport.untitled'),
+      )
+      if (plan.messages.length > 0) {
+        const newTask = await request<Task>('task.import_history', {
+          project_id: projectId,
+          title,
+          agent: branchAgentFor(task.agent ?? agent, draftAgent),
+          messages: plan.messages,
+        })
+        if (plan.prefillText) {
+          composerDrafts.current.set(newTask.id, { text: plan.prefillText, attachments: [] })
+        }
+        await loadTasks(newTask.project_id ?? null)
+        if (newTask.project_id) {
+          savePreferredProjectId(localStorage, newTask.project_id)
+          setRecentProjectId(newTask.project_id)
+        }
+        setRewindOpen(false)
+        selectTask(newTask.id, true)
+        notifyStatus(t('rewind.branchCreated'))
+      } else {
+        // Branching before the very first turn has no prior transcript to import:
+        // open a fresh local draft in the same project with the prompt prefilled.
+        dropIfDraft(taskRef.current)
+        unsent.current = { text: plan.prefillText, attachments: [] }
+        setRewindOpen(false)
+        await openDraft(projectId)
+        notifyStatus(t('rewind.prefilledNew'))
+      }
+    } catch (err) {
+      fail(err)
+    } finally {
+      setRewindBusy(false)
+    }
+  }
+
+  const handleAppShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const action = appShortcut(event)
+    if (!action) return
+    if (document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+    if (action === 'command-palette') {
+      event.preventDefault()
+      setCommandPaletteOpen(true)
+      return
+    }
+    if (action === 'settings') {
+      event.preventDefault()
+      if (activeView !== 'settings') openDesktopSettings(settingsCategory)
+      return
+    }
+    if (action === 'toggle-sidebar') {
+      event.preventDefault()
+      toggleSidebar()
+      return
+    }
+    if (action === 'quick-open' && taskId && activeView === 'chat') {
+      event.preventDefault()
+      setCloudOpen(false)
+      setQuickOpenOpen(true)
+    }
+  })
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleAppShortcut(event)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const handleDoubleEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) {
+      lastEscAt.current = 0
+      return
+    }
+    if (activeView !== 'chat' || cloudOpen || !taskId || draft || streaming || compacting) {
+      lastEscAt.current = 0
+      return
+    }
+    if (document.querySelector('dialog[open], [aria-modal="true"], [role="menu"], [data-popup-open], .inline-editor')) {
+      lastEscAt.current = 0
+      return
+    }
+    if ((composerDrafts.current.get(taskId)?.text ?? '').trim()) {
+      lastEscAt.current = 0
+      return
+    }
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea') && !target.closest('.composer')) {
+      lastEscAt.current = 0
+      return
+    }
+    const now = Date.now()
+    if (now - lastEscAt.current <= 600) {
+      lastEscAt.current = 0
+      event.preventDefault()
+      openRewind()
+      return
+    }
+    lastEscAt.current = now
+  })
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleDoubleEscape(event)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const handleDesktopCommand = (command: DesktopCommand, argument: string): boolean => {
     switch (command.action) {
       case 'compact': {
@@ -2255,6 +2429,12 @@ export function App() {
         if (task?.project_id) selectProject(task.project_id)
         else newChat({ keepCurrentDraft: true })
         return true
+      case 'export':
+        void exportLocalMarkdown()
+        return true
+      case 'rewind':
+        openRewind()
+        return true
       default:
         return false
     }
@@ -2298,6 +2478,12 @@ export function App() {
           {t('nav.backToApp')}
         </button>
       ) : activeView === 'chat' && <>
+        {taskId && !draft && (
+          <TranscriptViewMenu
+            onExport={messages.length ? () => void exportLocalMarkdown() : undefined}
+            onOpenRewind={!streaming && !compacting ? () => openRewind() : undefined}
+          />
+        )}
         {taskId && <SessionReview key={taskId} source="local" taskId={taskId} title={mainTitle} messages={messages} backgroundEvents={backgroundEvents}
           reviewScope={`local:${taskId}`} host={reviewHost} previewOpen={workbenchOpen}
           onOpenUrl={url => browser.open(url).catch(fail)}
@@ -2753,9 +2939,11 @@ export function App() {
         </div>
       )}
       {renameTarget && (renameTarget.location === 'local' || renameTarget.account === account) && (
-        <ChatRenameDialog key={`${renameTarget.location}:${renameTarget.id}`} title={renameTarget.title}
-          onSave={title => saveChatTitle(renameTarget, title)}
-          onClose={() => setRenameTarget(current => current === renameTarget ? null : current)} />
+        <Suspense fallback={null}>
+          <ChatRenameDialog key={`${renameTarget.location}:${renameTarget.id}`} title={renameTarget.title}
+            onSave={title => saveChatTitle(renameTarget, title)}
+            onClose={() => setRenameTarget(current => current === renameTarget ? null : current)} />
+        </Suspense>
       )}
       <dialog
         ref={discardDialog}
@@ -2779,7 +2967,9 @@ export function App() {
           }}>{t('leaveForm.discardChanges')}</button>
         </div>
       </dialog>
-      {attentionOpen && <AttentionCenterDialog
+      {attentionOpen && (
+        <Suspense fallback={null}>
+          <AttentionCenterDialog
         items={attentionItems}
         preferences={attentionPreferences}
         onClose={() => setAttentionOpen(false)}
@@ -2794,12 +2984,20 @@ export function App() {
         }))}
         onToggleKind={toggleAttentionKind}
         onClearMutes={() => setAttentionPreferences(emptyAttentionPreferences())}
-      />}
-      {sessionHistoryOpen && <SessionHistoryDialog
-        onClose={() => setSessionHistoryOpen(false)}
-        onImport={importCliSession}
-      />}
-      {commandPaletteOpen && <TaskSearch
+          />
+        </Suspense>
+      )}
+      {sessionHistoryOpen && (
+        <Suspense fallback={null}>
+          <SessionHistoryDialog
+            onClose={() => setSessionHistoryOpen(false)}
+            onImport={importCliSession}
+          />
+        </Suspense>
+      )}
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <TaskSearch
         key={account}
         account={account}
         history={cloudHistory}
@@ -2812,7 +3010,7 @@ export function App() {
           { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
           { label: t('sessionHistory.nav'), keywords: 'cli codex claude history session 会话历史', icon: <Clock3 size={16} aria-hidden="true" />, action: () => leaveSettings(() => setSessionHistoryOpen(true)) },
           { label: t('attentionCenter.open'), keywords: 'attention inbox notification bell 通知 未读 待办', icon: <Bell size={16} aria-hidden="true" />, action: () => leaveSettings(() => setAttentionOpen(true)) },
-          { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
+          { label: t('nav.settings'), shortcut: formatShortcutBadge('settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },
           ...[...desktopSettings, ...personalSettings].map(id => {
             const Icon = settingsIcons[id]
             return {
@@ -2826,6 +3024,64 @@ export function App() {
                 : leaveSettings(() => openDesktopSettings(id)),
             }
           }),
+          {
+            label: t('commands.toggleTheme'),
+            keywords: 'dark light theme appearance color mode 深色 浅色 主题 切换 夜间 白天',
+            whenSearching: true,
+            icon: <Moon size={16} aria-hidden="true" />,
+            action: () => updateTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'),
+          },
+          {
+            label: t('commands.switchLanguage'),
+            keywords: 'language chinese english zh en 语言 中文 英文 切换语言',
+            whenSearching: true,
+            icon: <Globe size={16} aria-hidden="true" />,
+            action: () => void setAppLanguage(i18n.language.toLowerCase().startsWith('zh') ? 'en-US' : 'zh-CN'),
+          },
+          {
+            label: t('transcriptView.shortcutLabel'),
+            shortcut: formatShortcutBadge('view-cycle'),
+            keywords: 'transcript view cycle ctrl o 详略 视图 切换',
+            whenSearching: true,
+            icon: <Clock3 size={16} aria-hidden="true" />,
+            action: () => cycleTranscriptView(),
+          },
+          ...([
+            ['normal', t('transcriptView.normal'), 'normal standard simple 标准 简洁'],
+            ['thinking', t('transcriptView.thinking'), 'thinking reasoning thought 思考 推理'],
+            ['verbose', t('transcriptView.verbose'), 'verbose detailed expand all tools 详细 展开 全部工具'],
+          ] as const).map(([viewMode, viewLabel, keywords]) => ({
+            label: `${t('transcriptView.section')} · ${viewLabel}`,
+            keywords: `transcript view ${keywords} 详略 对话视图`,
+            whenSearching: true,
+            icon: <Clock3 size={16} aria-hidden="true" />,
+            action: () => setTranscriptView(viewMode),
+          })),
+          ...(taskId && !cloudOpen ? [
+            {
+              label: t('quickOpen.label'),
+              shortcut: formatShortcutBadge('quick-open'),
+              keywords: 'file open quick search filename code file 快速打开 文件 查找文件 搜索文件',
+              whenSearching: true,
+              icon: <Search size={16} aria-hidden="true" />,
+              action: () => leaveSettings(() => setQuickOpenOpen(true)),
+            },
+            {
+              label: t('sessionExport.exportMarkdown'),
+              keywords: 'export markdown save download md 导出 保存 下载 markdown',
+              whenSearching: true,
+              icon: <Download size={16} aria-hidden="true" />,
+              action: () => leaveSettings(() => void exportLocalMarkdown()),
+            },
+            {
+              label: t('rewind.openAction'),
+              shortcut: formatShortcutBadge('rewind'),
+              keywords: 'rewind branch fork undo checkpoint retry edit earlier prompt 分支 回退 撤销 重问 重来 对话分支',
+              whenSearching: true,
+              icon: <GitBranch size={16} aria-hidden="true" />,
+              action: () => leaveSettings(() => openRewind()),
+            },
+          ] : []),
         ]}
         onTask={item => leaveSettings(() => {
           if (item.location === 'local') selectTask(item.task.id)
@@ -2833,7 +3089,39 @@ export function App() {
         })}
         onProject={id => leaveSettings(() => selectProject(id))}
         onClose={() => setCommandPaletteOpen(false)}
-      />}
+          />
+        </Suspense>
+      )}
+      {quickOpenOpen && taskId && (
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <QuickOpenFile
+              taskId={taskId}
+              onClose={() => setQuickOpenOpen(false)}
+              onSelect={file => {
+                const path = file.path
+                setQuickOpenOpen(false)
+                void previewProjectFile({ path })
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {rewindOpen && (
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <RewindDialog
+              title={task?.title || t('app.newChat')}
+              options={rewindOptions}
+              priorHistoryIds={rewindPriorIds}
+              initialTargetId={rewindTargetId}
+              busy={rewindBusy}
+              onClose={() => { if (!rewindBusy) setRewindOpen(false) }}
+              onConfirm={(mode, id) => void executeRewindBranch(mode, id)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </div>
   )
 }

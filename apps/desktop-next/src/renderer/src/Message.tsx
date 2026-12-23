@@ -1,5 +1,6 @@
 import {
   memo,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,7 +25,6 @@ import {
 } from './attachmentClasses'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
 import { useTranslation } from 'react-i18next'
 import { FailureNotice } from './FailureNotice'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
@@ -97,8 +97,10 @@ import {
   toolStepSummary,
   type WorkActivity,
   type ToolPart,
+  type WorkTimelineEntry,
 } from './messagePresentation'
 import { artifactName } from './artifactPresentation'
+import { TranscriptViewContext } from './TranscriptViewContext'
 import { fileOutputsFromParts, withoutChangedFileOutputs } from './fileOutputPresentation'
 import { MessageChanges } from './ChangeReview'
 import { browserUrl } from '../../shared/in-app-browser'
@@ -107,7 +109,7 @@ import { toolRichContent } from './toolContentPresentation'
 import { storedToolOutputText } from '../../shared/tool-output'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
-import { MessageSquarePlus } from 'lucide-react'
+import { Brain, MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
 import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '../../shared/dev-server'
@@ -155,8 +157,7 @@ type FilePart = Extract<Part, { type: 'file' }>
 const EMPTY_CITATIONS: readonly PublicKnowledgeCitation[] = []
 const EMPTY_CLOUD_FILES: readonly LinkSenseCloudFile[] = []
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
-const MARKDOWN_NO_REHYPE: [] = []
-const MARKDOWN_REHYPE = [rehypeHighlight]
+const EMPTY_TIMELINE: WorkTimelineEntry[] = []
 const PARTIAL_PRE = ({ children }: { children?: ReactNode }) => <pre>{children}</pre>
 // Syntax highlighting and diagram generation wait until the block is stable.
 const partialMarkdown = { ...markdownComponents, pre: PARTIAL_PRE }
@@ -882,7 +883,6 @@ const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false 
     <Markdown
       urlTransform={markdownUrlTransform}
       remarkPlugins={remarkPlugins}
-      rehypePlugins={partial ? MARKDOWN_NO_REHYPE : MARKDOWN_REHYPE}
       components={partial ? partialMarkdown : markdownComponents}
     >
       {text}
@@ -1019,6 +1019,7 @@ function ToolIcon({ part, size = 14 }: { part: ToolPart; size?: number }) {
 
 const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
   const { t } = useTranslation()
+  const viewMode = useContext(TranscriptViewContext)
   const [openOverride, setOpenOverride] = useState<boolean | null>(null)
   if (isContextCompaction(part)) {
     const active = part.status === 'pending' || part.status === 'in_progress'
@@ -1034,7 +1035,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
       richContent.audio.length +
       richContent.resources.length >
     0
-  const open = openOverride ?? hasRichContent
+  const open = openOverride ?? (viewMode === 'verbose' || hasRichContent)
   const expandable = Boolean(output) || hasRichContent || command !== null
   const statusForAria =
     part.status === 'pending'
@@ -1120,7 +1121,9 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
 
 function ActivityRow({ activity, active }: { activity: WorkActivity; active: boolean }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const viewMode = useContext(TranscriptViewContext)
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const open = openOverride ?? viewMode === 'verbose'
   const failed = activity.tools.filter((tool) => tool.status === 'failed').length
   const compaction = activity.kind === 'compaction'
   const expandable = !compaction
@@ -1138,7 +1141,7 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
         type="button"
         className="tool-activity-row"
         disabled={!expandable}
-        onClick={() => expandable && setOpen((value) => !value)}
+        onClick={() => expandable && setOpenOverride(!open)}
         aria-expanded={expandable ? open : undefined}
       >
         <ToolIcon part={activity.tools[0]} size={15} />
@@ -1231,12 +1234,14 @@ function WorkDetails({
   onManageModels?: () => void
 }) {
   const { t } = useTranslation()
+  const viewMode = useContext(TranscriptViewContext)
+  const includeThoughts = viewMode !== 'normal'
   const streaming = message.status === 'streaming'
   const [liveDuration, setLiveDuration] = useState(() => elapsedSince(message.created_at))
-  const [expanded, setExpanded] = useState(false)
-  // Streaming work starts collapsed so the live reasoning preview stays one line;
-  // expanding is remembered for the rest of this turn.
-  const open = expanded
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  // Normal view starts collapsed; Thinking and Verbose views open work by default.
+  // Any manual toggle overrides the view default for the rest of this turn.
+  const open = openOverride ?? viewMode !== 'normal'
 
   useEffect(() => {
     if (!streaming) return
@@ -1247,7 +1252,15 @@ function WorkDetails({
   }, [message.created_at, streaming])
 
   const duration = streaming ? liveDuration : message.duration_ms
-  const timeline = useMemo(() => buildWorkTimeline(parts, t), [parts, t])
+  const hasTimeline = useMemo(() => parts.some((part) =>
+    part.type === 'tool_call' || part.type === 'text' || part.type === 'error' ||
+    (includeThoughts && part.type === 'thought' && Boolean(part.text.trim())),
+  ), [parts, includeThoughts])
+  // Collapsed turns never build group labels or timeline rows on mount.
+  const timeline = useMemo(
+    () => open ? buildWorkTimeline(parts, t, { includeThoughts }) : EMPTY_TIMELINE,
+    [open, parts, t, includeThoughts],
+  )
   const activeToolId = latestLiveToolId(parts, active && !waiting)
   const liveReasoning = latestLiveReasoning(parts, active && !waiting)
   const reasoningPreview = liveReasoning && !open ? latestReasoningLine(liveReasoning.text) : ''
@@ -1263,7 +1276,7 @@ function WorkDetails({
     <>
       {streaming && !waiting ? <ThinkingOrb />
         : waiting ? <CirclePauseIcon size={16} aria-hidden="true" /> : null}
-      <span role={timeline.length === 0 && streaming ? 'status' : undefined}>{summary}</span>
+      <span role={!hasTimeline && streaming ? 'status' : undefined}>{summary}</span>
       {reasoningPreview && <span className="work-details-preview">{reasoningPreview}</span>}
       {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
       {output && <OutputCount output={output} />}
@@ -1273,7 +1286,7 @@ function WorkDetails({
     </>
   )
 
-  if (timeline.length === 0 && !liveReasoning) {
+  if (!hasTimeline && !liveReasoning) {
     return (
       <div className="work-details work-details-static">
         <div className="work-details-summary">{title}</div>
@@ -1286,7 +1299,7 @@ function WorkDetails({
       <button
         type="button"
         className="work-details-toggle"
-        onClick={() => setExpanded(!open)}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
       >
         {title}
@@ -1301,6 +1314,17 @@ function WorkDetails({
                 activity={entry.activity}
                 active={entry.activity.tools.some((tool) => tool.id === activeToolId)}
               />
+            )
+          }
+          if (entry.type === 'thought') {
+            return (
+              <div key={`thought:${entry.partIndex}`} className="work-details-thought flex min-w-0 flex-col gap-0.5 py-1" data-quote-content={`part-${entry.partIndex}:thought`}>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-subtle">
+                  <Brain size={12} aria-hidden="true" />
+                  {t('transcriptView.thoughtLabel')}
+                </span>
+                <WorkStatus part={entry.part} active={false} />
+              </div>
             )
           }
           const part = entry.part
