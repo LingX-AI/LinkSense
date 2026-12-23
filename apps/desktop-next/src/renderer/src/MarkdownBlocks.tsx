@@ -651,7 +651,7 @@ function MermaidDiagram({ source }: { source: string }) {
 
   if (error) {
     return (
-      <div className="mermaid-error" ref={containerRef as RefObject<HTMLDivElement>}>
+      <div className="mermaid-error" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
         <div className="mermaid-error-title">{t('markdown.renderError')}</div>
         <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')}>
           <pre>
@@ -663,7 +663,7 @@ function MermaidDiagram({ source }: { source: string }) {
   }
 
   return (
-    <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block" data-mermaid-overflow={overflowing ? '' : undefined}>
+    <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block" data-mermaid-overflow={overflowing ? '' : undefined} data-prose-source={source}>
       <div className="mermaid-inline-actions">
         {svg && overflowing && (
           <button
@@ -851,7 +851,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
   const [preview, setPreview] = useState(!codeOnly)
   const [figureRef, visible] = useOnceInView<HTMLElement>('400px')
   return (
-    <figure className="markdown-html-block" ref={figureRef as RefObject<HTMLElement>}>
+    <figure className="markdown-html-block" ref={figureRef as RefObject<HTMLElement>} data-prose-source={source}>
       {codeOnly && (
         <div className="markdown-html-actions">
           <button type="button" className="markdown-block-action" onClick={() => setPreview(value => !value)}>

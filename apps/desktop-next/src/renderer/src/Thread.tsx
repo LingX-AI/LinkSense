@@ -41,6 +41,7 @@ import { IconArrowDown, IconArrowUp } from './icons'
 import { ChevronDown, ChevronUp, ChevronsDown, ChevronsUp } from 'lucide-react'
 import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threadWindow'
 import { adjacentUserMessageIndex } from './threadNavigation'
+import { installAssistantProseCopy } from './proseClipboard'
 import './threadWindow.css'
 
 const ThreadMessage = memo(MessageItem)
@@ -168,6 +169,11 @@ export function Thread({
   const waitingLabel = pendingView?.status ?? t('transcript.waiting')
   const ref = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = ref.current
+    if (!visible || !root) return
+    return installAssistantProseCopy(root)
+  }, [visible])
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const rememberNode = useCallback((node: HTMLDivElement | null) => {
     const id = node?.dataset.messageId

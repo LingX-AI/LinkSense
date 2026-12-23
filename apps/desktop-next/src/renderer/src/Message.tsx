@@ -101,6 +101,7 @@ import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '
 import { devServerText, useDevServerStop, type StopDevServer } from './devServerPresentation'
 import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
+import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
 
 interface Props {
   message: Message
@@ -209,6 +210,7 @@ export function MessageItem({
 }: Props) {
   const { t } = useTranslation()
   const [actionsReady, setActionsReady] = useState(false)
+  const bodyRef = useRef<HTMLDivElement>(null)
   // Parts arrive by index and can be sparse for a moment.
   const parts = useMemo(() => message.parts.filter((p): p is Part => Boolean(p)), [message.parts])
   const streaming = message.status === 'streaming'
@@ -377,7 +379,7 @@ export function MessageItem({
       citations={citations}
     >
       <div className={`msg msg-assistant status-${message.status}`} onMouseEnter={() => setActionsReady(true)} onFocusCapture={() => setActionsReady(true)}>
-        <div className="msg-body">
+        <div className="msg-body" ref={bodyRef}>
         {showWorkStatus && (
           <WorkDetails
             message={message}
@@ -476,7 +478,11 @@ export function MessageItem({
             )}
             {(latest || actionsReady || revealActions || extraActions) && <div className="msg-actions">
               {copyableText && (
-                <CopyAction text={copyableText} label={t('chat.message.copyResponse')} />
+                <CopyAction
+                  text={copyableText}
+                  label={t('chat.message.copyResponse')}
+                  rich={() => assistantMessageClipboard(bodyRef.current)}
+                />
               )}
               {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
@@ -733,7 +739,11 @@ function InlineMessageEditor({
   )
 }
 
-function CopyAction({ text, label }: { text: string; label: string }) {
+function CopyAction({ text, label, rich }: {
+  text: string
+  label: string
+  rich?: () => { html: string; text: string } | null
+}) {
   const { t } = useTranslation()
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => {
@@ -743,7 +753,8 @@ function CopyAction({ text, label }: { text: string; label: string }) {
   }, [state])
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      const payload = rich?.()
+      if (!payload || !await writeProseClipboard(payload)) await navigator.clipboard.writeText(text)
       setState('copied')
     } catch {
       setState('failed')
@@ -845,7 +856,7 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, o
   const { t } = useTranslation()
   switch (part.type) {
     case 'text':
-      return <StreamingMarkdown text={part.text} live={live} contentId={contentId} />
+      return <StreamingMarkdown text={part.text} live={live} contentId={contentId} prose />
     case 'thought':
       return <WorkStatus part={part} active={live && active} contentId={contentId} />
     case 'tool_call':
@@ -892,23 +903,29 @@ const MarkdownFragment = memo(function MarkdownFragment({ text, partial = false 
   )
 })
 
-const MarkdownContent = memo(function MarkdownContent({ text, live, contentId }: {
+const MarkdownContent = memo(function MarkdownContent({ text, live, contentId, prose = false }: {
   text: string
   live: boolean
   contentId?: string
+  prose?: boolean
 }) {
   return (
-    <div className={`md${live ? ' md-live' : ''}`} data-quote-content={contentId}>
+    <div
+      className={`md${live ? ' md-live' : ''}`}
+      data-quote-content={contentId}
+      data-assistant-prose={prose ? '' : undefined}
+    >
       <MarkdownFragment text={text} />
     </div>
   )
 })
 
 /** Smooth bursty deltas and keep completed Markdown blocks out of the hot render region. */
-export function StreamingMarkdown({ text, live, contentId }: {
+export function StreamingMarkdown({ text, live, contentId, prose = false }: {
   text: string
   live: boolean
   contentId?: string
+  prose?: boolean
 }) {
   const initialText = initialStreamingText(text, live)
   const [frameText, setFrameText] = useState(initialText)
@@ -943,10 +960,10 @@ export function StreamingMarkdown({ text, live, contentId }: {
     [],
   )
 
-  if (!live) return <MarkdownContent text={text} live={false} contentId={contentId} />
+  if (!live) return <MarkdownContent text={text} live={false} contentId={contentId} prose={prose} />
   const { stable, tail } = splitStableStreamingText(frameText)
   return (
-    <div className="md md-live" data-quote-content={contentId}>
+    <div className="md md-live" data-quote-content={contentId} data-assistant-prose={prose ? '' : undefined}>
       <MarkdownFragment text={stable} />
       <MarkdownFragment text={tail} partial />
     </div>
