@@ -110,7 +110,7 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
           </li>
         })}
       </ol>}
-      {error && <p className="composer-hint is-error" role="alert">{error}</p>}
+      {error && <p className="composer-hint is-error m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="alert">{error}</p>}
     </section>
   )
 }

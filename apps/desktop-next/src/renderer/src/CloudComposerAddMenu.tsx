@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BookOpen, ChevronLeft, ChevronRight, Paperclip, Plus, Sparkles } from 'lucide-react'
 import { ResourceOptions } from './CloudResourcePicker'
+import { COMPOSER_PLUS_TRIGGER } from './ComposerInput'
 import type { CloudResource } from './cloudResources'
 
 interface Props {
@@ -37,7 +38,7 @@ export function CloudComposerAddMenu({
   }, [open, view])
 
   return (
-    <div className="menu composer-add">
+    <div className="menu composer-add -ms-[10px]">
       <Popover.Root
         open={open}
         onOpenChange={next => {
@@ -47,7 +48,7 @@ export function CloudComposerAddMenu({
       >
         <Popover.Trigger
           type="button"
-          className={`plus composer-add-trigger${open ? ' pill-open' : ''}`}
+          className={`${COMPOSER_PLUS_TRIGGER} composer-add-trigger${open ? ' pill-open' : ''}`}
           aria-label={t('chat.composer.addFilesAria')}
           disabled={disabled}
         >

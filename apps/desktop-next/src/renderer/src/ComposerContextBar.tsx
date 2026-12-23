@@ -23,7 +23,7 @@ export function ComposerContextBar({ agent, agentName, context, children, onPrep
           <AgentIcon agent={agent} />
         </span>
       )}
-      <div className="composer-location">{context}</div>
+      <div className="composer-location flex flex-wrap items-center justify-start gap-1.5 px-0.5">{context}</div>
       {children && (
         <div className="composer-context-options" onFocusCapture={onPrepare} onPointerDownCapture={onPrepare}>
           {children}

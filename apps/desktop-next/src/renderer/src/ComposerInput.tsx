@@ -203,9 +203,11 @@ export function ComposerAttachments({
   )
 }
 
+export const COMPOSER_PLUS_TRIGGER = 'plus flex-none w-[30px] h-[30px] mr-[3px] rounded-full inline-flex items-center justify-center text-muted enabled:hover:bg-hover enabled:hover:text-ink [&.pill-open]:bg-hover [&.pill-open]:text-ink disabled:opacity-55'
+
 export function ComposerAddMenu({
   className,
-  triggerClassName = 'plus',
+  triggerClassName = COMPOSER_PLUS_TRIGGER,
   disabled,
   allowFolder = true,
   commandPickerEnabled,

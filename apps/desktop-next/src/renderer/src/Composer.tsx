@@ -22,6 +22,7 @@ import {
 import {
   ComposerAddMenu,
   ComposerAttachments,
+  COMPOSER_PLUS_TRIGGER,
   ComposerTextInput,
   useComposerAttachments,
 } from './ComposerInput'
@@ -530,7 +531,7 @@ export function Composer({
     : null
 
   return (
-    <div className="composer-area" ref={areaRef}>
+    <div className="composer-area flex-none flex flex-col w-full max-w-[var(--column)] mx-auto px-[var(--workspace-gutter)] pb-3 gap-1.5 [container-name:composer-area] [container-type:inline-size]" ref={areaRef}>
       <QueuedMessages
         items={queuedMessages.map(item => ({
           id: item.id, text: item.text, attachmentCount: item.attachment_count, canRecall: true,
@@ -541,7 +542,7 @@ export function Composer({
       />
       <div
         ref={composerRef}
-        className={`composer${dragging ? ' dragging' : ''}`}
+        className={`composer flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${dragging ? ' dragging' : ''}`}
         {...dragHandlers}
       >
         <QuoteDrafts quotes={quotes} onChange={setQuotes} />
@@ -559,20 +560,20 @@ export function Composer({
         />
 
         {imageBlocked && (
-          <p className="composer-hint image-input-warning" id={imageErrorId} role="alert">
+          <p className="composer-hint image-input-warning m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" id={imageErrorId} role="alert">
             <IconWarning size={15} aria-hidden="true" />
             {t('modelCapabilities.removeImages')}
           </p>
         )}
-        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
+        {preparing && <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{t('composerFeedback.preparing')}</p>}
         {streaming && hasContent && !preparing && !imageBlocked && (
-          <p className="composer-hint" role="status">
+          <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">
             {unavailable ? t('start.wait') : sendLabel}
           </p>
         )}
         {hint && (
           <p
-            className={`composer-hint${connectionIssue || missingModel ? ' is-error' : ''}`}
+            className={`composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere] ${connectionIssue || missingModel ? ' is-error' : ''}`}
             role={connectionIssue || missingModel ? 'alert' : 'status'}
           >
             {hint}
@@ -589,11 +590,11 @@ export function Composer({
           </p>
         )}
 
-        <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
-          <div className="composer-group">
+        <div className="composer-row flex items-end justify-between gap-2 cursor-text" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
+          <div className="composer-group flex items-center gap-0.5 min-w-0">
             <ComposerAddMenu
-              className="composer-add"
-              triggerClassName="plus composer-add-trigger"
+              className="composer-add -ms-[10px]"
+              triggerClassName={`${COMPOSER_PLUS_TRIGGER} composer-add-trigger`}
               disabled={noAgent}
               commandPickerEnabled={commandPickerEnabled}
               onPickFiles={() => pickFiles()}
@@ -628,11 +629,11 @@ export function Composer({
               if (steerAvailable) submit('steer')
             }}
           />
-          <div className="composer-group">
+          <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
             {streaming && (
               <button
                 type="button"
-                className={`send stop${cancelling ? ' is-cancelling' : ''}`}
+                className={`send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop${cancelling ? ' is-cancelling' : ''}`}
                 onClick={onCancel}
                 disabled={cancelling}
                 aria-busy={cancelling}
@@ -650,7 +651,7 @@ export function Composer({
             {(!streaming || hasContent) && (
               <button
                 type="button"
-                className="send"
+                className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]"
                 disabled={!canSend}
                 aria-busy={submitting}
                 onClick={() => submit()}
@@ -667,7 +668,7 @@ export function Composer({
           </div>
         </div>
       </div>
-      {permissionStatus && <p className="composer-hint" role="status">{permissionStatus}</p>}
+      {permissionStatus && <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{permissionStatus}</p>}
       <ComposerContextBar
         agent={draft ? null : agent}
         agentName={preferredName ?? agents.find(item => item.id === agent)?.name}
@@ -721,7 +722,7 @@ export function Composer({
           <Menu
             align="end"
             plain
-            triggerClassName="composer-more"
+            triggerClassName="composer-more w-[30px] h-[30px] inline-flex items-center justify-center rounded-full text-subtle enabled:hover:text-ink enabled:hover:bg-hover [&.pill-open]:text-ink [&.pill-open]:bg-hover disabled:opacity-45"
             trigger={<IconMore size={16} />}
             entries={restEntries}
             disabled={configuring || streaming || submitting}

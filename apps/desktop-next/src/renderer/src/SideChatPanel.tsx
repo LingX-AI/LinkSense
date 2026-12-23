@@ -303,9 +303,9 @@ export function SideChatPanel({
           onRemove={removeAttachment}
           onDismissNotice={dismissNotice}
         />
-        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
-        <div className="composer-row" onMouseDown={event => focusComposerFromToolbar(event, input.current)}>
-          <div className="composer-group">
+        {preparing && <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{t('composerFeedback.preparing')}</p>}
+        <div className="composer-row flex items-end justify-between gap-2 cursor-text" onMouseDown={event => focusComposerFromToolbar(event, input.current)}>
+          <div className="composer-group flex items-center gap-0.5 min-w-0">
             <ComposerAddMenu
               className="side-chat-add"
               allowFolder={target.location === 'local'}
@@ -335,10 +335,10 @@ export function SideChatPanel({
             onPasteFiles={addFiles}
             guideShortcutEnabled={pending}
           />
-          <div className="composer-group">
-            {pending ? <button type="button" className="send stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
+          <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
+            {pending ? <button type="button" className="send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
               <Square size={14} aria-hidden="true" />
-            </button> : <button className="send" type="submit"
+            </button> : <button className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]" type="submit"
               disabled={preparing || (!question.trim() && attachments.length === 0)}
               aria-label={t('chat.composer.sendMessage')}>
               <ArrowUp size={16} aria-hidden="true" />

@@ -224,12 +224,12 @@ export function CloudComposer({
 
   const composer = (
     <form
-      className={`composer-area cloud-composer-area${dragging ? ' is-dragging' : ''}`}
+      className={`composer-area cloud-composer-area flex-none flex flex-col w-full max-w-[var(--column)] mx-auto px-[var(--workspace-gutter)] pb-3 gap-1.5 [container-name:composer-area] [container-type:inline-size] ${dragging ? ' is-dragging' : ''}`}
       onSubmit={formSubmit}
       {...dragHandlers}
     >
       {queue}
-      <div className={`composer cloud-composer${disabled ? ' is-disabled' : ''}${dragging ? ' dragging' : ''}`}>
+      <div className={`composer cloud-composer flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${disabled ? ' is-disabled opacity-[0.62]' : ''}${dragging ? ' dragging' : ''}`}>
         {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
           highlightName="linksense-draft-quotes-cloud" />}
         <BrowserAnnotations
@@ -241,7 +241,7 @@ export function CloudComposer({
         <CloudResourceChips {...resourceProps} />
         <input
           ref={fileInputRef}
-          className="cloud-file-input"
+          className="cloud-file-input hidden"
           type="file"
           multiple
           tabIndex={-1}
@@ -285,30 +285,30 @@ export function CloudComposer({
           </div>
         )}
         {disabledReason && (
-          <p id="cloud-composer-warning" className="composer-hint cloud-composer-warning" role="status">
+          <p id="cloud-composer-warning" className="composer-hint cloud-composer-warning m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">
             {disabledReason}
           </p>
         )}
         {modelRequired && (
-          <p className="composer-hint cloud-composer-warning" role="status">{t('workspace.noModel')}</p>
+          <p className="composer-hint cloud-composer-warning m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{t('workspace.noModel')}</p>
         )}
         {models?.error && models.error !== 'load' && (
-          <p className="composer-hint cloud-composer-warning is-error" role="alert">{t(`chat.model.${models.error}`)}</p>
+          <p className="composer-hint cloud-composer-warning is-error m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="alert">{t(`chat.model.${models.error}`)}</p>
         )}
         {unavailable && (
-          <p className="composer-hint cloud-composer-warning" role="status">
+          <p className="composer-hint cloud-composer-warning m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">
             {t(checking ? 'cloud.resources.checking' : 'cloud.resources.removeUnavailable')}
           </p>
         )}
         {fileError && (
-          <p className="composer-hint cloud-composer-warning is-error" role="alert">{t('start.pickFailed')}</p>
+          <p className="composer-hint cloud-composer-warning is-error m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="alert">{t('start.pickFailed')}</p>
         )}
-        {preparing && <p className="composer-hint" role="status">{t('composerFeedback.preparing')}</p>}
+        {preparing && <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{t('composerFeedback.preparing')}</p>}
         {busy && hasContent && !preparing && (
-          <p className="composer-hint" role="status">{waiting ? t('start.wait') : sendLabel}</p>
+          <p className="composer-hint m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">{waiting ? t('start.wait') : sendLabel}</p>
         )}
-        <div className="composer-row cloud-composer-footer" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
-          <div className="composer-group">
+        <div className="composer-row cloud-composer-footer flex items-end justify-between gap-2 cursor-text" onMouseDown={event => focusComposerFromToolbar(event, textareaRef.current)}>
+          <div className="composer-group flex items-center gap-0.5 min-w-0">
             <CloudComposerAddMenu
               disabled={disabled || submitting}
               resourceDisabled={disabled || !allowFiles || submitting}
@@ -341,11 +341,11 @@ export function CloudComposer({
             suggestion={suggestion && !value.trim() ? suggestion : null}
             onAcceptSuggestion={acceptSuggestion}
           />
-          <div className="composer-group">
+          <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
             {busy && (
               <button
                 type="button"
-                className={`send stop cloud-stop${cancelling ? ' is-cancelling' : ''}`}
+                className={`send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop cloud-stop${cancelling ? ' is-cancelling' : ''}`}
                 aria-busy={cancelling}
                 aria-keyshortcuts="Escape"
                 aria-label={t(cancelling ? 'chat.composer.stoppingResponseAria' : 'cloud.composer.stopAria')}
@@ -362,7 +362,7 @@ export function CloudComposer({
             {(!busy || hasContent) && (
               <button
                 type="submit"
-                className="send cloud-send"
+                className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] cloud-send"
                 aria-busy={submitting}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
                 disabled={!canSend}

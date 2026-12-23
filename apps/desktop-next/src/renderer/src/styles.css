@@ -4110,37 +4110,6 @@ body.workbench-resize-active * {
 
 /* Composer */
 
-.composer-area,
-.cloud-composer-area {
-  flex: none;
-  width: 100%;
-  max-width: var(--column);
-  margin: 0 auto;
-  padding: 0 var(--workspace-gutter) 12px;
-  gap: 6px;
-  container-name: composer-area;
-  container-type: inline-size;
-}
-.composer-area {
-  display: flex;
-  flex-direction: column;
-}
-.composer-location {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 0 2px;
-}
-.cloud-draft-agent {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding-inline: 6px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
 .task-agent-picker .pill-label {
   max-width: min(150px, 35cqi);
 }
@@ -4256,94 +4225,25 @@ body.workbench-resize-active * {
   margin: 4px;
 }
 
-.composer {
-  display: flex;
-  flex-direction: column;
-}
-.composer,
-.cloud-composer {
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--composer-border);
-  border-radius: 16px;
-  background: var(--bg-composer);
-  box-shadow: 0 2px 4px rgb(17 19 20 / 3%), 0 8px 24px rgb(17 19 20 / 4%);
-}
 .chat-view.is-draft :is(.composer, .cloud-composer) {
   padding: 12px 14px;
   border-radius: 18px;
   box-shadow: 0 20px 54px -24px rgb(31 73 176 / 22%), 0 2px 6px rgb(30 66 140 / 4%);
 }
-.composer-disabled {
-  opacity: 0.6;
-}
-.composer-row {
-  cursor: text;
-}
-.composer-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-.composer-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
 .composer-group:first-child,
 .composer-group > .menu:not(.permission-menu, .model-picker) {
   flex-shrink: 0;
 }
-.composer-row .composer-add { margin-inline-start: -10px; }
 .permission-menu .pill {
   max-width: min(172px, 31cqi);
 }
-.composer-group:last-child {
-  margin-left: auto;
-  min-width: 0;
-}
 .composer-location .project-picker {
   max-width: min(280px, 52cqi);
-}
-.composer-hint {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 .composer-hint.is-error {
   color: var(--danger);
 }
 
-.send, .cloud-send {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  margin-left: 3px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--accent-fg);
-  transition:
-    opacity 0.12s,
-    transform 0.12s,
-    background 0.12s;
-}
-.send:hover:not(:disabled), .cloud-send:hover:not(:disabled) {
-  opacity: 0.85;
-}
-.send:disabled, .cloud-send:disabled {
-  background: var(--border);
-  color: var(--text-tertiary);
-}
-.send.stop {
-  background: var(--accent);
-}
 .send.stop.is-cancelling svg {
   animation: stop-pulse 0.8s ease-in-out infinite;
 }
@@ -5032,42 +4932,6 @@ body.workbench-resize-active * {
   opacity: 0.45;
 }
 
-.plus {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  margin-right: 3px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-}
-.plus:hover:not(:disabled),
-.plus.pill-open {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.plus:disabled {
-  opacity: 0.55;
-}
-.composer-more {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  color: var(--text-tertiary);
-}
-.composer-more:hover:not(:disabled),
-.composer-more.pill-open {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-.composer-more:disabled {
-  opacity: 0.45;
-}
 
 /* Attachments on sent messages */
 
@@ -5926,12 +5790,6 @@ body.workbench-resize-active * {
   gap: 8px;
   color: var(--text-tertiary);
   font-size: 13px;
-}
-.cloud-composer.is-disabled {
-  opacity: 0.62;
-}
-.cloud-file-input {
-  display: none;
 }
 .cloud-composer-attachment-name {
   min-width: 0;

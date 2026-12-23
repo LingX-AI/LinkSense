@@ -1713,7 +1713,7 @@ export function CloudWorkspace({
                     sessionContext={selectedId === null && !detailLoading && !sending ? (
                       <>
                         {locationPicker}
-                        <span className="cloud-draft-agent">
+                        <span className="cloud-draft-agent inline-flex items-center gap-[5px] px-1.5 text-muted text-[13px]">
                           <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                         </span>
                       </>
