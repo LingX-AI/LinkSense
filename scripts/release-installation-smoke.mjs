@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { readFileSync, statfsSync } from "node:fs"
 import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
@@ -26,6 +26,22 @@ export async function readSystemCaBundle(paths = process.env.SSL_CERT_FILE
     try { return await readFile(file) } catch (error) { if (error.code !== "ENOENT") throw error }
   }
   throw new Error("No system CA bundle found; set SSL_CERT_FILE to the trusted system bundle")
+}
+
+export async function createSmokeCertificates({ directory, certificate, privateKey, caBundle }) {
+  // OpenSSL 4 rejects a self-signed leaf as a trust anchor in curl, so sign a
+  // dedicated server certificate with a temporary CA and trust only that CA.
+  const caKey = path.join(directory, "ca-key.pem")
+  const caCert = path.join(directory, "ca.pem")
+  const csr = path.join(directory, "server.csr")
+  const extensions = path.join(directory, "server-extensions.cnf")
+  const openssl = args => execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] })
+  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=LinkSense Smoke Test CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", caKey, "-out", caCert])
+  openssl(["req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", privateKey, "-out", csr])
+  await writeFile(extensions, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+  openssl(["x509", "-req", "-in", csr, "-CA", caCert, "-CAkey", caKey, "-CAcreateserial", "-days", "2", "-extfile", extensions, "-out", certificate])
+  await chmod(privateKey, 0o600)
+  await writeFile(caBundle, Buffer.concat([await readSystemCaBundle(), Buffer.from("\n"), await readFile(caCert)]))
 }
 
 export function administratorId(response) {
@@ -176,6 +192,26 @@ export function assertPreserved(before, after) {
   for (const [key, value] of Object.entries(before.resources ?? {})) assert.equal(after.resources[key], value, `Installed resource setting changed: ${key}`)
 }
 
+export function verifyDefaultWorldEnvironment(env) {
+  assert.equal(env.WORKFLOW_POSTGRES_MANAGED, "true", "Fresh install and upgrade must enable the managed World by default")
+  assert.ok(env.WORKFLOW_POSTGRES_PASSWORD, "Managed World password must be generated in .env")
+  assert.ok(env.WORKFLOW_POSTGRES_URL, "Managed World URL must be generated in .env")
+  assert.ok(env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS, "Managed World encryption keys must be generated in .env")
+}
+
+export async function ensureInstalledAgentPackage(request, token, harness, { timeoutMs = 15 * 60_000, intervalMs = 1000 } = {}) {
+  const expires = performance.now() + timeoutMs
+  for (let start = true; ; start = false) {
+    const progress = await request("/admin/ai-harness-settings/prepare", {
+      method: "POST", token, body: { harness, start },
+    })
+    if (progress.status === "ready") return
+    assert.equal(progress.status, "preparing", "Agent package preparation failed")
+    assert.ok(performance.now() < expires, "Agent package preparation timed out")
+    await delay(intervalMs)
+  }
+}
+
 export function requireProbeCompletion(output, expectedUserId) {
   const lines = output.split(/\r?\n/u)
   const identities = lines.filter(line => line.startsWith("Administrator SHA256 "))
@@ -240,18 +276,12 @@ export async function configureInstalledHarness(request, token, harness, bootstr
   assert.ok(current, "The installed API does not expose Agent settings")
   const setup = bootstrap.initial_setup_required === true
   const selectionRequired = bootstrap.default_ai_harness_selection_required === true
-  if (requireSetup) assert.ok(setup && selectionRequired, "Fresh administrator setup must require an Agent selection")
+  if (requireSetup) {
+    assert.ok(setup, "Fresh administrator setup must still require model configuration")
+    assert.equal(bootstrap.ai_harness, "codex", "Fresh installation must default to the durable Codex harness")
+  }
   if (setup || selectionRequired || current !== harness) {
-    const expires = performance.now() + 15 * 60_000
-    for (let start = true; ; start = false) {
-      const progress = await request("/admin/ai-harness-settings/prepare", {
-        method: "POST", token, body: { harness, start },
-      })
-      if (progress.status === "ready") break
-      assert.equal(progress.status, "preparing", "Agent package preparation failed")
-      assert.ok(performance.now() < expires, "Agent package preparation timed out")
-      await delay(1000)
-    }
+    await ensureInstalledAgentPackage(request, token, harness)
     const saved = await request("/admin/ai-harness-settings", { method: "PUT", token, body: { harness } })
     assert.equal(saved.selected, harness, "Administrator Agent selection was not retained")
     assert.equal(saved.selection_required, false, "Administrator Agent selection is still required")
@@ -451,6 +481,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
   const certificate = path.join(directory, "certificate.pem")
   const privateKey = path.join(directory, "private-key.pem")
   const caBundle = path.join(directory, "ca-bundle.pem")
+  // Place the model fixture script inside the smoke directory (under TMPDIR) so
+  // both local dockerd and nested Docker daemons resolve the same bind source.
+  const fixtureScript = path.join(directory, "installed-harness-model.mjs")
+  await writeFile(fixtureScript, await readFile(path.join(root, "scripts/fixtures/installed-harness-model.mjs")), { mode: 0o644 })
   const secrets = new Set([installDirectory])
   const assetServers = []
   let ownsInstallation = false
@@ -571,7 +605,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     requireProbeCompletion(output, fixture.userId)
   }
   async function verifyInstallation(manifest, {
-    cpuMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict", harness = selectedHarness, allowPendingSetup = false,
+    cpuMode = process.env.LINKSENSE_CPU_QUOTA_MODE ?? "strict", harness = selectedHarness, allowPendingSetup = false, defaultWorld = true,
   } = {}) {
     const state = await readInstalled("install-state.env")
     const env = await readInstalled(".env")
@@ -588,6 +622,9 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       await delay(2000)
     }
     verifyInstalledContainers(containers, manifest, edition, harness)
+    if (defaultWorld && (await readFile(path.join(installDirectory, "compose.common.yml"), "utf8")).split("\n").includes("  world-init:")) {
+      verifyDefaultWorldEnvironment(env)
+    }
     if (manifest.RESOURCE_HOST_ADAPTATION_FORMAT === "1") {
       assert.equal(env.LINKSENSE_CPU_QUOTA_MODE, cpuMode)
       verifyInstalledResources(containers, env)
@@ -624,7 +661,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     const id = await docker(["run", "--detach", "--pull", "never", "--name", name,
       "--read-only", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
       "--network", env.LINKSENSE_INTERNAL_NETWORK, "--network", env.LINKSENSE_WORKER_EGRESS_NETWORK,
-      "--mount", `type=bind,source=${path.join(root, "scripts/fixtures/installed-harness-model.mjs")},target=/tmp/model.mjs,readonly`,
+      "--mount", `type=bind,source=${fixtureScript},target=/tmp/model.mjs,readonly`,
       "--env", "LINKSENSE_FIXTURE_ID", "--env", "LINKSENSE_FIXTURE_KEY",
       "--entrypoint", "node", previous.IMAGE_LINKSENSE_API, "/tmp/model.mjs"],
     { env: { LINKSENSE_FIXTURE_ID: fixture.id, LINKSENSE_FIXTURE_KEY: key } })
@@ -637,9 +674,22 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await delay(250)
       }
       const token = await verifyAccount(fixture)
+      const alreadySelected = bootstrap.initial_setup_required !== true &&
+        bootstrap.default_ai_harness_selection_required !== true &&
+        bootstrapHarness(bootstrap) === harness
       const setup = await configureInstalledHarness(request, token, harness, bootstrap, {
         requireSetup: fresh && manifest.RESOURCE_AI_HARNESS_FORMAT !== "1",
       })
+      // Startup initialization persists the Codex default without preparing its
+      // package synchronously; ensure the package is ready before sending turns.
+      if (alreadySelected) await ensureInstalledAgentPackage(request, token, harness)
+      let durableStatus = null
+      for (let attempt = 0; attempt < 60; attempt++) {
+        durableStatus = (await request("/admin/health", { token }))?.runner_metadata?.durable_harness?.status ?? null
+        if (durableStatus === "ready") break
+        await delay(2000)
+      }
+      assert.equal(durableStatus, "ready", "durable_harness must report ready on the installed release")
       const { revision } = await request("/admin/model-provider-settings", { token })
       const saved = await request("/admin/model-provider-settings", {
         method: "PUT", token,
@@ -729,9 +779,7 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
     report.version = manifest.RELEASE_VERSION
     report.runtimeSourceSha = manifest.RELEASE_GIT_COMMIT
     report.images = Object.fromEntries(Object.entries(manifest).filter(([key]) => /^IMAGE_(?!.*_DIGEST$)/u.test(key)))
-    await run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", privateKey, "-out", certificate], { quiet: true })
-    await chmod(privateKey, 0o600)
-    await writeFile(caBundle, Buffer.concat([await readSystemCaBundle(), Buffer.from("\n"), await readFile(certificate)]))
+    await createSmokeCertificates({ directory, certificate, privateKey, caBundle })
     const base = await serveAssets(assetDirectory)
     const socket = process.env.DOCKER_HOST ?? await docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
     assert.ok(socket.startsWith("unix://"), "Installation tests require a local Unix socket")
@@ -946,7 +994,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
             await entry("upgrade")
           }
           await collectTimings("upgrade-from-published", "upgrade")
-          await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true })
+          // An older installed CLI runs its bundled bin/upgrade.sh, which rewrites
+          // .env with the legacy template; the newly installed CLI converges the
+          // managed World on the following restart/start.
+          await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true, defaultWorld: !useInstalledUpgrade })
           assertPreserved(legacyBefore, await snapshot())
           const token = await verifyAccount(legacy)
           await runtimeProbe(legacy, "verify")
@@ -981,11 +1032,10 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
       }
       await upgrade()
       if (useInstalledUpgrade) {
-        await step("start the upgraded release without World settings", async () => {
-          const env = await readInstalled(".env")
-          assert.ok(!env.WORKFLOW_POSTGRES_URL && !env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS)
+        await step("start the upgraded release with default World settings", async () => {
           await run(installedCli, ["stop"], { env: environment, timeout: 300000 })
           await run(installedCli, ["start"], { env: environment, timeout: 600000 })
+          verifyDefaultWorldEnvironment(await readInstalled(".env"))
           await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true })
           assertPreserved(legacyBefore, await snapshot())
           await verifyAccount(legacy)
