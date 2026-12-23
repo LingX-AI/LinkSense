@@ -189,7 +189,9 @@ pub fn from_tool(part: &Part) -> Vec<Part> {
                 .collect()
         } else if let Some(tool @ ("Write" | "Edit")) = meta
             .as_ref()
-            .and_then(|m| m["claudeCode"]["toolName"].as_str())
+            .and_then(|m| m.get("claudeCode"))
+            .and_then(|value| value.get("toolName"))
+            .and_then(Value::as_str)
         {
             // Official Claude tool identity plus successful result, not its display title.
             raw_input
@@ -316,6 +318,29 @@ mod tests {
             serde_json::to_value(&unrelated[2]).unwrap()["data"]["files"][0],
             json!({"path":"file.md","operation":"update"})
         );
+    }
+
+    #[test]
+    fn non_claude_meta_without_claude_code_does_not_panic() {
+        for part in [
+            call(json!({
+                "_meta":{"source":"ai-sdk"},
+                "raw_input":{"path":"report.md","content":"# Report"},
+                "raw_output":{"ok":true}
+            })),
+            call(json!({"_meta":{"claudeCode":null}})),
+            call(json!({"_meta":{"claudeCode":{}}})),
+            call(json!({"_meta":{"claudeCode":"Edit"}})),
+        ] {
+            let mut parts = vec![part];
+            enrich(&mut parts);
+            assert_eq!(parts.len(), 1);
+        }
+        assert!(!from_tool(&call(json!({
+            "_meta":{"aiSdk":{"tool":"writeFile"}},
+            "content":[{"type":"diff","path":"report.md","newText":"# Report"}]
+        })))
+        .is_empty());
     }
 
     #[test]
