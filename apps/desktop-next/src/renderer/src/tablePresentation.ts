@@ -12,9 +12,14 @@ export function tableRowsFromElement(table: HTMLTableElement | null): string[][]
   )
 }
 
+/** Neutralize spreadsheet formula prefixes while keeping signed numbers numeric. */
+function spreadsheetSafeCell(value: string): string {
+  return /^[=@]/u.test(value) || /^[+-](?!\d)/u.test(value) ? `'${value}` : value
+}
+
 /** Tab-separated rows paste cleanly into spreadsheets from the clipboard. */
 export function tableClipboardText(rows: MarkdownTableRows): string {
-  return rows.map(row => row.join('\t')).join('\n')
+  return rows.map(row => row.map(spreadsheetSafeCell).join('\t')).join('\n')
 }
 
 function htmlEscape(value: string): string {
@@ -38,7 +43,8 @@ export function tableClipboardHtml(rows: MarkdownTableRows): string {
 }
 
 function csvCell(value: string): string {
-  return /[",\r\n]/u.test(value) ? `"${value.replace(/"/gu, '""')}"` : value
+  const safe = spreadsheetSafeCell(value)
+  return /[",\r\n]/u.test(safe) ? `"${safe.replace(/"/gu, '""')}"` : safe
 }
 
 /** RFC 4180-style CSV for downloading a rendered table. */

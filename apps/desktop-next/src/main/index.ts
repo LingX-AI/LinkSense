@@ -66,6 +66,7 @@ import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
 import { saveMarkdownFile } from './save-markdown'
 import { saveTableFile } from './save-table'
+import { isTrustedRendererUrl, shouldAllowMainFrameNavigation } from './renderer-navigation'
 import { LocalApprovalRegistry } from './local-approval-registry'
 import { approvalResponseSchema, type ApprovalDelivery, type LocalApprovalKind } from '../shared/local-approval'
 import { CodexHostClient } from './codex-host'
@@ -553,9 +554,10 @@ function grantFromHistory(result: unknown): void {
   }
 }
 
-// Desktop IPC is restricted to the application main frame. Previews are untrusted.
+// Desktop IPC is restricted to the application main frame and trusted renderer URL. Previews are untrusted.
 function assertBrowserSender(event: Electron.IpcMainInvokeEvent) {
-  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame)
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+    !isTrustedRendererUrl(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL))
     throw new Error('Untrusted browser controller')
 }
 
@@ -953,6 +955,14 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     browser.open(url)
     return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (win && !win.isDestroyed() && shouldAllowMainFrameNavigation(win.webContents.getURL(), url)) return
+    event.preventDefault()
+    if (/^https?:\/\//i.test(url)) browser.open(url)
+  })
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!isTrustedRendererUrl(url, process.env.ELECTRON_RENDERER_URL)) event.preventDefault()
   })
   win.webContents.on('before-input-event', (event, input) => {
     if (browser.shortcut(input)) event.preventDefault()

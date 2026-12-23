@@ -44,6 +44,8 @@ export async function copyResponseToFile(
     if (total === 0) throw new Error('LinkSense returned an empty file')
   } catch (error) {
     await reader.cancel().catch(() => undefined)
+    // Windows refuses to unlink a file that still has an open handle.
+    await handle.close().catch(() => undefined)
     await rm(destination, { force: true }).catch(() => undefined)
     throw error
   } finally {

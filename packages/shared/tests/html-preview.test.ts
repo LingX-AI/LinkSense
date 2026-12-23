@@ -14,6 +14,9 @@ describe("HTML preview contracts", () => {
   it("keeps scripts enabled within the existing opaque-origin boundary and authenticates shell initialization", () => {
     expect(interactiveHtmlPreviewSandbox.split(" ")).toContain("allow-scripts");
     expect(interactiveHtmlPreviewSandbox.split(" ")).not.toContain("allow-same-origin");
+    for (const token of interactiveHtmlPreviewSandbox.split(" ")) {
+      expect(token).not.toMatch(/^allow-top-navigation/u);
+    }
     expect(htmlPreviewShellDocument).toContain("event.source !== parent");
     expect(htmlPreviewShellDocument).toContain("event.origin !== window.location.origin");
     expect(htmlPreviewShellDocument).toContain("message.previewId !== previewId");
