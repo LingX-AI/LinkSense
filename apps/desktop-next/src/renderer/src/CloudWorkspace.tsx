@@ -99,6 +99,7 @@ import {
 import {
   applyCloudEvent,
   cloudContextCompacting,
+  cloudEventNeedsAuthoritativeRefresh,
   cloudOutputByMessage,
   cloudOutputByTurn,
   cloudSteerTarget,
@@ -285,6 +286,7 @@ export function CloudWorkspace({
   const streamCursor = useRef<string | null>(null)
   const terminalTimer = useRef<number | null>(null)
   const attentionTimer = useRef<number | null>(null)
+  const authoritativeTimer = useRef<number | null>(null)
   const pendingEvents = useRef<ConversationEvent[]>([])
   const eventFrame = useRef<number | null>(null)
   const rememberedViews = useRef(new Map<string, CloudTaskView>())
@@ -555,6 +557,10 @@ export function CloudWorkspace({
 
   const scheduleTerminalRefresh = useCallback(
     (conversationId: string) => {
+      if (authoritativeTimer.current !== null) {
+        window.clearTimeout(authoritativeTimer.current)
+        authoritativeTimer.current = null
+      }
       if (terminalTimer.current !== null) window.clearTimeout(terminalTimer.current)
       terminalTimer.current = window.setTimeout(() => {
         terminalTimer.current = null
@@ -576,6 +582,18 @@ export function CloudWorkspace({
       }, 220)
     },
     [nextStepSuggestion.request, refreshDetail, refreshList],
+  )
+
+  const scheduleAuthoritativeRefresh = useCallback(
+    (conversationId: string) => {
+      if (authoritativeTimer.current !== null) window.clearTimeout(authoritativeTimer.current)
+      authoritativeTimer.current = window.setTimeout(() => {
+        authoritativeTimer.current = null
+        if (selectedRef.current !== conversationId) return
+        void refreshDetail(conversationId, true).catch(() => undefined)
+      }, 0)
+    },
+    [refreshDetail],
   )
 
   const scheduleAttentionRefresh = useCallback(
@@ -600,7 +618,9 @@ export function CloudWorkspace({
     let next = transcriptRef.current
     let terminal = false
     let attention = false
+    let authoritative = false
     for (const event of events) {
+      if (cloudEventNeedsAuthoritativeRefresh(next, event)) authoritative = true
       next = applyCloudEvent(next, event)
       if (event.event_type === 'conversation.title.updated') {
         const payload = event.payload as { title?: unknown }
@@ -623,11 +643,14 @@ export function CloudWorkspace({
     if (terminal) {
       if (next.status) updateSummary(conversationId, { execution_status: next.status })
       scheduleTerminalRefresh(conversationId)
+    } else if (authoritative) {
+      scheduleAuthoritativeRefresh(conversationId)
     }
     if (attention && !terminal) scheduleAttentionRefresh(conversationId)
   }, [
     commitTranscript,
     scheduleAttentionRefresh,
+    scheduleAuthoritativeRefresh,
     scheduleTerminalRefresh,
     updateSummary,
   ])
@@ -664,6 +687,7 @@ export function CloudWorkspace({
       if (eventFrame.current !== null) window.cancelAnimationFrame(eventFrame.current)
       if (terminalTimer.current !== null) window.clearTimeout(terminalTimer.current)
       if (attentionTimer.current !== null) window.clearTimeout(attentionTimer.current)
+      if (authoritativeTimer.current !== null) window.clearTimeout(authoritativeTimer.current)
       void window.linksense.linksenseCloudStopEvents().catch(() => undefined)
     }
   }, [])
@@ -980,6 +1004,10 @@ export function CloudWorkspace({
     if (attentionTimer.current !== null) {
       window.clearTimeout(attentionTimer.current)
       attentionTimer.current = null
+    }
+    if (authoritativeTimer.current !== null) {
+      window.clearTimeout(authoritativeTimer.current)
+      authoritativeTimer.current = null
     }
     submittingTurn.current = true
     setSending(true)

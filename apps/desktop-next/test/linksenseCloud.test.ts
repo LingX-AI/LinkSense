@@ -4,7 +4,7 @@ import test from 'node:test'
 import type { ConversationEvent } from '@linksense/shared'
 
 import { linkSenseAccountScope, type LinkSenseAuthClient } from '../src/main/linksense-auth.ts'
-import { cloudSendInputSchema, LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
+import { CLOUD_TURN_OPERATION_TIMEOUT_MS, cloudSendInputSchema, LinkSenseCloudClient } from '../src/main/linksense-cloud.ts'
 
 const conversationId = '00000000-0000-4000-8000-000000000501'
 const ownerId = '00000000-0000-4000-8000-000000000502'
@@ -512,6 +512,12 @@ test('desktop submissions require the active account scope, typed identifiers an
   assert.equal(cloudSendInputSchema.safeParse({ ...scoped, knowledgeBaseIds: ['other'] }).success, false)
   assert.equal(cloudSendInputSchema.safeParse({ ...scoped, priorityCapabilityIds: [messageId, messageId] }).success, false)
   assert.equal(cloudSendInputSchema.safeParse({ ...scoped, origin: 'other' }).success, false)
+})
+
+test('cloud turn operations wait longer than the durable API runner wait limit', () => {
+  // apps/api/src/adapters/runner.ts waits up to 60s for durable start/steer
+  // operations; the desktop request budget must cover that plus response time.
+  assert.ok(CLOUD_TURN_OPERATION_TIMEOUT_MS > 60_000)
 })
 
 test('cloud steering targets only the running turn and validates its receipt without starting a turn', async () => {

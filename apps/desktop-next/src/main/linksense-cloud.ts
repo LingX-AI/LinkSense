@@ -53,6 +53,10 @@ import {
 } from './linksense-auth.ts'
 
 const JSON_LIMIT = 16 * 1024 * 1024
+// Durable harness starts and steers can wait up to the API runner wait limit
+// (60s) while a Worker cold-starts or resumes. Keep the client budget above
+// that so an accepted operation is not reported as failed early.
+export const CLOUD_TURN_OPERATION_TIMEOUT_MS = 75_000
 const SSE_LIMIT = 4 * 1024 * 1024
 const SIDE_CHAT_FILE_LIMIT = 200 * 1024 * 1024
 const UUID = z.uuid()
@@ -644,7 +648,7 @@ export class LinkSenseCloudClient {
             ? { idempotency_key: options.idempotencyKey }
             : {}),
         }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(CLOUD_TURN_OPERATION_TIMEOUT_MS),
       },
       options.accountScope,
     )
@@ -665,7 +669,7 @@ export class LinkSenseCloudClient {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text, idempotency_key: idempotencyKey }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(CLOUD_TURN_OPERATION_TIMEOUT_MS),
       },
       accountScope,
     )
@@ -703,7 +707,7 @@ export class LinkSenseCloudClient {
     const path = action === 'recall' ? 'restore-input' : 'start'
     const response = await this.auth.authorizedRequest(
       `/api/v1/conversations/${conversationId}/pending-requests/${pendingId}/${path}`,
-      { method: 'POST', signal: AbortSignal.timeout(30_000) },
+      { method: 'POST', signal: AbortSignal.timeout(CLOUD_TURN_OPERATION_TIMEOUT_MS) },
       accountScope,
     )
     if (!response.ok) throw new Error(errorMessage(response.status, await readError(response)))

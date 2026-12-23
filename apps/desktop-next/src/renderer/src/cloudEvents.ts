@@ -988,6 +988,24 @@ export function applyCloudEvent(
   return transcript
 }
 
+/**
+ * Durable harnesses can retract a streamed draft and replace it with an
+ * authoritative `conversation.message.completed` row that has a new message id
+ * and no inline text. Detect that case so the workspace reloads the persisted
+ * message instead of keeping the stale draft.
+ */
+export function cloudEventNeedsAuthoritativeRefresh(
+  transcript: CloudTranscript,
+  event: ConversationEvent,
+): boolean {
+  if (event.event_type !== 'conversation.message.completed') return false
+  if (transcript.conversationId && transcript.conversationId !== event.conversation_id) return false
+  const payload = payloadRecord(event as unknown as EventRecord)
+  if (payload.role !== 'assistant') return false
+  const messageId = typeof payload.message_id === 'string' ? payload.message_id : null
+  return messageId !== null && !transcript.messages.some(message => message.id === messageId)
+}
+
 export function isCloudTerminalEvent(event: ConversationEvent): boolean {
   if (
     event.event_type === 'conversation.completed' ||

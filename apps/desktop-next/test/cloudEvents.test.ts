@@ -9,6 +9,7 @@ import {
   type CloudTranscript,
   applyCloudEvent,
   cloudContextCompacting,
+  cloudEventNeedsAuthoritativeRefresh,
   cloudOutputByMessage,
   cloudOutputByTurn,
   cloudSteerTarget,
@@ -742,6 +743,70 @@ test('an interrupted cloud turn with no answer keeps its completed edits after r
   assert.equal(previous.messages[2]?.id, messageId)
   assert.equal(previous.messages[3]?.status, 'streaming')
   assert.deepEqual(changedFiles(previous.messages[3]), [])
+})
+
+test('durable completion with a new authoritative message id replaces a retracted live draft on refresh', () => {
+  const detail = runningDetail()
+  let view = transcriptFromCloud(detail)
+  view = applyCloudEvent(view, deltaEvent('draft text that will be retracted'))
+  const draft = view.messages.find(message => message.role === 'assistant')
+  assert.equal(draft?.status, 'streaming')
+  const authoritativeId = '00000000-0000-4000-8000-000000000017'
+  const completed: ConversationEvent = {
+    ...eventBase,
+    event_type: 'conversation.message.completed',
+    sequence_no: 5,
+    sse_event_id: conversationId + ':5',
+    payload: { schema_version: 1, message_id: authoritativeId, role: 'assistant', item_id: turnId },
+  }
+  assert.equal(cloudEventNeedsAuthoritativeRefresh(view, completed), true)
+  // The completed event deliberately carries no text: it requests an
+  // authoritative reload instead of guessing from the draft.
+  assert.equal(applyCloudEvent(view, completed), view)
+  const withFinal: LinkSenseCloudDetail = {
+    ...detail,
+    conversation: { ...detail.conversation, execution_status: 'completed', last_turn_status: 'completed' },
+    turns: [{ ...detail.turns[0], status: 'completed', completed_at: '2026-12-10T12:00:00.000Z' }],
+    messages: [
+      ...detail.messages,
+      {
+        ...detail.messages[0],
+        id: authoritativeId,
+        sequence_no: 2,
+        role: 'assistant',
+        content_text: 'final authoritative answer',
+      },
+    ],
+  }
+  const refreshed = transcriptFromCloud(withFinal, view)
+  assert.deepEqual(
+    refreshed.messages.filter(message => message.role === 'assistant').map(message => ({
+      id: message.id,
+      status: message.status,
+      text: message.parts.filter(part => part.type === 'text').map(part => part.text).join(''),
+    })),
+    [{ id: authoritativeId, status: 'done', text: 'final authoritative answer' }],
+  )
+  const existingCompletion: ConversationEvent = {
+    ...completed,
+    payload: { schema_version: 1, message_id: answerId, role: 'assistant', item_id: turnId },
+  }
+  const withExisting: LinkSenseCloudDetail = {
+    ...detail,
+    messages: [
+      ...detail.messages,
+      { ...detail.messages[0], id: answerId, sequence_no: 2, role: 'assistant', content_text: 'Persisted' },
+    ],
+  }
+  const existingView = transcriptFromCloud(withExisting)
+  assert.equal(cloudEventNeedsAuthoritativeRefresh(existingView, existingCompletion), false)
+  const completedView = applyCloudEvent(existingView, existingCompletion)
+  assert.equal(completedView.messages.find(message => message.id === answerId)?.status, 'done')
+  assert.equal(cloudEventNeedsAuthoritativeRefresh(completedView, existingCompletion), false)
+  assert.equal(cloudEventNeedsAuthoritativeRefresh(view, {
+    ...completed,
+    payload: { schema_version: 1, message_id: 'steer-user-message', role: 'user', usage_type: 'steer_current_turn' },
+  }), false)
 })
 
 test('a live edit after an answer item finishes remains in the same active turn', () => {
