@@ -164,8 +164,7 @@ export function ProviderModelCatalog({
             </button>
           )}
           {available.length > 0 && (
-            <button type="button" className="icon-btn" onClick={onRefresh} disabled={invalid}
-              title={t('modelDiscovery.refresh')} aria-label={t('modelDiscovery.refresh')}>
+            <button type="button" className="icon-btn" onClick={onRefresh} disabled={invalid} aria-label={t('modelDiscovery.refresh')}>
               <RefreshCwIcon size={14} aria-hidden="true" />
             </button>
           )}

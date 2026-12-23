@@ -149,10 +149,9 @@ const PARTIAL_PRE = ({ children }: { children?: ReactNode }) => <pre>{children}<
 // Syntax highlighting and diagram generation wait until the block is stable.
 const partialMarkdown = { ...markdownComponents, pre: PARTIAL_PRE }
 
-function ResultFile({ name, fileName, title, size, onOpen }: {
+function ResultFile({ name, fileName, size, onOpen }: {
   name: string
   fileName: string
-  title: string
   size?: number
   onOpen: () => void
 }) {
@@ -162,7 +161,6 @@ function ResultFile({ name, fileName, title, size, onOpen }: {
     <button
       className="artifact-chip"
       type="button"
-      title={title}
       aria-label={name}
       onClick={onOpen}
     >
@@ -224,7 +222,6 @@ export function MessageItem({
       <button
         type="button"
         className="knowledge-citation-badge"
-        title={`${citation.summary.knowledge_base_name} · ${citation.summary.document_name}`}
         onClick={() => onOpenCitation?.(citation)}
       >
         {number}
@@ -282,7 +279,7 @@ export function MessageItem({
                 {files.length > 0 && (
                   <div className="attach-files">
                     {files.map(p => (
-                      <span key={p.path} className="attach-chip" title={p.path}>
+                      <span key={p.path} className="attach-chip">
                         <PreviewFileIcon name={p.name} />
                         <span>{p.name}</span>
                       </span>
@@ -296,7 +293,6 @@ export function MessageItem({
                         key={file.id}
                         type="button"
                         className="attach-chip cloud-file-chip"
-                        title={`${file.filename} · ${cloudFileSize(file.size_bytes)}`}
                         onClick={() => onOpenCloudFile?.(file)}
                       >
                         <PreviewFileIcon name={file.filename} />
@@ -325,11 +321,6 @@ export function MessageItem({
                     onClick={() => onEdit(message)}
                     disabled={busy}
                     aria-label={t('chat.message.editMessage')}
-                    title={
-                      busy
-                        ? t('chat.message.stopBeforeEditing')
-                        : t('chat.message.editMessage')
-                    }
                   >
                     <PencilIcon size={14} />
                   </button>
@@ -429,7 +420,6 @@ export function MessageItem({
                   key={key}
                   name={name}
                   fileName={artifact.path ?? name}
-                  title={artifact.path ?? artifact.url ?? name}
                   onOpen={() => kind === 'artifact' ? onOpenArtifact?.(artifact) : artifact.path && onOpenFile?.({ path: artifact.path })}
                 />
               )
@@ -452,7 +442,6 @@ export function MessageItem({
                 name={file.filename}
                 fileName={file.filename}
                 size={file.size_bytes}
-                title={`${file.filename} · ${cloudFileSize(file.size_bytes)}`}
                 onOpen={() => onOpenCloudFile?.(file)}
               />
             ))}
@@ -471,7 +460,7 @@ export function MessageItem({
             {showReplyMetadata && (
               <span className="msg-duration">
                 {message.duration_ms != null && (
-                  <span className="work-timer" title={summarizeWorkDetails(message.duration_ms, false, t)}>
+                  <span className="work-timer">
                     <Clock3Icon size={13} aria-hidden="true" />{formatWorkDuration(message.duration_ms, t)}
                   </span>
                 )}
@@ -489,7 +478,6 @@ export function MessageItem({
               {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
                 <button type="button" className="msg-action" aria-label={t('conversationActions.askSide')}
-                  title={t('conversationActions.askSide')}
                   onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
                   <MessageSquarePlus size={14} aria-hidden="true" />
                 </button>
@@ -501,11 +489,6 @@ export function MessageItem({
                   onClick={onContinue}
                   disabled={busy || !latest}
                   aria-label={t('chat.message.continueResponse')}
-                  title={
-                    latest
-                      ? t('chat.message.continueFromStopped')
-                      : t('chat.message.onlyLatestStopped')
-                  }
                 >
                   <PlayIcon size={14} />
                   <span>{t('chat.message.continue')}</span>
@@ -518,13 +501,6 @@ export function MessageItem({
                   onClick={() => onRetry(message)}
                   disabled={busy || !latest}
                   aria-label={t('chat.message.retryResponse')}
-                  title={
-                    busy
-                      ? t('chat.message.stopBeforeRetrying')
-                      : latest
-                        ? t('chat.message.retryResponse')
-                        : t('chat.message.editEarlierPrompt')
-                  }
                 >
                   <RotateCwIcon size={14} />
                 </button>
@@ -640,7 +616,6 @@ function InlineMessageEditor({
             <div
               key={attachment.id}
               className={`attach attach-${attachment.type}`}
-              title={attachment.type === 'file' ? attachment.path : attachment.name}
             >
               {attachment.type === 'image' ? (
                 <img
@@ -713,7 +688,6 @@ function InlineMessageEditor({
           onClick={() => void pickFiles()}
           disabled={submitting}
           aria-label={t('chat.composer.addFilesAria')}
-          title={t('chat.composer.addFilesAria')}
         >
           <PlusIcon size={16} />
         </button>
@@ -731,7 +705,6 @@ function InlineMessageEditor({
             className="inline-editor-button inline-editor-submit"
             onClick={() => void submit()}
             disabled={!hasContent || submitting}
-            title={t('chat.message.replaceResend')}
           >
             <span>{t('chat.message.send')}</span>
           </button>
@@ -770,7 +743,6 @@ function CopyAction({ text, label, rich }: {
       data-copy={state}
       onClick={() => void copy()}
       aria-label={status}
-      title={status}
     >
       {state === 'copied' ? <CheckIcon size={16} /> : state === 'failed' ? <TriangleAlertIcon size={16} /> : <CopyIcon size={14} />}
     </button>
@@ -820,7 +792,6 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
           trigger={<EllipsisIcon size={17} aria-hidden="true" />}
           triggerClassName="dev-server-more"
           ariaLabel={devServerText(t, 'actions', 'Server actions')}
-          title={devServerText(t, 'actions', 'Server actions')}
           entries={[
             {
               id: 'logs',
@@ -1072,7 +1043,6 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         aria-label={`${label}: ${statusForAria}${
           expandable ? t('chat.message.viewOutput') : ''
         }`}
-        title={label}
       >
         <ToolIcon part={part} />
         <span className="tool-title">{label}</span>
@@ -1117,12 +1087,12 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           {richContent.resources.map((resource) => {
             const href = browserUrl(resource.uri)
             return href ? (
-              <a href={href} target="_blank" rel="noreferrer" key={resource.uri} title={resource.uri}>
+              <a href={href} target="_blank" rel="noreferrer" key={resource.uri}>
                 <PreviewFileIcon name={resource.name} size={14} />
                 <span>{resource.name}</span>
               </a>
             ) : (
-              <span key={resource.uri} title={resource.uri}>
+              <span key={resource.uri}>
                 <PreviewFileIcon name={resource.name} size={14} />
                 <span>{resource.name}</span>
               </span>
@@ -1158,7 +1128,7 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
         aria-expanded={expandable ? open : undefined}
       >
         <ToolIcon part={activity.tools[0]} size={15} />
-        <span className="tool-activity-title" title={label}>
+        <span className="tool-activity-title">
           {label}
         </span>
         {failed > 0 && (
@@ -1221,7 +1191,7 @@ function OutputCount({ output }: { output: MessageOutput }) {
     amount: formats.exact.format(output.count),
   })
   return (
-    <span className="msg-output-count" title={exact}>
+    <span className="msg-output-count">
       <span className="sr-only">{exact}</span>
       {output.kind === 'tokens' && <ArrowDownIcon size={12} aria-hidden="true" />}
       <bdi aria-hidden="true">{label}</bdi>

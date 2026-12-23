@@ -49,7 +49,6 @@ export function CloudComposerAddMenu({
           type="button"
           className={`plus composer-add-trigger${open ? ' pill-open' : ''}`}
           aria-label={t('chat.composer.addFilesAria')}
-          title={t('chat.composer.addFilesAria')}
           disabled={disabled}
         >
           <Plus size={18} />

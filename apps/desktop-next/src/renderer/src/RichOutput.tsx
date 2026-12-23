@@ -299,7 +299,7 @@ export function RichOutputResourcePreview({ file, description }: { file: LinkSen
     return () => { active = false }
   }, [file.conversation_id, file.filename, file.id, file.mime_type, image, visible])
   return (
-    <button ref={buttonRef} type="button" className="rich-output-resource" onClick={() => onOpenFile?.(file)} disabled={!onOpenFile} title={file.filename}>
+    <button ref={buttonRef} type="button" className="rich-output-resource" onClick={() => onOpenFile?.(file)} disabled={!onOpenFile}>
       {image && preview?.previewUrl && !failed ? <img src={preview.previewUrl} alt={description || file.filename} loading="lazy" decoding="async" /> : <span className="rich-output-resource-icon">{image ? '▧' : '↗'}</span>}
       <span><strong>{description || file.filename}</strong><small>{file.filename}</small></span>
     </button>

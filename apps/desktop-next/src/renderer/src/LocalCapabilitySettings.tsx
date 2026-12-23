@@ -76,7 +76,7 @@ function CapabilityList({ items, title, busy, change }: {
                   <div className="settings-copy">
                     <div className="capability-name">
                       <strong>{isSkill && '$'}{item.name}</strong>
-                      <span className="capability-scope" title={sourceNames(item)}>
+                      <span className="capability-scope">
                         <span className="capability-scope-label">{t(prefix + 'scope')}</span>{sourceNames(item)}
                       </span>
                       {item.state === 'linked' && <span className="capability-state state-ok">{t(prefix + 'linked')}</span>}
@@ -86,7 +86,7 @@ function CapabilityList({ items, title, busy, change }: {
                         </span>
                       )}
                     </div>
-                    {detail && <span className="capability-description" title={detail}>{detail}</span>}
+                    {detail && <span className="capability-description">{detail}</span>}
                     {isCapabilityIssue(item.state) && (
                       <span className={`capability-state state-${capabilityStateTone(item.state)}`}>{t(prefix + item.state)}</span>
                     )}

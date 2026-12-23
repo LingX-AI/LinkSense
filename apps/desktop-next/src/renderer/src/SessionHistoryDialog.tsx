@@ -119,7 +119,6 @@ export function SessionHistoryDialog({
             type="button"
             className="icon-btn small"
             aria-label={t('sessionHistory.refresh')}
-            title={t('sessionHistory.refresh')}
             disabled={loading || importing !== null}
             onClick={() => void scan()}
           >
@@ -129,7 +128,6 @@ export function SessionHistoryDialog({
             type="button"
             className="icon-btn small"
             aria-label={t('chat.dismiss')}
-            title={t('chat.dismiss')}
             disabled={importing !== null}
             onClick={onClose}
           >
@@ -181,18 +179,18 @@ export function SessionHistoryDialog({
             <div className="session-history-item-main">
               <div className="session-history-item-title">
                 <span className={`session-history-source is-${entry.agent}`}>{sourceLabel(entry.agent)}</span>
-                <strong title={entry.title}>{entry.title}</strong>
+                <strong>{entry.title}</strong>
                 <time dateTime={entry.updatedAt}>{dateFormatter.format(new Date(entry.updatedAt))}</time>
               </div>
               {entry.preview && <p className="session-history-preview">{entry.preview}</p>}
               <div className="session-history-meta">
                 {entry.cwd && (
-                  <span title={entry.cwd}><Folder size={12} aria-hidden="true" />{compactPath(entry.cwd)}</span>
+                  <span><Folder size={12} aria-hidden="true" />{compactPath(entry.cwd)}</span>
                 )}
                 {entry.branch && <span><GitBranch size={12} aria-hidden="true" />{entry.branch}</span>}
                 {entry.model && <span>{entry.model}</span>}
                 <span>{t('sessionHistory.messageCount', { count: entry.messageCount })}</span>
-                <span title={entry.resumeCommand}><Clock3 size={12} aria-hidden="true" />{entry.resumeCommand}</span>
+                <span><Clock3 size={12} aria-hidden="true" />{entry.resumeCommand}</span>
               </div>
             </div>
             <button

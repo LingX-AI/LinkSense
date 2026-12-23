@@ -109,7 +109,6 @@ export function ReasoningModelPicker({
   const current = efforts.findIndex(stop => stop.value === effort)
   const level = efforts[current]?.name
   const canChooseEffort = efforts.length > 1 || (current < 0 && efforts.length > 0)
-  const action = t(canChooseEffort ? 'chat.model.choose' : 'chat.model.pick')
   const filtered = useMemo(() => open ? filterModels(choices, query) : [], [choices, open, query])
   const visible = visibleModelChoices(filtered, selected, limit)
   const hasTextOnlyModel = open && choices.some(choice => choice.supportsImageInput === false)
@@ -155,7 +154,6 @@ export function ReasoningModelPicker({
           aria-keyshortcuts={canChooseEffort
             ? 'Meta+Shift+I Control+Shift+I Meta+Shift+E Control+Shift+E'
             : 'Meta+Shift+I Control+Shift+I'}
-          data-tooltip={action}
           aria-label={t('chat.model.triggerAria', {
             model: label,
             effort: level ? t('chat.model.effortSuffix', { effort: level }) : '',
@@ -208,7 +206,6 @@ export function ReasoningModelPicker({
                       <button key={choice.value} type="button" className="popover-item" aria-pressed={checked}
                         data-model-limits={choice.contextWindow || choice.maxOutputTokens ? '' : undefined}
                         ref={checked ? active : undefined} disabled={disabled || choice.disabled}
-                        title={choice.name === choice.value ? undefined : choice.value}
                         onClick={() => choose(choice)}>
                         <span className="popover-item-body">
                           <span className="popover-item-label">{choice.name}</span>
@@ -240,7 +237,7 @@ export function ReasoningModelPicker({
               </>}
               {fast && (
                 <button type="button" role="switch" aria-checked={fast.enabled} className="popover-item mp-fast"
-                  disabled={disabled || fastDisabled} onClick={fast.toggle} title={t('chat.model.fastDescription')}>
+                  disabled={disabled || fastDisabled} onClick={fast.toggle}>
                   <Zap size={15} />{t('chat.model.fast')}<span aria-hidden="true" />
                 </button>
               )}

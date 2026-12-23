@@ -245,7 +245,6 @@ export function Settings({
                       </button>
                     ) : builtin ? null : (
                       <button type="button" className="settings-action"
-                        data-tooltip-ignore="true"
                         disabled={installed && scanning}
                         onClick={() => installed ? onRescan() : onOpenSetup(agent.id)}>
                         {t(installed ? 'settings.localProviders.rescan' : agent.runtime?.downloadBytes
@@ -264,7 +263,6 @@ export function Settings({
                 <button
                   type="button"
                   className={`settings-action settings-rescan${scanning ? ' is-loading' : ''}`}
-                  data-tooltip-ignore="true"
                   disabled={scanning}
                   aria-busy={scanning}
                   aria-label={

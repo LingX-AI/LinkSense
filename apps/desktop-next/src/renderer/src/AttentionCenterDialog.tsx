@@ -160,7 +160,6 @@ export function AttentionCenterDialog({
                 <button
                   type="button"
                   className="icon-btn small"
-                  title={t('attentionCenter.muteTask')}
                   aria-label={t('attentionCenter.muteTask')}
                   onClick={() => onToggleTaskMute(item.taskId)}
                 >
@@ -170,7 +169,6 @@ export function AttentionCenterDialog({
                   <button
                     type="button"
                     className="icon-btn small"
-                    title={t('attentionCenter.muteProject')}
                     aria-label={t('attentionCenter.muteProject')}
                     onClick={() => onToggleProjectMute(item.projectId as string)}
                   >

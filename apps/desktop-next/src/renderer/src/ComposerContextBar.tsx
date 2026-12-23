@@ -19,7 +19,7 @@ export function ComposerContextBar({ agent, agentName, context, children, onPrep
   return (
     <div className="composer-context-bar" role="group" aria-label={t('sessionDetails.composerControls')}>
       {agent && agentLabel && (
-        <span className="composer-context-agent" role="img" aria-label={agentLabel} title={agentLabel}>
+        <span className="composer-context-agent" role="img" aria-label={agentLabel}>
           <AgentIcon agent={agent} />
         </span>
       )}
@@ -40,7 +40,7 @@ export function ComposerSessionIdentity({ location, project }: {
   const { t } = useTranslation()
   return (
     <>
-      {project && <span className="composer-context-label" title={project}>
+      {project && <span className="composer-context-label">
         <Folder size={14} aria-hidden="true" /><bdi>{project}</bdi>
       </span>}
       {location && <span className="composer-context-label">

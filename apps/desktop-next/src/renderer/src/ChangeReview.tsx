@@ -28,7 +28,7 @@ export function ChangeCounts({ files, showPartial = false }: { files: readonly C
   const removed = stats.removed.toLocaleString(i18n.resolvedLanguage)
   const label = t(stats.partial ? 'changeReview.knownLineCounts' : 'changeReview.lineCounts', { added, removed })
   return (
-    <span className="change-counts" title={label}>
+    <span className="change-counts">
       <span className="change-sr-only">{label}</span>
       {stats.partial && showPartial && <span className="change-counts-partial" aria-hidden="true">{t('changeReview.known')}</span>}
       <span className="change-count-add" aria-hidden="true">+{added}</span>
@@ -52,14 +52,14 @@ export function ChangedFileButton({ file, project, selected, reviewed = false, c
   const path = displayPath(file.path, project)
   return (
     <button type="button" className="change-file-row" aria-current={selected || undefined}
-      data-reviewed={reviewed || undefined} title={file.path} onClick={event => onClick(event.currentTarget)}>
+      data-reviewed={reviewed || undefined} onClick={event => onClick(event.currentTarget)}>
       <Icon size={15} className={`change-operation-${operation}`} aria-hidden="true" />
       <span className="change-file-label">
         <bdi>{name}</bdi>
         {path !== name && <bdi className="change-file-folder">{path.slice(0, path.lastIndexOf('/')) || '/'}</bdi>}
       </span>
       <span className="change-sr-only">{t(`changeReview.operation.${operation}`)}</span>
-      {comments > 0 && <span className="change-file-comments" title={t('changeReview.comments', { count: comments })}>
+      {comments > 0 && <span className="change-file-comments">
         <MessageSquare size={12} aria-hidden="true" />
         <span aria-hidden="true">{comments}</span>
         <span className="change-sr-only">{t('changeReview.comments', { count: comments })}</span>
@@ -87,7 +87,7 @@ export function MessageChanges({ files, project, openable, onOpenFile, onAddRevi
   if (!files.length) return null
   return (
     <div className="message-change-review">
-      <button type="button" className="change-summary" title={t('changeReview.openReview')}
+      <button type="button" className="change-summary"
         aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
           if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
           else setReviewFiles(files)
@@ -275,7 +275,7 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
         </span>}
         <ChangeCounts files={files} showPartial />
         {!onClose && <button type="button" className="icon-btn small change-toggle-files"
-          aria-label={t('changeReview.fileList')} title={t('changeReview.fileList')} aria-pressed={showFiles}
+          aria-label={t('changeReview.fileList')} aria-pressed={showFiles}
           onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></button>}
         {onClose && <button type="button" className="icon-btn" aria-label={t('changeReview.close')} onClick={onClose}>
           <X size={17} aria-hidden="true" />
@@ -294,7 +294,7 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
         <section className="change-detail" aria-label={fileTitle}>
           <div className="change-detail-bar">
             <div className="change-detail-heading">
-              <bdi title={`${edit.previousPath ? edit.previousPath + ' → ' : ''}${edit.path}`}>
+              <bdi>
                 {edit.previousPath && <><bdi>{displayPath(edit.previousPath, project)}</bdi> → </>}{fileTitle}
               </bdi>
               <span>{t(`changeReview.operation.${edit.operation}`)}</span>
@@ -309,14 +309,14 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
               </div>
             )}
             {edit.diff && edit.diff.hunks.length > 0 && <button type="button" className="icon-btn small" aria-pressed={wrap}
-              aria-label={t('changeReview.wrap')} title={t('changeReview.wrap')} onClick={() => setWrap(!wrap)}>
+              aria-label={t('changeReview.wrap')} onClick={() => setWrap(!wrap)}>
               <WrapText size={16} aria-hidden="true" />
             </button>}
             {sourceAvailable && <button type="button" className="icon-btn small"
-              aria-label={t('changeReview.openFile')} title={t('changeReview.openFile')} onClick={() =>
+              aria-label={t('changeReview.openFile')} onClick={() =>
                 sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></button>}
             <button type="button" className="icon-btn small change-review-toggle" aria-pressed={selectedReviewed}
-              aria-label={t('changeReview.markReviewed')} title={t('changeReview.markReviewed')}
+              aria-label={t('changeReview.markReviewed')}
               onClick={toggleReviewed}><Check size={16} aria-hidden="true" /></button>
           </div>
           <DiffContent key={editKey} editKey={editKey} edit={edit} wrap={wrap} project={project}
@@ -357,7 +357,7 @@ function DiffCommentEditor({ target, saved, onCancel, onSave }: {
     }}>
       <div className="change-comment-heading">
         <label htmlFor={id}>{t('changeReview.commentLine', { line: diffLineLabel(target, t) })}</label>
-        <bdi title={target.file}>{target.file}</bdi>
+        <bdi>{target.file}</bdi>
       </div>
       <textarea id={id} ref={input} rows={2} required maxLength={feedbackLimit} value={feedback}
         onChange={event => setFeedback(event.currentTarget.value)}
@@ -447,7 +447,7 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
                     {sign}
                     {target && onComment && label && (
                       <button type="button" className="change-comment-pick"
-                        aria-label={label} title={label} tabIndex={rowIndex === focusedLine ? 0 : -1}
+                        aria-label={label} tabIndex={rowIndex === focusedLine ? 0 : -1}
                         aria-disabled={activeComment ? target.key !== activeComment : undefined}
                         data-marked={saved || target.key === activeComment || undefined}
                         onFocus={() => setFocusedLine(rowIndex)}

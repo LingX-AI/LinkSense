@@ -50,9 +50,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
       <Popover.Root open={open} onOpenChange={next => next ? setOpen(true) : close()}>
         <Popover.Trigger
           type="button"
-          data-tooltip={t('chat.project.choose')}
           className="pill project-picker-trigger"
-          title={selected?.path ?? t('chat.project.chooseHint')}
           aria-label={t('chat.project.triggerAria', {
             name: selected?.name ?? t('chat.project.none'),
           })}
@@ -113,7 +111,6 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                       role="option"
                       aria-selected={checked}
                       className={`project-option${checked ? ' checked' : ''}`}
-                      title={project.path}
                       onClick={() => choose(project.id)}
                     >
                       <Folder size={17} />

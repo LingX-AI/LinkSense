@@ -448,12 +448,13 @@ try {
   await page.getByText('Next turn complete', { exact: true }).waitFor()
   await stop.waitFor({ state: 'detached' })
   await queue.waitFor({ state: 'detached' })
-  const firstOutput = firstReply.getByTitle('Output tokens this reply · 2', { exact: true })
+  const firstOutput = firstReply.locator('.msg-output-count')
   await firstOutput.waitFor()
+  assert.equal(await firstOutput.locator('.sr-only').textContent(), 'Output tokens this reply · 2')
   assert.ok(await firstOutput.evaluate(element => element.checkVisibility({ opacityProperty: true })),
     'The first reply keeps its token count visible after a later reply completes')
   await page.locator('.msg-assistant').filter({ hasText: 'Next turn complete' })
-    .getByTitle('Output tokens this reply · 2', { exact: true }).waitFor()
+    .locator('.msg-output-count .sr-only').filter({ hasText: 'Output tokens this reply · 2' }).waitFor()
   assert.equal(await page.locator('.session-footer').count(), 0)
   if (outputScreenshots) await page.screenshot({ path: join(outputScreenshots, 'reply-completed.png') })
   assert.deepEqual(calls, [

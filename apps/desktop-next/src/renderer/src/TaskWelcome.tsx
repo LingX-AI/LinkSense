@@ -51,7 +51,6 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
         <button
           key={id}
           type="button"
-          data-tooltip-ignore="true"
           onClick={id === 'searchKnowledge' ? onBrowseKnowledge
             : () => onPrompt(t(`chat.welcome.${id}.prompt`), id !== 'createDeliverable')}
         >
@@ -63,7 +62,6 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
         <button
           key={id}
           type="button"
-          data-tooltip-ignore="true"
           onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}
         >
           <Icon size={16} aria-hidden="true" />

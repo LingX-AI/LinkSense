@@ -43,12 +43,11 @@ export function BrowserAnnotations({
                 {screenshot
                   ? <img className="browser-annotation-mini" src={screenshot} alt="" />
                   : <ImageIcon size={13} aria-hidden="true" />}
-                <span className="browser-annotation-label" title={summary}>{summary}</span>
+                <span className="browser-annotation-label">{summary}</span>
                 {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
               </button>
               <button type="button" className="icon-btn small browser-annotation-remove"
                 aria-label={t('browserAnnotations.remove', { number: annotation.number, label: annotation.label })}
-                title={t('browserAnnotations.remove', { number: annotation.number, label: annotation.label })}
                 onClick={() => onRemove(annotation.id)}>
                 <X size={12} aria-hidden="true" />
               </button>
@@ -80,19 +79,19 @@ export function BrowserAnnotations({
                     </>}
                     {annotation.context?.styles && Object.keys(annotation.context.styles).length > 0 && <>
                       <dt>{t('browserAnnotations.computedStyles')}</dt>
-                      <dd title={Object.entries(annotation.context.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}>
+                      <dd>
                         <code>{Object.entries(annotation.context.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}</code>
                       </dd>
                     </>}
                     {annotation.context?.ancestors?.length ? <>
                       <dt>{t('browserAnnotations.ancestors')}</dt>
-                      <dd title={annotation.context.ancestors.join(' ← ')}>
+                      <dd>
                         <code>{annotation.context.ancestors.join(' ← ')}</code>
                       </dd>
                     </> : null}
                     {annotation.context?.siblings?.length ? <>
                       <dt>{t('browserAnnotations.siblings')}</dt>
-                      <dd title={annotation.context.siblings.join(' | ')}>
+                      <dd>
                         <code>{annotation.context.siblings.join(' | ')}</code>
                       </dd>
                     </> : null}

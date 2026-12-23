@@ -7,10 +7,10 @@ import remarkGfm from 'remark-gfm'
 import type { PreviewData } from '../../shared/spreadsheet'
 import { IconFile } from './icons'
 import { markdownComponents, useDarkAppearance } from './MarkdownBlocks'
+import { MARKDOWN_PROSE } from './markdownProse'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { codePreviewLanguage, filePreviewKind } from './filePreviewPresentation'
 import { markdownUrlTransform } from './markdownUrlTransform'
-import { MARKDOWN_PROSE } from './markdownProse'
 
 interface Props extends PreviewData {
   name: string
@@ -115,7 +115,7 @@ export function FilePreviewContent(props: Props) {
       <div className="workbench-content file-preview-frame">
         <iframe
           src={props.previewUrl}
-          title={props.name}
+          aria-label={props.name}
           sandbox={props.trustedArtifact
             ? 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin'
             : 'allow-same-origin'}
@@ -127,7 +127,7 @@ export function FilePreviewContent(props: Props) {
   if (kind === 'pdf') {
     return (
       <div className="workbench-content file-preview-frame">
-        <iframe src={props.previewUrl} title={props.name} />
+        <iframe src={props.previewUrl} aria-label={props.name} />
       </div>
     )
   }
@@ -135,7 +135,7 @@ export function FilePreviewContent(props: Props) {
   if (kind === 'docx' && docx) {
     return (
       <div className="workbench-content file-preview-frame file-preview-docx">
-        <iframe srcDoc={docx} title={props.name} sandbox="" />
+        <iframe srcDoc={docx} aria-label={props.name} sandbox="" />
       </div>
     )
   }

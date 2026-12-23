@@ -106,25 +106,25 @@ export function WorkbenchPanel({
           onSelect={onSelect}
           onClose={onClose}
         />
-        {onHide && <button type="button" className="icon-btn small" aria-label={t('workbench.hidePanel')} title={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></button>}
+        {onHide && <button type="button" className="icon-btn small" aria-label={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></button>}
       </header>
       {document && <div className="preview-document-toolbar">
-        <div className="preview-document-name" title={document.preview.path}>
+        <div className="preview-document-name">
           <PreviewFileIcon name={document.preview.name} size={17} />
           <strong>{document.preview.name}</strong>
           <span>{metadata}</span>
         </div>
         <div className="preview-document-actions">
           {active.kind === 'artifact' && active.preview.sourceUrl && (
-            <button type="button" className="workbench-open" title={t('workbench.published')} aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
+            <button type="button" className="workbench-open" aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
               <GlobeIcon size={15} />
               <span>{t('workbench.published')}</span>
             </button>
           )}
-          <button type="button" className="icon-btn small" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')} title={t('workbench.revealInFolder')}>
+          <button type="button" className="icon-btn small" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')}>
             <FolderOpenIcon size={16} />
           </button>
-          <button type="button" className="workbench-open" title={t('workbench.open')} aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
+          <button type="button" className="workbench-open" aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
             <ExternalLinkIcon size={15} />
             <span>{t('workbench.open')}</span>
           </button>

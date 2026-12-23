@@ -28,7 +28,7 @@ export function GoalBar({ goal }: { goal: TaskGoal }) {
         <TargetIcon size={14} aria-hidden="true" />
         {t(`chat.goal.status.${goal.status}`)}
       </span>
-      <span className="task-goal-objective" title={goal.objective}>
+      <span className="task-goal-objective">
         {t('chat.goal.label')} · {goal.objective}
       </span>
       <span className="task-goal-meta">

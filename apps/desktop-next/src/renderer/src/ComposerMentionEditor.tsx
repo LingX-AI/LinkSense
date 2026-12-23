@@ -28,7 +28,6 @@ class MentionWidget extends WidgetType {
   toDOM(view: EditorView) {
     const token = document.createElement('span')
     token.className = 'composer-mention-token'
-    token.title = this.path
     token.setAttribute('aria-label', this.path)
     const directory = this.path.endsWith('/')
     const icon = view.dom.parentElement?.querySelector(directory ? '.lucide-folder' : '.lucide-file')

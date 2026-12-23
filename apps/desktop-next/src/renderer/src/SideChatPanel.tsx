@@ -268,7 +268,7 @@ export function SideChatPanel({
             duration_ms: turn.duration_ms ?? null,
           }
           const extraActions = turn.reply.trim() && turn.state !== 'running' && onBringToMain ? (
-            <button type="button" className="msg-action msg-action-wide" data-tooltip-ignore="true"
+            <button type="button" className="msg-action msg-action-wide"
               onClick={() => onBringToMain(turn.reply.trim())}>
               <Forward size={13} aria-hidden="true" />
               {t('conversationActions.bringToMain')}

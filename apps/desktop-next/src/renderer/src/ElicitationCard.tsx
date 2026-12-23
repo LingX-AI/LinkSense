@@ -102,7 +102,6 @@ export function ElicitationCard({
       className="permission-head-action"
       disabled={pending}
       aria-label={t('permission.question.minimizeQuestion')}
-      title={t('permission.question.minimizeQuestion')}
       onClick={() => setMinimized(true)}
     >
       <ChevronsDown size={14} aria-hidden="true" />
@@ -123,7 +122,7 @@ export function ElicitationCard({
           {t('permission.question.waitingForAnswer', { agent: agentName })}
         </span>
         {questionTitle && (
-          <span className="elicitation-minimized-title" title={questionTitle}>{questionTitle}</span>
+          <span className="elicitation-minimized-title">{questionTitle}</span>
         )}
       </div>
       <button

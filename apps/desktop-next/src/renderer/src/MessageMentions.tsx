@@ -65,7 +65,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
       to,
       key: `file:${from}`,
       node: (
-        <button type="button" className="message-mention-token" title={path} onClick={() => {
+        <button type="button" className="message-mention-token" onClick={() => {
           if (cloudFile) onOpenCloudFile?.(cloudFile)
           else local?.onOpen({ path })
         }}>
@@ -84,7 +84,6 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
         <button
           type="button"
           className="message-inline-link"
-          title={link.url}
           onClick={() => {
             if (onOpenUrl) void Promise.resolve(onOpenUrl(link.url))
             else void window.linksense.openExternal(link.url)

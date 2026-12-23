@@ -45,7 +45,7 @@ test('reopening the same file selects its existing tab, and hiding preserves tha
 test('same-name deliverables remain separately selectable by their server file IDs', () => {
   const older = cloudFileTab(file('budget'))
   const newer = cloudFileTab({ ...file('revision'), filename: 'budget.md', created_at: '2026-02-10T00:00:00.000Z' })
-  const tabs = cloudPreviewTabs([newer, older, cloudFileTab(file('notes'))], 'en-US')
+  const tabs = cloudPreviewTabs([newer, older, cloudFileTab(file('notes'))])
   assert.deepEqual(tabs.map(tab => tab.key), ['revision', 'budget', 'notes'])
   assert.notEqual(tabs[0].label, tabs[1].label)
   assert.equal(tabs[2].label, 'notes.md')

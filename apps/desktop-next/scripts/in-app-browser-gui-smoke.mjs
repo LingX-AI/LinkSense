@@ -383,24 +383,10 @@ try {
   await fullAddress.press('Enter')
   const fullTab = fullBrowser.getByRole('tab', { name: longTitle, exact: true })
   await fullTab.waitFor()
-  const fullView = await visibleContents()
-  assert.ok(fullView)
-  const expectToolbarTip = async text => {
-    const tip = page.getByRole('tooltip').filter({ hasText: text })
-    await tip.waitFor()
-    await tip.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
-    assert.deepEqual(await visibleContents(), fullView, 'Toolbar tooltips must keep the native page attached')
-    const bounds = await tip.boundingBox()
-    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= fullView.bounds.y &&
-      bounds.x >= 0 && bounds.x + bounds.width <= fullView.bounds.width, 'The tooltip must fit above the page')
-    await page.keyboard.press('Escape')
-    await tip.waitFor({ state: 'hidden' })
-  }
   const externalLabel = 'Open in system browser'
   await fullBrowser.getByRole('button', { name: externalLabel, exact: true }).hover()
-  await expectToolbarTip(externalLabel)
   await fullTab.focus()
-  await expectToolbarTip(longTitle)
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'Browser toolbar controls do not show tooltips')
   assert.deepEqual(errors, [])
   console.log('Passed chat link, isolated session, history, reload, new tabs, download, URL validation, resize and return to draft')
 } finally {

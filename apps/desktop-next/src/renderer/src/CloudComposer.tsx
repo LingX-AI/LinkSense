@@ -258,7 +258,6 @@ export function CloudComposer({
               <span
                 key={attachment.id}
                 className={`attach attach-file cloud-composer-attachment state-${attachment.state}`}
-                title={attachment.path ?? attachment.name}
               >
                 <FileIcon size={14} />
                 <span className="attach-name cloud-composer-attachment-name">{attachment.name}</span>
@@ -273,7 +272,6 @@ export function CloudComposer({
                   type="button"
                   className="attach-remove cloud-composer-attachment-remove"
                   aria-label={t('cloud.composer.removeAria', { name: attachment.name })}
-                  title={t('cloud.composer.removeTitle')}
                   disabled={submitting || attachment.state === 'uploading' || removing.includes(attachment.id)}
                   aria-busy={removing.includes(attachment.id)}
                   onClick={() => void removeFile(attachment.id)}
@@ -351,7 +349,6 @@ export function CloudComposer({
                 aria-busy={cancelling}
                 aria-keyshortcuts="Escape"
                 aria-label={t(cancelling ? 'chat.composer.stoppingResponseAria' : 'cloud.composer.stopAria')}
-                title={t('cloud.composer.stopTitle')}
                 disabled={cancelling}
                 onClick={onCancel}
               >
@@ -368,7 +365,6 @@ export function CloudComposer({
                 className="send cloud-send"
                 aria-busy={submitting}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
-                title={sendLabel}
                 disabled={!canSend}
               >
                 {submitting ? (

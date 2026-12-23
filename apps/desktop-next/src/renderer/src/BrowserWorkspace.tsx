@@ -371,13 +371,11 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
             return (
               <div className="browser-tab" key={tab.id} data-selected={selected || undefined}>
                 <button type="button" id={`${page}-${tab.id}`} role="tab" aria-controls={selected ? page : undefined}
-                  className="browser-tab-label" aria-selected={selected} tabIndex={selected ? 0 : -1}
-                  title={label} onClick={() => send({ type: 'select', id: tab.id })}>
+                  className="browser-tab-label" aria-selected={selected} tabIndex={selected ? 0 : -1} onClick={() => send({ type: 'select', id: tab.id })}>
                   {tab.loading ? <span className="cloud-spinner" aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
                   <bdi>{label}</bdi>
                 </button>
-                <button type="button" className="icon-btn browser-tab-close" tabIndex={selected ? 0 : -1}
-                  title={t('inAppBrowser.closeTab', { title: label })} aria-label={t('inAppBrowser.closeTab', { title: label })}
+                <button type="button" className="icon-btn browser-tab-close" tabIndex={selected ? 0 : -1} aria-label={t('inAppBrowser.closeTab', { title: label })}
                   onClick={() => send({ type: 'close', id: tab.id })}>
                   <X size={13} aria-hidden="true" />
                 </button>
@@ -385,29 +383,27 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
             )
           })}
         </div>
-        <button className="icon-btn browser-new-tab" type="button" disabled={!canAddTab}
-          title={t(canAddTab ? 'inAppBrowser.newTab' : 'inAppBrowser.tabLimit')} aria-label={t('inAppBrowser.newTab')}
+        <button className="icon-btn browser-new-tab" type="button" disabled={!canAddTab} aria-label={t('inAppBrowser.newTab')}
           onClick={() => send({ type: 'new-tab' })}>
           <Plus size={17} aria-hidden="true" />
         </button>
         {onHide && (
-          <button className="icon-btn browser-panel-close" type="button" title={t('inAppBrowser.close')}
+          <button className="icon-btn browser-panel-close" type="button"
             aria-label={t('inAppBrowser.close')} onClick={requestHide}>
             <X size={15} aria-hidden="true" />
           </button>
         )}
       </header>
       <div className="browser-toolbar" role="group" aria-label={t('inAppBrowser.navigation')}>
-        <button className="icon-btn" type="button" disabled={!active.canGoBack} title={t('inAppBrowser.back')}
+        <button className="icon-btn" type="button" disabled={!active.canGoBack}
           aria-label={t('inAppBrowser.back')} onClick={() => send({ type: 'back' })}>
           <ArrowLeft size={17} aria-hidden="true" />
         </button>
-        <button className="icon-btn" type="button" disabled={!active.canGoForward} title={t('inAppBrowser.forward')}
+        <button className="icon-btn" type="button" disabled={!active.canGoForward}
           aria-label={t('inAppBrowser.forward')} onClick={() => send({ type: 'forward' })}>
           <ArrowRight size={17} aria-hidden="true" />
         </button>
         <button className="icon-btn" type="button" disabled={!active.url}
-          title={t(active.loading ? 'inAppBrowser.stop' : 'inAppBrowser.reload')}
           aria-label={t(active.loading ? 'inAppBrowser.stop' : 'inAppBrowser.reload')}
           onClick={() => send({ type: active.loading ? 'stop' : 'reload' })}>
           {active.loading ? <Square size={13} aria-hidden="true" /> : <RotateCw size={16} aria-hidden="true" />}
@@ -418,12 +414,11 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
         <button className="icon-btn browser-annotate-toggle" type="button"
           aria-pressed={state.annotation.active}
           disabled={!active.url || !!active.error || active.loading}
-          title={t(state.annotation.active ? 'inAppBrowser.exitAnnotate' : 'inAppBrowser.annotate')}
           aria-label={t(state.annotation.active ? 'inAppBrowser.exitAnnotate' : 'inAppBrowser.annotate')}
           onClick={() => sendAnnotation({ type: 'set-mode', active: !state.annotation.active })}>
           <MousePointer2 size={16} aria-hidden="true" />
         </button>
-        <button className="icon-btn" type="button" disabled={!active.url} title={t('inAppBrowser.openExternal')}
+        <button className="icon-btn" type="button" disabled={!active.url}
           aria-label={t('inAppBrowser.openExternal')} onClick={() => send({ type: 'external' })}>
           <ArrowUpRight size={17} aria-hidden="true" />
         </button>

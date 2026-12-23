@@ -136,7 +136,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
             'workbook' in previous
               ? <SpreadsheetPreview name={name} extension="xlsx" content={null} truncated={false} workbook={previous.workbook} />
               : 'renderedHtml' in previous
-              ? <iframe title={name} sandbox="" srcDoc={previous.renderedHtml} />
+              ? <iframe aria-label={name} sandbox="" srcDoc={previous.renderedHtml} />
               : <>
                   <pre>{previous.text}</pre>
                   {previous.truncated && <p>{t('filePreview.truncated')}</p>}

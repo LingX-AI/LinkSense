@@ -22,7 +22,7 @@ export function HandoffStatus({ taskId }: { taskId: string }) {
   if (!status?.task || !status.deviceName) return null
   const state = status.connected ? status.task : 'offline'
   return (
-    <span title={t(status.connected ? 'settings.handoff.connected' : 'settings.handoff.disconnected', { name: status.deviceName })}>
+    <span>
       · {t(`settings.handoff.${state}`)}
     </span>
   )

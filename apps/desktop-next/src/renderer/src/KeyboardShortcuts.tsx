@@ -73,7 +73,7 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
   }, [])
   return (
     <>
-      <button type="button" className="icon-btn" title={t('workspace.shortcuts')} aria-label={t('workspace.shortcuts')}
+      <button type="button" className="icon-btn" aria-label={t('workspace.shortcuts')}
         aria-keyshortcuts="Meta+/ Control+/" onClick={() => dialog.current?.showModal()}>
         <Keyboard size={16} aria-hidden="true" />
       </button>

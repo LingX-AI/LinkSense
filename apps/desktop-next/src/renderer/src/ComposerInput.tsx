@@ -164,7 +164,6 @@ export function ComposerAttachments({
             <div
               key={file.id}
               className={`attach attach-${file.type}`}
-              title={file.type === 'file' ? file.path : file.name}
             >
               {file.type === 'image' ? (
                 <ImageThumbnail image={file} />
@@ -262,7 +261,6 @@ export function ComposerAddMenu({
       entries={entries}
       disabled={disabled}
       ariaLabel={t('chat.composer.addFilesAria')}
-      title={t('chat.composer.addFilesAria')}
     />
   )
 }

@@ -23,7 +23,6 @@ function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigat
         disabled={!navigation.canGoBack}
         onClick={navigation.onBack}
         aria-label={t('nav.back')}
-        title={t('nav.back')}
       >
         <ChevronLeft size={18} aria-hidden="true" />
       </button>
@@ -33,7 +32,6 @@ function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigat
         disabled={!navigation.canGoForward}
         onClick={navigation.onForward}
         aria-label={t('nav.forward')}
-        title={t('nav.forward')}
       >
         <ChevronRight size={18} aria-hidden="true" />
       </button>
@@ -53,7 +51,6 @@ export function SidebarTitlebar({ open, onClose, navigation }: {
       className="icon-btn sidebar-toggle no-drag"
       onClick={onClose}
       aria-label={t('nav.closeSidebar')}
-      title={t('nav.closeSidebar')}
       tabIndex={open ? 0 : -1}
     >
       <IconSidebarToggle open size={17} />
@@ -165,7 +162,6 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
           className="icon-btn sidebar-toggle no-drag"
           onClick={onOpenSidebar}
           aria-label={t('nav.openSidebar')}
-          title={t('nav.openSidebar')}
         >
           <IconSidebarToggle open={false} size={17} />
         </button>
@@ -208,7 +204,6 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
             aria-label={title}
             aria-keyshortcuts="F2"
             aria-description={t('nav.renameChat')}
-            data-tooltip={t('nav.rename')}
             onClick={startRename}
             onKeyDown={event => {
               if (event.key !== 'F2') return

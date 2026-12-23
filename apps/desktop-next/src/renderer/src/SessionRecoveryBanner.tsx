@@ -27,7 +27,6 @@ export function SessionRecoveryBanner({
             type="button"
             className={`btn recovery-task${currentTaskId === task.id ? ' is-current' : ''}`}
             aria-label={t('sessionRecovery.openTaskAria', { title: task.title })}
-            title={task.title}
             onClick={() => onOpen(task)}
           >
             {t('sessionRecovery.openTask', { title: task.title })}

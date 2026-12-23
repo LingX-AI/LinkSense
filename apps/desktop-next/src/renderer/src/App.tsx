@@ -61,7 +61,6 @@ import type {
 } from '../../shared/linksense'
 import { runningMessageActionKey, runningMessageDelivery, type MessageDelivery } from './useComposer'
 import { titleFrom } from './format'
-import { ButtonTooltip } from './ButtonTooltip'
 import { configuredModels, type DraftState } from './providerForm'
 import { SettingsNavigation, useSettingsSearch, type SettingsCategory } from './SettingsNavigation'
 import { desktopSettings, personalSettings, settingsIcons } from './settingsCatalog'
@@ -2316,7 +2315,6 @@ export function App() {
           className="icon-btn browser-toggle"
           aria-label={t('inAppBrowser.title')}
           aria-pressed={browserActive}
-          title={t('inAppBrowser.title')}
           onClick={() => void browser.toggle().catch(fail)}
         >
           <Globe size={17} aria-hidden="true" />
@@ -2328,7 +2326,6 @@ export function App() {
             ref={previewToggleRef}
             aria-label={t('workbench.panelLabel.file')}
             aria-pressed={workbenchOpen}
-            title={t('workbench.panelLabel.file')}
             onClick={toggleWorkbench}
           ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
         )}
@@ -2837,7 +2834,6 @@ export function App() {
         onProject={id => leaveSettings(() => selectProject(id))}
         onClose={() => setCommandPaletteOpen(false)}
       />}
-      <ButtonTooltip />
     </div>
   )
 }

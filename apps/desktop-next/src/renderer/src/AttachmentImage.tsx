@@ -161,7 +161,6 @@ function ImageFullscreen({
           onClick={() => void download()}
           disabled={saveState === 'saving'}
           aria-label={downloadLabel}
-          title={downloadLabel}
         >
           {saveState === 'saved' ? (
             <IconCheck size={18} />
@@ -176,7 +175,6 @@ function ImageFullscreen({
           className="mermaid-modal-action"
           onClick={onClose}
           aria-label={t('image.close')}
-          title={t('image.close')}
           autoFocus
         >
           <IconClose size={18} />
@@ -241,7 +239,6 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
         className="attach-image-preview-button"
         onClick={() => setExpanded(true)}
         aria-label={t('image.openAria', { name: alt })}
-        title={t('image.open')}
       >
         <img
           src={src}

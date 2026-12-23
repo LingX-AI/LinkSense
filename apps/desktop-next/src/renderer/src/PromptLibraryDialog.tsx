@@ -119,8 +119,7 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
         <BookOpen size={18} aria-hidden="true" />
         <h2 id={headingId}>{t('promptLibrary.title')}</h2>
         {count > 0 && newPrompt}
-        <button type="button" className="icon-btn" aria-label={t('promptLibrary.close')}
-          title={t('promptLibrary.close')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('promptLibrary.close')} onClick={onClose}>
           <X size={16} aria-hidden="true" />
         </button>
       </header>
@@ -188,11 +187,11 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
                 <div className="prompt-library-actions">
                   <h3>{selected.title}</h3>
                   <button type="button" className="icon-btn prompt-library-edit" onClick={() => edit(selected)}
-                    aria-label={t('promptLibrary.edit')} title={t('promptLibrary.edit')}>
+                    aria-label={t('promptLibrary.edit')}>
                     <Pencil size={15} aria-hidden="true" />
                   </button>
                   <button type="button" className="icon-btn prompt-library-delete" onClick={() => setConfirming(true)}
-                    aria-label={t('promptLibrary.delete')} title={t('promptLibrary.delete')}>
+                    aria-label={t('promptLibrary.delete')}>
                     <Trash2 size={15} aria-hidden="true" />
                   </button>
                 </div>

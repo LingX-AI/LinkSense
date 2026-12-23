@@ -63,7 +63,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
   return (
     <>
       <div className="preview-document-toolbar">
-        <div className="preview-document-name" title={file.filename}>
+        <div className="preview-document-name">
           <PreviewFileIcon name={file.filename} size={17} />
           <strong>{file.filename}</strong>
           <span>{cloudFileSize(file.size_bytes)}</span>
@@ -75,7 +75,6 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
             disabled={saveState === 'saving'}
             aria-label={actionLabel}
             aria-busy={saveState === 'saving'}
-            title={actionLabel}
             onClick={() => void save()}
           >
             {saveState === 'saving' ? <span className="cloud-spinner" aria-hidden="true" /> :
@@ -131,7 +130,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
 }
 
 export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, onSelectTab, onCloseTab, onSave, onRetry, onRequestRevision }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const id = useId()
   const label = t('filePreview.cloudAria')
 
@@ -149,13 +148,13 @@ export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, on
         <PreviewTabs
           id={id}
           label={t('workbench.tabsAria')}
-          tabs={cloudPreviewTabs(tabs, i18n.language)}
+          tabs={cloudPreviewTabs(tabs)}
           activeKey={file.id}
           manual
           onSelect={onSelectTab}
           onClose={onCloseTab}
         />
-        <button type="button" className="icon-btn small" onClick={onHide} aria-label={t('filePreview.closeAria')} title={t('filePreview.closeTitle')}>
+        <button type="button" className="icon-btn small" onClick={onHide} aria-label={t('filePreview.closeAria')}>
           <XIcon size={16} />
         </button>
       </header>

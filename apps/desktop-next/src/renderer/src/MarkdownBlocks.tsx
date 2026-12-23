@@ -71,12 +71,11 @@ export function useProjectFileReference(taskId: string) {
   return context?.taskId === taskId ? context : null
 }
 
-export function InlineFileButton({ path, onOpen, children }: {
-  path: string
+export function InlineFileButton({ onOpen, children }: {
   onOpen: () => void
   children: ReactNode
 }) {
-  return <button type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" title={path} onClick={onOpen}>{children}</button>
+  return <button type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" onClick={onOpen}>{children}</button>
 }
 
 export function ProjectFileReferenceProvider({
@@ -171,9 +170,8 @@ function MarkdownInlineCode({ children, className, ...props }: React.ComponentPr
   }, [candidateColumn, candidateLine, candidatePath, lookupKey, taskId])
 
   if (resolved && context && candidate) {
-    const location = `${resolved.relativePath}${resolved.line ? `:${resolved.line}` : ''}${resolved.column ? `:${resolved.column}` : ''}`
     return (
-      <InlineFileButton path={location} onOpen={() => context.onOpen(candidate)}>
+      <InlineFileButton onOpen={() => context.onOpen(candidate)}>
         {children}
       </InlineFileButton>
     )
@@ -266,7 +264,6 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
       className={`markdown-block-action ${className}`.trim()}
       onClick={() => void copy()}
       aria-label={copied ? t('markdown.copied') : t('markdown.copyCode')}
-      title={copied ? t('markdown.copied') : t('markdown.copyCode')}
     >
       {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
     </button>
@@ -520,7 +517,6 @@ function MermaidFullscreen({
           onClick={() => void download()}
           disabled={saveState === 'saving'}
           aria-label={downloadLabel}
-          title={downloadLabel}
         >
           {saveState === 'saved' ? (
             <IconCheck size={18} />
@@ -535,7 +531,6 @@ function MermaidFullscreen({
           className="mermaid-modal-action"
           onClick={onClose}
           aria-label={t('markdown.closeDiagram')}
-          title={t('markdown.closeDiagram')}
         >
           <IconClose size={18} />
         </button>
@@ -671,7 +666,6 @@ function MermaidDiagram({ source }: { source: string }) {
             className="markdown-block-action"
             onClick={() => setExpanded(true)}
             aria-label={t('markdown.openDiagram')}
-            title={t('markdown.openDiagram')}
           >
             <ArrowsOutSimple size={16} aria-hidden="true" />
           </button>
@@ -775,7 +769,6 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
         className="markdown-block-action"
         onClick={() => void copy()}
         aria-label={copyLabel}
-        title={copyLabel}
       >
         {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
       </button>
@@ -785,7 +778,6 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
         onClick={() => void download()}
         disabled={saveState === 'saving'}
         aria-label={downloadLabel}
-        title={downloadLabel}
       >
         {saveState === 'saved' ? <IconCheck size={16} /> : saveState === 'error' ? <IconWarning size={16} /> : <DownloadSimple size={16} />}
       </button>
@@ -795,7 +787,6 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
           className="markdown-block-action"
           onClick={() => setExpanded(false)}
           aria-label={t('markdown.closeTable')}
-          title={t('markdown.closeTable')}
         >
           <IconClose size={16} />
         </button>
@@ -805,7 +796,6 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
           className="markdown-block-action"
           onClick={() => setExpanded(true)}
           aria-label={t('markdown.expandTable')}
-          title={t('markdown.expandTable')}
         >
           <ArrowsOutSimple size={16} />
         </button>
@@ -862,7 +852,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
       )}
       {preview
         ? visible
-          ? <iframe title={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} />
+          ? <iframe aria-label={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} />
           : <div className="markdown-html-placeholder" aria-hidden="true" />
         : <pre className="font-mono"><code>{source}</code></pre>}
     </figure>

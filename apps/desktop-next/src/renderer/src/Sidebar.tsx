@@ -103,7 +103,7 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   return (
     <section aria-label={label} className={className}>
       <div className="section-head">
-        <button type="button" className="sidebar-section-toggle" data-tooltip-ignore="true" aria-controls={contentId}
+        <button type="button" className="sidebar-section-toggle" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
           <ChevronRight size={13} aria-hidden="true" />
           <span>{label}</span>
@@ -830,7 +830,6 @@ export function Sidebar({
               <button
                 type="button"
                 className="nav-item sidebar-back-to-app"
-                data-tooltip-ignore="true"
                 onClick={() => {
                   hideSidebarPreview()
                   onBackToApp()
@@ -847,7 +846,6 @@ export function Sidebar({
                 <button
                   type="button"
                   className={`nav-item new-task-button${draft && draftProjectId === null ? ' selected' : ''}`}
-                  data-tooltip-ignore="true"
                   onClick={onNewChat}
                 >
                   <span className="nav-glyph nav-plus" aria-hidden="true" />
@@ -859,7 +857,6 @@ export function Sidebar({
                   aria-keyshortcuts="Meta+K Control+K"
                   aria-haspopup="dialog"
                   aria-label={t('start.search')}
-                  title={`${t('start.search')}  ${navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}`}
                   onClick={onOpenSearch}
                 >
                   <span className="nav-glyph nav-search" aria-hidden="true" />
@@ -869,9 +866,6 @@ export function Sidebar({
                   className={`icon-btn task-search-trigger attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
                   aria-haspopup="dialog"
                   aria-label={attentionCount > 0
-                    ? t('attentionCenter.openWithCount', { count: attentionCount })
-                    : t('attentionCenter.open')}
-                  title={attentionCount > 0
                     ? t('attentionCenter.openWithCount', { count: attentionCount })
                     : t('attentionCenter.open')}
                   onClick={() => { hideSidebarPreview(); onOpenAttention() }}
@@ -897,7 +891,6 @@ export function Sidebar({
                       className="nav-item"
                       aria-current={active ? 'page' : undefined}
                       aria-label={label}
-                      data-tooltip-ignore="true"
                       tabIndex={open ? 0 : -1}
                       onClick={() => { hideSidebarPreview(); action() }}
                     >
@@ -918,9 +911,6 @@ export function Sidebar({
                 triggerClassName="icon-btn small"
                 trigger={<IconSort size={14} />}
                 ariaLabel={t('nav.sort')}
-                title={
-                  sort === 'recent' ? t('nav.sortedRecent') : t('nav.sortedName')
-                }
                 entries={[
                   {
                     id: 'recent',
@@ -940,7 +930,6 @@ export function Sidebar({
                 type="button"
                 className="icon-btn small"
                 onClick={onAddProject}
-                title={projects.length ? t('nav.addProject') : t('nav.projectsHint')}
                 aria-label={t('nav.addProject')}
               >
                 <IconPlus size={14} />
@@ -969,7 +958,6 @@ export function Sidebar({
                   type="button"
                   className={`nav-item pr-16 ${draft && draftProjectId === project.id ? 'selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
-                  data-tooltip-ignore="true"
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
                     sidebarPreview?.kind === 'project' && sidebarPreview.project.id === project.id
@@ -1038,7 +1026,6 @@ export function Sidebar({
                     ariaLabel={t('nav.projectItemActions', {
                       name: project.name,
                     })}
-                    title={t('nav.projectActions')}
                     entries={itemEntries('project', project.id, project.name)}
                     compact
                     onOpenChange={(isOpen) => {
@@ -1090,7 +1077,6 @@ export function Sidebar({
                         <button
                           type="button"
                           className={`nav-item nav-task${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
-                          data-tooltip-ignore="true"
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
@@ -1135,7 +1121,6 @@ export function Sidebar({
                           ariaLabel={t('nav.chatItemActions', {
                             title: task.title,
                           })}
-                          title={t('nav.chatActions')}
                           entries={itemEntries('task', task.id, task.title)}
                           compact
                           onOpenChange={(isOpen) => {
@@ -1160,7 +1145,6 @@ export function Sidebar({
                   actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
                     triggerClassName={`nav-more${taskFilter !== 'all' || agentFilter ? ' recent-filter-active' : ''}`}
                     trigger={<ListFilter size={14} aria-hidden="true" />}
-                    title={t('runningMessages.filter')}
                     ariaLabel={t('runningMessages.filter')}
                     entries={filterEntries}
                   />}>
@@ -1205,7 +1189,6 @@ export function Sidebar({
                             type="button"
                             className={`nav-item${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
-                            data-tooltip-ignore="true"
                             aria-current={selected ? 'page' : undefined}
                             aria-label={title}
                             aria-keyshortcuts="F2"
@@ -1244,7 +1227,6 @@ export function Sidebar({
                             triggerClassName="nav-more"
                             trigger={<IconMore size={14} />}
                             ariaLabel={t('nav.chatItemActions', { title: task.title })}
-                            title={t('nav.chatActions')}
                             entries={itemEntries('task', task.id, task.title)}
                             onOpenChange={isOpen => {
                               if (isOpen) {
@@ -1261,7 +1243,6 @@ export function Sidebar({
                             triggerClassName="nav-more"
                             trigger={<IconMore size={14} />}
                             ariaLabel={t('nav.chatItemActions', { title: task.title })}
-                            title={t('nav.chatActions')}
                             entries={[{
                               id: cloud.pinned_at ? 'unpin' : 'pin',
                               label: t(cloud.pinned_at ? 'nav.unpinChat' : 'nav.pinChat'),
@@ -1315,7 +1296,6 @@ export function Sidebar({
                 hideSidebarPreview()
                 onOpenSettings()
               }}
-              title={t('nav.settings')}
               aria-label={t('nav.openSettings')}
               tabIndex={open ? 0 : -1}
             >
@@ -1365,7 +1345,7 @@ export function Sidebar({
                 </span>
               </div>
               <div className="nav-project-preview-separator" />
-              <div className="nav-project-preview-path" title={sidebarPreview.project.path}>
+              <div className="nav-project-preview-path">
                 <IconFolder size={16} />
                 <span>{compactPath(sidebarPreview.project.path)}</span>
               </div>
@@ -1373,7 +1353,6 @@ export function Sidebar({
               <button
                 type="button"
                 className="nav-project-preview-edit"
-                data-tooltip-ignore="true"
                 onClick={() => openProjectEditor(sidebarPreview.project)}
               >
                 <IconSettings size={17} />
@@ -1433,7 +1412,7 @@ export function Sidebar({
                 </div>
                 <div className="project-editor-sources">
                   {projectEditor.path && (
-                    <div className="project-editor-source" title={projectEditor.path}>
+                    <div className="project-editor-source">
                       <IconFolder size={17} />
                       <span>{folderName(projectEditor.path)}</span>
                       <button
@@ -1454,7 +1433,6 @@ export function Sidebar({
                   <button
                     type="button"
                     className="project-editor-add-folder"
-                    data-tooltip-ignore="true"
                     disabled={projectEditor.saving}
                     onClick={() => void chooseProjectFolder()}
                   >
@@ -1469,7 +1447,6 @@ export function Sidebar({
                   <button
                     type="button"
                     className="project-editor-remove"
-                    data-tooltip-ignore="true"
                     disabled={projectEditor.saving}
                     onClick={() =>
                       setConfirming({
@@ -1485,7 +1462,6 @@ export function Sidebar({
                     <button
                       type="button"
                       className="editor-cancel"
-                      data-tooltip-ignore="true"
                       disabled={projectEditor.saving}
                       onClick={closeProjectEditor}
                     >
@@ -1494,7 +1470,6 @@ export function Sidebar({
                     <button
                       type="submit"
                       className="editor-save"
-                      data-tooltip-ignore="true"
                       disabled={
                         projectEditor.saving ||
                         !projectEditor.name.trim() ||

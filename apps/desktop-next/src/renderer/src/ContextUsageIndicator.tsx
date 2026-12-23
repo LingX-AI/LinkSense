@@ -65,8 +65,8 @@ function ContextGroup({ group, tokens }: {
               : item.source
             return (
               <li key={JSON.stringify([item.name, item.source])}>
-                <span className="context-usage-item-name" title={item.name}>{item.name}</span>
-                {source && <span className="context-usage-item-source" title={source}>{source}</span>}
+                <span className="context-usage-item-name">{item.name}</span>
+                {source && <span className="context-usage-item-source">{source}</span>}
                 <span className="context-usage-item-tokens">{tokens(item.tokens)}</span>
               </li>
             )
@@ -146,7 +146,7 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   const rows = open ? contextPanelRows(usage, total) : []
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger className="icon-btn context-usage-trigger" aria-label={label} data-tooltip={label}>
+      <Popover.Trigger className="icon-btn context-usage-trigger" aria-label={label}>
         {total === null ? <Hash size={14} aria-hidden="true" /> : <svg className="context-usage-ring" viewBox="0 0 20 20" aria-hidden="true">
           <circle className="context-usage-track" cx="10" cy="10" r="7" fill="none" strokeWidth="3" />
           {progress > 0 && <circle className="context-usage-arc" cx="10" cy="10" r="7" fill="none"

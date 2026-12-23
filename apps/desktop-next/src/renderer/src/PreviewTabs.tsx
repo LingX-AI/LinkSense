@@ -18,7 +18,6 @@ export function PreviewFileIcon({ name, size = 16 }: { name: string; size?: numb
 export interface PreviewTab {
   key: string
   label: string
-  title?: string
   kind?: 'changes' | 'side-chat' | 'browser'
 }
 
@@ -103,7 +102,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
       {tabs.map((tab, index) => {
         const selected = activeKey === tab.key
         return (
-          <div className={`workbench-tab${selected ? ' is-active' : ''}`} key={tab.key} title={tab.title ?? tab.label}>
+          <div className={`workbench-tab${selected ? ' is-active' : ''}`} key={tab.key}>
             <button
               type="button"
               className="workbench-tab-select"
@@ -125,7 +124,6 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
             <button
               type="button"
               className="workbench-tab-close"
-              title={t('workbench.closeTab', { name: tab.label })}
               tabIndex={-1}
               onClick={() => close(tab)}
               aria-label={t('workbench.closeTab', { name: tab.label })}

@@ -37,7 +37,6 @@ export function CloudResourceChips({ selection, disabled, onChange, skillsAvaila
           <button
             key={item.kind + item.id}
             type="button"
-            title={title}
             className={unavailable ? 'is-unavailable' : undefined}
             disabled={disabled}
             aria-label={t('cloud.composer.removeAria', { name: title })}

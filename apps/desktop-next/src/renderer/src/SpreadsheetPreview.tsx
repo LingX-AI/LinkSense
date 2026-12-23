@@ -140,7 +140,7 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
       {sheet.name && (
         <div className="spreadsheet-tabs" role="tablist" aria-label={t('spreadsheet.sheets')} onKeyDown={navigate}>
           {sheets.map((item, index) => (
-            <button type="button" key={item.name} title={item.name} role="tab" aria-selected={active === index}
+            <button type="button" key={item.name} role="tab" aria-selected={active === index}
               tabIndex={active === index ? 0 : -1} aria-controls={id + '-grid'} onClick={() => choose(index)}>
               {item.name}
             </button>

@@ -94,8 +94,9 @@ try {
   await browser.getByRole('button', { name: 'Exit selection mode', exact: true }).waitFor()
   await page.waitForTimeout(250)
   assert.equal(await browserScript("document.querySelector('#linksense-browser-annotation-root')?.dataset.mode"), 'on')
-  assert.equal(await browserScript("document.querySelector('.lsa-button[data-tool=\"select\"]')?.getAttribute('data-tooltip')"), 'Select element')
-  assert.equal(await browserScript("getComputedStyle(document.querySelector('.lsa-button[data-tool=\"select\"]'), '::after').content"), '"Select element"')
+  assert.equal(await browserScript("document.querySelector('.lsa-button[data-tool=\"select\"]')?.getAttribute('aria-label')"), 'Select element')
+  assert.equal(await browserScript("document.querySelector('.lsa-button[data-tool=\"select\"]')?.hasAttribute('data-tooltip')"), false)
+  assert.equal(await browserScript("getComputedStyle(document.querySelector('.lsa-button[data-tool=\"select\"]'), '::after').content"), 'none')
   assert.ok(await browserScript(`(() => {
     const button = document.querySelector('.lsa-button[data-tool="select"]')
     const centerY = ({ top, height }) => top + height / 2

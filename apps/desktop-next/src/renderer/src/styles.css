@@ -170,53 +170,6 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-.button-tooltip {
-  position: fixed;
-  z-index: 1000;
-  width: max-content;
-  max-width: min(280px, calc(100vw - 16px));
-  padding: 7px 10px 8px;
-  border-radius: 11px;
-  color: #f4f4f4;
-  background: #303030;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.3),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  font-size: 13px;
-  font-weight: 450;
-  line-height: 1.25;
-  letter-spacing: -0.005em;
-  text-align: center;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-}
-/* Long tab titles have only the two toolbar rows above a full-width native page. */
-.button-tooltip[data-browser-toolbar] {
-  max-width: min(36em, calc(100vw - 16px));
-}
-.button-tooltip.is-ready {
-  visibility: visible;
-  animation: button-tooltip-in 0.13s cubic-bezier(0.2, 0.75, 0.25, 1) forwards;
-}
-@keyframes button-tooltip-in {
-  from {
-    opacity: 0;
-    transform: translateY(3px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.button-tooltip.is-bottom {
-  transform-origin: top center;
-}
-.button-tooltip.is-top {
-  transform-origin: bottom center;
-}
-
 /* Layout */
 
 .app {

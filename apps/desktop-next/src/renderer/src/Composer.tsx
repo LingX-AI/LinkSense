@@ -637,11 +637,6 @@ export function Composer({
                 disabled={cancelling}
                 aria-busy={cancelling}
                 aria-keyshortcuts="Escape"
-                title={
-                  cancelling
-                    ? t('chat.composer.stopping')
-                    : t('chat.composer.stopResponse')
-                }
                 aria-label={
                   cancelling
                     ? t('chat.composer.stoppingResponseAria')
@@ -659,7 +654,6 @@ export function Composer({
                 disabled={!canSend}
                 aria-busy={submitting}
                 onClick={() => submit()}
-                title={needsChat ? t('chat.composer.startNewChat') : sendLabel}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
               >
                 {submitting ? <span className="cloud-spinner" aria-hidden="true" />
@@ -721,7 +715,6 @@ export function Composer({
             entries={selectEntries(modeOpt, true)}
             disabled={configuring || submitting || cancelling}
             ariaLabel={permissionLabel + (permissionStatus || selectedModeName ? ' · ' + (permissionStatus ?? modeName) : '')}
-            title={permissionStatus ?? permissionLabel}
           />
         )}
         {restEntries.length > 0 && (
@@ -733,7 +726,6 @@ export function Composer({
             entries={restEntries}
             disabled={configuring || streaming || submitting}
             ariaLabel={t('chat.composer.moreOptions')}
-            title={t('chat.composer.moreOptions')}
           />
         )}
       </ComposerContextBar>

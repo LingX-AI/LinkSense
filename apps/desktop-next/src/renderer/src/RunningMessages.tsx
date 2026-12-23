@@ -18,7 +18,6 @@ export function RunningMessageMenu({ disabled, canSteer, onSend }: {
     trigger={<ChevronDown size={14} aria-hidden="true" />}
     disabled={disabled}
     ariaLabel={t('runningMessages.sendOptions')}
-    title={t('runningMessages.sendOptions')}
     entries={[
       {
         id: 'queue',
@@ -92,7 +91,7 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
           return <li key={item.id} className="queued-message" aria-busy={acting === item.id}>
             <Clock3 size={14} aria-hidden="true" />
             <div className="queued-message-copy">
-              <span id={previewId} className="queued-message-text" title={item.text || undefined}>
+              <span id={previewId} className="queued-message-text">
                 {item.text || attachments || t('runningMessages.message', { index: index + 1 })}
               </span>
               {item.text && attachments && <span className="queued-message-meta">{attachments}</span>}
@@ -100,12 +99,12 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
             </div>
             {onStart && index === 0 && item.state !== 'steering' && <button
               type="button" className="icon-btn small" disabled={disabled || acting !== null}
-              aria-label={t('runningMessages.startQueued')} aria-describedby={previewId} title={t('runningMessages.startQueued')}
+              aria-label={t('runningMessages.startQueued')} aria-describedby={previewId}
               onClick={() => void run(item.id, onStart)}
             ><ArrowUp size={15} aria-hidden="true" /></button>}
             {item.canRecall && <button
               type="button" className="icon-btn small" disabled={disabled || acting !== null}
-              aria-label={t('runningMessages.recall')} aria-describedby={previewId} title={t('runningMessages.recall')}
+              aria-label={t('runningMessages.recall')} aria-describedby={previewId}
               onClick={() => void run(item.id, onRecall)}
             ><Undo2 size={15} aria-hidden="true" /></button>}
           </li>

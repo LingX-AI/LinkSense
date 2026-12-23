@@ -64,7 +64,6 @@ interface Props {
   /** Class for the trigger button; defaults to a pill. */
   triggerClassName?: string
   disabled?: boolean
-  title?: string
   ariaLabel?: string
   ariaKeyShortcuts?: string
   /** Hide the chevron (icon-only triggers). */
@@ -220,7 +219,6 @@ export function Menu({
   className,
   triggerClassName = 'pill',
   disabled,
-  title,
   ariaLabel,
   ariaKeyShortcuts,
   plain,
@@ -233,8 +231,7 @@ export function Menu({
     <div className={`menu${className ? ` ${className}` : ''}`}>
       <Dropdown.Root modal={false} onOpenChange={onOpenChange}>
         <Dropdown.Trigger
-          className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`}
-          title={title} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
+          className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
         >
           {trigger}
           {!plain && <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />}

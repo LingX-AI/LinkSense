@@ -503,7 +503,6 @@ export function Thread({
           type="button"
           className="jump-latest"
           aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
-          title={t('chat.thread.jumpLatest')}
           onClick={jumpToTail}
         >
           <IconArrowDown size={20} />
@@ -525,7 +524,6 @@ export function Thread({
             type="button"
             className="thread-nav-button"
             aria-label={t('chat.thread.toTop')}
-            title={t('chat.thread.toTop')}
             onClick={() => jumpToMessage(0)}
           >
             <ChevronsUp size={16} aria-hidden="true" />
@@ -534,7 +532,6 @@ export function Thread({
             type="button"
             className="thread-nav-button"
             aria-label={t('chat.thread.previousUserMessage')}
-            title={t('chat.thread.previousUserMessage')}
             disabled={previousUserIndex === null}
             onClick={() => { if (previousUserIndex !== null) jumpToMessage(previousUserIndex) }}
           >
@@ -544,7 +541,6 @@ export function Thread({
             type="button"
             className="thread-nav-button"
             aria-label={t('chat.thread.nextUserMessage')}
-            title={t('chat.thread.nextUserMessage')}
             disabled={nextUserIndex === null}
             onClick={() => { if (nextUserIndex !== null) jumpToMessage(nextUserIndex) }}
           >
@@ -554,7 +550,6 @@ export function Thread({
             type="button"
             className="thread-nav-button"
             aria-label={t('chat.thread.jumpLatestMessage')}
-            title={t('chat.thread.jumpLatest')}
             onClick={jumpToTail}
           >
             <ChevronsDown size={16} aria-hidden="true" />

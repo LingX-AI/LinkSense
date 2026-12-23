@@ -41,7 +41,7 @@ function ProjectTreeNode({ taskId, item, expanded, onToggle, onOpen }: TreeProps
 
   return (
     <li>
-      <button type="button" className="session-entry project-tree-entry" title={item.path}
+      <button type="button" className="session-entry project-tree-entry"
         aria-expanded={item.directory ? open : undefined} aria-controls={item.directory && open ? childrenId : undefined}
         onClick={item.directory ? toggle : () => onOpen(item.path, item.name)}>
         <Icon size={15} aria-hidden="true" /><bdi>{item.name}</bdi>
@@ -87,11 +87,11 @@ export function ProjectDirectory({ taskId, root, expanded, onToggle, onOpen }: P
   return (
     <div className="project-directory">
       <div className="directory-path">
-        <bdi dir="auto" title={root}>{folder}</bdi>
-        {listing?.branch && <small title={listing.branch}><GitBranch size={12} /><bdi>{listing.branch}</bdi></small>}
+        <bdi dir="auto">{folder}</bdi>
+        {listing?.branch && <small><GitBranch size={12} /><bdi>{listing.branch}</bdi></small>}
         <button className="icon-btn small" type="button" disabled={listing === undefined}
           onClick={() => { setListing(undefined); refresh(value => value + 1) }}
-          aria-label={t('workspace.refresh')} title={t('workspace.refresh')}>
+          aria-label={t('workspace.refresh')}>
           <RefreshCw size={13} />
         </button>
       </div>

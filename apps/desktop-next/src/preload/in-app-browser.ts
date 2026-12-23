@@ -335,7 +335,6 @@ function renderPins() {
     pin.textContent = String(annotation.number)
     const pinLabel = label('selectedElement')
       ? `${label('selectedElement')}: ${annotation.label}` : annotation.label
-    pin.title = pinLabel
     pin.setAttribute('aria-label', pinLabel)
     pin.style.setProperty('--lsa-x', `${clamp(bounds.x - 9, 4, Math.max(4, window.innerWidth - 28))}px`)
     pin.style.setProperty('--lsa-y', `${clamp(bounds.y - 10, 4, Math.max(4, window.innerHeight - 28))}px`)
@@ -649,12 +648,6 @@ function applyLabels() {
   for (const element of host.querySelectorAll<HTMLElement>('[data-label]')) {
     const text = label(element.dataset.label!)
     if (text) {
-      if (element.matches('.lsa-toolbar .lsa-button')) {
-        element.dataset.tooltip = text
-        element.removeAttribute('title')
-      } else {
-        element.title = text
-      }
       element.setAttribute('aria-label', text)
     }
   }
@@ -686,7 +679,6 @@ function openPopover(kind: 'shapes' | 'color' | 'width') {
     button.type = 'button'
     button.className = 'lsa-popover-item'
     button.dataset.selected = entry.selected ? 'true' : 'false'
-    button.title = label(entry.labelKey)
     button.setAttribute('aria-label', label(entry.labelKey))
     if (kind === 'color') {
       const swatch = document.createElement('span')
@@ -954,7 +946,6 @@ function injectStyles() {
 #${rootId} .lsa-note input::placeholder{color:var(--lsa-muted)!important}
 #${rootId} .lsa-toolbar{position:absolute!important;left:50%!important;bottom:16px!important;transform:translateX(-50%)!important;z-index:10!important;display:flex!important;align-items:center!important;gap:2px!important;max-width:calc(100vw - 24px)!important;padding:4px!important;border:1px solid var(--lsa-border)!important;border-radius:12px!important;background:var(--lsa-bg)!important;box-shadow:var(--lsa-shadow)!important;pointer-events:auto!important}
 #${rootId} .lsa-toolbar .lsa-button{position:relative!important}
-#${rootId} .lsa-toolbar .lsa-button::after{content:attr(data-tooltip)!important;position:absolute!important;left:50%!important;bottom:calc(100% + 9px)!important;box-sizing:border-box!important;padding:7px 10px 8px!important;border-radius:11px!important;background:#303030!important;color:#f4f4f4!important;box-shadow:0 8px 24px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.1)!important;font:450 13px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;letter-spacing:-.005em!important;white-space:nowrap!important;pointer-events:none!important;opacity:0!important;visibility:hidden!important;transform:translate(-50%,3px) scale(.985)!important;transition:opacity .1s ease,transform .1s ease,visibility 0s linear .1s!important;z-index:20!important}
 #${rootId} .lsa-toolbar .lsa-button:is(:hover,:focus-visible)::after{opacity:1!important;visibility:visible!important;transform:translate(-50%,0) scale(1)!important;transition:opacity .13s cubic-bezier(.2,.75,.25,1) .28s,transform .13s cubic-bezier(.2,.75,.25,1) .28s,visibility 0s linear .28s!important}
 #${rootId} .lsa-button{all:unset!important;flex:none!important;width:30px!important;height:30px!important;display:grid!important;place-items:center!important;border-radius:8px!important;color:var(--lsa-muted)!important;cursor:pointer!important}
 #${rootId} .lsa-button svg{width:17px!important;height:17px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.8!important;stroke-linecap:round!important;stroke-linejoin:round!important}

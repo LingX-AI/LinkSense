@@ -1530,7 +1530,6 @@ export function CloudWorkspace({
               {streamState?.conversationId === selectedId && (
                 <span
                   className={`cloud-connection state-${streamState.state}`}
-                  title={streamState.error ?? streamState.state}
                 >
                   <span aria-hidden="true" />
                   {streamState.state === 'connected'
@@ -1562,7 +1561,6 @@ export function CloudWorkspace({
                 className="icon-btn browser-toggle"
                 aria-label={t('inAppBrowser.title')}
                 aria-pressed={browserActive}
-                title={t('inAppBrowser.title')}
                 onClick={() => void browser.toggle().catch(() => undefined)}
               >
                 <Globe size={17} aria-hidden="true" />
@@ -1574,7 +1572,6 @@ export function CloudWorkspace({
                   ref={previewToggleRef}
                   aria-label={t('filePreview.cloudAria')}
                   aria-pressed={previewOpen}
-                  title={t('filePreview.cloudAria')}
                   onClick={toggleCloudPreview}
                 >
                   <IconSidebarToggle open={previewOpen} className="preview-toggle-icon" size={17} />
@@ -1716,7 +1713,7 @@ export function CloudWorkspace({
                     sessionContext={selectedId === null && !detailLoading && !sending ? (
                       <>
                         {locationPicker}
-                        <span className="cloud-draft-agent" title={t('start.serverAgent', { name: cloudAgentName[harness] })}>
+                        <span className="cloud-draft-agent">
                           <Bot size={15} aria-hidden="true" />{cloudAgentName[harness]}
                         </span>
                       </>

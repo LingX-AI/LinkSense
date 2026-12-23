@@ -72,8 +72,8 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   assert.equal(await draftText(), 'Unsaved introduction')
   assert.equal(await page.locator('.project-picker-trigger').count(), 0)
   assert.ok(await page.locator('.task-welcome-actions button').evaluateAll(buttons =>
-    buttons.every(button => button.dataset.tooltipIgnore === 'true')),
-  'Task suggestion buttons do not open the global button tooltip')
+    buttons.every(button => !button.hasAttribute('title') && !button.hasAttribute('data-tooltip') && !button.hasAttribute('data-tooltip-ignore'))),
+  'Task suggestion buttons do not carry tooltip attributes')
   assert.equal(await page.getByRole('button', { name: 'Coding prompts', exact: true }).count(), 0)
   await page.locator('.task-welcome-actions').getByRole('button', { name: 'Review changes', exact: true }).click()
   assert.match(await draftText(), /^Unsaved introduction\n\nReview the available/)
@@ -95,7 +95,7 @@ test('desktop follows the assigned cloud agent across setup, drafts and running 
   await controls.getByText('Cloud fixture project', { exact: true }).waitFor()
   await controls.getByText('Preview', { exact: true }).waitFor()
   assert.equal(await page.locator('.session-footer').count(), 0)
-  await page.locator('.msg-assistant').getByTitle('Output tokens this reply · 42', { exact: true }).waitFor()
+  await page.locator('.msg-assistant .msg-output-count .sr-only').filter({ hasText: 'Output tokens this reply · 42' }).waitFor()
   const title = page.locator('.main-title')
   assert.ok(await title.evaluate(element => {
     const text = element.querySelector('.main-title-rename').getBoundingClientRect()

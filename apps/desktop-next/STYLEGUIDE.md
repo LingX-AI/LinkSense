@@ -7,7 +7,7 @@ The desktop client should feel like a calm, native work surface: the conversatio
 - **Tokens first.** Colors come from the CSS variables defined in `styles.css` (`--bg`, `--bg-sidebar`, `--bg-elevated`, `--bg-hover`, `--bg-selected`, `--border`, `--text`, `--text-secondary`, `--text-tertiary`, `--accent`, `--danger`, `--success`, `--warn`). They alias the shared LinkSense palette (`linksense-tokens.css`) and desktop density variables. Do not introduce raw hex values when a token expresses the role.
 - **Themes.** Support light and dark through `:root[data-theme='light'|'dark']`; never assume one background color. New surfaces must be checked in both themes.
 - **Density.** Respect the compact desktop scale from `shared/desktop-density.css`; spacing steps come from existing patterns rather than one-off pixel values.
-- **Type.** System UI stack with Inter for Latin; sizes stay in the established 12 / 13 / 14 px range for chrome and body. Truncate single-line labels with `title` for the full text.
+- **Type.** System UI stack with Inter for Latin; sizes stay in the established 12 / 13 / 14 px range for chrome and body. Truncate single-line labels; do not add hover tooltips.
 
 ## Tailwind
 

@@ -1,5 +1,4 @@
 import type { LinkSenseCloudFile, LinkSenseCloudFileReference } from '../../shared/linksense'
-import { formatDateTime } from './format.ts'
 import {
   activateWorkbenchTab,
   closeWorkbenchTab,
@@ -13,7 +12,7 @@ export interface CloudFileTab extends WorkbenchTabBase {
 }
 
 /** Two deliverables can have the same name without sharing a revision lineage. */
-export function cloudPreviewTabs(tabs: CloudFileTab[], locale: string): WorkbenchTabBase[] {
+export function cloudPreviewTabs(tabs: CloudFileTab[]): WorkbenchTabBase[] {
   const count = new Map<string, number>()
   for (const tab of tabs) count.set(tab.label, (count.get(tab.label) ?? 0) + 1)
   const ordinal = new Map<string, number>()
@@ -21,8 +20,7 @@ export function cloudPreviewTabs(tabs: CloudFileTab[], locale: string): Workbenc
     if (count.get(tab.label) === 1) return tab
     const index = (ordinal.get(tab.label) ?? 0) + 1
     ordinal.set(tab.label, index)
-    const label = `${index} · ${tab.label}`
-    return { ...tab, label, title: `${label} · ${formatDateTime(tab.file.created_at, undefined, locale)}` }
+    return { ...tab, label: `${index} · ${tab.label}` }
   })
 }
 

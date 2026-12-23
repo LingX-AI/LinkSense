@@ -67,8 +67,7 @@ function ReviewSection({ label, open, onToggle, summary, children }: {
   return (
     <section className="session-review-section">
       <h3>
-        <button type="button" className="session-review-heading" aria-expanded={open}
-          data-tooltip-ignore="true" aria-controls={open ? id : undefined} onClick={onToggle}>
+        <button type="button" className="session-review-heading" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
           <span>{label}</span>
           {summary != null && <span className="session-review-summary">{summary}</span>}
           <ChevronRight size={13} aria-hidden="true" />
@@ -83,16 +82,16 @@ function SessionEnvironment({ source, projectPath, projectName, agentName, model
   const { t } = useTranslation()
   const rows = [
     { label: t('mode.label'), value: t(`mode.${source}`) },
-    { label: t('sessionDetails.project'), value: projectName ?? projectPath, title: projectPath },
+    { label: t('sessionDetails.project'), value: projectName ?? projectPath },
     { label: t('sessionDetails.agent'), value: agentName },
     { label: t('chat.model.label'), value: modelName },
   ]
   return (
     <dl className="session-environment">
-      {rows.map(({ label, value, title }) => value && (
+      {rows.map(({ label, value }) => value && (
         <div key={label}>
           <dt>{label}</dt>
-          <dd><bdi title={title ?? value}>{value}</bdi></dd>
+          <dd><bdi>{value}</bdi></dd>
         </div>
       ))}
     </dl>
@@ -151,7 +150,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {totalTokens !== null && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.tokens')}</dt>
-                <dd title={formats.exact.format(totalTokens)}>{formats.compact.format(totalTokens)}</dd>
+                <dd>{formats.compact.format(totalTokens)}</dd>
                 {usage.inputTokens !== null && (
                   <dd className="session-usage-detail">
                     {usage.cachedInputTokens !== null
@@ -171,7 +170,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
             {usage.requests > 0 && (
               <div className="session-usage-item">
                 <dt>{t('sessionDetails.requests')}</dt>
-                <dd title={formats.exact.format(usage.requests)}>{formats.compact.format(usage.requests)}</dd>
+                <dd>{formats.compact.format(usage.requests)}</dd>
                 <dd className="session-usage-detail">
                   {[
                     usage.failed > 0 ? t('sessionDetails.requestsFailed', { count: usage.failed }) : null,
@@ -207,8 +206,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       )}
       {files.length > 0 && <ReviewSection label={t('sessionDetails.outputs')} summary={files.length} {...section('outputs')}>
         {files.slice(0, fileLimit).map(file => (
-          <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}
-            title={file.kind === 'file' ? file.path : file.name}>
+          <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}>
             <FileCode2 size={15} /><bdi>{file.name}</bdi>
             {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
           </button>
@@ -216,7 +214,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
         {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
       </ReviewSection>}
       {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
-        <button type="button" className="session-entry session-change-summary" title={t('changeReview.openReview')}
+        <button type="button" className="session-entry session-change-summary"
           onClick={event => onDiff({ files: changes, openable }, event.currentTarget)}>
           <bdi>{t('changeReview.title')}</bdi>
           <ChangeCounts files={changes} showPartial />
@@ -255,13 +253,12 @@ function DevelopmentServerEntry({ server, onOpen, onStop }: {
   return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
     <button type="button" className="session-dev-server-open" onClick={onOpen} aria-label={`${title} · ${statusLabel}`}>
       <SquareTerminal size={15} aria-hidden="true" />
-      <bdi title={server.command}>{title}</bdi>
+      <bdi>{title}</bdi>
       <small>{statusLabel}</small>
       <ChevronRight size={14} aria-hidden="true" />
     </button>
     {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
       disabled={stopping} aria-busy={stopping || undefined} aria-label={devServerText(t, 'stop', 'Stop server')}
-      title={devServerText(t, 'stop', 'Stop server')}
       onClick={() => void stop()}>
       {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
     </button>}
@@ -287,14 +284,13 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
   return (
     <section className="session-dev-server-detail" aria-label={devServerText(t, 'aria', 'Development server')}>
       <div className="session-dev-server-detail-head">
-        <button type="button" className="icon-btn small session-dev-server-back" aria-label={t('nav.back')}
-          title={t('nav.back')} onClick={onBack}>
+        <button type="button" className="icon-btn small session-dev-server-back" aria-label={t('nav.back')} onClick={onBack}>
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
-        <strong title={server.command}>{title}</strong>
+        <strong>{title}</strong>
         {running && onStop && (
           <button type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
-            aria-label={devServerText(t, 'stop', 'Stop server')} title={devServerText(t, 'stop', 'Stop server')}
+            aria-label={devServerText(t, 'stop', 'Stop server')}
             onClick={() => void stop()}>
             {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
           </button>
@@ -308,7 +304,7 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
       </div>
       {url && (
         <div className="session-dev-server-url-row">
-          <code className="session-dev-server-url" title={url}>{url}</code>
+          <code className="session-dev-server-url">{url}</code>
           {onOpenUrl && (
             <button type="button" className="session-dev-server-open-url" onClick={() => void onOpenUrl(url)}>
               <ExternalLink size={12} aria-hidden="true" />{devServerText(t, 'open', 'Open')}
@@ -437,7 +433,7 @@ export function SessionReview(props: Props) {
         <div className="session-review-actions">
           <button type="button" className="icon-btn small session-review-export"
             disabled={exportState === 'saving'} aria-busy={exportState === 'saving' || undefined}
-            aria-label={exportLabel} title={exportLabel} onClick={() => void exportMarkdown()}>
+            aria-label={exportLabel} onClick={() => void exportMarkdown()}>
             {exportState === 'saved'
               ? <Check size={15} aria-hidden="true" />
               : exportState === 'error'
@@ -479,7 +475,7 @@ export function SessionReview(props: Props) {
       {dock && host ? (
         <>
           <button ref={trigger} type="button" className="icon-btn session-review-toggle"
-            aria-label={label} title={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
+            aria-label={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => updateLayout({ ...layout, dockOpen: !dockOpen })}>
             <List size={17} aria-hidden="true" />
           </button>
@@ -498,7 +494,7 @@ export function SessionReview(props: Props) {
           if (next) composing.current = false
           setOpen(next)
         }}>
-          <Popover.Trigger ref={trigger} className="icon-btn session-review-toggle" title={label} aria-label={label}
+          <Popover.Trigger ref={trigger} className="icon-btn session-review-toggle" aria-label={label}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
             <List size={17} aria-hidden="true" />
           </Popover.Trigger>
