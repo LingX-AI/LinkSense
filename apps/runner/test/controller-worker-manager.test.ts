@@ -802,7 +802,9 @@ describe("controller worker lifecycle", () => {
     expect(docker.removeContainer).toHaveBeenCalledOnce()
   })
 
-  it.each(["shared-user-home-v21", "user-project-runtime-v25"])("fails fast and removes a new worker with incompatible contract %s", async (version) => {
+  it.each([
+    "shared-user-home-v21", "user-project-runtime-v25", "user-project-runtime-v32",
+  ])("fails fast and removes a new worker with incompatible contract %s", async (version) => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
     transport.state = {

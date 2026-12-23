@@ -90,15 +90,18 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 
 ## 5. 启动、部署与恢复顺序
 
+本次升级使用 `user-project-runtime-v33`，历史格式仍为 2。先按[分包发布流程](../../.github/RELEASING.md#通过-github-actions-发布-agent-分包)发布并同步签名分包 `0.4.1`，再验证产品镜像。Controller 在挂载前将未通过校验的缓存移至 `.agent-runtime/packages/.rejected-*`，保留原文件。恢复下载源后重新准备对应 Agent。内置 AI SDK 可单独使用。
+
 1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
 2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
-3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-db-init`（受管 World）→ `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
+3. 按安装器流程完成业务 Prisma 迁移。启用 World 时运行 `world-init`，受管库需先运行 `world-db-init`。使用配套的 v33 Controller、Worker 和 API，等 Runner 与 API 均就绪后再接流量。核对 Runner 的 `/health/ready` 中 `durable_harness.status` 为 `ready`（未启用时为 `disabled`）。即使关闭 World，Controller 仍需访问新版 API 的会话路由，旧 Worker 也无法通过握手。
 4. 启用 World 后，已经用 V2 checkpoint 执行过的会话继续沿用原 checkpoint，新会话才可创建 World 绑定。部署前验证旧 World 绑定仍可读回；旧 run 与新版本不兼容时，保留旧执行版本直至安全收尾，或暂停切换。保持受控的 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID`。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
    - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
    - Worker 的 durable prepare、release 与 Core MCP 请求都携带 binding owner/epoch；同一回合重复 prepare 必须保持请求指纹一致，旧 owner/epoch 的写请求会被拒绝（release 返回 `fenced`，MCP 返回 403），且带 `gatewayLeaseId` 的旧清理不会释放新 owner 的租约或运行时。
    - 恢复时从 launch record 或 World 绑定读取 `submissionId`，有提交凭证才调用 durable `drive()`。若仍处于 `submitting` 且缺少凭证，将 start operation 标为 `uncertain`（`RUNNER_TURN_START_RESULT_UNCERTAIN`），既不调用 `drive()`，也不重发 prompt。
    - Worker 恢复时重新取得模型凭据，并核对记录的隐私遮蔽策略版本。缺少原策略或无法按原版本恢复时，停止自动接管。
+   - 曾运行本 PR 早期版本的环境须先让带工作区外附件的在途回合在原版本完成。恢复时，Controller 会将授权路径摘要与绑定对照，Worker 会重新检查文件。缺少摘要或摘要不匹配时，带工作区外附件的回合会失败。未启用过 World 的旧 checkpoint 不受此项检查影响。
    - 投影事件携带 `bindingLeaseEpoch`。API 对待投影和进行中回合的旧 epoch 事件返回 `STALE_BINDING_EPOCH`，让事件留在 outbox 中。接管的 Controller 更新 epoch 后使用相同的 delivery ID 重送。已结束回合的旧 epoch 事件按过期分支确认丢弃。
 6. 灾难恢复时**同时**还原业务库、World 库与工作区卷，并验证密钥版本一致。还原后先隔离出口、核对未结算绑定，再恢复模型和工具访问。
 7. 删除或撤权时先阻断授权和后台接管；未经确认不要开启破坏性自动清理，也不要通过删除数据、改写已发布迁移或强制切换运行时来“修复”问题。
@@ -135,7 +138,8 @@ pnpm --filter @linksense/runner exec vitest run \
   test/harness-binding-client.test.ts \
   test/harness-sandbox-channel.test.ts \
   test/durable-projection.test.ts \
-  test/durable-turn-controller.test.ts
+  test/durable-turn-controller.test.ts \
+  test/durable-worker-routes.test.ts
 ```
 
 需要真实 PostgreSQL 的 World 集成与故障恢复验证见实施方案第 02、09 节与验证记录 [ai-agent-durable-sessions-validation.md](./ai-agent-durable-sessions-validation.md)。Docker 隔离、真实 CLI 故障矩阵、Desktop 双 Provider、安装升级和性能对照必须在对应环境执行后才能标记为通过。

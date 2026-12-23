@@ -826,7 +826,7 @@ describe("RunnerClient model catalog", () => {
     });
   });
 
-  it.each(["legacy", "user-project-runtime-v27"])("rejects incompatible runner contract %s", async (version) => {
+  it.each(["legacy", "user-project-runtime-v27", "user-project-runtime-v32"])("rejects incompatible runner contract %s", async (version) => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValueOnce(

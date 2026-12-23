@@ -128,7 +128,8 @@ function sameExecutionScope(
     stored.sandboxId === incoming.sandboxId &&
     stored.model === incoming.model &&
     stored.modelProviderRevision === incoming.modelProviderRevision &&
-    stored.privacyMaskingRevision === incoming.privacyMaskingRevision;
+    stored.privacyMaskingRevision === incoming.privacyMaskingRevision &&
+    stored.readableAttachmentPathsFingerprint === incoming.readableAttachmentPathsFingerprint;
 }
 
 function bindingKeyOf(input: {

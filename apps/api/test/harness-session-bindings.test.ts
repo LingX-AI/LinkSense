@@ -1055,6 +1055,7 @@ describe("HarnessSessionBindingService owner leases and execution fences", () =>
       sandboxId: "60000000-0000-4000-8000-000000000011",
       model: "openai/gpt-5.4",
       modelProviderRevision: 2,
+      readableAttachmentPathsFingerprint: "b".repeat(64),
     };
     const active = await service.advance(advanceInput({
       expectedRevision: reserved.binding.revision,
@@ -1079,6 +1080,15 @@ describe("HarnessSessionBindingService owner leases and execution fences", () =>
         expectedOwnerInstanceId: "owner-a",
         expectedLeaseEpoch: 1,
         executionScope: { ...scope, modelProviderRevision: 3 },
+      })),
+      "CONFLICT",
+    );
+    await expectAppError(
+      () => service.advance(advanceInput({
+        expectedRevision: active.binding.revision,
+        expectedOwnerInstanceId: "owner-a",
+        expectedLeaseEpoch: 1,
+        executionScope: { ...scope, readableAttachmentPathsFingerprint: "c".repeat(64) },
       })),
       "CONFLICT",
     );

@@ -73,9 +73,9 @@ export const runnerStartSettledSchema = z.strictObject({
 export type RunnerStartSettled = z.infer<typeof runnerStartSettledSchema>;
 export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boolean() });
 
-// v31 propagates Plan permissions, approved content and Goal outcomes on Pi and DSH.
+// v33 requires durable turn preparation, recovery, and lease-fenced sandbox channels.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v32" as const;
+  "user-project-runtime-v33" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z
@@ -129,11 +129,12 @@ export function harnessAgentId(harness: z.infer<typeof aiHarnessKindSchema>): st
 
 const harnessSessionGenerationPattern = /^[a-f0-9]{64}$/u;
 export const HARNESS_SESSION_DEFAULT_LEASE_TTL_MS = 60_000;
+export const HARNESS_SESSION_MAX_LEASE_TTL_MS = 600_000;
 const harnessSessionLeaseTtlSchema = z
   .number()
   .int()
   .min(1_000)
-  .max(600_000);
+  .max(HARNESS_SESSION_MAX_LEASE_TTL_MS);
 
 /** Stable execution environment facts that must match before resuming a binding. */
 export const harnessExecutionScopeSchema = z.strictObject({
@@ -144,6 +145,7 @@ export const harnessExecutionScopeSchema = z.strictObject({
   sandboxId: z.uuid().optional(),
   model: z.string().min(1).max(240).optional(),
   modelProviderRevision: z.number().int().positive().optional(),
+  readableAttachmentPathsFingerprint: z.string().regex(harnessSessionGenerationPattern).optional(),
   // Null proves that masking was disabled. Older scopes have no evidence.
   privacyMaskingRevision: z.number().int().nonnegative().nullable().optional(),
 });
