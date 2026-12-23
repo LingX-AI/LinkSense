@@ -1,4 +1,4 @@
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
@@ -12,10 +12,10 @@ export default defineConfig(({ mode }) => {
   const agentCdn = JSON.stringify(domain ? agentCdnDomain.parse(domain) : '')
 
   return {
-    main: { define: { __AGENT_CDN__: agentCdn }, plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
+    main: { define: { __AGENT_CDN__: agentCdn }, build: { externalizeDeps: { exclude: ['@linksense/shared'] }, minify: 'esbuild', rollupOptions: { input: {
       index: resolve('src/main/index.ts'),
     } } } },
-    preload: { plugins: [externalizeDepsPlugin({ exclude: ['@linksense/shared'] })], build: { minify: 'esbuild', rollupOptions: { input: {
+    preload: { build: { externalizeDeps: { exclude: ['@linksense/shared'] }, minify: 'esbuild', rollupOptions: { input: {
       index: resolve('src/preload/index.ts'),
       'inline-editor': resolve('src/preload/inline-editor.ts'),
       'in-app-browser': resolve('src/preload/in-app-browser.ts'),
