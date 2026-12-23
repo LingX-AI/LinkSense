@@ -11,6 +11,7 @@ import { createLogger } from "./lib/logger.js"
 import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
+import { dockerWorkerCodexBin } from "./agent-package-mount.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
@@ -196,7 +197,11 @@ async function startController(config: RunnerConfig): Promise<void> {
       supervisorStarting = false
     }
   }
-  if (supervisorConfigured) void initializeSupervisor()
+  if (supervisorConfigured) {
+    // The SDK reads CODEX_BIN here but launches it on the Worker with a different PATH.
+    if (config.LINKSENSE_WORKER_PROVIDER === "docker") process.env.CODEX_BIN = dockerWorkerCodexBin(config)
+    void initializeSupervisor()
+  }
   const server = buildControllerServer(
     config,
     workers,
