@@ -1711,6 +1711,163 @@ prepare_harness_world`, {
   assert.match(runtime, /^WORKFLOW_POSTGRES_ENCRYPTION_KEYS=\[\{"id":"world-v1",/mu)
 })
 
+test("upgrade from a pre-World .env writes default managed World settings into .env", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  world-db-init:\n  world-init:\n")
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_VERSION=v0.3.16\nPOSTGRES_PASSWORD=existing-db-password\n", { mode: 0o600 })
+  const result = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { printf '%064d\\n' 2; }
+random_base64_32() { printf '%s\\n' "$FIXTURE_KEY"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+grep -Eq '^(WORKFLOW_POSTGRES_MANAGED=true|WORKFLOW_POSTGRES_(URL|ENCRYPTION_KEYS)=.+)$' "$INSTALL_DIR/.env"
+`, {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1", FIXTURE_KEY: Buffer.alloc(32, 5).toString("base64"),
+    WORKFLOW_POSTGRES_MANAGED: "", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const runtime = readFileSync(path.join(dir, ".env"), "utf8")
+  assert.match(runtime, /^WORKFLOW_POSTGRES_MANAGED=true$/mu)
+  assert.match(runtime, /^WORKFLOW_POSTGRES_PASSWORD=[a-f0-9]{64}$/mu)
+  assert.match(runtime, /^WORKFLOW_POSTGRES_URL=postgresql:\/\/linksense_world:[a-f0-9]{64}@postgres:5432\/linksense_world$/mu)
+  assert.match(runtime, /^WORKFLOW_POSTGRES_ENCRYPTION_KEYS=\[\{"id":"world-v1",/mu)
+  assert.match(runtime, /^LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1$/mu)
+  assert.match(runtime, /^POSTGRES_PASSWORD=existing-db-password$/mu)
+  assert.match(runtime, /^LINKSENSE_VERSION=v0.3.17$/mu)
+
+  // A subsequent repair in a clean shell must reuse the persisted credentials.
+  const second = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+`, {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1", FIXTURE_KEY: Buffer.alloc(32, 9).toString("base64"),
+    WORKFLOW_POSTGRES_MANAGED: "", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(second.status, 0, second.stderr)
+  assert.equal(readFileSync(path.join(dir, ".env"), "utf8"), runtime)
+})
+
+test("clean-shell opt-out is persisted as WORKFLOW_POSTGRES_MANAGED=false and survives repair", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  world-db-init:\n  world-init:\n")
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_VERSION=v0.3.16\nPOSTGRES_PASSWORD=existing-db-password\n", { mode: 0o600 })
+  const functions = ["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")
+  const env = {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+  }
+
+  // Fresh install with MANAGED=false from the caller environment (no pre-existing MANAGED line).
+  const first = run(`
+${functions}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+write_and_activate_runtime_env
+grep -Fxq WORKFLOW_POSTGRES_MANAGED=false "$INSTALL_DIR/.env"
+if grep -Eq '^(WORKFLOW_POSTGRES_MANAGED=true|WORKFLOW_POSTGRES_(URL|ENCRYPTION_KEYS)=.+)$' "$INSTALL_DIR/.env"; then exit 93; fi
+`, {
+    ...env,
+    WORKFLOW_POSTGRES_MANAGED: "false", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(first.status, 0, first.stderr)
+  const written = readFileSync(path.join(dir, ".env"), "utf8")
+  assert.match(written, /^WORKFLOW_POSTGRES_MANAGED=false$/mu)
+  assert.doesNotMatch(written, /^WORKFLOW_POSTGRES_(URL|PASSWORD|ENCRYPTION_KEYS)=/mu)
+
+  // Later repair launched from a clean shell without WORKFLOW_* variables keeps opt-out.
+  const second = run(`
+${functions}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+grep -Fxq WORKFLOW_POSTGRES_MANAGED=false "$INSTALL_DIR/.env"
+if grep -Eq '^(WORKFLOW_POSTGRES_MANAGED=true|WORKFLOW_POSTGRES_(URL|ENCRYPTION_KEYS)=.+)$' "$INSTALL_DIR/.env"; then exit 93; fi
+`, {
+    ...env,
+    WORKFLOW_POSTGRES_MANAGED: "", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(second.status, 0, second.stderr)
+  assert.equal(readFileSync(path.join(dir, ".env"), "utf8"), written)
+})
+
+test("explicit WORKFLOW_POSTGRES_MANAGED=false opt-out is preserved across upgrade .env rewrite", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  world-db-init:\n  world-init:\n")
+  writeFileSync(path.join(dir, ".env"), "LINKSENSE_VERSION=v0.3.16\nPOSTGRES_PASSWORD=existing-db-password\nWORKFLOW_POSTGRES_MANAGED=false\n", { mode: 0o600 })
+  const result = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+if grep -Eq '^(WORKFLOW_POSTGRES_MANAGED=true|WORKFLOW_POSTGRES_(URL|ENCRYPTION_KEYS)=.+)$' "$INSTALL_DIR/.env"; then exit 93; fi
+`, {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+    WORKFLOW_POSTGRES_MANAGED: "false", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const runtime = readFileSync(path.join(dir, ".env"), "utf8")
+  assert.match(runtime, /^WORKFLOW_POSTGRES_MANAGED=false$/mu)
+  assert.doesNotMatch(runtime, /^WORKFLOW_POSTGRES_(URL|PASSWORD|ENCRYPTION_KEYS)=/mu)
+  assert.match(runtime, /^POSTGRES_PASSWORD=existing-db-password$/mu)
+})
+
+test("external World URL without MANAGED stays external during upgrade .env rewrite", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  world-db-init:\n  world-init:\n")
+  const externalUrl = "postgresql://linksense_world:external@world-db.example:5432/linksense_world"
+  const externalKeys = JSON.stringify([{ id: "ext-v1", from: "2020-01-01T00:00:00.000Z", key: Buffer.alloc(32, 3).toString("base64") }])
+  writeFileSync(path.join(dir, ".env"), `WORKFLOW_POSTGRES_URL=${externalUrl}\nWORKFLOW_POSTGRES_ENCRYPTION_KEYS=${externalKeys}\n`, { mode: 0o600 })
+  const result = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+`, {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1",
+    WORKFLOW_POSTGRES_MANAGED: "", WORKFLOW_POSTGRES_PASSWORD: "", LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: "",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const runtime = readFileSync(path.join(dir, ".env"), "utf8")
+  assert.match(runtime, /^WORKFLOW_POSTGRES_MANAGED=false$/mu)
+  assert.ok(runtime.includes(`WORKFLOW_POSTGRES_URL=${externalUrl}\n`), "External World URL must be preserved")
+  assert.ok(runtime.includes(`WORKFLOW_POSTGRES_ENCRYPTION_KEYS=${externalKeys}\n`), "External key ring must be preserved")
+})
+
 test("persisted CPU mode is reused, and changing it requires an explicit upgrade", t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "install-state.env"), "")

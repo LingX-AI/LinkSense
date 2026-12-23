@@ -1,14 +1,20 @@
 # LinkSense Durable Agent Sessions 运维与安装指南
 
-本指南对应 [五种 Agent 自托管基础设施升级实施方案](./ai-agent-durable-sessions-implementation.md)。目标是在**不依赖 Vercel 账户**、不影响现有两种 AI Provider 配置路径的前提下，为 AI SDK、Codex、Claude Code、Pi 启用自托管 Postgres World 的持久会话编排。DSH 继续使用现有 journal；未配置 World 时 Runner 自动保持原有 checkpoint 路径。
+本指南对应 [五种 Agent 自托管基础设施升级实施方案](./ai-agent-durable-sessions-implementation.md)。目标是在**不依赖 Vercel 账户**、不影响现有两种 AI Provider 配置路径的前提下，为 AI SDK、Codex、Claude Code、Pi 启用自托管 Postgres World 的持久会话编排。DSH 继续使用现有 journal；仅在显式关闭或未配置 World 时 Runner 保持原有 checkpoint 路径。
 
 ## 1. 配置边界
 
-**Core 和 Full 默认关闭 World。** 已安装的 v0.3.16 可通过原有的 `linksense upgrade` 升级，空配置会沿用原有执行路径。启用前先核对[源码构建与签名发行版的配置差异](../../deploy/development/README.zh-CN.md#源码构建与签名发行版)。
+**Core 和 Full 的发行版安装默认启用 durable harness（受管 World + 默认 Codex Agent）。** 全新安装、版本升级（`linksense upgrade`）和修复（`linksense repair`）都会在部署系统初始化时自动启用受管 Postgres World，并在应用系统初始化时自动启用默认 durable Agent；无需再手动设置 `WORKFLOW_POSTGRES_MANAGED=true` 后执行 `linksense repair`。
 
-- 使用**发行版安装器**部署受管 World 时，全新安装可设置 `WORKFLOW_POSTGRES_MANAGED=true`。已升级的实例可在安装目录的 `.env` 中设置同一变量，保留文件权限 `0600`，再运行 `linksense repair`。首次启用时，安装器会生成专用数据库密码、连接串和密钥环。
-- **手动运行 Compose** 部署受管 World 时，按 [`.env.example`](../../.env.example) 设置 `WORKFLOW_POSTGRES_MANAGED=true`，自行提供 `WORKFLOW_POSTGRES_PASSWORD`、使用该密码的 `WORKFLOW_POSTGRES_URL` 和 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`。仅运行 `world-db-init` 不会生成连接串或密钥环。
-- 使用**外部 World** 时，保持 `WORKFLOW_POSTGRES_MANAGED=false`，使用管理员提供的专用连接串和密钥环。
+- **全新安装（发行版安装器）**：未配置外部 `WORKFLOW_POSTGRES_URL` 时默认按受管模式生成 `WORKFLOW_POSTGRES_MANAGED=true`、专用数据库密码、`WORKFLOW_POSTGRES_URL` 和 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` 并写入 `.env`（权限 `0600`），随后在启动 Runner 前自动运行一次性 `world-db-init` 与 `world-init`。首位管理员初始化（`initializeAdmin`）同时写入 `default_ai_harness="codex"` 与 `default_ai_harness_selection_required=false`：初始设置页默认预选 Codex（若 Codex 分包已就绪则直接进入模型配置；若分包尚未下载则先展示已预选 Codex 的确认/下载页，下载完成后自动进入模型配置），仍可返回切换其他 Agent，**模型配置与连通性测试通过前仍不放行任务**（`initial_setup_required=true` 安全门禁保持不变）。
+- **版本升级与修复（系统初始化自动启用）**：
+  - 部署侧：升级或修复重写 `.env` 时，只要原 `.env` 没有显式设置 `WORKFLOW_POSTGRES_MANAGED=false`、也没有外部 `WORKFLOW_POSTGRES_URL`，安装器就会自动补齐受管 World 密码、连接串与密钥环并写入 `.env`，执行 `world-db-init` 和 `world-init` 完成初始化。原 `.env` 已有受管或外部 World 配置时原样保留，不轮换密码或密钥环。若通过旧版本已安装的 `linksense upgrade` 升级（旧 CLI 执行其自带 `bin/upgrade.sh`，按旧模板重写 `.env` 而不写入 `WORKFLOW_POSTGRES_*`），升级过程安装的新版 `linksense` CLI 会在随后执行 `linksense start` / `linksense restart` 时由 `ensure_default_world_env` 自动补齐上述受管 World 配置（新版 CLI 执行 `upgrade` 时也会在升级脚本结束后立即补齐），运行 `world-db-init`/`world-init` 并通过 `compose up -d` 重建容器使 Runner 获取新的连接串与密钥；已有外部 URL 或显式 `WORKFLOW_POSTGRES_MANAGED=false`（且 URL 为空）的实例保持关闭（opt-out）或外部配置不变。
+  - 应用侧：API 启动执行 `SystemService.prepare()` 时，对 `system_initialized=true` 但未保存有效 `default_ai_harness` 的实例（含旧版本遗留的“需要先选择 Agent 才能建任务”状态），在系统设置事务锁内自动持久化 `default_ai_harness="codex"` 与 `default_ai_harness_selection_required=false` 并写入系统审计（`actorId=null`）。因此升级后无需管理员手工到设置页点选即可使用 durable harness。**已经显式选择过其他 Agent（如 `pi`、`claude`）的实例保持原选择不被覆盖**；尚未完成管理员初始化的实例由 `initializeAdmin` 写入上述默认值。
+- **显式关闭（opt-out）**：在 `.env` 设置 `WORKFLOW_POSTGRES_MANAGED=false`（不配置 URL 与密钥）即可关闭 World，后续升级与修复会保留该显式关闭配置。关闭后新任务与未绑定 World 的旧会话沿用原有执行路径，Runner `/health/ready` 的 `durable_harness.status` 为 `disabled`；切换为非默认 Agent 时是否使用 World 会话由各 Agent 绑定策略决定。
+- **手动运行 Compose**：原始 Compose 文件（`docker-compose.yml`、`compose.common.yml`）保持 `${WORKFLOW_POSTGRES_MANAGED:-false}`，以便在无密钥时仍能显式关闭。按 [`.env.example`](../../.env.example) 启用受管 World 时，需自行提供 `WORKFLOW_POSTGRES_PASSWORD`、使用该密码的 `WORKFLOW_POSTGRES_URL` 和 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`，并设置 `WORKFLOW_POSTGRES_MANAGED=true`（仅设 `MANAGED=true` 不会生成密钥）；随后执行 `--profile world run --rm world-db-init` 与 `--profile world run --rm world-init`。
+- **使用外部 World**：在 `.env` 配置管理员提供的 `WORKFLOW_POSTGRES_URL` 与 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`（`WORKFLOW_POSTGRES_MANAGED` 设为 `false` 或不设置；未设置 `MANAGED` 时安装器检测到外部 URL 会自动按 `MANAGED=false` 处理）。安装器仅对受管配置生成密码与密钥环，不会改动外部连接串与密钥。
+
+先核对[源码构建与签名发行版的配置差异](../../deploy/development/README.zh-CN.md#源码构建与签名发行版)。
 
 Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`：
 
@@ -33,7 +39,7 @@ Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`：
 
 | 变量 | 受管默认值 |
 | --- | --- |
-| `WORKFLOW_POSTGRES_MANAGED` | `true`（外部 World 为 `false`） |
+| `WORKFLOW_POSTGRES_MANAGED` | 发行版安装器默认 `true`（显式关闭为 `false`，外部 World 为 `false`；原始 Compose 模板默认 `false`） |
 | `WORKFLOW_POSTGRES_PASSWORD` | 初次启用时生成的 64 位十六进制随机密码 |
 | `WORKFLOW_POSTGRES_URL` | `postgresql://linksense_world:<password>@postgres:5432/linksense_world` |
 | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 初次启用时生成的 32 字节 base64 密钥环 |
@@ -99,7 +105,7 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
 2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
 3. 按安装器流程完成业务 Prisma 迁移。启用 World 时运行 `world-init`，受管库需先运行 `world-db-init`。使用配套的 v33 Controller、Worker 和 API，等 Runner 与 API 均就绪后再接流量。核对 Runner 的 `/health/ready` 中 `durable_harness.status` 为 `ready`（未启用时为 `disabled`）。即使关闭 World，Controller 仍需访问新版 API 的会话路由，旧 Worker 也无法通过握手。
-4. 启用 World 后，已经用 V2 checkpoint 执行过的会话继续沿用原 checkpoint，新会话才可创建 World 绑定。部署前验证旧 World 绑定仍可读回；旧 run 与新版本不兼容时，保留旧执行版本直至安全收尾，或暂停切换。保持受控的 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID`。
+4. 升级到默认启用 World 的版本后，已经用 V2 checkpoint 执行过的会话继续沿用原 checkpoint，新会话才可创建 World 绑定。部署前验证旧 World 绑定仍可读回；旧 run 与新版本不兼容时，保留旧执行版本直至安全收尾，或暂停切换。保持受控的 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID`。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
    - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
    - Worker 的 durable prepare、release 与 Core MCP 请求都携带 binding owner/epoch；同一回合重复 prepare 必须保持请求指纹一致，旧 owner/epoch 的写请求会被拒绝（release 返回 `fenced`，MCP 返回 403），且带 `gatewayLeaseId` 的旧清理不会释放新 owner 的租约或运行时。

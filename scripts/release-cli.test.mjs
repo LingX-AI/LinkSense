@@ -2630,6 +2630,142 @@ exec /usr/bin/sed "$@"
     },
   )
 
+  cliTest("legacy start converges managed World env idempotently and runs World initialization", async () => {
+    const fixture = await createFixture()
+    try {
+      await writeFile(
+        path.join(fixture.installDir, "compose.common.yml"),
+        "services:\n  world-db-init:\n    image: example/postgres\n  world-init:\n    image: example/runner\n",
+      )
+      const start = await runCli(fixture, ["start"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(start.status, 0, start.stderr)
+
+      const envFile = path.join(fixture.installDir, ".env")
+      const envText = await readFile(envFile, "utf8")
+      const env = parseDotEnv(envText)
+      assert.equal(env.WORKFLOW_POSTGRES_MANAGED, "true")
+      assert.match(env.WORKFLOW_POSTGRES_PASSWORD, /^[0-9a-f]{64}$/u)
+      assert.equal(env.WORKFLOW_POSTGRES_URL, `postgresql://linksense_world:${env.WORKFLOW_POSTGRES_PASSWORD}@postgres:5432/linksense_world`)
+      const keys = JSON.parse(env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS)
+      assert.equal(Array.isArray(keys), true)
+      assert.equal(keys.length, 1)
+      assert.equal(keys[0].id, "world-v1")
+      assert.ok(typeof keys[0].key === "string" && keys[0].key.length >= 40)
+      assert.equal(env.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID, "linksense-harness-v1")
+      assert.equal(env.POSTGRES_PASSWORD, "test-postgres-password")
+      assert.equal(env.LINKSENSE_HTTP_PORT, "18081")
+      assert.equal((await stat(envFile)).mode & 0o777, 0o600)
+
+      const dockerLog = await readFile(fixture.dockerLog, "utf8")
+      assert.match(dockerLog, /compose .*--profile world run --rm world-db-init/u)
+      assert.match(dockerLog, /compose .*--profile world run --rm world-init/u)
+
+      await runCli(fixture, ["start"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      const second = parseDotEnv(await readFile(envFile, "utf8"))
+      assert.equal(second.WORKFLOW_POSTGRES_PASSWORD, env.WORKFLOW_POSTGRES_PASSWORD)
+      assert.equal(second.WORKFLOW_POSTGRES_URL, env.WORKFLOW_POSTGRES_URL)
+      assert.equal(second.WORKFLOW_POSTGRES_ENCRYPTION_KEYS, env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("legacy restart recreates services when World env is added and uses restart afterwards", async () => {
+    const fixture = await createFixture()
+    try {
+      await writeFile(
+        path.join(fixture.installDir, "compose.common.yml"),
+        "services:\n  world-db-init:\n    image: example/postgres\n  world-init:\n    image: example/runner\n",
+      )
+      const first = await runCli(fixture, ["restart"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(first.status, 0, first.stderr)
+      const firstLog = await readFile(fixture.dockerLog, "utf8")
+      assert.match(firstLog, /up -d --remove-orphans/u)
+      assert.doesNotMatch(firstLog, /restart -t 60/u)
+      assert.match(firstLog, /--profile world run --rm world-db-init/u)
+
+      await writeFile(fixture.dockerLog, "")
+      const second = await runCli(fixture, ["restart"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(second.status, 0, second.stderr)
+      const secondLog = await readFile(fixture.dockerLog, "utf8")
+      assert.match(secondLog, /restart -t 60/u)
+      assert.doesNotMatch(secondLog, /up -d --remove-orphans/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  cliTest("explicit World opt-out and external World URL are never overwritten by CLI convergence", async () => {
+    const optOut = await createFixture()
+    try {
+      await writeFile(
+        path.join(optOut.installDir, "compose.common.yml"),
+        "services:\n  world-db-init:\n    image: example/postgres\n  world-init:\n    image: example/runner\n",
+      )
+      const envFile = path.join(optOut.installDir, ".env")
+      await appendFile(envFile, "WORKFLOW_POSTGRES_MANAGED=false\n")
+      const started = await runCli(optOut, ["start"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(started.status, 0, started.stderr)
+      await runCli(optOut, ["restart"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      const env = parseDotEnv(await readFile(envFile, "utf8"))
+      assert.equal(env.WORKFLOW_POSTGRES_MANAGED, "false")
+      assert.equal(env.WORKFLOW_POSTGRES_URL, undefined)
+      assert.equal(env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS, undefined)
+      assert.equal(env.WORKFLOW_POSTGRES_PASSWORD, undefined)
+      assert.doesNotMatch(await readFile(optOut.dockerLog, "utf8"), /--profile world run/u)
+    } finally {
+      await optOut.cleanup()
+    }
+
+    const external = await createFixture()
+    try {
+      await writeFile(
+        path.join(external.installDir, "compose.common.yml"),
+        "services:\n  world-db-init:\n    image: example/postgres\n  world-init:\n    image: example/runner\n",
+      )
+      const externalUrl = "postgresql://external_user:ext-pass@db.example.com:5432/external_world"
+      const externalKeys = '[{"id":"ext-1","from":"2026-01-01T00:00:00Z","key":"external-key-material-0123456789abcdef"}]'
+      const envFile = path.join(external.installDir, ".env")
+      await appendFile(envFile, `WORKFLOW_POSTGRES_URL=${externalUrl}\nWORKFLOW_POSTGRES_ENCRYPTION_KEYS=${externalKeys}\n`)
+      const restarted = await runCli(external, ["restart"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(restarted.status, 0, restarted.stderr)
+      const env = parseDotEnv(await readFile(envFile, "utf8"))
+      assert.equal(env.WORKFLOW_POSTGRES_URL, externalUrl)
+      assert.equal(env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS, externalKeys)
+      assert.equal(env.WORKFLOW_POSTGRES_PASSWORD, undefined)
+      assert.equal(env.WORKFLOW_POSTGRES_MANAGED, undefined)
+      const log = await readFile(external.dockerLog, "utf8")
+      assert.match(log, /restart -t 60/u)
+      assert.doesNotMatch(log, /up -d --remove-orphans/u)
+    } finally {
+      await external.cleanup()
+    }
+  })
+
+  cliTest("new CLI converges managed World env when an older upgrade script omits it", async () => {
+    const fixture = await createFixture()
+    try {
+      await writeFile(
+        path.join(fixture.installDir, "compose.common.yml"),
+        "services:\n  world-db-init:\n    image: example/postgres\n  world-init:\n    image: example/runner\n",
+      )
+      // Simulate an older bundled bin/upgrade.sh replacing .env from its legacy template.
+      await writeExecutable(
+        path.join(fixture.installDir, "bin", "upgrade.sh"),
+        '#!/bin/sh\nprintf "LINKSENSE_HTTP_PORT=18081\\nCOMPOSE_PROJECT_NAME=linksense\\n" > "$LINKSENSE_INSTALL_DIR/.env"\nchmod 0600 "$LINKSENSE_INSTALL_DIR/.env"\n',
+      )
+      const upgraded = await runCli(fixture, ["upgrade", "v0.3.0"], { environment: { MOCK_WORLD_SERVICES: "true" } })
+      assert.equal(upgraded.status, 0, upgraded.stderr)
+      const env = parseDotEnv(await readFile(path.join(fixture.installDir, ".env"), "utf8"))
+      assert.equal(env.WORKFLOW_POSTGRES_MANAGED, "true")
+      assert.ok(env.WORKFLOW_POSTGRES_URL.startsWith("postgresql://linksense_world:"))
+      assert.ok(env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS.startsWith("[{"))
+      assert.match(await readFile(fixture.dockerLog, "utf8"), /up -d --remove-orphans/u)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   cliTest(
     "Linux users are elevated through sudo while macOS rejects root execution",
     async () => {
@@ -2853,6 +2989,19 @@ async function extractArchive(archive, directory) {
 
 function escapeRegularExpression(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+}
+
+function parseDotEnv(text) {
+  const entries = text.split(/\r?\n/u)
+    .filter(line => line && !line.startsWith("#"))
+    .map(line => {
+      const index = line.indexOf("=")
+      assert.ok(index > 0, `Invalid .env line: ${line}`)
+      return [line.slice(0, index), line.slice(index + 1)]
+    })
+  const keys = entries.map(([key]) => key)
+  assert.equal(new Set(keys).size, keys.length, "Duplicate keys in .env")
+  return Object.fromEntries(entries)
 }
 
 async function createCommandStubs(bin) {
@@ -3241,7 +3390,9 @@ case "$*" in
     fi
     ;;
   *"config --quiet"*) [ "$MOCK_OVERVIEW" != config ] || exit 1 ;;
-  *"config --services"*) printf '%s\\n' api web runner gateway postgres redis minio ;;
+  *"config --services"*)
+    if [ "\${MOCK_WORLD_SERVICES:-}" = true ]; then printf '%s\\n' api web runner gateway postgres redis minio world-db-init world-init
+    else printf '%s\\n' api web runner gateway postgres redis minio; fi ;;
   *"ps -q gateway"*) printf 'gateway-id\\n' ;;
   *"ps -q api"*) printf 'api-id\\n' ;;
   *"ps -q "*) printf 'service-id\\n' ;;

@@ -175,12 +175,23 @@ management launchers use the same proxy allowlist for diagnostics and upgrades.
 ### Choose the default Agent after installation
 
 For a new Core or Full installation, open the site and create the first
-administrator. Choose Codex, Pi, DeepSeek Harness, Claude Agent, or AI SDK, then
-configure a default chat model and test the connection. The setup resumes from
-saved settings if interrupted. Installers do not choose an Agent. The administrator's selection is stored in the database.
+administrator. Installation and system initialization default to the durable
+Codex harness: LinkSense saves Codex as the default Agent and does not require
+a manual selection decision. Initial setup preselects Codex; when the Codex
+package is already available it goes straight to configuring and testing a
+default chat model, and when the package still needs downloading it opens the
+Agent picker with Codex preselected and continues to model setup once the
+download finishes. The setup resumes from saved settings if interrupted. You
+can still switch to Pi, DeepSeek Harness, Claude Agent, or AI SDK (or use
+**Back to Agent selection** from model setup) before completing setup; new
+tasks cannot run until a working default model has been tested and saved. Release
+installers also enable the managed Postgres World that backs durable harness
+sessions by default; see the
+[World setup and session diagnostics guide](docs/development/ai-agent-durable-sessions-operations.md)
+for configuration, external World, and opt-out details.
 
 The release Worker contains the shared execution service. On first use, the
-Controller downloads only the requested packaged Agent for its Linux
+Controller downloads only the selected Agent's package for its Linux
 architecture. Codex, Pi, DeepSeek Harness, and Claude Agent use signed
 packages. AI SDK is included with the Runner and passes its startup probe
 without a separate download.
@@ -224,12 +235,24 @@ to raise or remove its token budget. Pause, edit, and clear request
 interruption of any active Goal round. An ambiguous result requires attention
 before another round can start.
 
-Upgrades retain the saved default. If no Agent has been saved yet, an
-administrator selects one before new tasks can run. The Controller prepares
-the selected Agent automatically. Rerunning the installer preserves the
-saved selection. Switch under
-**Settings → Administration → Default Agent**. New tasks use the new default.
-Existing tasks keep their original Agent and download its package if needed.
+Upgrades retain an explicitly saved default Agent. If an upgraded instance has
+no saved `default_ai_harness` (including releases that previously prompted for
+an Agent selection), startup system initialization automatically enables the
+durable Codex default and clears the selection requirement without overwriting
+an existing `pi`, `claude`, or other saved choice. Upgrades and repairs also
+enable the managed Postgres World automatically unless `.env` explicitly opts
+out with `WORKFLOW_POSTGRES_MANAGED=false` and empty `WORKFLOW_POSTGRES_URL` and
+`WORKFLOW_POSTGRES_ENCRYPTION_KEYS` (`MANAGED=false` with an external URL means
+an externally managed World and keeps it enabled). When upgrading through an
+older installed CLI whose bundled `upgrade.sh` rewrites `.env` from its legacy
+template, the newly installed CLI also fills in those managed World defaults on
+its next `start` or `restart` (and immediately after upgrades run with the new
+CLI), runs `world-db-init`/`world-init`, and recreates services so the Runner
+uses them. The Controller prepares the
+selected Agent automatically. Rerunning the installer preserves the saved
+selection. Switch under **Settings → Administration → Default Agent**. New
+tasks use the new default. Existing tasks keep their original Agent and
+download its package if needed.
 
 ### Update the Agent runtime
 
@@ -293,8 +316,9 @@ This path is for development; production uses verified release images.
 
 ## 4. First use and completion report
 
-The user creates the first administrator with the initialization credential and
-configures at least one model channel in the administration UI. Link to the
+The user creates the first administrator with the initialization credential,
+reviews the preselected Codex default Agent (or switches Agent) in initial setup,
+and configures at least one model channel in the administration UI. Link to the
 [first task guide](apps/docs/docs/user-guide/getting-started/first-task.md).
 Provider validation should cover a short chat and a follow-up; for Codex, also
 run a task with tools. Only run provider-backed requests when authorized, as

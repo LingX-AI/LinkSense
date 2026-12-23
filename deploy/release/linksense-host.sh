@@ -38,6 +38,82 @@ prepare_harness_world() {
   fi
 }
 
+# Converge legacy .env files (for example after upgrading through an older
+# installed bin/upgrade.sh that predates the managed World default) to enable the
+# durable World without overriding explicit opt-outs or external URLs.
+# Sets WORLD_ENV_CHANGED=true only when .env is updated.
+ensure_default_world_env() {
+  WORLD_ENV_CHANGED=false
+  [ -f "$INSTALL_DIR/compose.common.yml" ] || return 0
+  grep -Fxq '  world-init:' "$INSTALL_DIR/compose.common.yml" || return 0
+  grep -Fxq '  world-db-init:' "$INSTALL_DIR/compose.common.yml" || return 0
+  [ -f "$INSTALL_DIR/.env" ] || return 0
+
+  dw_env_managed=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_MANAGED 2>/dev/null || true)
+  dw_env_url=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_URL 2>/dev/null || true)
+  case "$dw_env_managed" in
+    ''|true|false) ;;
+    *) host_fail invalid_config WORKFLOW_POSTGRES_MANAGED ;;
+  esac
+  # An existing external or already persisted World URL is authoritative.
+  [ -z "$dw_env_url" ] || return 0
+  # Explicit opt-out: MANAGED=false with no external URL or encryption keys.
+  if [ "$dw_env_managed" = false ] &&
+     [ -z "$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_ENCRYPTION_KEYS 2>/dev/null || true)" ]; then
+    return 0
+  fi
+
+  dw_env_password=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_PASSWORD 2>/dev/null || true)
+  if [ -z "$dw_env_password" ]; then
+    dw_env_password=$(openssl rand -hex 32 2>/dev/null || od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  fi
+  case "$dw_env_password" in
+    ''|*[!A-Za-z0-9_-]*) host_fail invalid_config WORKFLOW_POSTGRES_PASSWORD ;;
+  esac
+  dw_env_url="postgresql://linksense_world:${dw_env_password}@postgres:5432/linksense_world"
+  dw_env_keys=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_ENCRYPTION_KEYS 2>/dev/null || true)
+  if [ -z "$dw_env_keys" ]; then
+    dw_env_b64=$(openssl rand -base64 32 2>/dev/null | tr -d '\n')
+    if [ -z "$dw_env_b64" ]; then
+      dw_env_b64=$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n')
+    fi
+    dw_env_from=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    dw_env_keys="[{\"id\":\"world-v1\",\"from\":\"$dw_env_from\",\"key\":\"$dw_env_b64\"}]"
+  fi
+  dw_env_deployment=$(read_key "$INSTALL_DIR/.env" LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID 2>/dev/null || true)
+  [ -n "$dw_env_deployment" ] || dw_env_deployment=linksense-harness-v1
+
+  dw_env_tmp="$INSTALL_DIR/.env.world.$$"
+  if ! (
+    awk \
+      -v p="$dw_env_password" -v u="$dw_env_url" -v k="$dw_env_keys" -v d="$dw_env_deployment" '
+    function starts(s, prefix) { return substr(s, 1, length(prefix)) == prefix }
+    {
+      if (starts($0, "WORKFLOW_POSTGRES_MANAGED=")) { if (!sm) { print "WORKFLOW_POSTGRES_MANAGED=true"; sm=1 } next }
+      if (starts($0, "WORKFLOW_POSTGRES_PASSWORD=")) { if (!sp) { print "WORKFLOW_POSTGRES_PASSWORD=" p; sp=1 } next }
+      if (starts($0, "WORKFLOW_POSTGRES_URL=")) { if (!su) { print "WORKFLOW_POSTGRES_URL=" u; su=1 } next }
+      if (starts($0, "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=")) { if (!sk) { print "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=" k; sk=1 } next }
+      if (starts($0, "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=")) { if (!sd) { print "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=" d; sd=1 } next }
+      print
+    }
+    END {
+      if (!sm) print "WORKFLOW_POSTGRES_MANAGED=true"
+      if (!sp) print "WORKFLOW_POSTGRES_PASSWORD=" p
+      if (!su) print "WORKFLOW_POSTGRES_URL=" u
+      if (!sk) print "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=" k
+      if (!sd) print "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=" d
+    }
+  ' "$INSTALL_DIR/.env" > "$dw_env_tmp" &&
+      chmod 0600 "$dw_env_tmp" &&
+      mv "$dw_env_tmp" "$INSTALL_DIR/.env"
+  ); then
+    rm -f "$dw_env_tmp"
+    host_fail invalid_config WORKFLOW_POSTGRES_URL
+  fi
+  unset dw_env_managed dw_env_url dw_env_password dw_env_keys dw_env_deployment dw_env_b64 dw_env_from dw_env_tmp
+  WORLD_ENV_CHANGED=true
+}
+
 host_text() {
   host_key=$1
   shift

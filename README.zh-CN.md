@@ -42,7 +42,7 @@ curl -fsSL https://linksense.org/manager/install.sh | sh
 Help me install and start LinkSense Core by following https://linksense.org/raw/LingX-AI/linksense/main/Install.md
 ```
 
-手动安装可参考 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/) 的主机检查、Docker 要求和安装命令。[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)时，管理员[选择 Codex、Pi、DeepSeek Harness、Claude Agent 或 AI SDK](./Install.md#choose-the-default-agent-after-installation)，再配置并测试默认对话模型。服务器按需下载并校验分包 Agent；AI SDK 随 Runner 提供。旧版本升级保留原选择。
+手动安装可参考 [Core](https://linksense.org/doc/zh-CN/deploy/core/) 或 [Full](https://linksense.org/doc/zh-CN/deploy/full/) 的主机检查、Docker 要求和安装命令。安装、升级和系统初始化默认启用 durable harness 持久会话能力（受管 Postgres World 由发行版安装器自动配置），并默认预选 Codex 作为默认 Agent。首位管理员在[首次配置](https://linksense.org/doc/zh-CN/deploy/first-setup/)中完成[初始设置](./Install.md#choose-the-default-agent-after-installation)，配置并测试默认对话模型后才能开始任务（也可在初始设置中切换为 Pi、DeepSeek Harness、Claude Agent 或 AI SDK）。升级时若实例尚未显式保存默认 Agent，会在系统初始化时自动启用 Codex durable harness；已显式保存的选择保持不变。详细配置与关闭方式见 [World 运维与安装指南](./docs/development/ai-agent-durable-sessions-operations.md)。
 
 ## 核心能力
 
