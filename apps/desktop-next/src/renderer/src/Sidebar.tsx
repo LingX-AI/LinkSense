@@ -863,7 +863,7 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
-                  className={`icon-btn task-search-trigger attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
+                  className={`icon-btn attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
                   aria-haspopup="dialog"
                   aria-label={attentionCount > 0
                     ? t('attentionCenter.openWithCount', { count: attentionCount })
@@ -956,7 +956,7 @@ export function Sidebar({
               >
                 <button
                   type="button"
-                  className={`nav-item pr-16 w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`nav-item pr-[68px] w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
@@ -1044,7 +1044,7 @@ export function Sidebar({
                 <div className="project-tasks-inner">
                   {shownTasks.map((task) => {
                     const selected = !selectedInRecents && task.id === selectedTaskId
-                    const rename = renamingChat?.location === 'local' && renamingChat.id === task.id
+                    const rename = !selectedInRecents && renamingChat?.location === 'local' && renamingChat.id === task.id
                       ? renamingChat
                       : null
                     const indicator = taskIndicator(localAttention(

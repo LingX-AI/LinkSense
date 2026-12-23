@@ -5,7 +5,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
-import { PILL_CHEVRON_CLASS, PILL_LABEL_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CHECK_CLASS, POPOVER_SECTION_CLASS, POPOVER_SEPARATOR_CLASS } from './Menu'
+import { PILL_CHEVRON_CLASS, PILL_LABEL_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CHECK_CLASS, POPOVER_SECTION_CLASS } from './Menu'
 
 const modelPageSize = 40
 
@@ -15,6 +15,7 @@ const POPOVER_ITEM_BASE = 'popover-item w-full flex items-center text-left leadi
 const MP_ITEM_CLASS = `${POPOVER_ITEM_BASE} min-h-[34px] gap-[7px] px-2 py-1.5 rounded-[7px] text-[12px]`
 const MP_SMALL_ITEM_CLASS = `${POPOVER_ITEM_BASE} min-h-[28px] gap-[7px] px-2 py-[3px] rounded-[7px] text-[12px]`
 const MP_EFFORT_ITEM_CLASS = `${POPOVER_ITEM_BASE} min-h-[30px] gap-[7px] px-2 py-1 rounded-[7px] text-[12px]`
+const MP_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-[3px] bg-divider'
 const MP_LABEL_CLASS = 'popover-item-label font-medium whitespace-normal [overflow-wrap:anywhere] overflow-hidden text-ellipsis'
 const MP_EFFORT_LABEL_CLASS = `${MP_LABEL_CLASS} flex-1`
 const MP_DESC_CLASS = 'popover-item-desc text-xs text-muted overflow-hidden text-ellipsis [text-wrap:pretty] [overflow-wrap:anywhere]'
@@ -239,7 +240,7 @@ export function ReasoningModelPicker({
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
               {canChooseEffort && <>
-                <div className={POPOVER_SEPARATOR_CLASS} />
+                <div className={MP_SEPARATOR_CLASS} />
                 <EffortMenu choices={efforts} effort={effort} level={level} defaultEffort={defaultEffort}
                   disabled={disabled} onChoose={choice => {
                     if (disabled) return
@@ -255,7 +256,7 @@ export function ReasoningModelPicker({
               )}
               {onManage && (
                 <>
-                  <div className={POPOVER_SEPARATOR_CLASS} />
+                  <div className={MP_SEPARATOR_CLASS} />
                   <button type="button" className={`${MP_SMALL_ITEM_CLASS} mp-manage text-muted`}
                     onClick={() => { toggle(false); onManage() }}>
                     <Settings2 size={15} />{t('chat.model.manage')}

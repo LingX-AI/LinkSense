@@ -2297,12 +2297,14 @@ body.workbench-resize-active * {
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
   opacity: 0;
+  pointer-events: none;
   transform: translate(6px, -50%);
   transition: opacity .16s ease, transform .16s ease;
 }
 .thread-nav.is-visible,
 .thread-nav:focus-within {
   opacity: 1;
+  pointer-events: auto;
   transform: translate(0, -50%);
 }
 @media (prefers-reduced-motion: reduce) {

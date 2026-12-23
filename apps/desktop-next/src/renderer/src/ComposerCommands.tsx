@@ -17,7 +17,7 @@ import { composerShortcut } from './useComposer'
 
 const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
 const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(266px,var(--anchor-width,95vw),var(--available-width,95vw))]`
-const COMMAND_PANEL_PREVIEW_CLASS = `${COMMAND_PANEL_BASE} has-preview w-[min(512px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[repeat(auto-fit,minmax(min(100%,176px),1fr))] grid-rows-[minmax(0,1fr)]`
+const COMMAND_PANEL_PREVIEW_CLASS = `${COMMAND_PANEL_BASE} has-preview w-[min(512px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[repeat(auto-fit,minmax(min(100%,176px),1fr))] auto-rows-[minmax(0,1fr)]`
 const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
 const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
 const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h-8 px-2 py-[5px] rounded-lg text-left text-ink aria-selected:bg-selected aria-selected:text-brand focus-visible:bg-selected focus-visible:text-brand [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-[0_1_auto] [&_small]:max-w-[35%] [&_small]:text-muted [&_small]:text-[11px] [&>svg]:flex-none'

@@ -698,7 +698,7 @@ export function App() {
           : recoveryProject ?? readPreferredProjectId(localStorage)
         const initial = ps.find(project => project.id === preferredProject)?.id ?? null
         const buckets = await Promise.all(
-          [initial, ...ps.map(project => project.id).filter(id => id !== initial)]
+          [initial, ...(initial === null ? [] : [null]), ...ps.map(project => project.id).filter(id => id !== initial)]
             .map(async id => [id, await loadTasks(id)] as const),
         )
         const allTasks = buckets.flatMap(([, list]) => list)

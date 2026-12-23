@@ -10,7 +10,7 @@
   margin-bottom: 3px;
 }
 .new-task-actions .new-task-button { margin: 0; }
-.new-task-actions .task-search-trigger {
+.new-task-actions :is(.task-search-trigger, .attention-trigger) {
   width: var(--compact-nav-row);
   height: var(--compact-nav-row);
 }

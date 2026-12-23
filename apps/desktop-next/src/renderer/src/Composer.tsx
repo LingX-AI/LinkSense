@@ -350,8 +350,17 @@ export function Composer({
         return openModelPicker(areaRef.current, true)
       case 'permissions':
         return clickComposerControl(areaRef.current, 'button[aria-keyshortcuts~="Control+Shift+M"]')
-      case 'context':
-        return clickComposerControl(areaRef.current, '.context-usage-trigger')
+      case 'context': {
+        const button = areaRef.current?.querySelector<HTMLButtonElement>('.context-usage-trigger')
+        if (!button || button.disabled || !button.getClientRects().length) return false
+        // Open after the slash menu closes so its dismissal does not close the popover.
+        requestAnimationFrame(() => {
+          if (!button.isConnected) return
+          button.focus({ preventScroll: true })
+          button.click()
+        })
+        return true
+      }
       case 'add-dir':
         void pickFolder()
         return true
