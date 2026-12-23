@@ -153,6 +153,10 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('markdown:save', markdown, suggestedName) as Promise<boolean>
   },
 
+  saveTable(csv: string, suggestedName?: string): Promise<boolean> {
+    return ipcRenderer.invoke('table:save', csv, suggestedName) as Promise<boolean>
+  },
+
   canLeaveSettings() {
     return ipcRenderer.invoke('linksense:settings:leave')
   },

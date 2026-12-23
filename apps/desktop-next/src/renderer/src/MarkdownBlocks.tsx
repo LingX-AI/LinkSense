@@ -25,6 +25,7 @@ import {
   inlineDiagramStyle,
 } from './diagramPresentation'
 import { codeBlockPresentation, type CodeBlockPresentation } from './markdownPresentation'
+import { tableClipboardText, tableCsvText, tableRowsFromElement } from './tablePresentation'
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
 import { useOnceInView } from './useOnceInView'
@@ -212,6 +213,23 @@ function codeBlockFromPre(node: HastNode | undefined): {
   }
 }
 
+async function writeClipboardText(value: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(value)
+    return true
+  } catch {
+    const input = document.createElement('textarea')
+    input.value = value
+    input.style.position = 'fixed'
+    input.style.opacity = '0'
+    document.body.appendChild(input)
+    input.select()
+    const copiedWithFallback = document.execCommand('copy')
+    input.remove()
+    return copiedWithFallback
+  }
+}
+
 function ClipboardButton({ value, className = '' }: { value: string; className?: string }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
@@ -225,21 +243,8 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
   )
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-    } catch {
-      const input = document.createElement('textarea')
-      input.value = value
-      input.style.position = 'fixed'
-      input.style.opacity = '0'
-      document.body.appendChild(input)
-      input.select()
-      const copiedWithFallback = document.execCommand('copy')
-      input.remove()
-      if (!copiedWithFallback) return
-      setCopied(true)
-    }
+    if (!await writeClipboardText(value)) return
+    setCopied(true)
     if (timer.current !== null) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 1600)
   }
@@ -684,10 +689,149 @@ function MermaidDiagram({ source }: { source: string }) {
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
   const { t } = useTranslation()
-  return (
-    <div className="md-table-scroll" tabIndex={0} role="region" aria-label={t('transcript.table')}>
-      <table>{children}</table>
+  const tableRef = useRef<HTMLTableElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<number | null>(null)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const saveTimer = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!expanded) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [expanded])
+
+  const resetCopyLater = () => {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1600)
+  }
+
+  const resetSaveLater = () => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => setSaveState('idle'), 1800)
+  }
+
+  const copy = async () => {
+    const text = tableClipboardText(tableRowsFromElement(tableRef.current))
+    if (!text || !await writeClipboardText(text)) return
+    setCopied(true)
+    resetCopyLater()
+  }
+
+  const download = async () => {
+    if (saveState === 'saving') return
+    const rows = tableRowsFromElement(tableRef.current)
+    if (!rows.length) return
+    setSaveState('saving')
+    try {
+      const saved = await window.linksense.saveTable(`\ufeff${tableCsvText(rows)}`, 'table.csv')
+      setSaveState(saved ? 'saved' : 'idle')
+      if (saved) resetSaveLater()
+    } catch {
+      setSaveState('error')
+      resetSaveLater()
+    }
+  }
+
+  const copyLabel = copied ? t('markdown.copied') : t('markdown.copyTable')
+  const downloadLabel = saveState === 'saved'
+    ? t('markdown.tableSaved')
+    : saveState === 'error'
+      ? t('markdown.tableSaveError')
+      : t('markdown.downloadTable')
+  const actions = (close = false) => (
+    <div className="markdown-table-actions" role="toolbar" aria-label={t('markdown.tableActions')}>
+      <button
+        type="button"
+        className="markdown-block-action"
+        onClick={() => void copy()}
+        aria-label={copyLabel}
+        title={copyLabel}
+      >
+        {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
+      </button>
+      <button
+        type="button"
+        className={`markdown-block-action${saveState === 'error' ? ' is-error' : ''}`}
+        onClick={() => void download()}
+        disabled={saveState === 'saving'}
+        aria-label={downloadLabel}
+        title={downloadLabel}
+      >
+        {saveState === 'saved' ? <IconCheck size={16} /> : saveState === 'error' ? <IconWarning size={16} /> : <DownloadSimple size={16} />}
+      </button>
+      {close ? (
+        <button
+          type="button"
+          className="markdown-block-action"
+          onClick={() => setExpanded(false)}
+          aria-label={t('markdown.closeTable')}
+          title={t('markdown.closeTable')}
+        >
+          <IconClose size={16} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="markdown-block-action"
+          onClick={() => setExpanded(true)}
+          aria-label={t('markdown.expandTable')}
+          title={t('markdown.expandTable')}
+        >
+          <ArrowsOutSimple size={16} />
+        </button>
+      )}
     </div>
+  )
+
+  return (
+    <>
+      <figure className="markdown-table-block">
+        <div className="markdown-table-toolbar">{actions()}</div>
+        <div className="md-table-scroll" tabIndex={0} role="region" aria-label={t('transcript.table')}>
+          <table ref={tableRef}>{children}</table>
+        </div>
+      </figure>
+      {expanded && createPortal(
+        <div
+          className="markdown-table-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('markdown.tablePreview')}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setExpanded(false)
+          }}
+        >
+          <div className="markdown-table-modal-header">
+            <span>{t('markdown.tablePreview')}</span>
+            {actions(true)}
+          </div>
+          <div className="md markdown-table-modal-body">
+            <div className="md-table-scroll" tabIndex={0}>
+              <table>{children}</table>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   )
 }
 

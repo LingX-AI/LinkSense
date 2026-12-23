@@ -65,6 +65,7 @@ import {
 import { saveDiagramSvg } from './save-diagram'
 import { saveImageAttachment } from './save-image'
 import { saveMarkdownFile } from './save-markdown'
+import { saveTableFile } from './save-table'
 import { LocalApprovalRegistry } from './local-approval-registry'
 import { approvalResponseSchema, type ApprovalDelivery, type LocalApprovalKind } from '../shared/local-approval'
 import { CodexHostClient } from './codex-host'
@@ -1223,6 +1224,22 @@ ipcMain.handle('markdown:save', async (_event, value: unknown, suggestedName: un
         title: 'Save Markdown',
         defaultPath: name,
         filters: [{ name: 'Markdown', extensions: ['md'] }],
+      }
+      return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
+    },
+    (filePath, data) => writeFile(filePath, data, 'utf8'),
+  )
+})
+
+ipcMain.handle('table:save', async (_event, value: unknown, suggestedName: unknown) => {
+  return saveTableFile(
+    value,
+    suggestedName,
+    (name) => {
+      const options: Electron.SaveDialogOptions = {
+        title: 'Save table',
+        defaultPath: name,
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
       }
       return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
     },

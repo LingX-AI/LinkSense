@@ -4002,6 +4002,9 @@ body.workbench-resize-active * {
 .markdown-block-action:disabled {
   opacity: 0.42;
 }
+.markdown-block-action.is-error {
+  color: var(--danger);
+}
 .markdown-code-scroll {
   overflow-x: auto;
 }
@@ -4214,6 +4217,91 @@ body.workbench-resize-active * {
   padding-left: 12px;
   border-left: 2px solid var(--border-strong);
   color: var(--text-secondary);
+}
+.markdown-table-block {
+  position: relative;
+  margin: 14px 0;
+}
+.markdown-table-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+.markdown-table-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+}
+.markdown-table-block .md-table-scroll {
+  margin-block: 0;
+}
+.markdown-table-modal {
+  position: fixed;
+  z-index: 500;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 24px 24px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #f4f3e8;
+  isolation: isolate;
+  -webkit-app-region: no-drag;
+}
+.markdown-table-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.markdown-table-modal-header .markdown-table-actions {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.markdown-table-modal-header .markdown-block-action {
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 50%;
+  background: #292929;
+  color: #f4f3e8;
+}
+.markdown-table-modal-header .markdown-block-action:hover:not(:disabled) {
+  background: #353535;
+  color: #f4f3e8;
+}
+.markdown-table-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+.markdown-table-modal-body .md-table-scroll {
+  margin: 0;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.md.markdown-table-modal-body .md-table-scroll table {
+  width: max-content;
+  min-width: 100%;
+}
+.markdown-table-modal-body .md-table-scroll :is(th, td) {
+  max-width: 36rem;
 }
 .md-table-scroll {
   max-width: 100%;

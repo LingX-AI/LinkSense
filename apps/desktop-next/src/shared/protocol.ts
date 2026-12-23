@@ -511,6 +511,8 @@ export interface LinkSenseApi {
   saveImage(image: { mimeType: string; data: string; suggestedName?: string }): Promise<boolean>
   /** Save an exported session transcript as Markdown using the native OS dialog. */
   saveMarkdown(markdown: string, suggestedName?: string): Promise<boolean>
+  /** Save a rendered Markdown table as CSV using the native OS dialog. */
+  saveTable(csv: string, suggestedName?: string): Promise<boolean>
   /** Open a trusted HTTPS setup page in the user's default browser. */
   openExternal(url: string): Promise<void>
   openWebPage(url: string): Promise<void>
