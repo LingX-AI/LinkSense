@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -14,11 +14,26 @@ const versionOutputSchema = z.string().trim().regex(/^codex-cli \d+\.\d+\.\d+$/u
 export type CodexVersionCommand = (
   command: string,
   args: string[],
-  options: { encoding: "utf8"; timeout: number; maxBuffer: number },
+  options: { encoding: "utf8"; timeout: number; maxBuffer: number; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string }>;
 
-/** Use one absolute binary for the version check and the restricted harness PATH. */
-export function resolveWindowsCodexCommand(command: string, searchPath: string): string {
+/** Resolve on the Worker's PATH before switching to the restricted task PATH. */
+export function resolveCodexCommand(command: string, searchPath: string): string {
+  if (process.platform === "win32") return resolveWindowsCodexCommand(command, searchPath);
+  if (basename(command) !== command) return resolve(command);
+  for (const directory of searchPath.split(delimiter).filter(isAbsolute)) {
+    const executable = join(directory, command);
+    try {
+      accessSync(executable, constants.X_OK);
+      if (statSync(executable).isFile()) return executable;
+    } catch {
+      // As with execvp, inaccessible entries do not stop the PATH search.
+    }
+  }
+  throw new Error(`Cannot find Codex ${CODEX_SCHEMA_VERSION}; check the worker image and CODEX_BIN`);
+}
+
+function resolveWindowsCodexCommand(command: string, searchPath: string): string {
   const name = basename(command);
   const directories = name === command
     ? searchPath.split(delimiter).filter(isAbsolute)
@@ -43,9 +58,9 @@ export function resolveWindowsCodexCommand(command: string, searchPath: string):
   throw new Error(`Cannot find native Codex ${CODEX_SCHEMA_VERSION}; set CODEX_BIN to the full path to codex.exe`);
 }
 
-/** Check before starting execution services so an unsupported binary cannot accept tasks. */
+/** Check the pinned version before launching a Codex session. */
 export async function assertCodexRuntimeVersion(
-  input: { command: string; processIdentity?: ProcessIdentity },
+  input: { command: string; processIdentity?: ProcessIdentity; environment?: NodeJS.ProcessEnv },
   runCommand: CodexVersionCommand = execFileAsync,
 ): Promise<string> {
   const invocation = isolatedChildInvocation(input.command, ["--version"], input.processIdentity);
@@ -55,6 +70,7 @@ export async function assertCodexRuntimeVersion(
       encoding: "utf8",
       timeout: 10_000,
       maxBuffer: 4096,
+      ...(input.environment ? { env: input.environment } : {}),
     }));
   } catch {
     throw new Error(

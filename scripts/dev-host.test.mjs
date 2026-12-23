@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseEnv } from "node:util";
-import { windowsGitBash } from "../packages/shared/src/windows-host.ts";
+import { findWindowsGitBash, windowsGitBash } from "../packages/shared/src/windows-host.ts";
 
 import {
   assertHostDependencyEndpoints,
@@ -88,6 +88,7 @@ test("Windows Host locates Git Bash under Program Files or next to git.exe and i
   await mkdir(tools, { recursive: true });
   await writeFile(join(root, "bash.exe"), "");
   await writeFile(join(cmd, "git.exe"), "");
+  assert.equal(findWindowsGitBash({ PATH: root }), undefined);
   assert.throws(() => windowsGitBash({ PATH: root }), /Git for Windows/u);
   const bash = join(tools, "bash.exe");
   await writeFile(bash, "");
@@ -152,6 +153,7 @@ test("host development selects the non-isolated provider and preserves the confi
       LINKSENSE_DEV_WEB_PORT: "5273",
       LINKSENSE_DEV_API_PORT: "4100",
       LINKSENSE_DEV_RUNNER_PORT: "4110",
+      LINKSENSE_AGENT_PACKAGES: "true",
       LINKSENSE_USER_DATA_ROOT: "${PWD}/.data/host-users",
     },
     root,
@@ -159,6 +161,7 @@ test("host development selects the non-isolated provider and preserves the confi
 
   assert.equal(environment.NODE_ENV, "development");
   assert.equal(environment.LINKSENSE_WORKER_PROVIDER, "local-process");
+  assert.equal(environment.LINKSENSE_AGENT_PACKAGES, "false");
   assert.equal(environment.LINKSENSE_MANAGED_BROWSER_ENABLED, "false");
   assert.equal(environment.LINKSENSE_RUNNER_MODE, "controller");
   assert.equal(environment.LINKSENSE_RUNNER_HOST, "127.0.0.1");
@@ -170,6 +173,19 @@ test("host development selects the non-isolated provider and preserves the confi
     join(root, ".data/host-users"),
   );
   assert.equal(environment.LINKSENSE_USER_DATA_VOLUME, undefined);
+});
+
+test("a request to prepare DSH runs only the installer and rejects paths outside the host cache", () => {
+  const result = spawnSync(process.execPath, ["scripts/dev-host.mjs", "--prepare-dsh"], {
+    encoding: "utf8",
+    env: {
+      ...process.env, LINKSENSE_ENV_FILE: "nonexistent",
+      LINKSENSE_USER_DATA_ROOT: join(tmpdir(), "host root"),
+      LINKSENSE_DSH_BOOTSTRAP_DIR: join(tmpdir(), "invalid dsh path"),
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Invalid Host DSH directory/u);
 });
 
 test("host development checks the DeepSeek Harness Node engine before preparing the runtime", () => {

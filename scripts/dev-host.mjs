@@ -84,6 +84,7 @@ export function buildHostDevelopmentEnvironment(
     LINKSENSE_TRUST_PROXY: "false",
     LINKSENSE_RUNNER_MODE: "controller",
     LINKSENSE_WORKER_PROVIDER: "local-process",
+    LINKSENSE_AGENT_PACKAGES: "false",
     LINKSENSE_MANAGED_BROWSER_ENABLED: "false",
     LINKSENSE_RUNNER_HOST: development.LINKSENSE_DEV_RUNNER_BIND_ADDRESS,
     LINKSENSE_RUNNER_PORT: development.LINKSENSE_DEV_RUNNER_PORT,
@@ -155,6 +156,11 @@ export function readDshInstallState(bootstrapDirectory) {
  */
 export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoot) {
   const bootstrapDirectory = environment.LINKSENSE_DSH_BOOTSTRAP_DIR;
+  if (!environment.LINKSENSE_USER_DATA_ROOT ||
+      bootstrapDirectory !== join(environment.LINKSENSE_USER_DATA_ROOT, ".dsh-runtime")) {
+    throw new Error("Invalid Host DSH directory");
+  }
+  assertHostDshNodeVersion(process.versions.node);
   // Package-manager and toolchain lookups need the developer's real PATH.
   const hostEnvironment = { ...process.env, ...environment };
   const materialize = spawnSync(
@@ -167,7 +173,7 @@ export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoo
       `import { writeDshBootstrap } from "./packages/ai-adapter/src/index.ts";
        await writeDshBootstrap(${JSON.stringify(bootstrapDirectory)});`,
     ],
-    { cwd: rootDirectory, env: hostEnvironment, stdio: "inherit" },
+    { cwd: rootDirectory, env: hostEnvironment, stdio: "inherit", timeout: 30_000 },
   );
   if (materialize.error) throw materialize.error;
   if (materialize.status !== 0) {
@@ -180,6 +186,7 @@ export function prepareHostDshRuntime(environment, rootDirectory = repositoryRoo
   const registry = environment.LINKSENSE_NODE_PACKAGE_REGISTRY_URL?.trim();
   const install = spawnSync(...hostPnpmCommand(["install", "--prod", "--frozen-lockfile"]), {
     cwd: bootstrapDirectory,
+    timeout: 5 * 60_000,
     env: {
       ...hostEnvironment,
       ...(registry ? { NPM_CONFIG_REGISTRY: registry } : {}),
@@ -421,6 +428,9 @@ function startHostSession(environment, rootDirectory, docs = false) {
 }
 
 export async function main(argumentsList = process.argv.slice(2)) {
+  if (argumentsList[0] === "--prepare-dsh") {
+    return prepareHostDshRuntime(process.env);
+  }
   if (argumentsList.includes("--cleanup")) {
     const result = await stopDevelopmentApplications(repositoryRoot);
     for (const warning of result.warnings) console.warn(`Warning: ${warning}`);
@@ -432,7 +442,6 @@ export async function main(argumentsList = process.argv.slice(2)) {
     return;
   }
 
-  assertHostDshNodeVersion(process.versions.node);
   const source = loadHostEnvironment(repositoryRoot);
   const environment = buildHostDevelopmentEnvironment(source, repositoryRoot);
   assertHostDependencyEndpoints(environment);
@@ -447,7 +456,6 @@ export async function main(argumentsList = process.argv.slice(2)) {
     assertWebPortAvailable(environment),
   ]);
   runPreparation(environment, repositoryRoot);
-  prepareHostDshRuntime(environment, repositoryRoot);
 
   // The Help Center is optional for application work; start it only on demand.
   const docs = argumentsList.includes("--docs");

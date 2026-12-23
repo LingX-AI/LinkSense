@@ -1,6 +1,7 @@
 import { isWindowsHostDevelopment, runtimeEnvironmentPath } from "@linksense/shared"
 import { killWindowsProcessTree } from "@linksense/shared/windows-host"
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { promisify } from "node:util"
 import { randomUUID } from "node:crypto"
 import {
   existsSync,
@@ -114,6 +115,24 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
       config.LINKSENSE_USER_DATA_ROOT,
       ".local-process-runtime-tools",
     )
+  }
+
+  async prepareHostDsh(): Promise<void> {
+    const script = fileURLToPath(new URL("../../../../scripts/dev-host.mjs", import.meta.url))
+    const env = Object.fromEntries([
+      "PATH", "HOME", "USERPROFILE", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR",
+      "APPDATA", "LOCALAPPDATA", "npm_execpath", "PNPM_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    ].map(key => [key, this.processEnvironment[key]]))
+    await promisify(execFile)(process.execPath, [script, "--prepare-dsh"], {
+      windowsHide: true,
+      timeout: 6 * 60_000,
+      env: {
+        ...env,
+        LINKSENSE_USER_DATA_ROOT: this.config.LINKSENSE_USER_DATA_ROOT,
+        LINKSENSE_DSH_BOOTSTRAP_DIR: this.config.LINKSENSE_DSH_BOOTSTRAP_DIR,
+        LINKSENSE_NODE_PACKAGE_REGISTRY_URL: this.config.LINKSENSE_NODE_PACKAGE_REGISTRY_URL,
+      },
+    })
   }
 
   async initialize(): Promise<void> {

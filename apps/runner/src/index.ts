@@ -9,13 +9,11 @@ import type { Logger } from "pino"
 import { createLogger } from "./lib/logger.js"
 
 import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
-import { windowsGitBash } from "@linksense/shared/windows-host"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
-import { assertCodexRuntimeVersion, resolveWindowsCodexCommand } from "./codex/runtime-version.js"
 import { parseRunnerConfig, type RunnerConfig } from "./config.js"
 import { FetchWorkerTransport } from "./controller/worker-http-client.js"
 import { createAgentRuntimeUpdater } from "./controller/agent-runtime-updater.js"
@@ -88,21 +86,10 @@ export function resolveNativeImageTemporaryRoots(
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const config = parseRunnerConfig(env)
   if (config.LINKSENSE_RUNNER_MODE === "controller") {
-    if (process.platform === "win32" && config.LINKSENSE_WORKER_PROVIDER === "local-process") windowsGitBash(env)
     await startController(config)
     flushCompileCache()
     return
   }
-  if (process.platform === "win32" && config.LINKSENSE_WORKER_PROVIDER === "local-process") {
-    config.CODEX_BIN = resolveWindowsCodexCommand(config.CODEX_BIN, env.PATH ?? "")
-  }
-  if (!config.LINKSENSE_AGENT_PACKAGES || existsSync(config.CODEX_BIN)) await assertCodexRuntimeVersion({
-    command: config.CODEX_BIN,
-    ...(config.LINKSENSE_RUNNER_MODE === "worker" &&
-    config.LINKSENSE_WORKER_PROVIDER === "docker"
-      ? { processIdentity: containerTaskProcessIdentity }
-      : {}),
-  })
   await startExecutionRunner(config)
   flushCompileCache()
 }

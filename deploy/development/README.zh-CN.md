@@ -14,23 +14,21 @@ Controller 会在 `LINKSENSE_USER_DATA_ROOT` 下生成 Host 专用的
 
 ### 需要提前准备
 
-- Node.js 24.22.3 及以上的 24.x 版本，或 26.13.1 及以上版本，满足
-  [DSH 的版本要求](../../packages/ai-adapter/src/dsh-bridge/package.json)。pnpm 使用根目录 `package.json` 声明的版本。
+- 建议使用 Node.js 24.22.3 及以上的 24.x 版本，以满足所有 Agent 的要求。
+  pnpm 使用根目录 `package.json` 声明的版本。
 - Python 3.12+，并且标准库 `venv` 模块可用。宿主机任务 Worker 会通过
   `python3 -m venv` 为每个用户创建虚拟环境，Windows 使用 `python -m venv`。
-- 与 `apps/runner/src/codex/runtime-version.json` 完全一致的 Codex CLI；确保
-  `codex` 在 `PATH` 中，或通过 `CODEX_BIN` 指定。
 - 宿主机可访问且已运行的 PostgreSQL 数据库和 Redis。PostgreSQL 账号需要能够执行
   已提交的 Prisma migration，并且目标数据库需要提前创建。
 - 使用 `pnpm install --frozen-lockfile` 安装仓库依赖。
 
-Host 模式不会替你安装或管理 PostgreSQL、Redis、Codex 或其他可选远程服务。
+启动服务无需预装任何 Agent CLI。Host 模式使用你自己准备的 PostgreSQL、Redis 和可选远程服务。
 
 ### Windows 原生开发
 
-1. 安装 [Git for Windows](https://gitforwindows.org/)，让 Git 的 `cmd` 目录出现在
-   `PATH` 中。Runner 使用随 Git 安装的 Bash 运行会话初始化命令，无需 WSL。
-2. 在 PowerShell 中用 `python --version` 和 `codex --version` 核对版本。若只有
+1. 需要执行 Bash 命令时，安装 [Git for Windows](https://gitforwindows.org/)，
+   把 Git 的 `cmd` 目录加入 `PATH`，无需 WSL。
+2. 在 PowerShell 中用 `python --version` 核对版本。使用 Codex 时，若只有
    `codex.cmd` 且找不到对应的原生程序，在 `.env.host` 中把 `CODEX_BIN` 设为
    `codex.exe` 的绝对路径，路径分隔符可用 `/`。
 3. 将仓库和用户数据放在支持目录联接（junction）的本地 NTFS 卷上。请使用只有
@@ -60,10 +58,18 @@ macOS 和 Linux 在仓库根目录执行 `cp -n deploy/development/env.host.exam
 最小配置不要填写 MinIO、Elasticsearch 或 Docling 变量。本地对象保存在
 `LINKSENSE_USER_DATA_ROOT/.object-storage`；默认根目录是仓库内的 `.data/users`。
 
-初始化后打开 **系统设置 → 默认 Agent** 选择默认 Agent，支持
-`codex`、`pi`、`dsh`、`claude` 或 `ai-sdk`。`pnpm dev:host` 首次启动时会把锁定版本的
-DSH 安装到 `LINKSENSE_USER_DATA_ROOT/.dsh-runtime`，后续启动会复用该安装。
-已有任务仍使用自己的 Agent。
+### 选择 Agent
+
+在初始化向导或 **系统设置 → 默认 Agent** 中选择 Agent。新建普通任务、应用会话、
+开发任务、自动化任务和侧聊使用当前选择。已有任务保留原 Agent。
+检测可用性不会下载软件包，单个 Agent 不可用也不会阻止其他 Agent 运行。
+
+- Pi、Claude 和 AI SDK 使用仓库依赖。
+- 选用 DeepSeek Harness 时会检查其 [Node.js 版本要求](../../packages/ai-adapter/src/dsh-bridge/package.json)，
+  在 `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` 安装并复用锁定版本。
+- 使用 Codex 时，请将与 `apps/runner/src/codex/runtime-version.json` 一致的 CLI
+  加入 `PATH`，或配置 `CODEX_BIN`。Worker 在检测或使用 Codex 时校验版本。
+  公开知识库问答依赖受限的 Codex 会话，公开站点发布依赖其确认流程。
 
 ### 启动和停止
 
@@ -144,7 +150,7 @@ Host 模式还会关闭内置 `linksense-browser` Skill、托管浏览器 MCP �
 
 ## 容器开发与生产一致性
 
-`pnpm dev` 与正式发布使用相同的环境基线校验，并通过独立镜像层缓存当前分支固定的 Codex CLI。最终 Worker 在接收任务之前会核对 CLI 版本。更新 CLI 可以复用原有基础环境，基础运行环境或第三方镜像配方变化仍要求维护基线。
+`pnpm dev` 与正式发布使用相同的环境基线校验，并通过独立镜像层缓存当前分支固定的 Codex CLI。Worker 在运行 Codex 前核对 CLI 版本。更新 CLI 可以复用原有基础环境，基础运行环境或第三方镜像配方变化仍要求维护基线。
 
 首次执行 `pnpm dev:prepare` 会构建镜像、准备基础设施与数据库、校准源码，并启动所有应用直至就绪，预热运行时缓存。命令完成后服务保持运行，随后执行 `pnpm dev` 接入日志和源码监听。也可直接执行 `pnpm dev`，自动完成缺少的准备步骤。
 

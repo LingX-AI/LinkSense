@@ -16,29 +16,24 @@ checkout and Node.js runtime; it does not install a global command.
 
 ### Requirements
 
-- Node.js 24.22.3 or newer in the 24.x line and the pnpm version declared in
-  the root `package.json`. The [DeepSeek Harness engine range](../../packages/ai-adapter/src/dsh-bridge/package.json)
-  also permits Node.js 26.13.1 and later. The launcher checks the active Node
-  version before stopping an existing session or changing the runtime cache.
+- Use Node.js 24.22.3 or newer in the 24.x line and the pnpm version declared
+  in the root `package.json` to cover all Agents.
 - Python 3.12+ with the standard-library `venv` module available. Host task
   workers create a per-user virtual environment with `python3 -m venv` on
   macOS and Linux and `python -m venv` on Windows.
-- A Codex CLI matching `apps/runner/src/codex/runtime-version.json` exactly,
-  available as `codex` on `PATH` or configured with `CODEX_BIN`.
 - A running PostgreSQL database and Redis instance reachable from the host.
   PostgreSQL credentials must be allowed to run the committed Prisma migrations,
   and the target database must already exist.
 - Repository dependencies installed with `pnpm install --frozen-lockfile`.
 
-LinkSense does not install or manage PostgreSQL, Redis, Codex, or any optional
-remote service in host mode.
+No Agent CLI is required to start the services. Host development uses your
+own PostgreSQL, Redis, and optional remote services.
 
 ### Native Windows development
 
-1. Install [Git for Windows](https://gitforwindows.org/) and put its `cmd`
-   directory on `PATH`. Runner uses the bundled Bash to initialize sessions.
-   WSL is optional.
-2. Check `python --version` and `codex --version` in PowerShell. If only
+1. For Agents that run Bash commands, install [Git for Windows](https://gitforwindows.org/)
+   and put its `cmd` directory on `PATH`. WSL is optional.
+2. Check `python --version` in PowerShell. For Codex, if only
    `codex.cmd` is available and Runner cannot locate the native binary, set
    `CODEX_BIN` in `.env.host` to the absolute path of `codex.exe`. Forward
    slashes work in this path.
@@ -76,11 +71,20 @@ Local objects are persisted under
 `LINKSENSE_USER_DATA_ROOT/.object-storage`; the default root is
 `.data/users` inside the repository.
 
-Open **System Settings → Default Agent** after initialization to select the
-default Agent from `codex`, `pi`, `dsh`, `claude`, or `ai-sdk`. On first use,
-`pnpm dev:host` installs the pinned DSH
-runtime under `LINKSENSE_USER_DATA_ROOT/.dsh-runtime` and reuses it on subsequent
-starts. Existing tasks keep their original Agent.
+### Choosing an Agent
+
+Choose an Agent during setup or under **System Settings → Default Agent**.
+New tasks, application sessions, development tasks, automations and side
+chats use that choice. Existing tasks keep their original Agent. An unavailable
+Agent does not prevent another one from running. Discovery does not download packages.
+
+- Pi, Claude and AI SDK use the workspace dependencies.
+- Selecting DeepSeek Harness checks its [Node.js requirement](../../packages/ai-adapter/src/dsh-bridge/package.json)
+  and prepares the locked installation in `LINKSENSE_USER_DATA_ROOT/.dsh-runtime`.
+- For Codex, install the CLI matching `apps/runner/src/codex/runtime-version.json`
+  on `PATH` or set `CODEX_BIN`. The Worker verifies it on detection and use.
+  Public knowledge Q&A requires the restricted Codex session. Publishing a public
+  site requires its confirmation flow.
 
 ### Start and stop
 
@@ -177,7 +181,7 @@ use `.env` or their explicit Compose environment file.
 
 ## Container development and production parity
 
-`pnpm dev` validates the same environment baseline as a product release and caches the current branch's pinned Codex CLI in a separate local image layer. The final Worker verifies the CLI version before accepting tasks. A CLI update reuses the heavy baseline. Changes to the baseline's runtime or vendor recipes still require maintenance.
+`pnpm dev` validates the same environment baseline as a product release and caches the current branch's pinned Codex CLI in a separate local image layer. The Worker verifies the CLI version before running Codex. A CLI update reuses the heavy baseline. Changes to the baseline's runtime or vendor recipes still require maintenance.
 
 Run `pnpm dev:prepare` once to build images, prepare infrastructure and the database, synchronize source, and start every application until ready, warming runtime caches. Services remain running when preparation finishes; `pnpm dev` then attaches logs and source watching. Running `pnpm dev` directly also performs any missing preparation.
 

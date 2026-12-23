@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events"
+import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
 import {
   chmod,
   lstat,
@@ -52,6 +53,46 @@ afterEach(async () => {
 })
 
 describe("LocalProcessWorkerProvider", () => {
+  it("prepares only DSH on demand and verifies it independently of Codex", async () => {
+    const paths = await createOwnerPaths()
+    const config = createConfig(paths.root)
+    const logger = pino({ level: "silent" })
+    const provider = new LocalProcessWorkerProvider(config, logger)
+    provider.prepareHostDsh = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined)
+    provider.prepareOwnerFilesystem = vi.fn()
+    provider.acquire = vi.fn(async (input) => ({
+      ...input, id: "test", endpoint: "localhost", state: "running" as const,
+    }))
+    provider.release = vi.fn()
+    const directory = { status: "available", reason_code: null, checked_at: new Date().toISOString() }
+    const request = vi.fn<WorkerTransport["request"]>(async (_, url) => ({
+      statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({
+        ...directory, workspace: directory, codex_home: directory,
+        turn_start_contract_version: TURN_START_CONTRACT_VERSION,
+        running_turns: 0, user_processes: 0, app_server_processes: 0,
+        runtime_version: AGENT_RUNTIME_VERSION,
+        available_ai_harnesses: url.endsWith("=dsh") ? ["dsh"] : url.includes("?") ? ["pi"] : [],
+      })),
+    }))
+    const manager = new WorkerManager(config, provider, { request }, logger, {
+      prepareUserDirectories: async () => undefined, removeUserDirectories: async () => undefined,
+    })
+    await manager.initialize()
+    const settings = () => manager.health({ includeAiHarnesses: true })
+    expect((await settings()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["dsh"] })
+    expect(provider.prepareHostDsh).not.toHaveBeenCalled()
+    expect(manager.prepareAgentPackage("codex", true).status).toBe("failed")
+    expect(manager.prepareAgentPackage("dsh", true).status).toBe("preparing")
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false).status).toBe("failed"))
+    expect((await settings()).body.available_ai_harnesses).toEqual(["pi"])
+    expect(manager.prepareAgentPackage("dsh", true).status).toBe("preparing")
+    await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false).status).toBe("ready"))
+    expect(provider.prepareHostDsh).toHaveBeenCalledTimes(2)
+    expect((await settings()).body.available_ai_harnesses).toEqual(["pi", "dsh"])
+    expect(request.mock.calls.at(-1)?.[1]).toBe("/health/ready?ai_harness=dsh")
+    await manager.shutdown(true)
+  })
+
   it("starts a Windows host probe without POSIX ownership and reopens an existing task safely", async () => {
     const paths = await createOwnerPaths()
     const config = createConfig(paths.root)

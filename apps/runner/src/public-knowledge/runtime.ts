@@ -31,7 +31,7 @@ import type { ProcessIdentity } from "../child-process-isolation.js";
 import { isNodeError, safeChildPath } from "../controller/worker-provider-utils.js";
 import { readHarnessCheckpoint, restoreHarnessHistory, stageHarnessCheckpoint } from "../harness/checkpoint.js";
 import { harnessChildOutputSchema, harnessNativeHistoryFile, readHarnessFrames, type HarnessChildOutput } from "../harness/protocol.js";
-import { spawnHarnessChild } from "../harness/runtime.js";
+import { bareToolPath, spawnHarnessChild, type HarnessChild } from "../harness/runtime.js";
 import { ModelGateway, type ModelGatewayLease } from "../model-gateway/model-gateway.js";
 import { OrderedBatchQueue } from "../ordered-batch-queue.js";
 import { makeDirectoryTreeRemovable, syncDirectory } from "../workspace/filesystem.js";
@@ -46,9 +46,6 @@ const zeroPricing = {
   output_price_per_million: "0",
 };
 const itemId = "answer";
-const safePathEnvironment = {
-  PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
-};
 
 type LiveTurn = {
   operationId: string;
@@ -320,7 +317,7 @@ export class PublicKnowledgeRuntime {
 
     const gateway = new ModelGateway({ logger: this.options.logger });
     let lease: ModelGatewayLease | undefined;
-    let child: ReturnType<typeof spawnHarnessChild> | undefined;
+    let child: HarnessChild | undefined;
     let runtimeHome: string | undefined;
     let outputText = "";
     const progress = new OrderedBatchQueue<PublicKnowledgeProgress>(
@@ -424,7 +421,8 @@ export class PublicKnowledgeRuntime {
         await restoreHarnessHistory(checkpointFile, saved.historyOffset, historyPath, signal, identity);
       }
       signal.throwIfAborted();
-      child = spawnHarnessChild("codex", runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
+      const safePathEnvironment = { PATH: bareToolPath() };
+      child = await spawnHarnessChild("codex", runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
       const selectedSkills = input.skills.length === 0
         ? ""
         : [

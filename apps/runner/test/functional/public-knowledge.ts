@@ -1,22 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import pino from "pino";
 import { z } from "zod";
 import { PublicKnowledgeRuntime } from "../../src/public-knowledge/runtime.js";
-import { CODEX_SCHEMA_VERSION } from "../../src/codex/protocol.js";
+import { probeHarnessStartup } from "../../src/harness/runtime.js";
 
 // Real pinned Codex, temporary state and a loopback inference fixture only.
 // No workspace .env, business data, external model or paid request is used.
+// Exercise the same version gate and real no-prompt session probe as discovery.
+await probeHarnessStartup({ harness: "codex", dshBootstrapDirectory: "" });
 const root = await mkdtemp(join(tmpdir(), "linksense-public-v2-"));
-const command = process.env.CODEX_BIN ?? "codex";
-const version = await promisify(execFile)(command, ["--version"]);
-assert.equal(version.stdout.trim(), `codex-cli ${CODEX_SCHEMA_VERSION}`);
 const requests: Array<{
   input: unknown[];
   instructions?: string | undefined;

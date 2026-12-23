@@ -20,6 +20,10 @@ import { useTranslation } from "react-i18next"
 
 import type { Application, CapabilitySummary, McpServer } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
+import {
+  matchesSlashCommand,
+  taskSlashCommands,
+} from "@/features/conversations/conversation-slash-command"
 import { useProductName } from "@/app/product-branding"
 import { Button } from "@/components/ui/button"
 import {
@@ -66,7 +70,7 @@ type SlashCapabilityOption = Readonly<{
 
 type ConversationSlashCommandMenuProps = Readonly<{
   panel: ConversationSlashCommandView
-  compactOnly?: boolean
+  scope?: "all" | "tasks" | "compact"
   query: string
   capabilities: CapabilitySummary[]
   capabilitiesLoading?: boolean
@@ -952,7 +956,7 @@ export const ConversationSlashCommandMenu = forwardRef<
 >(function ConversationSlashCommandMenu(
   {
     panel,
-    compactOnly = false,
+    scope = "all",
     query,
     capabilities,
     capabilitiesLoading,
@@ -985,13 +989,12 @@ export const ConversationSlashCommandMenu = forwardRef<
 ) {
   const { t, i18n } = useTranslation()
   const resourcesManagedByApplication = Boolean(managedApplicationName)
+  const taskCommands = useMemo(() => taskSlashCommands(t), [t])
   const rootCommands = useMemo<RootCommand[]>(
     () => [
       {
         id: "new-task",
-        label: t("conversation.slashCommands.newTask"),
-        description: t("conversation.slashCommands.newTaskDescription"),
-        keywords: ["new", "task", "新建", "任务"],
+        ...taskCommands.newTask,
         icon: MessageSquarePlusIcon,
         disabled: taskStartDisabled,
       },
@@ -1033,9 +1036,7 @@ export const ConversationSlashCommandMenu = forwardRef<
       },
       {
         id: "applications",
-        label: t("conversation.slashCommands.applications"),
-        description: t("conversation.slashCommands.applicationsDescription"),
-        keywords: ["app", "apps", "application", "applications", "应用"],
+        ...taskCommands.applications,
         icon: AppWindowIcon,
         panel: "applications",
         disabled: taskStartDisabled,
@@ -1067,18 +1068,21 @@ export const ConversationSlashCommandMenu = forwardRef<
       compactSupported,
       compacting,
       resourcesManagedByApplication,
+      taskCommands,
       taskStartDisabled,
       t,
     ]
   )
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language)
   const visibleRootCommands = rootCommands.filter((command) => {
-    if (compactOnly && command.id !== "compact") return false
-    if (!normalizedQuery) return true
-    return [command.label, command.description, ...command.keywords].some(
-      (value) =>
-        value.toLocaleLowerCase(i18n.language).includes(normalizedQuery)
+    if (scope === "compact" && command.id !== "compact") return false
+    if (
+      scope === "tasks" &&
+      command.id !== "new-task" &&
+      command.id !== "applications"
     )
+      return false
+    return matchesSlashCommand(command, normalizedQuery, i18n.language)
   })
   const panelTitles: Record<ConversationSlashCommandPanel, string> = {
     plugins: t("conversation.slashCommands.pluginsTitle"),
@@ -1213,7 +1217,7 @@ export const ConversationSlashCommandMenu = forwardRef<
               </Fragment>
             )
           })}
-          {!compactOnly && panel === "root" && normalizedQuery && (
+          {scope === "all" && panel === "root" && normalizedQuery && (
             <DirectResourceSearchResults
               query={normalizedQuery}
               capabilities={capabilities}

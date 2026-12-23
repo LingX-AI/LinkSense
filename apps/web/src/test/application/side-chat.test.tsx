@@ -199,9 +199,13 @@ describe("parallel side chat", () => {
     )
   })
 
-  it("keeps the running main task visible, preserves both drafts and returns a selection without sending it", async () => {
+  it.each([
+    ["codex", "codex"],
+    ["pi", "ai-sdk"],
+  ] as const)("keeps the running %s task visible beside a %s side chat and returns a selection without sending it", async (harness, sideChatAgent) => {
     seedLocalDraft(parentId, { input: "主任务原有草稿" })
     const { requests } = installApiMock({
+      aiHarness: sideChatAgent,
       conversationDetailResponse: async (id) =>
         json({
           success: true,
@@ -210,6 +214,7 @@ describe("parallel side chat", () => {
               ? {
                   ...conversation,
                   id,
+                  ai_harness: harness,
                   title: "主任务",
                   messages: [
                     {
@@ -222,6 +227,7 @@ describe("parallel side chat", () => {
               : {
                   ...conversation,
                   id,
+                  ai_harness: sideChatAgent,
                   title: "旁聊",
                   execution_status: "completed",
                   running_turn: null,

@@ -29,7 +29,7 @@ import {
   type RunnerHarnessStatusInput,
   type RunnerHarnessTurnEvent,
 } from "@linksense/shared";
-import { killWindowsProcessTree, windowsGitBash, windowsSystemDirectory } from "@linksense/shared/windows-host";
+import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } from "@linksense/shared/windows-host";
 import type { Logger } from "pino";
 import { z } from "zod";
 
@@ -37,6 +37,7 @@ import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-
 import { runBrowserPanel } from "../browser/panel-client.js";
 import { BrowserPanelError } from "../browser/session-control.js";
 import { serializePromptLink } from "../codex/prompt.js";
+import { assertCodexRuntimeVersion, resolveCodexCommand } from "../codex/runtime-version.js";
 import {
   AUTOMATION_EXECUTION_INSTRUCTIONS,
   FINAL_RESPONSE_REQUIRED_INSTRUCTIONS,
@@ -289,7 +290,7 @@ type ActiveTurn = {
   /** Per-service credentials for LinkSense's core MCP tools, live for this turn only. */
   coreToolTokens: CoreToolTokens | null;
   steering?: {
-    send: ReturnType<typeof spawnHarnessChild>["send"];
+    send: HarnessChild["send"];
     signal: AbortSignal;
     pending: Map<string, AlternativeSteerOperationState>;
   };
@@ -319,7 +320,7 @@ type HarnessRuntimeOptions = {
   /** The core MCP stdio server every harness launches for its business tools. */
   coreMcpServer?: { command: string; args: string[] };
   /** A protocol peer for tests; production provisions the real pinned runtime child. */
-  spawnChild?: typeof spawnHarnessChild;
+  spawnChild?: (...args: Parameters<typeof spawnHarnessChild>) => HarnessChild | Promise<HarnessChild>;
 };
 
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
@@ -664,10 +665,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     this.conversationModes.clear();
   }
 
-  /**
-   * Opens and destroys one fresh synthetic session before readiness succeeds.
-   * The ordinary turn path remains responsible for inference, prompts, and checkpoints.
-   */
+  get hasStartupProbe(): boolean {
+    return this.startupProbe !== undefined;
+  }
+
+  /** Only explicit Agent discovery opens a synthetic session, without a prompt. */
   probeStartup(): Promise<void> {
     this.startupProbe ??= probeHarnessStartup(this.options).catch((error: unknown) => {
       this.options.logger.warn({
@@ -700,7 +702,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     let live = true;
     let notified: Promise<void> | undefined;
     let runtimeHome: string | undefined;
-    let child: ReturnType<typeof spawnHarnessChild> | undefined;
+    let child: HarnessChild | undefined;
     let release: (() => void) | undefined;
     const planning = run.collaborationMode === "plan";
     const compact = prompt === null;
@@ -778,7 +780,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
             },
           }
         : undefined;
-      child = (this.options.spawnChild ?? spawnHarnessChild)(
+      child = await (this.options.spawnChild ?? spawnHarnessChild)(
         harness, runtimeHome, childSignal, processIdentity, taskWorkspace, runtimeEnvironment,
         this.options.codexBin,
       );
@@ -1129,11 +1131,11 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   }
 }
 
-function bareToolPath(): string {
+export function bareToolPath(): string {
   const node = dirname(process.execPath);
   if (process.platform !== "win32") return `${node}:/usr/bin:/bin`;
-  const git = join(dirname(windowsGitBash()), "..", "..", "cmd");
-  return [node, git, windowsSystemDirectory()].join(delimiter);
+  const bash = findWindowsGitBash();
+  return [node, ...(bash ? [join(dirname(bash), "..", "..", "cmd")] : []), windowsSystemDirectory()].join(delimiter);
 }
 
 /** Opens and destroys a session as the task user without sending a prompt. */
@@ -1146,15 +1148,13 @@ export async function probeHarnessStartup({
 }: Pick<HarnessRuntimeOptions, "harness" | "dshBootstrapDirectory" | "codexBin" | "processIdentity" | "spawnChild">): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), "linksense-harness-probe-"));
   const cancellation = new AbortController();
-  let child: ReturnType<typeof spawnHarnessChild> | undefined;
-  let spawning = false;
+  let child: HarnessChild | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Error(`${harness} harness startup probe timed out`);
   try {
     if (processIdentity) await chown(home, processIdentity.uid, processIdentity.gid);
-    spawning = true;
     // The probe owns no task, so it keeps an empty home and the bare toolchain.
-    const childProcess = spawnChild(
+    const childProcess = await spawnChild(
       harness,
       home,
       cancellation.signal,
@@ -1192,7 +1192,7 @@ export async function probeHarnessStartup({
     cancellation.abort();
     child?.output.destroy();
     // If the child cannot be reaped, leave the home intact until the probe worker is removed.
-    if (child ? await probeChildExited(child.closed) : !spawning) {
+    if (!child || await probeChildExited(child.closed)) {
       if (processIdentity) await makeDirectoryTreeRemovable(home, processIdentity);
       await rm(home, { recursive: true, force: true });
     }
@@ -1211,7 +1211,13 @@ async function probeChildExited(closed: Promise<number | null>): Promise<boolean
   }
 }
 
-export function spawnHarnessChild(
+export type HarnessChild = {
+  send: (frame: HarnessChildInput) => Promise<void>;
+  output: Readable;
+  closed: Promise<number | null>;
+};
+
+export async function spawnHarnessChild(
   harness: AiHarnessKind,
   runtimeHome: string,
   signal: AbortSignal,
@@ -1219,12 +1225,29 @@ export function spawnHarnessChild(
   workspace: string,
   runtimeEnvironment: Record<string, string>,
   codexBin?: string,
-): {
-  send: (frame: HarnessChildInput) => Promise<void>;
-  output: Readable;
-  closed: Promise<number | null>;
-} {
+): Promise<HarnessChild> {
   signal.throwIfAborted();
+  const windows = process.platform === "win32";
+  const environment = {
+    HOME: runtimeHome,
+    ...(windows ? {
+      SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
+      ProgramFiles: process.env.ProgramFiles,
+      USERPROFILE: runtimeHome, TEMP: runtimeHome, TMP: runtimeHome,
+    } : {}),
+  };
+  // Probes, ordinary turns and public knowledge all pass through this launch gate.
+  const command = harness === "codex"
+    ? resolveCodexCommand(codexBin ?? (process.env.CODEX_BIN?.trim() || "codex"), process.env.PATH ?? "")
+    : undefined;
+  if (command) {
+    await assertCodexRuntimeVersion({
+      command,
+      environment: { ...environment, PATH: bareToolPath() },
+      ...(identity ? { processIdentity: identity } : {}),
+    });
+    signal.throwIfAborted();
+  }
   const development = import.meta.url.endsWith(".ts");
   const script = fileURLToPath(new URL(development ? "./child.ts" : "./child.js", import.meta.url));
   const invocation = isolatedChildInvocation(process.execPath, [
@@ -1232,25 +1255,19 @@ export function spawnHarnessChild(
     script,
   ], identity);
   // Reap the ACP bridge, Claude CLI, or AI SDK's core MCP process with its owner.
-  const windows = process.platform === "win32";
   const group = !windows && (harness === "codex" || harness === "dsh" || harness === "claude" || harness === "ai-sdk");
   const toolPath = runtimeEnvironment.PATH || bareToolPath();
   const child = spawn(invocation.command, invocation.args, {
     cwd: workspace,
     env: {
-      HOME: runtimeHome,
-      ...(windows ? {
-        SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
-        ProgramFiles: process.env.ProgramFiles,
-        USERPROFILE: runtimeHome, TEMP: runtimeHome, TMP: runtimeHome,
-      } : {}),
+      ...environment,
       // The Claude SDK materializes resumed transcripts in os.tmpdir().
       ...(harness === "claude" ? { TMPDIR: runtimeHome } : {}),
       // The user runtime supplies the task toolchain; LinkSense secrets never
       // reach the session, which authenticates through its per-turn lease.
       PATH: toolPath,
       ...(runtimeEnvironment.BASH_ENV ? { BASH_ENV: runtimeEnvironment.BASH_ENV } : {}),
-      ...(harness === "codex" && codexBin !== undefined ? { CODEX_BIN: codexBin.split(sep).join("/") } : {}),
+      ...(command ? { CODEX_BIN: command.split(sep).join("/") } : {}),
     },
     detached: group,
     windowsHide: true,

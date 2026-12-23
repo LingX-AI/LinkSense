@@ -263,6 +263,7 @@ describe("default AI harness settings", () => {
       effective: "ai-sdk",
       available,
     })
+    expect(health).toHaveBeenCalledWith({ includeResourceUsage: false, aiHarness: "ai-sdk" })
   })
 
   it("requires an explicit first selection on both fresh and previously initialized installations", async () => {

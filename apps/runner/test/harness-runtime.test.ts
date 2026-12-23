@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ModelGateway } from "../src/model-gateway/model-gateway.js";
 import { HarnessRuntime } from "../src/harness/runtime.js";
+import * as codexVersion from "../src/codex/runtime-version.js";
 import {
   maxHarnessTextCharacters,
   toolActivityKind,
@@ -75,7 +76,7 @@ it.each([
   { problem: "missing ready", frames: '', exitCode: 0 },
   { problem: "nonzero exit after ready", frames: '{"type":"ready"}\n', exitCode: 1 },
   { problem: "signal exit after ready", frames: '{"type":"ready"}\n', exitCode: null },
-])("fails worker startup and removes the probe home on $problem", async ({ frames, exitCode }) => {
+])("fails the Agent probe and removes its home on $problem", async ({ frames, exitCode }) => {
   const { probe, launched, runtime, launches } = await launchProbe("dsh");
   const child = await launched;
   child.output.write(frames);
@@ -158,7 +159,7 @@ it("keeps the probe home until a timed-out child is confirmed closed", async () 
   await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it.each(["codex", "pi", "claude"] as const)("opens and destroys a real %s session without prompting the model", { timeout: 60_000 }, async harness => {
+it.each(["pi", "claude"] as const)("opens and destroys a real %s session without prompting the model", { timeout: 60_000 }, async harness => {
   // The loopback placeholder has no provider; any prompt or inference attempt would fail.
   const runtime = await createProbeRuntime(harness);
   await expect(runtime.probeStartup()).resolves.toBeUndefined();
@@ -220,6 +221,25 @@ it("reserves only one launch, saves acceptance before prompting, and rejects a d
     status: "succeeded", result: { harness: "pi", codexThreadId: null, codexTurnId: null },
   });
   expect(children).toHaveLength(1);
+});
+
+it("rejects an unprobed incompatible Codex on a real start and never retries the same turn", async ({ onTestFinished }) => {
+  const { input, workspaceManager, modelGateway, sink } = await fixture();
+  const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockRejectedValue(new Error("Version mismatch"));
+  onTestFinished(() => { verify.mockRestore(); });
+  const runtime = new HarnessRuntime({
+    harness: "codex", codexBin: process.execPath, dshBootstrapDirectory: "/unused",
+    processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+    runtimeEnvironmentForOwner: async () => ({ PATH: "restricted" }),
+    logger: pino({ enabled: false }),
+  });
+  cleanup.push(() => runtime.closeAll());
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({ status: "starting" });
+  await vi.waitFor(() => expect(runtime.size).toBe(0));
+  await expect(runtime.beginStartOperation(input)).resolves.toMatchObject({
+    status: "failed", errorCode: "RUNNER_TURN_START_FAILED",
+  });
+  expect(verify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: process.execPath }));
 });
 
 it("observes a legacy Codex receipt without launching or replaying a native turn", async () => {

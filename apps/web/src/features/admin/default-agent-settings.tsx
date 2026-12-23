@@ -1,5 +1,6 @@
 import {
   AI_HARNESS_KINDS,
+  aiHarnessCapabilities,
   aiHarnessKindSchema,
   aiHarnessSettingsSchema,
   selectAiHarnessSchema,
@@ -395,7 +396,7 @@ export function DefaultAgentSettings({
                             {t(
                               unavailable
                                 ? "admin.aiHarness.unavailable"
-                                : harness === "codex"
+                                : aiHarnessCapabilities(harness).nativeAppServer
                                   ? "admin.aiHarness.fullFeatures"
                                   : harness === "claude"
                                     ? "admin.aiHarness.claudeTasks"

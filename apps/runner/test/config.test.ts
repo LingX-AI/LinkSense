@@ -17,6 +17,10 @@ const baseEnvironment = {
 }
 
 describe("parseRunnerConfig", () => {
+  it("uses PATH when an optional Codex executable was left blank", () => {
+    expect(parseRunnerConfig({ ...baseEnvironment, CODEX_BIN: "  " }).CODEX_BIN).toBe("codex")
+  })
+
   it("requires an explicit compatible mode to omit CPU quotas", () => {
     expect(parseRunnerConfig(baseEnvironment).LINKSENSE_CPU_QUOTA_MODE).toBe("strict")
     expect(parseRunnerConfig({ ...baseEnvironment, LINKSENSE_CPU_QUOTA_MODE: "compatible" }).LINKSENSE_CPU_QUOTA_MODE).toBe("compatible")

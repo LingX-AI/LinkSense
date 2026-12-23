@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 
 // Git's MSYS shell and coreutils share a directory. System32/bash.exe runs WSL.
-export function windowsGitBash(env: NodeJS.ProcessEnv = process.env): string {
+export function findWindowsGitBash(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const roots = env.ProgramFiles ? [join(env.ProgramFiles, "Git")] : [];
   for (const directory of (env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
     if (/^(cmd|bin)$/iu.test(basename(directory)) && existsSync(join(directory, "git.exe"))) {
@@ -14,7 +14,13 @@ export function windowsGitBash(env: NodeJS.ProcessEnv = process.env): string {
     const shell = join(root, "usr", "bin", "bash.exe");
     if (existsSync(shell)) return shell;
   }
-  throw new Error("Windows Host requires Git for Windows. Add its cmd directory to PATH.");
+  return undefined;
+}
+
+export function windowsGitBash(env: NodeJS.ProcessEnv = process.env): string {
+  const shell = findWindowsGitBash(env);
+  if (!shell) throw new Error("Bash tools require Git for Windows. Add its cmd directory to PATH.");
+  return shell;
 }
 
 export function windowsSystemDirectory(): string {

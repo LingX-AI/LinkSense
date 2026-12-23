@@ -4944,6 +4944,7 @@ describe("default Agent settings", () => {
     const user = userEvent.setup()
     const save = await screen.findByRole("button", { name: "保存默认 Agent" })
     expect(save).toBeDisabled()
+    expect(screen.getByText(/应用开发.*自动化.*旁聊/u)).toBeVisible()
     expect(
       screen.getByRole("radio", { name: "DeepSeek Harness" })
     ).toHaveAttribute("aria-disabled", "true")
