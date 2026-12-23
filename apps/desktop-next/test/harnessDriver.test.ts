@@ -758,6 +758,7 @@ test('permission changes apply to the running turn and pending approvals without
             decisions.push(await approve({ toolCallId: 'first', toolName: 'Bash', input: { command: 'ls' } }, options.signal))
           } else if (turn === 2) {
             decisions.push(await approve({ toolCallId: 'second', toolName: 'Bash', input: { command: 'ls' } }, options.signal))
+            decisions.push(await approve({ toolCallId: 'browser', toolName: 'mcp__linksense_browser__browser_click', input: {} }, options.signal))
             decisions.push(await approve({ toolCallId: 'mcp', toolName: 'mcp__fixture__tool', input: {} }, options.signal))
           } else {
             await driver.configure('mode', 'auto')
@@ -790,11 +791,11 @@ test('permission changes apply to the running turn and pending approvals without
     const second = driver.prompt(input)
     await waitForRequests(2)
     assert.equal(policies[1], 'user-approval')
-    assert.equal(requests[1].signal?.aborted, false, 'MCP tools keep asking even under Full access')
+    assert.equal(requests[1].signal?.aborted, false, 'linked MCP tools keep asking even under Full access')
     requests[1].reply({ option_id: 'allow' })
     const secondResult = await second
     assert.ok(secondResult._meta?.checkpointId)
-    assert.deepEqual(decisions, [true, true, true])
+    assert.deepEqual(decisions, [true, true, true, true])
     await driver.commit(secondResult._meta.checkpointId)
 
     const third = driver.prompt(input)
@@ -802,30 +803,82 @@ test('permission changes apply to the running turn and pending approvals without
     assert.equal(requests[2].signal?.aborted, false, 'switching back to Ask makes the next tool ask again')
     requests[2].reply({ option_id: 'deny' })
     await third
-    assert.deepEqual(decisions, [true, true, true, false])
+    assert.deepEqual(decisions, [true, true, true, true, false])
   } finally {
     await f.cleanup()
   }
 })
 
-test('every agent exposes full access while keeping MCP approval separate', async () => {
+test('switching to Full access releases a pending in-app browser approval', async () => {
   const f = await fixture()
-  const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
-    .find(option => option.id === 'mode')
+  let permissionRequests = 0
   const sink: RuntimeSink = {
     ...f.sink,
     request(method, params, signal) {
-      if (method === 'permission.request') return Promise.resolve({ option_id: 'deny' })
+      if (method !== 'permission.request') return f.sink.request(method, params, signal)
+      permissionRequests += 1
+      return new Promise(resolve => {
+        signal?.addEventListener('abort', () => resolve({ action: 'cancel', option_id: null }), { once: true })
+      })
+    },
+  }
+  const decisions: boolean[] = []
+  const driver = new HarnessDriver('pi', sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
+    async (_agent, options, { approve }) => ({
+      async stream({ emit }) {
+        decisions.push(await approve({
+          toolCallId: 'browser', toolName: 'mcp__linksense_browser__browser_click', input: {},
+        }, options.signal))
+        emit({ type: 'finish', finishReason: 'stop' })
+      },
+      async exportCheckpoint() {
+        await writeFile(options.nativeHistoryPath!, 'fixture')
+        return { fixture: true }
+      },
+      async close() {},
+    }))
+  try {
+    await driver.open(f)
+    const running = driver.prompt(input)
+    while (permissionRequests < 1) await new Promise(resolve => setTimeout(resolve, 0))
+    await driver.configure('mode', 'full-access')
+    const result = await running
+    assert.ok(result._meta?.checkpointId)
+    assert.deepEqual(decisions, [true])
+    await driver.commit(result._meta.checkpointId)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('every agent exposes full access while keeping linked MCP approval separate', async () => {
+  const f = await fixture()
+  const choices = () => (f.config() as { id: string; currentValue: string; options: { value: string }[] }[])
+    .find(option => option.id === 'mode')
+  let permissionRequests = 0
+  const sink: RuntimeSink = {
+    ...f.sink,
+    request(method, params, signal) {
+      if (method === 'permission.request') {
+        permissionRequests += 1
+        return Promise.resolve({ option_id: 'deny' })
+      }
       return f.sink.request(method, params, signal)
     },
   }
   try {
     for (const agent of ['codex', 'claude', 'pi', 'ai-sdk', 'dsh'] as const) {
+      const before = permissionRequests
       const driver = new HarnessDriver(agent, sink, { dataDir: f.dataDir, mcp: {}, environment: {} },
         async (_agent, options, { approve }) => {
           assert.equal(options.host?.policy?.status, 'user-approval')
           assert.equal(await approve({ toolCallId: 'builtin', toolName: 'Bash', input: { command: 'ls' } }, options.signal), true)
-          assert.equal(await approve({ toolCallId: 'tool', toolName: 'mcp__linksense_browser__fixture', input: {} }, options.signal), false)
+          assert.equal(await approve({
+            toolCallId: 'browser', toolName: 'mcp__linksense_browser__browser_click', input: {},
+          }, options.signal), true)
+          assert.equal(await approve({
+            toolCallId: 'tool', toolName: 'mcp__fixture__tool', input: {},
+          }, options.signal), false)
           return {
             async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
             async exportCheckpoint() {
@@ -839,6 +892,7 @@ test('every agent exposes full access while keeping MCP approval separate', asyn
       assert.equal(choices()?.currentValue, 'full-access')
       const result = await driver.prompt(input)
       assert.ok(result._meta?.checkpointId)
+      assert.equal(permissionRequests - before, 1, 'only the linked MCP tool asks under Full access')
       await driver.commit(result._meta.checkpointId)
       const defaultMode = agent === 'claude' ? 'default' : 'auto'
       await driver.configure('mode', defaultMode)

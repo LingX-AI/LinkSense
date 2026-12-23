@@ -192,8 +192,8 @@ export class HarnessDriver implements NativeDriver {
   private readonly devServerStopping = new Set<string>()
   private readonly devServerPendingOutput = new Map<string, string>()
   private activeMode?: LocalPermissionMode
-  // Built-in tool approvals waiting on the user, so Full access can release them mid-turn.
-  private readonly pendingBuiltinApprovals = new Set<() => void>()
+  // Approvals waived by Full access that may be waiting on the user, so Full access can release them mid-turn.
+  private readonly pendingFullAccessApprovals = new Set<() => void>()
 
   constructor(agent: Agent, sink: RuntimeSink, options: DriverOptions, openTurn = openDesktopHarness) {
     this.agent = agent
@@ -255,7 +255,7 @@ export class HarnessDriver implements NativeDriver {
       // Moving into or out of read only requires a new tool set.
       if (this.activeMode && this.activeMode !== 'read-only' && mode !== 'read-only' && mode !== this.activeMode) {
         this.setActiveMode(mode)
-        if (mode === 'full-access') for (const allow of [...this.pendingBuiltinApprovals]) allow()
+        if (mode === 'full-access') for (const allow of [...this.pendingFullAccessApprovals]) allow()
       }
       this.emitConfig()
       return
@@ -547,8 +547,10 @@ export class HarnessDriver implements NativeDriver {
   private async approve(tool: HarnessToolApproval, cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const match = /^mcp__(.+?)__(.+)$/.exec(tool.toolName)
-    // MCP tools keep their own approval; Full access only covers built-in tools.
-    if (!match && this.activeMode === 'full-access') return true
+    // Full access covers built-in tools and LinkSense's own in-app browser tools;
+    // linked MCP servers keep their own approval.
+    const fullAccessExempt = !match || match[1] === 'linksense_browser'
+    if (fullAccessExempt && this.activeMode === 'full-access') return true
     const input = object(tool.input)
     const command = string(input.command)
     const path = string(input.file_path) || string(input.filePath) || string(input.path)
@@ -565,7 +567,7 @@ export class HarnessDriver implements NativeDriver {
       allowedByMode = true
       cancel.abort()
     }
-    if (!match) this.pendingBuiltinApprovals.add(allowOnFullAccess)
+    if (fullAccessExempt) this.pendingFullAccessApprovals.add(allowOnFullAccess)
     try {
       const result = await this.sink.request('permission.request', {
         title: 'Allow this tool to run?',
@@ -580,7 +582,7 @@ export class HarnessDriver implements NativeDriver {
       signal.throwIfAborted()
       return allowedByMode || object(result).option_id === 'allow'
     } finally {
-      this.pendingBuiltinApprovals.delete(allowOnFullAccess)
+      this.pendingFullAccessApprovals.delete(allowOnFullAccess)
     }
   }
 

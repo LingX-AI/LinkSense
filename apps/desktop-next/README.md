@@ -280,9 +280,10 @@ after building to exercise this flow with an isolated home and local MCP fixture
   next local turn. In a writable turn, Ask for approval and Full access can
   change immediately. The composer shows the effective mode and the selected
   mode for the next turn. Codex, Claude Code, Pi, AI SDK and DeepSeek Harness
-  offer all three modes. Browser, Computer Use and
-  linked MCP tools keep their own authorization checks. Approve commands only
-  in trusted workspaces. Local tools run as the desktop user.
+  offer all three modes. Built-in browser tools run without extra approval in
+  Full access. Computer Use and linked MCP tools keep their own authorization
+  checks. Approve commands only in trusted workspaces. Local tools run as the
+  desktop user.
 - The composer shows controls supported by the selected agent. Usage appears
   when the runtime reports it. The context indicator uses the model from the
   measured request. If the context window is unknown it shows only the token
