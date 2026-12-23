@@ -561,7 +561,6 @@ export const esES: Messages = {
     rename: 'Renombrar',
     deleteProject: 'Eliminar proyecto',
     deleteChat: 'Eliminar chat',
-    quickDeleteChat: 'Eliminar chat {{title}}',
     editProject: 'Editar proyecto',
     renameChat: 'Renombrar chat',
     pinChat: 'Fijar chat',

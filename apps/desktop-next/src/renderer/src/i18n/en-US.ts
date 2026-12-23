@@ -560,7 +560,6 @@ export const enUS = {
     rename: 'Rename',
     deleteProject: 'Delete project',
     deleteChat: 'Delete chat',
-    quickDeleteChat: 'Delete chat {{title}}',
     editProject: 'Edit project',
     renameChat: 'Rename chat',
     pinChat: 'Pin chat',

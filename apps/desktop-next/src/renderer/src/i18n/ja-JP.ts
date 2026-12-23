@@ -561,7 +561,6 @@ export const jaJP: Messages = {
     rename: '名前を変更',
     deleteProject: 'プロジェクトを削除',
     deleteChat: 'チャットを削除',
-    quickDeleteChat: 'チャット {{title}} を削除',
     editProject: 'プロジェクトを編集',
     renameChat: 'チャット名を変更',
     pinChat: 'チャットをピン留め',

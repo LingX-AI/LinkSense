@@ -561,7 +561,6 @@ export const zhCN: Messages = {
     rename: '重命名',
     deleteProject: '删除项目',
     deleteChat: '删除对话',
-    quickDeleteChat: '删除对话 {{title}}',
     editProject: '编辑项目',
     renameChat: '重命名对话',
     pinChat: '置顶对话',

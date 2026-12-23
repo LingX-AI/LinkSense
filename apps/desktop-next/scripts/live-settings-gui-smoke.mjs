@@ -342,15 +342,15 @@ try {
       const box = element.getBoundingClientRect()
       const ringRight = box.left + (box.width + diameter) / 2
       const menu = row.querySelector('.nav-actions .nav-more').getBoundingClientRect()
-      const quickDelete = row.querySelector('.nav-quick-delete').getBoundingClientRect()
+      const paddingRight = parseFloat(getComputedStyle(row.querySelector('.nav-item')).paddingRight)
       return {
         diameter,
         rightGap: Math.round(row.getBoundingClientRect().right - ringRight),
         ringCenter: Math.round(box.left + box.width / 2),
         menuCenter: Math.round(menu.left + menu.width / 2),
         menuCoversRing: menu.left <= ringRight - diameter && menu.right >= ringRight,
-        actionsFit: quickDelete.right <= menu.left &&
-          row.getBoundingClientRect().right - quickDelete.left <= parseFloat(getComputedStyle(row.querySelector('.nav-item')).paddingRight),
+        paddingRight,
+        menuFits: row.getBoundingClientRect().right - menu.left <= paddingRight,
       }
     })
     const normal = await layout()
@@ -358,9 +358,15 @@ try {
     assert.equal(normal.rightGap + normal.diameter / 2, 22, 'The running ring shares the right-hand status slot')
     assert.equal(normal.menuCenter, normal.ringCenter, 'The action button shares the running ring slot')
     assert.ok(normal.menuCoversRing, 'The action button covers the running ring')
-    assert.ok(normal.actionsFit, 'Quick delete and the menu fit in the reserved space without overlapping')
     await row.locator('.nav-item').hover()
-    assert.deepEqual(await layout(), normal, 'Showing the row actions keeps the running ring in place')
+    const hovered = await layout()
+    assert.equal(hovered.diameter, normal.diameter, 'Showing the row actions keeps the running ring in place')
+    assert.equal(hovered.rightGap, normal.rightGap, 'Showing the row actions keeps the running ring in place')
+    assert.equal(hovered.ringCenter, normal.ringCenter, 'Showing the row actions keeps the running ring in place')
+    assert.equal(hovered.menuCenter, normal.menuCenter, 'Showing the row actions keeps the running ring slot')
+    assert.ok(hovered.menuCoversRing, 'The action button still covers the running ring on hover')
+    assert.ok(hovered.paddingRight > normal.paddingRight && hovered.menuFits,
+      'Hovering reserves room for the row actions without reserving it at rest')
     await delay(180)
     assert.equal(await status.evaluate(element => getComputedStyle(element).opacity), '0',
       'The action button replaces the visible running ring on hover')

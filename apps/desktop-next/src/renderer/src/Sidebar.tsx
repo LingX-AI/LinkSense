@@ -27,7 +27,7 @@ import {
 import { DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
 import type { Project, Task } from '../../shared/protocol'
 import { cloudAgentName, mergeRecentTasks } from './taskStart'
-import { cloudAttention, localAttention, matchesTaskFilter, taskIndicator } from './taskAttention'
+import { cloudAttention, localAttention, matchesTaskFilter, taskIndicator, type TaskIndicator } from './taskAttention'
 import { LocationIcon } from './ExecutionModeSwitch'
 import type { CloudHistory } from './useCloudHistory'
 import { ContextMenu, Menu, type MenuEntry } from './Menu'
@@ -556,24 +556,10 @@ export function Sidebar({
     const target = nextRecentTask(visibleRecents, selected, direction)
     if (target) goTo(target)
   }
-  const quickDeleteButton = (task: Task) => (
-    <button
-      type="button"
-      className="nav-more nav-quick-delete"
-      aria-label={t('nav.quickDeleteChat', { title: task.title })}
-      title={t('nav.quickDeleteChat', { title: task.title })}
-      onMouseEnter={hideSidebarPreview}
-      onFocus={hideSidebarPreview}
-      onClick={(event) => {
-        event.stopPropagation()
-        hideSidebarPreview()
-        closeItemContextMenu()
-        setConfirming({ type: 'task', id: task.id, name: task.title })
-      }}
-    >
-      <IconTrash size={14} aria-hidden="true" />
-    </button>
-  )
+  const taskRowItemClasses = (indicator: TaskIndicator) => {
+    const resting = indicator === 'needs-input' ? 'pr-[114px]' : indicator ? 'pr-[38px]' : ''
+    return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[.pill-open]/nav:pr-11`
+  }
   const navItems = [
     { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, active: automationsOpen },
     { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, active: capabilitiesOpen },
@@ -981,7 +967,7 @@ export function Sidebar({
               >
                 <button
                   type="button"
-                  className={`nav-item${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`nav-item pr-16 ${draft && draftProjectId === project.id ? 'selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   data-tooltip-ignore="true"
                   aria-expanded={!collapsed}
@@ -1082,14 +1068,14 @@ export function Sidebar({
                     return (
                     <div
                       key={task.id}
-                      className="nav-row nav-task-row"
+                      className="nav-row nav-task-row group/nav"
                       onContextMenu={(event) =>
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
                     >
                       {rename ? (
                         <div
-                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''}`}
+                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
@@ -1103,7 +1089,7 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`nav-item nav-task${selected ? ' selected' : ''}`}
+                          className={`nav-item nav-task${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           data-tooltip-ignore="true"
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
@@ -1139,7 +1125,6 @@ export function Sidebar({
                       ) : indicator === 'unread' ? (
                         <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                       ) : null}
-                      {quickDeleteButton(task)}
                       <Menu
                           plain
                           side="bottom"
@@ -1198,12 +1183,12 @@ export function Sidebar({
                     return (
                       <div
                         key={row.key}
-                        className="nav-row nav-task-row recent-task"
+                        className="nav-row nav-task-row recent-task group/nav"
                         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
                       >
                         {rename ? (
                           <div
-                            className={`nav-item is-editing${selected ? ' selected' : ''}`}
+                            className={`nav-item is-editing${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                           >
@@ -1218,7 +1203,7 @@ export function Sidebar({
                         ) : (
                           <button
                             type="button"
-                            className={`nav-item${selected ? ' selected' : ''}`}
+                            className={`nav-item${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             data-tooltip-ignore="true"
                             aria-current={selected ? 'page' : undefined}
@@ -1253,8 +1238,6 @@ export function Sidebar({
                           <span className="nav-unread" role="status" aria-label={t('start.unread')} />
                         ) : null}
                         {local && (
-                          <>
-                            {quickDeleteButton(local)}
                           <Menu
                             plain compact side="bottom" align="end"
                             className="nav-actions"
@@ -1270,7 +1253,6 @@ export function Sidebar({
                               }
                             }}
                           />
-                          </>
                         )}
                         {cloud && (
                           <Menu
@@ -1305,7 +1287,7 @@ export function Sidebar({
                   ) : (filteredRecents.length > recentLimit || cloudHistory.hasMore) ? (
                     <button
                       type="button"
-                      className="cloud-load-more"
+                      className="block mx-auto mt-0.5 mb-2 px-2.5 py-1 rounded-md border-0 bg-transparent text-xs leading-[1.4] text-subtle hover:enabled:bg-hover hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-muted focus-visible:text-ink disabled:cursor-default disabled:opacity-60"
                       disabled={cloudHistory.loading}
                       onClick={() => {
                         setRecentLimit(limit => limit + 20)

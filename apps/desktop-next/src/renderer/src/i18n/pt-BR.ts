@@ -561,7 +561,6 @@ export const ptBR: Messages = {
     rename: 'Renomear',
     deleteProject: 'Excluir projeto',
     deleteChat: 'Excluir chat',
-    quickDeleteChat: 'Excluir chat {{title}}',
     editProject: 'Editar projeto',
     renameChat: 'Renomear chat',
     pinChat: 'Fixar chat',

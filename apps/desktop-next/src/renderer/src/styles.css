@@ -532,9 +532,6 @@ body.sidebar-resize-active * {
   display: flex;
   align-items: center;
 }
-.nav-row > .nav-item {
-  padding-right: 64px;
-}
 /* This is also a generic .menu. Keep the compound selector so the later menu base rule
    cannot put row actions back into flex layout and push them outside the sidebar. */
 .menu.nav-actions {
@@ -564,31 +561,6 @@ body.sidebar-resize-active * {
 .nav-more.pill-open {
   color: var(--text);
   background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
-}
-.nav-quick-delete {
-  position: absolute;
-  z-index: 3;
-  top: 50%;
-  right: 36px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%);
-  transition: opacity 0.12s ease;
-}
-.nav-row:hover .nav-quick-delete,
-.nav-row:focus-within .nav-quick-delete,
-.nav-row:has(.nav-more.pill-open) .nav-quick-delete {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (pointer: coarse) {
-  .nav-quick-delete {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-.project-nav-row > .nav-item {
-  padding-right: 64px;
 }
 .project-new-chat {
   position: absolute;
@@ -1268,9 +1240,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 }
 .recent-task .nav-item[data-location='cloud'] svg {
   color: var(--brand);
-}
-.nav-task-row:has(.nav-attention) > .nav-item {
-  padding-right: 114px;
 }
 .nav-attention, .nav-unread {
   position: absolute;
@@ -6503,30 +6472,6 @@ body.workbench-resize-active * {
   justify-self: start;
   color: var(--text);
   text-decoration: underline;
-}
-.cloud-load-more {
-  display: block;
-  margin: 2px auto 8px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.cloud-load-more:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.cloud-load-more:focus-visible {
-  outline: 2px solid var(--text-secondary);
-  outline-offset: 1px;
-  color: var(--text);
-}
-.cloud-load-more:disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 .cloud-connection {
   display: inline-flex;
