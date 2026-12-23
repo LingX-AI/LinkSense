@@ -8,6 +8,15 @@ import { pendingRequestPresentation } from './pendingRequestPresentation'
 import { ApprovalFailure } from './ApprovalFailure'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
+import { PERMISSION_ACTIONS_CLASS, PERMISSION_CLASS, PERMISSION_HEAD_CLASS, PERMISSION_TITLE_CLASS } from './permissionClasses'
+
+
+const ELICITATION_FIELDS_CLASS = 'elicitation-fields flex flex-col gap-2 my-0.5'
+const ELICITATION_FIELD_CLASS = 'elicitation-field flex flex-col gap-[5px] min-w-0 p-0 border-0 [&_legend]:mb-[5px] [&_legend]:text-ink [&_legend]:text-[13px] [&_legend]:font-semibold'
+const ELICITATION_DESCRIPTION_CLASS = 'elicitation-description text-muted text-[12.5px] leading-[1.45]'
+const ELICITATION_CHOICE_CLASS = 'elicitation-choice flex items-start gap-2 py-2 px-2.5 border border-edge rounded-[var(--r-sm)] cursor-pointer hover:bg-hover [&_input]:mt-0.5 [&_span]:flex [&_span]:flex-col [&_span]:gap-0.5 [&_span]:text-[13px] [&_small]:text-muted [&_small]:text-[12px] [&_small]:font-normal'
+const ELICITATION_INPUT_CLASS = 'elicitation-input min-h-[34px] py-[7px] px-2.5 border border-[var(--border-strong)] rounded-[var(--r-sm)] bg-canvas text-ink font-[inherit] focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
+const ELICITATION_URL_CLASS = 'elicitation-url-host self-start py-[5px] px-2 rounded-[var(--r-sm)] bg-[var(--bg-subtle)] text-muted font-[var(--mono)] text-[12px] break-all'
 
 type FormValue = string | number | boolean | string[]
 
@@ -110,7 +119,7 @@ export function ElicitationCard({
   )
   const minimizedView = (
     <div
-      className="permission elicitation is-minimized"
+      className={`${PERMISSION_CLASS} elicitation is-minimized`}
       role="group"
       aria-label={t('permission.question.waitingForAnswer', { agent: agentName })}
       data-request-kind={pendingView.kind}
@@ -146,18 +155,18 @@ export function ElicitationCard({
       // The main process validates the URL again before opening it.
     }
     return (
-      <div className="permission elicitation" role="group" aria-labelledby={id} aria-busy={pending}
+      <div className={`${PERMISSION_CLASS} elicitation`} role="group" aria-labelledby={id} aria-busy={pending}
         aria-describedby={`${id}-status`} data-request-kind={pendingView.kind}
         onClickCapture={blockUnarmedPointer}>
         <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
-        <div className="permission-head">
+        <div className={PERMISSION_HEAD_CLASS}>
           <IconHand size={15} aria-hidden="true" />
           <span className="permission-head-text">{t('permission.question.securePage', { agent: agentName })}</span>
           {minimizeButton}
         </div>
-        <div id={id} className="permission-title">{request.message}</div>
-        <div className="elicitation-url-host">{host}</div>
-        <div className="permission-actions">
+        <div id={id} className={PERMISSION_TITLE_CLASS}>{request.message}</div>
+        <div className={ELICITATION_URL_CLASS}>{host}</div>
+        <div className={PERMISSION_ACTIONS_CLASS}>
           {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
             {t('common.cancel')}
@@ -182,7 +191,7 @@ export function ElicitationCard({
 
   return (
     <form
-      className="permission elicitation"
+      className={`${PERMISSION_CLASS} elicitation`}
       aria-labelledby={id}
       aria-describedby={`${id}-status`}
       aria-busy={pending}
@@ -194,25 +203,25 @@ export function ElicitationCard({
       }}
     >
       <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
-      <div className="permission-head">
+      <div className={PERMISSION_HEAD_CLASS}>
         <IconHand size={15} aria-hidden="true" />
         <span className="permission-head-text">{t('permission.question.hasQuestion', { agent: agentName })}</span>
         {minimizeButton}
       </div>
-      <div id={id} className="permission-title">
+      <div id={id} className={PERMISSION_TITLE_CLASS}>
         {questionTitle}
       </div>
-      <div className="elicitation-fields">
+      <div className={ELICITATION_FIELDS_CLASS}>
         {fields.map((field) => (
-          <fieldset key={field.key} className="elicitation-field" disabled={pending}>
+          <fieldset key={field.key} className={ELICITATION_FIELD_CLASS} disabled={pending}>
             <legend>
               {field.label}
               {field.required && <span aria-label={t('permission.question.required')}> *</span>}
             </legend>
-            {field.description && <div className="elicitation-description">{field.description}</div>}
+            {field.description && <div className={ELICITATION_DESCRIPTION_CLASS}>{field.description}</div>}
             {field.kind === 'single-select' &&
               field.choices.map((choice) => (
-                <label key={String(choice.value)} className="elicitation-choice">
+                <label key={String(choice.value)} className={ELICITATION_CHOICE_CLASS}>
                   <input
                     type="radio"
                     name={field.key}
@@ -230,7 +239,7 @@ export function ElicitationCard({
                 const current = Array.isArray(values[field.key]) ? (values[field.key] as string[]) : []
                 const value = String(choice.value)
                 return (
-                  <label key={value} className="elicitation-choice">
+                  <label key={value} className={ELICITATION_CHOICE_CLASS}>
                     <input
                       type="checkbox"
                       checked={current.includes(value)}
@@ -253,7 +262,7 @@ export function ElicitationCard({
             {field.kind === 'boolean' && field.required && (
               <div className="elicitation-boolean">
                 {[true, false].map(answer => (
-                  <label className="elicitation-choice" key={String(answer)}>
+                  <label className={ELICITATION_CHOICE_CLASS} key={String(answer)}>
                     <input
                       type="radio"
                       name={field.key}
@@ -267,7 +276,7 @@ export function ElicitationCard({
               </div>
             )}
             {field.kind === 'boolean' && !field.required && (
-              <label className="elicitation-choice">
+              <label className={ELICITATION_CHOICE_CLASS}>
                 <input
                   type="checkbox"
                   checked={values[field.key] === true}
@@ -278,7 +287,7 @@ export function ElicitationCard({
             )}
             {field.kind === 'text' && (
               <input
-                className="elicitation-input"
+                className={ELICITATION_INPUT_CLASS}
                 aria-label={field.label}
                 value={
                   typeof values[field.key] === 'string' ? (values[field.key] as string) : ''
@@ -289,7 +298,7 @@ export function ElicitationCard({
             )}
             {field.kind === 'number' && (
               <input
-                className="elicitation-input"
+                className={ELICITATION_INPUT_CLASS}
                 aria-label={field.label}
                 type="number"
                 step={request.requestedSchema.properties?.[field.key]?.type === 'integer' ? 1 : 'any'}
@@ -305,7 +314,7 @@ export function ElicitationCard({
           </fieldset>
         ))}
       </div>
-      <div className="permission-actions">
+      <div className={PERMISSION_ACTIONS_CLASS}>
         {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
         <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
           {t('common.cancel')}

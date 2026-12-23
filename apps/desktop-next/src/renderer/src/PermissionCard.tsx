@@ -11,27 +11,48 @@ import { ApprovalFailure } from './ApprovalFailure'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 
+
+const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col [&_pre]:select-text [&_code]:select-text'
+const APPROVAL_HEAD_CLASS = 'permission-head flex items-center gap-2 text-[12px] font-normal text-subtle mb-[5px]'
+const APPROVAL_TITLE_CLASS = 'permission-title font-[var(--font)] text-[14px] font-semibold leading-[1.5] [overflow-wrap:anywhere]'
+const APPROVAL_REASON_CLASS = 'm-0 mt-1 text-[12px] leading-[1.5] text-muted [overflow-wrap:anywhere]'
+const APPROVAL_PRE_CLASS = 'm-0 mt-[7px] py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto'
+const APPROVAL_VERSION_PRE_CLASS = 'm-0 mt-1 py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto'
+const APPROVAL_BODY_CLASS = 'approval-body p-3 pb-2 min-w-0'
+const APPROVAL_FILES_CLASS = 'approval-files mt-2.5 border border-divider rounded-[var(--r-sm)] bg-canvas overflow-hidden'
+const APPROVAL_FILE_CLASS = 'approval-file py-2 px-2.5 text-[12px] [&+&]:border-t [&+&]:border-divider'
+const APPROVAL_SUMMARY_CLASS = 'flex items-center gap-[7px] cursor-pointer [&_svg]:shrink-0 focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
+const APPROVAL_DETAIL_LABEL_CLASS = 'approval-detail-label shrink-0 text-[11px] text-subtle'
+const APPROVAL_CONTEXT_CLASS = 'approval-context flex flex-wrap gap-x-2 gap-y-1 mt-[7px] text-[11px] text-subtle [&_code]:text-muted [&_code]:[overflow-wrap:anywhere] [&_code]:min-w-0'
+const APPROVAL_INPUT_CLASS = 'approval-input mt-2 text-[12px] text-muted'
+const APPROVAL_VERSION_CLASS = 'approval-file-version mt-2 text-muted'
+const APPROVAL_OPTIONS_CLASS = 'approval-options border-0 pt-0 pr-2 pb-2 pl-2 m-0 min-w-0 flex flex-col gap-0.5'
+const APPROVAL_OPTION_BASE = 'approval-option flex items-start gap-[9px] p-2 rounded-md text-[13px] leading-[1.4] cursor-pointer [overflow-wrap:anywhere] [&_input]:shrink-0 [&_input]:mt-0.5 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--text)] [&_input]:w-3.5 [&_input]:h-3.5 [&_input]:focus-visible:outline-2 [&_input]:focus-visible:outline-offset-[3px] [&_input]:focus-visible:outline-[var(--text-secondary)] [&_small]:block [&_small]:mt-[3px] [&_small]:text-[11px] [&_small]:text-muted'
+const APPROVAL_FOOTER_CLASS = 'approval-footer flex justify-end items-center flex-wrap gap-1.5 border-t border-divider py-2 px-3'
+const APPROVAL_CANCEL_CLASS = 'approval-cancel min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer flex items-center gap-[7px] text-muted bg-transparent hover:bg-hover disabled:opacity-45 disabled:cursor-default [&_kbd]:font-[inherit] [&_kbd]:text-[10px] [&_kbd]:text-subtle [&_kbd]:py-px [&_kbd]:px-1 [&_kbd]:rounded [&_kbd]:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
+const APPROVAL_SUBMIT_CLASS = 'approval-submit min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer bg-ink text-canvas font-semibold hover:enabled:opacity-85 disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
+
 // Approval payloads can contain a large patch. Only materialize expanded previews.
 export const FileChange = memo(function FileChange({ file }: { file: PermissionDetails['files'][number] }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
-    <details className="approval-file" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>
+    <details className={APPROVAL_FILE_CLASS} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className={APPROVAL_SUMMARY_CLASS}>
         <IconFile size={14} />
-        <span>{file.path}</span>
-        <span className="approval-detail-label">{t('permission.card.viewChanges')}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.path}</span>
+        <span className={APPROVAL_DETAIL_LABEL_CLASS}>{t('permission.card.viewChanges')}</span>
       </summary>
       {open && (file.diff !== undefined ? (
-        <pre className="approval-diff"><code>{approvalDiffRuns(file.diff).map(run => (
+        <pre className={`approval-diff ${APPROVAL_PRE_CLASS}`}><code>{approvalDiffRuns(file.diff).map(run => (
           <span key={run.offset} className={`is-${run.kind}`}>{run.text}</span>
         ))}</code></pre>
       ) : file.before !== undefined || file.after !== undefined ? (
         <>
-          {file.before !== undefined && <div className="approval-file-version"><span>{t('permission.card.before')}</span><pre>{file.before}</pre></div>}
-          {file.after !== undefined && <div className="approval-file-version"><span>{t('permission.card.after')}</span><pre>{file.after}</pre></div>}
+          {file.before !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.before')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.before}</pre></div>}
+          {file.after !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.after')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.after}</pre></div>}
         </>
-      ) : <p className="approval-unavailable">{t('permission.card.noPreview')}</p>)}
+      ) : <p className={`approval-unavailable ${APPROVAL_REASON_CLASS}`}>{t('permission.card.noPreview')}</p>)}
     </details>
   )
 })
@@ -93,7 +114,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
   const Icon = details.kind === 'files' ? IconFile : details.kind === 'command' ? IconTerminal : IconHand
 
   return (
-    <form className="permission permission-approval" aria-busy={pending} aria-labelledby={`${id}-title`}
+    <form className={APPROVAL_FORM_CLASS} aria-busy={pending} aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-status`}
       onClickCapture={blockUnarmedPointer}
       onSubmit={event => { event.preventDefault(); if (valid && !pending) choose(selected) }}
@@ -102,40 +123,40 @@ export function PermissionCard({ request, agentName, onChoose }: {
         if (event.key === 'Escape' && !pending) { event.preventDefault(); event.stopPropagation(); choose(model.cancelOptionId) }
       }}>
       <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
-      <div className="approval-body">
-        <div className="permission-head"><Icon size={15} /><span>{agentName} · {pendingView.category}</span></div>
-        <div id={`${id}-title`} className="permission-title">{model.title}</div>
-        {model.reason && model.reason !== model.title && <p className="approval-reason">{model.reason}</p>}
-        {details.command && <pre className="approval-command"><code>{details.command}</code></pre>}
-        {details.cwd && <div className="approval-context"><span>{t('permission.card.workingDirectory')}</span><code>{details.cwd}</code></div>}
+      <div className={APPROVAL_BODY_CLASS}>
+        <div className={APPROVAL_HEAD_CLASS}><Icon size={15} /><span>{agentName} · {pendingView.category}</span></div>
+        <div id={`${id}-title`} className={APPROVAL_TITLE_CLASS}>{model.title}</div>
+        {model.reason && model.reason !== model.title && <p className={`approval-reason ${APPROVAL_REASON_CLASS}`}>{model.reason}</p>}
+        {details.command && <pre className={`approval-command ${APPROVAL_PRE_CLASS}`}><code>{details.command}</code></pre>}
+        {details.cwd && <div className={APPROVAL_CONTEXT_CLASS}><span>{t('permission.card.workingDirectory')}</span><code>{details.cwd}</code></div>}
         {details.files.length > 0 && (
-          <div className="approval-files">
+          <div className={APPROVAL_FILES_CLASS}>
             {details.files.map((file, index) => <FileChange key={`${file.path}-${index}`} file={file} />)}
           </div>
         )}
-        {details.kind === 'files' && !details.files.length && <p className="approval-unavailable">{t('permission.card.noFiles')}</p>}
+        {details.kind === 'files' && !details.files.length && <p className={`approval-unavailable ${APPROVAL_REASON_CLASS}`}>{t('permission.card.noFiles')}</p>}
         {details.input != null && (
-          <details className="approval-input" onToggle={event => setShowInput(event.currentTarget.open)}>
+          <details className={APPROVAL_INPUT_CLASS} onToggle={event => setShowInput(event.currentTarget.open)}>
             <summary>{t('permission.card.requestDetails')}</summary>
-            {showInput && <pre>{JSON.stringify(details.input, null, 2)}</pre>}
+            {showInput && <pre className={APPROVAL_PRE_CLASS}>{JSON.stringify(details.input, null, 2)}</pre>}
           </details>
         )}
         {computerPermission && <ComputerApprovalAccess permission={computerPermission} access={access} />}
       </div>
-      <fieldset className="approval-options" disabled={pending}>
+      <fieldset className={APPROVAL_OPTIONS_CLASS} disabled={pending}>
         <legend className="sr-only">{t('permission.card.chooseScope')}</legend>
         {model.options.map(option => (
-          <label key={option.id} className={`approval-option${selected === option.id && !disabled(option) ? ' is-selected' : ''}${disabled(option) ? ' is-disabled' : ''}`}>
+          <label key={option.id} className={`${APPROVAL_OPTION_BASE}${selected === option.id && !disabled(option) ? ' is-selected' : ''}${disabled(option) ? ' is-disabled' : ''}`}>
             <input type="radio" name={`${id}-decision`} value={option.id} checked={selected === option.id && !disabled(option)}
               disabled={disabled(option)} onChange={() => { setSelected(option.id); setFailed(false) }} />
             <span>{option.label}{option.description && <small>{option.description}</small>}</span>
           </label>
         ))}
       </fieldset>
-      <div className="approval-footer">
+      <div className={APPROVAL_FOOTER_CLASS}>
         {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}
-        <button type="button" className="approval-cancel" disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></button>
-        <button type="submit" className="approval-submit" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : t('permission.card.submit')}</button>
+        <button type="button" className={APPROVAL_CANCEL_CLASS} disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></button>
+        <button type="submit" className={APPROVAL_SUBMIT_CLASS} disabled={pending || !valid}>{pending ? t('permission.card.submitting') : t('permission.card.submit')}</button>
       </div>
     </form>
   )

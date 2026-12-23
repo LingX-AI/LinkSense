@@ -3216,145 +3216,20 @@ body.workbench-resize-active * {
 
 /* Permission request from the agent */
 
-.permission {
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.permission-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.permission-title {
-  font-family: var(--mono);
-  font-size: 13px;
-  word-break: break-word;
-}
-.permission-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
+
 /* Approval-only styles: elicitation forms retain their existing layout. */
-.permission-approval { padding: 0; gap: 0; overflow: hidden; min-width: 0; border-radius: 12px; }
-.approval-body { padding: 12px 12px 8px; min-width: 0; }
-.permission-approval .permission-head { font-size: 12px; font-weight: 400; color: var(--text-tertiary); margin-bottom: 5px; }
-.permission-approval .permission-title { font-family: var(--font); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.approval-reason, .approval-unavailable { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
-.approval-command, .approval-input pre, .approval-diff, .approval-file-version pre { margin: 7px 0 0; padding: 8px 10px; background: var(--bg-hover); border-radius: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
-.permission-approval :is(pre, code) { user-select: text; }
-.approval-context { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 7px; font-size: 11px; color: var(--text-tertiary); }
-.approval-context code { color: var(--text-secondary); overflow-wrap: anywhere; min-width: 0; }
-.approval-files { margin-top: 10px; border: 1px solid var(--desktop-divider); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
-.approval-file { padding: 8px 10px; font-size: 12px; }
-.approval-file + .approval-file { border-top: 1px solid var(--desktop-divider); }
-.approval-file summary { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-.approval-file summary > span:first-of-type { overflow-wrap: anywhere; min-width: 0; flex: 1; }
-.approval-file summary .icon { flex-shrink: 0; }
-.approval-detail-label { flex-shrink: 0; font-size: 11px; color: var(--text-tertiary); }
-.approval-input { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
-.approval-input summary { cursor: pointer; }
-.approval-file-version { margin-top: 8px; color: var(--text-secondary); }
-.approval-file-version pre { margin-top: 4px; }
+
+
 .approval-diff .is-addition { color: var(--success); }
 .approval-diff .is-deletion { color: var(--danger); }
-.approval-options { border: 0; padding: 0 8px 8px; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+
+
 .approval-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px; border-radius: 6px; font-size: 13px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
 .approval-option:hover, .approval-option.is-selected { background: var(--bg-hover); }
 .approval-option input { flex-shrink: 0; margin: 2px 0 0; accent-color: var(--text); width: 14px; height: 14px; }
 .approval-option small { display: block; margin-top: 3px; font-size: 11px; color: var(--text-secondary); }
 .approval-option.is-disabled { opacity: .55; cursor: not-allowed; }
-.approval-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--desktop-divider); padding: 8px 12px; }
-.approval-cancel, .approval-submit { min-height: 30px; padding: 5px 12px; border-radius: 16px; border: 0; font: inherit; font-size: 12px; cursor: pointer; }
-.approval-cancel { display: flex; gap: 7px; align-items: center; color: var(--text-secondary); background: transparent; }
-.approval-cancel:hover { background: var(--bg-hover); }
-.approval-cancel kbd { font: inherit; font-size: 10px; color: var(--text-tertiary); padding: 1px 4px; border-radius: 4px; background: var(--bg-hover); }
-.approval-submit { color: var(--bg); background: var(--text); font-weight: 600; }
-.approval-submit:hover:not(:disabled) { opacity: .85; }
-.approval-submit:disabled, .approval-cancel:disabled { opacity: .45; cursor: default; }
-.permission-approval :is(button, input, summary):focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 3px; }
-.elicitation-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 2px 0;
-}
-.elicitation-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-}
-.elicitation-field legend {
-  margin-bottom: 5px;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-}
-.elicitation-description {
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.elicitation-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-.elicitation-choice:hover {
-  background: var(--bg-hover);
-}
-.elicitation-choice input {
-  margin-top: 2px;
-}
-.elicitation-choice span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 13px;
-}
-.elicitation-choice small {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 400;
-}
-.elicitation-input {
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-.elicitation-input:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-.elicitation-url-host {
-  align-self: flex-start;
-  padding: 5px 8px;
-  border-radius: var(--r-sm);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-family: var(--mono);
-  font-size: 12px;
-  word-break: break-all;
-}
+
 
 .btn {
   padding: 6px 14px;
