@@ -8,6 +8,7 @@ import {
   branchAgentFor,
   branchTaskTitle,
   buildRewindPlan,
+  inheritBranchModelSource,
   listRewindOptions,
   plainMessageText,
   priorHistoryMessageIds,
@@ -106,4 +107,52 @@ test('branchTaskTitle and branchAgentFor respect Core constraints and known loca
   assert.equal(branchAgentFor('claude', 'codex'), 'claude')
   assert.equal(branchAgentFor('unknown-agent', 'codex'), 'codex')
   assert.equal(branchAgentFor(null, null), 'ai-sdk')
+})
+
+test('inheritBranchModelSource copies source provider and model onto the branch task', async () => {
+  const calls: Array<[string, Record<string, unknown>]> = []
+  const ok = await inheritBranchModelSource(async (method, params) => {
+    calls.push([method, params])
+    if (method === 'agent.model_source') return { provider_id: 'prov-1', model_id: 'deepseek-v4.1' }
+    return {}
+  }, 'source-1', 'branch-1', 'ai-sdk')
+  assert.equal(ok, true)
+  assert.deepEqual(calls, [
+    ['agent.model_source', { task_id: 'source-1', agent: 'ai-sdk' }],
+    ['agent.select_model_source', {
+      task_id: 'branch-1', agent: 'ai-sdk', provider_id: 'prov-1', model_id: 'deepseek-v4.1',
+    }],
+  ])
+})
+
+test('inheritBranchModelSource skips selecting when source has no resolved provider or model', async () => {
+  for (const reply of [null, {}, { provider_id: 'p', model_id: '' }, { provider_id: '', model_id: 'm' }]) {
+    const methods: string[] = []
+    const ok = await inheritBranchModelSource(async method => {
+      methods.push(method)
+      return reply
+    }, 's', 'b', 'ai-sdk')
+    assert.equal(ok, false)
+    assert.deepEqual(methods, ['agent.model_source'])
+  }
+})
+
+test('inheritBranchModelSource returns false without throwing on model lookup failure', async () => {
+  const ok = await inheritBranchModelSource(async () => {
+    throw new Error('RPC offline')
+  }, 's', 'b', 'codex')
+  assert.equal(ok, false)
+})
+
+test('inheritBranchModelSource returns false without throwing on select_model_source failure', async () => {
+  let selectCalled = false
+  const ok = await inheritBranchModelSource(async method => {
+    if (method === 'agent.select_model_source') {
+      selectCalled = true
+      throw new Error('MODEL_PROVIDER_DRAFT_ONLY')
+    }
+    return { provider_id: 'p', model_id: 'm' }
+  }, 's', 'b', 'ai-sdk')
+  assert.equal(ok, false)
+  assert.equal(selectCalled, true)
 })

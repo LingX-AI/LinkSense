@@ -169,3 +169,37 @@ export function branchAgentFor(
   if (fallbackAgent && LOCAL_KNOWN_AGENTS.has(fallbackAgent)) return fallbackAgent
   return 'ai-sdk'
 }
+
+type ModelSourceReply = {
+  provider_id?: string
+  model_id?: string
+}
+
+/**
+ * `task.import_history` only copies transcript rows; per-task provider/model live in
+ * `agent_config`. Copy the source conversation's active model source onto the branch
+ * before selecting it so users do not hit "choose a model" on every new branch.
+ */
+export async function inheritBranchModelSource(
+  requestRpc: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+  sourceTaskId: string,
+  newTaskId: string,
+  agent: string,
+): Promise<boolean> {
+  try {
+    const source = await requestRpc('agent.model_source', {
+      task_id: sourceTaskId,
+      agent,
+    }) as ModelSourceReply | null
+    if (!source?.provider_id || !source?.model_id) return false
+    await requestRpc('agent.select_model_source', {
+      task_id: newTaskId,
+      agent,
+      provider_id: source.provider_id,
+      model_id: source.model_id,
+    })
+    return true
+  } catch {
+    return false
+  }
+}

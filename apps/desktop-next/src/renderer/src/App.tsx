@@ -38,7 +38,15 @@ import { Composer, type LocalComposerDraft } from './Composer'
 import { ChatSurface } from './ChatSurface'
 import { useTranscriptViewControls } from './TranscriptViewContext'
 import { appShortcut, formatShortcutBadge } from './appShortcuts'
-import { branchAgentFor, branchTaskTitle, buildRewindPlan, listRewindOptions, priorHistoryMessageIds, type RewindMode } from './rewindPlan'
+import {
+  branchAgentFor,
+  branchTaskTitle,
+  buildRewindPlan,
+  inheritBranchModelSource,
+  listRewindOptions,
+  priorHistoryMessageIds,
+  type RewindMode,
+} from './rewindPlan'
 import { setAppLanguage } from './i18n'
 import { TranscriptViewMenu } from './TranscriptViewMenu'
 import { sessionMarkdown, sessionMarkdownFileName } from './sessionMarkdown'
@@ -2274,12 +2282,19 @@ export function App() {
         t('sessionExport.untitled'),
       )
       if (plan.messages.length > 0) {
+        const branchAgent = branchAgentFor(task.agent ?? agent, draftAgent)
         const newTask = await request<Task>('task.import_history', {
           project_id: projectId,
           title,
-          agent: branchAgentFor(task.agent ?? agent, draftAgent),
+          agent: branchAgent,
           messages: plan.messages,
         })
+        await inheritBranchModelSource(
+          (method, params) => request(method, params),
+          task.id,
+          newTask.id,
+          branchAgent,
+        )
         if (plan.prefillText) {
           composerDrafts.current.set(newTask.id, { text: plan.prefillText, attachments: [] })
         }
