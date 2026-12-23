@@ -98,6 +98,8 @@ export function ProjectFileReferenceProvider({
   )
 }
 
+const BLOCK_ACTION_CLASS = 'markdown-block-action grid w-[26px] h-[26px] flex-none rounded-md text-muted place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-[0.42]'
+
 function MarkdownFileLink({
   href,
   children,
@@ -261,7 +263,7 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
   return (
     <button
       type="button"
-      className={`markdown-block-action ${className}`.trim()}
+      className={`${BLOCK_ACTION_CLASS} ${className}`.trim()}
       onClick={() => void copy()}
       aria-label={copied ? t('markdown.copied') : t('markdown.copyCode')}
     >
@@ -280,15 +282,15 @@ function CodeBlock({
   children: ReactNode
 }) {
   return (
-    <figure className="markdown-code-block not-prose">
-      <figcaption className="markdown-code-header">
-        <span className="markdown-code-language">
+    <figure className="markdown-code-block relative mt-2.5 mb-3 overflow-hidden border border-edge rounded-[14px] bg-[color-mix(in_srgb,var(--bg-elevated)_54%,var(--bg-code))] not-prose">
+      <figcaption className="markdown-code-header flex min-h-[38px] items-center justify-between gap-2 pt-[5px] pr-2 pb-[3px] pl-[13px]">
+        <span className="markdown-code-language inline-flex min-w-0 items-center gap-[7px] text-ink text-[13px] font-semibold [&_svg]:flex-none">
           <Code size={16} weight="bold" aria-hidden="true" />
           {presentation.label}
         </span>
         <ClipboardButton value={source} />
       </figcaption>
-      <div className="markdown-code-scroll">{children}</div>
+      <div className="markdown-code-scroll overflow-x-auto">{children}</div>
     </figure>
   )
 }
@@ -403,7 +405,7 @@ function DiagramSvg({
   const { t } = useTranslation()
   return (
     <div
-      className={`mermaid-svg ${className}`.trim()}
+      className={`mermaid-svg flex w-full min-w-0 items-center justify-center ${className}`.trim()}
       style={style}
       aria-label={t('markdown.renderedDiagram')}
       dangerouslySetInnerHTML={{ __html: svg }}
@@ -646,8 +648,8 @@ function MermaidDiagram({ source }: { source: string }) {
 
   if (error) {
     return (
-      <div className="mermaid-error not-prose" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
-        <div className="mermaid-error-title">{t('markdown.renderError')}</div>
+      <div className="mermaid-error mt-3.5 mb-4 not-prose" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
+        <div className="mermaid-error-title mb-2 text-danger text-[13px]">{t('markdown.renderError')}</div>
         <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')}>
           <pre>
             <code>{source}</code>
@@ -659,11 +661,11 @@ function MermaidDiagram({ source }: { source: string }) {
 
   return (
     <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block not-prose" data-mermaid-overflow={overflowing ? '' : undefined} data-prose-source={source}>
-      <div className="mermaid-inline-actions">
+      <div className="mermaid-inline-actions absolute z-[1] top-2.5 right-2.5 flex flex-col gap-1">
         {svg && overflowing && (
           <button
             type="button"
-            className="markdown-block-action"
+            className={BLOCK_ACTION_CLASS}
             onClick={() => setExpanded(true)}
             aria-label={t('markdown.openDiagram')}
           >
@@ -674,16 +676,16 @@ function MermaidDiagram({ source }: { source: string }) {
       </div>
       {svg ? (
         !expanded && (
-          <div className="mermaid-inline-scroll" ref={inlineCanvas}>
+          <div className="mermaid-inline-scroll flex w-full min-h-[178px] items-center justify-center pt-6 pr-[38px] pb-[18px] pl-6 max-[700px]:pt-[34px] max-[700px]:pr-[38px] max-[700px]:pb-[18px] max-[700px]:pl-5 overflow-x-auto overflow-y-hidden [overscroll-behavior-x:contain]" ref={inlineCanvas}>
             <DiagramSvg
               svg={svg}
-              className="mermaid-inline-svg"
+              className="mermaid-inline-svg flex-[0_1_auto] min-w-0 max-w-full"
               style={inlineDiagramStyle(svg)}
             />
           </div>
         )
       ) : (
-        <div className="mermaid-loading" role="status">
+        <div className="mermaid-loading grid min-h-[112px] text-subtle text-[13px] place-items-center" role="status">
           Rendering diagram…
         </div>
       )}
@@ -763,10 +765,10 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
       ? t('markdown.tableSaveError')
       : t('markdown.downloadTable')
   const actions = (close = false) => (
-    <div className="markdown-table-actions" role="toolbar" aria-label={t('markdown.tableActions')}>
+    <div className="markdown-table-actions flex items-center gap-0.5 p-0.5 border border-edge rounded-lg bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]" role="toolbar" aria-label={t('markdown.tableActions')}>
       <button
         type="button"
-        className="markdown-block-action"
+        className={BLOCK_ACTION_CLASS}
         onClick={() => void copy()}
         aria-label={copyLabel}
       >
@@ -774,7 +776,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
       </button>
       <button
         type="button"
-        className={`markdown-block-action${saveState === 'error' ? ' is-error' : ''}`}
+        className={`${BLOCK_ACTION_CLASS}${saveState === 'error' ? ' is-error' : ''}`}
         onClick={() => void download()}
         disabled={saveState === 'saving'}
         aria-label={downloadLabel}
@@ -784,7 +786,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
       {close ? (
         <button
           type="button"
-          className="markdown-block-action"
+          className={BLOCK_ACTION_CLASS}
           onClick={() => setExpanded(false)}
           aria-label={t('markdown.closeTable')}
         >
@@ -793,7 +795,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
       ) : (
         <button
           type="button"
-          className="markdown-block-action"
+          className={BLOCK_ACTION_CLASS}
           onClick={() => setExpanded(true)}
           aria-label={t('markdown.expandTable')}
         >
@@ -805,9 +807,9 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
   return (
     <>
-      <figure className="markdown-table-block not-prose">
-        <div className="markdown-table-toolbar">{actions()}</div>
-        <div className="md-table-scroll" tabIndex={0} role="region" aria-label={t('transcript.table')}>
+      <figure className="markdown-table-block relative mt-3.5 mb-3.5 not-prose">
+        <div className="markdown-table-toolbar flex justify-end mb-1">{actions()}</div>
+        <div className="md-table-scroll max-w-full overflow-x-auto [overscroll-behavior-inline:contain] border border-edge rounded-xl my-3.5" tabIndex={0} role="region" aria-label={t('transcript.table')}>
           <table ref={tableRef}>{children}</table>
         </div>
       </figure>
@@ -825,7 +827,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
             {actions(true)}
           </div>
           <div className="md markdown-table-modal-body">
-            <div className="md-table-scroll" tabIndex={0}>
+            <div className="md-table-scroll max-w-full overflow-x-auto [overscroll-behavior-inline:contain] border border-edge rounded-xl my-3.5" tabIndex={0}>
               <table>{children}</table>
             </div>
           </div>
@@ -844,7 +846,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
     <figure className="markdown-html-block not-prose" ref={figureRef as RefObject<HTMLElement>} data-prose-source={source}>
       {codeOnly && (
         <div className="markdown-html-actions">
-          <button type="button" className="markdown-block-action" onClick={() => setPreview(value => !value)}>
+          <button type="button" className={BLOCK_ACTION_CLASS} onClick={() => setPreview(value => !value)}>
             {preview ? t('richOutput.showCode') : t('richOutput.previewHtml')}
           </button>
           <ClipboardButton value={source} />

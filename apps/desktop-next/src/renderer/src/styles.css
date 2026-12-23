@@ -2664,7 +2664,6 @@ body.workbench-resize-active * {
   font-size: 13px;
   line-height: 1.55;
 }
-.markdown-code-block,
 .mermaid-block {
   position: relative;
   margin: 10px 0 12px;
@@ -2673,47 +2672,8 @@ body.workbench-resize-active * {
   border-radius: 14px;
   background: color-mix(in srgb, var(--bg-elevated) 54%, var(--bg-code));
 }
-.markdown-code-header {
-  display: flex;
-  min-height: 38px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px 3px 13px;
-}
-.markdown-code-language {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-}
-.markdown-code-language svg {
-  flex: none;
-}
-.markdown-block-action {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  place-items: center;
-}
-.markdown-block-action:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.markdown-block-action:disabled {
-  opacity: 0.42;
-}
 .markdown-block-action.is-error {
   color: var(--danger);
-}
-.markdown-code-scroll {
-  overflow-x: auto;
 }
 .md .markdown-code-block pre {
   margin: 0;
@@ -2728,38 +2688,6 @@ body.workbench-resize-active * {
   min-height: 180px;
   padding: 0;
 }
-.mermaid-inline-scroll {
-  display: flex;
-  width: 100%;
-  min-height: 178px;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 38px 18px 24px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-}
-.mermaid-inline-svg {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.mermaid-inline-actions {
-  position: absolute;
-  z-index: 1;
-  top: 10px;
-  right: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.mermaid-svg {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-}
 .mermaid-svg svg {
   display: block;
   width: 100% !important;
@@ -2768,21 +2696,6 @@ body.workbench-resize-active * {
 }
 .mermaid-inline-svg svg {
   max-width: 100% !important;
-}
-.mermaid-loading {
-  display: grid;
-  min-height: 112px;
-  color: var(--text-tertiary);
-  font-size: 13px;
-  place-items: center;
-}
-.mermaid-error {
-  margin: 14px 0 16px;
-}
-.mermaid-error-title {
-  margin-bottom: 8px;
-  color: var(--danger);
-  font-size: 13px;
 }
 .mermaid-error .markdown-code-block {
   margin: 0;
@@ -2909,30 +2822,9 @@ body.workbench-resize-active * {
   border: 0;
 }
 @media (max-width: 700px) {
-  .mermaid-inline-scroll {
-    padding: 34px 38px 18px 20px;
-  }
   .mermaid-modal-canvas {
     padding: 64px 16px 96px;
   }
-}
-.markdown-table-block {
-  position: relative;
-  margin: 14px 0;
-}
-.markdown-table-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 4px;
-}
-.markdown-table-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
 }
 .markdown-table-block .md-table-scroll {
   margin-block: 0;
@@ -2998,14 +2890,6 @@ body.workbench-resize-active * {
 }
 .markdown-table-modal-body .md-table-scroll :is(th, td) {
   max-width: 36rem;
-}
-.md-table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  margin-block: 14px;
 }
 .md-table-scroll:focus-visible {
   outline: 2px solid var(--text-secondary);
