@@ -88,6 +88,12 @@ const api: LinkSenseApi = {
     return () => ipcRenderer.off('notifications:open-task', listener)
   },
 
+  onToggleSidebarShortcut(cb) {
+    const listener = () => cb()
+    ipcRenderer.on('app:toggle-sidebar-shortcut', listener)
+    return () => ipcRenderer.off('app:toggle-sidebar-shortcut', listener)
+  },
+
   pickDirectory(): Promise<string | null> {
     return ipcRenderer.invoke('dialog:pick-directory') as Promise<string | null>
   },

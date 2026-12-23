@@ -489,6 +489,8 @@ export interface LinkSenseApi {
   ) => void): () => void
   onCoreExited(cb: (exit: CoreExit) => void): () => void
   onOpenTask(cb: (taskId: string) => void): () => void
+  /** Fires when the native shell intercepts Cmd/Ctrl+B (bypasses OS Edit-menu Bold accelerator). */
+  onToggleSidebarShortcut(cb: () => void): () => void
   pickDirectory(): Promise<string | null>
   /** Files and/or folders chosen in the OS dialog; empty when cancelled. */
   pickFiles(filesOnly?: boolean): Promise<string[]>

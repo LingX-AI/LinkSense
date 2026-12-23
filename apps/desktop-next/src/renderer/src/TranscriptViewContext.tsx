@@ -49,13 +49,13 @@ export function TranscriptViewProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTranscriptCycleShortcut(event)) return
-      if (document.querySelector('dialog[open], [role=menu][data-open], .shortcut-sheet[open]')) return
+      if (document.querySelector('dialog[open], [role=menu], [data-popup-open], .shortcut-sheet[open]')) return
       event.preventDefault()
       event.stopPropagation()
       cycle()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [cycle])
 
   const controls = useMemo<TranscriptViewControls>(() => ({ mode, setMode, cycle, notify }), [mode, setMode, cycle, notify])

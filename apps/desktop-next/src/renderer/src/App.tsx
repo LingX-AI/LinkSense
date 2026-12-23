@@ -1258,6 +1258,8 @@ export function App() {
 
   const openNotifiedTask = useEffectEvent((id: string) => leaveSettings(() => selectTask(id)))
   useEffect(() => window.linksense.onOpenTask(id => openNotifiedTask(id)), [])
+  const handleNativeToggleSidebarShortcut = useEffectEvent(() => { toggleSidebar() })
+  useEffect(() => window.linksense.onToggleSidebarShortcut(() => handleNativeToggleSidebarShortcut()), [])
 
   const selectProject = useCallback(
     (pid: string | null, fromHistory = false) => {
@@ -2332,8 +2334,8 @@ export function App() {
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => handleAppShortcut(event)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
   const handleDoubleEscape = useEffectEvent((event: KeyboardEvent) => {

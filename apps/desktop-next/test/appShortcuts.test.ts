@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { appShortcut, formatShortcutBadge } from '../src/renderer/src/appShortcuts.ts'
 
@@ -36,4 +37,15 @@ test('formatShortcutBadge formats macOS and non-macOS glyphs', () => {
   assert.equal(formatShortcutBadge('command-palette', 'Win32'), 'Ctrl+K')
   assert.equal(formatShortcutBadge('view-cycle', 'Win32'), 'Ctrl+O')
   assert.equal(formatShortcutBadge('rewind', 'MacIntel'), 'Esc Esc')
+})
+
+test('global chords survive native menu and editor keymaps (capture listeners + main Cmd+B bridge)', () => {
+  const appSource = readFileSync(new URL('../src/renderer/src/App.tsx', import.meta.url), 'utf8')
+  const viewContextSource = readFileSync(new URL('../src/renderer/src/TranscriptViewContext.tsx', import.meta.url), 'utf8')
+  const mainSource = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
+  assert.match(appSource, /window\.addEventListener\('keydown', onKey, true\)/)
+  assert.match(appSource, /onToggleSidebarShortcut\(/)
+  assert.match(viewContextSource, /window\.addEventListener\('keydown', onKeyDown, true\)/)
+  assert.match(mainSource, /'app:toggle-sidebar-shortcut'/)
+  assert.match(mainSource, /input\.key\.toLowerCase\(\) === 'b'/)
 })

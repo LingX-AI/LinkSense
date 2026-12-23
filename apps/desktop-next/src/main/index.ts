@@ -965,7 +965,20 @@ function createWindow(): void {
     if (!isTrustedRendererUrl(url, process.env.ELECTRON_RENDERER_URL)) event.preventDefault()
   })
   win.webContents.on('before-input-event', (event, input) => {
-    if (browser.shortcut(input)) event.preventDefault()
+    if (browser.shortcut(input)) {
+      event.preventDefault()
+      return
+    }
+    // macOS native editMenu binds Command+B to Bold and consumes it before renderer keydown.
+    // Intercept plain Cmd/Ctrl+B at the shell level and route it to toggle the sidebar once.
+    if (input.type === 'keyDown' && !input.isAutoRepeat && !input.alt && !input.shift) {
+      const plainModifier = (input.meta && !input.control) || (input.control && !input.meta)
+      const targetWindow = win
+      if (plainModifier && input.key.toLowerCase() === 'b') {
+        event.preventDefault()
+        if (targetWindow && !targetWindow.isDestroyed()) targetWindow.webContents.send('app:toggle-sidebar-shortcut')
+      }
+    }
   })
 
   if (import.meta.env.DEV) {
