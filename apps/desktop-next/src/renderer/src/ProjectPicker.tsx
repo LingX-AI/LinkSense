@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover } from '@base-ui/react/popover'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
+import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
 
 interface Props {
   projects: Project[]
@@ -50,16 +51,16 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
       <Popover.Root open={open} onOpenChange={next => next ? setOpen(true) : close()}>
         <Popover.Trigger
           type="button"
-          className="pill project-picker-trigger"
+          className={`${PILL_CLASS} project-picker-trigger`}
           aria-label={t('chat.project.triggerAria', {
             name: selected?.name ?? t('chat.project.none'),
           })}
         >
           <Folder size={15} aria-hidden="true" />
-          <span className="pill-label">
+          <span className={PILL_LABEL_CLASS}>
             {selected?.name ?? t('chat.project.choose')}
           </span>
-          <ChevronDown size={14} className="pill-chevron" />
+          <ChevronDown size={14} className={PILL_CHEVRON_CLASS} />
         </Popover.Trigger>
 
         <Popover.Portal>

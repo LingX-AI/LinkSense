@@ -1,6 +1,6 @@
 import { Cloud, Monitor } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Menu } from './Menu'
+import { Menu, PILL_LABEL_CLASS } from './Menu'
 import type { ExecutionLocation } from './taskStart'
 
 export function LocationIcon({ location }: { location: ExecutionLocation }) {
@@ -20,7 +20,7 @@ export function TaskLocationPicker({ location, onChange, disabled }: Props) {
       className="task-location-picker"
       ariaLabel={t('mode.label') + ' · ' + t(`mode.${location}`)}
       disabled={disabled}
-      trigger={<><LocationIcon location={location} /><span className="pill-label">{t(`mode.${location}`)}</span></>}
+      trigger={<><LocationIcon location={location} /><span className={PILL_LABEL_CLASS}>{t(`mode.${location}`)}</span></>}
       entries={(['local', 'cloud'] as const).map(id => ({
         id,
         icon: <LocationIcon location={id} />,

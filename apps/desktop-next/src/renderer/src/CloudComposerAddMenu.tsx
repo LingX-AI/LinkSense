@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { BookOpen, ChevronLeft, ChevronRight, Paperclip, Plus, Sparkles } from 'lucide-react'
 import { ResourceOptions } from './CloudResourcePicker'
 import { COMPOSER_PLUS_TRIGGER } from './ComposerInput'
+import { PILL_CHEVRON_CLASS } from './Menu'
 import type { CloudResource } from './cloudResources'
 
 interface Props {
@@ -121,7 +122,7 @@ export function CloudComposerAddMenu({
                       <span className="popover-item-body">
                         <span className="popover-item-label">{t('cloud.resources.title')}</span>
                       </span>
-                      <ChevronRight size={14} className="pill-chevron" aria-hidden="true" />
+                      <ChevronRight size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />
                     </button>
                   )}
                   <button

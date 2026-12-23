@@ -4264,36 +4264,10 @@ body.workbench-resize-active * {
   position: relative;
   min-width: 0;
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 9px;
-  font-size: 12px;
-  font-weight: 450;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
 :is(.composer-area, .cloud-composer-area) .pill {
   padding-inline: 10px;
   border-radius: 999px;
 }
-.pill:hover:not(:disabled),
-.pill[data-popup-open] {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-}
-.pill:disabled { opacity: 0.55; }
-.pill svg { flex: none; }
-.pill-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pill-chevron { color: var(--text-secondary); }
 [data-popup-open] > .pill-chevron { transform: rotate(180deg); }
 
 .menu-position {

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { ContextDetails } from '../../shared/context-usage'
 import type { AgentConfigOption } from '../../shared/protocol'
 import { contextPanelRows, contextUsageCapacity, type ContextModel, type ContextPanelRow, type ContextUsage } from './contextUsage'
-import { Menu } from './Menu'
+import { Menu, PILL_CLASS } from './Menu'
 
 interface CompactionControl {
   option: Extract<AgentConfigOption, { type: 'select' }>
@@ -101,7 +101,7 @@ function AutoCompactionSetting({ status, control, tokens }: {
       <div className="context-usage-compaction-line">
         <span>{t('contextUsage.autoCompact')}</span>
         {control && entries?.length && !disabled ? <Menu className="context-compaction-menu"
-          triggerClassName="pill context-compaction-trigger"
+          triggerClassName={`${PILL_CLASS} context-compaction-trigger`}
           trigger={<span>{selected}</span>} entries={entries} compact side="bottom" align="end"
           disabled={control.disabled} ariaLabel={t('contextUsage.autoCompactAria', { value: selected })} />
           : <span className="context-usage-count">{selected}</span>}

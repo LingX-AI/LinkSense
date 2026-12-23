@@ -3,7 +3,7 @@ import { useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Agent, AgentId } from '../../shared/protocol'
 import { AgentIcon } from './AgentIcon'
-import { Menu, type MenuEntry } from './Menu'
+import { Menu, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
 
 function AgentGlyph({ id }: { id: AgentId }) {
   return <span className="task-agent-glyph" aria-hidden="true">
@@ -75,7 +75,7 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
         {selected
           ? <AgentIcon agent={selected} className="task-agent-trigger-logo" />
           : <Bot size={15} aria-hidden="true" />}
-        <span className="pill-label">{preferredName ?? title}</span>
+        <span className={PILL_LABEL_CLASS}>{preferredName ?? title}</span>
       </>}
       entries={entries}
       onOpenChange={open => { if (open) choosing.current = false }}

@@ -26,7 +26,7 @@ import {
   ComposerTextInput,
   useComposerAttachments,
 } from './ComposerInput'
-import { Menu, type MenuEntry } from './Menu'
+import { Menu, PILL_CLASS, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, selectableEfforts } from './modelPresentation'
 import { agentConnectionIssue, agentRecoveryLabels, type AgentRecoveryAction } from './localAgentPresentation'
@@ -711,8 +711,8 @@ export function Composer({
             className="permission-menu"
             align="end"
             ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
-            triggerClassName={`pill${highAccess(modeKind) ? ' pill-warn' : ''}`}
-            trigger={<>{modeIcon(modeKind)}<span className="pill-label">{modeName}</span></>}
+            triggerClassName={`${PILL_CLASS}${highAccess(modeKind) ? ' pill-warn' : ''}`}
+            trigger={<>{modeIcon(modeKind)}<span className={PILL_LABEL_CLASS}>{modeName}</span></>}
             entries={selectEntries(modeOpt, true)}
             disabled={configuring || submitting || cancelling}
             ariaLabel={permissionLabel + (permissionStatus || selectedModeName ? ' · ' + (permissionStatus ?? modeName) : '')}

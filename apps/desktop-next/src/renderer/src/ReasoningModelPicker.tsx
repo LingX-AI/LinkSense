@@ -5,6 +5,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentConfigSelectOption } from '../../shared/protocol'
 import { filterModels, visibleModelChoices } from './modelPresentation'
+import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
 
 const modelPageSize = 40
 
@@ -150,7 +151,7 @@ export function ReasoningModelPicker({
       <Popover.Root open={open} onOpenChange={toggle} onOpenChangeComplete={shown => {
         if (shown) active.current?.scrollIntoView({ block: 'nearest' })
       }}>
-        <Popover.Trigger disabled={disabled} className="pill pill-model"
+        <Popover.Trigger disabled={disabled} className={`${PILL_CLASS} pill-model`}
           aria-keyshortcuts={canChooseEffort
             ? 'Meta+Shift+I Control+Shift+I Meta+Shift+E Control+Shift+E'
             : 'Meta+Shift+I Control+Shift+I'}
@@ -161,9 +162,9 @@ export function ReasoningModelPicker({
           })}>
           <Brain size={15} className="pill-model-icon" aria-hidden="true" />
           {fast?.enabled && <Zap size={14} className="pill-model-fast" aria-hidden="true" />}
-          <span className="pill-label">{label}</span>
+          <span className={PILL_LABEL_CLASS}>{label}</span>
           {level && <span className="mp-level">{level}</span>}
-          <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />
+          <ChevronDown size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="top" align="end" sideOffset={8} collisionPadding={10}

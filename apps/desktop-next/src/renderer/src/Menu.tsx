@@ -11,6 +11,10 @@ import { createPortal } from 'react-dom'
 import { Menu as Dropdown } from '@base-ui/react/menu'
 import { Check, ChevronDown } from 'lucide-react'
 
+export const PILL_CLASS = 'pill inline-flex items-center gap-1.5 max-w-full h-8 px-2 rounded-[9px] text-xs font-[450] text-muted whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
+export const PILL_LABEL_CLASS = 'pill-label min-w-0 truncate'
+export const PILL_CHEVRON_CLASS = 'pill-chevron text-muted'
+
 export interface MenuItem {
   id: string
   label: string
@@ -217,7 +221,7 @@ export function Menu({
   align = 'start',
   side = 'top',
   className,
-  triggerClassName = 'pill',
+  triggerClassName = PILL_CLASS,
   disabled,
   ariaLabel,
   ariaKeyShortcuts,
@@ -234,7 +238,7 @@ export function Menu({
           className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
         >
           {trigger}
-          {!plain && <ChevronDown size={14} className="pill-chevron" aria-hidden="true" />}
+          {!plain && <ChevronDown size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />}
         </Dropdown.Trigger>
         <Dropdown.Portal>
           <Dropdown.Positioner align={align} side={side} sideOffset={6} collisionPadding={8}
