@@ -11,11 +11,17 @@ import {
 import { File, Folder } from 'lucide-react'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ComposerCommandController } from './ComposerCommands'
+import { INLINE_LINK_BASE_CLASS, MENTION_TOKEN_BASE_CLASS } from './composerClasses'
 import { commandInputSegments } from './commandPresentation'
 import { restorePastedLinks } from './composerLinkPaste'
 import { mentionSpans, setMentionSpans, validMentions } from './ComposerMentionPresentation'
 import type { ComposerMentionController } from './ComposerMentions'
 import type { PromptHistoryDirection } from './promptHistory'
+
+
+const MENTION_TOKEN_CLASS = `composer-mention-token ${MENTION_TOKEN_BASE_CLASS} cursor-default`
+const HIGHLIGHTED_COMMAND_CLASS = `composer-highlighted-command ${INLINE_LINK_BASE_CLASS}`
+const HIGHLIGHTED_URL_CLASS = 'composer-highlighted-url text-brand'
 
 class MentionWidget extends WidgetType {
   readonly path: string
@@ -27,7 +33,7 @@ class MentionWidget extends WidgetType {
   ignoreEvent() { return false }
   toDOM(view: EditorView) {
     const token = document.createElement('span')
-    token.className = 'composer-mention-token'
+    token.className = MENTION_TOKEN_CLASS
     token.setAttribute('aria-label', this.path)
     const directory = this.path.endsWith('/')
     const icon = view.dom.parentElement?.querySelector(directory ? '.lucide-folder' : '.lucide-file')
@@ -66,7 +72,7 @@ const urls = StateField.define<{ locks: readonly ConversationComposerUrlLock[]; 
 function urlMarks(value: string, locks: readonly ConversationComposerUrlLock[]) {
   const segments = limitConversationComposerUrlSegments(value, getConversationComposerInputSegments(value), locks)
   return { locks, marks: Decoration.set(segments.filter(item => item.kind === 'url').map(item =>
-    Decoration.mark({ class: 'composer-highlighted-url' }).range(item.start, item.end))) }
+    Decoration.mark({ class: HIGHLIGHTED_URL_CLASS }).range(item.start, item.end))) }
 }
 
 interface Props {
@@ -167,7 +173,7 @@ export function ComposerMentionEditor(props: Props) {
           if (!latest.current.commands || !/(^|\s)[/$]/u.test(text)) return Decoration.none
           const segments = commandInputSegments(text, latest.current.commands.available)
           return Decoration.set(segments.filter(segment => segment.command).map(segment =>
-            Decoration.mark({ class: 'composer-highlighted-command' }).range(segment.start, segment.start + segment.text.length)))
+            Decoration.mark({ class: HIGHLIGHTED_COMMAND_CLASS }).range(segment.start, segment.start + segment.text.length)))
         }),
         EditorView.updateListener.of(update => {
           if (!update.docChanged && !update.selectionSet) return

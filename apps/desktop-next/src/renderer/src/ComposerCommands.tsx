@@ -11,7 +11,19 @@ import {
   commandName, commandPriority, completeCommand, filterCommands, findCommandTrigger,
   openCommandDraft, removeCommand, type CommandDraftEdit, type CommandTrigger, type DesktopCommand,
 } from './commandPresentation'
+import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
+
+
+const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
+const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(266px,var(--anchor-width,95vw),var(--available-width,95vw))]`
+const COMMAND_PANEL_PREVIEW_CLASS = `${COMMAND_PANEL_BASE} has-preview w-[min(512px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[repeat(auto-fit,minmax(min(100%,176px),1fr))] grid-rows-[minmax(0,1fr)]`
+const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
+const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
+const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h-8 px-2 py-[5px] rounded-lg text-left text-ink aria-selected:bg-selected aria-selected:text-brand focus-visible:bg-selected focus-visible:text-brand [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-[0_1_auto] [&_small]:max-w-[35%] [&_small]:text-muted [&_small]:text-[11px] [&>svg]:flex-none'
+const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
+const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
+const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview self-start min-w-0 min-h-0 max-w-none max-h-[min(180px,100%)] overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
@@ -214,26 +226,26 @@ export function useComposerCommands({
         <Popover.Positioner className="menu-position" anchor={anchor}
           side="top" align="start" sideOffset={7} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className={'composer-command-panel' + (preview ? ' has-preview' : '')}
+          <Popover.Popup className={preview ? COMMAND_PANEL_PREVIEW_CLASS : COMMAND_PANEL_CLASS}
             data-browser-occluder=""
             initialFocus={false} finalFocus={false}>
-            <div className="popover composer-command-results">
+            <div className={COMMAND_RESULTS_CLASS}>
               {!!visible.length && (
-                <div className="composer-command-heading">
+                <div className={COMPOSER_HEADING_CLASS}>
                   {all && <button type="button" className="icon-btn small" tabIndex={-1}
                     aria-label={t('chat.composer.backToQuickCommands')} onMouseDown={event => event.preventDefault()}
                     onClick={showQuick}><ArrowLeft size={14} aria-hidden="true" /></button>}
                   {t(all ? 'chat.composer.allCommands' : 'chat.composer.skillsAndCommands')}
                 </div>
               )}
-              <div id={listId} className="composer-command-list" role="listbox"
+              <div id={listId} className={COMMAND_LIST_CLASS} role="listbox"
                 aria-label={t('chat.composer.commandsAria')} aria-busy={loading && !commands.length}>
                 {visible.map((command, index) => {
                   const name = names[index]
                   const selected = index === activeIndex
                   return (
                     <button key={name} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
-                      type="button" role="option" tabIndex={-1} className="composer-command"
+                      type="button" role="option" tabIndex={-1} className={COMMAND_CLASS}
                       aria-selected={selected} aria-describedby={selected && preview ? descriptionId : undefined}
                       onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(name)}
                       onClick={() => choose(command)}>
@@ -244,18 +256,18 @@ export function useComposerCommands({
                 })}
                 {canBrowse && (
                   <button id={listId + '-' + names.length} ref={activeName === browseOption ? selectedRow : undefined}
-                    type="button" role="option" tabIndex={-1} className="composer-command composer-command-browse"
+                    type="button" role="option" tabIndex={-1} className={COMMAND_BROWSE_CLASS}
                     aria-selected={activeName === browseOption} onMouseDown={event => event.preventDefault()}
                     onMouseMove={() => setActive(browseOption)} onClick={showAll}>
                     <span>{t('chat.composer.allCommands')}</span><ChevronRight size={14} aria-hidden="true" />
                   </button>
                 )}
               </div>
-              {!visible.length && <div className="composer-command-empty" role="status">
+              {!visible.length && <div className={COMMAND_EMPTY_CLASS} role="status">
                 {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
               </div>}
             </div>
-            {preview && <div className="popover composer-command-preview" key={commandName(preview)} id={descriptionId}>
+            {preview && <div className={COMMAND_PREVIEW_CLASS} key={commandName(preview)} id={descriptionId}>
               <strong>{commandName(preview)}</strong>
               {preview.description && <p>{preview.description}</p>}
               {preview.input?.hint && <code>{preview.input.hint}</code>}

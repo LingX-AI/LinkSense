@@ -2,9 +2,14 @@ import { File } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import { parseInlineMarkdownLinks } from './composerLinkPaste'
+import { INLINE_LINK_BASE_CLASS, MENTION_TOKEN_BASE_CLASS } from './composerClasses'
 import { messageFileMentions } from './fileReferencePresentation'
 import { useProjectFileReference } from './MarkdownBlocks'
 import { useOnceInView } from './useOnceInView'
+
+
+const MESSAGE_MENTION_TOKEN_CLASS = `message-mention-token ${MENTION_TOKEN_BASE_CLASS}`
+const MESSAGE_INLINE_LINK_CLASS = `message-inline-link ${INLINE_LINK_BASE_CLASS} hover:decoration-current hover:bg-[color-mix(in_srgb,var(--brand)_10%,transparent)] focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-1`
 
 export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onOpenUrl }: {
   text: string
@@ -65,7 +70,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
       to,
       key: `file:${from}`,
       node: (
-        <button type="button" className="message-mention-token" onClick={() => {
+        <button type="button" className={MESSAGE_MENTION_TOKEN_CLASS} onClick={() => {
           if (cloudFile) onOpenCloudFile?.(cloudFile)
           else local?.onOpen({ path })
         }}>
@@ -83,7 +88,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
       node: (
         <button
           type="button"
-          className="message-inline-link"
+          className={MESSAGE_INLINE_LINK_CLASS}
           onClick={() => {
             if (onOpenUrl) void Promise.resolve(onOpenUrl(link.url))
             else void window.linksense.openExternal(link.url)

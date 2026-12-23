@@ -8,10 +8,20 @@ import { cloudMentionIndex, cloudMentionResultsFromIndex } from './cloudFilePres
 import { sideChatMentionLimit } from '../../shared/project-mentions'
 import type { Message, ProjectFileSearchResult } from '../../shared/protocol'
 import type { MentionSpan } from './taskDrafts'
+import { COMPOSER_HEADING_BASE, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
 import {
   completeMention, findMentionTrigger, mapSpans, mentionSpans, setMentionSpans, type MentionTrigger,
 } from './ComposerMentionPresentation'
+
+
+const MENTION_PANEL_CLASS = 'popover composer-mention-panel flex flex-col min-w-0 w-[min(560px,var(--anchor-width,95vw),var(--available-width,95vw))] max-w-[var(--available-width,95vw)] overflow-hidden'
+const MENTION_UP_CLASS = `composer-command-heading composer-mention-up ${COMPOSER_HEADING_BASE} hover:bg-hover [&>svg]:flex-none [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap`
+const MENTION_LIST_CLASS = `composer-mention-list ${COMPOSER_LIST_SCROLL}`
+const MENTION_ROW_CLASS = 'composer-mention-row flex rounded-[7px]'
+const MENTION_BROWSE_CLASS = 'composer-mention-browse grid place-items-center flex-[0_0_32px] rounded-md hover:bg-[color-mix(in_srgb,currentColor_16%,transparent)]'
+const MENTION_CLASS = 'composer-mention flex min-w-0 items-center gap-2 w-full min-h-7 px-[9px] py-[3px] rounded-[7px] text-left text-[14px] [&>svg]:flex-none [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-none [&_small]:max-w-[45%] [&_small]:text-muted [&_small]:text-xs'
+const MENTION_STATUS_CLASS = 'composer-mention-status px-[9px] py-2 text-muted text-xs'
 
 export type MentionWorkspace =
   | { location: 'local'; taskId: string }
@@ -183,28 +193,28 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
           } }
         }} side="top" align="start" sideOffset={9} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className="popover composer-mention-panel" data-browser-occluder=""
+          <Popover.Popup className={MENTION_PANEL_CLASS} data-browser-occluder=""
             initialFocus={false} finalFocus={false}>
-            {folder && <button type="button" tabIndex={-1} className="composer-command-heading composer-mention-up"
+            {folder && <button type="button" tabIndex={-1} className={MENTION_UP_CLASS}
               aria-label={t('workspace.up')} aria-keyshortcuts="ArrowLeft"
               onMouseDown={event => event.preventDefault()} onClick={() => browse(parent)}>
               <ArrowLeft size={14} aria-hidden="true" /><span>{folder}</span>
             </button>}
-            <div id={listId} className="composer-mention-list" role="listbox" aria-label={t('chat.composer.mentionsAria')} aria-busy={pending}>
+            <div id={listId} className={MENTION_LIST_CLASS} role="listbox" aria-label={t('chat.composer.mentionsAria')} aria-busy={pending}>
               {items.map((item, index) => {
                 const selected = index === active
                 const Icon = item.directory ? Folder : File
                 const hint = !folder && item.path.slice(0, Math.max(0, item.path.lastIndexOf('/')))
-                return <div key={item.path} className="composer-mention-row" role="presentation"
+                return <div key={item.path} className={MENTION_ROW_CLASS} role="presentation"
                   onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(index)}>
                   <button id={`${listId}-${index}`} ref={selected ? selectedRow : undefined}
-                    type="button" role="option" tabIndex={-1} aria-selected={selected} className="composer-mention"
+                    type="button" role="option" tabIndex={-1} aria-selected={selected} className={MENTION_CLASS}
                     onClick={() => choose(item)}>
                     <Icon size={15} aria-hidden="true" />
                     <span>{item.name}</span>
                     {hint && <small>{hint}</small>}
                   </button>
-                  {item.directory && <button type="button" className="composer-mention-browse" tabIndex={-1}
+                  {item.directory && <button type="button" className={MENTION_BROWSE_CLASS} tabIndex={-1}
                     aria-label={t('chat.composer.browseFolder', { name: item.name })} aria-keyshortcuts="ArrowRight"
                     onClick={() => browse(item.path + '/')}>
                     <ChevronRight size={15} aria-hidden="true" />
@@ -212,9 +222,9 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
                 </div>
               })}
             </div>
-            {pending && <div className="composer-mention-status" role="status">{t('chat.composer.loadingMentions')}</div>}
-            {!pending && searchError && <div className="composer-mention-status" role="alert">{t('chat.composer.mentionsError')}</div>}
-            {!pending && !searchError && !items.length && <div className="composer-mention-status" role="status">{t('chat.composer.noMentions')}</div>}
+            {pending && <div className={MENTION_STATUS_CLASS} role="status">{t('chat.composer.loadingMentions')}</div>}
+            {!pending && searchError && <div className={MENTION_STATUS_CLASS} role="alert">{t('chat.composer.mentionsError')}</div>}
+            {!pending && !searchError && !items.length && <div className={MENTION_STATUS_CLASS} role="status">{t('chat.composer.noMentions')}</div>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
