@@ -25,7 +25,7 @@ import {
   inlineDiagramStyle,
 } from './diagramPresentation'
 import { codeBlockPresentation, type CodeBlockPresentation } from './markdownPresentation'
-import { tableClipboardText, tableCsvText, tableRowsFromElement } from './tablePresentation'
+import { tableClipboardHtml, tableClipboardText, tableCsvText, tableRowsFromElement } from './tablePresentation'
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
 import { useOnceInView } from './useOnceInView'
@@ -213,7 +213,18 @@ function codeBlockFromPre(node: HastNode | undefined): {
   }
 }
 
-async function writeClipboardText(value: string): Promise<boolean> {
+async function writeClipboardText(value: string, html?: string): Promise<boolean> {
+  if (html && typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([value], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })])
+      return true
+    } catch {
+      // Fall through to plain-text writing when rich clipboard payloads are unavailable.
+    }
+  }
   try {
     await navigator.clipboard.writeText(value)
     return true
@@ -729,8 +740,9 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   }
 
   const copy = async () => {
-    const text = tableClipboardText(tableRowsFromElement(tableRef.current))
-    if (!text || !await writeClipboardText(text)) return
+    const rows = tableRowsFromElement(tableRef.current)
+    const text = tableClipboardText(rows)
+    if (!text || !await writeClipboardText(text, tableClipboardHtml(rows))) return
     setCopied(true)
     resetCopyLater()
   }
@@ -820,7 +832,6 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
           }}
         >
           <div className="markdown-table-modal-header">
-            <span>{t('markdown.tablePreview')}</span>
             {actions(true)}
           </div>
           <div className="md markdown-table-modal-body">
