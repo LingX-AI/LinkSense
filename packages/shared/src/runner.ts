@@ -2,6 +2,16 @@ import { z } from "zod";
 
 import { aiHarnessKindSchema } from "./ai-harness.js";
 import { runnerCodexGoalSchema } from "./events.js";
+import {
+  memoryExtractionRuntimeSchema,
+  modelContextWindowSchema,
+  modelIdentifierSchema,
+  modelProviderBaseUrlSchema,
+  modelProviderProtocolModeSchema,
+  reasoningEffortSchema,
+} from "./model-provider.js";
+import { modelTokenPricingSchema } from "./model-pricing.js";
+import { privacyMaskingRuntimeSchema } from "./privacy-masking.js";
 
 export const runnerHarnessStartResultSchema = z.strictObject({
   harness: aiHarnessKindSchema,
@@ -63,9 +73,9 @@ export const runnerStartSettledSchema = z.strictObject({
 export type RunnerStartSettled = z.infer<typeof runnerStartSettledSchema>;
 export const runnerStartSettledReceiptSchema = z.strictObject({ settled: z.boolean() });
 
-// v31 propagates Plan permissions, approved content and Goal outcomes on Pi and DSH.
+// v33 requires durable turn preparation, recovery, and lease-fenced sandbox channels.
 export const RUNNER_TURN_START_CONTRACT_VERSION =
-  "user-project-runtime-v32" as const;
+  "user-project-runtime-v33" as const;
 
 /** Names are server-resolved display data; null means unavailable to this user. */
 export const runnerKnowledgeBaseSelectionSchema = z
@@ -96,4 +106,254 @@ export const runnerTurnInterruptResultSchema = z.strictObject({
 
 export type RunnerTurnInterruptResult = z.infer<
   typeof runnerTurnInterruptResultSchema
+>;
+
+export const HARNESS_SESSION_BINDING_PHASES = [
+  "reserved",
+  "active",
+  "idle",
+  "interrupted",
+  "failed",
+] as const;
+export const harnessSessionBindingPhaseSchema = z.enum(
+  HARNESS_SESSION_BINDING_PHASES,
+);
+export type HarnessSessionBindingPhase = z.infer<
+  typeof harnessSessionBindingPhaseSchema
+>;
+
+/** Stable Agent definition ID derived only from the persisted harness kind. */
+export function harnessAgentId(harness: z.infer<typeof aiHarnessKindSchema>): string {
+  return `linksense-${harness}-v1`;
+}
+
+const harnessSessionGenerationPattern = /^[a-f0-9]{64}$/u;
+export const HARNESS_SESSION_DEFAULT_LEASE_TTL_MS = 60_000;
+export const HARNESS_SESSION_MAX_LEASE_TTL_MS = 600_000;
+const harnessSessionLeaseTtlSchema = z
+  .number()
+  .int()
+  .min(1_000)
+  .max(HARNESS_SESSION_MAX_LEASE_TTL_MS);
+
+/** Stable execution environment facts that must match before resuming a binding. */
+export const harnessExecutionScopeSchema = z.strictObject({
+  workspace: z.string().min(1).max(4096),
+  workspaceHeader: z.string().min(1).max(4096),
+  // Execution fences beyond the workspace: a resumed turn may only attach to
+  // the same sandbox, model, and provider credential revision it was bound to.
+  sandboxId: z.uuid().optional(),
+  model: z.string().min(1).max(240).optional(),
+  modelProviderRevision: z.number().int().positive().optional(),
+  readableAttachmentPathsFingerprint: z.string().regex(harnessSessionGenerationPattern).optional(),
+  // Null proves that masking was disabled. Older scopes have no evidence.
+  privacyMaskingRevision: z.number().int().nonnegative().nullable().optional(),
+});
+export type HarnessExecutionScope = z.infer<
+  typeof harnessExecutionScopeSchema
+>;
+
+export const harnessSessionBindingSchema = z.strictObject({
+  ownerId: z.uuid(),
+  conversationId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+  harness: aiHarnessKindSchema,
+  agentId: z.string().min(1).max(120),
+  sessionId: z.uuid(),
+  sandboxId: z.uuid(),
+  runId: z.string().min(1).max(240).nullable(),
+  deploymentId: z.string().min(1).max(120),
+  projectionTurnId: z.uuid(),
+  submissionId: z.string().min(1).max(240).nullable(),
+  operationFingerprint: z.string().min(1).max(128),
+  phase: harnessSessionBindingPhaseSchema,
+  revision: z.number().int().positive(),
+  providerRevision: z.string().min(1).max(120).nullable(),
+  capabilityGeneration: z
+    .string()
+    .regex(harnessSessionGenerationPattern)
+    .nullable(),
+  mcpGeneration: z.string().regex(harnessSessionGenerationPattern).nullable(),
+  ownerInstanceId: z.string().min(1).max(120).nullable().optional(),
+  ownerLeaseEpoch: z.number().int().min(0).optional(),
+  ownerLeaseExpiresAt: z.iso.datetime().nullable().optional(),
+  runIncarnationId: z.string().min(1).max(120).nullable().optional(),
+  executionScope: harnessExecutionScopeSchema.nullable().optional(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type HarnessSessionBinding = z.infer<
+  typeof harnessSessionBindingSchema
+>;
+
+const runnerHarnessSessionIdentitySchema = z.strictObject({
+  ownerId: z.uuid(),
+  conversationId: z.uuid(),
+  runtimeGeneration: z.uuid(),
+  harness: aiHarnessKindSchema,
+  serviceSessionId: z.uuid().optional(),
+});
+
+export const runnerHarnessSessionRouteInputSchema =
+  runnerHarnessSessionIdentitySchema.partial({ runtimeGeneration: true });
+export type RunnerHarnessSessionRouteInput = z.infer<
+  typeof runnerHarnessSessionRouteInputSchema
+>;
+export const runnerHarnessSessionRouteResultSchema = z.strictObject({
+  backend: z.enum(["legacy", "world", "unbound"]),
+});
+export type RunnerHarnessSessionRouteResult = z.infer<
+  typeof runnerHarnessSessionRouteResultSchema
+>;
+
+export const runnerModelProviderRuntimeSchema = z.strictObject({
+  memoryExtraction: memoryExtractionRuntimeSchema.optional(),
+  revision: z.number().int().positive(),
+  baseUrl: modelProviderBaseUrlSchema,
+  protocolMode: modelProviderProtocolModeSchema,
+  apiKey: z.string().min(1).max(16_384),
+  pricing: modelTokenPricingSchema.optional(),
+  modelContextWindow: modelContextWindowSchema.optional(),
+  modelAutoCompactTokenLimit: modelContextWindowSchema.optional(),
+  supportsImageInput: z.boolean().optional(),
+  privacyMasking: privacyMaskingRuntimeSchema.optional(),
+});
+
+export const runnerHarnessSessionRecoverInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    projectionTurnId: z.uuid(),
+    ownerInstanceId: z.string().min(1).max(120),
+    ownerLeaseEpoch: z.number().int().positive(),
+    model: modelIdentifierSchema,
+    reasoningEffort: reasoningEffortSchema,
+  });
+export type RunnerHarnessSessionRecoverInput = z.infer<
+  typeof runnerHarnessSessionRecoverInputSchema
+>;
+
+export const runnerHarnessRecoveryRuntimeSchema = z.strictObject({
+  model: modelIdentifierSchema,
+  reasoningEffort: reasoningEffortSchema,
+  modelProvider: runnerModelProviderRuntimeSchema,
+  appServerProcessLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+export type RunnerHarnessRecoveryRuntime = z.infer<
+  typeof runnerHarnessRecoveryRuntimeSchema
+>;
+
+export const runnerHarnessSessionReserveInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    projectionTurnId: z.uuid(),
+    operationFingerprint: z.string().min(1).max(128),
+    deploymentId: z.string().min(1).max(120),
+    providerRevision: z.string().min(1).max(120).nullable().optional(),
+    capabilityGeneration: z
+      .string()
+      .regex(harnessSessionGenerationPattern)
+      .nullable()
+      .optional(),
+    mcpGeneration: z
+      .string()
+      .regex(harnessSessionGenerationPattern)
+      .nullable()
+      .optional(),
+    ownerInstanceId: z.string().min(1).max(120).optional(),
+    leaseTtlMs: harnessSessionLeaseTtlSchema.optional(),
+  });
+export type RunnerHarnessSessionReserveInput = z.infer<
+  typeof runnerHarnessSessionReserveInputSchema
+>;
+export const runnerHarnessSessionReserveResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  created: z.boolean(),
+});
+export type RunnerHarnessSessionReserveResult = z.infer<
+  typeof runnerHarnessSessionReserveResultSchema
+>;
+
+export const runnerHarnessSessionAttachInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+    ownerInstanceId: z.string().min(1).max(120).optional(),
+  });
+export type RunnerHarnessSessionAttachInput = z.infer<
+  typeof runnerHarnessSessionAttachInputSchema
+>;
+
+export const HARNESS_SESSION_ATTACH_DISPOSITIONS = [
+  "executable",
+  "redeliver",
+  "unavailable",
+  "terminated",
+] as const;
+export const harnessSessionAttachDispositionSchema = z.enum(
+  HARNESS_SESSION_ATTACH_DISPOSITIONS,
+);
+export type HarnessSessionAttachDisposition = z.infer<
+  typeof harnessSessionAttachDispositionSchema
+>;
+export const runnerHarnessSessionAttachResultSchema = z.strictObject({
+  disposition: harnessSessionAttachDispositionSchema,
+  reasonCode: z.string().min(1).max(120).nullable(),
+  binding: harnessSessionBindingSchema.nullable(),
+});
+export type RunnerHarnessSessionAttachResult = z.infer<
+  typeof runnerHarnessSessionAttachResultSchema
+>;
+
+export const runnerHarnessSessionAdvanceInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    expectedRevision: z.number().int().positive(),
+    expectedOwnerInstanceId: z.string().min(1).max(120).optional(),
+    expectedLeaseEpoch: z.number().int().min(0).optional(),
+    projectionTurnId: z.uuid(),
+    runId: z.string().min(1).max(240).optional(),
+    submissionId: z.string().min(1).max(240).optional(),
+    runIncarnationId: z.string().min(1).max(120).optional(),
+    executionScope: harnessExecutionScopeSchema.optional(),
+    phase: harnessSessionBindingPhaseSchema.optional(),
+  });
+export type RunnerHarnessSessionAdvanceInput = z.infer<
+  typeof runnerHarnessSessionAdvanceInputSchema
+>;
+export const runnerHarnessSessionAdvanceResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  applied: z.boolean(),
+});
+export type RunnerHarnessSessionAdvanceResult = z.infer<
+  typeof runnerHarnessSessionAdvanceResultSchema
+>;
+
+export const runnerHarnessSessionClaimInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+    projectionTurnId: z.uuid().optional(),
+    ownerInstanceId: z.string().min(1).max(120),
+    leaseTtlMs: harnessSessionLeaseTtlSchema.optional(),
+  });
+export type RunnerHarnessSessionClaimInput = z.infer<
+  typeof runnerHarnessSessionClaimInputSchema
+>;
+export const runnerHarnessSessionClaimResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+  acquired: z.boolean().optional(),
+});
+export type RunnerHarnessSessionClaimResult = z.infer<
+  typeof runnerHarnessSessionClaimResultSchema
+>;
+
+export const runnerHarnessSessionReleaseInputSchema =
+  runnerHarnessSessionIdentitySchema.extend({
+    deploymentId: z.string().min(1).max(120),
+    ownerInstanceId: z.string().min(1).max(120),
+    ownerLeaseEpoch: z.number().int().min(0),
+  });
+export type RunnerHarnessSessionReleaseInput = z.infer<
+  typeof runnerHarnessSessionReleaseInputSchema
+>;
+export const runnerHarnessSessionReleaseResultSchema = z.strictObject({
+  binding: harnessSessionBindingSchema,
+});
+export type RunnerHarnessSessionReleaseResult = z.infer<
+  typeof runnerHarnessSessionReleaseResultSchema
 >;

@@ -251,6 +251,30 @@ describe("durable event batch append", () => {
     expect(await outbox.list(conversationId)).toEqual([]);
   });
 
+  it("adopts a large pending reply with its original delivery ID and order", async () => {
+    const { outbox, manager } = await fixture();
+    const identity = {
+      harness: "ai-sdk" as const,
+      expectedRuntimeGeneration: "01900000-0000-7000-8000-000000000003",
+      projectionTurnId: "01900000-0000-7000-8000-000000000004",
+    };
+    const event = {
+      harness: identity.harness,
+      runtimeGeneration: identity.expectedRuntimeGeneration,
+      turnId: identity.projectionTurnId,
+      bindingLeaseEpoch: 2,
+      eventType: "conversation.message.completed" as const,
+      visibility: "user_visible" as const,
+      payload: { schema_version: 1 as const, item_id: "message", text: "甲".repeat(100_000) },
+    };
+    const entry = await outbox.append(conversationId, event);
+    const restarted = new RunnerEventOutboxStore(manager);
+    await restarted.adoptDurableTurn(conversationId, identity, 3);
+    expect(await restarted.list(conversationId)).toEqual([
+      { ...entry, event: { ...event, bindingLeaseEpoch: 3 } },
+    ]);
+  });
+
   it.each(["receipt", "directory"])("rejects a linked terminal %s without treating it as a delivery", async (boundary) => {
     const { outbox, directory } = await fixture();
     const input = {

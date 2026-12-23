@@ -24,11 +24,16 @@ vi.mock("../src/config.js", async (original) => ({
   ...await original<object>(),
   parseRunnerConfig: () => ({
     LINKSENSE_RUNNER_MODE: "controller",
+    LINKSENSE_WORKER_PROVIDER: "docker",
+    CODEX_BIN: "codex",
     LINKSENSE_RUNNER_HOST: "127.0.0.1",
     LINKSENSE_RUNNER_PORT: 4010,
     LINKSENSE_DOCKER_SOCKET_PATH: "/unused-docker.sock",
     LINKSENSE_DOCKER_API_VERSION: "v1.47",
   }),
+}))
+vi.mock("../src/controller/harness-supervisor.js", () => ({
+  loadSupervisorSettingsFromEnv: () => null,
 }))
 vi.mock("../src/controller/worker-manager.js", () => ({
   WorkerManager: class {
@@ -50,6 +55,8 @@ it("overlaps controller module loading with the real worker initialization gate"
   const { main } = await import("../src/index.js")
   const signals = ["SIGINT", "SIGTERM"] as const
   const previous = new Set(signals.flatMap((signal) => process.listeners(signal)))
+  vi.stubEnv("WORKFLOW_POSTGRES_URL", "postgresql://world.test/fixture")
+  vi.stubEnv("CODEX_BIN", "codex")
   const running = main({})
   void running.catch(() => undefined)
   try {
@@ -64,7 +71,9 @@ it("overlaps controller module loading with the real worker initialization gate"
     await running
     expect(startup.listen).toHaveBeenCalledWith({ host: "127.0.0.1", port: 4010 })
     expect(startup.verifyVersion).not.toHaveBeenCalled()
+    expect(process.env.CODEX_BIN).toBe("/opt/linksense/agents/codex/bin/codex")
   } finally {
+    vi.unstubAllEnvs()
     startup.imported.resolve()
     startup.initialized.resolve()
     await running

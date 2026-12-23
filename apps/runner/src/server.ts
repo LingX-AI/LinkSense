@@ -7,13 +7,14 @@ import { WebSearchRequestError } from "./web-search-error.js";
 import { registerPublicKnowledgeRuntime } from "./public-knowledge/routes.js";
 import type { RunnerEventSink } from "./event-sink.js";
 import { MICROSOFT_CONNECTION_BODY_LIMIT } from "@linksense/shared";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { ApplicationBuilderRequestError } from "./application-builder-error.js";
 import { WebSiteRequestError } from "./web-site-error.js";
 import { constants } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { createLoggerOptions, RunnerLogController } from "./lib/logger.js";
 import { z } from "zod";
@@ -23,6 +24,7 @@ import {
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
   runtimeAiHarnessHeader,
+  runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   applicationBuilderRequestSchema,
   userWorkspacePathSchema,
@@ -40,14 +42,9 @@ import {
   imageEditingLimits,
   knowledgeDocumentDownloadTokenSchema,
   listKnowledgeDocumentsInputSchema,
-  memoryExtractionRuntimeSchema,
-  modelContextWindowSchema,
   modelIdentifierSchema,
-  modelProviderBaseUrlSchema,
-  modelProviderProtocolModeSchema,
-  modelTokenPricingSchema,
+  runnerModelProviderRuntimeSchema,
   personalizationSettingsSchema,
-  privacyMaskingRuntimeSchema,
   reasoningEffortSchema,
   runnerKnowledgeBaseSelectionSchema,
   runnerHarnessStatusInputSchema,
@@ -67,6 +64,13 @@ import {
 } from "@linksense/shared";
 
 import type { RunnerConfig } from "./config.js";
+import {
+  attachHarnessSandboxChannel,
+  readDurableFence,
+  type DurableTurnFence,
+  type HarnessSandboxChannelOptions,
+  type HarnessSandboxTurnScope,
+} from "./controller/harness-sandbox-channel.js";
 import { createAgentPackageProbe } from "./agent-package-mount.js";
 import { CurrentUserInfoRequestError } from "./current-user-error.js";
 import { AutomationRequestError } from "./automation-error.js";
@@ -94,13 +98,17 @@ import {
   ConversationRuntimeActiveError,
   type AppServerProcessPool,
 } from "./process-pool.js";
-import type { HarnessRuntime } from "./harness/runtime.js";
+import type { HarnessRuntime, HarnessStartInput } from "./harness/runtime.js";
 import {
   HarnessAttachmentBoundaryError,
   HarnessPromptTooLargeError,
   HarnessSkillUnavailableError,
 } from "./harness/runtime.js";
 import { maxHarnessTextCharacters, turnGoalSchema } from "./harness/protocol.js";
+import { durableTurnAuthorizationFingerprint, durableTurnRequestFingerprint } from "./harness/durable-request-fingerprint.js";
+import type { ModelGatewayRuntime, ModelGatewayLease } from "./model-gateway/model-gateway.js";
+import { createCoreServiceServer } from "./mcp/core-service-server-factory.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { RuntimeCleanupError } from "./runtime-cleanup.js";
 import type { StartOperationState } from "./start-operation.js";
 import type {
@@ -188,22 +196,25 @@ const runnerEnvironmentSchema = z
   )
   .default({});
 
-const modelProviderRuntimeSchema = z.strictObject({
-  memoryExtraction: memoryExtractionRuntimeSchema.optional(),
-  revision: z.number().int().positive(),
-  baseUrl: modelProviderBaseUrlSchema,
-  protocolMode: modelProviderProtocolModeSchema,
-  apiKey: z.string().min(1).max(16_384),
-  pricing: modelTokenPricingSchema.optional(),
-  modelContextWindow: modelContextWindowSchema.optional(),
-  modelAutoCompactTokenLimit: modelContextWindowSchema.optional(),
-  supportsImageInput: z.boolean().optional(),
-  privacyMasking: privacyMaskingRuntimeSchema.optional(),
+const recoverDurableTurnBodySchema = z.strictObject({
+  ownerId: uuid,
+  harness: aiHarnessKindSchema,
+  projectionTurnId: uuid,
+  expectedRuntimeGeneration: uuid,
+  collaborationMode: z.enum(["default", "plan"]),
+  operationFingerprint: capabilityGeneration,
+  readableAttachmentPaths: z.array(z.string().min(1).max(4096).refine(value =>
+    path.isAbsolute(value) && !value.includes("\0") && value === path.resolve(value),
+  )),
+  appServerProcessLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  model: modelIdentifierSchema,
+  reasoningEffort: reasoningEffortSchema,
+  modelProvider: runnerModelProviderRuntimeSchema,
 });
 
 const modelTransitionSourceSchema = z.strictObject({
   model: modelIdentifierSchema,
-  provider: modelProviderRuntimeSchema,
+  provider: runnerModelProviderRuntimeSchema,
 });
 
 function validateModelTransitionSource(
@@ -338,7 +349,7 @@ export const startTurnBodySchema = z
     environment: runnerEnvironmentSchema,
     model: modelIdentifierSchema,
     reasoningEffort: reasoningEffortSchema,
-    modelProvider: modelProviderRuntimeSchema,
+    modelProvider: runnerModelProviderRuntimeSchema,
   })
   .superRefine((body, context) => {
     if (body.context.approvedPlanText !== undefined && !body.context.approvedPlanImplementation) {
@@ -509,7 +520,7 @@ export const reconcileBodySchema = z
     model: modelIdentifierSchema,
     modelTransitionSource: modelTransitionSourceSchema.optional(),
     reasoningEffort: reasoningEffortSchema,
-    modelProvider: modelProviderRuntimeSchema,
+    modelProvider: runnerModelProviderRuntimeSchema,
   })
   .superRefine((body, context) => {
     validateAuthorizedRuntime(body, context);
@@ -528,7 +539,7 @@ const goalRuntimeFields = {
   environment: runnerEnvironmentSchema,
   model: modelIdentifierSchema,
   reasoningEffort: reasoningEffortSchema,
-  modelProvider: modelProviderRuntimeSchema,
+  modelProvider: runnerModelProviderRuntimeSchema,
 };
 export const goalRuntimeBodySchema = z
   .strictObject(goalRuntimeFields)
@@ -540,7 +551,7 @@ export const goalClearBodySchema = z.strictObject({
   projectionTurnId: uuid,
   model: modelIdentifierSchema,
   reasoningEffort: reasoningEffortSchema,
-  modelProvider: modelProviderRuntimeSchema,
+  modelProvider: runnerModelProviderRuntimeSchema,
 });
 export const forkThreadBodySchema = z.strictObject({
   ...goalClearBodySchema.omit({ codexThreadId: true }).shape,
@@ -729,6 +740,11 @@ export function buildRunnerServer(
   userProcessCount: () => Promise<number> = async () => 0,
   publicEventSink?: Pick<RunnerEventSink, "publishBatch">,
   harnessRuntimes: Partial<Record<AiHarnessKind, HarnessRuntime>> = {},
+  modelGateway?: { readonly baseUrl: string; readonly issueLease?: ModelGatewayRuntime["issueLease"] },
+  sandboxChannelOptions?: Pick<
+    HarnessSandboxChannelOptions,
+    "processIdentity" | "runtimeEnvironmentForOwner"
+  >,
 ) {
   const alternatives = Object.values(harnessRuntimes);
   const alternativeProcessCount = () => alternatives.reduce((total, runtime) => total + runtime.size, 0);
@@ -739,6 +755,26 @@ export function buildRunnerServer(
     logger: createLoggerOptions(),
   });
   app.decorateRequest(requestAiHarness, DEFAULT_AI_HARNESS);
+  const sandboxChannel = attachHarnessSandboxChannel(app.server, {
+    sharedSecret: config.LINKSENSE_RUNNER_SHARED_SECRET,
+    sharedSecretIsOwnerScoped: config.LINKSENSE_RUNNER_MODE === "worker",
+    getTurnScope: conversationId => {
+      const scope = durableTurnScopes.get(conversationId);
+      return scope?.lease ? scope : undefined;
+    },
+    workspaceManager,
+    ...(modelGateway ? { modelGatewayBaseUrl: modelGateway.baseUrl } : {}),
+    ...(sandboxChannelOptions?.processIdentity
+      ? { processIdentity: sandboxChannelOptions.processIdentity }
+      : {}),
+    ...(sandboxChannelOptions?.runtimeEnvironmentForOwner
+      ? { runtimeEnvironmentForOwner: sandboxChannelOptions.runtimeEnvironmentForOwner }
+      : {}),
+    logger: app.log,
+  });
+  app.addHook("onClose", async () => {
+    await sandboxChannel.close();
+  });
   const harnessForRequest = (request: FastifyRequest) => request.getDecorator<AiHarnessKind>(requestAiHarness);
   const startOperationRuntime = (request: FastifyRequest) => {
     const harness = harnessForRequest(request);
@@ -799,6 +835,8 @@ export function buildRunnerServer(
     const requestedHarness = aiHarnessKindSchema.optional().safeParse(request.headers[runtimeAiHarnessHeader]);
     if (!requestedHarness.success) return reply.code(400).send({ error_code: RUNNER_HARNESS_MISMATCH });
     const route = request.routeOptions.url ?? "";
+    const durable = route.startsWith("/conversations/:conversationId/turns/durable/") ||
+      route.startsWith("/conversations/:conversationId/internal/durable/mcp/");
     const steer = route.startsWith("/conversations/:conversationId/turns/steer");
     const harness = requestedHarness.data ?? DEFAULT_AI_HARNESS;
     if (steer && aiHarnessCapabilities(harness).steer !== "native") {
@@ -807,6 +845,12 @@ export function buildRunnerServer(
     request.setDecorator(requestAiHarness, harness);
     const workspace = userWorkspacePathSchema.optional().safeParse(request.headers[runtimeWorkspaceHeader]);
     if (!workspace.success) return reply.code(400).send({ error_code: "RUNNER_WORKSPACE_INVALID" });
+    if (durable) {
+      const serviceSession = uuid.optional().safeParse(request.headers[runtimeServiceSessionHeader]);
+      if (!serviceSession.success || (serviceSession.data !== undefined && serviceSession.data !== config.LINKSENSE_SERVICE_SESSION_ID)) {
+        return reply.code(403).send({ error_code: "RUNNER_OWNER_MISMATCH" });
+      }
+    }
     const bodyOwner =
       request.body &&
       typeof request.body === "object" &&
@@ -819,7 +863,7 @@ export function buildRunnerServer(
     try {
       ownerRegistry.assertAndBind(conversationId.data, ownerId.data);
       workspaceManager.bindOwner(conversationId.data, ownerId.data);
-      if (workspace.data !== undefined) workspaceManager.bindWorkspace(conversationId.data, workspace.data);
+      if (!durable && workspace.data !== undefined) workspaceManager.bindWorkspace(conversationId.data, workspace.data);
     } catch (error) {
       if (
         error instanceof ConversationOwnerMismatchError ||
@@ -1866,60 +1910,7 @@ export function buildRunnerServer(
         if (!harnessRuntime) {
           return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
         }
-        const operation = await harnessRuntime.beginStartOperation({
-          conversationId,
-          operationKind: body.operationKind,
-          projectionTurnId: body.projectionTurnId,
-          ownerId: body.ownerId,
-          expectedRuntimeGeneration: body.expectedRuntimeGeneration,
-          appServerProcessLimit: body.appServerProcessLimit,
-          text: body.context.userInput,
-          ...(body.context.conversationHistory === undefined
-            ? {}
-            : { conversationHistory: body.context.conversationHistory }),
-          ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
-          ...(body.context.automationExecution ? { automationExecution: true } : {}),
-          ...(body.context.officeSelectionContext === undefined
-            ? {}
-            : { officeSelectionContext: body.context.officeSelectionContext }),
-          collaborationMode: body.collaborationMode,
-          ...(body.goal === undefined ? {} : {
-            goal: {
-              objective: body.goal.objective,
-              ...(body.goal.tokenBudget === undefined ? {} : { tokenBudget: body.goal.tokenBudget }),
-            },
-          }),
-          ...(body.context.approvedPlanText === undefined ? {} : { approvedPlanText: body.context.approvedPlanText }),
-          ...(body.context.applicationInstructions === undefined
-            ? {}
-            : { applicationInstructions: body.context.applicationInstructions }),
-          ...(body.context.attachments.length === 0
-            ? {}
-            : { attachments: body.context.attachments }),
-          ...(body.context.selectedKnowledgeBases === undefined
-            ? {}
-            : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
-          ...(body.context.prioritySkills.length === 0
-            ? {}
-            : { prioritySkills: body.context.prioritySkills }),
-          model: body.model,
-          reasoningEffort: body.reasoningEffort,
-          modelProvider: {
-            revision: body.modelProvider.revision,
-            baseUrl: body.modelProvider.baseUrl,
-            protocolMode: body.modelProvider.protocolMode,
-            apiKey: body.modelProvider.apiKey,
-            ...(body.modelProvider.pricing ? { pricing: body.modelProvider.pricing } : {}),
-            ...(body.modelProvider.modelContextWindow === undefined
-              ? {} : { modelContextWindow: body.modelProvider.modelContextWindow }),
-            ...(body.modelProvider.modelAutoCompactTokenLimit === undefined
-              ? {} : { modelAutoCompactTokenLimit: body.modelProvider.modelAutoCompactTokenLimit }),
-            ...(body.modelProvider.supportsImageInput === undefined
-              ? {} : { supportsImageInput: body.modelProvider.supportsImageInput }),
-            ...(body.modelProvider.privacyMasking
-              ? { privacyMasking: body.modelProvider.privacyMasking } : {}),
-          },
-        });
+        const operation = await harnessRuntime.beginStartOperation(buildHarnessStartInput(conversationId, body));
         return reply
           .code(operation.status === "starting" ? 202 : 200)
           .send(projectStartOperation(operation));
@@ -2150,6 +2141,367 @@ export function buildRunnerServer(
     },
   );
 
+  type DurableTurnScope = Omit<HarnessSandboxTurnScope, "lease"> & {
+    fingerprint: string;
+    authorizationFingerprint: string;
+    leaseId: string;
+    expiry: ReturnType<typeof setTimeout>;
+    requiresLeaseId: boolean;
+  } & ({ lease: ModelGatewayLease } | { lease: null });
+  const durableTurnScopes = new Map<string, DurableTurnScope>();
+  const durableTurnLocks = new Map<string, Promise<void>>();
+  const withDurableTurnLock = async <T>(conversationId: string, action: () => Promise<T>): Promise<T> => {
+    const next = (durableTurnLocks.get(conversationId) ?? Promise.resolve()).then(action);
+    const settled = next.then(() => undefined, () => undefined);
+    durableTurnLocks.set(conversationId, settled);
+    try {
+      return await next;
+    } finally {
+      if (durableTurnLocks.get(conversationId) === settled) durableTurnLocks.delete(conversationId);
+    }
+  };
+  const fenceDisposition = (
+    current: DurableTurnFence | undefined,
+    incoming: DurableTurnFence | undefined,
+  ): "ok" | "takeover" | "stale" => {
+    if (incoming === undefined) return current === undefined ? "ok" : "stale";
+    if (current === undefined) return "takeover";
+    if (incoming.ownerLeaseEpoch < current.ownerLeaseEpoch) return "stale";
+    if (incoming.ownerLeaseEpoch === current.ownerLeaseEpoch) {
+      return incoming.ownerInstanceId === current.ownerInstanceId ? "ok" : "stale";
+    }
+    return "takeover";
+  };
+  const disposeDurableLease = (lease: ModelGatewayLease) => {
+    try {
+      lease.release();
+    } catch (error) {
+      app.log.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "durable model lease release failed");
+    }
+  };
+  const releaseDurableScope = async (conversationId: string, scope: DurableTurnScope): Promise<void> => {
+    clearTimeout(scope.expiry);
+    durableTurnScopes.delete(conversationId);
+    sandboxChannel.revoke(conversationId);
+    if (scope.lease) disposeDurableLease(scope.lease);
+    await harnessRuntimes[scope.harness]?.releaseDurableTurn(conversationId, scope.projectionTurnId);
+  };
+  app.addHook("onClose", async () => {
+    await Promise.all([...durableTurnScopes.keys()].map((conversationId) => withDurableTurnLock(conversationId, async () => {
+      const scope = durableTurnScopes.get(conversationId);
+      if (scope) await releaseDurableScope(conversationId, scope);
+    })));
+  });
+
+  const openDurableTurn = async (
+    request: FastifyRequest<{ Params: { conversationId: string } }>,
+    reply: FastifyReply,
+    mode: "prepare" | "recover",
+  ) => {
+    const conversation = uuid.safeParse(request.params.conversationId);
+    const parsed = (mode === "recover" ? recoverDurableTurnBodySchema : startTurnBodySchema).safeParse(request.body);
+    if (!conversation.success || !parsed.success) {
+      return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+    }
+    const conversationId = conversation.data;
+    const body = parsed.data;
+    const recovering = "operationFingerprint" in body;
+    if (body.harness !== harnessForRequest(request)) {
+      return reply.code(409).send({ error_code: RUNNER_HARNESS_MISMATCH });
+    }
+    const harnessRuntime = harnessRuntimes[body.harness];
+    const host = request.headers.host;
+    if (!harnessRuntime || !modelGateway?.issueLease || !publicEventSink || !host) {
+      return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+    }
+    const fenceResult = readDurableFence(request);
+    if (!fenceResult.ok) return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+    const fence = fenceResult.fence;
+    if (recovering && !fence?.ownerLeaseEpoch) {
+      return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
+    }
+    const fingerprint = recovering ? body.operationFingerprint : durableTurnRequestFingerprint(body);
+    const authorizationFingerprint = durableTurnAuthorizationFingerprint(body);
+    const workspacePath = userWorkspacePathSchema.optional().parse(request.headers[runtimeWorkspaceHeader]);
+    return withDurableTurnLock(conversationId, async () => {
+      // A replacement Worker trusts the Controller's API-claimed fence; its local scope begins here.
+      let previous = durableTurnScopes.get(conversationId);
+      const disposition = fenceDisposition(previous?.fence, fence);
+      if (disposition === "stale") {
+        return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
+      }
+      if (previous && previous.runtimeGeneration !== body.expectedRuntimeGeneration) {
+        return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
+      }
+      if (previous && (
+        previous.projectionTurnId !== body.projectionTurnId ||
+        previous.ownerId !== body.ownerId || previous.harness !== body.harness ||
+        previous.fingerprint !== fingerprint || previous.authorizationFingerprint !== authorizationFingerprint ||
+        (recovering && JSON.stringify(body.readableAttachmentPaths) !== JSON.stringify(previous.readableAttachmentPaths)) ||
+        (workspacePath !== undefined && previous.workspacePath !== workspacePath)
+      )) {
+        return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+      }
+      if (previous && disposition === "takeover") {
+        // A confirmed takeover is permanent even when Worker setup fails.
+        // Keep the fence and cleanup handle, but admit no channel or MCP
+        // request until the successor has obtained a fresh gateway lease.
+        sandboxChannel.revoke(conversationId);
+        if (previous.lease) disposeDurableLease(previous.lease);
+        previous = { ...previous, fence, lease: null };
+        durableTurnScopes.set(conversationId, previous);
+      }
+      const expectedWorkspacePath = workspacePath ?? previous?.workspacePath;
+      let prepared: Awaited<ReturnType<HarnessRuntime["prepareDurableTurn" | "recoverDurableTurn"]>>;
+      let readableAttachmentPaths: readonly string[];
+      try {
+        if (recovering) {
+          prepared = await harnessRuntime.recoverDurableTurn({ ...body, conversationId }, expectedWorkspacePath);
+          readableAttachmentPaths = body.readableAttachmentPaths;
+        } else {
+          const turn = await harnessRuntime.prepareDurableTurn(buildHarnessStartInput(conversationId, body), expectedWorkspacePath);
+          prepared = turn;
+          readableAttachmentPaths = turn.readableAttachmentPaths;
+        }
+      } catch (error) {
+        if (
+          error instanceof HarnessPromptTooLargeError ||
+          error instanceof HarnessAttachmentBoundaryError ||
+          error instanceof HarnessSkillUnavailableError
+        ) {
+          return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+        }
+        if (error instanceof StartOperationRuntimeGenerationMismatchError) {
+          return reply.code(409).send({ error_code: "RUNNER_RUNTIME_GENERATION_MISMATCH" });
+        }
+        if (error instanceof StartOperationIdempotencyConflictError) {
+          return reply.code(409).send({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
+        }
+        if (!(error instanceof ConversationRuntimeActiveError)) {
+          request.log.error(
+            { errorClass: error instanceof Error ? error.name : "unknown" },
+            "durable harness Worker setup failed",
+          );
+        }
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+
+      const leaseId = randomUUID();
+      const base = {
+        harness: body.harness,
+        turnId: body.projectionTurnId,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+      };
+      let lease: ModelGatewayLease | undefined;
+      try {
+        lease = modelGateway.issueLease?.({
+          conversationId,
+          ownerId: body.ownerId,
+          model: body.model,
+          revision: body.modelProvider.revision,
+          upstreamBaseUrl: body.modelProvider.baseUrl,
+          protocolMode: body.modelProvider.protocolMode,
+          apiKey: body.modelProvider.apiKey,
+          pricing: body.modelProvider.pricing ?? {
+            input_price_per_million: "0",
+            cached_input_price_per_million: "0",
+            output_price_per_million: "0",
+          },
+          supportsImageInput: body.modelProvider.supportsImageInput,
+          ...(body.harness === "claude"
+            ? { harness: body.harness, reasoningEffort: body.reasoningEffort }
+            : body.harness === "codex"
+              ? { harness: body.harness }
+              : {}),
+          toolPolicy: body.collaborationMode === "plan" ? "harness-plan" : "harness-builtin",
+          ...(body.modelProvider.privacyMasking
+            ? { privacyMasking: body.modelProvider.privacyMasking }
+            : {}),
+          onHarnessUsage: async (payload) => {
+            await publicEventSink.publishBatch(conversationId, [{
+              ...base,
+              eventType: "linksense/harness/usage",
+              visibility: "internal_sanitized",
+              payload,
+            }]);
+          },
+        });
+        if (!lease) throw new Error("model gateway is unavailable");
+        lease.setTurnCorrelation({
+          turnId: body.projectionTurnId,
+          codexTurnId: null,
+          modelTransitionNonce: null,
+        });
+      } catch (error) {
+        if (lease) disposeDurableLease(lease);
+        if (!previous) await harnessRuntime.releaseDurableTurn(conversationId, body.projectionTurnId);
+        request.log.error(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable harness model lease issue failed",
+        );
+        return reply.code(503).send({ error_code: "RUNNER_START_OPERATION_UNAVAILABLE" });
+      }
+
+      if (previous) {
+        clearTimeout(previous.expiry);
+        if (previous.lease) {
+          sandboxChannel.revoke(conversationId);
+          disposeDurableLease(previous.lease);
+        }
+      }
+      const expiry = setTimeout(() => {
+        void withDurableTurnLock(conversationId, async () => {
+          const scope = durableTurnScopes.get(conversationId);
+          if (scope?.leaseId === leaseId) await releaseDurableScope(conversationId, scope);
+        }).catch((error: unknown) => {
+          app.log.warn({ errorClass: error instanceof Error ? error.name : "unknown" }, "durable turn expiry cleanup failed");
+        });
+      }, 30 * 60_000);
+      expiry.unref();
+      durableTurnScopes.set(conversationId, {
+        projectionTurnId: body.projectionTurnId,
+        ownerId: body.ownerId,
+        harness: body.harness,
+        runtimeGeneration: body.expectedRuntimeGeneration,
+        workspacePath: prepared.workspacePath,
+        serviceSessionId: config.LINKSENSE_SERVICE_SESSION_ID,
+        readableAttachmentPaths,
+        fingerprint,
+        authorizationFingerprint,
+        fence,
+        lease,
+        leaseId,
+        expiry,
+        requiresLeaseId: recovering || previous !== undefined,
+      });
+      return reply.header("cache-control", "no-store").send({
+        ...prepared,
+        mcpServerUrl: `http://${host}/conversations/${conversationId}/internal/durable/mcp/${body.projectionTurnId}`,
+        gatewayLeaseId: leaseId,
+        gatewayToken: lease.token,
+      });
+    });
+  };
+
+  app.register(async (routes) => {
+    const params = z.object({ conversationId: uuid });
+    await routes.register(rateLimit, {
+      global: false,
+      hook: "preHandler",
+      keyGenerator: (request) => params.safeParse(request.params).data?.conversationId.toLowerCase() ?? "invalid",
+      errorResponseBuilder: (_request, { statusCode }) => ({ statusCode, error_code: "RUNNER_DURABLE_TURN_RATE_LIMITED" }),
+    });
+    // The Controller scans every five seconds. Keep a separate burst allowance per
+    // operation and conversation on this Worker so prepares cannot starve recovery.
+    const options = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+    routes.post<{ Params: { conversationId: string } }>(
+      "/conversations/:conversationId/turns/durable/prepare",
+      options,
+      (request, reply) => openDurableTurn(request, reply, "prepare"),
+    );
+    routes.post<{ Params: { conversationId: string } }>(
+      "/conversations/:conversationId/turns/durable/recover",
+      options,
+      (request, reply) => openDurableTurn(request, reply, "recover"),
+    );
+  });
+
+  app.post<{ Params: { conversationId: string } }>(
+    "/conversations/:conversationId/turns/durable/release",
+    async (request, reply) => {
+      const conversation = uuid.safeParse(request.params.conversationId);
+      const parsed = z.strictObject({
+        projectionTurnId: uuid,
+        gatewayLeaseId: uuid.optional(),
+      }).safeParse(request.body);
+      const fenceResult = readDurableFence(request);
+      if (!conversation.success || !parsed.success || !fenceResult.ok) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const conversationId = conversation.data;
+      return withDurableTurnLock(conversationId, async () => {
+        const scope = durableTurnScopes.get(conversationId);
+        if (!scope || scope.projectionTurnId !== parsed.data.projectionTurnId || scope.harness !== harnessForRequest(request)) {
+          return { released: true };
+        }
+        const fenceAction = fenceDisposition(scope.fence, fenceResult.fence);
+        if (fenceAction === "stale" || (fenceAction === "takeover" && parsed.data.gatewayLeaseId === undefined)) {
+          return reply.code(409).send({ error_code: "RUNNER_DURABLE_TURN_FENCED" });
+        }
+        if (
+          parsed.data.gatewayLeaseId === undefined ? scope.requiresLeaseId : parsed.data.gatewayLeaseId !== scope.leaseId
+        ) {
+          return { released: false, fenced: true };
+        }
+        await releaseDurableScope(conversationId, scope);
+        return { released: true };
+      });
+    },
+  );
+
+  app.route<{ Params: { conversationId: string; projectionTurnId: string } }>({
+    method: ["GET", "POST", "DELETE"],
+    url: "/conversations/:conversationId/internal/durable/mcp/:projectionTurnId",
+    handler: async (request, reply) => {
+      if (request.method !== "POST") {
+        return reply.code(405).header("allow", "POST").send();
+      }
+      const conversationId = uuid.safeParse(request.params.conversationId);
+      const projectionTurnId = uuid.safeParse(request.params.projectionTurnId);
+      if (!conversationId.success || !projectionTurnId.success) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const harness = harnessForRequest(request);
+      const fenceResult = readDurableFence(request);
+      if (!fenceResult.ok) {
+        return reply.code(400).send({ error_code: "RUNNER_TURN_START_INVALID" });
+      }
+      const scope = durableTurnScopes.get(conversationId.data);
+      const workspace = request.headers[runtimeWorkspaceHeader];
+      if (!scope?.lease || scope.projectionTurnId !== projectionTurnId.data || scope.harness !== harness ||
+          fenceDisposition(scope.fence, fenceResult.fence) !== "ok" ||
+          (workspace !== undefined && workspace !== scope.workspacePath)) {
+        return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      }
+      const environment = harnessRuntimes[harness]?.durableCoreToolEnvironment(
+        conversationId.data,
+        projectionTurnId.data,
+      );
+      if (!environment) {
+        return reply.code(403).send({ error_code: "DURABLE_HARNESS_TURN_INACTIVE" });
+      }
+      const server = createCoreServiceServer(environment, {
+        includeDefaultCatalog:
+          harness === "codex" && environment.LINKSENSE_COLLABORATION_MODE === "plan",
+      });
+      const transport = new StreamableHTTPServerTransport({
+        enableJsonResponse: true,
+      });
+      await server.connect(transport);
+      reply.hijack();
+      const cleanup = () => {
+        void server.close().catch(() => undefined);
+      };
+      reply.raw.once("close", cleanup);
+      try {
+        await transport.handleRequest(request.raw, reply.raw, request.body);
+      } catch (error) {
+        cleanup();
+        request.log.warn(
+          { errorClass: error instanceof Error ? error.name : "unknown" },
+          "durable core MCP request failed",
+        );
+        if (!reply.raw.headersSent) {
+          reply.raw.statusCode = 500;
+          reply.raw.setHeader("content-type", "application/json");
+          reply.raw.end(JSON.stringify({ error: "MCP_REQUEST_FAILED" }));
+        } else if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+      }
+    },
+  });
+
   app.post<{ Params: { conversationId: string } }>(
     "/conversations/:conversationId/harness/status",
     async (request, reply) => {
@@ -2368,7 +2720,71 @@ function parseOwnerIdHeader(
   return parsed.success ? parsed.data : null;
 }
 
-function projectStartOperation(state: StartOperationState) {
+function buildHarnessStartInput(
+  conversationId: string,
+  body: z.infer<typeof startTurnBodySchema>,
+): HarnessStartInput {
+  return {
+    conversationId,
+    operationKind: body.operationKind,
+    projectionTurnId: body.projectionTurnId,
+    ownerId: body.ownerId,
+    expectedRuntimeGeneration: body.expectedRuntimeGeneration,
+    appServerProcessLimit: body.appServerProcessLimit,
+    text: body.context.userInput,
+    ...(body.context.conversationHistory === undefined
+      ? {}
+      : { conversationHistory: body.context.conversationHistory }),
+    ...(body.context.requireFinalResponse ? { requireFinalResponse: true } : {}),
+    ...(body.context.automationExecution ? { automationExecution: true } : {}),
+    ...(body.context.officeSelectionContext === undefined
+      ? {}
+      : { officeSelectionContext: body.context.officeSelectionContext }),
+    collaborationMode: body.collaborationMode,
+    ...(body.goal === undefined
+      ? {}
+      : {
+          goal: {
+            objective: body.goal.objective,
+            ...(body.goal.tokenBudget === undefined ? {} : { tokenBudget: body.goal.tokenBudget }),
+          },
+        }),
+    ...(body.context.approvedPlanText === undefined
+      ? {}
+      : { approvedPlanText: body.context.approvedPlanText }),
+    ...(body.context.applicationInstructions === undefined
+      ? {}
+      : { applicationInstructions: body.context.applicationInstructions }),
+    ...(body.context.attachments.length === 0
+      ? {}
+      : { attachments: body.context.attachments }),
+    ...(body.context.selectedKnowledgeBases === undefined
+      ? {}
+      : { selectedKnowledgeBases: body.context.selectedKnowledgeBases }),
+    ...(body.context.prioritySkills.length === 0
+      ? {}
+      : { prioritySkills: body.context.prioritySkills }),
+    model: body.model,
+    reasoningEffort: body.reasoningEffort,
+    modelProvider: {
+      revision: body.modelProvider.revision,
+      baseUrl: body.modelProvider.baseUrl,
+      protocolMode: body.modelProvider.protocolMode,
+      apiKey: body.modelProvider.apiKey,
+      ...(body.modelProvider.pricing ? { pricing: body.modelProvider.pricing } : {}),
+      ...(body.modelProvider.modelContextWindow === undefined
+        ? {} : { modelContextWindow: body.modelProvider.modelContextWindow }),
+      ...(body.modelProvider.modelAutoCompactTokenLimit === undefined
+        ? {} : { modelAutoCompactTokenLimit: body.modelProvider.modelAutoCompactTokenLimit }),
+      ...(body.modelProvider.supportsImageInput === undefined
+        ? {} : { supportsImageInput: body.modelProvider.supportsImageInput }),
+      ...(body.modelProvider.privacyMasking
+        ? { privacyMasking: body.modelProvider.privacyMasking } : {}),
+    },
+  };
+}
+
+export function projectStartOperation(state: StartOperationState) {
   return {
     conversationId: state.conversationId,
     projectionTurnId: state.projectionTurnId,
@@ -2380,7 +2796,7 @@ function projectStartOperation(state: StartOperationState) {
   };
 }
 
-function projectSteerOperation(
+export function projectSteerOperation(
   state: SteerOperationState | AlternativeSteerOperationState,
 ) {
   return {

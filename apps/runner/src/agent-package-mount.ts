@@ -2,9 +2,16 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import type { AiHarnessKind } from "@linksense/shared";
+import type { RunnerConfig } from "./config.js";
 
 export const agentMount = "/opt/linksense/agents";
 export const HARNESS_DISCOVERY_TTL_MS = 60_000;
+
+export function dockerWorkerCodexBin(config: Pick<RunnerConfig, "LINKSENSE_AGENT_PACKAGES" | "CODEX_BIN">): string {
+  return config.LINKSENSE_AGENT_PACKAGES || config.CODEX_BIN === "codex"
+    ? agentMount + "/codex/bin/codex"
+    : config.CODEX_BIN;
+}
 
 // Mounts can gain packages while a Worker is running. Share both pending and
 // completed checks across readiness polls without blocking the event loop.

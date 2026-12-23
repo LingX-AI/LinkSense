@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import type { AiHarnessKind, RunnerHarnessTurnEvent } from "@linksense/shared";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -20,7 +22,8 @@ import {
 } from "../src/harness/protocol.js";
 import { readHarnessCheckpoint } from "../src/harness/checkpoint.js";
 import { readPrivateRegularFile } from "../src/workspace/filesystem.js";
-import { coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
+import { coreToolEndpoints, coreToolEnvironment, coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
+import { createCoreServiceServer } from "../src/mcp/core-service-server-factory.js";
 import {
   ConversationRuntimeActiveError,
   StartOperationIdempotencyConflictError,
@@ -1128,6 +1131,284 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
 });
 
+it("revalidates durable attachments under the Worker home when preparing and recovering a turn", async () => {
+  const workspacePath = join("projects", randomUUID());
+  const { input, runtime, workspaceManager } = await fixture({
+    workspacePath,
+    coreToolEnvironmentFor: () => ({}),
+  });
+  const { home } = workspaceManager.pathsFor(input.conversationId);
+  const directory = join(home, "workspace/attachments");
+  await mkdir(directory, { recursive: true });
+  const shared = join(directory, "shared.txt");
+  const linked = join(directory, "linked");
+  await writeFile(shared, "notes");
+  await symlink(shared, linked);
+  const prepare = (name: string) => runtime.prepareDurableTurn({
+    ...input,
+    collaborationMode: "default",
+    attachments: [{ homeRelativePath: join("workspace/attachments", name), filename: name }],
+  });
+  await expect(prepare("linked")).rejects.toThrow(/attachment/u);
+  const prepared = await prepare("shared.txt");
+  const expected = await realpath(shared);
+  expect(prepared.readableAttachmentPaths).toEqual([expected]);
+  const recover = (file: string) => runtime.recoverDurableTurn({ ...input, readableAttachmentPaths: [file] });
+  await expect(recover(expected)).resolves.toMatchObject({ workspacePath });
+  await expect(recover(linked)).rejects.toThrow(/attachment/u);
+  await expect(recover(join(home, "../other-owner/private"))).rejects.toThrow(/attachment/u);
+  await link(shared, join(directory, "alias"));
+  await expect(recover(expected)).rejects.toThrow(/attachment/u);
+  await expect(runtime.releaseDurableTurn(input.conversationId, input.projectionTurnId)).resolves.toBe(true);
+});
+
+it("checks the Worker Codex version before granting durable prepare or recovery", async ({ onTestFinished }) => {
+  const { input, workspaceManager, modelGateway, sink } = await fixture();
+  const failure = new Error("Codex version mismatch");
+  const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockRejectedValue(failure);
+  onTestFinished(() => { verify.mockRestore(); });
+  const processIdentity = { uid: 1001, gid: 1000 };
+  const reserveProcessSlot = vi.fn(async () => async () => undefined);
+  const runtime = new HarnessRuntime({
+    harness: "codex", codexBin: process.execPath, processIdentity, dshBootstrapDirectory: "/unused",
+    processLimit: 1, reserveProcessSlot, workspaceManager, modelGateway, eventSink: sink,
+    runtimeEnvironmentForOwner: async () => { throw new Error("unexpected user shell"); },
+    coreToolEnvironmentFor: () => ({}),
+    logger: pino({ enabled: false }),
+  });
+  cleanup.push(() => runtime.closeAll());
+  await expect(runtime.prepareDurableTurn(input)).rejects.toBe(failure);
+  await expect(runtime.recoverDurableTurn({ ...input, readableAttachmentPaths: [] })).rejects.toBe(failure);
+  expect(verify).toHaveBeenCalledTimes(2);
+  for (const [request] of verify.mock.calls) {
+    expect(request).toMatchObject({
+      command: process.execPath, processIdentity,
+      environment: { HOME: await realpath(workspaceManager.pathsFor(input.conversationId).home), PATH: expect.any(String) },
+    });
+    expect(request.environment).not.toHaveProperty("LINKSENSE_RUNNER_SHARED_SECRET");
+  }
+  expect(reserveProcessSlot).not.toHaveBeenCalled();
+  expect(runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId)).toBeNull();
+  expect(runtime.size).toBe(0);
+});
+
+it("declares the complete durable Codex Plan catalog without granting write access", async ({ onTestFinished }) => {
+  const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockResolvedValue("fixture");
+  onTestFinished(() => { verify.mockRestore(); });
+  const { input, runtime } = await fixture({
+    harness: "codex",
+    coreToolEnvironmentFor: (conversationId, tokens, collaborationMode) => coreToolEnvironment({
+      conversationId, tokens, collaborationMode, knowledgeSearchTimeoutMs: 1_000,
+      endpoints: coreToolEndpoints({ conversationId, runnerOrigin: "http://127.0.0.1:1" }),
+    }),
+  });
+  await runtime.prepareDurableTurn({ ...input, collaborationMode: "plan" });
+  const environment = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
+  if (!environment) throw new Error("missing durable Plan tools");
+  const server = createCoreServiceServer(environment, { includeDefaultCatalog: true });
+  const client = new Client({ name: "durable-plan", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const names = (await client.listTools()).tools.map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["get_current_user_info", "register_artifact", "unpublish_site"]));
+    expect(names).not.toContain("request_user_form");
+    await expect(client.callTool({ name: "unpublish_site", arguments: {} })).rejects.toThrow("unavailable");
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "fileService", environment.LINKSENSE_FILE_SERVICE_TOKEN ?? "")).toBeNull();
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", environment.LINKSENSE_WEB_SITE_TOKEN ?? "")).toBeNull();
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "currentUser", environment.LINKSENSE_CURRENT_USER_TOKEN ?? ""))
+      .toMatchObject({ turnId: input.projectionTurnId, collaborationMode: "plan" });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+it.each(["codex", "pi", "claude", "ai-sdk"] as const)(
+  "enforces %s public-site permissions when preparing and recovering durable MCP grants",
+  async harness => {
+    const verify = vi.spyOn(codexVersion, "assertCodexRuntimeVersion").mockResolvedValue("fixture");
+    cleanup.push(async () => { verify.mockRestore(); });
+    let siteToken = "";
+    let currentMode: "default" | "plan" = "default";
+    const { input, runtime } = await fixture({
+      harness,
+      coreToolEnvironmentFor: (_conversationId, tokens, mode) => {
+        if (mode === currentMode) siteToken = tokens.webSite;
+        return {
+          LINKSENSE_CURRENT_USER_TOKEN: tokens.currentUser,
+          LINKSENSE_WEB_SITE_ENDPOINT: "http://mcp/site",
+          LINKSENSE_WEB_SITE_TOKEN: tokens.webSite,
+        };
+      },
+    });
+    const { conversationId, projectionTurnId } = input;
+    for (const collaborationMode of ["default", "plan"] as const) {
+      currentMode = collaborationMode;
+      const turn = { ...input, collaborationMode };
+      const canPublish = harness === "codex" && collaborationMode === "default";
+      const checkGrant = () => {
+        const environment = runtime.durableCoreToolEnvironment(conversationId, projectionTurnId);
+        expect(environment?.LINKSENSE_CURRENT_USER_TOKEN).toBeTruthy();
+        expect(siteToken).toBeTruthy();
+        const authorization = runtime.authorizeCoreToolTurn(conversationId, "webSite", siteToken);
+        if (canPublish) {
+          expect(environment).toMatchObject({
+            LINKSENSE_WEB_SITE_ENDPOINT: "http://mcp/site",
+            LINKSENSE_WEB_SITE_TOKEN: siteToken,
+          });
+          expect(authorization).toMatchObject({ turnId: projectionTurnId, collaborationMode });
+        } else if (harness === "codex") {
+          expect(environment?.LINKSENSE_WEB_SITE_TOKEN).not.toBe(siteToken);
+          expect(authorization).toBeNull();
+        } else {
+          expect(environment).not.toHaveProperty("LINKSENSE_WEB_SITE_ENDPOINT");
+          expect(environment).not.toHaveProperty("LINKSENSE_WEB_SITE_TOKEN");
+          expect(authorization).toBeNull();
+        }
+      };
+      const prepared = await runtime.prepareDurableTurn(turn);
+      checkGrant();
+      const previous = siteToken;
+      await runtime.recoverDurableTurn({ ...turn, readableAttachmentPaths: prepared.readableAttachmentPaths });
+      checkGrant();
+      expect(siteToken).not.toBe(previous);
+      expect(runtime.authorizeCoreToolTurn(conversationId, "webSite", previous)).toBeNull();
+      await runtime.releaseDurableTurn(conversationId, projectionTurnId);
+      expect(runtime.authorizeCoreToolTurn(conversationId, "webSite", siteToken)).toBeNull();
+    }
+    expect(verify).toHaveBeenCalledTimes(harness === "codex" ? 4 : 0);
+  },
+);
+
+it("prepares durable turns with scoped core-tool credentials and releases them", async () => {
+  const seen: { mode: string; token: string | undefined }[] = [];
+  const { runtime, input, workspaceManager } = await fixture({
+    coreToolEnvironmentFor: (conversationId, tokens, mode) => {
+      seen.push({ mode, token: tokens.currentUser });
+      return {
+        LINKSENSE_CONVERSATION_ID: conversationId,
+        LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+        LINKSENSE_CURRENT_USER_TOKEN: tokens.currentUser,
+        UNLISTED_WRITE_ENDPOINT: "http://mcp/write",
+      };
+    },
+  });
+  const prepared = await runtime.prepareDurableTurn({ ...input, collaborationMode: "default" });
+  expect(prepared.workspacePath).toBe("workspace");
+  expect(prepared.workspaceDirectory).toBe(await realpath(workspaceManager.pathsFor(input.conversationId).workspace));
+  expect(prepared.promptText).toContain("Test prompt");
+  expect(runtime.size).toBe(1);
+  const environment = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
+  expect(seen[0]).toMatchObject({ mode: "default", token: expect.any(String) });
+  expect(environment).toMatchObject({
+    LINKSENSE_CONVERSATION_ID: input.conversationId,
+    LINKSENSE_COLLABORATION_MODE: "default",
+    LINKSENSE_CORE_TOOL_PROFILE: "harness",
+    LINKSENSE_CORE_TOOL_WORKSPACE_PATH: "workspace",
+    LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+  });
+  expect(environment).toHaveProperty("LINKSENSE_CURRENT_USER_TOKEN");
+  await expect(runtime.releaseDurableTurn(input.conversationId, input.projectionTurnId)).resolves.toBe(true);
+  expect(runtime.size).toBe(0);
+  expect(runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId)).toBeNull();
+
+  const plannedTurnId = randomUUID();
+  await runtime.prepareDurableTurn({
+    ...input,
+    projectionTurnId: plannedTurnId,
+    collaborationMode: "plan",
+  });
+  const planEnvironment = runtime.durableCoreToolEnvironment(input.conversationId, plannedTurnId);
+  expect(planEnvironment).toMatchObject({
+    LINKSENSE_COLLABORATION_MODE: "plan",
+    LINKSENSE_CORE_TOOL_PROFILE: "harness",
+    LINKSENSE_CURRENT_USER_ENDPOINT: "http://mcp/current-user",
+  });
+  expect(planEnvironment).not.toHaveProperty("UNLISTED_WRITE_ENDPOINT");
+  expect(seen[1]).toMatchObject({ mode: "plan", token: expect.any(String) });
+  await expect(runtime.releaseDurableTurn(input.conversationId, plannedTurnId)).resolves.toBe(true);
+});
+
+it("shares a one-turn limit between concurrent durable preparations and releases each reservation once", async () => {
+  const releaseProcessSlot = vi.fn(async () => undefined);
+  const reserveProcessSlot = vi.fn(async () => releaseProcessSlot);
+  const { runtime, input, workspaceManager } = await fixture({ processLimit: 2, reserveProcessSlot });
+  const secondConversationId = randomUUID();
+  workspaceManager.bindOwner(secondConversationId, input.ownerId);
+  const second = {
+    ...input,
+    conversationId: secondConversationId,
+    projectionTurnId: randomUUID(),
+    expectedRuntimeGeneration: (await workspaceManager.ensureConversation(secondConversationId)).runtimeGeneration,
+  };
+  const results = await Promise.allSettled([
+    runtime.prepareDurableTurn(input),
+    runtime.prepareDurableTurn(second),
+  ]);
+  expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+  const active = results[0].status === "fulfilled" ? input : second;
+  const waiting = active === input ? second : input;
+  await runtime.prepareDurableTurn(active);
+  expect(reserveProcessSlot).toHaveBeenCalledExactlyOnceWith(1);
+  expect(releaseProcessSlot).not.toHaveBeenCalled();
+
+  await expect(runtime.releaseDurableTurn(active.conversationId, active.projectionTurnId)).resolves.toBe(true);
+  expect(releaseProcessSlot).toHaveBeenCalledOnce();
+  await runtime.prepareDurableTurn(waiting);
+  await runtime.closeAll();
+  expect(reserveProcessSlot).toHaveBeenCalledTimes(2);
+  expect(releaseProcessSlot).toHaveBeenCalledTimes(2);
+  expect(runtime.size).toBe(0);
+});
+
+it("recovers the persisted workspace and fresh Plan tool authorization on a replacement Worker", async () => {
+  const workspacePath = `projects/${randomUUID()}`;
+  const releaseProcessSlot = vi.fn(async () => undefined);
+  const reserveProcessSlot = vi.fn(async () => releaseProcessSlot);
+  const { runtime, input, workspaceManager, children, root, createRuntime } = await fixture({
+    workspacePath,
+    reserveProcessSlot,
+    coreToolEnvironmentFor: (_conversationId, tokens) => ({
+      LINKSENSE_CURRENT_USER_TOKEN: tokens.currentUser,
+      UNLISTED_WRITE_ENDPOINT: "http://mcp/write",
+    }),
+  });
+  const plan = { ...input, collaborationMode: "plan" as const, readableAttachmentPaths: [] };
+  await runtime.prepareDurableTurn(plan, workspacePath);
+  const originalToken = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId)?.LINKSENSE_CURRENT_USER_TOKEN;
+  expect(originalToken).toEqual(expect.any(String));
+  await runtime.closeAll();
+
+  const replacement = createRuntime(new WorkspaceManager(root));
+  await expect(replacement.recoverDurableTurn({ ...plan, expectedRuntimeGeneration: randomUUID() }, workspacePath))
+    .rejects.toBeInstanceOf(StartOperationRuntimeGenerationMismatchError);
+  await expect(replacement.recoverDurableTurn(plan, "workspace"))
+    .rejects.toBeInstanceOf(StartOperationIdempotencyConflictError);
+  const workspaceDirectory = workspaceManager.pathsFor(input.conversationId).workspace;
+  await rename(workspaceDirectory, `${workspaceDirectory}.backup`);
+  await expect(replacement.recoverDurableTurn(plan, workspacePath)).rejects.toMatchObject({ code: "ENOENT" });
+  await rename(`${workspaceDirectory}.backup`, workspaceDirectory);
+  expect(reserveProcessSlot).toHaveBeenCalledOnce();
+  await expect(replacement.recoverDurableTurn(plan, workspacePath)).resolves.toEqual({
+    workspacePath,
+    workspaceDirectory: await realpath(workspaceDirectory),
+  });
+  const environment = replacement.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
+  expect(environment).toMatchObject({
+    LINKSENSE_COLLABORATION_MODE: "plan",
+    LINKSENSE_CORE_TOOL_WORKSPACE_PATH: workspacePath,
+    LINKSENSE_CURRENT_USER_TOKEN: expect.any(String),
+  });
+  expect(environment?.LINKSENSE_CURRENT_USER_TOKEN).not.toBe(originalToken);
+  expect(environment).not.toHaveProperty("UNLISTED_WRITE_ENDPOINT");
+  expect(children).toHaveLength(0);
+  expect(reserveProcessSlot).toHaveBeenCalledTimes(2);
+  await replacement.closeAll();
+  expect(releaseProcessSlot).toHaveBeenCalledTimes(2);
+});
+
 it("keeps the per-turn token comparison constant-time", () => {
   expect(coreToolTokenMatches("token-a", "token-a")).toBe(true);
   expect(coreToolTokenMatches("token-a", "token-b")).toBe(false);
@@ -1137,8 +1418,10 @@ it("keeps the per-turn token comparison constant-time", () => {
 async function fixture(options: {
   workspacePath?: string;
   harness?: AiHarnessKind;
+  processLimit?: number;
   coreMcpServer?: { command: string; args: string[] };
   coreToolEnvironmentFor?: (conversationId: string, tokens: CoreToolTokens, mode: "default" | "plan") => Record<string, string>;
+  reserveProcessSlot?: (limit: number) => Promise<() => Promise<void>>;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "linksense-test-harness-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -1173,15 +1456,17 @@ async function fixture(options: {
     },
   };
   const modelGateway = createModelGatewayMock();
-  const createRuntime = () => {
+  const createRuntime = (manager = workspaceManager) => {
     const runtime = new HarnessRuntime({
-      harness: options.harness ?? "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: 1, workspaceManager, modelGateway, eventSink: sink,
+      harness: options.harness ?? "pi", dshBootstrapDirectory: "/opt/linksense/dsh", processLimit: options.processLimit ?? 1, workspaceManager: manager, modelGateway, eventSink: sink,
+      codexBin: process.execPath,
       runtimeEnvironmentForOwner: async () => ({ PATH: "/usr/bin:/bin" }),
       logger: pino({ enabled: false }),
       ...(options.coreMcpServer ? { coreMcpServer: options.coreMcpServer } : {}),
       ...(options.coreToolEnvironmentFor
         ? { coreToolEnvironmentFor: options.coreToolEnvironmentFor }
         : {}),
+      ...(options.reserveProcessSlot ? { reserveProcessSlot: options.reserveProcessSlot } : {}),
       spawnChild: (_harness, home, signal) => {
         const child = createChild(home, signal);
         children.push(child);
@@ -1192,7 +1477,7 @@ async function fixture(options: {
     return runtime;
   };
   const runtime = createRuntime();
-  return { input, operations, outbox, runtime, children, sink, modelGateway, workspaceManager, createRuntime };
+  return { input, operations, outbox, runtime, children, sink, modelGateway, workspaceManager, root, createRuntime };
 }
 
 async function createProbeRuntime(

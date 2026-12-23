@@ -1,6 +1,6 @@
 import { runtimeEnvironmentPath } from "@linksense/shared"
 import { AGENT_RUNTIME_VERSION } from "@linksense/ai-adapter/versions"
-import { agentMount } from "../agent-package-mount.js"
+import { agentMount, dockerWorkerCodexBin } from "../agent-package-mount.js"
 import { agentPackageSubpath } from "./agent-packages.js"
 import { chmod, chown, lstat, mkdir, realpath, rm } from "node:fs/promises"
 import path from "node:path"
@@ -699,9 +699,7 @@ export function buildWorkerContainerSpec(
       LINKSENSE_MANAGED_BROWSER_ENABLED: String(
         config.LINKSENSE_MANAGED_BROWSER_ENABLED,
       ),
-      CODEX_BIN: packages || config.CODEX_BIN === "codex"
-        ? agentMount + "/codex/bin/codex"
-        : config.CODEX_BIN,
+      CODEX_BIN: dockerWorkerCodexBin(config),
       ...(packages ? {
         LINKSENSE_AGENT_PACKAGES: "true",
         LINKSENSE_DSH_BOOTSTRAP_DIR: agentMount + "/dsh",

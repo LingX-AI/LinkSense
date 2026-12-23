@@ -11,6 +11,7 @@ import { createLogger } from "./lib/logger.js"
 import { aiHarnessKindSchema, linksenseRuntimeIdentity } from "@linksense/shared"
 
 import type { CoreToolTurnAuthorizer } from "./core-tool-authorization.js"
+import { dockerWorkerCodexBin } from "./agent-package-mount.js"
 import { prepareManagedBrowserPolicy } from "./browser/policy.js"
 import { cleanupManagedBrowserSession } from "./browser/session-cleanup.js"
 import { loadCodexTemplateFeatureOverrides } from "./codex/template-features.js"
@@ -120,9 +121,102 @@ async function startController(config: RunnerConfig): Promise<void> {
     runtime ? runtime.restore().then(() => workers.initialize()) : workers.initialize(),
   ])
   workers.startIdleReaper()
-  const server = buildControllerServer(config, workers, runtime)
+  const sharedSecret = config.LINKSENSE_RUNNER_SHARED_SECRET
+  const supervisorEnv = {
+    ...process.env,
+    ...(config.WORKFLOW_POSTGRES_URL
+      ? { WORKFLOW_POSTGRES_URL: config.WORKFLOW_POSTGRES_URL }
+      : {}),
+    ...(config.WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+      ? { WORKFLOW_POSTGRES_ENCRYPTION_KEYS: config.WORKFLOW_POSTGRES_ENCRYPTION_KEYS }
+      : {}),
+    ...(config.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
+      ? { LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: config.LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID }
+      : {}),
+  }
+  const supervisorConfigured = Boolean(
+    supervisorEnv.WORKFLOW_POSTGRES_URL?.trim() ||
+      supervisorEnv.WORKFLOW_POSTGRES_ENCRYPTION_KEYS?.trim(),
+  )
+  let supervisor: import("./controller/harness-supervisor.js").HarnessSupervisor | undefined
+  let durableHarness: import("./controller/server.js").DurableHarnessControllerHealth = {
+    status: supervisorConfigured ? "unavailable" : "disabled",
+  }
+  let supervisorStopped = false
+  let supervisorStarting = false
+  let supervisorRetryTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleSupervisorRetry = () => {
+    if (supervisorStopped || supervisorRetryTimer) return
+    supervisorRetryTimer = setTimeout(() => {
+      supervisorRetryTimer = undefined
+      void initializeSupervisor()
+    }, 5_000)
+    supervisorRetryTimer.unref?.()
+  }
+  const initializeSupervisor = async () => {
+    if (!supervisorConfigured || supervisor || supervisorStopped || supervisorStarting) return
+    supervisorStarting = true
+    try {
+      const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] = await Promise.all([
+        import("./controller/harness-supervisor.js"),
+        import("./harness/binding-client.js"),
+      ])
+      const worldSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
+      if (!worldSettings) return
+      const created = await HarnessSupervisor.create({
+        logger,
+        bindingClient: new HarnessBindingHttpClient({
+          apiBaseUrl: config.LINKSENSE_API_INTERNAL_URL,
+          sharedSecret,
+        }),
+        openWorkerEndpoint: (ownerId, serviceSessionId) =>
+          workers.openWorkerEndpoint(ownerId, serviceSessionId),
+        sharedSecret,
+        worldSettings,
+      })
+      if (supervisorStopped) {
+        await created.close()
+        return
+      }
+      supervisor = created
+      durableHarness = {
+        status: "ready",
+        deploymentId: created.deploymentId,
+        agentIds: created.registeredAgentIds(),
+      }
+    } catch (error) {
+      logger.error(
+        {
+          errorClass: error instanceof Error ? error.name : "unknown",
+        },
+        "durable harness supervisor unavailable; keeping existing execution path",
+      )
+      durableHarness = { status: "unavailable" }
+      scheduleSupervisorRetry()
+    } finally {
+      supervisorStarting = false
+    }
+  }
+  if (supervisorConfigured) {
+    // The SDK reads CODEX_BIN here but launches it on the Worker with a different PATH.
+    if (config.LINKSENSE_WORKER_PROVIDER === "docker") process.env.CODEX_BIN = dockerWorkerCodexBin(config)
+    void initializeSupervisor()
+  }
+  const server = buildControllerServer(
+    config,
+    workers,
+    runtime,
+    () => durableHarness,
+    {
+      getSupervisor: () => (durableHarness.status === "ready" ? supervisor : undefined),
+      logger,
+    },
+  )
   installSignalHandlers(logger, async () => {
+    supervisorStopped = true
+    if (supervisorRetryTimer) clearTimeout(supervisorRetryTimer)
     await server.close()
+    await supervisor?.close()
     await packages?.close()
     await runtime?.close()
     await workers.shutdown(config.LINKSENSE_REMOVE_WORKERS_ON_SHUTDOWN)
@@ -457,6 +551,12 @@ async function startExecutionRunner(config: RunnerConfig): Promise<void> {
       : 0,
     eventSink,
     Object.fromEntries(harnessEntries),
+    modelGateway,
+    {
+      ...(isWorker && !isHostWorker ? { processIdentity: containerTaskProcessIdentity } : {}),
+      runtimeEnvironmentForOwner: async (ownerId) =>
+        (await ensureUserRuntime(ownerId)).environment,
+    },
   )
   installSignalHandlers(logger, async () => {
     // Trigger native cancellation immediately, including blocked HTTP starts.

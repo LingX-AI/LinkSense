@@ -75,7 +75,7 @@ import {
   resolveChildPath,
   syncDirectory,
 } from "../workspace/filesystem.js";
-import { assertTaskDirectoryParents, type ConversationPaths, type WorkspaceManager } from "../workspace/workspace-manager.js";
+import { assertTaskDirectoryParents, WorkspaceBoundaryError, type ConversationPaths, type WorkspaceManager } from "../workspace/workspace-manager.js";
 import { harnessPlanEnvironment, harnessPlanServices } from "./plan-tools.js";
 import {
   completedHarnessPlan,
@@ -97,7 +97,7 @@ const childTurnTimeoutMs = 180_000;
 const childCancellationGraceMs = 2_000;
 const probeChildReapTimeoutMs = childCancellationGraceMs + 3_000;
 
-type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
+export type HarnessStartInput = SealStartOperationInput & HarnessTaskMode & Pick<
   StartTurnInput, "appServerProcessLimit" | "model" | "modelProvider" | "reasoningEffort" | "operationKind"
 > & {
   text: string;
@@ -267,18 +267,36 @@ export class HarnessSkillUnavailableError extends Error {}
 
 // Alternative harnesses treat every readable path as an allowed root. Only authorize individual
 // files at their declared location, never a directory or symlink target.
-async function validateHarnessAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
-  for (const attachment of attachments) {
+async function validateHarnessAttachments(home: string, attachmentPaths: readonly string[]): Promise<void> {
+  for (const attachment of attachmentPaths) {
     try {
-      const target = resolveChildPath(home, attachment.homeRelativePath);
+      const target = resolveChildPath(home, attachment);
       await assertTaskDirectoryParents(home, target);
-      if (!(await lstat(target)).isFile()) throw new Error("Expected a regular file");
+      const info = await lstat(target);
+      if (!info.isFile() || info.nlink !== 1) throw new Error("Expected an unlinked regular file");
     } catch {
       // Do not expose paths or filesystem errors from another project.
       throw new HarnessAttachmentBoundaryError("Invalid planning attachment");
     }
   }
 }
+
+type DurableTurnInput = SealStartOperationInput & Pick<HarnessStartInput, "collaborationMode" | "appServerProcessLimit">;
+
+type DurableTurnWorkspace = {
+  workspacePath: string;
+  workspaceDirectory: string;
+};
+
+type DurableTurnAuthorization = {
+  turnId: string;
+  runtimeGeneration: string;
+  workspacePath: string;
+  collaborationMode: StartTurnInput["collaborationMode"];
+  coreToolTokens: CoreToolTokens;
+  active: boolean;
+  releaseProcessSlot: () => Promise<void>;
+};
 
 type ActiveTurn = {
   turnId: string;
@@ -327,6 +345,7 @@ type HarnessRuntimeOptions = {
 /** One Worker owns execution for its scope; durable start records survive that Worker. */
 export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private readonly active = new Map<string, ActiveTurn>();
+  private readonly durableTurns = new Map<string, DurableTurnAuthorization>();
   private readonly conversationModes = new Map<string, StartTurnInput["collaborationMode"]>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly operations: StartOperationStore;
@@ -342,14 +361,20 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   }
 
   get size(): number {
-    return this.active.size;
+    return this.active.size + this.durableTurns.size;
   }
 
   activeDefaultCoreToolTurnIds(conversationId: string): ReadonlySet<string> {
+    const ids = new Set<string>();
     const run = this.active.get(conversationId);
-    return run?.coreToolTokens && run.collaborationMode === "default" && !run.finishing && !run.cancellation.signal.aborted
-      ? new Set([run.turnId])
-      : new Set();
+    if (run?.coreToolTokens && run.collaborationMode === "default" && !run.finishing && !run.cancellation.signal.aborted) {
+      ids.add(run.turnId);
+    }
+    const durable = this.durableTurns.get(conversationId);
+    if (durable?.active && durable.collaborationMode === "default") {
+      ids.add(durable.turnId);
+    }
+    return ids;
   }
 
   authorizeCoreToolTurn(
@@ -357,15 +382,185 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     service: CoreToolService,
     token: string,
   ): AuthorizedCoreToolTurn | null {
+    if (service === "webSite" && !aiHarnessCapabilities(this.options.harness).tasks.publicSite) return null;
     const run = this.active.get(conversationId);
     // Tool calls are refused once the turn starts finishing so a late request
     // cannot attach results to a turn that already completed.
-    if (!run?.coreToolTokens || run.finishing || run.cancellation.signal.aborted) return null;
-    if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
-    if (service === "webSite" && !aiHarnessCapabilities(this.options.harness).tasks.publicSite) return null;
-    return coreToolTokenMatches(run.coreToolTokens[service], token)
-      ? { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode }
-      : null;
+    if (run?.coreToolTokens && !run.finishing && !run.cancellation.signal.aborted) {
+      if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
+      if (coreToolTokenMatches(run.coreToolTokens[service], token)) {
+        return { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode };
+      }
+    }
+    const durable = this.durableTurns.get(conversationId);
+    if (durable?.active) {
+      if (durable.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
+      if (coreToolTokenMatches(durable.coreToolTokens[service], token)) {
+        return { turnId: durable.turnId, runtimeGeneration: durable.runtimeGeneration, nativeTurnId: null, collaborationMode: durable.collaborationMode };
+      }
+    }
+    return null;
+  }
+
+  async prepareDurableTurn(input: HarnessStartInput, expectedWorkspacePath?: string): Promise<DurableTurnWorkspace & {
+    promptText: string;
+    promptInitialText: string;
+    readableAttachmentPaths: string[];
+  }> {
+    return this.withLock(input.conversationId, async () => {
+      const paths = await this.durableWorkspace(input, expectedWorkspacePath);
+      if (input.attachments) {
+        await validateHarnessAttachments(paths.home, input.attachments.map(item => item.homeRelativePath));
+      }
+      const prompt = await prepareHarnessPrompt(input, paths);
+      if (prompt.initialText.length > maxHarnessTextCharacters) {
+        throw new HarnessPromptTooLargeError("Harness text is too large");
+      }
+      const workspacePath = relative(paths.home, paths.workspace);
+      await this.reserveDurableTurn(input, workspacePath);
+      return {
+        promptText: prompt.text,
+        promptInitialText: prompt.initialText,
+        readableAttachmentPaths: prompt.readableAttachmentPaths,
+        workspacePath,
+        workspaceDirectory: paths.workspace,
+      };
+    });
+  }
+
+  async recoverDurableTurn(
+    input: DurableTurnInput & { readableAttachmentPaths: readonly string[] },
+    expectedWorkspacePath?: string,
+  ): Promise<DurableTurnWorkspace> {
+    return this.withLock(input.conversationId, async () => {
+      const paths = await this.durableWorkspace(input, expectedWorkspacePath);
+      await validateHarnessAttachments(paths.home, input.readableAttachmentPaths);
+      if (!this.options.coreToolEnvironmentFor) throw new ConversationRuntimeActiveError();
+      const workspacePath = relative(paths.home, paths.workspace);
+      await this.reserveDurableTurn(input, workspacePath, true);
+      return { workspacePath, workspaceDirectory: paths.workspace };
+    });
+  }
+
+  private async durableWorkspace(input: DurableTurnInput, expectedWorkspacePath?: string): Promise<ConversationPaths> {
+    await this.assertRuntime(input);
+    const workspaceManager = this.options.workspaceManager;
+    await workspaceManager.restoreWorkspaceBinding(input.conversationId);
+    const paths = workspaceManager.pathsFor(input.conversationId);
+    if (expectedWorkspacePath !== undefined && relative(paths.home, paths.workspace) !== expectedWorkspacePath) {
+      throw new StartOperationIdempotencyConflictError();
+    }
+    await assertTaskDirectoryParents(paths.home, paths.workspace);
+    if (!(await lstat(paths.workspace)).isDirectory()) throw new WorkspaceBoundaryError("durable workspace directory is unavailable");
+    // The Controller has a separate mount namespace. Only the Worker can
+    // resolve the owner's root and return canonical paths for its sandbox.
+    const home = await realpath(paths.home);
+    // Durable sessions launch over the sandbox channel and bypass spawnHarnessChild.
+    if (this.options.harness === "codex") {
+      await verifiedCodexCommand(this.options.codexBin, home, this.options.processIdentity);
+    }
+    return { ...paths, home, workspace: resolveChildPath(home, relative(paths.home, paths.workspace)) };
+  }
+
+  private async reserveDurableTurn(input: DurableTurnInput, workspacePath: string, refreshCoreTools = false): Promise<void> {
+    const { conversationId, projectionTurnId, expectedRuntimeGeneration } = input;
+    const collaborationMode = input.collaborationMode ?? "default";
+    const existing = this.durableTurns.get(conversationId);
+    if (!this.accepting || this.active.has(conversationId) || (existing && existing.turnId !== projectionTurnId)) {
+      throw new ConversationRuntimeActiveError();
+    }
+    if (existing) {
+      if (existing.runtimeGeneration !== expectedRuntimeGeneration) throw new StartOperationRuntimeGenerationMismatchError();
+      if (existing.collaborationMode !== collaborationMode || existing.workspacePath !== workspacePath) {
+        throw new StartOperationIdempotencyConflictError();
+      }
+      if (refreshCoreTools) existing.coreToolTokens = issueCoreToolTokens();
+      return;
+    }
+    const limit = Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit);
+    if (this.size >= limit) throw new ConversationRuntimeActiveError();
+
+    const coreToolTokens = issueCoreToolTokens();
+    const reservation = this.options.reserveProcessSlot?.(limit) ?? Promise.resolve(undefined);
+    let release: Promise<void> | undefined;
+    const turn: DurableTurnAuthorization = {
+      turnId: projectionTurnId,
+      runtimeGeneration: expectedRuntimeGeneration,
+      workspacePath,
+      collaborationMode,
+      coreToolTokens,
+      active: false,
+      releaseProcessSlot: () => release ??= reservation.then((releaseSlot) => releaseSlot?.(), () => undefined),
+    };
+    this.durableTurns.set(conversationId, turn);
+    try {
+      await reservation;
+      if (!this.accepting) throw new ConversationRuntimeActiveError();
+      turn.active = true;
+    } catch (error) {
+      try {
+        await turn.releaseProcessSlot();
+      } finally {
+        this.durableTurns.delete(conversationId);
+      }
+      throw error;
+    }
+  }
+
+  private scopedCoreToolEnvironment(
+    conversationId: string,
+    tokens: CoreToolTokens,
+    mode: StartTurnInput["collaborationMode"],
+  ): Record<string, string> | undefined {
+    const { harness, coreToolEnvironmentFor } = this.options;
+    if (!coreToolEnvironmentFor) return undefined;
+    const environment = coreToolEnvironmentFor(conversationId, tokens, mode);
+    if (mode === "plan") {
+      const plan = harnessPlanEnvironment(environment);
+      if (harness !== "codex") return plan;
+      // Codex snapshots declarations at thread creation. The default catalog
+      // requires complete settings, but its tokens are never registered.
+      return {
+        ...coreToolEnvironmentFor(conversationId, issueCoreToolTokens(), "default"),
+        LINKSENSE_CORE_TOOL_CATALOG: "default",
+        ...plan,
+      };
+    }
+    if (!aiHarnessCapabilities(harness).tasks.publicSite) {
+      delete environment.LINKSENSE_WEB_SITE_ENDPOINT;
+      delete environment.LINKSENSE_WEB_SITE_TOKEN;
+    }
+    return environment;
+  }
+
+  durableCoreToolEnvironment(
+    conversationId: string,
+    projectionTurnId: string,
+  ): Record<string, string> | null {
+    const turn = this.durableTurns.get(conversationId);
+    if (!turn?.active || turn.turnId !== projectionTurnId) return null;
+    const environment = this.scopedCoreToolEnvironment(conversationId, turn.coreToolTokens, turn.collaborationMode);
+    if (!environment) return null;
+    return {
+      ...environment,
+      LINKSENSE_COLLABORATION_MODE: turn.collaborationMode,
+      LINKSENSE_CORE_TOOL_PROFILE: "harness",
+      LINKSENSE_CORE_TOOL_WORKSPACE_PATH: turn.workspacePath,
+    };
+  }
+
+  releaseDurableTurn(conversationId: string, projectionTurnId?: string): Promise<boolean> {
+    return this.withLock(conversationId, async () => {
+      const turn = this.durableTurns.get(conversationId);
+      if (!turn || (projectionTurnId !== undefined && turn.turnId !== projectionTurnId)) return false;
+      turn.active = false;
+      try {
+        await turn.releaseProcessSlot();
+      } finally {
+        this.durableTurns.delete(conversationId);
+      }
+      return true;
+    });
   }
 
   async browserPanel(
@@ -426,14 +621,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         throw new StartOperationRuntimeGenerationMismatchError();
       }
       if ((input.collaborationMode === "plan" || harness === "claude") && input.attachments) {
-        await validateHarnessAttachments(paths.home, input.attachments);
+        await validateHarnessAttachments(paths.home, input.attachments.map(item => item.homeRelativePath));
       }
       const prompt = compact ? null : await prepareHarnessPrompt(input, paths);
       if (prompt && prompt.initialText.length > maxHarnessTextCharacters) {
         throw new HarnessPromptTooLargeError("Harness text is too large");
       }
       const limit = Math.min(this.options.processLimit, input.appServerProcessLimit ?? this.options.processLimit);
-      if (!this.accepting || this.active.has(conversationId) || this.size >= limit) {
+      if (!this.accepting || this.active.has(conversationId) || this.durableTurns.has(conversationId) || this.size >= limit) {
         throw new ConversationRuntimeActiveError();
       }
 
@@ -649,7 +844,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
 
   withIdleConversation<T>(conversationId: string, action: () => Promise<T>): Promise<T> {
     return this.withLock(conversationId, async () => {
-      if (this.active.has(conversationId)) throw new ConversationRuntimeActiveError();
+      if (this.active.has(conversationId) || this.durableTurns.has(conversationId)) throw new ConversationRuntimeActiveError();
       try {
         return await action();
       } finally {
@@ -664,7 +859,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     for (const run of runs) {
       if (!run.finishing) run.cancellation.abort();
     }
-    await Promise.all(runs.map(({ done }) => done));
+    await Promise.all([
+      ...runs.map(({ done }) => done),
+      ...[...this.durableTurns.keys()].map((conversationId) => this.releaseDurableTurn(conversationId)),
+    ]);
     this.conversationModes.clear();
   }
 
@@ -768,22 +966,14 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       signal.throwIfAborted();
       // The core MCP server receives this turn's endpoints and tokens; the
       // runtime authorizes its requests against this same active turn.
-      const { coreMcpServer, coreToolEnvironmentFor } = this.options;
-      const environment = run.coreToolTokens && coreToolEnvironmentFor?.(conversationId, run.coreToolTokens, run.collaborationMode);
-      if (environment && !aiHarnessCapabilities(harness).tasks.publicSite) {
-        delete environment.LINKSENSE_WEB_SITE_ENDPOINT;
-        delete environment.LINKSENSE_WEB_SITE_TOKEN;
-      }
-      // Codex snapshots tools at thread creation. Catalog credentials are never admitted as turn tokens.
-      const catalogEnvironment = coreMcpServer && environment && planning && harness === "codex"
-        ? coreToolEnvironmentFor?.(conversationId, issueCoreToolTokens(), "default")
-        : undefined;
+      const { coreMcpServer } = this.options;
+      const environment = coreMcpServer && run.coreToolTokens &&
+        this.scopedCoreToolEnvironment(conversationId, run.coreToolTokens, run.collaborationMode);
       const coreMcpConfiguration = coreMcpServer && environment
         ? {
             ...coreMcpServer,
             env: {
-              ...(catalogEnvironment && { ...catalogEnvironment, LINKSENSE_CORE_TOOL_CATALOG: "default" }),
-              ...(planning ? harnessPlanEnvironment(environment) : environment),
+              ...environment,
               LINKSENSE_CORE_TOOL_PROFILE: "harness",
               LINKSENSE_CORE_TOOL_WORKSPACE_PATH: relative(
                 this.options.workspaceManager.pathsFor(conversationId).home, taskWorkspace,
@@ -1228,6 +1418,31 @@ export type HarnessChild = {
   closed: Promise<number | null>;
 };
 
+function harnessChildEnvironment(runtimeHome: string): NodeJS.ProcessEnv {
+  return {
+    HOME: runtimeHome,
+    ...(process.platform === "win32" ? {
+      SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
+      ProgramFiles: process.env.ProgramFiles,
+      USERPROFILE: runtimeHome, TEMP: runtimeHome, TMP: runtimeHome,
+    } : {}),
+  };
+}
+
+async function verifiedCodexCommand(
+  codexBin: string | undefined,
+  runtimeHome: string,
+  identity: ProcessIdentity | undefined,
+): Promise<string> {
+  const command = resolveCodexCommand(codexBin ?? (process.env.CODEX_BIN?.trim() || "codex"), process.env.PATH ?? "");
+  await assertCodexRuntimeVersion({
+    command,
+    environment: { ...harnessChildEnvironment(runtimeHome), PATH: bareToolPath() },
+    ...(identity ? { processIdentity: identity } : {}),
+  });
+  return command;
+}
+
 export async function spawnHarnessChild(
   harness: AiHarnessKind,
   runtimeHome: string,
@@ -1239,26 +1454,9 @@ export async function spawnHarnessChild(
 ): Promise<HarnessChild> {
   signal.throwIfAborted();
   const windows = process.platform === "win32";
-  const environment = {
-    HOME: runtimeHome,
-    ...(windows ? {
-      SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
-      ProgramFiles: process.env.ProgramFiles,
-      USERPROFILE: runtimeHome, TEMP: runtimeHome, TMP: runtimeHome,
-    } : {}),
-  };
-  // Probes, ordinary turns and public knowledge all pass through this launch gate.
-  const command = harness === "codex"
-    ? resolveCodexCommand(codexBin ?? (process.env.CODEX_BIN?.trim() || "codex"), process.env.PATH ?? "")
-    : undefined;
-  if (command) {
-    await assertCodexRuntimeVersion({
-      command,
-      environment: { ...environment, PATH: bareToolPath() },
-      ...(identity ? { processIdentity: identity } : {}),
-    });
-    signal.throwIfAborted();
-  }
+  const environment = harnessChildEnvironment(runtimeHome);
+  const command = harness === "codex" ? await verifiedCodexCommand(codexBin, runtimeHome, identity) : undefined;
+  signal.throwIfAborted();
   const development = import.meta.url.endsWith(".ts");
   const script = fileURLToPath(new URL(development ? "./child.ts" : "./child.js", import.meta.url));
   const invocation = isolatedChildInvocation(process.execPath, [

@@ -1,10 +1,9 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HarnessCapabilityUnsupportedError } from "@ai-sdk/harness";
 import type { HarnessV2 } from "@ai-sdk/harness";
-import type { ToolSet } from "@ai-sdk/provider-utils";
+import type { Context, ToolSet } from "@ai-sdk/provider-utils";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
 import { HarnessAgent, type BuiltinToolApprovalPolicy } from "@ai-sdk/harness/agent";
 import {
@@ -15,13 +14,24 @@ import { harnessSessionDataDirectoryPathV2, readWorkDirSkillsV2 } from "@ai-sdk/
 import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 import { z } from "zod";
 
+import type {
+  DurableHarnessAgent,
+  DurableHarnessSessionContextBase,
+  DurableHarnessWorld,
+} from "./durable-agent.js";
 import {
+  durableBuiltinToolApprovalPolicy,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
   type SessionInput,
 } from "./harness-v2-session.js";
-import { createWorkspaceSandbox, nativeWindowsPath } from "./workspace-sandbox.js";
+import {
+  createWorkspaceSandbox,
+  maxCodexReadableFileBytes,
+  nativeWindowsPath,
+  readBoundedSandboxFile,
+} from "./workspace-sandbox.js";
 
 export type CodexSessionInput = SessionInput & {
   instructions?: string;
@@ -44,8 +54,6 @@ const codexConfigurationSchema = sessionConfigurationSchema.extend({
   }).optional(),
 });
 
-// The official reader loads the source before it applies its line limits.
-const maxReadableFileBytes = 512 * 1024;
 const readFileInput = z.strictObject({
   path: z.string().min(1).max(4096).refine(value => !value.includes("\0")),
   startLine: z.number().int().positive().safe().optional(),
@@ -92,26 +100,7 @@ async function createCodexFileReader(
       if (!target || await realpath(target).catch(() => null) !== target) {
         throw new Error("File is unavailable in this task");
       }
-      const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const [info, current, canonical] = await Promise.all([file.stat(), lstat(target), realpath(target)]);
-        if (!info.isFile() || info.nlink !== 1 || !current.isFile() || current.nlink !== 1 ||
-          canonical !== target || info.dev !== current.dev || info.ino !== current.ino) {
-          throw new Error("File is unavailable in this task");
-        }
-        if (info.size > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        const chunks: Buffer[] = [];
-        for await (const chunk of file.createReadStream({
-          autoClose: false,
-          end: maxReadableFileBytes,
-          ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-        })) chunks.push(chunk);
-        const bytes = Buffer.concat(chunks);
-        if (bytes.length > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        return bytes.toString("utf8");
-      } finally {
-        await file.close();
-      }
+      return (await readBoundedSandboxFile(target, maxCodexReadableFileBytes, abortSignal)).toString("utf8");
     },
   };
 
@@ -125,6 +114,149 @@ async function createCodexFileReader(
       return execute(args, { ...options, experimental_sandbox: boundedSandbox });
     },
   } satisfies typeof readFile;
+}
+
+export const DURABLE_CODEX_AGENT_ID = "linksense-codex-v1";
+
+export type DurableCodexSessionContext = DurableHarnessSessionContextBase & {
+  readonly instructions?: string | undefined;
+  readonly contextWindow?: number | undefined;
+  readonly modelAutoCompactTokenLimit?: number | undefined;
+};
+
+export type DurableCodexCallOptions = { sessionId: string };
+export type DurableCodexAgent = DurableHarnessAgent;
+
+const durableCodexReadFileContextSchema = z.strictObject({
+  workspace: z.string().min(1),
+  readableAttachmentPaths: z.array(z.string().min(1)),
+});
+
+function createDurableCodexReadFileTool() {
+  const readFile = createAiSdkBuiltinTools().readFile;
+  const execute = readFile.execute;
+  if (!execute) throw new Error("Codex file reader is unavailable");
+  type Execute = NonNullable<typeof readFile.execute>;
+  return {
+    ...readFile,
+    contextSchema: durableCodexReadFileContextSchema,
+    async execute(args: Parameters<Execute>[0], options: Parameters<Execute>[1]) {
+      const { path } = readFileInput.parse(args);
+      const context = durableCodexReadFileContextSchema.parse(options.context);
+      const target = resolve(context.workspace, path);
+      if (!isWithinRoot(relative(context.workspace, target)) &&
+          !context.readableAttachmentPaths.includes(target)) {
+        throw new Error("File is unavailable in this task");
+      }
+      // Only the Worker can validate links, file identity and size on its filesystem.
+      return await execute(args, options);
+    },
+  } as unknown as typeof readFile;
+}
+
+/**
+ * Builds the stable Codex durable Agent. Model, gateway lease, approval
+ * policy, attachment fence, instructions and context-window settings are all
+ * resolved from the persisted session id for every turn.
+ */
+export function createDurableCodexAgent(options: {
+  world: DurableHarnessWorld;
+  resolveContext: (
+    sessionId: string,
+  ) => DurableCodexSessionContext | undefined | Promise<DurableCodexSessionContext | undefined>;
+}): DurableCodexAgent {
+  const requireContext = async (sessionId: string): Promise<DurableCodexSessionContext> => {
+    const context = await options.resolveContext(sessionId);
+    if (!context) throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+    return context;
+  };
+  const readFileTool = createDurableCodexReadFileTool();
+  return new HarnessAgent<HarnessV2, ToolSet, Context, never, DurableCodexCallOptions>({
+    id: DURABLE_CODEX_AGENT_ID,
+    world: options.world,
+    harness: createCodex({
+      webSearch: false,
+      codexConfig: async ({ sessionId }) => {
+        const context = await requireContext(sessionId);
+        const limit = context.modelAutoCompactTokenLimit ??
+          (context.contextWindow === undefined
+            ? undefined
+            : modelAutoCompactTokenLimitFor(context.contextWindow));
+        return {
+          ...(context.contextWindow === undefined
+            ? {}
+            : { model_context_window: context.contextWindow }),
+          ...(limit === undefined
+            ? {}
+            : {
+                model_auto_compact_token_limit: limit,
+                model_auto_compact_token_limit_scope: "total",
+              }),
+        };
+      },
+    }),
+    getSandboxSession: async ({ sandboxId }) =>
+      (await requireContext(sandboxId)).getSandbox(sandboxId),
+    callOptionsSchema: z.object({ sessionId: z.uuid() }),
+    auth: async ({ sessionId }) => {
+      const context = await requireContext(sessionId);
+      return {
+        mode: "direct" as const,
+        provider: "openai",
+        env: {
+          OPENAI_BASE_URL: context.gatewayBaseUrl,
+          OPENAI_API_KEY: context.gatewayToken,
+        },
+      };
+    },
+    prepareCall: async ({ options, ...rest }) => {
+      const context = await requireContext(options.sessionId);
+      if (context.reasoningEffort === "ultra") {
+        throw unsupported("Codex does not support the ultra reasoning level");
+      }
+      const planning = context.collaborationMode === "plan";
+      if (planning && context.goal) {
+        throw unsupported("A Codex planning turn cannot execute a goal");
+      }
+      const approvalPolicy = context.approvalPolicy ??
+        await durableBuiltinToolApprovalPolicy({
+          planning,
+          readableAttachmentPaths: context.readableAttachmentPaths,
+          denied: context.disableBuiltinTools,
+          codex: true,
+        });
+      const sandbox = await context.getSandbox(context.sandboxId ?? "");
+      const defaultWorkDir =
+        sandbox !== null && typeof sandbox === "object" && "defaultWorkingDirectory" in sandbox &&
+        typeof (sandbox as { defaultWorkingDirectory?: unknown }).defaultWorkingDirectory === "string"
+          ? (sandbox as { defaultWorkingDirectory: string }).defaultWorkingDirectory
+          : ".";
+      const workspace = context.workspace ?? defaultWorkDir;
+      const activeTools = context.disableBuiltinTools
+        ? []
+        : planning
+          ? ["readFile"]
+          : ["shell", "apply_patch", "askUserQuestions", "readFile"];
+      return {
+        ...rest,
+        model: context.model,
+        reasoning: context.reasoningEffort,
+        ...(context.instructions === undefined ? {} : { instructions: context.instructions }),
+        activeTools: activeTools as never,
+        toolsContext: {
+          readFile: {
+            workspace,
+            readableAttachmentPaths: [...(context.readableAttachmentPaths ?? [])],
+          },
+        },
+        builtinToolApprovalPolicy: approvalPolicy,
+        ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+      };
+    },
+    tools: { readFile: readFileTool },
+    builtinToolApprovalPolicy: { status: "denied" },
+    sandboxConfig: { workDir: "." },
+  });
 }
 
 export async function openCodexSession(

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { createHash, verify, type KeyObject } from "node:crypto"
+import { createHash, randomUUID, verify, type KeyObject } from "node:crypto"
 import { constants } from "node:fs"
 import { access, chmod, lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -10,7 +10,7 @@ import {
 } from "@linksense/shared"
 import { PACKAGED_AGENT_KINDS } from "@linksense/ai-adapter/versions"
 import { z } from "zod"
-import { readPrivateRegularFile } from "../workspace/filesystem.js"
+import { IdentityOwnedFileBoundaryError, readPrivateRegularFile } from "../workspace/filesystem.js"
 import { IncompatibleRuntime, InvalidRuntimeSignature } from "./agent-runtime-images.js"
 import { isNodeError, safeChildPath } from "./worker-provider-utils.js"
 
@@ -120,7 +120,7 @@ async function readAsset(
 async function assertEntry(directory: string, kind: PackagedAiHarness): Promise<void> {
   const entry = await realpath(path.join(directory, entries[kind]))
   if (!entry.startsWith(await realpath(directory) + path.sep) || !(await lstat(entry)).isFile()) {
-    throw new Error("Agent package entry is invalid")
+    throw new IncompatibleRuntime("Agent package entry is invalid")
   }
   await access(entry, kind === "pi" ? constants.R_OK : constants.X_OK)
 }
@@ -130,6 +130,9 @@ async function assertEntry(directory: string, kind: PackagedAiHarness): Promise<
 // running Worker without restarting other turns or sharing staging files.
 export class AgentPackages {
   private readonly pending = new Map<string, Promise<void>>()
+  // Removing a damaged package from the mount must not make it look uninstalled
+  // to a subsequent ensure or runtime upgrade in the same Controller session.
+  private readonly rejected = new Set<string>()
   private readonly shutdown = new AbortController()
 
   constructor(
@@ -145,6 +148,8 @@ export class AgentPackages {
     await ownedDirectory(path.join(this.root, ".agent-runtime"), 0o700)
     await ownedDirectory(path.dirname(directory), 0o700)
     await ownedDirectory(directory, 0o755)
+    // A resumed Worker sees every directory in this mount, even before the first probe.
+    await Promise.all(PACKAGED_AGENT_KINDS.map(kind => this.present(runtime, kind, true)))
   }
 
   private verifyManifest(runtime: AgentRuntimeVersion, text: string) {
@@ -160,19 +165,36 @@ export class AgentPackages {
     return manifest.files[packageArchitecture(this.arch)]
   }
 
-  private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness): Promise<boolean> {
-    const directory = safeChildPath(path.join(this.root, agentPackageSubpath(runtime.version, this.arch)), kind)
+  private async present(runtime: AgentRuntimeVersion, kind: PackagedAiHarness, opening = false): Promise<boolean> {
+    const root = path.join(this.root, agentPackageSubpath(runtime.version, this.arch))
+    const directory = safeChildPath(root, kind)
+    if (opening) this.rejected.delete(directory)
+    if (this.rejected.has(directory)) throw new InvalidRuntimeSignature("Rejected Agent package")
     const entry = await lstat(directory).catch((error: unknown) => {
       if (isNodeError(error, "ENOENT")) return null
       throw error
     })
     if (!entry) return false
-    if (!entry.isDirectory()) throw new InvalidRuntimeSignature("Invalid Agent package directory")
-    const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
-    if (!record) throw new InvalidRuntimeSignature("Missing Agent package receipt")
-    this.verifyManifest(runtime, record)
-    await assertEntry(directory, kind)
-    return true
+    try {
+      if (!entry.isDirectory()) throw new InvalidRuntimeSignature("Invalid Agent package directory")
+      const record = await readPrivateRegularFile(path.join(directory, ".verified.json"), 64_000)
+      if (!record) throw new InvalidRuntimeSignature("Missing Agent package receipt")
+      if (!this.verifyManifest(runtime, record)[kind]) throw new IncompatibleRuntime("Missing Agent package")
+      await assertEntry(directory, kind)
+      return true
+    } catch (error) {
+      if (!(error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature ||
+          error instanceof SyntaxError || error instanceof z.ZodError || error instanceof IdentityOwnedFileBoundaryError ||
+          isNodeError(error, "ENOENT") || isNodeError(error, "ELOOP") || isNodeError(error, "ENOTDIR") ||
+          isNodeError(error, "EACCES"))) throw error
+      // Keep rejected files outside the Worker mount. A failed move must block the probe.
+      const rejected = [".rejected", path.basename(root), kind, randomUUID()].join("-")
+      await rename(directory, path.join(path.dirname(root), rejected))
+      if (opening) return false
+      this.rejected.add(directory)
+      if (error instanceof IncompatibleRuntime || error instanceof InvalidRuntimeSignature) throw error
+      throw new InvalidRuntimeSignature("Invalid Agent package", { cause: error })
+    }
   }
 
   async installed(runtime: AgentRuntimeVersion, options?: {
@@ -185,7 +207,7 @@ export class AgentPackages {
         return await this.present(runtime, kind) ? kind : undefined
       } catch (error) {
         // Discovery may omit a broken package. Cutover must account for every installed Agent.
-        if (!options) throw error
+        if (!options || !(error instanceof InvalidRuntimeSignature || error instanceof IncompatibleRuntime)) throw error
         options.onInvalid(kind)
         return
       }

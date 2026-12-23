@@ -4,11 +4,13 @@ import type { AiSdkDefaultBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-to
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { openCodexSession } from "../src/codex-session.js";
+import { durableBuiltinToolApprovalPolicy } from "../src/harness-v2-session.js";
 import { openPiSession } from "../src/pi-session.js";
 
 type AgentOptions = { tools: Pick<AiSdkDefaultBuiltinTools, "readFile"> };
 const capture = vi.hoisted(() => ({
   options: vi.fn<(options: AgentOptions) => void>(),
+  realpath: vi.fn(async (path: string) => path),
   open: vi.fn<(path: string, flags: number) => Promise<never>>(async () => { throw new Error("reached native reader"); }),
 }));
 vi.mock("node:path", async (load) => {
@@ -17,7 +19,7 @@ vi.mock("node:path", async (load) => {
 });
 vi.mock("node:fs/promises", async (load) => ({
   ...await load<typeof import("node:fs/promises")>(),
-  realpath: async (path: string) => path,
+  realpath: capture.realpath,
   lstat: async () => ({ isDirectory: () => true }),
   open: capture.open,
 }));
@@ -56,6 +58,21 @@ it.each(["default", "plan"] as const)("limits %s reads to the Windows workspace 
   } finally {
     await session.close();
   }
+});
+
+it("builds durable Windows attachment rules without resolving Worker files on the Controller", async () => {
+  const policy = await durableBuiltinToolApprovalPolicy({
+    planning: true,
+    readableAttachmentPaths: [attachment],
+  });
+  expect(policy).toMatchObject({
+    status: "denied",
+    overrides: { fileReads: { status: "denied", rules: [
+      { path: "$WORKDIR/**", status: "approved" },
+      { path: "/d/Team Data/home/workspace/notes\\[1\\].txt", status: "approved" },
+    ] } },
+  });
+  expect(capture.realpath).not.toHaveBeenCalled();
 });
 
 it("maps absolute sandbox paths before checking the Codex attachment allowlist", async () => {

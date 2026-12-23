@@ -1,0 +1,80 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index c5c0c414c67628157495a52a70a4934b07634685..de039f58b681ae7d0e0652906504c96b3da01f9c 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -245,7 +245,7 @@ type PiHarnessSettings = {
+    * register custom models and their API protocol without coupling model
+    * metadata to authentication environment variables.
+    */
+-  readonly providers?: Readonly<Record<string, ProviderConfig>>;
++  readonly providers?: Readonly<Record<string, ProviderConfig>> | ((options: { sessionId: string; authentication: unknown }) => Readonly<Record<string, ProviderConfig>> | Promise<Readonly<Record<string, ProviderConfig>>>);
+   /**
+    * Default prompt cache retention for model requests (`'none'`, `'short'`, or
+    * `'long'`). For Anthropic models, `'long'` uses the 1-hour cache instead of
+diff --git a/dist/index.js b/dist/index.js
+index 676af17c24d124a9c2e0df8dd59762b3087730f7..98d3e69bfda1125e78844dae83f993ef65953abe 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2722,6 +2722,7 @@ function applyCustomProviders(options) {
+ 				provider: providerId,
+ 				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
+ 				reasoning: entry.reasoning,
++				thinkingLevelMap: entry.thinkingLevelMap,
+ 				input: entry.input,
+ 				cost: entry.cost,
+ 				contextWindow: entry.contextWindow,
+@@ -3712,7 +3713,7 @@ var PiDrive = class {
+ 		this.sessionId = options.sessionId;
+ 		this.context = options.context;
+ 		this.runtime = options.runtime;
+-		this.providers = options.providers != null ? { ...options.providers } : void 0;
++		this.providers = options.providers != null ? typeof options.providers === "function" ? options.providers : { ...options.providers } : void 0;
+ 		this.cacheRetention = options.cacheRetention;
+ 	}
+ 	/**
+@@ -3730,12 +3731,18 @@ var PiDrive = class {
+ 	async run() {
+ 		const { context } = this;
+ 		if (context.stopAbortSignal.aborted) return;
+-		if (this.runtime == null) this.runtime = createPiModelRuntime({
+-			auth: await context.authentication(),
+-			headers: context.headers,
+-			providers: this.providers,
+-			cacheRetention: this.cacheRetention
+-		});
++		if (this.runtime == null) {
++			const authentication = await context.authentication();
++			this.runtime = createPiModelRuntime({
++				auth: authentication,
++				headers: context.headers,
++				providers: typeof this.providers === "function" ? await this.providers({
++					sessionId: this.sessionId,
++					authentication
++				}) : this.providers,
++				cacheRetention: this.cacheRetention
++			});
++		}
+ 		const stopListening = context.log.onAppend(() => this.checkCancel());
+ 		const onStop = () => this.halt();
+ 		context.stopAbortSignal.addEventListener("abort", onStop);
+@@ -4619,7 +4626,7 @@ const PI_HARNESS_ID = "pi";
+ * on AI Gateway).
+ */
+ function createPi(settings) {
+-	const providers = settings?.providers !== void 0 ? { ...settings.providers } : void 0;
++	const providers = settings?.providers !== void 0 ? typeof settings.providers === "function" ? settings.providers : { ...settings.providers } : void 0;
+ 	const cacheRetention = settings?.cacheRetention;
+ 	return {
+ 		specificationVersion: "harness-v2",
+diff --git a/src/pi-model-runtime.ts b/src/pi-model-runtime.ts
+index 44b88f363b44a3c9d8bb53bc8cee1908807b4ca4..dfed44ffb8af1168a666b95a30d130b2d987dd95 100644
+--- a/src/pi-model-runtime.ts
++++ b/src/pi-model-runtime.ts
+@@ -191,6 +191,7 @@ function applyCustomProviders(options: {
+         provider: providerId,
+         baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? '',
+         reasoning: entry.reasoning,
++        thinkingLevelMap: entry.thinkingLevelMap,
+         input: entry.input,
+         cost: entry.cost,
+         contextWindow: entry.contextWindow,

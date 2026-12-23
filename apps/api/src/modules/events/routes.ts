@@ -5,6 +5,13 @@ import {
   runnerMemoryUsageCaptureSchema,
   runnerPrivacyMaskingCaptureSchema,
   runnerEventBatchSchema,
+  runnerHarnessSessionAdvanceInputSchema,
+  runnerHarnessSessionAttachInputSchema,
+  runnerHarnessSessionClaimInputSchema,
+  runnerHarnessSessionRecoverInputSchema,
+  runnerHarnessSessionReleaseInputSchema,
+  runnerHarnessSessionReserveInputSchema,
+  runnerHarnessSessionRouteInputSchema,
   publicKnowledgeRunnerProgressSchema,
   runnerHeartbeatSchema,
   runnerStartSettledSchema,
@@ -99,6 +106,73 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       await services.conversations.assertOwner(ownerId, body.conversationId)
       const settled = await services.conversations.settleStartOperation(ownerId, body)
       return reply.send(ok({ settled }, request.id))
+    })
+
+    app.post("/runner/harness-sessions/route", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionRouteInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(ok(await services.harnessSessionBindings.route(input), request.id))
+    })
+
+    app.post("/runner/harness-sessions/recover", async (request, reply) => {
+      reply.header("cache-control", "no-store")
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionRecoverInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(ok(await services.harnessSessionBindings.recover(input), request.id))
+    })
+
+    app.post("/runner/harness-sessions/reserve", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionReserveInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.reserve(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/attach", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionAttachInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.attach(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/advance", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionAdvanceInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.advance(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/claim", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionClaimInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.claim(input), request.id),
+      )
+    })
+
+    app.post("/runner/harness-sessions/release", async (request, reply) => {
+      const ownerId = parseRunnerOwnerId(request)
+      const body = runnerHarnessSessionReleaseInputSchema.parse(request.body)
+      if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
+      const input = withRunnerServiceSessionScope(request, body)
+      return reply.send(
+        ok(await services.harnessSessionBindings.release(input), request.id),
+      )
     })
 
     app.post("/runner/events", async (request, reply) => {
@@ -234,6 +308,30 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
 
 function parseRunnerOwnerId(request: FastifyRequest): string {
   return ownerIdHeaderSchema.parse(request.headers["x-linksense-owner-id"])
+}
+
+function withRunnerServiceSessionScope<
+  T extends { serviceSessionId?: string | undefined },
+>(
+  request: FastifyRequest,
+  body: T,
+): T {
+  const headerScope = z.uuid().optional().parse(
+    request.headers[runtimeServiceSessionHeader],
+  )
+  if (
+    headerScope !== undefined &&
+    body.serviceSessionId !== undefined &&
+    body.serviceSessionId !== headerScope
+  ) {
+    throw new AppError("FORBIDDEN")
+  }
+  const serviceSessionId = headerScope ?? body.serviceSessionId
+  const rest = { ...body }
+  delete rest.serviceSessionId
+  return (serviceSessionId === undefined
+    ? rest
+    : { ...rest, serviceSessionId }) as T
 }
 
 export const sseRoutes: FastifyPluginAsync<{ services: AppServices }> = async (

@@ -604,6 +604,7 @@ describe("RunnerClient model catalog", () => {
       codex_app_server: { ...componentHealth(), cached: true }, running_turns: 0, app_server_processes: 0,
       concurrency_limit: 20, app_server_process_limit: 20, process_limit: 20,
       turn_start_contract_version: RUNNER_TURN_START_CONTRACT_VERSION, disk_usage,
+      durable_harness: { status: "ready", deploymentId: "harness-v1", agentIds: ["linksense-ai-sdk-v1"] },
       runtime_version: {
         version: "1.2.3",
         components: {
@@ -616,7 +617,9 @@ describe("RunnerClient model catalog", () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(health))
       .mockResolvedValueOnce(jsonResponse({ ...health, disk_usage: { ...disk_usage, path: "/private/data" } }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({ disk_usage, runtime_version: health.runtime_version });
+    await expect(new RunnerClient(testConfig()).health()).resolves.toMatchObject({
+      disk_usage, runtime_version: health.runtime_version, durable_harness: health.durable_harness,
+    });
     await expect(new RunnerClient(testConfig()).health()).rejects.toThrow();
   });
 
@@ -836,7 +839,7 @@ describe("RunnerClient model catalog", () => {
     });
   });
 
-  it.each(["legacy", "user-project-runtime-v27"])("rejects incompatible runner contract %s", async (version) => {
+  it.each(["legacy", "user-project-runtime-v27", "user-project-runtime-v32"])("rejects incompatible runner contract %s", async (version) => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValueOnce(

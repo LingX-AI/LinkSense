@@ -105,6 +105,8 @@ import {
   knowledgeBaseIdsSchema,
   modelAutoCompactTokenLimitFor,
   reasoningEffortSchema,
+  runnerHarnessRecoveryRuntimeSchema,
+  type RunnerHarnessRecoveryRuntime,
   runtimeMcpServerSchema,
   RUNNER_TURN_INTERRUPT_NOT_ACTIVE,
   RUNNER_TURN_INTERRUPT_REQUESTED,
@@ -726,6 +728,16 @@ const persistedTurnRecoveryStateSchema = z.strictObject({
   model: z.string().min(1).max(240).nullable().optional(),
   reasoningEffort: reasoningEffortSchema.nullable().optional(),
 });
+type PersistedTurnRecoveryInput = {
+  conversationId?: unknown;
+  capabilityGeneration: unknown;
+  capabilitiesJson: unknown;
+  mcpGeneration?: unknown;
+  mcpServersJson?: unknown;
+  model?: unknown;
+  reasoningEffort?: unknown;
+};
+
 const PLAN_IMPLEMENTATION_INPUT = "Implement the plan.";
 type TurnStartIntentAttachment = z.infer<
   typeof turnStartIntentAttachmentSchema
@@ -1203,17 +1215,65 @@ export class ConversationService {
     if (reservation && !(await this.redis.isConversationPrewarmCurrent(reservation))) return;
   }
 
+  async resolveHarnessSessionRecoveryRuntime(
+    conversation: Pick<Conversation,
+      "id" | "ownerId" | "applicationId" | "applicationChannel" |
+      "applicationVersionId" | "interactiveApplicationPackageId"
+    >,
+    persistedState: PersistedTurnRecoveryInput,
+    harness: AiHarnessKind,
+  ): Promise<RunnerHarnessRecoveryRuntime> {
+    const parsed = persistedTurnRecoveryStateSchema.safeParse(persistedState);
+    if (!parsed.success || !parsed.data.model || !parsed.data.reasoningEffort) {
+      throw new AppError("CONFLICT");
+    }
+    const {
+      capabilitiesJson, mcpServersJson, model, reasoningEffort,
+    } = parsed.data;
+    const { id, ownerId, applicationId } = conversation;
+    return this.withActiveUserRuntimeLease(ownerId, async () => {
+      if (applicationId) {
+        const application = await this.applicationRuntimeForConversation(
+          ownerId, applicationId, conversation.applicationChannel,
+        );
+        if (
+          !application ||
+          application.applicationVersionId === null ||
+          application.applicationVersionId !== conversation.applicationVersionId ||
+          application.interactivePackageId !== conversation.interactiveApplicationPackageId
+        ) {
+          throw new AppError("CONFLICT");
+        }
+      }
+
+      await this.preflight.resolveStartIntentRecovery({
+        userId: ownerId,
+        conversationId: id,
+        capabilities: capabilitiesJson,
+        mcpServers: mcpServersJson,
+        ...(applicationId ? { applicationId } : {}),
+      });
+      const modelRuntime = await this.modelRuntimeForSelection(
+        ownerId, id, model, reasoningEffort, "persisted", harness,
+      );
+      if (modelRuntime.model !== model || modelRuntime.reasoningEffort !== reasoningEffort) {
+        throw new AppError("CONFLICT");
+      }
+      const concurrency = await this.executionConcurrencyForStart();
+      const modelProvider = { ...modelRuntime.provider };
+      delete modelProvider.memoryExtraction;
+      const runtime = runnerHarnessRecoveryRuntimeSchema.safeParse({
+        model, reasoningEffort, modelProvider,
+        appServerProcessLimit: concurrency.runner_app_server_process_limit,
+      });
+      if (!runtime.success) throw new AppError("RUNNER_UNAVAILABLE");
+      return runtime.data;
+    });
+  }
+
   async resolveRecoveryRuntime(
     ownerId: string,
-    persistedState: {
-      conversationId?: unknown;
-      capabilityGeneration: unknown;
-      capabilitiesJson: unknown;
-      mcpGeneration?: unknown;
-      mcpServersJson?: unknown;
-      model?: unknown;
-      reasoningEffort?: unknown;
-    },
+    persistedState: PersistedTurnRecoveryInput,
     options: { includeModelTransitionSource?: boolean } = {},
   ): Promise<{
     capabilities: RunnerCapability[];

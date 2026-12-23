@@ -1,0 +1,147 @@
+diff --git a/dist/agent/index.d.ts b/dist/agent/index.d.ts
+index aee0360dd67fa26678bb15d8ed75ec32f89e90bf..f515647bbc51ae18f55d15015059d74174c0a4ab 100644
+--- a/dist/agent/index.d.ts
++++ b/dist/agent/index.d.ts
+@@ -2081,7 +2081,7 @@ type HarnessV2BuiltinTool<INPUT = unknown, OUTPUT = unknown> = Readonly<Omit<Fun
+    * Optional canonical tool declaration used to derive cross-harness
+    * `toolMetadata.canonicalTool` values for calls to this tool.
+    */
+-  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT>;
++  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT> | undefined;
+   /**
+    * Approval is handled by the broader harness permission configuration,
+    * not by per-built-in-tool approval definitions.
+@@ -5488,6 +5488,7 @@ type HarnessAgentSettings<THarness extends HarnessAgentAdapter<any> = HarnessAge
+     toolsContext: InferToolSetContext<TUserTools>;
+     activeTools?: HarnessTools<HarnessAllTools<THarness, TUserTools>>;
+     inactiveTools?: HarnessTools<HarnessAllTools<THarness, TUserTools>>;
++    builtinToolApprovalPolicy?: BuiltinToolApprovalPolicy;
+   } & Omit<Prompt, 'system' | 'instructions' | 'allowSystemInMessages'>>;
+   /**
+    * Optional specification for generating typed output. The same output
+diff --git a/dist/agent/index.js b/dist/agent/index.js
+index 689cf1c1888d0a657714f99f4997f011ff15902a..ca4d730d4a77b4fb5b50e935254d9bb60c4c8411 100644
+--- a/dist/agent/index.js
++++ b/dist/agent/index.js
+@@ -5609,7 +5609,7 @@ function createExecuteToolFunctions(options) {
+ 	const { log, tools, toolsContext = {}, getTurnContext = async () => ({
+ 		runtimeContext: {},
+ 		toolsContext
+-	}), builtinTools, effect, writer, toolApproval = {}, builtinToolApprovalPolicy = {
++	}), getBuiltinToolApprovalPolicy, builtinTools, effect, writer, toolApproval = {}, builtinToolApprovalPolicy = {
+ 		status: { type: "not-applicable" },
+ 		overrides: {}
+ 	}, getActiveBuiltinToolNames, getActiveHostToolNames, getWorkDir = async () => "/", getHomeDir = async () => void 0, stopAbortSignal, getSandboxSession } = options;
+@@ -6169,7 +6169,7 @@ function createExecuteToolFunctions(options) {
+ 					type: "denied",
+ 					reason: `Tool '${toolName}' is disabled by tool filtering.`
+ 				} : await evaluateBuiltinToolApprovalPolicy({
+-					policy: builtinToolApprovalPolicy,
++					policy: await getBuiltinToolApprovalPolicy(),
+ 					canonicalTool,
+ 					getWorkDir,
+ 					getHomeDir,
+@@ -6983,7 +6983,7 @@ function validateValue(options) {
+ * it was approved; a failure nobody observes is not reported further.
+ */
+ function createGateBuiltinToolFunction(options) {
+-	const { log, tools, builtinTools, effect, writer, builtinToolApprovalPolicy = {
++	const { log, tools, builtinTools, effect, writer, getBuiltinToolApprovalPolicy, builtinToolApprovalPolicy = {
+ 		status: { type: "not-applicable" },
+ 		overrides: {}
+ 	}, getActiveBuiltinToolNames, getWorkDir = async () => "/", getHomeDir = async () => void 0, getSandboxSession, abortSignal } = options;
+@@ -7227,7 +7227,7 @@ function createGateBuiltinToolFunction(options) {
+ 				type: "denied",
+ 				reason: `Tool '${toolName}' is disabled by tool filtering.`
+ 			} : await evaluateBuiltinToolApprovalPolicy({
+-				policy: builtinToolApprovalPolicy,
++				policy: await getBuiltinToolApprovalPolicy(),
+ 				canonicalTool,
+ 				getWorkDir,
+ 				getHomeDir,
+@@ -14901,7 +14901,8 @@ var HarnessAgent$1 = class {
+ 			activeUserTools: toolFiltering.activeUserTools,
+ 			activeBuiltinToolNames: toolFiltering.activeBuiltinToolNames,
+ 			toolsContext: preparedCallArgs.toolsContext,
+-			runtimeContext: preparedCallArgs.runtimeContext ?? {}
++			runtimeContext: preparedCallArgs.runtimeContext ?? {},
++			builtinToolApprovalPolicy: preparedCallArgs.builtinToolApprovalPolicy === void 0 ? void 0 : validateBuiltinToolApprovalPolicy({ policy: preparedCallArgs.builtinToolApprovalPolicy })
+ 		};
+ 	}
+ 	/**
+@@ -14921,7 +14922,8 @@ var HarnessAgent$1 = class {
+ 		});
+ 		return {
+ 			runtimeContext: prepared.runtimeContext,
+-			toolsContext: prepared.toolsContext
++			toolsContext: prepared.toolsContext,
++			builtinToolApprovalPolicy: prepared.builtinToolApprovalPolicy
+ 		};
+ 	}
+ 	/**
+@@ -15054,7 +15056,8 @@ var HarnessAgent$1 = class {
+ 					const resolved = await this.resolvePromptSubmissionContext({ submission });
+ 					return {
+ 						runtimeContext: resolved.runtimeContext,
+-						toolsContext: resolved.toolsContext
++						toolsContext: resolved.toolsContext,
++						builtinToolApprovalPolicy: resolved.builtinToolApprovalPolicy ?? builtinToolApprovalPolicy
+ 					};
+ 				} : void 0
+ 			});
+@@ -15227,7 +15230,8 @@ async function runDrivePass(options) {
+ 			});
+ 			if (promptSubmission == null || options.resolveSubmissionContext == null) return {
+ 				runtimeContext: options.runtimeContext ?? {},
+-				toolsContext
++				toolsContext,
++				builtinToolApprovalPolicy
+ 			};
+ 			let cached = observerContextCache.get(promptSubmission.id);
+ 			if (cached == null) {
+@@ -15509,6 +15513,7 @@ async function runDrivePass(options) {
+ 			}
+ 			return resolvedHomeDir;
+ 		};
++		const getBuiltinToolApprovalPolicy = async () => (await resolveObserverTurnContext({})).builtinToolApprovalPolicy ?? builtinToolApprovalPolicy;
+ 		const getActiveBuiltinToolNames = () => findLatestPromptSubmission({ log: driveLog })?.data.settings.activeBuiltinToolNames;
+ 		const getActiveHostToolNames = () => findLatestPromptSubmission({ log: driveLog })?.data.settings.activeTools.map((spec) => spec.name);
+ 		const { executeHostTool, executeBuiltinTool, executeMcpTool } = createExecuteToolFunctions({
+@@ -15516,6 +15521,7 @@ async function runDrivePass(options) {
+ 			tools: userTools,
+ 			toolsContext,
+ 			getTurnContext: () => resolveObserverTurnContext({}),
++			getBuiltinToolApprovalPolicy,
+ 			builtinTools: harness.builtinTools,
+ 			effect,
+ 			writer,
+@@ -15534,6 +15540,7 @@ async function runDrivePass(options) {
+ 			builtinTools: harness.builtinTools,
+ 			effect,
+ 			writer,
++			getBuiltinToolApprovalPolicy,
+ 			builtinToolApprovalPolicy,
+ 			getActiveBuiltinToolNames,
+ 			getWorkDir,
+@@ -15586,7 +15593,7 @@ async function runDrivePass(options) {
+ 				};
+ 			},
+ 			trustPolicy: options.trustPolicy,
+-			allowUngatedBuiltinTools: allowsUngatedBuiltinTools({ policy: builtinToolApprovalPolicy }),
++			allowUngatedBuiltinTools: options.resolveSubmissionContext == null && allowsUngatedBuiltinTools({ policy: builtinToolApprovalPolicy }),
+ 			headers: options.headers,
+ 			stopAbortSignal,
+ 			yieldAbortSignal
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index bdb87b79dedd7d9414704c763bb6ba66a12a80f7..567903dfb7b9b7dd53f4e4121010fb9b41fc1b89 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -2529,7 +2529,7 @@ export type HarnessV2BuiltinTool<INPUT = unknown, OUTPUT = unknown> = Readonly<O
+    * Optional canonical tool declaration used to derive cross-harness
+    * `toolMetadata.canonicalTool` values for calls to this tool.
+    */
+-  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT>;
++  readonly canonicalTool?: HarnessV2CanonicalTool<INPUT> | undefined;
+   /**
+    * Approval is handled by the broader harness permission configuration,
+    * not by per-built-in-tool approval definitions.

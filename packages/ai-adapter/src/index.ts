@@ -11,9 +11,35 @@ export {
   writeDshBootstrap,
   type DshHarnessSettings,
 } from "./dsh.js";
-export { createClaude, openClaudeSession, type ClaudeHarnessSettings } from "./claude-session.js";
-export { openCodexSession, type CodexSessionInput } from "./codex-session.js";
-export { openAiSdkSession, type AiSdkSessionInput } from "./ai-sdk-session.js";
+export {
+  createClaude,
+  createDurableClaudeAgent,
+  DURABLE_CLAUDE_AGENT_ID,
+  openClaudeSession,
+  type ClaudeHarnessSettings,
+} from "./claude-session.js";
+export {
+  createDurableCodexAgent,
+  DURABLE_CODEX_AGENT_ID,
+  openCodexSession,
+  type CodexSessionInput,
+} from "./codex-session.js";
+export {
+  createDurableAiSdkAgent,
+  DURABLE_AI_SDK_AGENT_ID,
+  openAiSdkSession,
+  type AiSdkSessionInput,
+} from "./ai-sdk-session.js";
+export {
+  createDurablePiAgent,
+  DURABLE_PI_AGENT_ID,
+  openPiSession,
+} from "./pi-session.js";
+export type {
+  DurableHarnessAgent,
+  DurableHarnessSessionContextBase,
+  DurableHarnessWorld,
+} from "./durable-agent.js";
 export { openDshSession, openDshTurn } from "./dsh-session.js";
 export {
   createAiSdk,
@@ -29,7 +55,6 @@ export {
   AI_HARNESS_VERSIONS,
   PACKAGED_AGENT_KINDS,
 } from "./versions.js";
-export { openPiSession } from "./pi-session.js";
 
 export type { HarnessTurn, HarnessTurnEvent } from "./harness-v2-session.js";
 export type { HarnessV2 } from "@ai-sdk/harness";

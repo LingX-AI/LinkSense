@@ -1,0 +1,53 @@
+import type { HarnessV2 } from "@ai-sdk/harness";
+import type {
+  BuiltinToolApprovalPolicy,
+  HarnessAgent,
+  HarnessAgentMcpServerConfig,
+} from "@ai-sdk/harness/agent";
+import type { Context, Experimental_SandboxSession, ToolSet } from "@ai-sdk/provider-utils";
+import type { reasoningEffortSchema } from "@linksense/shared";
+import type { z } from "zod";
+
+type HarnessAgentConstructorSettings = ConstructorParameters<
+  typeof HarnessAgent<HarnessV2, ToolSet, Context, never, DurableHarnessCallOptions>
+>[0];
+
+export type DurableHarnessWorld = NonNullable<HarnessAgentConstructorSettings["world"]>;
+export type DurableHarnessCallOptions = { sessionId: string };
+export type DurableHarnessAgent = HarnessAgent<
+  HarnessV2,
+  ToolSet,
+  Context,
+  never,
+  DurableHarnessCallOptions
+>;
+
+export type DurableCollaborationMode = "default" | "plan";
+export type DurableGoal = {
+  readonly objective: string;
+  readonly tokenBudget?: number | null | undefined;
+};
+
+/**
+ * Session-scoped settings that every durable harness factory resolves from
+ * the persisted session id on each call. Nothing here is fixed at agent
+ * construction time, so one stable Agent definition can serve concurrent
+ * owners and rotate gateway leases without restarting.
+ */
+export type DurableHarnessSessionContextBase = {
+  readonly model: string;
+  readonly reasoningEffort: z.infer<typeof reasoningEffortSchema>;
+  readonly gatewayBaseUrl: string;
+  readonly gatewayToken: string;
+  readonly sandboxId?: string | undefined;
+  readonly workspace?: string | undefined;
+  readonly collaborationMode?: DurableCollaborationMode | undefined;
+  readonly goal?: DurableGoal | undefined;
+  readonly readableAttachmentPaths?: readonly string[] | undefined;
+  readonly disableBuiltinTools?: true | undefined;
+  readonly mcpServers?: Readonly<Record<string, HarnessAgentMcpServerConfig>> | undefined;
+  readonly approvalPolicy?: BuiltinToolApprovalPolicy | undefined;
+  readonly getSandbox: (
+    sandboxId: string,
+  ) => Experimental_SandboxSession | Promise<Experimental_SandboxSession>;
+};

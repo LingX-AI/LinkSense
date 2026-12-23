@@ -18,6 +18,10 @@ const booleanEnvironment = (fallback: boolean) =>
     .default(fallback ? "true" : "false")
     .transform((value) => value === "true")
 const uuid = z.uuid()
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().trim().min(1).optional(),
+)
 const absoluteDirectory = z
   .string()
   .trim()
@@ -138,6 +142,9 @@ const runnerConfigSchema = z
       .max(65_535)
       .default(4010),
     LINKSENSE_RUNNER_SHARED_SECRET: z.string().min(32),
+    WORKFLOW_POSTGRES_URL: optionalNonEmptyString,
+    WORKFLOW_POSTGRES_ENCRYPTION_KEYS: optionalNonEmptyString,
+    LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: optionalNonEmptyString,
     LINKSENSE_RUNNER_INSTANCE_ID: uuid.optional(),
     LINKSENSE_API_INTERNAL_URL: z.url(),
     LINKSENSE_CONTROLLER_INTERNAL_URL: z.url().default("http://runner:4010"),

@@ -67,7 +67,7 @@ import {
   DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_MS,
   deriveKnowledgeSearchTimeouts,
 } from "./knowledge-search-timeout.js";
-import { RunnerEventOutboxStore, type RunnerEventOutboxEntry } from "./workspace/event-outbox.js";
+import { RunnerEventOutboxStore, type RunnerEventOutboxDeliveryInput, type RunnerEventOutboxEntry } from "./workspace/event-outbox.js";
 import { MemoryUsageOutboxStore } from "./workspace/memory-usage-outbox.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
@@ -198,6 +198,8 @@ export type ProcessExitReport = {
 
 type HttpRunnerEventSinkOptions = {
   serviceSessionId?: string;
+  serviceSessionIdForConversation?: (conversationId: string) => string | undefined;
+  deferHarnessTerminal?: (conversationId: string, turnId: string) => boolean;
   logger?: Pick<Logger, "warn" | "error">;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
@@ -218,7 +220,7 @@ type HttpRunnerEventSinkOptions = {
 export class HttpRunnerEventSink implements RunnerEventSink {
   private readonly outbox: RunnerEventOutboxStore;
   private readonly memoryUsageOutbox: MemoryUsageOutboxStore;
-  private readonly workers = new Map<string, Promise<void>>();
+  private readonly workers = new Map<string, { done: Promise<void>; stop: AbortController; recheck: boolean }>();
   private readonly deliveryWakeVersions = new Map<string, number>();
   private readonly deliveryWaiters = new Map<string, AbortController>();
   private readonly memoryUsageWorkers = new Map<string, Promise<void>>();
@@ -278,6 +280,53 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     if (currentEvents.length === 0) return;
     await this.outbox.appendBatch(conversationId, currentEvents);
     this.startWorker(conversationId);
+  }
+
+  async publishBatchWithDeliveryIds(
+    conversationId: string,
+    deliveries: readonly RunnerEventOutboxDeliveryInput[],
+  ): Promise<void> {
+    if (!this.accepting) {
+      throw new Error("runner event sink is closing");
+    }
+    const activeThreadId = this.conversationThreads.get(conversationId);
+    const current = deliveries.filter(({ event }) => {
+      const eventThreadId = runnerEventThreadId(event);
+      return !activeThreadId || !eventThreadId || eventThreadId === activeThreadId;
+    });
+    if (current.length === 0) return;
+    await this.outbox.appendBatchWithDeliveryIds(conversationId, current);
+    this.startWorker(conversationId);
+  }
+
+  async adoptDurableTurn(
+    conversationId: string,
+    input: Pick<RunnerHarnessStatusInput, "harness" | "expectedRuntimeGeneration" | "projectionTurnId">,
+    epoch: number,
+  ): Promise<void> {
+    await this.outbox.adoptDurableTurn(conversationId, input, epoch);
+    this.deliveryWakeVersions.set(conversationId, (this.deliveryWakeVersions.get(conversationId) ?? 0) + 1);
+    this.deliveryWaiters.get(conversationId)?.abort();
+    await this.resumeConversation(conversationId);
+  }
+
+  readDurableProjection(
+    conversationId: string,
+    key: string,
+  ): Promise<unknown | null> {
+    return this.outbox.readDurableProjection(conversationId, key);
+  }
+
+  writeDurableProjection(
+    conversationId: string,
+    key: string,
+    value: unknown,
+  ): Promise<void> {
+    return this.outbox.writeDurableProjection(conversationId, key, value);
+  }
+
+  listPendingEvents(conversationId: string): Promise<RunnerEventOutboxEntry[]> {
+    return this.outbox.list(conversationId);
   }
 
   async alignConversationThread(
@@ -346,7 +395,12 @@ export class HttpRunnerEventSink implements RunnerEventSink {
 
   async resumeConversation(conversationId: string): Promise<void> {
     const entry = await this.outbox.peek(conversationId);
-    if (entry) this.startWorker(conversationId);
+    if (entry && !this.isDeferredTerminal(entry)) this.startWorker(conversationId);
+  }
+
+  private isDeferredTerminal({ conversationId, event }: RunnerEventOutboxEntry): boolean {
+    return "harness" in event && event.eventType === "conversation.status.changed" &&
+      this.options.deferHarnessTerminal?.(conversationId, event.turnId) === true;
   }
 
   async reportStartSettled(input: RunnerStartSettled): Promise<void> {
@@ -371,21 +425,29 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     await this.resumeConversation(conversationId);
     const worker = this.workers.get(conversationId);
     if (!worker) return;
-    await Promise.race([worker, delay(timeoutMs)]);
+    await Promise.race([worker.done, delay(timeoutMs)]);
+  }
+
+  /** Join in-flight receipts before the caller removes this conversation's outbox. */
+  async stopConversationDelivery(conversationId: string): Promise<void> {
+    const worker = this.workers.get(conversationId);
+    if (!worker) return;
+    worker.stop.abort();
+    await worker.done;
   }
 
   async close(graceMs = this.options.shutdownGraceMs ?? 500): Promise<void> {
     this.accepting = false;
     await Promise.race([
       Promise.allSettled([
-        ...this.workers.values(),
+        ...Array.from(this.workers.values(), worker => worker.done),
         ...this.memoryUsageWorkers.values(),
       ]).then(() => undefined),
       delay(graceMs),
     ]);
     this.stopController.abort();
     await Promise.allSettled([
-      ...this.workers.values(),
+      ...Array.from(this.workers.values(), worker => worker.done),
       ...this.memoryUsageWorkers.values(),
     ]);
   }
@@ -437,7 +499,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
         continue;
       }
       await Promise.race([
-        worker,
+        worker.done,
         abortableDelay(
           Math.min(250, Math.max(1, deadline - Date.now())),
           this.stopController.signal,
@@ -837,46 +899,46 @@ export class HttpRunnerEventSink implements RunnerEventSink {
   }
 
   private startWorker(conversationId: string): void {
-    if (
-      this.stopController.signal.aborted ||
-      this.workers.has(conversationId)
-    ) {
+    if (this.stopController.signal.aborted) return;
+    const worker = this.workers.get(conversationId);
+    if (worker) {
+      // An append can race the last empty read. Keep the recheck tracked so
+      // deletion can always join it before removing the outbox.
+      worker.recheck = true;
       return;
     }
-    const worker = this.runWorker(conversationId).finally(() => {
-      if (this.workers.get(conversationId) === worker) {
-        this.workers.delete(conversationId);
-        this.deliveryWakeVersions.delete(conversationId);
-        this.deliveryWaiters.delete(conversationId);
-      }
-      if (!this.stopController.signal.aborted) {
-        void this.resumeConversation(conversationId).catch(() =>
-          this.options.logger?.error(
-            { conversationId },
-            "failed to resume runner event outbox",
-          ),
-        );
-      }
+    const stop = new AbortController();
+    const signal = AbortSignal.any([this.stopController.signal, stop.signal]);
+    const done = this.runWorker(conversationId, signal).finally(() => {
+      const current = this.workers.get(conversationId);
+      if (current?.stop !== stop) return;
+      this.workers.delete(conversationId);
+      this.deliveryWakeVersions.delete(conversationId);
+      this.deliveryWaiters.delete(conversationId);
+      if (!signal.aborted && current.recheck) this.startWorker(conversationId);
     });
-    this.workers.set(conversationId, worker);
+    this.workers.set(conversationId, { done, stop, recheck: false });
   }
 
-  private async runWorker(conversationId: string): Promise<void> {
+  private async runWorker(conversationId: string, signal: AbortSignal): Promise<void> {
     let attempt = 0;
-    while (!this.stopController.signal.aborted) {
+    while (!signal.aborted) {
       const wakeVersion = this.deliveryWakeVersions.get(conversationId) ?? 0;
       try {
-        const entries = await this.outbox.peekBatch(
+        const pending = await this.outbox.peekBatch(
           conversationId,
           RUNNER_EVENT_BATCH_MAX_COUNT,
           RUNNER_EVENT_BATCH_TARGET_BYTES,
         );
-        if (entries.length === 0) return;
-        const acceptedCount = await this.deliver(conversationId, entries);
+        const deferredIndex = pending.findIndex((entry) => this.isDeferredTerminal(entry));
+        const entries = deferredIndex < 0 ? pending : pending.slice(0, deferredIndex);
+        if (entries.length === 0 || signal.aborted) return;
+        const acceptedCount = await this.deliver(conversationId, entries, signal);
         await this.outbox.removeBatch(entries.slice(0, acceptedCount));
         if (acceptedCount > 0) attempt = 0;
         if (acceptedCount === entries.length) continue;
       } catch {
+        if (signal.aborted) return;
         if (attempt === 0 || isPowerOfTwo(attempt + 1)) {
           this.options.logger?.warn(
             {
@@ -899,7 +961,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       const wake = new AbortController();
       this.deliveryWaiters.set(conversationId, wake);
       try {
-        await abortableDelay(backoff, AbortSignal.any([this.stopController.signal, wake.signal]));
+        await abortableDelay(backoff, AbortSignal.any([signal, wake.signal]));
       } finally {
         if (this.deliveryWaiters.get(conversationId) === wake) this.deliveryWaiters.delete(conversationId);
       }
@@ -909,11 +971,13 @@ export class HttpRunnerEventSink implements RunnerEventSink {
   private async deliver(
     conversationId: string,
     entries: readonly RunnerEventOutboxEntry[],
+    signal: AbortSignal,
   ): Promise<number> {
     const response = await this.post(
       "/internal/runner/events",
       { conversationId, events: entries.map(({ deliveryId, event }) => ({ deliveryId, event })) },
       this.workspaceManager.ownerFor(conversationId),
+      signal,
     );
     const envelope = asRecord(response);
     const receipt = runnerEventBatchReceiptSchema.parse(envelope.data);
@@ -999,8 +1063,9 @@ export class HttpRunnerEventSink implements RunnerEventSink {
     pathname: string,
     body: unknown,
     ownerId: string,
+    signal?: AbortSignal,
   ): Promise<unknown> {
-    const response = await this.request(pathname, body, ownerId);
+    const response = await this.request(pathname, body, ownerId, signal);
     const responseBody = await parseResponseBody(response);
     if (!response.ok) {
       throw new Error(
@@ -1045,6 +1110,14 @@ export class HttpRunnerEventSink implements RunnerEventSink {
       : pathname === "/internal/runner/process-exit"
         ? (this.options.processExitTimeoutMs ?? 150_000)
         : (this.options.requestTimeoutMs ?? 15_000));
+    const bodyConversationId = body && typeof body === "object" && "conversationId" in body &&
+      typeof (body as { conversationId?: unknown }).conversationId === "string"
+      ? (body as { conversationId: string }).conversationId
+      : undefined;
+    const serviceSessionId = this.options.serviceSessionId ??
+      (bodyConversationId === undefined
+        ? undefined
+        : this.options.serviceSessionIdForConversation?.(bodyConversationId));
     const requestSignal = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([
       requestSignal,
@@ -1059,7 +1132,7 @@ export class HttpRunnerEventSink implements RunnerEventSink {
         "content-type": "application/json",
         ...(pathname === knowledgeDownloadInternalPath ? { "accept-encoding": "identity" } : {}),
         "x-linksense-owner-id": ownerId,
-        ...(this.options.serviceSessionId ? { "x-linksense-service-session": this.options.serviceSessionId } : {}),
+        ...(serviceSessionId ? { "x-linksense-service-session": serviceSessionId } : {}),
       },
       body: JSON.stringify(body),
       signal,

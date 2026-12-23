@@ -1,5 +1,18 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index f27495d6b87a1997302a21ec7dbbf26f259e066a..566f79d6a5bb6b3c611d8422d651c589ecd9ebd9 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -122,7 +122,7 @@ type CodexHarnessSettings = {
+    * by this adapter take precedence over conflicting entries, except for the
+    * `model_reasoning_summary` default, which callers can override.
+    */
+-  readonly codexConfig?: Readonly<Record<string, unknown>>;
++  readonly codexConfig?: Readonly<Record<string, unknown>> | ((options: { sessionId: string }) => Readonly<Record<string, unknown>> | Promise<Readonly<Record<string, unknown>>>);
+   /**
+    * When `true`, allows Codex to use live web search. Defaults to `false`.
+    */
 diff --git a/dist/index.js b/dist/index.js
-index d0b90a0fbde99ef89692e8b150415f3bc54cfb86..0a776b623199b866a234d00879613dacf5c8f427 100644
+index a9ca75e29d2ffec29c10218335fc31383c224333..c03ca27a11fcddd07429bbff872a86869a630d29 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,5 +1,5 @@
@@ -66,6 +79,23 @@ index d0b90a0fbde99ef89692e8b150415f3bc54cfb86..0a776b623199b866a234d00879613dac
  			["notify", []],
  			["project_doc_max_bytes", 0],
  			["log_dir", `${codexHome}/log`]
+@@ -4560,7 +4556,7 @@ const CODEX_HARNESS_ID = "codex";
+ * in OpenAI's strict mode.
+ */
+ function createCodex(settings) {
+-	const codexConfig = settings?.codexConfig !== void 0 ? { ...settings.codexConfig } : void 0;
++	const codexConfigSetting = settings?.codexConfig;
+ 	const webSearch = settings?.webSearch;
+ 	const backgroundTerminals = settings?.backgroundTerminals;
+ 	const subAgents = settings?.subAgents;
+@@ -4580,6 +4576,7 @@ function createCodex(settings) {
+ 		},
+ 		bootstrap: CODEX_BOOTSTRAP,
+ 		async drive({ sessionId, context }) {
++			const codexConfig = typeof codexConfigSetting === "function" ? { ...await codexConfigSetting({ sessionId }) } : codexConfigSetting !== void 0 ? { ...codexConfigSetting } : void 0;
+ 			await new CodexDrive({
+ 				context,
+ 				sessionId,
 diff --git a/src/codex-binary.ts b/src/codex-binary.ts
 index a8cf43e1aca2353fdc957d3d231d20ce6a6f6161..4889a1a1ee34fa3b2481f22435f41ffd0b2d23ca 100644
 --- a/src/codex-binary.ts

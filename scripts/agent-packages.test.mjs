@@ -195,6 +195,10 @@ test("the release Worker and Controller contain only the shared application and 
     assert.match(body, /COPY --link --from=build --chown=root:root \/opt\/linksense-runner \/app\//u);
     assert.doesNotMatch(body, /--from=(?:codex-runtime|dsh-runtime|packaged-agents)|pnpm add|pnpm install/u);
   }
+  const controller = dockerfile.split(" AS controller\n")[1].split("\nFROM ")[0];
+  for (const agent of ["pi", "claude"]) {
+    assert.match(controller, new RegExp(`COPY --link --from=build --chown=root:root /opt/linksense/agents/${agent} /opt/linksense/agents/${agent}`, "u"));
+  }
   assert.match(dockerfile, /agent-packages\.mjs split-pi \/opt\/linksense-runner/u);
   assert.match(dockerfile, /FROM scratch AS agent-packages\nCOPY --from=packaged-agents \/artifacts\//u);
   assert.match(dockerfile, /FROM worker AS worker-dev/u);
