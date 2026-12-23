@@ -935,10 +935,16 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         await writeFile(file, Object.entries({ ...existing, ...custom }).map(([key, value]) => `${key}=${value}`).join("\n") + "\n", { mode: 0o600 })
       })
       const legacyBefore = await snapshot()
+      const useInstalledUpgrade = previous.RELEASE_VERSION === "v0.3.16" && !manager
+      const installedCli = path.join(installDirectory, "bin", "linksense-cli.sh")
       const upgrade = async () => {
         const enclosingPhase = phase
         const token = await step("upgrade persisted published-version data", async () => {
-          await entry("upgrade")
+          if (useInstalledUpgrade) {
+            await run(installedCli, ["upgrade", manifest.RELEASE_VERSION], { env: environment, timeout: 1800000 })
+          } else {
+            await entry("upgrade")
+          }
           await collectTimings("upgrade-from-published", "upgrade")
           await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true })
           assertPreserved(legacyBefore, await snapshot())
@@ -974,6 +980,17 @@ export async function runInstallationSmoke({ assetDirectory, edition, reportDire
         return token
       }
       await upgrade()
+      if (useInstalledUpgrade) {
+        await step("start the upgraded release without World settings", async () => {
+          const env = await readInstalled(".env")
+          assert.ok(!env.WORKFLOW_POSTGRES_URL && !env.WORKFLOW_POSTGRES_ENCRYPTION_KEYS)
+          await run(installedCli, ["stop"], { env: environment, timeout: 300000 })
+          await run(installedCli, ["start"], { env: environment, timeout: 600000 })
+          await verifyInstallation(manifest, { harness: previousHarness, allowPendingSetup: true })
+          assertPreserved(legacyBefore, await snapshot())
+          await verifyAccount(legacy)
+        })
+      }
       const bootstrap = await installedAgentBootstrap(request, report.installerTest)
       if (bootstrap) {
         await step("configure and continue the upgraded agent runtime",

@@ -82,7 +82,12 @@ if (
   invokedPath !== undefined &&
   path.resolve(invokedPath) === fileURLToPath(import.meta.url)
 ) {
+  const deadline = setTimeout(() => {
+    process.stderr.write("Durable harness World initialization timed out.\n");
+    process.exit(1);
+  }, 60_000);
+  deadline.unref();
   main().catch(() => {
     process.exitCode = 1;
-  });
+  }).finally(() => clearTimeout(deadline));
 }

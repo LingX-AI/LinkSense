@@ -9,8 +9,11 @@ import test from "node:test"
 const installer = readFileSync(new URL("../deploy/release/linksense-installer.sh", import.meta.url), "utf8")
 const host = readFileSync(new URL("../deploy/release/linksense-host.sh", import.meta.url), "utf8")
 const name = "linksense-preupgrade-v0.3.15-to-v0.3.16-20261214T000000Z.dump"
+const worldName = name.replace(/\.dump$/u, "-world.dump")
 const archive = Buffer.from("PGDMP\u0000binary\u0000payload\u0000end")
 const sha = createHash("sha256").update(archive).digest("hex")
+const worldArchive = Buffer.from("PGDMP\u0000world\u0000payload\u0000end")
+const worldSha = createHash("sha256").update(worldArchive).digest("hex")
 
 function fixture(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "linksense-archive-"))
@@ -18,6 +21,7 @@ function fixture(t) {
   const volume = path.join(dir, "backups/postgres")
   mkdirSync(volume, { recursive: true })
   writeFileSync(path.join(dir, "source"), archive)
+  writeFileSync(path.join(dir, "world-source"), worldArchive)
   // A table of contents can still be readable after the data stream is truncated.
   writeFileSync(path.join(dir, "pg_restore"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$DIR/validation"
@@ -27,17 +31,29 @@ if test "$1" = --list; then exit 0; fi
 test "$1" = --file=/dev/null && test "$MODE" != corrupt && test "$(wc -c < "$dump")" -gt 5
 `, { mode: 0o700 })
   writeFileSync(path.join(dir, "pg_dump"), `#!/bin/sh
-for opt do case "$opt" in --file=*) cp "$DIR/source" "\${opt#*=}" || exit 1;; esac; done
+source=source
+if test -n "\${PGSERVICEFILE:-}"; then
+  grep -qx 'host=world-db.example' "$PGSERVICEFILE" || exit 89
+  grep -qx 'dbname=workflow' "$PGSERVICEFILE" || exit 90
+  grep -qx 'sslmode=verify-full' "$PGSERVICEFILE" || exit 91
+  grep -qx 'password=demo:credential' "$PGSERVICEFILE" || exit 92
+  test "$MODE" != paired-world-failed || exit 93
+  source=world-source
+fi
+for opt do case "$opt" in --file=*) cp "$DIR/$source" "\${opt#*=}" || exit 1;; esac; done
 `, { mode: 0o700 })
   return {
-    file: path.join(volume, name), volume, pending: path.join(dir, "upgrade.pending"),
+    file: path.join(volume, name), worldFile: path.join(volume, worldName), volume, pending: path.join(dir, "upgrade.pending"),
     run(action, mode = "valid") {
+      if (mode.startsWith("paired")) {
+        writeFileSync(path.join(dir, ".env"), "WORKFLOW_POSTGRES_URL=postgresql://world:demo%3Acredential@world-db.example/workflow?sslmode=verify-full\n", { mode: 0o600 })
+      }
       const script = `set -eu
 ${host}
 ${installer.slice(installer.indexOf("\non_exit()"), installer.indexOf("\ntrap on_exit EXIT"))}
-${installer.slice(installer.indexOf("\ncreate_upgrade_backup()"), installer.indexOf("\nupgrade_management_paths_safe()"))}
+${installer.slice(installer.indexOf("\nworld_backup_service()"), installer.indexOf("\nupgrade_management_paths_safe()"))}
 export POSTGRES_USER=postgres POSTGRES_DB=postgres
-TMP_ROOT=$DIR INSTALL_DIR=$DIR LINKSENSE_BACKUP_VOLUME=linksense-backups POSTGRES_IMAGE=postgres-test
+TMP_ROOT=$DIR INSTALL_DIR=$DIR LINKSENSE_BACKUP_VOLUME=linksense-backups POSTGRES_IMAGE=postgres-test LINKSENSE_RUNNER_IMAGE=runner-test
 UPGRADE_FROM_VERSION=v0.3.15 RELEASE_VERSION=v0.3.16 EDITION=core LINKSENSE_PLATFORM=linux-amd64
 MANIFEST_SHA256=${sha} UPGRADE_STARTED_AT=2026-12-14T00:00:00Z
 fail() { exit 1; }
@@ -52,6 +68,7 @@ log() { echo "$*"; }
 compose() {
   test "$1 $2 $3" = "exec -T postgres" || return 51
   shift 3
+  case "$*" in *demo:credential*|*demo%3Acredential*) return 88 ;; esac
   # Run the original exporter with a private temp directory, then inject a transport error.
   export TMPDIR=$DIR
   "$@" >"$DIR/out" || return 52
@@ -63,9 +80,18 @@ compose() {
     *) cat "$DIR/out" ;;
   esac
 }
+compose_bounded() { shift; compose "$@"; }
 docker() {
   test "$1" = run || return 53
   test "$MODE" != receiver_error || return 125
+  case "$*" in
+    *"--log-driver none "*)
+      while test "$1" != "$LINKSENSE_RUNNER_IMAGE"; do shift; done
+      shift
+      node "$@"
+      return
+      ;;
+  esac
   while test "$1" != "$POSTGRES_IMAGE"; do
     if test "$1" = -e; then shift; export "$1"; fi
     shift
@@ -76,13 +102,15 @@ docker() {
   test "$1" = -ec || return 54
   body=$(printf '%s' "$2" | sed 's|/backups|$DIR/backups|g')
   shift 2
-  if test "$#" -eq 2 && test "$2" = "/backups/postgres/${name}"; then set -- "$1" "$DIR$2"; fi
+  if test "$#" -eq 2; then case "$2" in /backups/postgres/*.dump) set -- "$1" "$DIR$2" ;; esac; fi
   sh -ec "$body" "$@"
 }
 ${action === "create" ? "create_upgrade_backup" : `UPGRADE_BACKUP_URI=volume://linksense-backups/postgres/${name}
 UPGRADE_MIGRATION_STARTED=true
 if test "$MODE" = untrusted; then UPGRADE_BACKUP_URI=https://synthetic-marker@example.invalid/file; fi
 ${mode.startsWith("legacy") ? "unset UPGRADE_BACKUP_SHA256" : `UPGRADE_BACKUP_SHA256=${sha}`}
+${mode === "paired-first-opt-in" ? "UPGRADE_WORLD_BACKUP_SHA256=" :
+    mode.startsWith("paired") && mode !== "paired-legacy" ? `UPGRADE_WORLD_BACKUP_SHA256=${worldSha}` : ""}
 verify_upgrade_backup`}
 if test "$MODE" = legacy-stop; then exit 74; fi
 write_upgrade_pending false
@@ -126,6 +154,42 @@ test("upgrade publishes exact bytes and pins their digest in both new and resume
     assert.equal(statSync(f.file).mode & 0o777, 0o600)
     assert.ok(readFileSync(f.pending, "utf8").includes(`UPGRADE_BACKUP_SHA256=${sha}\n`))
   }
+})
+
+test("configured World and business backups share a timestamp and both must verify on resume", t => {
+  const f = fixture(t)
+  for (const action of ["create", "resume"]) {
+    const result = f.run(action, "paired")
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(readFileSync(f.file), archive)
+    assert.deepEqual(readFileSync(f.worldFile), worldArchive)
+    assert.equal(statSync(f.worldFile).mode & 0o777, 0o600)
+    assert.match(readFileSync(f.pending, "utf8"), new RegExp(`^UPGRADE_WORLD_BACKUP_SHA256=${worldSha}$`, "mu"))
+    assert.doesNotMatch(result.stdout + result.stderr, /demo:credential|demo%3Acredential/u)
+  }
+  writeFileSync(f.worldFile, archive)
+  const corrupt = f.run("resume", "paired")
+  assert.equal(corrupt.status, 1, corrupt.stderr)
+  assert.doesNotMatch(corrupt.stderr, /validated backup/u)
+})
+
+test("a failed World dump prevents writing an upgrade checkpoint", t => {
+  const f = fixture(t)
+  const failed = f.run("create", "paired-world-failed")
+  assert.equal(failed.status, 1, failed.stderr)
+  assert.equal(existsSync(f.pending), false)
+  assert.equal(existsSync(f.worldFile), false)
+})
+
+test("World on resume requires an archive digest or an explicit pre-upgrade no-World marker", t => {
+  const f = fixture(t)
+  writeFileSync(f.file, archive)
+  const unpaired = f.run("resume", "paired-legacy")
+  assert.equal(unpaired.status, 1, unpaired.stderr)
+  assert.equal(existsSync(f.pending), false)
+  const optedInDuringUpgrade = f.run("resume", "paired-first-opt-in")
+  assert.equal(optedInDuringUpgrade.status, 0, optedInDuringUpgrade.stderr)
+  assert.match(readFileSync(f.pending, "utf8"), /^UPGRADE_WORLD_BACKUP_SHA256=$/mu)
 })
 
 test("resume rejects a different readable archive when its saved digest no longer matches", t => {

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
 const files = {
@@ -51,6 +54,11 @@ test("durable World init and managed credentials are wired into self-hosted Comp
     assert.match(compose, /CREATE ROLE %I LOGIN PASSWORD %L/u);
     assert.match(compose, /CREATE DATABASE %I OWNER %I/u);
     assert.match(compose, /profiles: \["world"\]/u);
+    for (const service of ["world-init", "runner"]) {
+      const section = compose.match(new RegExp(`^  ${service}:\\n([\\s\\S]*?)(?=^  [a-z-]+:|^networks:|^volumes:)`, "mu"))?.[1];
+      assert.match(section, /LINKSENSE_BUSINESS_POSTGRES_URL: .*postgres:5432.*POSTGRES_DB/u);
+      assert.doesNotMatch(section, /^      DATABASE_URL:/mu);
+    }
     assert.doesNotMatch(
       compose,
       /WORKFLOW_POSTGRES_URL: \$\{WORKFLOW_POSTGRES_URL:\?/u,
@@ -65,13 +73,15 @@ test("durable World init and managed credentials are wired into self-hosted Comp
   assert.match(rootEnv, /^LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1$/mu);
   assert.match(ci, /Verify one-shot World initialization/u);
   assert.match(ci, /Run Supervisor Worker gateway and MCP integration test/u);
+  assert.doesNotMatch(ci, /world_postgres:\n[^\n]*\n    if: github.event_name == 'push'/u);
+  assert.match(ci, /test "\$WORLD_POSTGRES" = success/u);
   assert.match(operations, /world-db-init/u);
   assert.match(operations, /world-init/u);
   assert.match(operations, /transaction pooling/u);
   assert.match(operations, /LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID/u);
 });
 
-test("release installer generates managed World credentials by default and preserves explicit external settings", async () => {
+test("release installer generates credentials on managed opt-in and preserves explicit external settings", async () => {
   const installer = await readFile(files.installer, "utf8");
   const host = await readFile(files.host, "utf8");
   const cli = await readFile(files.cli, "utf8");
@@ -87,7 +97,7 @@ test("release installer generates managed World credentials by default and prese
   );
   assert.match(
     installer,
-    /write_and_activate_runtime_env\(\) \{\n  ensure_harness_world_env/u,
+    /write_and_activate_runtime_env\(\) \{[\s\S]*?resources\/compose\.common\.yml[\s\S]*?ensure_harness_world_env/u,
   );
   assert.match(
     installer,
@@ -104,7 +114,7 @@ test("release installer generates managed World credentials by default and prese
     .join("\n");
   const result = spawnSync("/bin/sh", ["-s"], {
     encoding: "utf8",
-    env: { PATH: process.env.PATH },
+    env: { PATH: process.env.PATH, WORKFLOW_POSTGRES_MANAGED: "true" },
     input: `set -eu
 fail() { printf 'FAIL:%s\\n' "$1" >&2; exit 1; }
 ${functions}
@@ -148,4 +158,58 @@ printf '%s\\n' "$WORKFLOW_POSTGRES_MANAGED" "$WORKFLOW_POSTGRES_URL" "$WORKFLOW_
     externalKeys,
     "linksense-harness-v1",
   ]);
+
+  for (const environment of [{}, { WORKFLOW_POSTGRES_MANAGED: "false" }]) {
+    const disabled = spawnSync("/bin/sh", ["-s"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, ...environment },
+      input: `set -eu
+fail() { exit 1; }
+${functions}
+random_hex() { exit 91; }
+random_base64_32() { exit 92; }
+ensure_harness_world_env
+test -z "\${WORKFLOW_POSTGRES_URL:-}\${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}"
+`,
+    });
+    assert.equal(disabled.status, 0, disabled.stderr);
+  }
+});
+
+test("the release CLI skips legacy World initialization and continues startup after an opted-in connection failure", async t => {
+  const host = await readFile(files.host, "utf8");
+  const dir = mkdtempSync(path.join(tmpdir(), "linksense-world-start-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [environment, expected] of [
+    ["POSTGRES_DB=linksense\n", ["stack activated"]],
+    [
+      "WORKFLOW_POSTGRES_MANAGED=false\nWORKFLOW_POSTGRES_URL=postgresql://world@db.example/world\nWORKFLOW_POSTGRES_ENCRYPTION_KEYS=fixture-key-ring\n",
+      ["--profile world config --services", "--profile world run --rm world-init", "stack activated"],
+    ],
+  ]) {
+    writeFileSync(path.join(dir, ".env"), environment, { mode: 0o600 });
+    const result = spawnSync("/bin/sh", ["-s"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, INSTALL_DIR: dir, LINKSENSE_CLI_LANGUAGE: "en-US" },
+      input: `set -eu
+${host}
+compose() {
+  echo "$*" >&2
+  case "$*" in
+    "--profile world config --services") printf '%s\\n' world-db-init world-init ;;
+    *"world-init") return 1 ;;
+  esac
+}
+prepare_harness_world
+echo "stack activated" >&2
+`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    if (expected.length > 1) assert.match(result.stderr, /World .*unavailable/u);
+    assert.deepEqual(
+      result.stderr.trim().split("\n").filter(line => !/World .*unavailable/u.test(line)),
+      expected,
+    );
+    assert.doesNotMatch(result.stderr, /fixture-key-ring|postgresql:/u);
+  }
 });

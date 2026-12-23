@@ -91,4 +91,28 @@ describe("durable harness world configuration", () => {
       ),
     ).toThrow(/Incomplete durable harness configuration/u);
   });
+
+  it("blocks the Compose business database without requiring its credentials", () => {
+    const businessIdentity = {
+      DATABASE_URL: undefined,
+      LINKSENSE_BUSINESS_POSTGRES_URL: "postgresql://postgres:5432/linksense",
+    };
+    for (const url of [
+      "postgresql://world:world@postgres/%6Cinksense",
+      "postgresql://world:world@external-db:5450/linksense?host=postgres&port=5432",
+    ]) {
+      const configuration = env({ ...businessIdentity, WORKFLOW_POSTGRES_URL: url });
+      expect(() => loadHarnessWorldSettings(configuration, now)).toThrow(/must not reuse the business DATABASE_URL/u);
+      expect(() => loadSupervisorSettingsFromEnv(configuration, now)).toThrow(/must not reuse the business DATABASE_URL/u);
+    }
+    expect(
+      loadHarnessWorldSettings(
+        env({
+          ...businessIdentity,
+          WORKFLOW_POSTGRES_URL: "postgresql://world:world@postgres/linksense_world",
+        }),
+        now,
+      ).connectionString,
+    ).toBe("postgresql://world:world@postgres/linksense_world");
+  });
 });

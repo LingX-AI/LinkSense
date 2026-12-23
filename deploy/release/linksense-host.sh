@@ -13,7 +13,7 @@ DOCKER_CLI=$SYSTEM_DOCKER_CLI
 COMPOSE_CLI=
 HOST_TRANSFER_ACTIVE_FILE=
 HOST_LOCK_HELD=false
-HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 MIGRATION_STARTED STARTED_AT'
+HOST_UPGRADE_CHECKPOINT_FIELDS='FORMAT EDITION PLATFORM FROM_VERSION TARGET_VERSION TARGET_MANIFEST_SHA256 BACKUP_URI BACKUP_SHA256 WORLD_BACKUP_SHA256 MIGRATION_STARTED STARTED_AT'
 
 activate_release_services() {
   # Pulling images or draining work may take minutes. Check again before removing orphans.
@@ -25,15 +25,17 @@ activate_release_services() {
   compose up -d --no-deps --force-recreate gateway
 }
 
-# New installations and upgrades provision the durable harness World before the
-# Runner starts. Older compose bundles without these one-shot services are left
-# untouched so rollback to a previous release remains possible.
 prepare_harness_world() {
+  grep -Eq '^(WORKFLOW_POSTGRES_MANAGED=true|WORKFLOW_POSTGRES_(URL|ENCRYPTION_KEYS)=.+)$' "$INSTALL_DIR/.env" || return 0
   harness_world_services=$(compose --profile world config --services) || return
   printf '%s\n' "$harness_world_services" | grep -qx world-db-init || return 0
   printf '%s\n' "$harness_world_services" | grep -qx world-init || return 0
-  compose --profile world run --rm world-db-init || return
-  compose --profile world run --rm world-init
+  if grep -Fxq WORKFLOW_POSTGRES_MANAGED=true "$INSTALL_DIR/.env" &&
+     ! compose --profile world run --rm world-db-init; then
+    host_text world_unavailable >&2
+  elif ! compose --profile world run --rm world-init; then
+    host_text world_unavailable >&2
+  fi
 }
 
 host_text() {
@@ -45,6 +47,12 @@ host_text() {
     ja*|JA*) host_locale=ja-JP ;; *) host_locale=zh-CN ;;
   esac
   case "$host_key:$host_locale" in
+    world_unavailable:zh-CN) host_message='Durable World 初始化失败。服务将继续启动，请查看 Runner 就绪状态。' ;;
+    world_unavailable:en-US) host_message='Durable World initialization failed and World may be unavailable. Startup will continue. See Runner readiness.' ;;
+    world_unavailable:es-ES) host_message='Falló la inicialización de Durable World. El inicio continuará. Consulte el estado del Runner.' ;;
+    world_unavailable:pt-BR) host_message='A inicialização do Durable World falhou. A inicialização dos serviços continuará. Consulte o estado do Runner.' ;;
+    world_unavailable:fr-FR) host_message='L’initialisation de Durable World a échoué. Les services vont démarrer. Consultez l’état du Runner.' ;;
+    world_unavailable:ja-JP) host_message='Durable World の初期化に失敗しました。サービスの起動を続行します。Runner の準備状況を確認してください。' ;;
     required_command:zh-CN) host_message='缺少必需的宿主命令：%s。请通过系统包管理器安装后重试；Linux 的 cmp 由 diffutils 提供。' ;;
     required_command:en-US) host_message='Required host command is unavailable: %s. Install it with the system package manager and retry; Linux provides cmp in diffutils.' ;;
     required_command:es-ES) host_message='Falta un comando necesario del sistema anfitrión: %s. Instálelo con el gestor de paquetes y vuelva a intentarlo; en Linux, cmp pertenece a diffutils.' ;;
@@ -624,8 +632,12 @@ host_completed_checkpoint() {
       separator=index($0, "=")
       key=substr($0, 1, separator - 1)
       value=substr($0, separator + 1)
-      if (!separator || key !~ /^[A-Z][A-Z0-9_]*$/ || seen[FILENAME, key]++ ||
-          value !~ /^[][A-Za-z0-9_.\/:@?&=+,-]*$/) invalid=1
+      safe_value=(value ~ /^[][A-Za-z0-9_.\/:@?&=+,-]*$/)
+      if (FILENAME == ARGV[3] && key == "WORKFLOW_POSTGRES_ENCRYPTION_KEYS")
+        safe_value=(value ~ /^[][A-Za-z0-9_.\/:=+,"{} -]*$/)
+      if (FILENAME == ARGV[3] && key == "WORKFLOW_POSTGRES_URL")
+        safe_value=(value ~ /^[A-Za-z0-9_.\/:@?&=+,%-]*$/)
+      if (!separator || key !~ /^[A-Z][A-Z0-9_]*$/ || seen[FILENAME, key]++ || !safe_value) invalid=1
       if (FILENAME == ARGV[1]) {
         if (!(key in allowed)) invalid=1
         pending[key]=value
@@ -644,6 +656,10 @@ host_completed_checkpoint() {
       backup=pending["UPGRADE_BACKUP_URI"]
       if ("UPGRADE_BACKUP_SHA256" in pending && (length(pending["UPGRADE_BACKUP_SHA256"]) != 64 ||
           pending["UPGRADE_BACKUP_SHA256"] !~ /^[0-9a-f]+$/)) exit 1
+      if ("UPGRADE_WORLD_BACKUP_SHA256" in pending && (!("UPGRADE_BACKUP_SHA256" in pending) ||
+          (pending["UPGRADE_WORLD_BACKUP_SHA256"] != "" &&
+           (length(pending["UPGRADE_WORLD_BACKUP_SHA256"]) != 64 ||
+            pending["UPGRADE_WORLD_BACKUP_SHA256"] !~ /^[0-9a-f]+$/)))) exit 1
       backup_volume=runtime["LINKSENSE_BACKUP_VOLUME"]
       completed=state["STATE_LAST_SUCCESS_AT"]
       started=pending["UPGRADE_STARTED_AT"]

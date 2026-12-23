@@ -151,6 +151,7 @@ for (const [action, scenario] of [
   ["repair", "locked"],
   ["upgrade", "complete"],
   ["upgrade", "complete-with-backup-digest"],
+  ["upgrade", "complete-with-world-backup"],
   ["upgrade", "unsafe"],
   ["upgrade", "interrupted"],
   ["convert", "complete"],
@@ -192,7 +193,8 @@ for (const [action, scenario] of [
       `UPGRADE_TARGET_VERSION=${checkpointTarget}`,
       `UPGRADE_TARGET_MANIFEST_SHA256=${checkpointDigest}`,
       `UPGRADE_BACKUP_URI=${checkpointBackup}`,
-      ...(scenario === "complete-with-backup-digest" ? [`UPGRADE_BACKUP_SHA256=${digest}`] : []),
+      ...(scenario.startsWith("complete-with-") ? [`UPGRADE_BACKUP_SHA256=${digest}`] : []),
+      ...(scenario === "complete-with-world-backup" ? [`UPGRADE_WORLD_BACKUP_SHA256=${digest}`] : []),
       "UPGRADE_MIGRATION_STARTED=true",
       `UPGRADE_STARTED_AT=${interrupted ? completed : started}`,
       "",
@@ -220,6 +222,10 @@ for (const [action, scenario] of [
       `LINKSENSE_VERSION=${checkpointTarget}`,
       `LINKSENSE_BACKUP_VOLUME=${volumes}`,
       `POSTGRES_IMAGE=${installedPostgres}`,
+      ...(scenario === "complete-with-world-backup" ? [
+        "WORKFLOW_POSTGRES_URL=postgresql://world@world.invalid/world%5Ffixture",
+        `WORKFLOW_POSTGRES_ENCRYPTION_KEYS=${JSON.stringify([{ id: "fixture", from: "2020-01-01T00:00:00Z", key: Buffer.alloc(32, 7).toString("base64") }])}`,
+      ] : []),
       "",
     ].join("\n"), { mode: 0o600 })
 
@@ -280,7 +286,7 @@ check_upgrade_backup_storage() { printf 'backup space %s\\n' "$EDITION" >> "$TRA
 download_tokenizer() { test "$EDITION" = core; }
 fetch_release_resources() {
   case "$SCENARIO" in
-    complete|complete-with-backup-digest) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
+    complete|complete-with-*) test ! -e "$INSTALL_DIR/upgrade.pending" ;;
     check|interrupted*) test -f "$INSTALL_DIR/upgrade.pending" ;;
     *) exit 90 ;;
   esac
@@ -317,7 +323,7 @@ ${installer.slice(start)}`, {
     assert.equal(result.status, ["unsafe", "locked"].includes(scenario) || missingImage ? 1 : checking ? 0 : 88, result.stderr)
     assert.equal(existsSync(`${installDir}.install-lock`), scenario === "locked")
     const trace = path.join(dir, "trace")
-    if (scenario === "complete" || scenario === "complete-with-backup-digest") {
+    if (scenario.startsWith("complete")) {
       assert.equal(existsSync(pending), false)
       assert.equal(readFileSync(trace, "utf8"), "cleared\nresources\n")
     } else {
@@ -1052,8 +1058,8 @@ else
 fi
 `, { mode: 0o700 })
   const result = run(`
-${fn("create_upgrade_backup")}
-TMP_ROOT=$DIR
+${["create_upgrade_backup", "archive_upgrade_database"].map(fn).join("\n")}
+TMP_ROOT=$DIR INSTALL_DIR=$DIR
 DOCKER_CLI=$DIR/docker-cli
 POSTGRES_IMAGE=fixture-postgres
 LINKSENSE_BACKUP_VOLUME=fixture-backups
@@ -1615,6 +1621,31 @@ write_runtime_env`, {
 }
 
 for (const edition of ["core", "full"]) {
+  test(`repairing an immutable v0.3.16 ${edition} bundle with host adaptation leaves World fields out of .env`, t => {
+    const dir = directory(t)
+    const writer = fn("write_runtime_env")
+    const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+    mkdirSync(path.join(dir, "resources"))
+    writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  runner:\n    image: old-runner\n")
+    writeFileSync(path.join(dir, ".env"), "LINKSENSE_VERSION=v0.3.16\nPOSTGRES_PASSWORD=demo-db-credential\n")
+    const result = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { echo generated >> "$INSTALL_DIR/secret-generation"; }
+random_base64_32() { echo generated >> "$INSTALL_DIR/secret-generation"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+write_and_activate_runtime_env`, {
+      ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: edition, RELEASE_VERSION: "v0.3.16",
+      RESOURCE_HOST_ADAPTATION_FORMAT: "1", LINKSENSE_CPU_QUOTA_MODE: "strict", WORKFLOW_POSTGRES_MANAGED: "true", WORKFLOW_POSTGRES_PASSWORD: "", WORKFLOW_POSTGRES_URL: "", WORKFLOW_POSTGRES_ENCRYPTION_KEYS: "",
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const runtime = readFileSync(path.join(dir, ".env"), "utf8")
+    assert.doesNotMatch(runtime, /^(WORKFLOW_POSTGRES_|LINKSENSE_HARNESS_WORLD_)/mu)
+    assert.match(runtime, /^POSTGRES_PASSWORD=demo-db-credential$/mu)
+    assert.match(runtime, /^LINKSENSE_CPU_QUOTA_MODE=strict$/mu)
+    assert.equal(existsSync(path.join(dir, "secret-generation")), false)
+  })
+
   test(`repairing a legacy ${edition} release keeps its runtime readable by the published repair engine`, t => {
     const dir = directory(t)
     const writer = fn("write_runtime_env")
@@ -1642,6 +1673,44 @@ echo "$POSTGRES_PASSWORD/$LINKSENSE_MAX_CONCURRENT_CONVERSATIONS/$LINKSENSE_USER
   })
 }
 
+test("repair enables the managed World once and retains its URL and key ring on a second repair", t => {
+  const dir = directory(t)
+  const writer = fn("write_runtime_env")
+  const fixture = Object.fromEntries([...writer.matchAll(/\$([A-Z][A-Z_0-9]*)\b/gu)].map(match => [match[1], "fixture"]))
+  mkdirSync(path.join(dir, "resources"))
+  writeFileSync(path.join(dir, "resources/compose.common.yml"), "services:\n  world-db-init:\n  world-init:\n")
+  writeFileSync(path.join(dir, ".env"), "WORKFLOW_POSTGRES_MANAGED=true\nWORKFLOW_POSTGRES_URL=\nWORKFLOW_POSTGRES_ENCRYPTION_KEYS=\n", { mode: 0o600 })
+  const result = run(`
+${["ensure_harness_world_env", "write_and_activate_runtime_env", "load_strict_env", "write_runtime_env"].map(fn).join("\n")}
+fail() { echo "$1" >&2; exit 1; }
+random_hex() { printf '%064d\\n' 1; }
+random_base64_32() { echo once >> "$INSTALL_DIR/key-generation"; printf '%s\\n' "$FIXTURE_KEY"; }
+load_runtime_env() { load_strict_env "$INSTALL_DIR/.env" runtime; }
+load_runtime_env
+write_and_activate_runtime_env
+cp "$INSTALL_DIR/.env" "$INSTALL_DIR/first"
+write_and_activate_runtime_env
+cmp "$INSTALL_DIR/first" "$INSTALL_DIR/.env"
+compose() {
+  case "$*" in
+    "--profile world config --services") printf '%s\\n' world-db-init world-init ;;
+    "--profile world run --rm world-db-init") echo database ;;
+    "--profile world run --rm world-init") echo schema ;;
+    *) exit 91 ;;
+  esac
+}
+prepare_harness_world`, {
+    ...fixture, TMP_ROOT: dir, INSTALL_DIR: dir, EDITION: "core", RELEASE_VERSION: "v0.3.17",
+    RESOURCE_HOST_ADAPTATION_FORMAT: "1", FIXTURE_KEY: Buffer.alloc(32, 7).toString("base64"),
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "database\nschema\n")
+  assert.equal(readFileSync(path.join(dir, "key-generation"), "utf8"), "once\n")
+  const runtime = readFileSync(path.join(dir, ".env"), "utf8")
+  assert.match(runtime, /^WORKFLOW_POSTGRES_URL=postgresql:\/\/linksense_world:[a-f0-9]{64}@postgres:5432\/linksense_world$/mu)
+  assert.match(runtime, /^WORKFLOW_POSTGRES_ENCRYPTION_KEYS=\[\{"id":"world-v1",/mu)
+})
+
 test("persisted CPU mode is reused, and changing it requires an explicit upgrade", t => {
   const dir = directory(t)
   writeFileSync(path.join(dir, "install-state.env"), "")
@@ -1659,7 +1728,9 @@ for (const [free, tmpInodes, volumeInodes, failure] of [
   [5000000, 0, 50, "postgres:/tmp available_inodes=0"],
   [5000000, 50, 1, "backups:/backups available_inodes=1"],
 ]) {
-  test(`upgrade checks dump and backup filesystems before stopping writes, KiB=${free} inodes=${tmpInodes}/${volumeInodes}`, () => {
+  test(`upgrade checks dump and backup filesystems before stopping writes, KiB=${free} inodes=${tmpInodes}/${volumeInodes}`, t => {
+    const dir = directory(t)
+    writeFileSync(path.join(dir, ".env"), "", { mode: 0o600 })
     const result = run(`
 ${fn("check_upgrade_backup_storage")}
 LINKSENSE_BACKUP_VOLUME=fixture-backups
@@ -1668,7 +1739,7 @@ validate_managed_volume() { test "$*" = 'fixture-backups backups'; }
 stats() { printf 'blocks\\ndisk x x %s\\ninodes\\ndisk x x %s\\n' "$FREE" "$1"; }
 compose_bounded() { case "$*" in *pg_database_size*) echo 1073741825 ;; *) stats ${tmpInodes} ;; esac; }
 docker() { stats ${volumeInodes}; }
-check_upgrade_backup_storage`, { FREE: String(free) })
+check_upgrade_backup_storage`, { FREE: String(free), INSTALL_DIR: dir })
     assert.equal(result.status, failure ? 1 : 0, result.stderr)
     if (failure) {
       assert.match(result.stderr, /\[LS_HOST_storage\]/u)

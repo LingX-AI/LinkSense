@@ -152,11 +152,6 @@ async function startController(config: RunnerConfig): Promise<void> {
   let supervisorStopped = false
   let supervisorStarting = false
   let supervisorRetryTimer: ReturnType<typeof setTimeout> | undefined
-  const supervisorSettings = supervisorConfigured
-    ? (await import("./controller/harness-supervisor.js")).loadSupervisorSettingsFromEnv(
-        supervisorEnv,
-      )
-    : undefined
   const scheduleSupervisorRetry = () => {
     if (supervisorStopped || supervisorRetryTimer) return
     supervisorRetryTimer = setTimeout(() => {
@@ -166,13 +161,15 @@ async function startController(config: RunnerConfig): Promise<void> {
     supervisorRetryTimer.unref?.()
   }
   const initializeSupervisor = async () => {
-    if (!supervisorSettings || supervisor || supervisorStopped || supervisorStarting) return
+    if (!supervisorConfigured || supervisor || supervisorStopped || supervisorStarting) return
     supervisorStarting = true
     try {
-      const [{ HarnessSupervisor }, { HarnessBindingHttpClient }] = await Promise.all([
+      const [{ HarnessSupervisor, loadSupervisorSettingsFromEnv }, { HarnessBindingHttpClient }] = await Promise.all([
         import("./controller/harness-supervisor.js"),
         import("./harness/binding-client.js"),
       ])
+      const worldSettings = loadSupervisorSettingsFromEnv(supervisorEnv)
+      if (!worldSettings) return
       const created = await HarnessSupervisor.create({
         logger,
         bindingClient: new HarnessBindingHttpClient({
@@ -182,7 +179,7 @@ async function startController(config: RunnerConfig): Promise<void> {
         openWorkerEndpoint: (ownerId, serviceSessionId) =>
           workers.openWorkerEndpoint(ownerId, serviceSessionId),
         sharedSecret,
-        worldSettings: supervisorSettings,
+        worldSettings,
         gatewayProxyHost:
           config.LINKSENSE_WORKER_PROVIDER === "docker"
             ? new URL(config.LINKSENSE_CONTROLLER_INTERNAL_URL).hostname
@@ -211,7 +208,7 @@ async function startController(config: RunnerConfig): Promise<void> {
       supervisorStarting = false
     }
   }
-  if (supervisorSettings) void initializeSupervisor()
+  if (supervisorConfigured) void initializeSupervisor()
   const server = buildControllerServer(
     config,
     workers,

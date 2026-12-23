@@ -107,10 +107,9 @@ export function loadHarnessWorldSettings(
     );
   }
   assertNoTransactionPooling(parsed);
-  if (
-    env.DATABASE_URL &&
-    samePostgresDatabase(connectionString, env.DATABASE_URL)
-  ) {
+  if ([env.DATABASE_URL, env.LINKSENSE_BUSINESS_POSTGRES_URL].some(
+    (businessUrl) => businessUrl && samePostgresDatabase(parsed, businessUrl),
+  )) {
     throw new HarnessWorldConfigurationError(
       "WORKFLOW_POSTGRES_URL must not reuse the business DATABASE_URL",
     );
@@ -165,29 +164,33 @@ function assertNoTransactionPooling(url: URL): void {
   }
 }
 
-function samePostgresDatabase(leftValue: string, rightValue: string): boolean {
-  let left: URL;
+function samePostgresDatabase(left: URL, rightValue: string): boolean {
   let right: URL;
   try {
-    left = new URL(leftValue);
     right = new URL(rightValue);
   } catch {
     return false;
   }
-  if (
-    (left.protocol !== "postgres:" && left.protocol !== "postgresql:") ||
-    (right.protocol !== "postgres:" && right.protocol !== "postgresql:")
-  ) {
+  if (right.protocol !== "postgres:" && right.protocol !== "postgresql:") {
     return false;
   }
-  const leftDatabase = decodeURIComponent(left.pathname.replace(/^\//u, ""));
-  const rightDatabase = decodeURIComponent(right.pathname.replace(/^\//u, ""));
-  const leftPort = left.port || "5432";
-  const rightPort = right.port || "5432";
+  const [leftHost, leftPort, leftDatabase] = databaseIdentity(left);
+  const [rightHost, rightPort, rightDatabase] = databaseIdentity(right);
   return (
-    left.hostname.toLowerCase() === right.hostname.toLowerCase() &&
+    leftHost === rightHost &&
     leftPort === rightPort &&
     leftDatabase !== "" &&
     leftDatabase === rightDatabase
   );
+}
+
+function databaseIdentity(url: URL): [host: string, port: number, database: string] {
+  // node-postgres accepts host and port from the query string as overrides.
+  const host = url.searchParams.getAll("host").at(-1) || decodeURIComponent(url.hostname);
+  const port = url.searchParams.getAll("port").at(-1) || url.port || "5432";
+  return [
+    host.toLowerCase().replace(/\.$/u, ""),
+    Number.parseInt(port, 10),
+    decodeURI(url.pathname.slice(1)),
+  ];
 }

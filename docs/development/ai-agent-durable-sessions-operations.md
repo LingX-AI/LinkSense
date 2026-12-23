@@ -4,9 +4,9 @@
 
 ## 1. 配置边界
 
-**新安装与升级默认启用 Durable 模式。** 发行版安装器会为所有 Core/Full 安装生成独立的受管 World 数据库、专用角色、随机密码与密钥环，并在每次安装、升级、修复、转换和 `linksense start` 前幂等执行 `world-db-init` 与 `world-init`；从旧版本升级时会自动补齐缺失配置并把旧 `.env` 中的空占位值替换为受管默认值。已有外部 World 数据库的部署会保留显式提供的连接串与密钥，不会自动创建或覆盖外部数据库。
+**Core 和 Full 默认关闭 World。** 已安装的 v0.3.16 可通过原有的 `linksense upgrade` 升级，空配置会沿用原有执行路径。要启用受管 World，在全新安装时设置 `WORKFLOW_POSTGRES_MANAGED=true`，或在升级后修改权限为 `0600` 的安装目录 `.env` 并运行 `linksense repair`。初始化会创建专用数据库、角色和密钥环。外部 World 使用管理员提供的专用连接串和密钥环。
 
-Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`；只配置其中一项时仍会立即拒绝启动（配置错误需要显式暴露，而不是静默降级）：
+Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`：
 
 | 变量 | 要求 |
 | --- | --- |
@@ -14,7 +14,7 @@ Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`；只
 | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 官方密钥列表 JSON 数组，每项 `{ "id", "from", "key" }`。`from` 必须是带时区的 ISO-8601 时间，`key` 必须是 base64 编码的 32 字节密钥。至少有一把在启动时已生效的密钥。禁止空值、`null` 回退或每次启动重新生成。 |
 | `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` | 受控发布元数据提供的执行兼容版本，默认 `linksense-harness-v1`。仅允许字母、数字、下划线和连字符，禁止使用保留值 `postgres` 或在每次启动随机生成。 |
 
-只配置其中一项时，Runner 会立即拒绝启动（配置错误需要显式暴露，而不是静默降级）。只有在已配置但 World/API 暂时不可达时，Controller 才继续启动原有执行路径，并在 `/health/ready` 返回 `durable_harness: { "status": "unavailable" }`，避免连带阻断既有会话与 DSH。
+连接串与密钥环必须同时配置。World/API 暂时不可达时，Controller 仍提供原有执行路径和 DSH，在 `/health/ready` 报告 `durable_harness.status=unavailable`。已绑定到 World 的会话会报告不可用并保留绑定。发行版启动会提示初始化失败，Controller 可在数据库恢复后重试。使用源码 Compose 且业务库在外部时，将不含账号密码的业务库地址填入 `LINKSENSE_BUSINESS_POSTGRES_URL`，供初始化任务与 Runner 比较数据库身份。
 
 配置只进入需要它的位置：
 
@@ -30,9 +30,9 @@ Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`；只
 | 变量 | 受管默认值 |
 | --- | --- |
 | `WORKFLOW_POSTGRES_MANAGED` | `true`（外部 World 为 `false`） |
-| `WORKFLOW_POSTGRES_PASSWORD` | 安装/升级时生成的 64 位十六进制随机密码 |
+| `WORKFLOW_POSTGRES_PASSWORD` | 初次启用时生成的 64 位十六进制随机密码 |
 | `WORKFLOW_POSTGRES_URL` | `postgresql://linksense_world:<password>@postgres:5432/linksense_world` |
-| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 安装/升级时生成的 32 字节 base64 密钥环 |
+| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 初次启用时生成的 32 字节 base64 密钥环 |
 | `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` | `linksense-harness-v1` |
 
 每个安装/测试环境必须使用自己的数据库、角色、队列消费者与密钥。不要在业务库中仅换 schema 或加 job prefix。
@@ -93,14 +93,23 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 1. 记录同一恢复点：业务库、World 库、持久卷、密钥版本、镜像摘要。
 2. 部署前运行现有维护检查，区分意外退出、正常摘流与部署中断；已由 `deployment-task-stop` 结算的回合禁止重新驱动。
 3. 新实例接流量前依次完成：业务 Prisma 迁移 → `world-db-init`（受管 World）→ `world-init` → Runner 启动并就绪 → 核对 `/health/ready` 中 `durable_harness.status` 为 `ready`。
-4. 部署兼容切换前验证旧 World 绑定仍可读回；不兼容的旧 run 不能同时运行时，保留旧执行版本直到安全收尾，或阻断本次切换。不要把 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` 改为随机值来绕过冲突。
+4. 启用 World 后，已经用 V2 checkpoint 执行过的会话继续沿用原 checkpoint，新会话才可创建 World 绑定。部署前验证旧 World 绑定仍可读回；旧 run 与新版本不兼容时，保留旧执行版本直至安全收尾，或暂停切换。保持受控的 `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID`。
 5. 停机时先停止接新任务，再关闭 Supervisor 与 Worker 通道；应用托管关闭宽限期必须小于容器退出期限。不要让旧进程与新进程同时持有同一会话的授权。
    - Controller 使用 `HarnessSessionBinding` 的 owner lease 与递增 fencing epoch 防止双写；启动扫描 `taskControl/durable-launch.json` 恢复被强杀进程遗留的 `submitting` / `submitted` / `active` 回合。lease 有效期内其他 Controller 不会抢占；不要手动编辑或删除该恢复记录，否则可能丢失尚未结算回合并触发失败结算。
    - Worker 的 durable prepare、release 与 Core MCP 请求都携带 binding owner/epoch；同一回合重复 prepare 必须保持请求指纹一致，旧 owner/epoch 的写请求会被拒绝（release 返回 `fenced`，MCP 返回 403），且带 `gatewayLeaseId` 的旧清理不会释放新 owner 的租约或运行时。
-   - 崩溃发生在 provider prompt 提交窗口时，launch record 停留在 `submitting`；恢复先执行一次 durable `drive()`：若已存在提交或未完成回合则直接回放最新响应、绝不重复 prompt；若 `drive()` 证明没有提交才补发一次 prompt。无法证明结果的恢复会将 start operation 标为 `uncertain`（`RUNNER_TURN_START_RESULT_UNCERTAIN`），而不是伪造为已失败。
-   - durable 投影事件携带产生它们的 `bindingLeaseEpoch`；API 对低于当前 binding epoch 的事件返回 `STALE_BINDING_EPOCH` 并确认丢弃，避免旧 Controller 的 outbox 或迟到请求污染已接管回合的时间线。
+   - 恢复时从 launch record 或 World 绑定读取 `submissionId`，有提交凭证才调用 durable `drive()`。若仍处于 `submitting` 且缺少凭证，将 start operation 标为 `uncertain`（`RUNNER_TURN_START_RESULT_UNCERTAIN`），既不调用 `drive()`，也不重发 prompt。
+   - Worker 恢复时重新取得模型凭据，并核对记录的隐私遮蔽策略版本。缺少原策略或无法按原版本恢复时，停止自动接管。
+   - 投影事件携带 `bindingLeaseEpoch`。API 对待投影和进行中回合的旧 epoch 事件返回 `STALE_BINDING_EPOCH`，让事件留在 outbox 中。接管的 Controller 更新 epoch 后使用相同的 delivery ID 重送。已结束回合的旧 epoch 事件按过期分支确认丢弃。
 6. 灾难恢复时**同时**还原业务库、World 库与工作区卷，并验证密钥版本一致。还原后先隔离出口、核对未结算绑定，再恢复模型和工具访问。
 7. 删除或撤权时先阻断授权和后台接管；未经确认不要开启破坏性自动清理，也不要通过删除数据、改写已发布迁移或强制切换运行时来“修复”问题。
+
+### 发行版升级和转换的备份
+
+升级或转换在停止 API、Runner 和其 Worker 后，将业务库与已配置的 World 库写入同一备份卷的 `postgres/`。两个归档共享时间戳，业务库为 `linksense-preupgrade-…-<时间戳>.dump`，World 库为 `linksense-preupgrade-…-<时间戳>-world.dump`。续跑操作先校验两个归档的 SHA-256 和完整可读性。备份失败会阻断迁移。
+
+外部 World 需要业务 PostgreSQL 容器能够连通且专用角色能读取 World 库。该容器的 `pg_dump` 必须支持外部服务器的 PostgreSQL 主版本。连接串支持常规 TCP 认证与 TLS 选项，遇到客户端无法映射的选项时会在停服务前阻断升级。使用自定义证书时，客户端容器要能读取配置的证书路径。[PostgreSQL pg_dump 版本要求](https://www.postgresql.org/docs/16/app-pgdump.html)
+
+恢复时从同一时间戳选取两份归档，使用 `pg_restore --exit-on-error --single-transaction --no-owner --no-privileges` 分别加载到隔离的空业务库和空 World 库，后者使用专用角色。一起恢复该时间点的工作区卷、单独保管的 World 密钥环和对应镜像。接流量前确认旧绑定与历史 World 数据可读。数据库归档不包含密钥环。
 
 ## 6. 安全与可观测性
 

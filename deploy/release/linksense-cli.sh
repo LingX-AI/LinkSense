@@ -396,6 +396,7 @@ compose() (
   # DATABASE_URL for the migration service. Keep the CLI and Docker settings intact.
   export COMPOSE_PROJECT_NAME=linksense
   unset DATABASE_URL LOG_LEVEL BUSYBOX_IMAGE GATEWAY_IMAGE
+  unset WORKFLOW_POSTGRES_MANAGED WORKFLOW_POSTGRES_PASSWORD WORKFLOW_POSTGRES_URL WORKFLOW_POSTGRES_ENCRYPTION_KEYS LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
   while IFS='=' read -r setting _ || [ -n "$setting" ]; do
     case "$setting" in
       *[!A-Z0-9_]*) continue ;;
