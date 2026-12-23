@@ -848,7 +848,16 @@ async function main(): Promise<void> {
         assert.equal(exitA.signal, "SIGKILL");
         leaseA.release();
         leaseA = undefined;
-        await sleep(80);
+        const probe = new Client({ connectionString: world!.url });
+        await probe.connect();
+        try {
+          const { rowCount } = await probe.query(
+            "select 1 from graphile_worker.jobs where locked_at is not null",
+          );
+          assert.equal(rowCount, 0, "the submit-only process must not claim a delivery before recovery");
+        } finally {
+          await probe.end();
+        }
         assert.equal(upstream.requests.length, 0, "killed before drive must not reach the model");
         assert.deepEqual(await effectLines(workspace), []);
 

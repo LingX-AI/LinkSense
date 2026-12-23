@@ -115,7 +115,6 @@ async function openSession(agent: TestAgent, config: WorldChildConfig, sandbox: 
 
 async function runTurnOrRecover(
   agent: TestAgent,
-  world: ReturnType<typeof createLinkSenseTestWorld>,
   config: WorldChildConfig,
   session: Awaited<ReturnType<typeof openSession>>,
 ): Promise<void> {
@@ -128,9 +127,8 @@ async function runTurnOrRecover(
   }
 
   const driveMode = config.drive ?? "explicit";
-  if (driveMode === "none" && config.action === "recover") {
-    await world.start();
-  }
+  // createSession connects the SDK queue and starts World once, including
+  // on cold recovery. Do not trigger a second startup scan here.
   const controller = new AbortController();
   const start = submissionId === undefined
     ? { type: "latest-api-response" as const }
@@ -276,7 +274,6 @@ async function runQueueDuplicate(
   config: WorldChildConfig,
   session: Awaited<ReturnType<typeof openSession>>,
 ): Promise<void> {
-  await world.start();
   const queueName = harnessAgentQueueName(WORLD_TEST_AGENT_ID) as Parameters<typeof world.queue>[0];
   const count = config.duplicateQueueCount ?? 2;
   for (let index = 0; index < count; index += 1) {
@@ -297,7 +294,7 @@ async function main(): Promise<void> {
   const config = JSON.parse(await readFile(configPath, "utf8")) as WorldChildConfig;
   emit({ event: "started", action: config.action, pid: process.pid });
 
-  const world = createLinkSenseTestWorld(process.env, { jobPrefix: config.jobPrefix });
+  const world = createLinkSenseTestWorld(process.env, config);
   const sandbox = createWorkspaceSandbox(
     config.workspace,
     "Task workspace",
@@ -314,7 +311,7 @@ async function main(): Promise<void> {
       await runQueueDuplicate(agent, world, config, session);
       return;
     }
-    await runTurnOrRecover(agent, world, config, session);
+    await runTurnOrRecover(agent, config, session);
   } finally {
     await Promise.resolve(world.close?.()).catch((error: unknown) => {
       emit({ event: "close-error", message: errorMessage(error) });

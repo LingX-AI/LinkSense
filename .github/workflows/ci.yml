@@ -356,6 +356,8 @@ jobs:
             test/harness-supervisor.test.ts \
             test/harness-supervisor-harnesses.test.ts \
             test/durable-projection.test.ts \
+            test/durable-turn-controller.test.ts \
+            test/durable-worker-routes.test.ts \
             test/event-outbox.test.ts \
             test/event-sink.test.ts
       - name: Verify one-shot World initialization

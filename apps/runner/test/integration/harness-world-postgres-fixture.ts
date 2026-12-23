@@ -152,7 +152,7 @@ export function loadLinkSenseWorldConfig(env: NodeJS.ProcessEnv): LinkSenseWorld
 
 export function createLinkSenseTestWorld(
   env: NodeJS.ProcessEnv,
-  options: { jobPrefix: string },
+  options: Pick<WorldChildConfig, "jobPrefix" | "stopAt">,
 ): ReturnType<typeof createWorld> {
   const config = loadLinkSenseWorldConfig(env);
   return createWorld({
@@ -160,6 +160,9 @@ export function createLinkSenseTestWorld(
     encryptionKeys: config.encryptionKeys,
     deploymentId: WORLD_TEST_DEPLOYMENT_ID,
     jobPrefix: options.jobPrefix,
+    // A submit-only child must not claim its own startup-recovery job before
+    // SIGKILL. The next process owns the first drive of this submission.
+    skipWorkers: options.stopAt === "submitted",
     queueConcurrency: 1,
     maxPoolSize: 4,
     applicationManagedShutdown: true,
