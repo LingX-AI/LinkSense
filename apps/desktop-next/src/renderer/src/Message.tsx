@@ -31,6 +31,7 @@ import {
   type AttachmentDraft,
 } from './attachmentDrafts'
 import { AssistantRichOutputContext, knowledgeCitationRemarkPlugin, markdownComponents, useKnowledgeCitations } from './MarkdownBlocks'
+import { MARKDOWN_PROSE, MESSAGE_PROSE, NARRATIVE_PROSE } from './markdownProse'
 import { RichOutputResourcePreview } from './RichOutput'
 import { MessageMentions } from './MessageMentions'
 import { markdownUrlTransform } from './markdownUrlTransform'
@@ -912,7 +913,7 @@ const MarkdownContent = memo(function MarkdownContent({ text, live, contentId, p
 }) {
   return (
     <div
-      className={`md${live ? ' md-live' : ''}`}
+      className={`${MESSAGE_PROSE}${live ? ' md-live' : ''}`}
       data-quote-content={contentId}
       data-assistant-prose={prose ? '' : undefined}
     >
@@ -964,7 +965,7 @@ export function StreamingMarkdown({ text, live, contentId, prose = false }: {
   if (!live) return <MarkdownContent text={text} live={false} contentId={contentId} prose={prose} />
   const { stable, tail } = splitStableStreamingText(frameText)
   return (
-    <div className="md md-live" data-quote-content={contentId} data-assistant-prose={prose ? '' : undefined}>
+    <div className={`${MESSAGE_PROSE} md-live`} data-quote-content={contentId} data-assistant-prose={prose ? '' : undefined}>
       <MarkdownFragment text={stable} />
       <MarkdownFragment text={tail} partial />
     </div>
@@ -992,7 +993,7 @@ const WorkStatus = memo(function WorkStatus({
   if (!part.text.trim()) return null
   return (
     <div
-      className="work-details-status md"
+      className={`work-details-status ${MARKDOWN_PROSE}`}
       data-quote-content={contentId}
       role={active ? 'status' : undefined}
       aria-live={active ? 'polite' : undefined}
@@ -1325,7 +1326,7 @@ function WorkDetails({
           const content = part.text
           if (!content) return null
           return (
-            <div key={`${part.type}:${entry.partIndex}`} className="work-details-narrative md"
+            <div key={`${part.type}:${entry.partIndex}`} className={`work-details-narrative ${NARRATIVE_PROSE}`}
               data-quote-content={`part-${entry.partIndex}:work`}>
               <MarkdownFragment text={content} partial={active && entry.partIndex === parts.length - 1} />
             </div>

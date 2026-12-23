@@ -76,7 +76,7 @@ export function InlineFileButton({ path, onOpen, children }: {
   onOpen: () => void
   children: ReactNode
 }) {
-  return <button type="button" className="md-inline-file" title={path} onClick={onOpen}>{children}</button>
+  return <button type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" title={path} onClick={onOpen}>{children}</button>
 }
 
 export function ProjectFileReferenceProvider({
@@ -283,7 +283,7 @@ function CodeBlock({
   children: ReactNode
 }) {
   return (
-    <figure className="markdown-code-block">
+    <figure className="markdown-code-block not-prose">
       <figcaption className="markdown-code-header">
         <span className="markdown-code-language">
           <Code size={16} weight="bold" aria-hidden="true" />
@@ -651,7 +651,7 @@ function MermaidDiagram({ source }: { source: string }) {
 
   if (error) {
     return (
-      <div className="mermaid-error" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
+      <div className="mermaid-error not-prose" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
         <div className="mermaid-error-title">{t('markdown.renderError')}</div>
         <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')}>
           <pre>
@@ -663,7 +663,7 @@ function MermaidDiagram({ source }: { source: string }) {
   }
 
   return (
-    <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block" data-mermaid-overflow={overflowing ? '' : undefined} data-prose-source={source}>
+    <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block not-prose" data-mermaid-overflow={overflowing ? '' : undefined} data-prose-source={source}>
       <div className="mermaid-inline-actions">
         {svg && overflowing && (
           <button
@@ -815,7 +815,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
   return (
     <>
-      <figure className="markdown-table-block">
+      <figure className="markdown-table-block not-prose">
         <div className="markdown-table-toolbar">{actions()}</div>
         <div className="md-table-scroll" tabIndex={0} role="region" aria-label={t('transcript.table')}>
           <table ref={tableRef}>{children}</table>
@@ -851,7 +851,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
   const [preview, setPreview] = useState(!codeOnly)
   const [figureRef, visible] = useOnceInView<HTMLElement>('400px')
   return (
-    <figure className="markdown-html-block" ref={figureRef as RefObject<HTMLElement>} data-prose-source={source}>
+    <figure className="markdown-html-block not-prose" ref={figureRef as RefObject<HTMLElement>} data-prose-source={source}>
       {codeOnly && (
         <div className="markdown-html-actions">
           <button type="button" className="markdown-block-action" onClick={() => setPreview(value => !value)}>
@@ -864,7 +864,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
         ? visible
           ? <iframe title={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} />
           : <div className="markdown-html-placeholder" aria-hidden="true" />
-        : <pre><code>{source}</code></pre>}
+        : <pre className="font-mono"><code>{source}</code></pre>}
     </figure>
   )
 }

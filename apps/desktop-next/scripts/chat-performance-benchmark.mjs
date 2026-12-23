@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
 import { build } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
 
 const directory = await mkdtemp(join(tmpdir(), 'linksense-chat-bench-'))
 const entry = join(directory, 'main.cjs')
@@ -17,6 +18,7 @@ try {
   await build({
     mode: 'development', define: { __OPPO_SANS_LICENSE__: 'null', 'process.env.NODE_ENV': '"development"' },
     configFile: false, logLevel: 'error', root, base: './',
+    plugins: [tailwindcss()],
     build: {
       outDir: directory, minify: false,
       rollupOptions: { input: join(root, 'chat-benchmark.html') },

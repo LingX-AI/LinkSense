@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { I18nextProvider } from 'react-i18next'
 import { i18n } from '../src/renderer/src/i18n'
 import '../src/renderer/src/styles.css'
+import '../src/renderer/src/tailwind.css'
 
 interface FixtureModule {
   name: string

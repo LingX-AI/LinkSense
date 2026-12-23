@@ -1,0 +1,74 @@
+/* Tailwind utilities for the desktop renderer. Preflight is intentionally
+   omitted so Tailwind does not reset the existing desktop stylesheet; import
+   utilities after styles.css so utilities win over legacy element defaults. */
+@import 'tailwindcss/theme.css';
+@import 'tailwindcss/utilities.css';
+@plugin '@tailwindcss/typography';
+@source './**/*.{ts,tsx}';
+
+@theme inline {
+  --color-canvas: var(--bg);
+  --color-sidebar: var(--bg-sidebar);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-selected: var(--bg-selected);
+  --color-edge: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--text-secondary);
+  --color-subtle: var(--text-tertiary);
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warn: var(--warn);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+}
+
+/* Typography plugin colors and metrics follow the desktop theme tokens.
+   Component-level spacing and sizes are applied with prose-* utilities. */
+.prose {
+  --tw-prose-body: currentColor;
+  --tw-prose-headings: currentColor;
+  --tw-prose-lead: currentColor;
+  --tw-prose-links: currentColor;
+  --tw-prose-bold: currentColor;
+  --tw-prose-counters: currentColor;
+  --tw-prose-bullets: currentColor;
+  --tw-prose-hr: var(--desktop-divider);
+  --tw-prose-quotes: currentColor;
+  --tw-prose-quote-borders: var(--border-strong);
+  --tw-prose-captions: var(--text-tertiary);
+  --tw-prose-kbd: currentColor;
+  --tw-prose-kbd-shadows: color-mix(in srgb, currentColor 10%, transparent);
+  --tw-prose-code: currentColor;
+  --tw-prose-pre-code: currentColor;
+  --tw-prose-pre-bg: var(--bg-code);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--desktop-divider);
+  font-size: inherit;
+  line-height: inherit;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child {
+  margin-bottom: 0;
+}
+.prose :where(blockquote p:first-of-type)::before,
+.prose :where(blockquote p:last-of-type)::after {
+  content: none;
+}
+.prose :where(code):not(:where(pre *)) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--ls-prose-code-bg, var(--bg-code));
+  color: currentColor;
+  font-family: var(--mono);
+  font-size: 0.9em;
+  font-weight: inherit;
+}
+.prose :where(code):not(:where(pre *))::before,
+.prose :where(code):not(:where(pre *))::after {
+  content: none;
+}

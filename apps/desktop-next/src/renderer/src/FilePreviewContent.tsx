@@ -10,6 +10,7 @@ import { markdownComponents, useDarkAppearance } from './MarkdownBlocks'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { codePreviewLanguage, filePreviewKind } from './filePreviewPresentation'
 import { markdownUrlTransform } from './markdownUrlTransform'
+import { MARKDOWN_PROSE } from './markdownProse'
 
 interface Props extends PreviewData {
   name: string
@@ -95,7 +96,7 @@ export function FilePreviewContent(props: Props) {
 
   if (kind === 'markdown') {
     return (
-      <div className="workbench-content workbench-markdown md">
+      <div className={`workbench-content workbench-markdown ${MARKDOWN_PROSE}`}>
         <Markdown
           urlTransform={markdownUrlTransform}
           remarkPlugins={[remarkGfm]}

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
 import { build } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
 
 function parseArgs(argv) {
   const options = {
@@ -44,6 +45,7 @@ try {
     logLevel: 'error',
     root,
     base: './',
+    plugins: [tailwindcss()],
     build: {
       outDir: directory,
       minify: false,

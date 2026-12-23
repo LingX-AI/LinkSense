@@ -1,4 +1,5 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -20,7 +21,7 @@ export default defineConfig(({ mode }) => {
       'in-app-browser': resolve('src/preload/in-app-browser.ts'),
     } } } },
     renderer: {
-      plugins: [react()],
+      plugins: [react(), tailwindcss()],
       build: { minify: 'esbuild' },
       // Keep the original font and its notice together in out/renderer on Windows only.
       publicDir: fontDirectory,

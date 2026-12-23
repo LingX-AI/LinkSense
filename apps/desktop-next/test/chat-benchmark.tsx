@@ -5,6 +5,7 @@ import '../src/renderer/src/i18n'
 import type { Message } from '../src/shared/protocol'
 import { Thread } from '../src/renderer/src/Thread'
 import '../src/renderer/src/styles.css'
+import '../src/renderer/src/tailwind.css'
 
 const TASK_ID = 'benchmark-task'
 const MESSAGE_COUNT = 240

@@ -6,6 +6,7 @@ import { BrowserWorkspaceProvider } from './BrowserWorkspace'
 import { ErrorBoundary } from './ErrorBoundary'
 import './i18n'
 import './styles.css'
+import './tailwind.css'
 
 function RenderCrash() {
   const { t } = useTranslation()

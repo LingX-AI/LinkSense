@@ -356,7 +356,7 @@ function useRichOutputContext() {
 export function RichOutput({ source, streaming = false }: { source: string; streaming?: boolean }) {
   const { t } = useTranslation()
   const output = useMemo(() => streaming ? null : parseRichOutput(source), [source, streaming])
-  if (streaming) return <p className="rich-output-status" role="status">{t('richOutput.loading')}</p>
-  if (!output) return <div className="rich-output-invalid" role="status"><p>{t('richOutput.invalid')}</p><pre>{source}</pre></div>
-  return <div className="rich-output" data-slot="rich-output"><p className="rich-output-summary">{output.summary}</p><RenderElement output={output} id={output.spec.root} /><details className="rich-output-text-fallback"><summary>{t('richOutput.textView')}</summary><pre>{richOutputText(output)}</pre></details></div>
+  if (streaming) return <p className="rich-output-status not-prose" role="status">{t('richOutput.loading')}</p>
+  if (!output) return <div className="rich-output-invalid not-prose" role="status"><p>{t('richOutput.invalid')}</p><pre>{source}</pre></div>
+  return <div className="rich-output not-prose" data-slot="rich-output"><p className="rich-output-summary">{output.summary}</p><RenderElement output={output} id={output.spec.root} /><details className="rich-output-text-fallback"><summary>{t('richOutput.textView')}</summary><pre>{richOutputText(output)}</pre></details></div>
 }

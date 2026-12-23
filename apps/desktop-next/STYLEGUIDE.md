@@ -9,6 +9,13 @@ The desktop client should feel like a calm, native work surface: the conversatio
 - **Density.** Respect the compact desktop scale from `shared/desktop-density.css`; spacing steps come from existing patterns rather than one-off pixel values.
 - **Type.** System UI stack with Inter for Latin; sizes stay in the established 12 / 13 / 14 px range for chrome and body. Truncate single-line labels with `title` for the full text.
 
+## Tailwind
+
+- Tailwind CSS v4 is configured for the desktop renderer through `@tailwindcss/vite` and `src/renderer/src/tailwind.css`; preflight is disabled so it does not reset the existing stylesheet.
+- Use utility classes in JSX for new or changed styles. Prefer the semantic theme utilities (`bg-canvas`, `bg-elevated`, `bg-hover`, `text-ink`, `text-muted`, `text-subtle`, `border-edge`, `text-brand`, `text-danger`) over arbitrary values, and remove the matching legacy rule from the CSS file when migrating an element.
+- Keep `styles.css` and component stylesheets for existing rules and complex state selectors. Layout utilities load after the legacy CSS without a cascade layer so they can override legacy element defaults; do not add `@layer` wrappers to the legacy stylesheet.
+- Markdown prose uses `@tailwindcss/typography`; container classes come from `markdownProse.ts` (`MARKDOWN_PROSE`, `MESSAGE_PROSE`, `NARRATIVE_PROSE`). Keep custom Markdown blocks (code, Mermaid, HTML preview, tables, rich output) marked `not-prose`; adjust prose typography with `prose-*` utilities rather than adding `.md` element rules.
+
 ## Layout
 
 - Three regions: sidebar (tasks/projects), conversation stage, and workbench panel on the right. Settings and secondary pages replace the stage inside the same shell frame.
