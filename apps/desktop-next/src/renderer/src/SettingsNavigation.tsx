@@ -83,7 +83,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
   }))
 
   return (
-    <div className="settings-navigation">
+    <div className="settings-navigation min-h-0 flex flex-1 flex-col">
       <label className="settings-search">
         <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
         <input
@@ -95,13 +95,13 @@ export function SettingsNavigation({ category, compact = false, onChange, search
           onChange={event => setSearch(event.currentTarget.value)}
         />
       </label>
-      <div className="settings-navigation-scroll">
+      <div className="settings-navigation-scroll min-h-0 flex-1 flex flex-col gap-3 overflow-y-auto overscroll-contain -mx-[var(--nav-inset)] px-[var(--nav-inset)] pt-0.5 pb-2.5 [scroll-padding-block:4px]">
         {visible.every(group => group.items.length === 0) && (
-          <p role="status" className="settings-navigation-empty">{t('settings.navigation.noResults')}</p>
+          <p role="status" className="settings-navigation-empty m-0 px-[9px] py-1 text-[var(--ls-muted)]">{t('settings.navigation.noResults')}</p>
         )}
         {visible.filter(group => group.items.length > 0).map(group => (
-          <section key={group.name} className="settings-navigation-group">
-            <h2 className="settings-navigation-heading">{t(`settings.navigation.${group.name}`)}</h2>
+          <section key={group.name} className="settings-navigation-group grid grid-cols-[minmax(0,1fr)] gap-0.5 flex-none">
+            <h2 className="settings-navigation-heading m-0 px-[9px] text-muted text-xs font-medium leading-[18px]">{t(`settings.navigation.${group.name}`)}</h2>
             <nav className="settings-category-list grid grid-cols-[minmax(0,1fr)] gap-px" aria-label={t(`settings.navigation.${group.name}`)}>
               {group.items.map(id => {
                 const Icon = settingsIcons[id]

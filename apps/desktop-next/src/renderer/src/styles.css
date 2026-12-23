@@ -737,66 +737,24 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 
 /* Settings */
 
-.main.settings-open {
-  background: var(--bg);
-}
-.settings-page {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  background: var(--bg);
-}
-.settings-navigation {
-  min-height: 0;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
-.settings-navigation-scroll {
-  min-height: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  margin-inline: calc(-1 * var(--nav-inset));
-  padding: 2px var(--nav-inset) 10px;
-  scroll-padding-block: 4px;
-}
-.settings-navigation-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  flex: none;
-}
-.settings-navigation-heading {
-  margin: 0;
-  padding-inline: 9px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-}
-.settings-navigation-empty {
-  margin: 0;
-  padding: 4px 9px;
-  color: var(--ls-muted);
-}
-.settings-back-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding-inline: 8px;
-  border-radius: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-.settings-back-action:hover {
-  color: var(--text);
-  background: var(--bg-hover);
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .desktop-settings,
 .capabilities-page {
   min-width: 0;
@@ -813,9 +771,8 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .capabilities-page {
   container: management / inline-size;
 }
-.settings-content {
-  min-width: 0;
-}
+
+
 /* The isolated editor fills the content column below the native window controls. */
 .desktop-settings.has-inline-editor {
   display: flex;
@@ -866,29 +823,20 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
 .instance-editor-error p {
   margin: 0 0 16px;
 }
-.settings-page-header h1 { color: var(--ls-heading); }
-.settings-page-header p { color: var(--ls-muted); }
-.settings-compact-nav {
-  max-width: 260px;
-  margin: 0 0 12px;
-}
-.settings-panel,
-.settings-section-body > *,
-.settings-section-label {
-  min-width: 0;
-}
-.desktop-settings .settings-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--desktop-section-header-gap);
-  margin: 0;
-}
-.desktop-settings .settings-section + .settings-section {
-  margin-top: var(--desktop-section-gap);
-}
-.settings-section-label h2 {
-  color: var(--ls-heading);
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .settings-account-icon {
   display: grid;
   place-items: center;
@@ -899,12 +847,8 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   height: 32px;
   border-radius: 50%;
 }
-.settings-section-body {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
+
+
 .desktop-settings .settings-card {
   min-width: 0;
   border: 1px solid var(--desktop-group-edge);

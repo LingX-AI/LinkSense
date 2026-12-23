@@ -112,25 +112,25 @@ export function Settings({
   }, [category, scope])
 
   return (
-    <div className={`settings-page desktop-settings${inline ? ' has-inline-editor' : ''}`} ref={pageRef}>
-      <div className="settings-content">
-        {fallbackNavigation && <div className="settings-compact-nav">{fallbackNavigation}</div>}
+    <div className={`settings-page desktop-settings min-h-0 flex-1 overflow-y-auto bg-[var(--bg)]${inline ? ' has-inline-editor' : ''}`} ref={pageRef}>
+      <div className="settings-content min-w-0">
+        {fallbackNavigation && <div className="settings-compact-nav max-w-[260px] mt-0 mx-0 mb-3">{fallbackNavigation}</div>}
         {!inline && (
           <header className="settings-page-header">
-            <h1>{t(`settings.categories.${category}`)}</h1>
-            <p>{t(`settings.categoryDescription.${category}`)}</p>
+            <h1 className="text-[var(--ls-heading)]">{t(`settings.categories.${category}`)}</h1>
+            <p className="text-[var(--ls-muted)]">{t(`settings.categoryDescription.${category}`)}</p>
           </header>
         )}
 
         {isLinkSenseAccountSettings(category) && (
-          <div className="settings-panel" id={`settings-panel-${category}`}>
+          <div className="settings-panel min-w-0" id={`settings-panel-${category}`}>
             {!connection && !connectionError
               ? <div role="status">{t('common.loadingLinkSense')}</div>
               : <AccountSettings target={category} connection={connection} onConnect={onConnect} />}
           </div>
         )}
 
-        <div className="settings-panel" id="settings-panel-general" hidden={category !== 'general'}>
+        <div className="settings-panel min-w-0" id="settings-panel-general" hidden={category !== 'general'}>
           {webGeneral && scope
             ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
             : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)}
@@ -140,7 +140,7 @@ export function Settings({
         </div>
 
         {category === 'connection' && (
-          <div className="settings-panel" id="settings-panel-connection">
+          <div className="settings-panel min-w-0" id="settings-panel-connection">
             <ConnectionSettings
               onDraftStateChange={onDraftStateChange}
               connection={connection}
@@ -154,7 +154,7 @@ export function Settings({
         )}
 
         {category === 'models' && (
-          <div className="settings-panel" id="settings-panel-models">
+          <div className="settings-panel min-w-0" id="settings-panel-models">
             <ModelProviderSettings
               signedIn={connection?.signedIn}
               onDraftStateChange={onDraftStateChange}
@@ -162,11 +162,11 @@ export function Settings({
           </div>
         )}
 
-        <div className="settings-panel" id="settings-panel-appearance" hidden={category !== 'appearance'}>
+        <div className="settings-panel min-w-0" id="settings-panel-appearance" hidden={category !== 'appearance'}>
           <AppearanceSettings theme={theme} onThemeChange={onThemeChange} />
         </div>
 
-        <div className="settings-panel" id="settings-panel-device" hidden={category !== 'device'}>
+        <div className="settings-panel min-w-0" id="settings-panel-device" hidden={category !== 'device'}>
           <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
           {category === 'device' && navigator.platform.startsWith('Win') &&
             agents.some(agent => agent.id === 'codex' && agent.available) && <WindowsSandboxSettings />}
@@ -289,7 +289,7 @@ export function Settings({
             />
           )}
         </div>
-        <div className="settings-panel" id="settings-panel-updates" hidden={category !== 'updates'}>
+        <div className="settings-panel min-w-0" id="settings-panel-updates" hidden={category !== 'updates'}>
           <UpdateSettings />
         </div>
       </div>

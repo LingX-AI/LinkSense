@@ -14,7 +14,7 @@ export function LinkSenseManagementHeading({ description, signedIn, onEdit }: Pr
   return (
     <header className="settings-page-header management-page-heading">
       <div>
-        <p>{description}</p>
+        <p className="text-[var(--ls-muted)]">{description}</p>
       </div>
       <button type="button" className="settings-action settings-primary" onClick={event => onEdit(event.currentTarget)}>
         <PencilIcon size={16} aria-hidden="true" />

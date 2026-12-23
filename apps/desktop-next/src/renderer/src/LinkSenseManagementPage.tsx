@@ -133,7 +133,7 @@ function ManagementSurface({
   return (
     <>
       <div ref={list} className="settings-page capabilities-page" hidden={session !== null} tabIndex={-1}>
-        <div className="settings-content">
+        <div className="settings-content min-w-0">
           <LinkSenseManagementHeading
             description={description}
             signedIn={accountScope !== null}

@@ -2293,7 +2293,7 @@ export function App() {
         </span>
       )}
       actions={activeView === 'settings' && !sidebarOpen ? (
-        <button type="button" className="settings-back-action" onClick={backToApp}>
+        <button type="button" className="settings-back-action inline-flex items-center gap-1.5 min-h-8 px-2 rounded-lg text-muted text-[13px] hover:text-ink hover:bg-hover" onClick={backToApp}>
           <ArrowLeftIcon size={16} aria-hidden="true" />
           {t('nav.backToApp')}
         </button>
@@ -2442,7 +2442,7 @@ export function App() {
         onDeleteTask={deleteTask}
       />
       {!cloudVisible && (
-      <main className={`main${activeView !== 'chat' ? ' settings-open' : ''}`}>
+      <main className={`main${activeView !== 'chat' ? ' settings-open bg-[var(--bg)]' : ''}`}>
         {mainTitlebar}
         {activeView === 'settings' ? (
           <Suspense fallback={<PageLoading />}>
