@@ -189,7 +189,7 @@ function ImageFullscreen({
         aria-label={t('image.canvas')}
       >
         <div className="mermaid-modal-stage">
-          <div className="image-preview-frame" style={displaySize}>
+          <div className={IMAGE_PREVIEW_FRAME_CLASS} style={displaySize}>
             <img src={src} alt={t('image.attached', { number: index + 1 })} draggable={false} />
           </div>
         </div>
@@ -217,6 +217,9 @@ function ImageFullscreen({
     document.body,
   )
 }
+
+
+const IMAGE_PREVIEW_FRAME_CLASS = 'image-preview-frame overflow-hidden flex-none border border-white/8 rounded-[14px] bg-[#202020] shadow-[0_18px_64px_rgba(0,0,0,0.38)] [&_img]:block [&_img]:w-full [&_img]:h-full [&_img]:object-contain [&_img]:pointer-events-none [&_img]:select-none'
 
 export function AttachmentImage({ mimeType, data, index }: Props) {
   const { t } = useTranslation()

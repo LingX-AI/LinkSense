@@ -2696,8 +2696,8 @@ export function App() {
         )}
 
         {notice && (
-          <div className={`toast${coreExited ? ' toast-error' : ''}`} role="alert">
-            <span className="toast-text">{notice}</span>
+          <div className={`toast absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[70%] pt-2 pr-2.5 pb-2 pl-3.5 rounded-[var(--r-md)] bg-elevated shadow-[var(--shadow)] text-[13.5px]${coreExited ? ' toast-error text-danger' : ''}`} role="alert">
+            <span className="toast-text overflow-hidden text-ellipsis whitespace-nowrap">{notice}</span>
             {!coreExited && (
               <button
                 type="button"
