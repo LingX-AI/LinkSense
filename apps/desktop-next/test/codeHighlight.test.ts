@@ -71,3 +71,13 @@ test('tokenClassName prioritizes strings and keywords over inner aliases', () =>
   assert.equal(tokenClassName(['inserted']), 'tok-string')
   assert.equal(tokenClassName(['function', 'title']), 'tok-title')
 })
+
+test('bash string tokenizer runs in linear time on adversarial unclosed command substitutions', () => {
+  const adversarial = '"' + '$()'.repeat(20_000)
+  const start = performance.now()
+  const pieces = tokenizeCode(adversarial, 'bash')
+  const elapsed = performance.now() - start
+  assert.ok(pieces !== null)
+  assert.equal(pieces.map(piece => piece.text).join(''), adversarial)
+  assert.ok(elapsed < 1_000, `Expected linear-time tokenization, took ${elapsed.toFixed(1)}ms`)
+})

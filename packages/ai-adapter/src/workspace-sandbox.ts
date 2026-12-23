@@ -168,6 +168,27 @@ function sandboxBashEnv(originalBashEnv?: string): string {
   return file;
 }
 
+function writeTopLevelScriptFile(originalBashEnv: string | undefined, command: string): { file: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "linksense-shell-script-"));
+  const file = join(dir, "command.sh");
+  writeFileSync(file, `${renderBashEnvPrelude(originalBashEnv)}\n${command}\n`, { mode: 0o600 });
+  sandboxBashEnvDirs.add(dir);
+  let cleaned = false;
+  return {
+    file,
+    cleanup: () => {
+      if (cleaned) return;
+      cleaned = true;
+      sandboxBashEnvDirs.delete(dir);
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup after the child shell closes its script handle.
+      }
+    },
+  };
+}
+
 const developmentCommandPattern = /(?:\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)\b|\b(?:vite|next|astro|webpack(?:-dev-server)?|parcel|uvicorn|flask|http\.server|php\s+-S|go\s+run|cargo\s+run|dotnet\s+run|rails\s+server|docker\s+compose\s+up)\b)/iu;
 
 function isDevelopmentServerCommand(command: string): boolean {
@@ -527,8 +548,15 @@ export function createWorkspaceSandbox(
     }
     // Inline the prelude for the top-level command so it never depends on bash
     // finding/sourcing BASH_ENV under heavy load; BASH_ENV stays set for nested shells.
-    const script = windows ? input.command : `${renderBashEnvPrelude(originalBashEnv)}\n${input.command}`;
-    const child = spawn(shell, ["-c", script], spawnOptions);
+    // Pass a script file path instead of concatenating user input into a shell -c string.
+    const scriptFile = windows ? undefined : writeTopLevelScriptFile(originalBashEnv, input.command);
+    const child = scriptFile === undefined
+      ? spawn(shell, ["-c", input.command], spawnOptions)
+      : spawn(shell, [scriptFile.file], spawnOptions);
+    if (scriptFile) {
+      child.once("close", scriptFile.cleanup);
+      child.once("error", scriptFile.cleanup);
+    }
     let closed = false;
     let stopping: Promise<void> | undefined;
     let timedOut = false;

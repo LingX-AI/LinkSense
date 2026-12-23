@@ -117,7 +117,9 @@ export function ensurePrismGrammars(): void {
     languages.bash = {
       comment: { pattern: /(^|[^\\])#.*/, lookbehind: true },
       string: [
-        { pattern: /"(?:\\[\s\S]|\$\([^)]*\)|\$\{[^}]*\}|[^\\"])*"/, greedy: true },
+        // Alternatives are pairwise disjoint on their leading characters
+        // (\, $(, ${, lone $, non-\$") so matching cannot backtrack exponentially.
+        { pattern: /"(?:\\[\s\S]|\$\([^)]*\)|\$\{[^}]*\}|\$(?![({])|[^\\"$])*"/, greedy: true },
         { pattern: /'[^']*'/, greedy: true },
       ],
       variable: /\$(?:\{[^}]+\}|[A-Za-z_]\w*|\d+|[?#@*!$])/,
