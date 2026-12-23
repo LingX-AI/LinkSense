@@ -4,13 +4,17 @@
 
 ## 1. 配置边界
 
-**Core 和 Full 默认关闭 World。** 已安装的 v0.3.16 可通过原有的 `linksense upgrade` 升级，空配置会沿用原有执行路径。要启用受管 World，在全新安装时设置 `WORKFLOW_POSTGRES_MANAGED=true`，或在升级后修改权限为 `0600` 的安装目录 `.env` 并运行 `linksense repair`。初始化会创建专用数据库、角色和密钥环。外部 World 使用管理员提供的专用连接串和密钥环。
+**Core 和 Full 默认关闭 World。** 已安装的 v0.3.16 可通过原有的 `linksense upgrade` 升级，空配置会沿用原有执行路径。启用前先核对[源码构建与签名发行版的配置差异](../../deploy/development/README.zh-CN.md#源码构建与签名发行版)。
+
+- 使用**发行版安装器**部署受管 World 时，全新安装可设置 `WORKFLOW_POSTGRES_MANAGED=true`。已升级的实例可在安装目录的 `.env` 中设置同一变量，保留文件权限 `0600`，再运行 `linksense repair`。首次启用时，安装器会生成专用数据库密码、连接串和密钥环。
+- **手动运行 Compose** 部署受管 World 时，按 [`.env.example`](../../.env.example) 设置 `WORKFLOW_POSTGRES_MANAGED=true`，自行提供 `WORKFLOW_POSTGRES_PASSWORD`、使用该密码的 `WORKFLOW_POSTGRES_URL` 和 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`。仅运行 `world-db-init` 不会生成连接串或密钥环。
+- 使用**外部 World** 时，保持 `WORKFLOW_POSTGRES_MANAGED=false`，使用管理员提供的专用连接串和密钥环。
 
 Runner Controller 在以下变量完整提供后启用 `HarnessSupervisor`：
 
 | 变量 | 要求 |
 | --- | --- |
-| `WORKFLOW_POSTGRES_URL` | 指向**独立的 World 数据库与专用角色**。禁止复用业务 `DATABASE_URL`，禁止 transaction pooling，禁止示例地址。连接数由 Runner 固定限制在较小值（PoC 并发 1、连接池 4），请为业务库与监听连接预留额度。 |
+| `WORKFLOW_POSTGRES_URL` | 指向**独立的 World 数据库与专用角色**。禁止复用业务 `DATABASE_URL`，禁止 transaction pooling，禁止示例地址。Runner 默认队列并发为 10、连接池上限为 12，请为业务库与监听连接预留额度。 |
 | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | 官方密钥列表 JSON 数组，每项 `{ "id", "from", "key" }`。`from` 必须是带时区的 ISO-8601 时间，`key` 必须是 base64 编码的 32 字节密钥。至少有一把在启动时已生效的密钥。禁止空值、`null` 回退或每次启动重新生成。 |
 | `LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID` | 受控发布元数据提供的执行兼容版本，默认 `linksense-harness-v1`。仅允许字母、数字、下划线和连字符，禁止使用保留值 `postgres` 或在每次启动随机生成。 |
 
@@ -120,6 +124,14 @@ LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
 - 模型请求继续经过既有 Model Gateway 与租约授权；Desktop 本地共享 Provider 与登录 LinkSense Server 后的 Provider 两条路径保持独立，World 只是服务端持久会话后端，不读取、上传或覆盖本地 Provider 配置。
 - 使用现有 Pino 日志、Runner health、usage 与 outbox 统计。`/health/ready` 增加 `durable_harness` 状态（`disabled` / `ready` / `unavailable`；就绪时附带 `deploymentId` 与稳定 `agentIds`），不包含每用户、会话或 run 的标签。
 - 默认不采集提示词、模型输出、工具参数、文件路径或密钥。需要跨服务排障时再按方案评估独立自托管 OpenTelemetry Collector。
+
+### 区分持久会话和运行中回合
+
+AI SDK、Codex、Claude Code 和 Pi 的 World 会话可跨回合复用同一个 `run_id`。一轮正常结束后，业务库的 `conversation_turns.status` 为 `completed`，对应的 `harness_session_bindings.phase` 回到 `idle`。Supervisor 空闲回收时释放凭据、通道和租约，World 库的 `workflow.workflow_runs.status` 可以保持 `running`，供下一轮续聊。DeepSeek Harness（DSH）继续使用自身的 journal。
+
+排查并发占用时，在 `/api/v1/admin/health` 对照 `redis_running_turn_count`（已占用的执行槽）和 `runner_running_turn_count`（Runner 报告的运行回合），再核对业务回合与会话绑定。World 中的 `harness-agent-log` 步骤用于记录会话日志，不能按 `pending` 步骤数推算待执行任务数。
+
+监测长期开放会话的存储增长。制定保留策略前，先验证会话结束、备份恢复和历史续聊流程。不要仅凭 `running` 状态强制结束或删除 run。
 
 ## 7. 验证命令
 
