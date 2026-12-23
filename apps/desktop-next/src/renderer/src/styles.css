@@ -4309,7 +4309,13 @@ body.workbench-resize-active * {
 .tool-row:not(:disabled):is(:hover, :focus-visible),
 .tool-activity-row:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-hover); }
 .work-timer { padding-inline-start: 2px; }
+.work-details-toggle > :not(.work-details-preview),
+.work-details-summary > :not(.work-details-preview) {
+  flex: none;
+  white-space: nowrap;
+}
 .work-details-preview {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
