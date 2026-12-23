@@ -110,6 +110,10 @@ services:
         - action: rebuild
           path: ./patches
 
+  world-init:
+    image: linksense-runner-controller-dev:${LINKSENSE_DEV_IMAGE_TAG:-local}
+    entrypoint: ["sh", "-ec", "cd /workspace/apps/runner && node --import tsx src/harness/world-init.ts"]
+
   runner:
     image: linksense-runner-controller-dev:${LINKSENSE_DEV_IMAGE_TAG:-local}
     # Storage and worker images are prepared by scripts/dev.mjs before startup.

@@ -168,15 +168,10 @@ export type HarnessTurn = {
   close(): Promise<void>;
 };
 
-async function readableFilePathRules(
-  readableAttachmentPaths: readonly string[] = [],
-): Promise<Array<{ path: `/${string}`; status: "approved" }>> {
-  const readablePaths = new Set<string>();
-  for (const path of readableAttachmentPaths) {
-    readablePaths.add(path);
-    readablePaths.add(await realpath(path));
-  }
-  return Array.from(readablePaths, (nativePath) => {
+function readableFilePathRules(
+  readableAttachmentPaths: readonly string[],
+): Array<{ path: `/${string}`; status: "approved" }> {
+  return Array.from(new Set(readableAttachmentPaths), (nativePath) => {
     const path = process.platform === "win32" ? gitBashPath(nativePath) : nativePath;
     if (!path.startsWith("/") || path.includes("\0")) {
       throw new Error("Invalid planning readable path");
@@ -188,9 +183,9 @@ async function readableFilePathRules(
   });
 }
 
-async function planningBuiltinToolApprovalPolicy(
+function planningBuiltinToolApprovalPolicy(
   readableAttachmentPaths: readonly string[] = [],
-): Promise<BuiltinToolApprovalPolicy> {
+): BuiltinToolApprovalPolicy {
   return {
     status: "denied",
     overrides: {
@@ -198,16 +193,16 @@ async function planningBuiltinToolApprovalPolicy(
         status: "denied",
         rules: [
           { path: "$WORKDIR/**", status: "approved" },
-          ...await readableFilePathRules(readableAttachmentPaths),
+          ...readableFilePathRules(readableAttachmentPaths),
         ],
       },
     },
   };
 }
 
-async function attachedReadonlyBuiltinToolApprovalPolicy(
+function attachedReadonlyBuiltinToolApprovalPolicy(
   readableAttachmentPaths: readonly string[],
-): Promise<BuiltinToolApprovalPolicy> {
+): BuiltinToolApprovalPolicy {
   return {
     status: "approved",
     overrides: {
@@ -215,7 +210,7 @@ async function attachedReadonlyBuiltinToolApprovalPolicy(
         status: "denied",
         rules: [
           { path: "$WORKDIR/**", status: "approved" },
-          ...await readableFilePathRules(readableAttachmentPaths),
+          ...readableFilePathRules(readableAttachmentPaths),
         ],
       },
       fileEdits: {
@@ -224,6 +219,41 @@ async function attachedReadonlyBuiltinToolApprovalPolicy(
       },
     },
   };
+}
+
+/**
+ * Builds the per-turn builtin approval policy shared by durable agent
+ * factories. Codex fences attachment writes differently from the other
+ * adapters because its native shell can otherwise reach a writable parent
+ * directory; planning turns deny writes for every adapter.
+ */
+export async function durableBuiltinToolApprovalPolicy(options: {
+  planning: boolean;
+  readableAttachmentPaths?: readonly string[] | undefined;
+  denied?: boolean | undefined;
+  codex?: boolean | undefined;
+}): Promise<BuiltinToolApprovalPolicy> {
+  const attachments = options.readableAttachmentPaths ?? [];
+  if (options.denied || options.planning) {
+    if (options.codex || options.denied) return { status: "denied" };
+    return planningBuiltinToolApprovalPolicy(attachments);
+  }
+  if (options.codex) {
+    return attachments.length > 0
+      ? {
+          status: "denied",
+          overrides: {
+            fileEdits: {
+              status: "denied",
+              rules: [{ path: "$WORKDIR/**", status: "approved" }],
+            },
+          },
+        }
+      : { status: "approved" };
+  }
+  return attachments.length > 0
+    ? attachedReadonlyBuiltinToolApprovalPolicy(attachments)
+    : { status: "approved" };
 }
 
 export async function openHarnessV2Session(options: {
@@ -247,10 +277,14 @@ export async function openHarnessV2Session(options: {
   ]).then(() => undefined);
   try {
     const resumeFrom = await readSessionHistory(input.resumeFrom, harnessId, nativeHistoryPath, transcriptDir);
+    // Checkpoint mode runs locally. Durable sessions already receive paths validated by the Worker.
+    const attachments = readableAttachmentPaths && options.approvalPolicy === undefined
+      ? [...readableAttachmentPaths, ...await Promise.all(readableAttachmentPaths.map(path => realpath(path)))]
+      : [];
     const approval = input.host?.policy ?? options.approvalPolicy ?? (planning
-      ? await planningBuiltinToolApprovalPolicy(readableAttachmentPaths)
-      : readableAttachmentPaths?.length
-        ? await attachedReadonlyBuiltinToolApprovalPolicy(readableAttachmentPaths)
+      ? planningBuiltinToolApprovalPolicy(attachments)
+      : attachments.length
+        ? attachedReadonlyBuiltinToolApprovalPolicy(attachments)
         : { status: "approved" as const });
     if (mcpServers) {
       for (const [name, server] of Object.entries(mcpServers)) {

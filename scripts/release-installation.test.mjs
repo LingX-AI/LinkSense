@@ -112,7 +112,7 @@ test("the installer checks the host before creating persistent state", async () 
   assert.match(source, /load_strict_env "\$INSTALL_DIR\/\.env" runtime/u)
   assert.match(
     source,
-    /write_and_activate_runtime_env\(\) \{\n  write_runtime_env\n  load_runtime_env\n\}/u,
+    /write_and_activate_runtime_env\(\) \{\n[\s\S]*?^  write_runtime_env\n  load_runtime_env\n\}/mu,
   )
   assert.match(
     source,

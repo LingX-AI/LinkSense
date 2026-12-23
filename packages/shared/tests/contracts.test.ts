@@ -17,6 +17,7 @@ import {
   conversationUserInputRequestSchema,
   conversationEventSchema,
   executionConcurrencySettingsSchema,
+  harnessExecutionScopeSchema,
   currentUserInfoFailureSchema,
   currentUserInfoSuccessSchema,
   createCredentialInputSchema,
@@ -1152,9 +1153,19 @@ describe("shared boundary contracts", () => {
     ).toBe(false);
   });
 
+  it("accepts existing execution scopes and validates attachment allowlist fingerprints", () => {
+    const scope = { workspace: "/home/owner/project", workspaceHeader: "project" };
+    expect(harnessExecutionScopeSchema.parse(scope)).toEqual(scope);
+    const withFiles = { ...scope, readableAttachmentPathsFingerprint: "b".repeat(64) };
+    expect(harnessExecutionScopeSchema.parse(withFiles)).toEqual(withFiles);
+    expect(harnessExecutionScopeSchema.safeParse({
+      ...scope, readableAttachmentPathsFingerprint: "invalid",
+    }).success).toBe(false);
+  });
+
   it("publishes one stable runner turn-start contract version", () => {
     expect(RUNNER_TURN_START_CONTRACT_VERSION).toBe(
-      "user-project-runtime-v32",
+      "user-project-runtime-v33",
     );
   });
 

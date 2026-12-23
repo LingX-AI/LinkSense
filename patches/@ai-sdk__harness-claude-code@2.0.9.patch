@@ -1,0 +1,249 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 82c9a28..33564a7 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -472,7 +472,7 @@ type ClaudeCodeHarnessSettings = {
+    * sandbox. Adapter-managed authentication and proxy variables still take
+    * precedence.
+    */
+-  readonly env?: Readonly<Record<string, string>>;
++  readonly env?: Readonly<Record<string, string>> | ((options: { sessionId: string; sandboxHomeDir: string }) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
+ };
+ /**
+  * Creates the Claude Code harness adapter, which drives durable `HarnessAgent`
+diff --git a/dist/index.js b/dist/index.js
+index 12d4f37..2d541c6 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,10 +1,15 @@
++function nativeWindowsPath(path) {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
+ import { HARNESS_V2_QUESTIONS_TOOL, HARNESS_V2_QUESTIONS_TOOL_NAME, HarnessCapabilityUnsupportedError, createEmptyHarnessV2Usage, harnessV2BuiltinTool, mergeHarnessV2Usage } from "@ai-sdk/harness";
+-import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, harnessStateDirectoryPath, isMacOS, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readMacOSKeychainPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, writeSkills } from "@ai-sdk/harness/utils";
++import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, isMacOS, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readMacOSKeychainPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, writeSkills } from "@ai-sdk/harness/utils";
+ import { convertUint8ArrayToBase64, isRecord, jsonSchema, safeParseJSON, secureJsonParse } from "@ai-sdk/provider-utils";
+ import { exec, execFile, spawn } from "node:child_process";
+ import { createHash, randomUUID } from "node:crypto";
+ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+ import { homedir } from "node:os";
++import { createRequire } from "node:module";
+ import { dirname, join, posix, resolve } from "node:path";
+ import { promisify } from "node:util";
+ import { query } from "@anthropic-ai/claude-agent-sdk";
+@@ -481,35 +486,30 @@ function readCredentialPlaceholder(options) {
+ * that the SDK on the host and the `claude` binary in the sandbox speak the
+ * same control protocol.
+ */
+-const CLAUDE_CODE_BINARY_VERSION = "2.1.319";
++const CLAUDE_CODE_BINARY_VERSION = "2.1.353";
+ /**
+ * Directory of the bootstrap recipe, relative to the sandbox's harness state
+ * directory. Kept apart from the v1 adapter's directory.
+ */
+ const CLAUDE_CODE_BOOTSTRAP_DIR = ".harness-bootstrap/claude-code";
+ /**
+-* Bootstrap recipe that prepares a sandbox for Claude Code. It installs Claude
+-* Code's official npm package, whose install script picks the native binary of
+-* the sandbox's platform, then checks that the binary runs.
++* LinkSense mounts the pinned Claude Code binary with its worker. The adapter
++* must not install another copy from the network inside the task sandbox.
+ */
+ const CLAUDE_CODE_BOOTSTRAP = {
+ 	harnessId: "claude-code",
+ 	bootstrapDir: CLAUDE_CODE_BOOTSTRAP_DIR,
+-	files: [{
+-		path: posix.join(CLAUDE_CODE_BOOTSTRAP_DIR, "package.json"),
+-		content: `${JSON.stringify({
+-			private: true,
+-			dependencies: { "@anthropic-ai/claude-code": CLAUDE_CODE_BINARY_VERSION }
+-		})}\n`
+-	}],
+-	commands: [{ command: "npm install --no-audit --no-fund" }, { command: "./node_modules/.bin/claude --version" }]
++	files: [],
++	commands: []
+ };
+ /**
+-* Returns the absolute path of the `claude` binary that the bootstrap recipe
+-* installed in a sandbox with the given home directory.
++* Returns the packaged Claude Code binary for the current worker platform.
+ */
+-function getClaudeCodeExecutablePath(options) {
+-	return posix.join(harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }), CLAUDE_CODE_BOOTSTRAP_DIR, "node_modules/.bin/claude");
++function getClaudeCodeExecutablePath(_options) {
++	const override = process.env.LINKSENSE_CLAUDE_BIN?.trim();
++	if (override) return override;
++	const sdk = createRequire(import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
++	return sdk.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);
+ }
+ //#endregion
+ //#region src/claude-code-builtin-tools.ts
+@@ -2420,7 +2420,7 @@ var ClaudeCodeDrive = class {
+ 		this.excludeDynamicSections = options.excludeDynamicSections;
+ 		this.agentProgressSummaries = options.agentProgressSummaries;
+ 		this.forwardSubagentText = options.forwardSubagentText;
+-		this.env = options.env != null ? { ...options.env } : void 0;
++		this.env = options.env != null ? typeof options.env === "function" ? options.env : { ...options.env } : void 0;
+ 	}
+ 	/**
+ 	* Runs the session's unfinished turn, if any, and then the turns of the
+@@ -2731,14 +2731,18 @@ var ClaudeCodeDrive = class {
+ 			authentication,
+ 			headers: context.headers
+ 		});
+-		const environment = this.env != null ? {
+-			...this.env,
+-			...authEnvironment
+-		} : authEnvironment;
+ 		const sandboxHomeDir = await resolveSandboxHomeDir({
+ 			sandbox: sandboxSession,
+ 			abortSignal: context.stopAbortSignal
+ 		});
++		const resolvedEnv = typeof this.env === "function" ? await this.env({
++			sessionId: this.sessionId,
++			sandboxHomeDir
++		}) : this.env;
++		const environment = resolvedEnv != null ? {
++			...resolvedEnv,
++			...authEnvironment
++		} : authEnvironment;
+ 		const workDirResources = await this.getWorkDirResources({ sandboxSession });
+ 		const skills = await hydrateClaudeCodeSandboxSkills({
+ 			sandboxSession,
+@@ -2789,7 +2793,7 @@ var ClaudeCodeDrive = class {
+ 		const claudeQuery = query({
+ 			prompt: input,
+ 			options: {
+-				cwd: workDir,
++				cwd: nativeWindowsPath(workDir),
+ 				env: environment,
+ 				pathToClaudeCodeExecutable: executablePath,
+ 				spawnClaudeCodeProcess: createSandboxSpawn({
+@@ -2806,6 +2810,7 @@ var ClaudeCodeDrive = class {
+ 				includePartialMessages: true,
+ 				settingSources: [],
+ 				strictMcpConfig: true,
++				settingsDelivery: "initialize",
+ 				permissionMode: this.autoMode.enabled ? "auto" : "default",
+ 				allowedTools: this.autoMode.enabled ? [`mcp__${HOST_TOOL_SERVER_NAME}__*`] : void 0,
+ 				additionalDirectories: this.autoMode.enabled && this.autoMode.additionalDirectories != null && this.autoMode.additionalDirectories.length > 0 ? [...this.autoMode.additionalDirectories] : void 0,
+@@ -3916,7 +3921,7 @@ function createClaudeCode(settings) {
+ 	const excludeDynamicSections = settings?.excludeDynamicSections;
+ 	const agentProgressSummaries = settings?.agentProgressSummaries;
+ 	const forwardSubagentText = settings?.forwardSubagentText;
+-	const env = settings?.env !== void 0 ? { ...settings.env } : void 0;
++	const env = settings?.env !== void 0 ? typeof settings.env === "function" ? settings.env : { ...settings.env } : void 0;
+ 	return {
+ 		specificationVersion: "harness-v2",
+ 		harnessId: CLAUDE_CODE_HARNESS_ID,
+diff --git a/src/claude-code-binary.ts b/src/claude-code-binary.ts
+index 5787bc0..806cf8f 100644
+--- a/src/claude-code-binary.ts
++++ b/src/claude-code-binary.ts
+@@ -1,6 +1,5 @@
+ import type { HarnessV2Bootstrap } from '@ai-sdk/harness';
+-import { harnessStateDirectoryPath } from '@ai-sdk/harness/utils';
+-import { posix } from 'node:path';
++import { createRequire } from 'node:module';
+ 
+ /**
+  * Version of Claude Code that runs in the sandbox: the release that the
+@@ -8,7 +7,7 @@ import { posix } from 'node:path';
+  * that the SDK on the host and the `claude` binary in the sandbox speak the
+  * same control protocol.
+  */
+-export const CLAUDE_CODE_BINARY_VERSION = '2.1.319';
++export const CLAUDE_CODE_BINARY_VERSION = '2.1.353';
+ 
+ /**
+  * Directory of the bootstrap recipe, relative to the sandbox's harness state
+@@ -17,43 +16,32 @@ export const CLAUDE_CODE_BINARY_VERSION = '2.1.319';
+ export const CLAUDE_CODE_BOOTSTRAP_DIR = '.harness-bootstrap/claude-code';
+ 
+ /**
+- * Bootstrap recipe that prepares a sandbox for Claude Code. It installs Claude
+- * Code's official npm package, whose install script picks the native binary of
+- * the sandbox's platform, then checks that the binary runs.
++ * LinkSense mounts the pinned Claude Code binary with its worker. The adapter
++ * must not install another copy from the network inside the task sandbox.
+  */
+ export const CLAUDE_CODE_BOOTSTRAP: HarnessV2Bootstrap = {
+   harnessId: 'claude-code',
+   bootstrapDir: CLAUDE_CODE_BOOTSTRAP_DIR,
+-  files: [
+-    {
+-      path: posix.join(CLAUDE_CODE_BOOTSTRAP_DIR, 'package.json'),
+-      content: `${JSON.stringify({
+-        private: true,
+-        dependencies: {
+-          '@anthropic-ai/claude-code': CLAUDE_CODE_BINARY_VERSION,
+-        },
+-      })}\n`,
+-    },
+-  ],
+-  commands: [
+-    { command: 'npm install --no-audit --no-fund' },
+-    { command: './node_modules/.bin/claude --version' },
+-  ],
++  files: [],
++  commands: [],
+ };
+ 
+ /**
+  * Returns the absolute path of the `claude` binary that the bootstrap recipe
+  * installed in a sandbox with the given home directory.
+  */
+-export function getClaudeCodeExecutablePath(options: {
++export function getClaudeCodeExecutablePath(_options: {
+   /**
+    * Home directory of the sandbox.
+    */
+   sandboxHomeDir: string;
+ }): string {
+-  return posix.join(
+-    harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }),
+-    CLAUDE_CODE_BOOTSTRAP_DIR,
+-    'node_modules/.bin/claude',
++  const override = process.env.LINKSENSE_CLAUDE_BIN?.trim();
++  if (override) return override;
++  const sdk = createRequire(
++    import.meta.resolve('@anthropic-ai/claude-agent-sdk'),
++  );
++  return sdk.resolve(
++    `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`,
+   );
+ }
+diff --git a/src/claude-code-drive.ts b/src/claude-code-drive.ts
+index 5b85c46..d958f76 100644
+--- a/src/claude-code-drive.ts
++++ b/src/claude-code-drive.ts
+@@ -258,6 +258,11 @@ type Step = {
+   structuredOutput?: boolean;
+ };
+ 
++function nativeWindowsPath(path: string): string {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
++
+ /**
+  * Options for constructing a `ClaudeCodeDrive` instance.
+  */
+@@ -915,7 +920,7 @@ export class ClaudeCodeDrive {
+     const claudeQuery = query({
+       prompt: input,
+       options: {
+-        cwd: workDir,
++        cwd: nativeWindowsPath(workDir),
+         env: environment,
+         pathToClaudeCodeExecutable: executablePath,
+         spawnClaudeCodeProcess: createSandboxSpawn({
+@@ -932,6 +937,7 @@ export class ClaudeCodeDrive {
+         includePartialMessages: true,
+         settingSources: [],
+         strictMcpConfig: true,
++        settingsDelivery: 'initialize',
+         permissionMode: this.autoMode.enabled ? 'auto' : 'default',
+         allowedTools: this.autoMode.enabled
+           ? [`mcp__${HOST_TOOL_SERVER_NAME}__*`]

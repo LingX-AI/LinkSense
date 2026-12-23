@@ -1161,6 +1161,7 @@ for (const operation of ["start", "upgrade", "rollback"]) {
 set -eu
 ${helper}
 ${shellFunction("start_stack")}
+prepare_harness_world() { :; }
 host_check_project_directory() { :; }
 ${shellFunction("restore_pre_migration_upgrade")}
 ${shellFunction("load_strict_env")}

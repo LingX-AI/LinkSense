@@ -1,17 +1,119 @@
 import { HarnessCapabilityUnsupportedError } from "@ai-sdk/harness";
 import type { HarnessV2 } from "@ai-sdk/harness";
-import type { ToolSet } from "@ai-sdk/provider-utils";
+import type { Context, ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import { createPi } from "@ai-sdk/harness-pi";
 import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
+import { z } from "zod";
 
+import type {
+  DurableHarnessAgent,
+  DurableHarnessSessionContextBase,
+  DurableHarnessWorld,
+} from "./durable-agent.js";
 import {
+  durableBuiltinToolApprovalPolicy,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
   type SessionInput,
 } from "./harness-v2-session.js";
 import { createWorkspaceSandbox } from "./workspace-sandbox.js";
+
+export const DURABLE_PI_AGENT_ID = "linksense-pi-v1";
+
+export type DurablePiSessionContext = DurableHarnessSessionContextBase & {
+  readonly contextWindow?: number | undefined;
+};
+export type DurablePiCallOptions = { sessionId: string };
+export type DurablePiAgent = DurableHarnessAgent;
+
+/**
+ * Builds the stable Pi durable Agent. The Pi provider (URL, token, model and
+ * context window) is constructed per drive from the session id, so an A/B
+ * lease rotation never mutates another session's upstream or history.
+ */
+export function createDurablePiAgent(options: {
+  world: DurableHarnessWorld;
+  resolveContext: (
+    sessionId: string,
+  ) => DurablePiSessionContext | undefined | Promise<DurablePiSessionContext | undefined>;
+}): DurablePiAgent {
+  const requireContext = async (sessionId: string): Promise<DurablePiSessionContext> => {
+    const context = await options.resolveContext(sessionId);
+    if (!context) throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+    return context;
+  };
+  return new HarnessAgent<HarnessV2, ToolSet, Context, never, DurablePiCallOptions>({
+    id: DURABLE_PI_AGENT_ID,
+    world: options.world,
+    harness: createPi({
+      providers: async ({ sessionId }) => {
+        const context = await requireContext(sessionId);
+        return {
+          linksense: {
+            baseUrl: context.gatewayBaseUrl,
+            api: "openai-responses",
+            apiKey: context.gatewayToken,
+            models: [{
+              id: context.model,
+              name: context.model,
+              reasoning: true,
+              thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+              input: ["text"],
+              contextWindow: context.contextWindow ?? 128_000,
+              maxTokens: 16_384,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            }],
+          },
+        };
+      },
+    }),
+    getSandboxSession: async ({ sandboxId }) =>
+      (await requireContext(sandboxId)).getSandbox(sandboxId),
+    callOptionsSchema: z.object({ sessionId: z.uuid() }),
+    auth: async ({ sessionId }) => {
+      const context = await requireContext(sessionId);
+      return {
+        mode: "direct" as const,
+        provider: "openai",
+        env: {
+          OPENAI_API_KEY: context.gatewayToken,
+          OPENAI_BASE_URL: context.gatewayBaseUrl,
+        },
+      };
+    },
+    prepareCall: async ({ options, ...rest }) => {
+      const context = await requireContext(options.sessionId);
+      if (context.reasoningEffort === "ultra") {
+        throw unsupported("Pi does not support the ultra reasoning level");
+      }
+      const planning = context.collaborationMode === "plan";
+      if (planning && context.goal) {
+        throw unsupported("A Pi planning turn cannot execute a goal");
+      }
+      const approvalPolicy = context.approvalPolicy ??
+        await durableBuiltinToolApprovalPolicy({
+          planning,
+          readableAttachmentPaths: context.readableAttachmentPaths,
+          denied: context.disableBuiltinTools,
+        });
+      const activeTools = planning
+        ? ["read"]
+        : ["read", "write", "edit", "bash", "grep", "find", "ls"];
+      return {
+        ...rest,
+        model: `linksense/${context.model}`,
+        reasoning: context.reasoningEffort,
+        activeTools: activeTools as never,
+        builtinToolApprovalPolicy: approvalPolicy,
+        ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+      };
+    },
+    builtinToolApprovalPolicy: { status: "denied" },
+    sandboxConfig: { workDir: "." },
+  });
+}
 
 export async function openPiSession(
   input: SessionInput,

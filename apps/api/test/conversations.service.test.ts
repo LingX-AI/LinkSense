@@ -931,6 +931,46 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
   });
 
+  it("reauthorizes a durable model runtime from the persisted selection without fallback", async () => {
+    const fixture = await conversationFixture();
+    const conversation = {
+      ...conversationRow(), applicationChannel: null, interactiveApplicationPackageId: null,
+    };
+    const state = {
+      capabilityGeneration: CAPABILITY_GENERATION,
+      capabilitiesJson: [],
+      model: "task-snapshot-model",
+      reasoningEffort: "high",
+    };
+    const resolveRuntime = vi.fn();
+    const resolveRuntimeForSelection = vi.fn().mockResolvedValue({
+      model: "task-snapshot-model", reasoningEffort: "high", provider: TEST_MODEL_RUNTIME.provider,
+    });
+    const service = createService(fixture, fixture.root, undefined, {
+      resolveRuntime, resolveRuntimeForSelection,
+    });
+    const recover = () => service.resolveHarnessSessionRecoveryRuntime(conversation, state, "ai-sdk");
+    await expect(recover()).resolves.toEqual({
+      model: "task-snapshot-model", reasoningEffort: "high",
+      modelProvider: TEST_MODEL_RUNTIME.provider, appServerProcessLimit: 5,
+    });
+    expect(fixture.preflight.resolveStartIntentRecovery).toHaveBeenCalledWith({
+      userId: OWNER_ID, conversationId: CONVERSATION_ID, capabilities: [], mcpServers: [],
+    });
+    expect(resolveRuntimeForSelection).toHaveBeenCalledWith(
+      state.model, state.reasoningEffort, "persisted", "ai-sdk",
+    );
+
+    resolveRuntimeForSelection.mockResolvedValueOnce({
+      model: state.model, reasoningEffort: "low", provider: TEST_MODEL_RUNTIME.provider,
+    });
+    await expect(recover()).rejects.toMatchObject({ code: "CONFLICT" });
+    fixture.prisma.user.findUnique.mockResolvedValueOnce({ status: "disabled", preferredLocale: "en-US" });
+    await expect(recover()).rejects.toMatchObject({ code: "USER_DISABLED" });
+    expect(resolveRuntime).not.toHaveBeenCalled();
+    expect(resolveRuntimeForSelection).toHaveBeenCalledTimes(2);
+  });
+
   it("recovers the exact source runtime while the first target-model turn is still running", async () => {
     const fixture = await conversationFixture();
     fixture.prisma.conversation.findFirst.mockResolvedValueOnce(
@@ -4989,6 +5029,9 @@ describe("ConversationService ownership and draft lifecycle", () => {
     });
     expect(transaction.webSite.updateMany).toHaveBeenCalledWith({ where: { conversationId: CONVERSATION_ID }, data: { conversationId: null, status: "disabled" } });
     expect(transaction.conversationShare.deleteMany).toHaveBeenCalledWith({
+      where: { conversationId: CONVERSATION_ID },
+    });
+    expect(transaction.harnessSessionBinding.deleteMany).toHaveBeenCalledWith({
       where: { conversationId: CONVERSATION_ID },
     });
     expect(transaction.usageActivityRecord.deleteMany).not.toHaveBeenCalled();
@@ -13794,6 +13837,9 @@ function transactionFixture() {
     webSite: { updateMany: vi.fn(async () => ({ count: 1 })) },
     applicationDevelopment: { findFirst: vi.fn(async (): Promise<Record<string, unknown> | null> => null), findUnique: vi.fn(async () => null), deleteMany: vi.fn(), updateMany: vi.fn(), update: vi.fn(async () => ({})) },
     conversationShare: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
+    harnessSessionBinding: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     conversationDesktopApproval: { deleteMany: vi.fn(async () => ({ count: 0 })) },

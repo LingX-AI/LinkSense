@@ -116,7 +116,7 @@ Controller 优先访问 CDN，网络、超时、版本、签名或文件校验�
 
 分支验证可手动运行 `Verify application images`。它在临时目录使用一次性密钥，无需发布。源码开发与 UAT 使用 `worker-dev`，直接解压同一套构建产物。
 
-合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。默认验证五个 Agent 的首次执行和冷启动续聊。填写 `previous_runtime_source`（相同握手协议和历史格式的祖先提交完整 SHA）会分别构建两版 Worker，验证升级和回退续聊。V2 的 v32 协议和历史格式 2 必须随产品发布，不能用独立运行时覆盖 v31。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
+合入前可由发布维护者在功能分支手动运行 `Verify application images`。两种原生架构各自在临时 Runner 上构建 Node 和 Worker 基线、Controller 及最终 Worker，检查公钥、镜像分层和任务隔离。默认验证五个 Agent 的首次执行和冷启动续聊。填写 `previous_runtime_source`（相同握手协议和历史格式的祖先提交完整 SHA）会分别构建两版 Worker，验证升级和回退续聊。本次启动契约升至 v33，历史格式仍为 2。必须配套发布 API、Controller 和 Worker，禁止用独立运行时覆盖 v32 或更早版本。预检仅使用公钥，镜像留在临时 Runner 内。正式基线仍须由 `main` 上的 `Maintain image baselines` 生成并验证。
 
 1. 在 `packages/ai-adapter/package.json` 递增独立的稳定 SemVer，同步组件版本、依赖锁与补丁。需要改变任务协议、工具协议、运行目录布局或双向历史兼容性时，先更新共享兼容声明并发布匹配的产品版本。
 2. 由 `LINKSENSE_RELEASE_ACTOR` 在通过 CI 与 Security 的 `main` 提交上手动运行 `Publish Agent Runtime`，填写给管理员的更新说明。流程在原生 amd64 和 arm64 上构建并验证 Worker，以当前产品和上一兼容运行时的临时历史执行 Codex、Pi、DSH 续聊和回退测试，并依照应用镜像策略扫描两个架构。

@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index c5c0c41..678afdf 100644
+index c5c0c41..b8dad81 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -235,6 +235,27 @@ declare const PI_BUILTIN_TOOLS: {
@@ -30,7 +30,15 @@ index c5c0c41..678afdf 100644
  //#region src/pi-harness.d.ts
  /**
   * Configuration settings for `createPi()`.
-@@ -252,6 +273,11 @@ type PiHarnessSettings = {
+@@ -245,13 +266,18 @@ type PiHarnessSettings = {
+    * register custom models and their API protocol without coupling model
+    * metadata to authentication environment variables.
+    */
+-  readonly providers?: Readonly<Record<string, ProviderConfig>>;
++  readonly providers?: Readonly<Record<string, ProviderConfig>> | ((options: { sessionId: string; authentication: unknown }) => Readonly<Record<string, ProviderConfig>> | Promise<Readonly<Record<string, ProviderConfig>>>);
+   /**
+    * Default prompt cache retention for model requests (`'none'`, `'short'`, or
+    * `'long'`). For Anthropic models, `'long'` uses the 1-hour cache instead of
     * the 5-minute default. When omitted, Pi's default (`'short'`) applies.
     */
    readonly cacheRetention?: PiCacheRetention;
@@ -51,7 +59,7 @@ index c5c0c41..678afdf 100644
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index 07a40ee..696f771 100644
+index 676af17..14ed866 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -10,7 +10,7 @@ import { isJSONObject } from "@ai-sdk/provider";
@@ -179,7 +187,7 @@ index 07a40ee..696f771 100644
  				provider: providerId,
  				baseUrl: entry.baseUrl ?? config.baseUrl ?? existing?.baseUrl ?? "",
  				reasoning: entry.reasoning,
-+			thinkingLevelMap: entry.thinkingLevelMap,
++				thinkingLevelMap: entry.thinkingLevelMap,
  				input: entry.input,
  				cost: entry.cost,
  				contextWindow: entry.contextWindow,
@@ -437,7 +445,8 @@ index 07a40ee..696f771 100644
  		this.sessionId = options.sessionId;
  		this.context = options.context;
  		this.runtime = options.runtime;
- 		this.providers = options.providers != null ? { ...options.providers } : void 0;
+-		this.providers = options.providers != null ? { ...options.providers } : void 0;
++		this.providers = options.providers != null ? typeof options.providers === "function" ? options.providers : { ...options.providers } : void 0;
  		this.cacheRetention = options.cacheRetention;
 +		this.compaction = options.compaction;
  	}
@@ -590,7 +599,32 @@ index 07a40ee..696f771 100644
  	/**
  	* Runs the drive. Resolves when no work is left, or when the drive halted
  	* for a stop or a yield; rejects when a drive context call rejected.
-@@ -3785,6 +4034,7 @@ var PiDrive = class {
+@@ -3730,12 +3979,18 @@ var PiDrive = class {
+ 	async run() {
+ 		const { context } = this;
+ 		if (context.stopAbortSignal.aborted) return;
+-		if (this.runtime == null) this.runtime = createPiModelRuntime({
+-			auth: await context.authentication(),
+-			headers: context.headers,
+-			providers: this.providers,
+-			cacheRetention: this.cacheRetention
+-		});
++		if (this.runtime == null) {
++			const authentication = await context.authentication();
++			this.runtime = createPiModelRuntime({
++				auth: authentication,
++				headers: context.headers,
++				providers: typeof this.providers === "function" ? await this.providers({
++					sessionId: this.sessionId,
++					authentication
++				}) : this.providers,
++				cacheRetention: this.cacheRetention
++			});
++		}
+ 		const stopListening = context.log.onAppend(() => this.checkCancel());
+ 		const onStop = () => this.halt();
+ 		context.stopAbortSignal.addEventListener("abort", onStop);
+@@ -3785,6 +4040,7 @@ var PiDrive = class {
  		});
  		this.recorded = restored.recorded;
  		this.nextModelOrdinal = restored.nextModelOrdinal;
@@ -598,7 +632,7 @@ index 07a40ee..696f771 100644
  		for (const entry of this.handed.splice(0)) for (const id of entry.ids) this.given.delete(id);
  		const [initialSkills, workDirResources] = restored.resume ? await Promise.all([this.hydrateSkills({ settings: initialSettings }), this.loadWorkDirTrustResources()]) : [[], {
  			projectContextFiles: [],
-@@ -3813,7 +4063,20 @@ var PiDrive = class {
+@@ -3813,7 +4069,20 @@ var PiDrive = class {
  				messages: restored.messages
  			},
  			streamFn: this.stream,
@@ -620,7 +654,7 @@ index 07a40ee..696f771 100644
  				if (!this.toolsDirty || this.agent == null) return;
  				this.toolsDirty = false;
  				return { context: {
-@@ -4010,6 +4273,7 @@ var PiDrive = class {
+@@ -4010,6 +4279,7 @@ var PiDrive = class {
  	startTurn(options) {
  		this.turnFirstOrdinal = options.firstOrdinal;
  		this.turnUsage = createEmptyHarnessV2Usage();
@@ -628,7 +662,7 @@ index 07a40ee..696f771 100644
  		this.lastResponse = void 0;
  		this.turnCancelled = false;
  		this.turnSuspended = false;
-@@ -4574,9 +4838,59 @@ var PiDrive = class {
+@@ -4574,9 +4844,59 @@ var PiDrive = class {
  	* error.
  	*/
  	async callModel(options) {
@@ -688,7 +722,7 @@ index 07a40ee..696f771 100644
  		const response = await this.getRuntime().streamFn(model, context, {
  			...options.options,
  			signal
-@@ -4589,16 +4903,21 @@ var PiDrive = class {
+@@ -4589,16 +4909,21 @@ var PiDrive = class {
  			this.pendingReasoningWarnings = [];
  		}
  		for await (const event of response) {
@@ -716,15 +750,18 @@ index 07a40ee..696f771 100644
  	}
  };
  //#endregion
-@@ -4621,6 +4940,7 @@ const PI_HARNESS_ID = "pi";
+@@ -4619,8 +4944,9 @@ const PI_HARNESS_ID = "pi";
+ * on AI Gateway).
+ */
  function createPi(settings) {
- 	const providers = settings?.providers !== void 0 ? { ...settings.providers } : void 0;
+-	const providers = settings?.providers !== void 0 ? { ...settings.providers } : void 0;
++	const providers = settings?.providers !== void 0 ? typeof settings.providers === "function" ? settings.providers : { ...settings.providers } : void 0;
  	const cacheRetention = settings?.cacheRetention;
 +	const compaction = settings?.compaction;
  	return {
  		specificationVersion: "harness-v2",
  		harnessId: PI_HARNESS_ID,
-@@ -4639,7 +4959,8 @@ function createPi(settings) {
+@@ -4639,7 +4965,8 @@ function createPi(settings) {
  				sessionId,
  				context,
  				providers,
@@ -1352,7 +1389,7 @@ index 0000000..f9a8845
 +  };
 +}
 diff --git a/src/pi-drive.ts b/src/pi-drive.ts
-index ce9d0b8..8cd4c58 100644
+index ce9d0b8..bec466d 100644
 --- a/src/pi-drive.ts
 +++ b/src/pi-drive.ts
 @@ -26,7 +26,7 @@ import {
@@ -1390,7 +1427,7 @@ index ce9d0b8..8cd4c58 100644
  import {
    createPiMcpRuntime,
    toPiMcpToolValue,
-@@ -339,6 +351,24 @@ function normalizePiBuiltinInput<INPUT>(input: INPUT): INPUT {
+@@ -339,9 +351,36 @@ function normalizePiBuiltinInput<INPUT>(input: INPUT): INPUT {
    return input;
  }
  
@@ -1415,7 +1452,30 @@ index ce9d0b8..8cd4c58 100644
  /**
   * Options for constructing a `PiDrive` instance.
   */
-@@ -368,6 +398,12 @@ export type PiDriveOptions = {
++type PiProviders =
++  | Readonly<Record<string, ProviderConfig>>
++  | ((options: {
++      sessionId: string;
++      authentication: unknown;
++    }) =>
++      | Readonly<Record<string, ProviderConfig>>
++      | Promise<Readonly<Record<string, ProviderConfig>>>);
++
+ export type PiDriveOptions = {
+   /**
+    * ID of the driven session.
+@@ -360,14 +399,21 @@ export type PiDriveOptions = {
+   runtime?: PiModelRuntime;
+ 
+   /**
+-   * Custom Pi provider configurations keyed by provider ID.
++   * Custom Pi provider configurations keyed by provider ID, or a resolver
++   * evaluated once the session authentication is available.
+    */
+-  providers?: Readonly<Record<string, ProviderConfig>>;
++  providers?: PiProviders;
+ 
+   /**
     * Default prompt cache retention for model requests.
     */
    cacheRetention?: PiCacheRetention;
@@ -1428,7 +1488,21 @@ index ce9d0b8..8cd4c58 100644
  };
  
  /**
-@@ -434,6 +470,17 @@ export class PiDrive {
+@@ -423,17 +469,27 @@ export class PiDrive {
+   private runtime: PiModelRuntime | undefined;
+ 
+   /**
+-   * Custom Pi provider configurations keyed by provider ID.
++   * Custom Pi provider configurations keyed by provider ID, or a resolver
++   * evaluated once the session authentication is available.
+    */
+-  private readonly providers:
+-    | Readonly<Record<string, ProviderConfig>>
+-    | undefined;
++  private readonly providers: PiProviders | undefined;
+ 
+   /**
+    * Default prompt cache retention for model requests.
     */
    private readonly cacheRetention: PiCacheRetention | undefined;
  
@@ -1446,7 +1520,7 @@ index ce9d0b8..8cd4c58 100644
    /**
     * Pi's agent, created once the log was read.
     */
-@@ -451,6 +498,7 @@ export class PiDrive {
+@@ -451,6 +507,7 @@ export class PiDrive {
      prompts: [],
      pendingPrompts: [],
      modelEffects: [],
@@ -1454,15 +1528,42 @@ index ce9d0b8..8cd4c58 100644
      toolOutputs: new Map(),
      loadedDeferredToolNames: new Set(),
    };
-@@ -585,6 +633,7 @@ export class PiDrive {
+@@ -583,8 +640,13 @@ export class PiDrive {
+     this.context = options.context;
+     this.runtime = options.runtime;
      this.providers =
-       options.providers != null ? { ...options.providers } : undefined;
+-      options.providers != null ? { ...options.providers } : undefined;
++      options.providers != null
++        ? typeof options.providers === 'function'
++          ? options.providers
++          : { ...options.providers }
++        : undefined;
      this.cacheRetention = options.cacheRetention;
 +    this.compaction = options.compaction;
    }
  
    /**
-@@ -698,6 +747,7 @@ export class PiDrive {
+@@ -607,10 +669,17 @@ export class PiDrive {
+     if (context.stopAbortSignal.aborted) return;
+ 
+     if (this.runtime == null) {
++      const authentication = await context.authentication();
+       this.runtime = createPiModelRuntime({
+-        auth: await context.authentication(),
++        auth: authentication,
+         headers: context.headers,
+-        providers: this.providers,
++        providers:
++          typeof this.providers === 'function'
++            ? await this.providers({
++                sessionId: this.sessionId,
++                authentication,
++              })
++            : this.providers,
+         cacheRetention: this.cacheRetention,
+       });
+     }
+@@ -698,6 +767,7 @@ export class PiDrive {
      });
      this.recorded = restored.recorded;
      this.nextModelOrdinal = restored.nextModelOrdinal;
@@ -1470,7 +1571,7 @@ index ce9d0b8..8cd4c58 100644
  
      for (const entry of this.handed.splice(0)) {
        for (const id of entry.ids) {
-@@ -736,7 +786,25 @@ export class PiDrive {
+@@ -736,7 +806,25 @@ export class PiDrive {
          messages: restored.messages,
        },
        streamFn: this.stream,
@@ -1497,7 +1598,7 @@ index ce9d0b8..8cd4c58 100644
          if (!this.toolsDirty || this.agent == null) return;
          this.toolsDirty = false;
          return {
-@@ -1020,6 +1088,7 @@ export class PiDrive {
+@@ -1020,6 +1108,7 @@ export class PiDrive {
    }): void {
      this.turnFirstOrdinal = options.firstOrdinal;
      this.turnUsage = createEmptyHarnessV2Usage();
@@ -1505,7 +1606,7 @@ index ce9d0b8..8cd4c58 100644
      this.lastResponse = undefined;
      this.turnCancelled = false;
      this.turnSuspended = false;
-@@ -1862,117 +1931,416 @@ export class PiDrive {
+@@ -1862,117 +1951,416 @@ export class PiDrive {
          ? [...recordedEffect.deliveredSubmissionIds]
          : this.claimSubmissions({ appended });
      const replayed = recordedEffect?.output?.type === 'result';
@@ -1996,7 +2097,7 @@ index ce9d0b8..8cd4c58 100644
    /**
     * Runs a new attempt of a model call effect: up to three provider
     * requests, retrying failed ones after a growing delay.
-@@ -1991,9 +2359,9 @@ export class PiDrive {
+@@ -1991,9 +2379,9 @@ export class PiDrive {
      model: Model<Api>;
  
      /**
@@ -2008,7 +2109,7 @@ index ce9d0b8..8cd4c58 100644
  
      /**
       * Request options passed by Pi.
-@@ -2015,16 +2383,108 @@ export class PiDrive {
+@@ -2015,16 +2403,108 @@ export class PiDrive {
       * attempt so retries do not open a second partial response).
       */
      forwardToOut: boolean;
@@ -2118,7 +2219,7 @@ index ce9d0b8..8cd4c58 100644
      const response = await this.getRuntime().streamFn(model, context, {
        ...options.options,
        signal,
-@@ -2038,7 +2498,7 @@ export class PiDrive {
+@@ -2038,7 +2518,7 @@ export class PiDrive {
      }
      for await (const event of response) {
        for (const part of translator.translate(event)) {
@@ -2127,7 +2228,7 @@ index ce9d0b8..8cd4c58 100644
        }
        if (forwardToOut && event.type !== 'done' && event.type !== 'error') {
          out.push(event);
-@@ -2048,12 +2508,15 @@ export class PiDrive {
+@@ -2048,12 +2528,15 @@ export class PiDrive {
      if (signal.aborted || message.stopReason === 'aborted') {
        throw new Error(message.errorMessage ?? 'The model call was aborted.');
      }
@@ -2151,7 +2252,7 @@ index ce9d0b8..8cd4c58 100644
    }
  }
 diff --git a/src/pi-harness.ts b/src/pi-harness.ts
-index e8696c5..8ce4cff 100644
+index e8696c5..e3cd6e4 100644
 --- a/src/pi-harness.ts
 +++ b/src/pi-harness.ts
 @@ -3,6 +3,7 @@ import type { ProviderConfig } from '@earendil-works/pi-coding-agent';
@@ -2162,7 +2263,29 @@ index e8696c5..8ce4cff 100644
  import type { PiCacheRetention } from './pi-model-runtime';
  
  const PI_HARNESS_ID = 'pi' as const;
-@@ -24,6 +25,12 @@ export type PiHarnessSettings = {
+@@ -12,11 +13,19 @@ const PI_HARNESS_ID = 'pi' as const;
+  */
+ export type PiHarnessSettings = {
+   /**
+-   * Explicit Pi provider configurations keyed by provider ID. Use this to
++   * Explicit Pi provider configurations keyed by provider ID, or a resolver
++   * evaluated once the session authentication is available. Use this to
+    * register custom models and their API protocol without coupling model
+    * metadata to authentication environment variables.
+    */
+-  readonly providers?: Readonly<Record<string, ProviderConfig>>;
++  readonly providers?:
++    | Readonly<Record<string, ProviderConfig>>
++    | ((options: {
++        sessionId: string;
++        authentication: unknown;
++      }) =>
++        | Readonly<Record<string, ProviderConfig>>
++        | Promise<Readonly<Record<string, ProviderConfig>>>);
+ 
+   /**
+    * Default prompt cache retention for model requests (`'none'`, `'short'`, or
+@@ -24,6 +33,12 @@ export type PiHarnessSettings = {
     * the 5-minute default. When omitted, Pi's default (`'short'`) applies.
     */
    readonly cacheRetention?: PiCacheRetention;
@@ -2175,15 +2298,22 @@ index e8696c5..8ce4cff 100644
  };
  
  /**
-@@ -46,6 +53,7 @@ export function createPi(
+@@ -44,8 +59,13 @@ export function createPi(
+   settings?: PiHarnessSettings,
+ ): HarnessV2<typeof PI_BUILTIN_TOOLS> {
    const providers =
-     settings?.providers !== undefined ? { ...settings.providers } : undefined;
+-    settings?.providers !== undefined ? { ...settings.providers } : undefined;
++    settings?.providers !== undefined
++      ? typeof settings.providers === 'function'
++        ? settings.providers
++        : { ...settings.providers }
++      : undefined;
    const cacheRetention = settings?.cacheRetention;
 +  const compaction = settings?.compaction;
    return {
      specificationVersion: 'harness-v2',
      harnessId: PI_HARNESS_ID,
-@@ -65,6 +73,7 @@ export function createPi(
+@@ -65,6 +85,7 @@ export function createPi(
          context,
          providers,
          cacheRetention,

@@ -7,7 +7,7 @@ import {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import { codexPlanToolNames, harnessPlanToolNames } from "../harness/plan-tools.js";
-import { ClaudeMessage, claudeError, claudeMessagesRequest } from "./claude-messages.js";
+import { ClaudeMessage, claudeError, claudeMessagesRequest, claudeRequestDiagnostics } from "./claude-messages.js";
 import { UpstreamLatency } from "./latency.js";
 
 import { createOpenAI } from "@ai-sdk/openai";
@@ -1426,6 +1426,17 @@ export class ModelGateway implements ModelGatewayRuntime {
     const lease = token ? this.leases.get(token) : undefined;
     if (!token || !lease || claude !== (lease.harness === "claude") ||
         (claude && (!lease.onHarnessUsage || !lease.toolPolicy))) {
+      this.options.logger.warn(
+        {
+          path: requestUrl.pathname,
+          hasAuthorization: Boolean(token),
+          tokenLength: token?.length ?? 0,
+          leaseCount: this.leases.size,
+          claude,
+          ...(lease ? { leaseHarness: lease.harness } : {}),
+        },
+        "model gateway credentials rejected",
+      );
       throw new GatewayHttpError(401, "invalid_gateway_token");
     }
     context.conversationId = lease.conversationId;
@@ -1466,6 +1477,15 @@ export class ModelGateway implements ModelGatewayRuntime {
           )
         : null;
       if (!authorizedLease) {
+        this.options.logger.warn(
+          {
+            requestedModel,
+            leaseModel: lease.model,
+            claude,
+            aiSdkLanguageModel,
+          },
+          "model gateway model not authorized",
+        );
         throw new GatewayHttpError(403, "model_not_authorized");
       }
       if (aiSdkLanguageModel) {
@@ -1485,7 +1505,15 @@ export class ModelGateway implements ModelGatewayRuntime {
       let body = claude
         ? claudeMessagesRequest(raw, countOnly, lease.toolPolicy === "harness-plan", lease.reasoningEffort)
         : extractionRequestBody(normalizeResponsesRequest(raw), authorizedLease, context.memoryOperation);
-      if (!body) throw new GatewayHttpError(400, "model_provider_invalid_request");
+      if (!body) {
+        if (claude) {
+          this.options.logger.warn(
+            { requestedModel: lease.model, ...claudeRequestDiagnostics(raw) },
+            "claude messages request rejected",
+          );
+        }
+        throw new GatewayHttpError(400, "model_provider_invalid_request");
+      }
       if (!claude && authorizedLease.toolPolicy === "harness-plan") restrictHarnessPlanTools(body, authorizedLease.harness);
       if (authorizedLease.toolPolicy === "none") {
         if (authorizedLease.onHarnessUsage && Array.isArray(body.input) &&

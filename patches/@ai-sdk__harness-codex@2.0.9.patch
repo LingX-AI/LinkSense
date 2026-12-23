@@ -1,0 +1,273 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index f27495d..566f79d 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -122,7 +122,7 @@ type CodexHarnessSettings = {
+    * by this adapter take precedence over conflicting entries, except for the
+    * `model_reasoning_summary` default, which callers can override.
+    */
+-  readonly codexConfig?: Readonly<Record<string, unknown>>;
++  readonly codexConfig?: Readonly<Record<string, unknown>> | ((options: { sessionId: string }) => Readonly<Record<string, unknown>> | Promise<Readonly<Record<string, unknown>>>);
+   /**
+    * When `true`, allows Codex to use live web search. Defaults to `false`.
+    */
+diff --git a/dist/index.js b/dist/index.js
+index a9ca75e..d228157 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,5 +1,5 @@
+ import { HARNESS_V2_QUESTIONS_TOOL, HARNESS_V2_QUESTIONS_TOOL_NAME, HarnessCapabilityUnsupportedError, createEmptyHarnessV2Usage, harnessV2BuiltinTool, mergeHarnessV2Usage } from "@ai-sdk/harness";
+-import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, harnessStateDirectoryPath, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
++import { createCredentialRequestTransformation, createCredentialRequestTransformations, extractHarnessPromptContent, generateSandboxCredentialPlaceholder, harnessSessionDataDirectoryPathV2, isCustomReasoningV2, isLinux, isMacOS, isWindows, listMcpToolsBoundedV2, mapReasoningToHarnessEffortV2, mergeSkillsV2, parseLoginTokenV2, readLinuxSecretServicePassword, readMacOSKeychainPassword, readWindowsCredentialManagerPassword, readWorkDirInstructionsV2, readWorkDirSkillsV2, resolveSandboxHomeDir, shellQuote, stopPreviousBridge, writeSkills } from "@ai-sdk/harness/utils";
+ import { convertUint8ArrayToBase64, isRecord, jsonSchema, safeParseJSON, secureJsonParse } from "@ai-sdk/provider-utils";
+ import { spawn } from "node:child_process";
+ import { createHash, randomUUID } from "node:crypto";
+@@ -571,35 +571,31 @@ function readCredentialPlaceholder(options) {
+ * Version of Codex that runs in the sandbox. The adapter speaks the
+ * app-server protocol of this release.
+ */
+-const CODEX_BINARY_VERSION = "0.172.0";
++const CODEX_BINARY_VERSION = "0.179.0";
+ /**
+ * Directory of the bootstrap recipe, relative to the sandbox's harness state
+ * directory. Kept apart from the v1 adapter's directory.
+ */
+ const CODEX_BOOTSTRAP_DIR = ".harness-bootstrap/codex";
+ /**
+-* Bootstrap recipe that prepares a sandbox for Codex. It installs Codex's
+-* official npm package, whose optional dependencies carry the native binary of
+-* the sandbox's platform, then checks that the binary runs.
++* LinkSense mounts the pinned Codex binary with its worker. The adapter must
++* not install another copy from the network inside the task sandbox.
+ */
+ const CODEX_BOOTSTRAP = {
+ 	harnessId: "codex",
+ 	bootstrapDir: CODEX_BOOTSTRAP_DIR,
+-	files: [{
+-		path: posix.join(CODEX_BOOTSTRAP_DIR, "package.json"),
+-		content: `${JSON.stringify({
+-			private: true,
+-			dependencies: { "@openai/codex": CODEX_BINARY_VERSION }
+-		})}\n`
+-	}],
+-	commands: [{ command: "npm install --no-audit --no-fund" }, { command: "./node_modules/.bin/codex --version" }]
++	files: [],
++	commands: []
+ };
+ /**
+-* Returns the absolute path of the `codex` binary that the bootstrap recipe
+-* installed in a sandbox with the given home directory.
++* Uses the worker's pinned executable. `CODEX_BIN` covers both packaged Docker
++* workers and developer installations; the packaged default covers Linux
++* workers launched without an explicit environment override.
+ */
+-function getCodexExecutablePath(options) {
+-	return posix.join(harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }), CODEX_BOOTSTRAP_DIR, "node_modules/.bin/codex");
++function getCodexExecutablePath(_options) {
++	const configured = process.env.CODEX_BIN?.trim();
++	if (configured) return configured;
++	return process.platform === "linux" ? "/opt/linksense/agents/codex/bin/codex" : "codex";
+ }
+ //#endregion
+ //#region src/codex-builtin-tools.ts
+@@ -1160,6 +1156,10 @@ const UNGATED_FEATURES = [
+ * line, which tells the app-server of the session apart from other
+ * processes.
+ */
++function nativeWindowsPath(path) {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
+ function getCodexCommand(options) {
+ 	const { executablePath, provider, clientApp, codexHome, workDir, backgroundTerminals = false, subAgents = false } = options;
+ 	const disabledFeatures = UNGATED_FEATURES.filter((feature) => !(backgroundTerminals && feature === "unified_exec") && !(subAgents && feature === "multi_agent"));
+@@ -1181,10 +1181,10 @@ function getCodexCommand(options) {
+ 			...disabledFeatures.map((feature) => [`features.${feature}`, false]),
+ 			["features.default_mode_request_user_input", true],
+ 			["project_root_markers", []],
+-			[`projects.${toToml(workDir)}.trust_level`, "untrusted"],
++			["projects", { [nativeWindowsPath(workDir)]: { trust_level: "untrusted" } }],
+ 			["notify", []],
+ 			["project_doc_max_bytes", 0],
+-			["log_dir", `${codexHome}/log`]
++			["log_dir", `${nativeWindowsPath(codexHome)}/log`]
+ 		].flatMap(([key, value]) => ["-c", `${key}=${toToml(value)}`]),
+ 		"app-server",
+ 		"--stdio"
+@@ -2103,7 +2103,7 @@ async function hydrateCodexSandboxSkills(options) {
+ 		return codexSkillsListResponseSchema.parse(await server.request({
+ 			method: "skills/list",
+ 			params: {
+-				cwds: [workDir],
++				cwds: [nativeWindowsPath(workDir)],
+ 				forceReload: true
+ 			}
+ 		})).data.flatMap((entry) => entry.skills).filter((skill) => !allowed.has(skill.path) && (!skill.path.startsWith(bundled) || names.has(skill.name)));
+@@ -3043,7 +3043,7 @@ var CodexDrive = class {
+ 				settings,
+ 				provider
+ 			}),
+-			cwd: workDir,
++			cwd: nativeWindowsPath(workDir),
+ 			approvalPolicy: "untrusted",
+ 			sandbox: "danger-full-access",
+ 			config,
+@@ -4560,7 +4560,7 @@ const CODEX_HARNESS_ID = "codex";
+ * in OpenAI's strict mode.
+ */
+ function createCodex(settings) {
+-	const codexConfig = settings?.codexConfig !== void 0 ? { ...settings.codexConfig } : void 0;
++	const codexConfigSetting = settings?.codexConfig;
+ 	const webSearch = settings?.webSearch;
+ 	const backgroundTerminals = settings?.backgroundTerminals;
+ 	const subAgents = settings?.subAgents;
+@@ -4580,6 +4580,7 @@ function createCodex(settings) {
+ 		},
+ 		bootstrap: CODEX_BOOTSTRAP,
+ 		async drive({ sessionId, context }) {
++			const codexConfig = typeof codexConfigSetting === "function" ? { ...await codexConfigSetting({ sessionId }) } : codexConfigSetting !== void 0 ? { ...codexConfigSetting } : void 0;
+ 			await new CodexDrive({
+ 				context,
+ 				sessionId,
+diff --git a/src/codex-binary.ts b/src/codex-binary.ts
+index a8cf43e..4889a1a 100644
+--- a/src/codex-binary.ts
++++ b/src/codex-binary.ts
+@@ -1,12 +1,10 @@
+ import type { HarnessV2Bootstrap } from '@ai-sdk/harness';
+-import { harnessStateDirectoryPath } from '@ai-sdk/harness/utils';
+-import { posix } from 'node:path';
+ 
+ /**
+  * Version of Codex that runs in the sandbox. The adapter speaks the
+  * app-server protocol of this release.
+  */
+-export const CODEX_BINARY_VERSION = '0.172.0';
++export const CODEX_BINARY_VERSION = '0.179.0';
+ 
+ /**
+  * Directory of the bootstrap recipe, relative to the sandbox's harness state
+@@ -15,41 +13,29 @@ export const CODEX_BINARY_VERSION = '0.172.0';
+ export const CODEX_BOOTSTRAP_DIR = '.harness-bootstrap/codex';
+ 
+ /**
+- * Bootstrap recipe that prepares a sandbox for Codex. It installs Codex's
+- * official npm package, whose optional dependencies carry the native binary of
+- * the sandbox's platform, then checks that the binary runs.
++ * LinkSense mounts the pinned Codex binary with its worker. The adapter must
++ * not install another copy from the network inside the task sandbox.
+  */
+ export const CODEX_BOOTSTRAP: HarnessV2Bootstrap = {
+   harnessId: 'codex',
+   bootstrapDir: CODEX_BOOTSTRAP_DIR,
+-  files: [
+-    {
+-      path: posix.join(CODEX_BOOTSTRAP_DIR, 'package.json'),
+-      content: `${JSON.stringify({
+-        private: true,
+-        dependencies: { '@openai/codex': CODEX_BINARY_VERSION },
+-      })}\n`,
+-    },
+-  ],
+-  commands: [
+-    { command: 'npm install --no-audit --no-fund' },
+-    { command: './node_modules/.bin/codex --version' },
+-  ],
++  files: [],
++  commands: [],
+ };
+ 
+ /**
+  * Returns the absolute path of the `codex` binary that the bootstrap recipe
+  * installed in a sandbox with the given home directory.
+  */
+-export function getCodexExecutablePath(options: {
++export function getCodexExecutablePath(_options: {
+   /**
+    * Home directory of the sandbox.
+    */
+   sandboxHomeDir: string;
+ }): string {
+-  return posix.join(
+-    harnessStateDirectoryPath({ sandboxHomeDir: options.sandboxHomeDir }),
+-    CODEX_BOOTSTRAP_DIR,
+-    'node_modules/.bin/codex',
+-  );
++  const configured = process.env.CODEX_BIN?.trim();
++  if (configured) return configured;
++  return process.platform === 'linux'
++    ? '/opt/linksense/agents/codex/bin/codex'
++    : 'codex';
+ }
+diff --git a/src/codex-command.ts b/src/codex-command.ts
+index d02ccda..3f71732 100644
+--- a/src/codex-command.ts
++++ b/src/codex-command.ts
+@@ -61,6 +61,11 @@ type TomlValue =
+   | ReadonlyArray<TomlValue>
+   | { readonly [key: string]: TomlValue };
+ 
++export function nativeWindowsPath(path: string): string {
++  if (process.platform !== "win32" || !process.env.LINKSENSE_HARNESS_BASH_BIN) return path;
++  return path.replace(/^\/([a-z])(?:\/|$)/i, (_, drive) => `${drive.toUpperCase()}:/`);
++}
++
+ /**
+  * Returns the shell command that starts the Codex app-server. The model
+  * provider goes on the command line: Codex only admits turns whose thread
+@@ -145,10 +150,10 @@ export function getCodexCommand(options: {
+     ]),
+     ['features.default_mode_request_user_input', true],
+     ['project_root_markers', []],
+-    [`projects.${toToml(workDir)}.trust_level`, 'untrusted'],
++    ['projects', { [nativeWindowsPath(workDir)]: { trust_level: 'untrusted' } }],
+     ['notify', []],
+     ['project_doc_max_bytes', 0],
+-    ['log_dir', `${codexHome}/log`],
++    ['log_dir', `${nativeWindowsPath(codexHome)}/log`],
+   ];
+   return [
+     executablePath,
+diff --git a/src/codex-drive.ts b/src/codex-drive.ts
+index a6fbf1a..339096b 100644
+--- a/src/codex-drive.ts
++++ b/src/codex-drive.ts
+@@ -53,6 +53,7 @@ import {
+   APP_SERVER_TYPE,
+   getAppServerCommand,
+   getCodexCommand,
++  nativeWindowsPath,
+ } from './codex-command';
+ import {
+   createCodexDynamicTools,
+@@ -1459,7 +1460,7 @@ export class CodexDrive {
+     });
+     const params = {
+       model: getModel({ settings, provider }),
+-      cwd: workDir,
++      cwd: nativeWindowsPath(workDir),
+       approvalPolicy: 'untrusted',
+       sandbox: 'danger-full-access',
+       config,
+diff --git a/src/codex-skills.ts b/src/codex-skills.ts
+index 3a24999..d75b3cd 100644
+--- a/src/codex-skills.ts
++++ b/src/codex-skills.ts
+@@ -3,7 +3,7 @@ import { shellQuote, writeSkills } from '@ai-sdk/harness/utils';
+ import type { Experimental_SandboxSession as SandboxSession } from '@ai-sdk/provider-utils';
+ import { posix } from 'node:path';
+ import type { CodexAppServer } from './codex-app-server';
+-import { toToml } from './codex-command';
++import { nativeWindowsPath, toToml } from './codex-command';
+ import { codexSkillsListResponseSchema } from './codex-protocol';
+ 
+ /**
+@@ -230,7 +230,7 @@ export async function hydrateCodexSandboxSkills(options: {
+     const response = codexSkillsListResponseSchema.parse(
+       await server.request({
+         method: 'skills/list',
+-        params: { cwds: [workDir], forceReload: true },
++        params: { cwds: [nativeWindowsPath(workDir)], forceReload: true },
+       }),
+     );
+     return response.data

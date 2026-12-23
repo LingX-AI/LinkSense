@@ -1115,6 +1115,41 @@ model ConversationTurnStartIntent {
   @@map("conversation_turn_start_intents")
 }
 
+model HarnessSessionBinding {
+  conversationId       String   @map("conversation_id") @db.Uuid
+  runtimeGeneration    String   @map("runtime_generation") @db.Uuid
+  harness              String   @db.VarChar(16)
+  ownerId              String   @map("owner_id") @db.Uuid
+  agentId              String   @map("agent_id") @db.VarChar(120)
+  sessionId            String   @map("session_id") @db.Uuid
+  sandboxId            String   @map("sandbox_id") @db.Uuid
+  runId                String?  @unique(map: "harness_session_bindings_run_id_key") @map("run_id") @db.Text
+  deploymentId         String   @map("deployment_id") @db.VarChar(120)
+  projectionTurnId     String   @map("projection_turn_id") @db.Uuid
+  submissionId         String?  @map("submission_id") @db.VarChar(240)
+  operationFingerprint String   @map("operation_fingerprint") @db.VarChar(128)
+  phase                String   @db.VarChar(24)
+  revision             Int      @default(1)
+  providerRevision     String?  @map("provider_revision") @db.VarChar(120)
+  capabilityGeneration String?  @map("capability_generation") @db.VarChar(64)
+  mcpGeneration        String?  @map("mcp_generation") @db.VarChar(64)
+  ownerInstanceId      String?  @map("owner_instance_id") @db.VarChar(120)
+  ownerLeaseEpoch      Int      @default(0) @map("owner_lease_epoch")
+  ownerLeaseExpiresAt  DateTime? @map("owner_lease_expires_at") @db.Timestamptz(6)
+  runIncarnationId     String?  @map("run_incarnation_id") @db.VarChar(120)
+  executionScopeJson   Json?    @map("execution_scope_json") @db.JsonB
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@id([conversationId, runtimeGeneration, harness])
+  @@index([ownerId, phase, updatedAt], map: "harness_session_bindings_owner_phase_updated_idx")
+  @@index([phase, updatedAt], map: "harness_session_bindings_phase_updated_idx")
+  @@index([projectionTurnId], map: "harness_session_bindings_projection_turn_idx")
+  @@index([ownerInstanceId, ownerLeaseExpiresAt], map: "harness_session_bindings_owner_lease_idx")
+  @@index([ownerLeaseExpiresAt], map: "harness_session_bindings_lease_expiry_idx")
+  @@map("harness_session_bindings")
+}
+
 model ConversationUserInputRequest {
   id                        String    @id @default(uuid()) @db.Uuid
   conversationId            String    @map("conversation_id") @db.Uuid

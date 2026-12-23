@@ -28,7 +28,7 @@ UPGRADE_MIGRATION_STARTED=false
 UPGRADE_PENDING_EXISTED=false
 UPGRADE_BACKUP_URI=
 UPGRADE_BACKUP_VERIFIED=false
-unset UPGRADE_BACKUP_SHA256
+unset UPGRADE_BACKUP_SHA256 UPGRADE_WORLD_BACKUP_SHA256
 UPGRADE_PREVIOUS_DIR=
 UPGRADE_PREVIOUS_BIN_FILES=
 UPGRADE_PREVIOUS_TOKENIZER_REVISION=
@@ -352,6 +352,9 @@ restore_pre_migration_upgrade() {
   fi
   if [ "${UPGRADE_BACKUP_VERIFIED:-false}" = true ]; then
     printf 'The validated database backup remains at %s\n' "$UPGRADE_BACKUP_URI" >&2
+    if [ -n "${UPGRADE_WORLD_BACKUP_SHA256:-}" ]; then
+      printf 'World backup: %s\n' "${UPGRADE_BACKUP_URI%.dump}-world.dump" >&2
+    fi
   fi
 }
 
@@ -397,6 +400,9 @@ on_exit() {
           "The validated backup and upgrade.pending state were preserved. Run upgrade.sh again after reviewing diagnostics." >&2
       fi
       printf 'Backup: %s\n' "$UPGRADE_BACKUP_URI" >&2
+      if [ -n "${UPGRADE_WORLD_BACKUP_SHA256:-}" ]; then
+        printf 'World backup: %s\n' "${UPGRADE_BACKUP_URI%.dump}-world.dump" >&2
+      fi
     fi
     if [ "${INSTALL_CHECKPOINT_READY:-false}" = true ] && [ -f "$INSTALL_DIR/install.pending" ]; then
       # Keep a tiny, allowlisted summary, never raw Docker output or the environment.
@@ -968,7 +974,17 @@ load_strict_env() {
     value=${line#*=}
     printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "Invalid key in $(basename "$file")." invalid_config "$config_reason"
     [ "$line" != "$key" ] || fail "Invalid line in $(basename "$file")." invalid_config "$config_reason"
-    printf '%s\n' "$value" | tr -d '[]' | grep -Eq '^[A-Za-z0-9_./:@?&=+,-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+    case "$key" in
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS)
+        printf '%s\n' "$value" | grep -Eq '^[][A-Za-z0-9_./:=+,"{} -]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+        ;;
+      WORKFLOW_POSTGRES_URL)
+        printf '%s\n' "$value" | grep -Eq '^[A-Za-z0-9_./:@?&=+,%-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+        ;;
+      *)
+        printf '%s\n' "$value" | tr -d '[]' | grep -Eq '^[A-Za-z0-9_./:@?&=+,-]*$' || fail "Unsafe value for $key in $(basename "$file")." invalid_config "$config_reason"
+        ;;
+    esac
     case "$loaded_keys" in *"|$key|"*) fail "Duplicate key $key in $(basename "$file")." invalid_config "$config_reason" ;; esac
     case "$scope:$key" in
       manifest:MANIFEST_FORMAT|manifest:RESOURCE_HOST_ADAPTATION_FORMAT|manifest:RELEASE_VERSION|manifest:RELEASE_EDITION_SUPPORT|manifest:RELEASE_PLATFORMS|manifest:RELEASE_GIT_COMMIT|manifest:RELEASE_BUILD_TIME|manifest:RELEASE_WORKFLOW_ID|manifest:RELEASE_ASSET_BASE_URL|manifest:MIN_DOCKER_API|manifest:MIN_DOCKER_COMPOSE|manifest:CORE_MIN_MEMORY_GIB|manifest:CORE_MIN_DISK_GIB|manifest:CORE_MIN_FREE_INODES|manifest:FULL_MIN_MEMORY_GIB|manifest:FULL_MIN_DISK_GIB|manifest:FULL_MIN_FREE_INODES|manifest:IMAGE_*|manifest:RESOURCE_*|manifest:TOKENIZER_*) ;;
@@ -978,6 +994,12 @@ load_strict_env() {
         continue
         ;;
       runtime:LINKSENSE_MANAGED_BROWSER_ENABLED)
+        case "$value" in
+          true|false) ;;
+          *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
+        esac
+        ;;
+      runtime:WORKFLOW_POSTGRES_MANAGED)
         case "$value" in
           true|false) ;;
           *) fail "Invalid value for $key in $(basename "$file")." invalid_config "$config_reason" ;;
@@ -998,7 +1020,7 @@ load_strict_env() {
           *" ${key#UPGRADE_} "*) ;;
           *) host_fail invalid_config upgrade.pending ;;
         esac ;;
-      runtime:COMPOSE_PROJECT_NAME|runtime:LINKSENSE_EDITION|runtime:LINKSENSE_VERSION|runtime:LINKSENSE_PLATFORM|runtime:LINKSENSE_DOCKER_SOCKET_SOURCE|runtime:LINKSENSE_DOCKER_SOCKET_PATH|runtime:LINKSENSE_PUBLIC_BASE_URL|runtime:LINKSENSE_PUBLIC_SCHEME|runtime:LINKSENSE_HTTP_PORT|runtime:POSTGRES_DB|runtime:POSTGRES_USER|runtime:POSTGRES_PASSWORD|runtime:DATABASE_URL|runtime:REDIS_PASSWORD|runtime:REDIS_URL|runtime:DOCLING_REDIS_URL|runtime:LINKSENSE_JWT_SECRET|runtime:LINKSENSE_INITIALIZATION_TOKEN|runtime:LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_CREDENTIAL_MASTER_KEY|runtime:LINKSENSE_CREDENTIAL_KEY_ID|runtime:LINKSENSE_RUNNER_SHARED_SECRET|runtime:MINIO_ROOT_USER|runtime:MINIO_ROOT_PASSWORD|runtime:MINIO_ACCESS_KEY|runtime:MINIO_SECRET_KEY|runtime:MINIO_BUCKET|runtime:MINIO_KNOWLEDGE_BUCKET|runtime:MINIO_ENDPOINT|runtime:MINIO_PORT|runtime:MINIO_USE_SSL|runtime:MINIO_PUBLIC_URL|runtime:MINIO_REGION|runtime:LINKSENSE_MAX_CONCURRENT_CONVERSATIONS|runtime:LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT|runtime:LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_READY_TIMEOUT_SECONDS|runtime:LINKSENSE_WORKER_MEMORY_MB|runtime:LINKSENSE_WORKER_CPUS|runtime:LINKSENSE_WORKER_PIDS_LIMIT|runtime:LINKSENSE_WORKER_TMPFS_MB|runtime:LINKSENSE_WORKER_SHM_MB|runtime:LINKSENSE_BROWSER_SESSION_LIMIT|runtime:LINKSENSE_API_IMAGE|runtime:LINKSENSE_WEB_IMAGE|runtime:LINKSENSE_MIGRATE_IMAGE|runtime:LINKSENSE_RUNNER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE_REVISION|runtime:POSTGRES_IMAGE|runtime:REDIS_IMAGE|runtime:MINIO_IMAGE|runtime:MINIO_CLIENT_IMAGE|runtime:BUSYBOX_IMAGE|runtime:GATEWAY_IMAGE|runtime:ELASTICSEARCH_IMAGE|runtime:DOCLING_IMAGE|runtime:LINKSENSE_POSTGRES_VOLUME|runtime:LINKSENSE_REDIS_VOLUME|runtime:LINKSENSE_MINIO_VOLUME|runtime:LINKSENSE_USER_DATA_VOLUME|runtime:LINKSENSE_BACKUP_VOLUME|runtime:LINKSENSE_ELASTICSEARCH_VOLUME|runtime:LINKSENSE_TOKENIZER_VOLUME|runtime:LINKSENSE_INTERNAL_NETWORK|runtime:LINKSENSE_WORKER_CONTROL_NETWORK|runtime:LINKSENSE_WORKER_EGRESS_NETWORK|runtime:LINKSENSE_KNOWLEDGE_NETWORK|runtime:ELASTICSEARCH_ROOT_PASSWORD|runtime:ELASTICSEARCH_USERNAME|runtime:ELASTICSEARCH_PASSWORD|runtime:DOCLING_SERVE_API_KEY|runtime:LINKSENSE_KB_HYBRID_TOKENIZER|runtime:LINKSENSE_TOKENIZER_MOUNT_PATH) ;;
+      runtime:COMPOSE_PROJECT_NAME|runtime:LINKSENSE_EDITION|runtime:LINKSENSE_VERSION|runtime:LINKSENSE_PLATFORM|runtime:LINKSENSE_DOCKER_SOCKET_SOURCE|runtime:LINKSENSE_DOCKER_SOCKET_PATH|runtime:LINKSENSE_PUBLIC_BASE_URL|runtime:LINKSENSE_PUBLIC_SCHEME|runtime:LINKSENSE_HTTP_PORT|runtime:POSTGRES_DB|runtime:POSTGRES_USER|runtime:POSTGRES_PASSWORD|runtime:DATABASE_URL|runtime:REDIS_PASSWORD|runtime:REDIS_URL|runtime:DOCLING_REDIS_URL|runtime:LINKSENSE_JWT_SECRET|runtime:LINKSENSE_INITIALIZATION_TOKEN|runtime:LINKSENSE_LOGIN_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET|runtime:LINKSENSE_CREDENTIAL_MASTER_KEY|runtime:LINKSENSE_CREDENTIAL_KEY_ID|runtime:LINKSENSE_RUNNER_SHARED_SECRET|runtime:MINIO_ROOT_USER|runtime:MINIO_ROOT_PASSWORD|runtime:MINIO_ACCESS_KEY|runtime:MINIO_SECRET_KEY|runtime:MINIO_BUCKET|runtime:MINIO_KNOWLEDGE_BUCKET|runtime:MINIO_ENDPOINT|runtime:MINIO_PORT|runtime:MINIO_USE_SSL|runtime:MINIO_PUBLIC_URL|runtime:MINIO_REGION|runtime:LINKSENSE_MAX_CONCURRENT_CONVERSATIONS|runtime:LINKSENSE_RUNNER_APP_SERVER_PROCESS_LIMIT|runtime:LINKSENSE_CODEX_APP_SERVER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_IDLE_TTL_SECONDS|runtime:LINKSENSE_WORKER_READY_TIMEOUT_SECONDS|runtime:LINKSENSE_WORKER_MEMORY_MB|runtime:LINKSENSE_WORKER_CPUS|runtime:LINKSENSE_WORKER_PIDS_LIMIT|runtime:LINKSENSE_WORKER_TMPFS_MB|runtime:LINKSENSE_WORKER_SHM_MB|runtime:LINKSENSE_BROWSER_SESSION_LIMIT|runtime:LINKSENSE_API_IMAGE|runtime:LINKSENSE_WEB_IMAGE|runtime:LINKSENSE_MIGRATE_IMAGE|runtime:LINKSENSE_RUNNER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE|runtime:LINKSENSE_WORKER_IMAGE_REVISION|runtime:POSTGRES_IMAGE|runtime:REDIS_IMAGE|runtime:MINIO_IMAGE|runtime:MINIO_CLIENT_IMAGE|runtime:BUSYBOX_IMAGE|runtime:GATEWAY_IMAGE|runtime:ELASTICSEARCH_IMAGE|runtime:DOCLING_IMAGE|runtime:LINKSENSE_POSTGRES_VOLUME|runtime:LINKSENSE_REDIS_VOLUME|runtime:LINKSENSE_MINIO_VOLUME|runtime:LINKSENSE_USER_DATA_VOLUME|runtime:LINKSENSE_BACKUP_VOLUME|runtime:LINKSENSE_ELASTICSEARCH_VOLUME|runtime:LINKSENSE_TOKENIZER_VOLUME|runtime:LINKSENSE_INTERNAL_NETWORK|runtime:LINKSENSE_WORKER_CONTROL_NETWORK|runtime:LINKSENSE_WORKER_EGRESS_NETWORK|runtime:LINKSENSE_KNOWLEDGE_NETWORK|runtime:ELASTICSEARCH_ROOT_PASSWORD|runtime:ELASTICSEARCH_USERNAME|runtime:ELASTICSEARCH_PASSWORD|runtime:DOCLING_SERVE_API_KEY|runtime:LINKSENSE_KB_HYBRID_TOKENIZER|runtime:LINKSENSE_TOKENIZER_MOUNT_PATH|runtime:WORKFLOW_POSTGRES_URL|runtime:WORKFLOW_POSTGRES_ENCRYPTION_KEYS|runtime:WORKFLOW_POSTGRES_MANAGED|runtime:WORKFLOW_POSTGRES_PASSWORD|runtime:LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID) ;;
       *) fail "Unexpected key $key in $(basename "$file")." invalid_config "$config_reason" ;;
     esac
     export "$key=$value"
@@ -1168,6 +1190,46 @@ random_hex() {
   fi
 }
 
+random_base64_32() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 32 | tr -d '\n'
+  else
+    dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n'
+  fi
+}
+
+ensure_harness_world_env() {
+  WORKFLOW_POSTGRES_MANAGED=${WORKFLOW_POSTGRES_MANAGED:-false}
+  case "$WORKFLOW_POSTGRES_MANAGED" in
+    true) ;;
+    false)
+      [ -n "${WORKFLOW_POSTGRES_URL:-}${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}" ] || return 0
+      ;;
+    *) fail "WORKFLOW_POSTGRES_MANAGED must be true or false." invalid_config saved_state ;;
+  esac
+  if [ -z "${WORKFLOW_POSTGRES_URL:-}" ]; then
+    [ "$WORKFLOW_POSTGRES_MANAGED" = true ] || fail "WORKFLOW_POSTGRES_URL is required when the durable harness World is externally managed." invalid_config saved_state
+    [ -n "${WORKFLOW_POSTGRES_PASSWORD:-}" ] || WORKFLOW_POSTGRES_PASSWORD=$(random_hex)
+    WORKFLOW_POSTGRES_URL="postgresql://linksense_world:${WORKFLOW_POSTGRES_PASSWORD}@postgres:5432/linksense_world"
+    if [ -z "${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}" ]; then
+      world_key=$(random_base64_32)
+      world_from=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS="[{\"id\":\"world-v1\",\"from\":\"$world_from\",\"key\":\"$world_key\"}]"
+      unset world_key world_from
+    fi
+  elif [ "$WORKFLOW_POSTGRES_MANAGED" = true ] && [ -z "${WORKFLOW_POSTGRES_PASSWORD:-}" ]; then
+    fail "WORKFLOW_POSTGRES_PASSWORD is required for the managed durable harness World." invalid_config saved_state
+  fi
+  [ -n "${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}" ] ||
+    fail "WORKFLOW_POSTGRES_ENCRYPTION_KEYS is required for an existing durable harness World." invalid_config saved_state
+  if [ -z "${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-}" ]; then
+    LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=linksense-harness-v1
+  fi
+  export WORKFLOW_POSTGRES_MANAGED WORKFLOW_POSTGRES_URL WORKFLOW_POSTGRES_ENCRYPTION_KEYS
+  [ -z "${WORKFLOW_POSTGRES_PASSWORD:-}" ] || export WORKFLOW_POSTGRES_PASSWORD
+  export LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID
+}
+
 validate_http_origin() {
   origin_value=$1
   case "$origin_value" in *[[:space:]]*) fail "The public URL must be a single HTTP(S) origin." invalid_config public_url ;; esac
@@ -1284,6 +1346,14 @@ write_runtime_env() {
       "LINKSENSE_INTERNAL_NETWORK=linksense-internal" \
       "LINKSENSE_WORKER_CONTROL_NETWORK=linksense-worker-control" \
       "LINKSENSE_WORKER_EGRESS_NETWORK=linksense-worker-egress"
+    if [ "${TARGET_SUPPORTS_WORLD:-false}" = true ] && [ -n "${WORKFLOW_POSTGRES_URL:-}" ]; then
+      printf '%s\n' \
+        "WORKFLOW_POSTGRES_MANAGED=$WORKFLOW_POSTGRES_MANAGED" \
+        "WORKFLOW_POSTGRES_PASSWORD=${WORKFLOW_POSTGRES_PASSWORD:-}" \
+        "WORKFLOW_POSTGRES_URL=$WORKFLOW_POSTGRES_URL" \
+        "WORKFLOW_POSTGRES_ENCRYPTION_KEYS=$WORKFLOW_POSTGRES_ENCRYPTION_KEYS" \
+        "LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=$LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID"
+    fi
     if [ "$EDITION" = full ]; then
       if [ "${LINKSENSE_CPU_QUOTA_MODE:-strict}" = compatible ]; then
         LINKSENSE_DOCLING_API_CPUS=0
@@ -1323,18 +1393,19 @@ write_runtime_env() {
       NR == FNR { if ($0 !~ /^#/ && index($0, "=")) old[$1]=substr($0,index($0,"=")+1); next }
       {
         key=$1; seen[key]=1
-        if (key in old && key !~ /_IMAGE$/ && key != "LINKSENSE_WORKER_IMAGE_REVISION" && key !~ /^LINKSENSE_(VERSION|EDITION|PLATFORM|DOCKER_SOCKET_SOURCE|DOCKER_SOCKET_PATH|CPU_QUOTA_MODE|DOCLING_API_CPUS|DOCLING_WORKER_CPUS)$/) print key "=" old[key]
+        if (key in old && key !~ /_IMAGE$/ && key != "LINKSENSE_WORKER_IMAGE_REVISION" && key !~ /^LINKSENSE_(VERSION|EDITION|PLATFORM|DOCKER_SOCKET_SOURCE|DOCKER_SOCKET_PATH|CPU_QUOTA_MODE|DOCLING_API_CPUS|DOCLING_WORKER_CPUS)$/ && !(old[key] == "" && key ~ /^(WORKFLOW_POSTGRES_|LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID$)/)) print key "=" old[key]
         else print
       }
       END {for (key in old) if (!(key in seen) && key !~ /^LINKSENSE_(INSTALLED_)?AI_HARNESS$/) print key "=" old[key]}
     ' "$INSTALL_DIR/.env" "$env_tmp" > "$env_tmp.merged"
     mv "$env_tmp.merged" "$env_tmp"
   fi
-  if [ "${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" != 1 ]; then
+  if [ "${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" != 1 ] || [ "${TARGET_SUPPORTS_WORLD:-false}" != true ]; then
     # Repair reinstalls immutable legacy tools whose runtime parser rejects these keys.
-    awk '
-      /^LINKSENSE_(CPU_QUOTA_MODE|(API|RUNNER)_(MEMORY_MB|NODE_OPTIONS)|(POSTGRES|REDIS|MINIO|ELASTICSEARCH)_MEMORY_MB)=/ { next }
-      /^LINKSENSE_(KB_(PARSING|CHUNKING|PARENTING|EMBEDDING|INDEXING|ACTIVATION)_CONCURRENCY|DOCLING_(API|WORKER)_CPUS)=/ { next }
+    awk -v host_adaptation="${RESOURCE_HOST_ADAPTATION_FORMAT:-0}" -v world="${TARGET_SUPPORTS_WORLD:-false}" '
+      host_adaptation != 1 && /^LINKSENSE_(CPU_QUOTA_MODE|(API|RUNNER)_(MEMORY_MB|NODE_OPTIONS)|(POSTGRES|REDIS|MINIO|ELASTICSEARCH)_MEMORY_MB)=/ { next }
+      host_adaptation != 1 && /^LINKSENSE_(KB_(PARSING|CHUNKING|PARENTING|EMBEDDING|INDEXING|ACTIVATION)_CONCURRENCY|DOCLING_(API|WORKER)_CPUS)=/ { next }
+      world != "true" && /^(WORKFLOW_POSTGRES_|LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID=)/ { next }
       { print }
     ' "$env_tmp" > "$env_tmp.legacy"
     mv "$env_tmp.legacy" "$env_tmp"
@@ -1344,6 +1415,13 @@ write_runtime_env() {
 }
 
 write_and_activate_runtime_env() {
+  # Resources staged by fetch_release_resources have already passed the release digest checks.
+  TARGET_SUPPORTS_WORLD=false
+  if grep -Fxq '  world-init:' "$TMP_ROOT/resources/compose.common.yml" &&
+     grep -Fxq '  world-db-init:' "$TMP_ROOT/resources/compose.common.yml"; then
+    TARGET_SUPPORTS_WORLD=true
+    ensure_harness_world_env
+  fi
   write_runtime_env
   load_runtime_env
 }
@@ -2057,8 +2135,10 @@ verify_fresh_targets() {
 }
 
 start_stack() {
-  # Compose can migrate PostgreSQL and initialize object storage concurrently.
-  # The API depends on both completing successfully.
+  # Provision the durable harness World, then let Compose migrate PostgreSQL
+  # and initialize object storage concurrently. The API depends on both
+  # completing successfully.
+  prepare_harness_world
   activate_release_services
 }
 
@@ -2111,11 +2191,77 @@ stop_upgrade_runtime() {
   [ "$active_count" = 0 ] || fail "$active_count active conversation operation(s) remained after stopping API and Runner." invalid_config active_tasks
 }
 
+# Keep the configured URI on stdin and provide libpq a private service file.
+world_backup_service() {
+  docker run --pull=never --rm -i --network none --log-driver none --read-only --cap-drop ALL \
+    --entrypoint node "$LINKSENSE_RUNNER_IMAGE" -e '
+      try {
+        const url = new URL(require("node:fs").readFileSync(0, "utf8"));
+        const query = Object.fromEntries(url.searchParams);
+        const allowed = /^(host|port|user|password|ssl|sslmode|sslrootcert|sslkey|sslcert|uselibpqcompat|application_name|connect_timeout|options)$/u;
+        if (!["postgres:", "postgresql:"].includes(url.protocol) ||
+            Object.keys(query).some((key) => !allowed.test(key))) throw new Error();
+        const options = {
+          host: query.host || decodeURIComponent(url.hostname.replace(/^\[|\]$/gu, "")),
+          port: query.port || url.port || "5432",
+          dbname: decodeURI(url.pathname.slice(1)),
+          user: query.user || decodeURIComponent(url.username),
+          password: query.password || decodeURIComponent(url.password),
+          sslmode: query.sslmode,
+          sslrootcert: query.sslrootcert,
+          sslkey: query.sslkey,
+          sslcert: query.sslcert,
+          application_name: query.application_name,
+          options: query.options,
+        };
+        if (!options.host || !options.dbname || !options.user || !/^\d+$/u.test(options.port))
+          throw new Error();
+        if (options.sslmode === "no-verify" || (!options.sslmode && query.ssl === "no-verify") ||
+            (query.uselibpqcompat === "true" && options.sslmode === "prefer"))
+          options.sslmode = "require";
+        else if (options.sslmode === "allow" ||
+                 (query.uselibpqcompat !== "true" && /^(prefer|require|verify-ca)$/u.test(options.sslmode)))
+          options.sslmode = "verify-full";
+        options.sslmode ||= (query.ssl && query.ssl !== "0") ||
+          options.sslrootcert || options.sslcert || options.sslkey ? "verify-full" : "disable";
+        if (options.sslmode === "verify-full") options.sslrootcert ||= "system";
+        const settings = Object.entries(options).filter(([, value]) => value);
+        if (settings.some(([, value]) => /[\x00-\x1f\x7f]|\s$/u.test(value))) throw new Error();
+        process.stdout.write("[linksense-world-backup]\n" +
+          settings.map(([key, value]) => key + "=" + value + "\n").join(""));
+      } catch {
+        process.exitCode = 1;
+      }
+    ' 2>/dev/null
+}
+
+world_backup_client() (
+  world_client_timeout=$1
+  shift
+  world_connection=$(printf '%s\n' "$world_backup_url" | world_backup_service) || return 1
+  printf '%s\n' "$world_connection" | compose_bounded "$world_client_timeout" exec -T postgres sh -ec '
+    umask 077
+    PGSERVICEFILE=$(mktemp)
+    trap '\''rm -f "$PGSERVICEFILE"'\'' EXIT HUP INT TERM
+    cat > "$PGSERVICEFILE"
+    export PGSERVICEFILE PGSERVICE=linksense-world-backup PGCONNECT_TIMEOUT=5
+    # libpq diagnostics can contain connection parameters supplied by the remote database.
+    "$@" 2>/dev/null
+  ' sh "$@"
+)
+
 check_upgrade_backup_storage() {
   validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
   backup_database_bytes=$(compose_bounded 30 exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_database_size(current_database())"') ||
     host_fail postgres_backup_size "query_exit=$?"
   printf '%s' "$backup_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail postgres_backup_size invalid_result
+  world_backup_url=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_URL 2>/dev/null || true)
+  if [ -n "$world_backup_url" ]; then
+    world_database_bytes=$(world_backup_client 30 psql -XwAtc "SELECT pg_database_size(current_database())") ||
+      host_fail postgres_backup_size world_query_failed
+    printf '%s' "$world_database_bytes" | grep -Eq '^[0-9]{1,15}$' || host_fail postgres_backup_size invalid_world_result
+    backup_database_bytes=$((backup_database_bytes + world_database_bytes))
+  fi
   # Both the temporary dump and final backup may share Docker's data filesystem.
   backup_required_kb=$(((backup_database_bytes + 1023) / 1024 * 2 + 262144))
   backup_temporary_stats=$(compose_bounded 30 exec -T postgres sh -ec 'df -Pk /tmp; df -Pi /tmp') || host_fail storage dump_space_unknown
@@ -2132,6 +2278,32 @@ create_upgrade_backup() {
   validate_managed_volume "$LINKSENSE_BACKUP_VOLUME" backups
   backup_timestamp=$(date -u '+%Y%m%dT%H%M%SZ')
   backup_name="linksense-preupgrade-${UPGRADE_FROM_VERSION}-to-${RELEASE_VERSION}-${backup_timestamp}.dump"
+  world_backup_url=$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_URL 2>/dev/null || true)
+  UPGRADE_WORLD_BACKUP_SHA256=
+  UPGRADE_BACKUP_SHA256=$(archive_upgrade_database "$backup_name" business) || exit "$?"
+  UPGRADE_BACKUP_URI="volume://$LINKSENSE_BACKUP_VOLUME/postgres/$backup_name"
+  if [ -n "$world_backup_url" ]; then
+    UPGRADE_WORLD_BACKUP_SHA256=$(archive_upgrade_database "${backup_name%.dump}-world.dump" world) || exit "$?"
+  fi
+  UPGRADE_BACKUP_VERIFIED=true
+  log "Validated PostgreSQL backup: $UPGRADE_BACKUP_URI"
+  [ -z "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || log "Validated PostgreSQL World backup: ${UPGRADE_BACKUP_URI%.dump}-world.dump"
+}
+
+archive_upgrade_database() {
+  backup_name=$1
+  backup_database=$2
+  backup_export_script='
+    umask 077
+    temporary_dump=$(mktemp)
+    trap '\''rm -f "$temporary_dump"'\'' EXIT HUP INT TERM
+    pg_dump --format=custom \
+      --compress=6 --no-owner --no-privileges --file="$temporary_dump" "$@"
+    checksum=$(sha256sum "$temporary_dump")
+    bytes=$(wc -c < "$temporary_dump")
+    printf "%s %s\n" "${checksum%% *}" "$bytes"
+    cat "$temporary_dump"
+  '
   # POSIX sh reports only the last pipeline status. The receiver must not publish
   # even a complete dump if the exporting client subsequently exits with an error.
   backup_export_ok=$(mktemp "$TMP_ROOT/backup-export.XXXXXX")
@@ -2139,17 +2311,12 @@ create_upgrade_backup() {
     -e "BACKUP_NAME=$backup_name" --entrypoint /bin/sh "$POSTGRES_IMAGE" -ec
   backup_sha=$(
     {
-      compose exec -T postgres sh -ec '
-        umask 077
-        temporary_dump=$(mktemp)
-        trap '\''rm -f "$temporary_dump"'\'' EXIT HUP INT TERM
-        pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom \
-          --compress=6 --no-owner --no-privileges --file="$temporary_dump"
-        checksum=$(sha256sum "$temporary_dump")
-        bytes=$(wc -c < "$temporary_dump")
-        printf "%s %s\n" "${checksum%% *}" "$bytes"
-        cat "$temporary_dump"
-      ' && printf 'ok\n' > "$backup_export_ok"
+      if [ "$backup_database" = world ]; then
+        world_backup_client 1800 sh -ec "$backup_export_script" sh --no-password --lock-wait-timeout=30s
+      else
+        compose exec -T postgres sh -ec 'set -- -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+'"$backup_export_script"
+      fi && printf 'ok\n' > "$backup_export_ok"
     } | docker run -i "$@" '
       umask 077
       mkdir -p /backups/postgres
@@ -2184,13 +2351,14 @@ create_upgrade_backup() {
     # Hard-linking within the volume publishes atomically without replacing a prior backup.
     ln "$partial_path" "$final_path"
   ' sh "$backup_sha" || host_fail postgres_backup publish
-  UPGRADE_BACKUP_SHA256=$backup_sha
-  UPGRADE_BACKUP_URI="volume://$LINKSENSE_BACKUP_VOLUME/postgres/$backup_name"
-  UPGRADE_BACKUP_VERIFIED=true
-  log "Validated PostgreSQL backup: $UPGRADE_BACKUP_URI"
+  printf '%s\n' "$backup_sha"
 }
 
 verify_upgrade_backup() {
+  if [ "${UPGRADE_WORLD_BACKUP_SHA256+x}" != x ] &&
+     [ -n "$(read_key "$INSTALL_DIR/.env" WORKFLOW_POSTGRES_URL 2>/dev/null || true)" ]; then
+    fail "The interrupted operation has World settings but no verified World backup record." invalid_config checkpoint
+  fi
   backup_name=${UPGRADE_BACKUP_URI##*/}
   printf '%s' "$backup_name" | grep -Eq '^linksense-preupgrade-v[0-9]+\.[0-9]+\.[0-9]+-to-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.dump$' || \
     fail "The interrupted upgrade contains an invalid backup reference." invalid_config checkpoint
@@ -2208,18 +2376,30 @@ verify_upgrade_backup() {
     backup_image=$IMAGE_POSTGRES
     set -- --pull=never --read-only
   fi
-  backup_sha=$(docker run "$@" --rm --network none \
-    --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
-    --entrypoint /bin/sh "$backup_image" -ec '
-      test -f "$1" && test ! -L "$1" || exit 1
-      pg_restore --file=/dev/null "$1"
-      checksum=$(sha256sum "$1")
-      printf "%s\n" "${checksum%% *}"
-    ' sh "/backups/postgres/$backup_name") || host_fail postgres_backup read
-  printf '%s' "$backup_sha" | grep -Eq '^[0-9a-f]{64}$' || host_fail postgres_backup digest
-  # A legacy checkpoint has no digest. Bind it on its next write after a full read.
-  [ "${UPGRADE_BACKUP_SHA256-$backup_sha}" = "$backup_sha" ] || host_fail postgres_backup checksum
-  UPGRADE_BACKUP_SHA256=$backup_sha
+  for backup_database in business world; do
+    if [ "$backup_database" = world ]; then
+      [ -n "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || break
+      backup_name=${backup_name%.dump}-world.dump
+    fi
+    backup_sha=$(docker run "$@" --rm --network none \
+      --mount "type=volume,src=$LINKSENSE_BACKUP_VOLUME,dst=/backups,readonly,volume-nocopy" \
+      --entrypoint /bin/sh "$backup_image" -ec '
+        test -f "$1" && test ! -L "$1" || exit 1
+        pg_restore --file=/dev/null "$1"
+        checksum=$(sha256sum "$1")
+        printf "%s\n" "${checksum%% *}"
+      ' sh "/backups/postgres/$backup_name") || host_fail postgres_backup read
+    printf '%s' "$backup_sha" | grep -Eq '^[0-9a-f]{64}$' || host_fail postgres_backup digest
+    if [ "$backup_database" = world ]; then
+      [ "$UPGRADE_WORLD_BACKUP_SHA256" = "$backup_sha" ] || host_fail postgres_backup checksum
+    else
+      # A legacy checkpoint has no digest. Bind it on its next write after a full read.
+      [ "${UPGRADE_BACKUP_SHA256-$backup_sha}" = "$backup_sha" ] || host_fail postgres_backup checksum
+      UPGRADE_BACKUP_SHA256=$backup_sha
+    fi
+  done
+  # Empty means the source installation did not have World configured.
+  UPGRADE_WORLD_BACKUP_SHA256=${UPGRADE_WORLD_BACKUP_SHA256:-}
   UPGRADE_BACKUP_VERIFIED=true
 }
 
@@ -2238,6 +2418,9 @@ write_upgrade_pending() {
       "UPGRADE_BACKUP_SHA256=$UPGRADE_BACKUP_SHA256" \
       "UPGRADE_MIGRATION_STARTED=$migration_started" \
       "UPGRADE_STARTED_AT=$UPGRADE_STARTED_AT"
+    if [ "${UPGRADE_WORLD_BACKUP_SHA256+x}" = x ]; then
+      printf 'UPGRADE_WORLD_BACKUP_SHA256=%s\n' "$UPGRADE_WORLD_BACKUP_SHA256"
+    fi
   } > "$pending_tmp"
   chmod 0600 "$pending_tmp"
   mv "$pending_tmp" "$INSTALL_DIR/upgrade.pending"
@@ -2717,6 +2900,12 @@ load_upgrade_checkpoint() {
   if [ "${UPGRADE_BACKUP_SHA256+x}" = x ]; then
     printf '%s' "$UPGRADE_BACKUP_SHA256" | grep -Eq '^[a-f0-9]{64}$' || host_fail invalid_config UPGRADE_BACKUP_SHA256
   fi
+  if [ "${UPGRADE_WORLD_BACKUP_SHA256+x}" = x ]; then
+    [ -n "${UPGRADE_BACKUP_SHA256:-}" ] || host_fail invalid_config UPGRADE_WORLD_BACKUP_SHA256
+    if [ -n "$UPGRADE_WORLD_BACKUP_SHA256" ]; then
+      printf '%s' "$UPGRADE_WORLD_BACKUP_SHA256" | grep -Eq '^[a-f0-9]{64}$' || host_fail invalid_config UPGRADE_WORLD_BACKUP_SHA256
+    fi
+  fi
   if [ "$ACTION" = convert ]; then
     [ "$UPGRADE_TARGET_VERSION" = "$STATE_RELEASE_VERSION" ] || host_fail invalid_config UPGRADE_TARGET_VERSION
   elif [ "${RELEASE_SELECTOR:-latest}" != latest ] && [ "$RELEASE_SELECTOR" != "$UPGRADE_TARGET_VERSION" ]; then
@@ -2811,6 +3000,7 @@ upgrade_action() {
     log_stage "Stage 5/9: resume the interrupted upgrade safely."
     stop_upgrade_runtime
     log "Reusing validated backup: $UPGRADE_BACKUP_URI"
+    [ -z "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || log "Reusing validated World backup: ${UPGRADE_BACKUP_URI%.dump}-world.dump"
   fi
 
   log_stage "Stage 7/9: install target configuration and run database migration."
@@ -2824,6 +3014,7 @@ upgrade_action() {
   UPGRADE_MIGRATION_STARTED=true
   write_upgrade_pending true
   compose run --rm migrate
+  prepare_harness_world
   activate_release_services
 
   log_stage "Stage 8/9: verify service readiness and edition capabilities."
@@ -2838,6 +3029,7 @@ upgrade_action() {
   write_stage_timings
   host_text baseline
   log "Pre-upgrade database backup: $UPGRADE_BACKUP_URI"
+  [ -z "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || log "Pre-upgrade World backup: ${UPGRADE_BACKUP_URI%.dump}-world.dump"
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
 
@@ -2946,6 +3138,7 @@ convert_action() {
     EDITION=$convert_to
     generate_full_conversion_secrets
     log "Reusing validated backup: $UPGRADE_BACKUP_URI"
+    [ -z "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || log "Reusing validated World backup: ${UPGRADE_BACKUP_URI%.dump}-world.dump"
   fi
 
   log_stage "Stage 7/9: install target configuration and run database migration."
@@ -2960,6 +3153,7 @@ convert_action() {
   UPGRADE_MIGRATION_STARTED=true
   write_upgrade_pending true
   compose run --rm migrate
+  prepare_harness_world
   activate_release_services
 
   log_stage "Stage 8/9: verify service readiness and edition capabilities."
@@ -2975,6 +3169,7 @@ convert_action() {
   write_stage_timings
   host_text baseline
   log "Pre-conversion database backup: $UPGRADE_BACKUP_URI"
+  [ -z "${UPGRADE_WORLD_BACKUP_SHA256:-}" ] || log "Pre-conversion World backup: ${UPGRADE_BACKUP_URI%.dump}-world.dump"
   log "Open: $LINKSENSE_PUBLIC_BASE_URL"
 }
 

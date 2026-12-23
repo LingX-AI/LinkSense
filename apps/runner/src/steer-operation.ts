@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
+import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { z } from "zod"
@@ -101,6 +101,38 @@ export class SteerOperationStore {
   ): Promise<AlternativeSteerOperationState | null> {
     const state = await this.readReceipt(conversationId, operationId)
     return state && "harness" in state ? state : null
+  }
+
+  /**
+   * Lists steer operations whose provider acknowledgement was never recorded.
+   * Recovery settles these as uncertain instead of blindly replaying a steer
+   * that may already have reached the model.
+   */
+  async listAlternativeStarting(
+    conversationId: string,
+  ): Promise<AlternativeSteerOperationState[]> {
+    let entries: string[]
+    try {
+      entries = await readdir(this.operationDirectory(conversationId))
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") return []
+      throw error
+    }
+    const states: AlternativeSteerOperationState[] = []
+    for (const entry of entries) {
+      if (!entry.endsWith(".json") || entry.startsWith(".")) continue
+      const operationId = entry.slice(0, -5)
+      if (!uuid.safeParse(operationId).success) continue
+      let state: AlternativeSteerOperationState | null
+      try {
+        state = await this.readAlternative(conversationId, operationId)
+      } catch (error) {
+        if (error instanceof CorruptSteerOperationError) continue
+        throw error
+      }
+      if (state?.status === "starting") states.push(state)
+    }
+    return states
   }
 
   private async readReceipt(conversationId: string, operationId: string): Promise<Receipt | null> {

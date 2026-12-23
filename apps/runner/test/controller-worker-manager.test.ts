@@ -6,6 +6,7 @@ import path from "node:path"
 import pino from "pino"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AI_HARNESS_VERSIONS } from "@linksense/ai-adapter"
+import { agentRuntimeVersionSchema, runtimeAiHarnessHeader, runtimeBindingEpochHeader, runtimeBindingOwnerHeader } from "@linksense/shared"
 
 import type { AgentPackageDownloadProgress } from "../src/controller/agent-packages.js"
 import { InvalidRuntimeSignature } from "../src/controller/agent-runtime-images.js"
@@ -802,7 +803,9 @@ describe("controller worker lifecycle", () => {
     expect(docker.removeContainer).toHaveBeenCalledOnce()
   })
 
-  it.each(["shared-user-home-v21", "user-project-runtime-v25"])("fails fast and removes a new worker with incompatible contract %s", async (version) => {
+  it.each([
+    "shared-user-home-v21", "user-project-runtime-v25", "user-project-runtime-v32",
+  ])("fails fast and removes a new worker with incompatible contract %s", async (version) => {
     const docker = new FakeDocker()
     const transport = new FakeTransport()
     transport.state = {
@@ -1830,6 +1833,55 @@ describe("controller worker lifecycle", () => {
     )
   })
 
+  it("requires verified packages on startup, preparation and promotion while preserving the built-in AI SDK", async () => {
+    const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    const transport = new FakeTransport()
+    transport.ready = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi", "ai-sdk"] }
+    const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue([]), close: vi.fn() }
+    const manager = createDockerWorkerManager(
+      createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), new FakeDocker(), transport, pino({ level: "silent" }),
+      { assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+        removeUserDirectories: async () => undefined, packages },
+    )
+    manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
+    await manager.initialize()
+    try {
+      expect(packages.open).toHaveBeenCalledExactlyOnceWith(current)
+      expect(transport.calls.map(call => call.path)).toEqual(["/health/ready"])
+      expect((await manager.health()).body.available_ai_harnesses).toEqual([])
+      expect((await manager.health({ includeAiHarnesses: true })).body.available_ai_harnesses).toEqual(["ai-sdk"])
+      expect(packages.installed).toHaveBeenCalledWith(current, { onInvalid: expect.any(Function) })
+      expect(transport.calls.at(-1)?.path).toBe("/health/ready?ai_harness=ai-sdk")
+      expect(manager.prepareAgentPackage("ai-sdk", true)).toEqual({ status: "ready" })
+      expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
+      await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({
+        status: "failed", error: "verification_failed",
+      }))
+      expect(transport.calls.map(call => call.path)).not.toContain("/health/ready?ai_harness=pi")
+      const next = { ...current, version: "1.2.4" }
+      transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi", "ai-sdk"] }
+      await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
+      manager.configureRuntimeImages({ image: "candidate", revision: "2" }, undefined, next)
+      expect(packages.installed).toHaveBeenCalledWith(next)
+      expect((await manager.health({ includeAiHarnesses: true })).body.available_ai_harnesses).toEqual(["ai-sdk"])
+      const previous = agentRuntimeVersionSchema.parse(JSON.parse(JSON.stringify(
+        { ...current, version: "1.2.2" }, (key, value) => key === "ai-sdk" ? undefined : value,
+      )))
+      transport.harnessAvailability = { ...stateHealth({}), runtime_version: previous, available_ai_harnesses: ["ai-sdk"] }
+      const rollback = { image: "rollback", revision: "3" }
+      await manager.verifyRuntimeImage(rollback, previous)
+      manager.configureRuntimeImages(rollback, undefined, previous)
+      expect((await manager.health({ includeAiHarnesses: true })).body.available_ai_harnesses).toEqual([])
+      const route = "/conversations/01900000-0000-7000-8000-000000000021/turns/durable/recover"
+      await expect(manager.request(ownerId, route, "POST", undefined, undefined, undefined, undefined, undefined, "ai-sdk"))
+        .rejects.toThrow("Agent is unavailable in this runtime")
+      expect(transport.calls.map(call => call.path)).not.toContain(route)
+    } finally {
+      await manager.shutdown(false)
+    }
+  })
+
   it("starts without any Agent and checks only the requested runtime without losing available peers", async () => {
     const transport = new FakeTransport()
     const manager = createDockerWorkerManager(createConfig(), new FakeDocker(), transport, pino({ level: "silent" }), {
@@ -1880,6 +1932,7 @@ describe("controller worker lifecycle", () => {
     packages.ensure.mockRejectedValueOnce(new InvalidRuntimeSignature())
     expect(manager.prepareAgentPackage("dsh", true)).toMatchObject({ status: "preparing" })
     await vi.waitFor(() => expect(manager.prepareAgentPackage("dsh", false)).toEqual({ status: "failed", error: "invalid_signature" }))
+    packages.installed.mockResolvedValue(["pi"])
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
     expect(manager.prepareAgentPackage("pi", true)).toMatchObject({ status: "preparing" })
@@ -1888,7 +1941,6 @@ describe("controller worker lifecycle", () => {
     expect(packages.ensure).toHaveBeenCalledTimes(3)
     expect(packages.ensure).toHaveBeenCalledWith(current, "pi", expect.any(Function))
     expect((await status()).body).toMatchObject({ available_ai_harnesses: ["pi"], downloadable_ai_harnesses: ["codex", "dsh", "claude"] })
-    packages.installed.mockResolvedValue(["pi"])
     const next = { ...current, version: "1.2.4" }
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: next, available_ai_harnesses: ["pi"] }
     await manager.verifyRuntimeImage({ image: "candidate", revision: "2" }, next)
@@ -1941,6 +1993,7 @@ describe("controller worker lifecycle", () => {
     })
 
     transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    packages.installed.mockResolvedValue(["pi"])
     finish()
     await vi.waitFor(() => expect(manager.prepareAgentPackage("pi", false)).toEqual({ status: "ready" }))
   })
@@ -1974,6 +2027,7 @@ describe("controller worker lifecycle", () => {
     await manager.request(ownerId, interrupt, "POST")
     const peer = "/conversations/01900000-0000-7000-8000-000000000023/turns/start"
     await manager.request(ownerId, peer, "POST", Buffer.from("{}"), undefined, undefined, undefined, undefined, "ai-sdk")
+    packages.installed.mockResolvedValue(["pi"])
     download.resolve()
     const [started] = await Promise.all([starting, inspect, seal])
     expect(started.statusCode).toBe(200)
@@ -1982,6 +2036,46 @@ describe("controller worker lifecycle", () => {
     expect(packages.ensure).toHaveBeenCalledExactlyOnceWith(current, "pi", expect.any(Function))
     expect(transport.calls.filter(call => call.path.includes("ai_harness")).map(call => call.path))
       .toEqual(["/health/ready?ai_harness=pi"])
+  })
+
+  it.each(["prepare", "recover"])("prepares only the selected Agent on the first durable %s and forwards its lease", async action => {
+    const transport = new FakeTransport()
+    const current = { version: "1.2.3", components: AI_HARNESS_VERSIONS }
+    transport.ready = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: [] }
+    transport.harnessAvailability = { ...stateHealth({}), runtime_version: current, available_ai_harnesses: ["pi"] }
+    const packages = { open: vi.fn(), ensure: vi.fn(), installed: vi.fn().mockResolvedValue(["pi"]), close: vi.fn() }
+    const manager = createDockerWorkerManager(createConfig({ LINKSENSE_AGENT_PACKAGES: "true" }), new FakeDocker(), transport, pino({ level: "silent" }), {
+      assertUserDataRoot: async () => undefined, prepareUserDirectories: async () => undefined,
+      removeUserDirectories: async () => undefined, packages,
+    })
+    manager.configureRuntimeImages({ image: "test", revision: "1" }, undefined, current)
+    await manager.initialize()
+    const route = "/conversations/01900000-0000-7000-8000-000000000021/turns/durable/"
+    const fence = { ownerInstanceId: "01900000-0000-7000-8000-000000000022", ownerLeaseEpoch: 7 }
+    const request = (path: string, method: string) =>
+      manager.request(ownerId, path, method, undefined, undefined, undefined, undefined, undefined, "pi", fence)
+    await request(route + "release", "POST")
+    await request("/files", "GET")
+    await request("/health/state", "GET")
+    expect(packages.ensure).not.toHaveBeenCalled()
+    expect((await request(route + action, "POST")).statusCode).toBe(200)
+    expect(packages.ensure).toHaveBeenCalledExactlyOnceWith(current, "pi", expect.any(Function))
+    expect(transport.calls.filter(call => call.path.includes("ai_harness")).map(call => call.path))
+      .toEqual(["/health/ready?ai_harness=pi"])
+    expect(transport.calls.at(-1)).toMatchObject({
+      path: route + action,
+      headers: {
+        [runtimeAiHarnessHeader]: "pi",
+        [runtimeBindingOwnerHeader]: fence.ownerInstanceId,
+        [runtimeBindingEpochHeader]: "7",
+      },
+    })
+    // A cached successful probe does not authorize a subsequently damaged package.
+    packages.installed.mockResolvedValue([])
+    packages.ensure.mockRejectedValueOnce(new InvalidRuntimeSignature())
+    await expect(request(route + action, "POST")).rejects.toBeInstanceOf(InvalidRuntimeSignature)
+    expect(transport.calls.filter(call => call.path === route + action)).toHaveLength(1)
+    expect((await manager.health()).body.available_ai_harnesses).toEqual([])
   })
 
   it("shares discovery, then refreshes newly installed Agents after the cache expires", async () => {

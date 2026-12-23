@@ -104,6 +104,83 @@ services:
       - user-data:/srv/linksense/users
     logging: *default-logging
 
+  world-db-init:
+    image: ${POSTGRES_IMAGE:?release manifest did not provide POSTGRES_IMAGE}
+    profiles: ["world"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      WORKFLOW_POSTGRES_MANAGED: ${WORKFLOW_POSTGRES_MANAGED:-false}
+      WORKFLOW_POSTGRES_DB: ${WORKFLOW_POSTGRES_DB:-linksense_world}
+      WORKFLOW_POSTGRES_USER: ${WORKFLOW_POSTGRES_USER:-linksense_world}
+      WORKFLOW_POSTGRES_PASSWORD: ${WORKFLOW_POSTGRES_PASSWORD:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ "$${WORKFLOW_POSTGRES_MANAGED:-false}" != "true" ]; then
+          echo "Durable harness World database is externally managed; skipping provisioning."
+          exit 0
+        fi
+        role="$${WORKFLOW_POSTGRES_USER:-linksense_world}"
+        database="$${WORKFLOW_POSTGRES_DB:-linksense_world}"
+        password="$${WORKFLOW_POSTGRES_PASSWORD:-}"
+        case "$$role:$$database" in
+          *[!A-Za-z0-9_:]*) echo "Invalid managed World role or database name." >&2; exit 1 ;;
+        esac
+        case "$$password" in
+          ''|*[!A-Za-z0-9_-]*) echo "Invalid managed World password." >&2; exit 1 ;;
+        esac
+        if [ "$$role" = "$$POSTGRES_USER" ] || [ "$$database" = "$$POSTGRES_DB" ]; then
+          echo "The managed World requires a database and role distinct from the business database." >&2
+          exit 1
+        fi
+        export PGCONNECT_TIMEOUT=5 PGOPTIONS="-c lock_timeout=5000 -c statement_timeout=15000"
+        export PGPASSWORD="$$POSTGRES_PASSWORD"
+        if ! psql -v ON_ERROR_STOP=1 -h postgres -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" \
+          -v world_role="$$role" -v world_database="$$database" >/dev/null 2>&1 <<'SQL'
+        \getenv world_password WORKFLOW_POSTGRES_PASSWORD
+        SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'world_role', :'world_password')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'world_role') \gexec
+        SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', :'world_role', :'world_password') \gexec
+        SELECT format('CREATE DATABASE %I OWNER %I', :'world_database', :'world_role')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'world_database') \gexec
+        SELECT format('ALTER DATABASE %I OWNER TO %I', :'world_database', :'world_role') \gexec
+        SQL
+        then
+          echo "Managed durable World database provisioning failed." >&2
+          exit 1
+        fi
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  world-init:
+    image: ${LINKSENSE_RUNNER_IMAGE:?release manifest did not provide LINKSENSE_RUNNER_IMAGE}
+    profiles: ["world"]
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LINKSENSE_BUSINESS_POSTGRES_URL: postgresql://postgres:5432/${POSTGRES_DB}
+      WORKFLOW_POSTGRES_URL: ${WORKFLOW_POSTGRES_URL:-}
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS: ${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}
+      LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: ${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-linksense-harness-v1}
+    entrypoint: ["node", "dist/harness/world-init.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
   migrate:
     image: ${LINKSENSE_MIGRATE_IMAGE:?release manifest did not provide LINKSENSE_MIGRATE_IMAGE}
     restart: "no"
@@ -140,6 +217,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HOME: /home/node
       CODEX_BIN: codex
+      LINKSENSE_CLAUDE_BIN: /opt/linksense/agents/claude/claude
       LINKSENSE_RUNNER_MODE: controller
       LINKSENSE_AGENT_PACKAGES: "true"
       LINKSENSE_CODEX_APP_SERVER_LISTEN: stdio://
@@ -155,6 +233,10 @@ services:
       LINKSENSE_API_INTERNAL_URL: http://api:4000
       LINKSENSE_CONTROLLER_INTERNAL_URL: http://runner:4010
       LINKSENSE_DOCKER_SOCKET_PATH: ${LINKSENSE_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+      LINKSENSE_BUSINESS_POSTGRES_URL: postgresql://postgres:5432/${POSTGRES_DB}
+      WORKFLOW_POSTGRES_URL: ${WORKFLOW_POSTGRES_URL:-}
+      WORKFLOW_POSTGRES_ENCRYPTION_KEYS: ${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}
+      LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID: ${LINKSENSE_HARNESS_WORLD_DEPLOYMENT_ID:-linksense-harness-v1}
       LINKSENSE_DOCKER_API_VERSION: v1.45
       LINKSENSE_DOCKER_COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
       LINKSENSE_WORKER_IMAGE: ${LINKSENSE_WORKER_IMAGE}

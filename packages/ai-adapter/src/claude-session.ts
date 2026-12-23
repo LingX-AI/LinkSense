@@ -2,14 +2,21 @@ import { join } from "node:path";
 
 import { HarnessCapabilityUnsupportedError } from "@ai-sdk/harness";
 import type { HarnessV2 } from "@ai-sdk/harness";
-import type { ToolSet } from "@ai-sdk/provider-utils";
+import type { Context, ToolSet } from "@ai-sdk/provider-utils";
 import { HarnessAgent } from "@ai-sdk/harness/agent";
 import {
   createClaudeCode,
   type ClaudeCodeHarnessSettings,
 } from "@ai-sdk/harness-claude-code";
+import { z } from "zod";
 
+import type {
+  DurableHarnessAgent,
+  DurableHarnessSessionContextBase,
+  DurableHarnessWorld,
+} from "./durable-agent.js";
 import {
+  durableBuiltinToolApprovalPolicy,
   openHarnessV2Session,
   sessionConfigurationSchema,
   type HarnessTurn,
@@ -23,6 +30,92 @@ export function createClaude(
   settings: ClaudeHarnessSettings = {},
 ): ReturnType<typeof createClaudeCode> {
   return createClaudeCode(settings);
+}
+
+export const DURABLE_CLAUDE_AGENT_ID = "linksense-claude-v1";
+
+export type DurableClaudeSessionContext = DurableHarnessSessionContextBase;
+export type DurableClaudeCallOptions = { sessionId: string };
+export type DurableClaudeAgent = DurableHarnessAgent;
+
+function claudeCodeSessionEnv(sessionId: string, sandboxHomeDir: string) {
+  return {
+    CLAUDE_CONFIG_DIR: join(sandboxHomeDir, ".linksense", "claude", sessionId),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    ENABLE_TOOL_SEARCH: "false",
+    DISABLE_AUTOUPDATER: "1",
+  };
+}
+
+/**
+ * Builds the stable Claude Code durable Agent. Each session resolves its own
+ * config/transcript directory, gateway lease, model, MCP servers and
+ * per-turn Plan/attachment permission policy from the persisted session id.
+ */
+export function createDurableClaudeAgent(options: {
+  world: DurableHarnessWorld;
+  resolveContext: (
+    sessionId: string,
+  ) => DurableClaudeSessionContext | undefined | Promise<DurableClaudeSessionContext | undefined>;
+}): DurableClaudeAgent {
+  const requireContext = async (sessionId: string): Promise<DurableClaudeSessionContext> => {
+    const context = await options.resolveContext(sessionId);
+    if (!context) throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+    return context;
+  };
+  return new HarnessAgent<HarnessV2, ToolSet, Context, never, DurableClaudeCallOptions>({
+    id: DURABLE_CLAUDE_AGENT_ID,
+    world: options.world,
+    harness: createClaudeCode({
+      env: ({ sessionId, sandboxHomeDir }) =>
+        claudeCodeSessionEnv(sessionId, sandboxHomeDir),
+    }),
+    getSandboxSession: async ({ sandboxId }) =>
+      (await requireContext(sandboxId)).getSandbox(sandboxId),
+    callOptionsSchema: z.object({ sessionId: z.uuid() }),
+    auth: async ({ sessionId }) => {
+      const context = await requireContext(sessionId);
+      return {
+        mode: "direct" as const,
+        provider: "anthropic",
+        env: {
+          ANTHROPIC_BASE_URL: claudeGatewayBaseUrl(context.gatewayBaseUrl),
+          ANTHROPIC_AUTH_TOKEN: context.gatewayToken,
+        },
+      };
+    },
+    prepareCall: async ({ options, ...rest }) => {
+      const context = await requireContext(options.sessionId);
+      if (context.reasoningEffort === "minimal" || context.reasoningEffort === "ultra") {
+        throw unsupported("Claude does not support this reasoning level");
+      }
+      const planning = context.collaborationMode === "plan";
+      if (planning && context.goal) {
+        throw unsupported("A Claude planning turn cannot execute a goal");
+      }
+      const approvalPolicy = context.approvalPolicy ??
+        await durableBuiltinToolApprovalPolicy({
+          planning,
+          readableAttachmentPaths: context.readableAttachmentPaths,
+          denied: context.disableBuiltinTools,
+        });
+      const activeTools = planning
+        ? ["Read"]
+        : ["Read", "Write", "Edit", "Glob", "Grep"];
+      return {
+        ...rest,
+        model: context.model,
+        reasoning: context.reasoningEffort,
+        activeTools: activeTools as never,
+        builtinToolApprovalPolicy: approvalPolicy,
+        ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+      };
+    },
+    builtinToolApprovalPolicy: { status: "denied" },
+    sandboxConfig: { workDir: "." },
+  });
 }
 
 export async function openClaudeSession(
@@ -48,7 +141,7 @@ export async function openClaudeSession(
   if (planning && configuration.goal) {
     throw unsupported("A Claude planning turn cannot execute a goal");
   }
-  const gatewayOrigin = new URL(gatewayBaseUrl).origin;
+  const claudeGatewayBaseUrlValue = claudeGatewayBaseUrl(gatewayBaseUrl);
   const claudeConfigDir = runtimeHome === undefined
     ? undefined
     : join(runtimeHome, ".claude");
@@ -85,7 +178,7 @@ export async function openClaudeSession(
           mode: "direct",
           provider: "anthropic",
           env: {
-            ANTHROPIC_BASE_URL: gatewayOrigin,
+            ANTHROPIC_BASE_URL: claudeGatewayBaseUrlValue,
             ANTHROPIC_AUTH_TOKEN: gatewayToken,
           },
         },
@@ -100,6 +193,17 @@ export async function openClaudeSession(
       });
     },
   });
+}
+
+/**
+ * Claude Code appends `/v1/messages` to `ANTHROPIC_BASE_URL`, while the
+ * gateway base URL already ends with `/v1`. Keep any capability prefix that
+ * precedes `/v1` but remove the trailing version segment.
+ */
+function claudeGatewayBaseUrl(gatewayBaseUrl: string): string {
+  const url = new URL(gatewayBaseUrl);
+  url.pathname = url.pathname.replace(/\/v1\/?$/u, "");
+  return url.toString().replace(/\/$/u, "");
 }
 
 function unsupported(message: string): HarnessCapabilityUnsupportedError {

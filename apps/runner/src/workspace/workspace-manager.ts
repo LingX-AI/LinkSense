@@ -243,6 +243,10 @@ export class WorkspaceManager {
     this.conversationWorkspaces.set(conversationId, userWorkspacePathSchema.parse(workspacePath))
   }
 
+  async restoreWorkspaceBinding(conversationId: string): Promise<void> {
+    await this.restoreWorkspace(conversationId)
+  }
+
   private async restoreWorkspace(conversationId: string): Promise<void> {
     const { taskControl } = this.pathsFor(conversationId)
     const value = await readFile(path.join(taskControl, "workspace.json"), "utf8").catch((error: unknown) => {

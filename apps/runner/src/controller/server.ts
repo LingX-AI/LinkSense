@@ -29,6 +29,9 @@ import {
 } from "./worker-manager.js"
 import { RuntimeCleanupError } from "../runtime-cleanup.js"
 import type { WorkerRequestTrace } from "./worker-lifecycle.js"
+import type { Logger } from "pino"
+import { DurableTurnController } from "./durable-turn-controller.js"
+import type { HarnessSupervisor } from "./harness-supervisor.js"
 
 const uuid = z.uuid()
 const apiRequestIdSchema = z.string().max(128).regex(/^[\w.-]+$/u)
@@ -39,10 +42,30 @@ function workerRequestTrace(request: FastifyRequest): WorkerRequestTrace {
   return { requestId: request.id, ...(apiRequestId.success ? { apiRequestId: apiRequestId.data } : {}) }
 }
 
+export type DurableHarnessControllerHealth =
+  | { status: "disabled" }
+  | { status: "unavailable" }
+  | {
+      status: "ready";
+      deploymentId: string;
+      agentIds: readonly string[];
+    }
+
+export type DurableHarnessHealthSource =
+  | DurableHarnessControllerHealth
+  | (() => DurableHarnessControllerHealth)
+
+export type DurableHarnessRuntimeSource = {
+  getSupervisor: () => HarnessSupervisor | undefined;
+  logger?: Logger;
+};
+
 export function buildControllerServer(
   config: RunnerConfig,
   workers: WorkerManager,
   runtime?: Pick<AgentRuntimeUpdater, "status" | "execute">,
+  durableHarness: DurableHarnessHealthSource = { status: "disabled" },
+  durableHarnessRuntime?: DurableHarnessRuntimeSource,
 ) {
   const knowledgeSearchTimeouts = deriveKnowledgeSearchTimeouts(
     config.LINKSENSE_KNOWLEDGE_SEARCH_TIMEOUT_MS,
@@ -52,6 +75,19 @@ export function buildControllerServer(
     logger: createLoggerOptions(),
     bodyLimit: 16 * 1024 * 1024,
   })
+  const durableTurnController = durableHarnessRuntime
+    ? new DurableTurnController({
+        config,
+        workers,
+        getSupervisor: durableHarnessRuntime.getSupervisor,
+        logger: durableHarnessRuntime.logger ?? (app.log as unknown as Logger),
+      })
+    : undefined
+  if (durableTurnController) {
+    app.addHook("onClose", async () => {
+      await durableTurnController.close()
+    })
+  }
 
   app.addHook("onRequest", async (request, reply) => {
     if (request.url === "/health/live") return
@@ -133,6 +169,8 @@ export function buildControllerServer(
         ...(config.LINKSENSE_RUNNER_INSTANCE_ID
           ? { runner_instance_id: config.LINKSENSE_RUNNER_INSTANCE_ID }
           : {}),
+        durable_harness:
+          typeof durableHarness === "function" ? durableHarness() : durableHarness,
       })
     },
   )
@@ -354,7 +392,9 @@ export function buildControllerServer(
       const conversationId = uuid.safeParse(request.params.conversationId)
       if (!ownerId || !conversationId.success) return reply.code(403).send({ error_code: "RUNNER_OWNER_REQUIRED" })
       try {
-        return sendWorkerResponse(reply, await workers.closeConversationRuntime(ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader])))
+        const serviceSessionId = uuid.optional().parse(request.headers[runtimeServiceSessionHeader])
+        await durableTurnController?.closeConversation(ownerId, conversationId.data, serviceSessionId)
+        return sendWorkerResponse(reply, await workers.closeConversationRuntime(ownerId, conversationId.data, serviceSessionId))
       } catch (error) {
         if (error instanceof RuntimeCleanupError) return reply.code(503).send({ error_code: error.reasonCode, cleanup_stage: error.stage })
         return sendWorkerTransportFailure(reply, error)
@@ -373,10 +413,11 @@ export function buildControllerServer(
           .send({ error_code: "RUNNER_OWNER_REQUIRED" })
       }
       try {
-        return sendWorkerResponse(
-          reply,
-          await workers.cleanupConversation(ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader]), z.literal("true").optional().parse(request.headers[runtimeCleanupEnvironmentHeader]) === "true"),
-        )
+        const cleanup = durableTurnController ?? workers
+        return sendWorkerResponse(reply, await cleanup.cleanupConversation(
+          ownerId, conversationId.data, uuid.optional().parse(request.headers[runtimeServiceSessionHeader]),
+          z.literal("true").optional().parse(request.headers[runtimeCleanupEnvironmentHeader]) === "true",
+        ))
       } catch (error) {
         if (error instanceof RuntimeCleanupError) {
           return reply.code(503).send({
@@ -471,6 +512,24 @@ export function buildControllerServer(
     }
     const workspace = userWorkspacePathSchema.optional().safeParse(request.headers[runtimeWorkspaceHeader])
     if (!workspace.success) return reply.code(400).send({ error_code: "RUNNER_WORKSPACE_INVALID" })
+    const serviceSessionId = uuid.optional().parse(request.headers[runtimeServiceSessionHeader])
+    if (durableTurnController) {
+      const pathname = new URL(request.url, "http://linksense-controller.local").pathname
+      const durable = await durableTurnController.handleConversationRequest({
+        method: request.method,
+        pathname,
+        body,
+        ctx: {
+          conversationId: uuid.parse(conversationMatch[1]),
+          ownerId,
+          harness: harness ?? DEFAULT_AI_HARNESS,
+          workspace: workspace.data,
+          serviceSessionId,
+          trace: workerRequestTrace(request),
+        },
+      })
+      if (durable) return reply.code(durable.statusCode).send(durable.body)
+    }
     const serialized = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
     try {
       const response = await workers.request(

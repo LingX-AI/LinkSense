@@ -29,6 +29,7 @@ import { deriveKnowledgeSearchTimeouts } from "../src/knowledge-search-timeout.j
 import { skillCreatorErrorFromApi } from "../src/skill-creator-error.js";
 import { RunnerEventOutboxStore } from "../src/workspace/event-outbox.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
+import { deferred } from "./deferred.js";
 
 const roots: string[] = [];
 const conversationId = "01900000-0000-7000-8000-000000000001";
@@ -674,6 +675,67 @@ describe("HttpRunnerEventSink", () => {
     expect(String(failure)).not.toContain("database");
     expect(String(failure)).not.toContain("secret");
     await sink.close();
+  });
+
+  it("stops an in-flight delivery for deletion without affecting another conversation", async () => {
+    const { workspaceManager } = await createWorkspaceManager();
+    const second = "01900000-0000-7000-8000-000000000003";
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+      }))
+      .mockImplementation(acknowledgeRequest);
+    const sink = new HttpRunnerEventSink("http://api:4000", "test", workspaceManager, { fetch: fetchMock });
+    try {
+      await sink.publish(conversationId, statusEvent());
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+      await sink.stopConversationDelivery(conversationId);
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await workspaceManager.removeConversation(conversationId);
+      await sink.publish(second, statusEvent());
+      await sink.flushConversation(second);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await sink.listPendingEvents(second)).toEqual([]);
+    } finally {
+      await sink.close();
+    }
+  });
+
+  it("joins an acknowledged terminal receipt before deletion", async () => {
+    const { workspaceManager } = await createWorkspaceManager();
+    const sink = new HttpRunnerEventSink("http://api:4000", "test", workspaceManager, { fetch: acknowledgeRequest });
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const removeBatch = RunnerEventOutboxStore.prototype.removeBatch;
+    const write = vi.spyOn(RunnerEventOutboxStore.prototype, "removeBatch")
+      .mockImplementationOnce(async function (this: RunnerEventOutboxStore, entries) {
+        started.resolve();
+        await release.promise;
+        await removeBatch.call(this, entries);
+      });
+    try {
+      const event: RunnerHarnessTurnEvent = {
+        harness: "pi", turnId: conversationId, runtimeGeneration: ownerId,
+        visibility: "user_visible", eventType: "conversation.status.changed",
+        payload: { schema_version: 1, turn_status: "completed" },
+      };
+      await sink.publish(conversationId, event);
+      await started.promise;
+      const stopped = vi.fn();
+      const stopping = sink.stopConversationDelivery(conversationId).then(stopped);
+      await Promise.resolve();
+      expect(stopped).not.toHaveBeenCalled();
+      release.resolve();
+      await stopping;
+      expect(await sink.readHarnessDeliveryState(conversationId, {
+        ownerId, harness: "pi", projectionTurnId: conversationId, expectedRuntimeGeneration: ownerId,
+      })).toBe("completed");
+      await workspaceManager.removeConversation(conversationId);
+    } finally {
+      release.resolve();
+      write.mockRestore();
+      await sink.close();
+    }
   });
 
   it("uses one stable delivery id until the API acknowledges the event", async () => {

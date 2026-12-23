@@ -83,6 +83,9 @@ export function completedHarnessGoal(output: string): { text: string; outcome: H
 
 /** Set by the authenticated API using the conversation's persisted harness. */
 export const runtimeAiHarnessHeader = "x-linksense-ai-harness";
+/** Durable session binding owner identity and monotonic lease epoch (fencing). */
+export const runtimeBindingOwnerHeader = "x-linksense-binding-owner";
+export const runtimeBindingEpochHeader = "x-linksense-binding-epoch";
 
 export const aiHarnessSettingsSchema = z.strictObject({
   effective: aiHarnessKindSchema,

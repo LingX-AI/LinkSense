@@ -498,6 +498,8 @@ const runnerHarnessTurnEventBaseSchema = z.strictObject({
   harness: aiHarnessKindSchema,
   turnId: z.uuid(),
   runtimeGeneration: z.uuid(),
+  /** Durable session binding lease epoch that produced this event. */
+  bindingLeaseEpoch: z.number().int().min(0).max(2_147_483_647).optional(),
 });
 
 export const runnerHarnessUsageSchema = runnerUsageMeasurementSchema;
