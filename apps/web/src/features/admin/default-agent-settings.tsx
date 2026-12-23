@@ -7,6 +7,7 @@ import {
   type AgentPackagePreparingProgress,
   type AgentRuntimeVersion,
   type AiHarnessKind,
+  type AiHarnessSettings,
 } from "@linksense/shared"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { CheckIcon, DownloadIcon } from "lucide-react"
@@ -151,7 +152,20 @@ export function DefaultAgentSettings({
         queryClient.cancelQueries({ queryKey: bootstrapQueryKey, exact: true }),
       ])
       if (!isLoginSessionCurrent(loginSessionBoundary)) return
-      queryClient.setQueryData(settingsQueryKey, settings)
+      // PUT probes only the saved Agent. Keep the other choices from discovery.
+      queryClient.setQueryData<AiHarnessSettings>(settingsQueryKey, (current) =>
+        current
+          ? {
+              ...settings,
+              available: [
+                ...new Set([...current.available, settings.effective]),
+              ],
+              downloadable: current.downloadable?.filter(
+                (kind) => kind !== settings.effective
+              ),
+            }
+          : settings
+      )
       queryClient.setQueryData<BootstrapStatus>(bootstrapQueryKey, (current) =>
         current
           ? {

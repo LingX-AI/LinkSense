@@ -721,13 +721,18 @@ it("reports harness tool calls as sanitized activity events and completes the tu
 });
 
 it("launches the core MCP server with per-turn tokens and authorizes its requests only while the turn runs", async () => {
+  let siteToken = "";
   const { input, runtime, children } = await fixture({
     coreMcpServer: { command: "/usr/bin/node", args: ["/opt/linksense/core-server.js"] },
-    coreToolEnvironmentFor: (conversationId, tokens) => ({
-      LINKSENSE_CONVERSATION_ID: conversationId,
-      LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
-      LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
-    }),
+    coreToolEnvironmentFor: (conversationId, tokens) => {
+      siteToken = tokens.webSite;
+      return {
+        LINKSENSE_CONVERSATION_ID: conversationId,
+        LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
+        LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
+        LINKSENSE_WEB_SITE_TOKEN: siteToken,
+      };
+    },
   });
   await runtime.beginStartOperation(input);
   const child = await childAt(children, 0);
@@ -737,6 +742,9 @@ it("launches the core MCP server with per-turn tokens and authorizes its request
   expect(open.coreMcpServer.args).toEqual(["/opt/linksense/core-server.js"]);
   expect(open.coreMcpServer.env.LINKSENSE_CONVERSATION_ID).toBe(input.conversationId);
   expect(open.coreMcpServer.env.LINKSENSE_CORE_TOOL_PROFILE).toBe("harness");
+  expect(open.coreMcpServer.env).not.toHaveProperty("LINKSENSE_WEB_SITE_TOKEN");
+  expect(siteToken).toBeTruthy();
+  expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken)).toBeNull();
   const fileToken = open.coreMcpServer.env.LINKSENSE_FILE_SERVICE_TOKEN;
   const knowledgeToken = open.coreMcpServer.env.LINKSENSE_KNOWLEDGE_SERVICE_TOKEN;
   expect(fileToken).toBeTruthy();
@@ -910,6 +918,7 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
         LINKSENSE_COLLABORATION_MODE: mode,
         LINKSENSE_FILE_SERVICE_TOKEN: tokens.fileService,
         LINKSENSE_SKILL_CREATOR_TOKEN: tokens.skillCreator,
+        LINKSENSE_WEB_SITE_TOKEN: tokens.webSite,
         LINKSENSE_KNOWLEDGE_SERVICE_TOKEN: tokens.knowledge,
       };
     },
@@ -960,6 +969,15 @@ it.each(["codex", "pi", "dsh", "claude"] as const)("runs %s planning with restri
   expect(next.messages[0]).toMatchObject({ resumeFrom,
     coreMcpServer: { env: { LINKSENSE_COLLABORATION_MODE: "default", LINKSENSE_FILE_SERVICE_TOKEN: expect.any(String) } },
   });
+  const opened = next.messages[0];
+  if (opened?.type !== "open" || !opened.coreMcpServer) throw new Error("Missing implementation tools");
+  const siteToken = opened.coreMcpServer.env.LINKSENSE_WEB_SITE_TOKEN;
+  if (harness === "codex") {
+    expect(runtime.authorizeCoreToolTurn(input.conversationId, "webSite", siteToken ?? ""))
+      .toMatchObject({ turnId: implementation.projectionTurnId });
+  } else {
+    expect(siteToken).toBeUndefined();
+  }
   next.emit({ type: "ready" });
   await vi.waitFor(() => expect(next.messages[1]).toMatchObject({ text: expect.stringContaining(planMarkdown) }));
 });

@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const AI_HARNESS_KINDS = ["codex", "pi", "dsh", "claude", "ai-sdk"] as const;
 export const DEFAULT_AI_HARNESS = "codex";
+// Public Q&A uses a restricted tool set and existing Codex V2 checkpoints.
+export const PUBLIC_KNOWLEDGE_AI_HARNESS = "codex";
 export const aiHarnessKindSchema = z.enum(AI_HARNESS_KINDS);
 export const alternativeAiHarnessSchema = aiHarnessKindSchema.exclude(["codex"]);
 

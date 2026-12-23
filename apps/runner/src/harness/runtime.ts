@@ -33,6 +33,7 @@ import { findWindowsGitBash, killWindowsProcessTree, windowsSystemDirectory } fr
 import type { Logger } from "pino";
 import { z } from "zod";
 
+import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js";
 import { isolatedChildInvocation, type ProcessIdentity } from "../child-process-isolation.js";
 import { runBrowserPanel } from "../browser/panel-client.js";
 import { BrowserPanelError } from "../browser/session-control.js";
@@ -331,8 +332,9 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   private readonly operations: StartOperationStore;
   private readonly steers: SteerOperationStore;
   private accepting = true;
-  /** Health polling reuses the first probe, including its failure, for this Worker's lifetime. */
+  /** Share pending probes and expire completed results so repaired Agents can recover. */
   private startupProbe?: Promise<void>;
+  private startupProbeExpires = 0;
 
   constructor(private readonly options: HarnessRuntimeOptions) {
     this.operations = new StartOperationStore(options.workspaceManager);
@@ -360,6 +362,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     // cannot attach results to a turn that already completed.
     if (!run?.coreToolTokens || run.finishing || run.cancellation.signal.aborted) return null;
     if (run.collaborationMode === "plan" && !harnessPlanServices.has(service)) return null;
+    if (service === "webSite" && !aiHarnessCapabilities(this.options.harness).tasks.publicSite) return null;
     return coreToolTokenMatches(run.coreToolTokens[service], token)
       ? { turnId: run.turnId, runtimeGeneration: run.runtimeGeneration, nativeTurnId: null, collaborationMode: run.collaborationMode }
       : null;
@@ -666,17 +669,21 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   }
 
   get hasStartupProbe(): boolean {
-    return this.startupProbe !== undefined;
+    return this.startupProbe !== undefined && Date.now() < this.startupProbeExpires;
   }
 
   /** Only explicit Agent discovery opens a synthetic session, without a prompt. */
   probeStartup(): Promise<void> {
-    this.startupProbe ??= probeHarnessStartup(this.options).catch((error: unknown) => {
+    if (this.startupProbe && this.hasStartupProbe) return this.startupProbe;
+    this.startupProbeExpires = Infinity;
+    this.startupProbe = probeHarnessStartup(this.options).catch((error: unknown) => {
       this.options.logger.warn({
         harness: this.options.harness,
         errorClass: error instanceof Error ? error.name : "unknown",
       }, "harness startup probe failed");
       throw error;
+    }).finally(() => {
+      this.startupProbeExpires = Date.now() + HARNESS_DISCOVERY_TTL_MS;
     });
     return this.startupProbe;
   }
@@ -763,6 +770,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
       // runtime authorizes its requests against this same active turn.
       const { coreMcpServer, coreToolEnvironmentFor } = this.options;
       const environment = run.coreToolTokens && coreToolEnvironmentFor?.(conversationId, run.coreToolTokens, run.collaborationMode);
+      if (environment && !aiHarnessCapabilities(harness).tasks.publicSite) {
+        delete environment.LINKSENSE_WEB_SITE_ENDPOINT;
+        delete environment.LINKSENSE_WEB_SITE_TOKEN;
+      }
       // Codex snapshots tools at thread creation. Catalog credentials are never admitted as turn tokens.
       const catalogEnvironment = coreMcpServer && environment && planning && harness === "codex"
         ? coreToolEnvironmentFor?.(conversationId, issueCoreToolTokens(), "default")

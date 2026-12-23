@@ -22,6 +22,7 @@ import {
   aiHarnessCapabilities,
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
+  PUBLIC_KNOWLEDGE_AI_HARNESS,
   isWindowsHostDevelopment,
   codexModelReasoningCatalogSchema,
   runtimeAiHarnessHeader,
@@ -40,6 +41,7 @@ import {
   type CodexModelReasoningCatalog,
 } from "@linksense/shared"
 
+import { HARNESS_DISCOVERY_TTL_MS } from "../agent-package-mount.js"
 import type { RunnerConfig } from "../config.js"
 import {
   controllerInstanceKey,
@@ -83,7 +85,6 @@ import {
 import { measureWorkerStage, type WorkerRequestTrace } from "./worker-lifecycle.js"
 
 const STARTUP_PROBE_OWNER_ID = "00000000-0000-7000-8000-000000000000"
-const HARNESS_DISCOVERY_TTL_MS = 60_000
 // Docker Desktop may keep nested bind mounts busy for several seconds after
 // container removal has completed. Keep this bounded below the controller
 // startup timeout while allowing the mount release to converge.
@@ -460,16 +461,6 @@ export class WorkerManager {
     harnessInput?: AiHarnessKind,
   ): Promise<WorkerHttpResponse> {
     const harness = aiHarnessKindSchema.optional().parse(harnessInput)
-    // Restored tasks keep their Agent. Status and file reads never trigger installation.
-    if (method === "POST") {
-      if (/\/turns\/start(?:\?|$)/u.test(requestPath)) {
-        await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
-      } else if (/\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
-        const agent = aiHarnessKindSchema.options.find(kind => aiHarnessCapabilities(kind).tasks.publicKnowledge)
-        if (!agent) throw new IncompatibleRuntime("Public knowledge requires a restricted Agent")
-        await this.prepareHarness(agent)
-      }
-    }
     const storageRequest = method === "PUT"
       ? /^\/conversations\/([^/?]+)\/runtime$/u.exec(requestPath)
       : null
@@ -480,28 +471,46 @@ export class WorkerManager {
       )
       if (prepared) return prepared
     }
-    const worker = await this.ensureWorker(ownerId, serviceSessionId, trace)
-    try {
-      return await this.transport.request(
-        worker.endpoint,
-        requestPath,
-        method,
-        {
-          authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
-          "x-linksense-owner-id": ownerId,
-          ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
-          ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
-          ...(body ? { "content-type": "application/json" } : {}),
-        },
-        body,
-        timeoutMs,
-      )
-    } catch (error) {
-      await this.removeStoppedWorker(worker)
-      throw error
-    } finally {
-      await this.releaseWorkerRequest(worker)
+    const dispatch = async (): Promise<WorkerHttpResponse> => {
+      const worker = await this.ensureWorker(ownerId, serviceSessionId, trace)
+      try {
+        return await this.transport.request(
+          worker.endpoint,
+          requestPath,
+          method,
+          {
+            authorization: `Bearer ${ownerWorkerSecret(ownerId, this.config.LINKSENSE_RUNNER_SHARED_SECRET, serviceSessionId)}`,
+            "x-linksense-owner-id": ownerId,
+            ...(harness === undefined ? {} : { [runtimeAiHarnessHeader]: harness }),
+            ...(workspacePath === undefined ? {} : { [runtimeWorkspaceHeader]: userWorkspacePathSchema.parse(workspacePath) }),
+            ...(body ? { "content-type": "application/json" } : {}),
+          },
+          body,
+          timeoutMs,
+        )
+      } catch (error) {
+        await this.removeStoppedWorker(worker)
+        throw error
+      } finally {
+        await this.releaseWorkerRequest(worker)
+      }
     }
+    // A slow install can outlive the API request. Recovery must not seal a missing
+    // receipt before the original start reaches the Worker. Interrupts stay immediate.
+    const start = /^\/conversations\/([^/?]+)\/turns\/start(\/[^/?]+(?:\/seal)?)?(?:\?|$)/u.exec(requestPath)
+    if (start) {
+      return this.withLock(`start:${ownerId}:${start[1]}`, async () => {
+        if (method === "POST" && !start[2]) await this.prepareHarness(harness ?? DEFAULT_AI_HARNESS)
+        return dispatch()
+      })
+    }
+    if (method === "POST" && /\/public-knowledge\/turn(?:\?|$)/u.test(requestPath)) {
+      if (!aiHarnessCapabilities(PUBLIC_KNOWLEDGE_AI_HARNESS).tasks.publicKnowledge) {
+        throw new IncompatibleRuntime("Public knowledge requires a restricted Agent")
+      }
+      await this.prepareHarness(PUBLIC_KNOWLEDGE_AI_HARNESS)
+    }
+    return dispatch()
   }
 
   async requestPublicKnowledge(

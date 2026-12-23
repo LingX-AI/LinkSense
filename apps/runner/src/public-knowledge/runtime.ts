@@ -15,6 +15,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  PUBLIC_KNOWLEDGE_AI_HARNESS,
   limitPublicKnowledgeOutput,
   publicKnowledgeConcurrencyLimit,
   publicKnowledgeOutputLimit,
@@ -415,14 +416,14 @@ export class PublicKnowledgeRuntime {
       if (identity) await chown(runtimeHome, identity.uid, identity.gid);
       const historyPath = path.join(runtimeHome, harnessNativeHistoryFile);
       if (saved) {
-        if (resumeFrom?.harnessId !== "codex" || resumeFrom.specificationVersion !== "harness-v2" || saved.historyOffset === null) {
+        if (resumeFrom?.harnessId !== PUBLIC_KNOWLEDGE_AI_HARNESS || resumeFrom.specificationVersion !== "harness-v2" || saved.historyOffset === null) {
           throw new Error("Invalid public harness checkpoint");
         }
         await restoreHarnessHistory(checkpointFile, saved.historyOffset, historyPath, signal, identity);
       }
       signal.throwIfAborted();
       const safePathEnvironment = { PATH: bareToolPath() };
-      child = await spawnHarnessChild("codex", runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
+      child = await spawnHarnessChild(PUBLIC_KNOWLEDGE_AI_HARNESS, runtimeHome, signal, identity, workspace, safePathEnvironment, this.options.codexBin);
       const selectedSkills = input.skills.length === 0
         ? ""
         : [
@@ -446,7 +447,7 @@ export class PublicKnowledgeRuntime {
       ].filter(Boolean).join("\n\n");
       await child.send({
         type: "open",
-        harness: "codex",
+        harness: PUBLIC_KNOWLEDGE_AI_HARNESS,
         sessionId: input.conversationId,
         workspace,
         runtimeHome,
@@ -488,7 +489,7 @@ export class PublicKnowledgeRuntime {
             method: "item/agentMessage/delta",
             params: { threadId: input.conversationId, turnId: input.operationId, itemId, delta },
           }, "answer-delta");
-        } else if (frame.type === "complete" && frame.historyOnDisk && frame.resumeFrom.harnessId === "codex" && frame.resumeFrom.specificationVersion === "harness-v2") {
+        } else if (frame.type === "complete" && frame.historyOnDisk && frame.resumeFrom.harnessId === PUBLIC_KNOWLEDGE_AI_HARNESS && frame.resumeFrom.specificationVersion === "harness-v2") {
           completed = frame;
         } else {
           throw new Error("Unexpected public harness frame");

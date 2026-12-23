@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AiHarnessKind } from "@linksense/shared";
 
 export const agentMount = "/opt/linksense/agents";
+export const HARNESS_DISCOVERY_TTL_MS = 60_000;
 
 // Mounts can gain packages while a Worker is running. Share both pending and
 // completed checks across readiness polls without blocking the event loop.

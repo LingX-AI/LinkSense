@@ -26,7 +26,7 @@ function fixture(preferredLocale: string | null = "zh-CN") {
   const site = siteFixture();
   const prisma = {
     user: { findFirst: vi.fn(async (): Promise<{ preferredLocale: string | null } | null> => ({ preferredLocale })) },
-    conversation: { findFirst: vi.fn(async (): Promise<{ id: string } | null> => ({ id: taskId })) },
+    conversation: { findFirst: vi.fn(async (): Promise<{ aiHarness: string } | null> => ({ aiHarness: "codex" })) },
     conversationTurn: { findFirst: vi.fn(async (): Promise<{ id: string } | null> => ({ id: turnId })) },
   };
   const tools = new WebSiteToolService(prisma as unknown as Pick<PrismaClient, "user" | "conversation" | "conversationTurn">, site.service, publicBaseUrl);
@@ -327,6 +327,17 @@ describe("conversation site tools", () => {
     f.store.owned.mockRejectedValue(new AppError("WEB_SITE_NOT_FOUND"));
     await expect(f.execute(remove, true)).rejects.toMatchObject({ code: "WEB_SITE_NOT_FOUND" });
     expect(f.store.delete).not.toHaveBeenCalled();
+  });
+
+  it.each(["pi", "dsh", "claude", "ai-sdk", "unknown"])("denies site changes from %s before performing any mutation", async aiHarness => {
+    const f = fixture();
+    f.prisma.conversation.findFirst.mockResolvedValue({ aiHarness });
+    await expect(f.execute({ tool: "unpublish_site", site_id: siteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.tools.confirm(ownerId, {
+      ...scope, confirmation: { tool: "publish_site", site: { ...draft.site, conversation_id: taskId, slug: "sample" } },
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(f.store.update).not.toHaveBeenCalled();
+    expect(f.store.create).not.toHaveBeenCalled();
   });
 
   it.each(["user", "conversation", "conversationTurn"] as const)("rejects preparation and confirmation when the %s scope is unavailable", async denied => {

@@ -1962,7 +1962,23 @@ describe("controller worker lifecycle", () => {
       manager.request(ownerId, route, "POST", Buffer.from("{}"), undefined, undefined, undefined, undefined, kind)
     expect((await start("ai-sdk")).statusCode).toBe(200)
     expect(packages.ensure).not.toHaveBeenCalled()
-    expect((await start("pi")).statusCode).toBe(200)
+    const download = deferred<void>()
+    packages.ensure.mockReturnValueOnce(download.promise)
+    const starting = start("pi")
+    await vi.waitFor(() => expect(packages.ensure).toHaveBeenCalledOnce())
+    // The API lost the POST response while the restored Agent was being prepared.
+    const receipt = route + "/01900000-0000-7000-8000-000000000022"
+    const inspect = manager.request(ownerId, receipt, "GET")
+    const seal = manager.request(ownerId, receipt + "/seal", "POST")
+    const interrupt = receipt + "/interrupt"
+    await manager.request(ownerId, interrupt, "POST")
+    const peer = "/conversations/01900000-0000-7000-8000-000000000023/turns/start"
+    await manager.request(ownerId, peer, "POST", Buffer.from("{}"), undefined, undefined, undefined, undefined, "ai-sdk")
+    download.resolve()
+    const [started] = await Promise.all([starting, inspect, seal])
+    expect(started.statusCode).toBe(200)
+    expect(transport.calls.filter(call => call.path.includes("/turns/start")).map(call => call.path))
+      .toEqual([route, interrupt, peer, route, receipt, receipt + "/seal"])
     expect(packages.ensure).toHaveBeenCalledExactlyOnceWith(current, "pi", expect.any(Function))
     expect(transport.calls.filter(call => call.path.includes("ai_harness")).map(call => call.path))
       .toEqual(["/health/ready?ai_harness=pi"])

@@ -1381,6 +1381,17 @@ describe("runner health", () => {
       }
       expect(spawnPi).toHaveBeenCalledOnce();
       expect(spawnDsh).toHaveBeenCalledOnce();
+      // Standalone keeps this Worker alive after the operator repairs the Agent.
+      spawnDsh.mockImplementation(() => fakeHarnessChild('{"type":"ready"}\n'));
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+      try {
+        const recovered = await server.inject({ url: "/health/ready?ai_harness=dsh", headers });
+        expect(recovered.json().available_ai_harnesses).toEqual(["dsh"]);
+        expect(spawnDsh).toHaveBeenCalledTimes(2);
+        expect(spawnPi).toHaveBeenCalledOnce();
+      } finally {
+        clock.mockRestore();
+      }
       expect((await server.inject({ url: "/health/ready", headers })).statusCode).toBe(200);
     } finally {
       await server.close();
