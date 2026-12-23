@@ -276,7 +276,7 @@ try {
   const firstBubble = page.locator('.msg-user .bubble').first()
   const sentReference = firstBubble.getByRole('button', { name: 'picked note.txt', exact: true })
   await sentReference.waitFor()
-  assert.equal(await sentReference.getAttribute('title'), 'samples/picked note.txt')
+  assert.equal(await sentReference.textContent(), 'picked note.txt')
   assert.equal(await sentReference.locator('svg.lucide-file').count(), 1)
   assert.equal(await firstBubble.textContent(), 'Test the current turn picked note.txt and mail@example.com')
   assert.equal(await page.getByRole('button', { name: 'mail@example.com', exact: true }).count(), 0)
@@ -419,7 +419,7 @@ try {
   assert.equal(await firstReply.locator('.work-details .lucide-activity').count(), 0,
     'Completed work details do not add a leading wave icon')
   await liveOutput.getByText('21 chars', { exact: true }).waitFor()
-  assert.equal(await liveOutput.getAttribute('title'), 'Characters received in this reply · 21')
+  assert.equal(await liveOutput.locator('.sr-only').textContent(), 'Characters received in this reply · 21')
   const outputScreenshots = process.env.LINKSENSE_MESSAGE_OUTPUT_SCREENSHOTS
   if (outputScreenshots) {
     const nativeWindow = await app.browserWindow(page)
@@ -606,7 +606,10 @@ try {
   const sideTools = sideInputs[0].tools ?? []
   const toolNames = sideTools.map(tool => tool.name || tool.type)
   assert.deepEqual(toolNames.filter(name => /shell_command|exec_command|apply_patch|web_search/.test(name)), [])
-  assert.deepEqual(sideTools.filter(tool => tool.name?.startsWith('mcp_')).map(tool => tool.name),
+  // Codex can advertise ambient native MCP namespaces (for example ChatGPT's
+  // mcp__node_repl) from the host installation; LinkSense-provided MCP tools
+  // use the single-underscore mcp_<server>__<tool> form and must stay isolated.
+  assert.deepEqual(sideTools.filter(tool => tool.name?.startsWith('mcp_') && !tool.name.startsWith('mcp__')).map(tool => tool.name),
     ['mcp_linksense_side_chat__send_to_main_chat'])
   assert.deepEqual(calls.at(-1), { model: 'fixture-gpt', effort: 'high' })
   await sideInput.fill('One short follow-up')
@@ -632,7 +635,7 @@ try {
   await sideInput.press('Enter')
   await side.locator('.side-chat-turn').nth(2).waitFor()
   await chips.first().waitFor()
-  assert.equal(await chips.first().getAttribute('title'), 'samples/picked note.txt', 'Failed sends restore the reference')
+  assert.equal(await chips.first().getAttribute('aria-label'), 'samples/picked note.txt', 'Failed sends restore the reference')
   await input.fill('Keep the main draft')
   await quotation.getByRole('button', { name: 'Remove quote' }).click()
   await quotation.waitFor({ state: 'detached' })

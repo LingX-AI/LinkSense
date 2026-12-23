@@ -21,7 +21,13 @@ const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/v1/responses') return res.writeHead(404).end()
   let body = ''
   for await (const chunk of req) body += chunk
-  const { model } = JSON.parse(body)
+  const request = JSON.parse(body)
+  const { model } = request
+  // Durable DSH also asks for a one-line next-step suggestion after a turn.
+  if (JSON.stringify(request.input ?? request.messages ?? request).includes('Suggest the single most useful next action')) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(sseResponse('Next step suggestion', model))
+    return
+  }
   calls.push(model)
   res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(sseResponse('shared-reply-' + calls.length, model))
 })

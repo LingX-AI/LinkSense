@@ -27,7 +27,7 @@ test('tool disclosures show public commands and literal outputs while hiding pri
     },
   })
   const html = join(directory, 'check.html')
-  await writeFile(html, '<div id="root"></div><script src="./check.js"></script>')
+  await writeFile(html, '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="./check.js"></script>')
   browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
   const page = await browser.newPage()
   const errors = []
@@ -49,13 +49,14 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
 
   const live = page.locator('#live')
+  await live.locator('.work-details-toggle').click()
   const activity = live.getByRole('button', { name: 'Running 1 command' })
   await activity.waitFor()
   assert.doesNotMatch(await live.innerHTML(), /sample value/)
   await activity.click()
   const command = live.getByRole('button', { name: /Ran shell command/ })
   await command.waitFor()
-  assert.equal(await command.getAttribute('title'), 'Ran shell command')
+  assert.equal(await command.locator('.tool-title').textContent(), 'Ran shell command')
   assert.doesNotMatch(await live.innerHTML(), /sample value/)
   await command.click()
   assert.equal(await live.locator('.tool-command').textContent(), 'env DEMO_MARKER=[redacted] custom-tool --flag')

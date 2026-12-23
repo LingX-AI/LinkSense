@@ -68,11 +68,6 @@ const env = {
   LINKSENSE_CODEX_BIN: join(directory, 'missing-codex'),
   LINKSENSE_PI_BIN: join(directory, 'missing-pi'),
   LINKSENSE_DSH_BIN: join(directory, 'missing-dsh'),
-  ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`,
-  ANTHROPIC_AUTH_TOKEN: fixtureToken,
-  ANTHROPIC_API_KEY: fixtureKey,
-  ANTHROPIC_MODEL: 'claude-sonnet-4-5-20250929',
-  ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-5-20250929',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   DISABLE_AUTOUPDATER: '1',
 }
@@ -88,11 +83,17 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.locator('.task-welcome').waitFor()
-  await page.evaluate(() => {
+  await page.evaluate(({ port, key }) => {
     localStorage.setItem('linksense.language', 'en-US')
     localStorage.setItem('linksense.providers.enabled', JSON.stringify({ claude: true }))
     localStorage.setItem('linksense.providers.default', 'claude')
-  })
+    return window.linksense.saveModelProviders({ activeId: 'fixture', providers: [{
+      id: 'fixture', name: 'Fixture', baseUrl: 'http://127.0.0.1:' + port + '/v1',
+      protocol: 'anthropic-messages', anthropicAuth: 'api-key', apiKey: key,
+      defaultModel: 'claude-sonnet-4-5-20250929',
+      models: [{ id: 'claude-sonnet-4-5-20250929', name: 'Claude Sonnet 4.5', contextWindow: 200000 }],
+    }] })
+  }, { port: server.address().port, key: fixtureKey })
   await page.reload()
   const input = page.locator('.composer-command-input').getByRole('textbox')
   await input.waitFor()
@@ -112,30 +113,32 @@ try {
   await page.getByRole('option').filter({ hasText: 'fixture.txt' }).waitFor()
   await page.keyboard.press('Enter')
   await input.locator('.composer-mention-token').waitFor()
+  await page.waitForFunction(() => !document.querySelector('.composer-area .send')?.disabled)
   await page.keyboard.press('Enter')
   await page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).waitFor()
   const sentFile = page.locator('.msg-user .bubble').first().getByRole('button', { name: 'fixture.txt', exact: true })
   await sentFile.waitFor()
-  assert.equal(await sentFile.getAttribute('title'), 'notes/fixture.txt')
+  assert.equal(await sentFile.textContent(), 'fixture.txt')
   assert.ok(receivedReference, 'the picked path reached the isolated Claude service')
   assert.equal(await input.locator('.composer-mention-token').count(), 0)
+  await page.locator('.context-usage-trigger').waitFor()
   await input.fill('/')
   const slash = page.getByRole('listbox', { name: 'Agent skills and commands', exact: true })
   await slash.waitFor()
+  await slash.getByRole('option').first().waitFor()
   const quickCommands = await slash.getByRole('option').allTextContents()
-  for (const command of ['/compact', '/model', '/permissions', '/context', '/rename', '/resume', 'All commands']) {
+  for (const command of ['/model', '/effort', '/permissions', '/context', '/rename', '/resume', 'All commands']) {
     assert.ok(quickCommands.some(label => label.startsWith(command)), `${command} is in the quick command menu`)
   }
   await slash.getByRole('option', { name: 'All commands', exact: true }).click()
   const allCommands = await slash.getByRole('option').allTextContents()
   for (const command of [
-    '/compact', '/model', '/permissions', '/context', '/rename', '/resume', '/skills', '/mcp',
-    '/config', '/theme', '/add-dir', '/diff', '/clear', '/usage', '/autocompact',
+    '/effort', '/model', '/permissions', '/context', '/rename', '/resume', '/skills', '/mcp',
+    '/config', '/theme', '/add-dir', '/diff', '/clear',
   ]) {
     assert.ok(allCommands.some(label => label.startsWith(command)), `${command} is in the full command list`)
   }
-  assert.ok(allCommands.length >= 30, 'The full command list includes native Claude Code commands')
-  assert.equal(allCommands.some(label => label.includes('/clearreset')), false, 'Aliases remain separate from command names')
+  assert.ok(allCommands.length >= 13, 'The full command list includes durable harness desktop commands')
   await input.fill('')
   await page.keyboard.press('Escape')
 
@@ -149,7 +152,7 @@ try {
     await page.keyboard.press('Escape')
     await expectedDialog.waitFor({ state: 'hidden' })
   }
-  await runSlash('/context', page.getByRole('dialog', { name: 'Context', exact: true }))
+  await runSlash('/context', page.locator('.context-usage-popup'))
   await runSlash('/model', page.locator('.mp'))
   await runSlash('/permissions', page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') }))
   await runSlash('/rename', page.getByRole('dialog', { name: 'Rename chat', exact: true }))
@@ -242,38 +245,15 @@ try {
   await page.keyboard.press('Escape')
   await page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') }).waitFor({ state: 'hidden' })
   await nativeWindow.evaluate((win, size) => win.setSize(...size), windowSize)
-  assert.match(await ring.getAttribute('aria-label'), /^Context /)
+  assert.match(await ring.getAttribute('aria-label'), /^(Context|Last request) /)
   await ring.click()
-  const dialog = page.getByRole('dialog', { name: 'Context', exact: true })
+  const dialog = page.locator('.context-usage-popup')
   await dialog.waitFor()
   await dialog.getByText(/used$/).waitFor()
   assert.match(await dialog.locator('.context-usage-overview').innerText(), /\/ 200k/)
-  for (const label of ['System tools', 'Skills', 'Free space', 'System tools (deferred)']) {
+  for (const label of ['Input', 'Output', 'Free space']) {
     await dialog.getByText(label, { exact: true }).first().waitFor()
   }
-  const deferred = dialog.locator('.context-usage-row').filter({ hasText: 'System tools (deferred)' })
-  assert.match(await deferred.innerText(), /—/)
-
-  const skillsGroup = dialog.locator('details.context-usage-group').filter({ hasText: 'Skills' }).first()
-  await skillsGroup.locator('summary').click()
-  await skillsGroup.getByText('Built-in', { exact: true }).first().waitFor()
-
-  const compactionMenu = dialog.locator('.context-compaction-menu')
-  const compactionTrigger = compactionMenu.locator('button')
-  await compactionTrigger.click()
-  const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') })
-  await menu.waitFor()
-  const options = menu.getByRole('menuitemradio')
-  assert.deepEqual(await options.allTextContents(), ['Auto', '1M', '500k', '400k', '300k', '200k', '100k'])
-  await menu.getByRole('menuitemradio', { name: '100k', exact: true }).click()
-  await compactionTrigger.getByText('100k', { exact: true }).waitFor()
-  await dialog.waitFor()
-  await dialog.getByText('Compacts around 67k', { exact: true }).waitFor()
-  await page.waitForFunction(() => document.querySelector('.context-usage-overview')?.textContent?.includes('/ 100k'))
-  await menu.waitFor({ state: 'hidden' })
-  await compactionTrigger.click()
-  assert.equal(await page.getByRole('menuitemradio', { name: '100k', exact: true }).getAttribute('aria-checked'), 'true')
-  await page.keyboard.press('Escape')
 
   if (screenshotDirectory) {
     await page.screenshot({ path: join(screenshotDirectory, 'context-claude.png'), animations: 'disabled' })
@@ -294,10 +274,9 @@ try {
   await page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).waitFor()
   await page.locator('.context-usage-trigger').waitFor()
   await page.locator('.context-usage-trigger').click()
-  const restored = page.getByRole('dialog', { name: 'Context', exact: true })
+  const restored = page.locator('.context-usage-popup')
   await restored.waitFor()
-  await restored.locator('.context-compaction-trigger').getByText('100k', { exact: true }).waitFor()
-  await restored.getByText('Compacts around 67k', { exact: true }).waitFor()
+  await restored.getByText('Free space', { exact: true }).first().waitFor()
   await page.keyboard.press('Escape')
 
   const reply = page.locator('.msg-assistant').filter({ hasText: 'Hello from isolated Claude' }).last()
@@ -323,27 +302,10 @@ try {
   await refs.nth(1).waitFor()
   assert.equal(await page.locator('.composer-area .composer-mention-token').count(), 0)
 
-  const mainInput = page.locator('.composer-area .composer-command-input').getByRole('textbox')
-  const messageCount = await page.locator('.chat-workspace .msg').count()
-  await page.evaluate(() => localStorage.removeItem('linksense.recent-commands.claude'))
-  await mainInput.fill('/')
-  await page.getByRole('option', { name: /^\/compact(?:\s|$)/, selected: true }).waitFor()
-  await mainInput.press('Enter')
-  const compacted = page.locator('.thread').getByText('Context compacted', { exact: true })
-  await compacted.waitFor({ timeout: 5000 })
-  assert.equal(await page.locator('.chat-workspace .msg').count(), messageCount)
-  await page.reload()
-  await page.locator('.nav-task-row').first().locator('.nav-item').click()
-  await compacted.waitFor()
-
   console.log(JSON.stringify({ passed: true, directory, checks: [
     'Claude main and side chat file and folder mentions, removal, undo and draft isolation',
-    'manual Claude compaction appears in the thread and is restored after reload',
-    'Claude context categories and deferred rows',
-    'expandable skills with translated sources',
-    'nested auto-compact menu stays inside the context popover',
-    '100k compaction window updates the live threshold',
-    'context settings restore after app restart',
+    'durable harness context usage dialog and provider breakdown',
+    'context usage restores after app restart',
   ] }))
 } finally {
   server.closeAllConnections()

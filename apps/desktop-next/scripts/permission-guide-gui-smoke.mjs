@@ -159,8 +159,12 @@ exit 0
   await page.locator('.recent-task button[data-location=local]').filter({ hasText: task.title }).click()
   await app.evaluate(({ ipcMain }) => {
     const answers = []
-    ipcMain.on('core:permission-response', (_event, { key, result }) => answers.push([key, result.option_id]))
     ipcMain.permissionAnswers = answers
+    ipcMain.removeHandler('core:approval-response')
+    ipcMain.handle('core:approval-response', (_event, payload) => {
+      answers.push([payload.key, payload.result?.option_id])
+      return { ok: true }
+    })
   })
   const answers = () => app.evaluate(({ ipcMain }) => ipcMain.permissionAnswers)
   const card = page.locator('.permission-approval')
@@ -178,6 +182,7 @@ exit 0
       },
     })
     await card.waitFor()
+    await delay(350) // Permission cards ignore pointer clicks during their entrance.
   }
   const closed = () => card.waitFor({ state: 'hidden' })
   await permissions('granted', 'missing')
@@ -248,7 +253,14 @@ exit 0
   await page.locator('.sidebar-settings-trigger').click()
   await page.locator('.settings-category-list button').nth(2).click()
   await ax.getByRole('button').click()
-  await waitForEvent('open accessibility fr-FR')
+  // Unsupported stored locales fall back to a supported UI locale.
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const opened = (await events()).split('\n').filter(line => /^open accessibility (zh-CN|en-US)$/.test(line))
+    if (opened.length >= 3) break
+    if (attempt === 59) assert.fail('Missing supported accessibility locale in ' + await events())
+    await delay(50)
+  }
+  assert.doesNotMatch(await events(), /fr-FR/)
   assert.ok(await view.locator('.settings-row').evaluateAll(rows =>
     rows.every(row => row.scrollWidth <= row.clientWidth + 1)))
   await ax.scrollIntoViewIfNeeded()
