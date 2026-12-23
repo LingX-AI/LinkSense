@@ -102,8 +102,8 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   const contentId = useId()
   return (
     <section aria-label={label} className={className}>
-      <div className="section-head">
-        <button type="button" className="sidebar-section-toggle" aria-controls={contentId}
+      <div className="section-head flex items-center justify-between mt-[13px] mb-1 pe-[9px] text-[11.5px] font-semibold text-muted">
+        <button type="button" className="sidebar-section-toggle flex flex-1 items-center gap-1 min-w-0 min-h-[26px] px-1.5 rounded-[var(--r-sm)] text-start hover:bg-hover hover:text-ink focus-visible:outline-offset-[-2px] [&>svg]:flex-none [&[aria-expanded='true']>svg]:rotate-90 [&>span]:truncate pointer-coarse:min-h-[var(--nav-row)]" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
           <ChevronRight size={13} aria-hidden="true" />
           <span>{label}</span>
@@ -561,9 +561,9 @@ export function Sidebar({
     return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[.pill-open]/nav:pr-11`
   }
   const navItems = [
-    { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, active: automationsOpen },
-    { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, active: capabilitiesOpen },
-    { label: t('nav.knowledge'), action: onOpenKnowledge, icon: <span className="nav-glyph nav-library" aria-hidden="true" />, active: knowledgeOpen },
+    { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: automationsOpen },
+    { label: t('nav.appsAndTools'), action: onOpenCapabilities, icon: <span className="nav-glyph nav-plugins inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: capabilitiesOpen },
+    { label: t('nav.knowledge'), action: onOpenKnowledge, icon: <span className="nav-glyph nav-library inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: knowledgeOpen },
   ]
   useEffect(() => {
     if (settingsOpen) return
@@ -813,30 +813,30 @@ export function Sidebar({
 
   return (
     <aside
-      className={`sidebar${open ? '' : ' collapsed'}${resizing ? ' resizing' : ''}`}
+      className={`sidebar relative w-[var(--sidebar)] flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))]${open ? '' : ' collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
       aria-hidden={!open}
       data-ls-palette="web"
       style={{ '--sidebar': `${sidebarWidth}px` } as CSSProperties}
     >
-      <div className="sidebar-inner" inert={!open}>
+      <div className="sidebar-inner [--nav-row:34px] [--compact-nav-row:28px] [--nav-inset:12px] w-[var(--sidebar)] h-full flex flex-col text-ui pointer-coarse:[--nav-row:44px] pointer-coarse:[--compact-nav-row:44px]" inert={!open}>
         <SidebarTitlebar open={open} onClose={onToggle} navigation={navigation} />
 
         <div
-          className={`sidebar-scroll${settingsOpen ? ' sidebar-settings-navigation' : ''}`}
+          className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)]${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' overflow-y-auto pt-[6px] pb-[14px]'}`}
           onScroll={hideSidebarPreview}
         >
           {settingsOpen ? (
             <>
               <button
                 type="button"
-                className="nav-item sidebar-back-to-app"
+                className="nav-item sidebar-back-to-app w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] flex-none min-h-[var(--nav-row)] mb-0.5"
                 onClick={() => {
                   hideSidebarPreview()
                   onBackToApp()
                 }}
               >
                 <ArrowLeftIcon size={16} aria-hidden="true" />
-                <span className="nav-label">{t('nav.backToApp')}</span>
+                <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{t('nav.backToApp')}</span>
               </button>
               {settingsNavigation}
             </>
@@ -845,10 +845,10 @@ export function Sidebar({
               <div className="new-task-actions">
                 <button
                   type="button"
-                  className={`nav-item new-task-button${draft && draftProjectId === null ? ' selected' : ''}`}
+                  className={`nav-item new-task-button w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] font-medium${draft && draftProjectId === null ? ' selected' : ''}`}
                   onClick={onNewChat}
                 >
-                  <span className="nav-glyph nav-plus" aria-hidden="true" />
+                  <span className="nav-glyph nav-plus inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                   <span className="nav-label">{t('nav.newChat')}</span>
                 </button>
                 <button
@@ -859,7 +859,7 @@ export function Sidebar({
                   aria-label={t('start.search')}
                   onClick={onOpenSearch}
                 >
-                  <span className="nav-glyph nav-search" aria-hidden="true" />
+                  <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -880,29 +880,29 @@ export function Sidebar({
               </div>
 
               {navItems.length > 0 && (
-                <p className="workspace-heading">{t('nav.workspace')}</p>
+                <p className="workspace-heading mx-0 mt-[13px] mb-1 px-[7px] py-0 text-muted text-[11.5px] font-semibold leading-[1.4]">{t('nav.workspace')}</p>
               )}
               {navItems.length > 0 && (
-                <nav className="workspace-navigation" aria-label="LinkSense">
+                <nav className="workspace-navigation grid grid-cols-[minmax(0,1fr)] gap-px" aria-label="LinkSense">
                   {navItems.map(({ label, action, active, icon }) => (
                     <button
                       key={label}
                       type="button"
-                      className="nav-item"
+                      className="nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
                       aria-current={active ? 'page' : undefined}
                       aria-label={label}
                       tabIndex={open ? 0 : -1}
                       onClick={() => { hideSidebarPreview(); action() }}
                     >
                       {icon}
-                      <span className="nav-label">{label}</span>
+                      <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{label}</span>
                     </button>
                   ))}
                 </nav>
               )}
           <SidebarSection label={t('nav.projects')} expanded={projectsExpanded}
             onToggle={() => toggleSection('projects')} actions={
-            <div className="section-actions">
+            <div className="section-actions flex items-center gap-px">
               <Menu
                 plain
                 side="bottom"
@@ -946,17 +946,17 @@ export function Sidebar({
             return (
             <div
               key={project.id}
-              className={`project${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
+              className={`project mb-1${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
             >
               <div
-                className="nav-row project-nav-row"
+                className="nav-row relative flex items-center project-nav-row"
                 onContextMenu={(event) =>
                   openItemContextMenu(event, 'project', project.id, project.name)
                 }
               >
                 <button
                   type="button"
-                  className={`nav-item pr-16 ${draft && draftProjectId === project.id ? 'selected' : ''}`}
+                  className={`nav-item pr-16 w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
                   aria-controls={`project-tasks-${project.id}${
@@ -1000,11 +1000,11 @@ export function Sidebar({
                   }
                 >
                   <IconFolder size={16} />
-                  <span className="nav-label">{project.name}</span>
+                  <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{project.name}</span>
                 </button>
                 <button
                   type="button"
-                  className="nav-more project-new-chat"
+                  className="nav-more project-new-chat w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] absolute z-[3] top-1/2 right-9 -translate-y-1/2"
                   aria-label={t('nav.newProjectChat', { name: project.name })}
                   onMouseEnter={hideSidebarPreview}
                   onFocus={hideSidebarPreview}
@@ -1021,7 +1021,7 @@ export function Sidebar({
                     side="bottom"
                     align="end"
                     className="nav-actions"
-                    triggerClassName="nav-more"
+                    triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                     trigger={<IconMore size={14} />}
                     ariaLabel={t('nav.projectItemActions', {
                       name: project.name,
@@ -1055,20 +1055,20 @@ export function Sidebar({
                     return (
                     <div
                       key={task.id}
-                      className="nav-row nav-task-row group/nav"
+                      className="nav-row relative flex items-center nav-task-row group/nav"
                       onContextMenu={(event) =>
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
                     >
                       {rename ? (
                         <div
-                          className={`nav-item nav-task is-editing${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`nav-item nav-task is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
                           <input
                             ref={renameInput}
-                            className="nav-title-input"
+                            className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
                             {...renameInputHandlers}
                           />
                           {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
@@ -1076,7 +1076,7 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`nav-item nav-task${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`nav-item nav-task w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] pl-[30px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
@@ -1090,7 +1090,7 @@ export function Sidebar({
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
                           {task.pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
-                          <span className={`nav-label${selected ? ' is-renameable' : ''}`}
+                          <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate${selected ? ' is-renameable' : ''}`}
                             onClick={event => startChatRenameFromLabel(
                               event, selected, 'local', task.id, task.title,
                             )}>
@@ -1102,7 +1102,7 @@ export function Sidebar({
                         <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
                       ) : indicator === 'working' ? (
                         <span
-                          className="nav-working"
+                          className="nav-working absolute top-1/2 right-[14px] w-4 h-4 inline-flex items-center justify-center text-brand -translate-y-1/2 pointer-events-none transition-opacity duration-[120ms] ease-[ease]"
                           role="status"
                           aria-label={t('nav.working', { title: task.title })}
                         >
@@ -1116,7 +1116,7 @@ export function Sidebar({
                           side="bottom"
                           align="end"
                           className="nav-actions"
-                          triggerClassName="nav-more"
+                          triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                           trigger={<IconMore size={14} />}
                           ariaLabel={t('nav.chatItemActions', {
                             title: task.title,
@@ -1167,19 +1167,19 @@ export function Sidebar({
                     return (
                       <div
                         key={row.key}
-                        className="nav-row nav-task-row recent-task group/nav"
+                        className="nav-row relative flex items-center nav-task-row recent-task group/nav"
                         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
                       >
                         {rename ? (
                           <div
-                            className={`nav-item is-editing${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`nav-item is-editing w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                           >
                             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
                             <input
                               ref={renameInput}
-                              className="nav-title-input"
+                              className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
                               {...renameInputHandlers}
                             />
                             {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
@@ -1187,7 +1187,7 @@ export function Sidebar({
                         ) : (
                           <button
                             type="button"
-                            className={`nav-item${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                            className={`nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                             data-location={location}
                             aria-current={selected ? 'page' : undefined}
                             aria-label={title}
@@ -1200,7 +1200,7 @@ export function Sidebar({
                           >
                             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
                             {pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
-                            <span className={`nav-label${selected ? ' is-renameable' : ''}`}
+                            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate${selected ? ' is-renameable' : ''}`}
                               onClick={event => startChatRenameFromLabel(
                                 event, selected, location, task.id, task.title,
                               )}>
@@ -1211,7 +1211,7 @@ export function Sidebar({
                         {indicator === 'needs-input' ? (
                           <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
                         ) : indicator === 'working' || indicator === 'scheduled' ? (
-                          <span className="nav-working" role="status"
+                          <span className="nav-working absolute top-1/2 right-[14px] w-4 h-4 inline-flex items-center justify-center text-brand -translate-y-1/2 pointer-events-none transition-opacity duration-[120ms] ease-[ease]" role="status"
                             aria-label={t(indicator === 'working' ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
                             {indicator === 'scheduled'
                               ? <Clock3 size={14} aria-hidden="true" />
@@ -1224,7 +1224,7 @@ export function Sidebar({
                           <Menu
                             plain compact side="bottom" align="end"
                             className="nav-actions"
-                            triggerClassName="nav-more"
+                            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                             trigger={<IconMore size={14} />}
                             ariaLabel={t('nav.chatItemActions', { title: task.title })}
                             entries={itemEntries('task', task.id, task.title)}
@@ -1240,7 +1240,7 @@ export function Sidebar({
                           <Menu
                             plain compact side="bottom" align="end"
                             className="nav-actions"
-                            triggerClassName="nav-more"
+                            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                             trigger={<IconMore size={14} />}
                             ariaLabel={t('nav.chatItemActions', { title: task.title })}
                             entries={[{
@@ -1278,7 +1278,7 @@ export function Sidebar({
                       {t(cloudHistory.loading ? 'cloud.list.loadingMore' : 'cloud.list.loadMore')}
                     </button>
                   ) : (taskFilter !== 'all' || agentFilter) && visibleRecents.length === 0 ? (
-                    <p className="recent-empty">{t('runningMessages.emptyFiltered')}</p>
+                    <p className="recent-empty mx-[10px] mt-1 mb-2 text-muted text-xs">{t('runningMessages.emptyFiltered')}</p>
                   ) : null)}
                 </SidebarSection>
               )}
@@ -1288,10 +1288,10 @@ export function Sidebar({
         </div>
 
         {!settingsOpen && (
-          <footer className="desktop-sidebar-footer">
+          <footer className="desktop-sidebar-footer flex-none grid gap-[3px] mx-[var(--nav-inset)] pt-[9px] pb-[11px] border-t border-edge">
             <button
               type="button"
-              className="nav-item sidebar-settings-trigger"
+              className="nav-item sidebar-settings-trigger w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
               onClick={() => {
                 hideSidebarPreview()
                 onOpenSettings()
@@ -1300,7 +1300,7 @@ export function Sidebar({
               tabIndex={open ? 0 : -1}
             >
               <IconSettings size={16} />
-              <span className="nav-label">{t('nav.settings')}</span>
+              <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{t('nav.settings')}</span>
             </button>
             <KeyboardShortcuts onCycle={cycleTask} />
           </footer>
@@ -1326,33 +1326,33 @@ export function Sidebar({
           createPortal(
             <div
               id="sidebar-project-preview"
-              className="nav-project-preview"
+              className="nav-project-preview fixed z-[90] w-[320px] p-1.5 rounded-2xl text-ink bg-[color-mix(in_srgb,var(--bg-elevated)_98%,transparent)] shadow-[0_14px_36px_rgba(0,0,0,0.32),0_0_0_1px_var(--border)] [animation:nav-project-preview-in_0.12s_cubic-bezier(0.2,0.8,0.2,1)]"
               role="group"
               aria-label={`Project details for ${sidebarPreview.project.name}`}
               style={{ left: sidebarPreview.left, top: sidebarPreview.top }}
               onMouseEnter={clearPreviewHideTimer}
               onMouseLeave={hideSidebarPreview}
             >
-              <div className="nav-project-preview-heading">
+              <div className="nav-project-preview-heading min-w-0 flex items-center gap-[9px] p-[3px_4px] [&_svg]:flex-none [&_svg]:text-subtle [&_strong]:min-w-0 [&_strong]:truncate [&_strong]:text-section-title [&_strong]:font-[550]">
                 <IconFolder size={18} />
                 <strong>{sidebarPreview.project.name}</strong>
               </div>
-              <div className="nav-project-preview-stat">
+              <div className="nav-project-preview-stat min-w-0 flex items-center gap-[9px] p-[3px_4px] text-muted text-ui [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate">
                 <IconChat size={16} />
                 <span>
                   {sidebarPreview.taskCount} {sidebarPreview.taskCount === 1 ? 'task' : 'tasks'} ·{' '}
                   {sidebarPreview.activeCount} active
                 </span>
               </div>
-              <div className="nav-project-preview-separator" />
-              <div className="nav-project-preview-path">
+              <div className="nav-project-preview-separator h-px my-1 bg-edge" />
+              <div className="nav-project-preview-path min-w-0 flex items-center gap-[9px] p-[3px_4px] text-muted text-ui [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate">
                 <IconFolder size={16} />
                 <span>{compactPath(sidebarPreview.project.path)}</span>
               </div>
-              <div className="nav-project-preview-separator" />
+              <div className="nav-project-preview-separator h-px my-1 bg-edge" />
               <button
                 type="button"
-                className="nav-project-preview-edit"
+                className="nav-project-preview-edit min-w-0 w-full flex items-center gap-[9px] p-[3px_4px] rounded-lg text-ink text-ui text-left hover:bg-hover hover:outline-none focus-visible:outline-none focus-visible:bg-hover [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate"
                 onClick={() => openProjectEditor(sidebarPreview.project)}
               >
                 <IconSettings size={17} />
@@ -1365,23 +1365,23 @@ export function Sidebar({
         {projectEditor &&
           createPortal(
             <div
-              className="editor-backdrop"
+              className="editor-backdrop fixed z-[120] inset-0 flex items-center justify-center p-[10px] bg-[rgba(0,0,0,0.46)] backdrop-blur-[2px] [animation:confirm-fade-in_0.12s_ease-out]"
               role="presentation"
               onMouseDown={closeProjectEditor}
             >
               <form
-                className="editor-modal project-editor"
+                className="editor-modal project-editor max-h-[calc(100vh-24px)] overflow-y-auto border border-edge rounded-[var(--r-md)] bg-elevated shadow-[0_24px_72px_rgba(0,0,0,0.44)] [animation:confirm-dialog-in_0.16s_cubic-bezier(0.2,0.8,0.2,1)] w-[min(520px,calc(100vw-20px))] p-4"
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="project-editor-title"
                 onSubmit={(event) => void saveProject(event)}
                 onMouseDown={(event) => event.stopPropagation()}
               >
-                <header className="editor-header">
-                  <h2 id="project-editor-title">{t('nav.editProject')}</h2>
+                <header className="editor-header flex items-center justify-between min-h-[34px]">
+                  <h2 className="m-0 text-[15px] leading-[22px] font-semibold" id="project-editor-title">{t('nav.editProject')}</h2>
                   <button
                     type="button"
-                    className="editor-close"
+                    className="editor-close grid w-[30px] h-[30px] -mr-1 rounded-lg text-muted place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                     aria-label={t('nav.closeProjectEditor')}
                     disabled={projectEditor.saving}
                     onClick={closeProjectEditor}
@@ -1390,11 +1390,12 @@ export function Sidebar({
                   </button>
                 </header>
 
-                <label className="project-editor-name">
-                  <span className="project-editor-name-icon">
+                <label className="project-editor-name flex h-[34px] mt-[10px] overflow-hidden border border-edge rounded-lg bg-[color-mix(in_srgb,var(--bg)_36%,var(--bg-elevated))] focus-within:border-[var(--text-secondary)]">
+                  <span className="project-editor-name-icon grid flex-[0_0_34px] border-r border-edge text-muted place-items-center">
                     <IconFolder size={17} />
                   </span>
                   <input
+                    className="min-w-0 flex-1 px-[10px] py-0 border-0 outline-0 bg-transparent text-ink [font:inherit] text-ui select-text disabled:opacity-60"
                     autoFocus
                     value={projectEditor.name}
                     aria-label={t('nav.projectName')}
@@ -1407,17 +1408,17 @@ export function Sidebar({
                   />
                 </label>
 
-                <div className="project-editor-section-title">
+                <div className="project-editor-section-title mt-3 mb-1.5 text-ui font-semibold">
                   {t('nav.sourceFolder')}
                 </div>
-                <div className="project-editor-sources">
+                <div className="project-editor-sources overflow-hidden border border-edge rounded-[12px]">
                   {projectEditor.path && (
-                    <div className="project-editor-source">
+                    <div className="project-editor-source flex w-full min-w-0 min-h-[38px] items-center gap-2 px-[10px] py-1 text-left text-ink [&>svg]:flex-none [&>svg]:text-muted [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate">
                       <IconFolder size={17} />
                       <span>{folderName(projectEditor.path)}</span>
                       <button
                         type="button"
-                        className="project-editor-remove-folder"
+                        className="project-editor-remove-folder grid flex-none w-7 h-7 -mr-[7px] rounded-[7px] text-subtle place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                         aria-label={t('nav.removeSourceFolder')}
                         disabled={projectEditor.saving}
                         onClick={() =>
@@ -1432,21 +1433,21 @@ export function Sidebar({
                   )}
                   <button
                     type="button"
-                    className="project-editor-add-folder"
+                    className="project-editor-add-folder flex w-full min-w-0 min-h-[38px] items-center gap-2 px-[10px] py-1 text-left border-t border-edge hover:not-disabled:bg-hover"
                     disabled={projectEditor.saving}
                     onClick={() => void chooseProjectFolder()}
                   >
-                    <span className="project-editor-add-icon" aria-hidden="true">
+                    <span className="project-editor-add-icon grid flex-none w-[18px] h-[18px] text-muted place-items-center" aria-hidden="true">
                       <IconFolderPlus size={17} />
                     </span>
                     <span>{t('nav.addFolder')}</span>
                   </button>
                 </div>
 
-                <footer className="editor-footer project-editor-footer">
+                <footer className="editor-footer project-editor-footer flex items-center justify-between gap-[10px] mt-[14px]">
                   <button
                     type="button"
-                    className="project-editor-remove"
+                    className="project-editor-remove min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium bg-[color-mix(in_srgb,var(--danger)_13%,transparent)] text-danger hover:not-disabled:bg-[color-mix(in_srgb,var(--danger)_19%,transparent)]"
                     disabled={projectEditor.saving}
                     onClick={() =>
                       setConfirming({
@@ -1458,10 +1459,10 @@ export function Sidebar({
                   >
                     Remove local project
                   </button>
-                  <div className="editor-actions">
+                  <div className="editor-actions flex items-center gap-2">
                     <button
                       type="button"
-                      className="editor-cancel"
+                      className="editor-cancel min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                       disabled={projectEditor.saving}
                       onClick={closeProjectEditor}
                     >
@@ -1469,7 +1470,7 @@ export function Sidebar({
                     </button>
                     <button
                       type="submit"
-                      className="editor-save"
+                      className="editor-save min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium min-w-[67px] bg-accent text-accent-fg hover:not-disabled:opacity-[0.9]"
                       disabled={
                         projectEditor.saving ||
                         !projectEditor.name.trim() ||

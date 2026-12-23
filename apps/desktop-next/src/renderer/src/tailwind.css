@@ -18,11 +18,19 @@
   --color-subtle: var(--text-tertiary);
   --color-brand: var(--brand);
   --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-bubble: var(--bg-bubble);
+  --color-composer: var(--bg-composer);
+  --color-code: var(--bg-code);
+  --color-divider: var(--desktop-divider);
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warn: var(--warn);
   --font-sans: var(--font);
   --font-mono: var(--mono);
+  --text-ui: var(--desktop-ui-size);
+  --text-section-title: var(--desktop-section-title);
 }
 
 /* Typography plugin colors and metrics follow the desktop theme tokens.

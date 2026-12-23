@@ -85,7 +85,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
   return (
     <div className="settings-navigation">
       <label className="settings-search">
-        <span className="nav-glyph nav-search" aria-hidden="true" />
+        <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
         <input
           type="search"
           ref={searchInput}
@@ -102,7 +102,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
         {visible.filter(group => group.items.length > 0).map(group => (
           <section key={group.name} className="settings-navigation-group">
             <h2 className="settings-navigation-heading">{t(`settings.navigation.${group.name}`)}</h2>
-            <nav className="settings-category-list" aria-label={t(`settings.navigation.${group.name}`)}>
+            <nav className="settings-category-list grid grid-cols-[minmax(0,1fr)] gap-px" aria-label={t(`settings.navigation.${group.name}`)}>
               {group.items.map(id => {
                 const Icon = settingsIcons[id]
                 const title = t(`settings.categories.${id}`)
@@ -110,14 +110,14 @@ export function SettingsNavigation({ category, compact = false, onChange, search
                   <button
                     key={id}
                     type="button"
-                    className="nav-item"
+                    className="nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
                     aria-current={category === id ? 'page' : undefined}
                     ref={category === id ? currentRef : undefined}
                     aria-controls={category === id ? `settings-panel-${id}` : undefined}
                     onClick={() => onChange(id)}
                   >
                     <Icon size={16} strokeWidth={2} aria-hidden="true" />
-                    <span className="nav-label">{title}</span>
+                    <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{title}</span>
                   </button>
                 )
               })}

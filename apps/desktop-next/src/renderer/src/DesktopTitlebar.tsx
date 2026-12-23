@@ -16,10 +16,10 @@ export interface TitlebarNavigation {
 function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigation }) {
   const { t } = useTranslation()
   return (
-    <div className="titlebar-navigation" role="group" aria-label={t('nav.navigation')}>
+    <div className="titlebar-navigation flex flex-none items-center gap-px" role="group" aria-label={t('nav.navigation')}>
       <button
         type="button"
-        className="icon-btn titlebar-history-button"
+        className="icon-btn titlebar-history-button w-7 h-7"
         disabled={!navigation.canGoBack}
         onClick={navigation.onBack}
         aria-label={t('nav.back')}
@@ -28,7 +28,7 @@ function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigat
       </button>
       <button
         type="button"
-        className="icon-btn titlebar-history-button"
+        className="icon-btn titlebar-history-button w-7 h-7"
         disabled={!navigation.canGoForward}
         onClick={navigation.onForward}
         aria-label={t('nav.forward')}
@@ -57,7 +57,7 @@ export function SidebarTitlebar({ open, onClose, navigation }: {
     </button>
   )
   return (
-    <div className={`titlebar sidebar-titlebar${isMac ? ' with-traffic-lights' : ''}`}>
+    <div className={`titlebar sidebar-titlebar h-[var(--titlebar)] flex-none flex items-center gap-2 px-[13px] [-webkit-app-region:drag]${isMac ? ' with-traffic-lights' : ''}`}>
       {!isMac && toggle}
       {open && navigation && <TitlebarNavigationButtons navigation={navigation} />}
       {isMac && toggle}
@@ -155,7 +155,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
   }
 
   return (
-    <header className={`titlebar main-titlebar${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
+    <header className={`titlebar main-titlebar h-[var(--titlebar)] flex-none flex items-center gap-[10px] [-webkit-app-region:drag] pr-[14px] pl-[18px] border-b border-edge bg-[var(--workspace-bg)]${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
       {!sidebarOpen && (
         <button
           type="button"
@@ -167,13 +167,13 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
         </button>
       )}
       {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
-      <div className={`main-title${editing ? ' is-editing' : ''}`}
+      <div className={`main-title min-w-0 max-w-full flex items-center px-2 py-1 -mx-2 -my-1 rounded-lg text-[13px] font-semibold whitespace-nowrap${editing ? ' is-editing' : ''}`}
         role={pageHeading ? 'heading' : undefined} aria-level={pageHeading ? 1 : undefined}>
         {editing ? (
-          <span className="main-title-edit">
+          <span className="main-title-edit flex min-w-0 max-w-full items-center">
             <input
               ref={input}
-              className="main-title-input"
+              className="main-title-input w-auto min-w-[1ch] max-w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] [field-sizing:content]"
               aria-label={t('nav.chatName')}
               aria-invalid={failed || undefined}
               aria-busy={saving || undefined}
@@ -200,7 +200,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
             {failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
           </span>
         ) : onRename ? (
-          <button type="button" className="main-title-rename no-drag"
+          <button type="button" className="main-title-rename no-drag block flex-[0_1_auto] min-w-0 max-w-full p-0 overflow-hidden text-ellipsis whitespace-nowrap text-left [font:inherit] rounded-[5px] cursor-text select-text"
             aria-label={title}
             aria-keyshortcuts="F2"
             aria-description={t('nav.renameChat')}
@@ -215,7 +215,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
         ) : title}
       </div>
       {mode}
-      {actions && <div className="desktop-titlebar-actions">{actions}</div>}
+      {actions && <div className="desktop-titlebar-actions flex flex-none items-center gap-1 ms-auto">{actions}</div>}
     </header>
   )
 }

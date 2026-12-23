@@ -2806,10 +2806,10 @@ export function App() {
         tasks={tasksByProject}
         projects={projects}
         navigation={[
-          { label: t('nav.newChat'), icon: <span className="nav-glyph nav-plus" aria-hidden="true" />, action: () => leaveSettings(startTask) },
-          { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
-          { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
-          { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
+          { label: t('nav.newChat'), icon: <span className="nav-glyph nav-plus inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, action: () => leaveSettings(startTask) },
+          { label: t('nav.automations'), icon: <span className="nav-glyph nav-automations inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, action: () => leaveSettings(() => openPage('automations')) },
+          { label: t('nav.appsAndTools'), icon: <span className="nav-glyph nav-plugins inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, action: () => leaveSettings(() => openPage('capabilities')) },
+          { label: t('nav.knowledge'), icon: <span className="nav-glyph nav-library inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, action: () => leaveSettings(() => openPage('knowledge')) },
           { label: t('sessionHistory.nav'), keywords: 'cli codex claude history session 会话历史', icon: <Clock3 size={16} aria-hidden="true" />, action: () => leaveSettings(() => setSessionHistoryOpen(true)) },
           { label: t('attentionCenter.open'), keywords: 'attention inbox notification bell 通知 未读 待办', icon: <Bell size={16} aria-hidden="true" />, action: () => leaveSettings(() => setAttentionOpen(true)) },
           { label: t('nav.settings'), icon: <IconSettings size={16} aria-hidden="true" />, action: () => leaveSettings(() => openDesktopSettings(settingsCategory)) },

@@ -72,7 +72,7 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
           choice.action()
         }}>
         <header className="task-search">
-          <span className="nav-glyph nav-search" aria-hidden="true" />
+          <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
           <Combobox.Input maxLength={240} placeholder={label} aria-label={label}
             onKeyDownCapture={event => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation()
