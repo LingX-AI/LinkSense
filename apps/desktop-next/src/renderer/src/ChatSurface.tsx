@@ -23,11 +23,11 @@ export function ChatSurface({
   const { t } = useTranslation()
   return (
     <section
-      className={`chat-workspace${className ? ` ${className}` : ''}`}
+      className={`chat-workspace min-w-0 min-h-0 flex flex-col${className ? ` ${className}` : ''}`}
       aria-label={ariaLabel ?? t('chat.surfaceAria')}
     >
-      <div className={`chat-view${draft ? ' is-draft' : ''}`}>
-        <div className="chat-stage">{thread}</div>
+      <div className={`chat-view flex-1 min-h-0 flex flex-col${draft ? ' is-draft' : ''}`}>
+        <div className="chat-stage flex-1 min-h-0 flex relative">{thread}</div>
         {composer}
       </div>
     </section>

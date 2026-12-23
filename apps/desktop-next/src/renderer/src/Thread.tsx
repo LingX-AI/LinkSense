@@ -391,10 +391,10 @@ export function Thread({
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id
 
   return (
-    <div className="thread-shell">
+    <div className="thread-shell flex-1 min-h-0 relative">
       {visible && (onQuote || onSideChat) && <MessageSelection scroller={ref} onQuote={onQuote} onSideChat={onSideChat} />}
       <div
-        className={messages.length ? 'thread' : 'thread thread-empty'}
+        className={messages.length ? 'thread h-full overflow-y-auto overflow-x-hidden [container-type:inline-size] select-text overscroll-contain' : 'thread thread-empty h-full overflow-y-auto overflow-x-hidden [container-type:inline-size] select-text overscroll-contain flex items-center justify-center'}
         ref={ref}
         tabIndex={messages.length ? 0 : undefined}
         aria-busy={messages.some((message) => message.status === 'streaming') || compacting}
@@ -414,7 +414,7 @@ export function Thread({
         {messages.length === 0 && !footerContent && !goal ? (
           empty
         ) : (
-          <div className="thread-inner" ref={innerRef}>
+          <div className="thread-inner max-w-[var(--column)] mx-auto px-[var(--workspace-gutter)] pt-4 pb-[18px] flex flex-col gap-3.5" ref={innerRef}>
             {rows.map(({ index, gap }) => {
               const m = messages[index]
               return (
@@ -442,7 +442,7 @@ export function Thread({
                     <CompactionActivity active label={t('commands.compactPending')} />
                   )}
                   <div
-                    className="thread-message"
+                    className="thread-message min-w-0 px-1.5 -mx-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_120px]"
                     data-message-id={m.id}
                     data-thread-latest={index === messages.length - 1 ? '' : undefined}
                     ref={rememberNode}
@@ -501,7 +501,7 @@ export function Thread({
       {showJump && (
         <button
           type="button"
-          className="jump-latest"
+          className="jump-latest absolute z-[5] bottom-3 left-1/2 min-w-10 h-10 max-w-[calc(100%-32px)] px-[9px] gap-1.5 border border-edge rounded-3xl inline-flex items-center justify-center -translate-x-1/2 text-ink bg-elevated text-[13px] shadow-[var(--shadow)] animate-[jump-in_0.16s_ease-out]"
           aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
           onClick={jumpToTail}
         >
@@ -522,7 +522,7 @@ export function Thread({
         >
           <button
             type="button"
-            className="thread-nav-button"
+            className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.toTop')}
             onClick={() => jumpToMessage(0)}
           >
@@ -530,7 +530,7 @@ export function Thread({
           </button>
           <button
             type="button"
-            className="thread-nav-button"
+            className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.previousUserMessage')}
             disabled={previousUserIndex === null}
             onClick={() => { if (previousUserIndex !== null) jumpToMessage(previousUserIndex) }}
@@ -539,7 +539,7 @@ export function Thread({
           </button>
           <button
             type="button"
-            className="thread-nav-button"
+            className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.nextUserMessage')}
             disabled={nextUserIndex === null}
             onClick={() => { if (nextUserIndex !== null) jumpToMessage(nextUserIndex) }}
@@ -548,7 +548,7 @@ export function Thread({
           </button>
           <button
             type="button"
-            className="thread-nav-button"
+            className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.jumpLatestMessage')}
             onClick={jumpToTail}
           >

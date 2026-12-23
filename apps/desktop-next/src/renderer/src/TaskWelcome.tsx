@@ -15,9 +15,9 @@ export function TaskWelcome() {
   }, [])
   const greeting = t(`start.greetings.${period}`)
   return (
-    <div className="task-welcome">
-      <div className="task-welcome-heading">
-        <img className="task-welcome-logo" src={brandIcon} alt="" width={30} height={30} />
+    <div className="task-welcome px-[var(--workspace-gutter)] text-center">
+      <div className="task-welcome-heading flex min-w-0 items-center justify-center gap-[9px]">
+        <img className="task-welcome-logo flex-none block w-[30px] h-[30px] rounded-[9px]" src={brandIcon} alt="" width={30} height={30} />
         <h1>{greeting}</h1>
       </div>
     </div>

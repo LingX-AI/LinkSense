@@ -2517,7 +2517,7 @@ export function App() {
             )}
             <div
               ref={attachWorkspaceShell}
-              className={`workspace-shell${workbenchOpen ? ' has-workbench' : ''}${workspaceSplit.customWidth ? ' has-custom-workbench' : ''}`}
+              className={`workspace-shell flex-1 min-h-0 grid relative [--workspace-splitter-size:6px] grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]${workbenchOpen ? ' has-workbench' : ''}${workspaceSplit.customWidth ? ' has-custom-workbench' : ''}`}
               style={workspaceSplit.style}
             >
               <ChatSurface

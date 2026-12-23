@@ -171,17 +171,17 @@ function ResultFile({ name, fileName, size, onOpen }: {
   const format = fileName.match(/\.([a-z0-9]{1,12})$/iu)?.[1].toUpperCase()
   return (
     <button
-      className="artifact-chip"
+      className="artifact-chip min-w-0 min-h-[60px] flex items-center gap-[9px] py-1.5 pr-3 pl-2.5 border border-edge rounded-[13px] text-ink text-left"
       type="button"
       aria-label={name}
       onClick={onOpen}
     >
-      <span className="artifact-file-symbol">
+      <span className="artifact-file-symbol flex-none grid w-9 h-9 place-items-center">
         <PreviewFileIcon name={fileName} size={24} />
       </span>
-      <span className="artifact-file-body">
-        <span>{name}</span>
-        <small>{format ?? t('chat.message.artifact')}{size !== undefined && <> · {cloudFileSize(size)}</>}</small>
+      <span className="artifact-file-body flex-1 grid gap-0.5 min-w-0 text-[13px] font-medium leading-[19px]">
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
+        <small className="text-muted text-xs font-normal leading-[18px]">{format ?? t('chat.message.artifact')}{size !== undefined && <> · {cloudFileSize(size)}</>}</small>
       </span>
       <ChevronRightIcon size={16} />
     </button>
@@ -265,7 +265,7 @@ export function MessageItem({
             />
           ) : (
             <>
-              <div className="msg-user-stack flex flex-col items-end min-w-0 max-w-[min(82%,596px)] gap-2">
+              <div className="msg-user-stack flex flex-col items-end min-w-0 max-w-[min(82%,596px)] [@container(max-width:440px)]:max-w-[90%] gap-2">
                 {(message.selected_capabilities?.length || message.selected_knowledge_base_ids?.length) ? (
                   <div className="message-selected-resources" aria-label={t('chat.message.selectedResources')}>
                     {message.selected_capabilities?.map(capability => (
@@ -422,7 +422,7 @@ export function MessageItem({
           reviewScope={reviewScope} />}
         {visibleArtifacts.length > 0 && (
           <div
-            className="message-artifacts"
+            className="message-artifacts w-[min(100%,420px)] grid grid-cols-[minmax(0,1fr)] gap-2"
             aria-label={t('chat.message.filesCreatedChanged')}
           >
             {visibleArtifacts.map(({ key, kind, reference: artifact }) => {
@@ -445,7 +445,7 @@ export function MessageItem({
         )}
         {cloudArtifacts.length > 0 && (
           <div
-            className="message-artifacts"
+            className="message-artifacts w-[min(100%,420px)] grid grid-cols-[minmax(0,1fr)] gap-2"
             aria-label={t('chat.message.filesCreatedCloud')}
           >
             {cloudArtifacts.map(file => (
