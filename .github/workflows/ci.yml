@@ -313,7 +313,6 @@ jobs:
 
   world_postgres:
     name: Postgres World integration
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -343,6 +342,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build shared and Agent adapter packages
         run: pnpm --filter '@linksense/ai-adapter...' build
+      - name: Verify World deployment and backup contracts
+        run: node --test scripts/durable-world-deployment.test.mjs scripts/installer-backup.test.mjs
       - name: Run durable harness unit contracts
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
@@ -451,5 +452,5 @@ jobs:
           test "$PR_SHARDS" = "$shard_result"
           test "$DEPLOYMENT" = "$main_result"
           test "$INTEGRATION" = "$main_result"
-          test "$WORLD_POSTGRES" = "$main_result"
+          test "$WORLD_POSTGRES" = success
           test "$BUILD" = "$main_result"
