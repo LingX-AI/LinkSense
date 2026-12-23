@@ -5189,6 +5189,7 @@ export const zhCN = {
       teams: "Teams 登录",
       workspace_root: "工作区根目录",
       document_parsing: "知识库文档解析",
+      embedding_model: "知识库嵌入模型",
       knowledge_search_and_indexing: "知识库检索与索引",
       rerank: "知识库检索结果重排",
     },
@@ -5207,6 +5208,10 @@ export const zhCN = {
       available: "检查正常。",
       document_parsing_unavailable:
         "文档解析不可用，请检查 Docling Serve 配置和服务状态。",
+      embedding_model_not_configured:
+        "要创建和检索知识库，请在「模型设置」中选择嵌入模型。",
+      embedding_model_unavailable:
+        "嵌入模型不可用，请检查模型配置和服务状态。",
       knowledge_search_and_indexing_unavailable:
         "知识库检索与索引不可用，请检查 Elasticsearch、嵌入模型配置和服务状态。",
       embedding_dimension_mismatch:

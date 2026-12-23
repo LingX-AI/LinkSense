@@ -5578,6 +5578,7 @@ export const enUS = {
       teams: "Teams sign-in",
       workspace_root: "Workspace root",
       document_parsing: "Knowledge document parsing",
+      embedding_model: "Knowledge base embedding model",
       knowledge_search_and_indexing: "Knowledge search and indexing",
       rerank: "Knowledge result reranking",
     },
@@ -5600,6 +5601,10 @@ export const enUS = {
       available: "The check passed.",
       document_parsing_unavailable:
         "Document parsing is unavailable. Check the Docling Serve configuration and service.",
+      embedding_model_not_configured:
+        "To create and search knowledge bases, select an embedding model in Model settings.",
+      embedding_model_unavailable:
+        "The embedding model is unavailable. Check the model configuration and service status.",
       knowledge_search_and_indexing_unavailable:
         "Knowledge search and indexing are unavailable. Check Elasticsearch, the embedding model configuration, and their services.",
       embedding_dimension_mismatch:

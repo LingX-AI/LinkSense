@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Spinner } from "@/components/ui/spinner"
+import { knowledgeBaseQueryKeys } from "@/features/knowledge-bases/knowledge-base-api"
 
 export function KnowledgeModelSettingsForm({
   settings,
@@ -107,6 +108,12 @@ export function KnowledgeModelSettingsForm({
           queryKey: ["admin", "knowledge-model-settings"],
         }),
         queryClient.invalidateQueries({ queryKey: ["admin", "health"] }),
+        queryClient.invalidateQueries({
+          queryKey: knowledgeBaseQueryKeys.creationCapability(),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: knowledgeBaseQueryKeys.searchCapability(),
+        }),
       ])
     },
     onError: (nextError) => setError(getErrorMessage(nextError, t)),

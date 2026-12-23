@@ -5431,6 +5431,7 @@ function HealthContent({
     component.status === "healthy"
   const knowledgeCapabilityKeys = new Set([
     "document_parsing",
+    "embedding_model",
     "knowledge_search_and_indexing",
     "rerank",
   ])
@@ -5471,7 +5472,9 @@ function HealthContent({
       return t("health.reasons.read_write_failed")
     }
     if (component.status === "not_configured")
-      return t("health.reasons.not_configured")
+      return component.key === "embedding_model"
+        ? t("health.reasons.embedding_model_not_configured")
+        : t("health.reasons.not_configured")
     if (component.status === "not_observed")
       return t("health.reasons.not_observed")
     if (knowledgeCapabilityKeys.has(component.key) && !isAvailable(component)) {
