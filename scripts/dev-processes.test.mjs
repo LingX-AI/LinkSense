@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,8 +12,79 @@ import {
   parseDevelopmentComposeProcesses,
   removeDevelopmentProcessRegistry,
   stopDevelopmentApplications,
+  windowsHostProcessTag,
   writeDevelopmentProcessRegistry,
 } from "./dev-processes.mjs";
+
+if (process.platform === "win32") {
+  test("Windows can inspect and terminate a tagged host child through its native process registry", async (context) => {
+    const root = mkdtempSync(join(tmpdir(), "linksense host "));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const registry = createDevelopmentProcessRegistry(root, "native");
+    const workspace = "@linksense/api";
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      argv0: windowsHostProcessTag(registry, workspace), cwd: root,
+    });
+    context.after(() => child.kill());
+    await once(child, "spawn");
+    registry.processes.push({ workspace, processGroupId: child.pid });
+    writeDevelopmentProcessRegistry(root, registry);
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+    assert.deepEqual((await stopDevelopmentApplications(root)).stoppedServices, ["API"]);
+    await exited;
+  });
+}
+
+test("Windows cleanup stops only registered process trees for the same repository, session and service", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "linksense host "));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const registry = createDevelopmentProcessRegistry(root, "session-current");
+  const workspace = "@linksense/web";
+  const tag = windowsHostProcessTag(registry, workspace);
+  const commands = [
+    `${tag} pnpm.cjs --filter ${workspace} exec vite`,
+    `${windowsHostProcessTag({ ...registry, repositoryRoot: join(root, "other") }, workspace)} pnpm.cjs`,
+    `${windowsHostProcessTag({ ...registry, sessionId: "other" }, workspace)} pnpm.cjs`,
+    `${windowsHostProcessTag(registry, "@linksense/api")} pnpm.cjs`,
+    "node.exe another-project.js",
+  ];
+  const killed = [];
+  const options = {
+    platform: "win32",
+    spawnSync(file, args) {
+      if (file.endsWith("powershell.exe")) {
+        const pid = Number(/ProcessId = (\d+)/u.exec(args.at(-1))[1]);
+        assert.ok(pid >= 101 && pid < 101 + commands.length);
+        return { status: 0, stdout: commands[pid - 101] };
+      }
+      assert.ok(file.endsWith("taskkill.exe"));
+      killed.push(args);
+      return { status: 0 };
+    },
+  };
+  assert.deepEqual((await stopDevelopmentApplications(root, options)).stoppedServices, []);
+  for (const processGroupId of [101, 102, 103, 104, 105, process.pid, -1, "201; exit"]) {
+    registry.processes.push({ workspace, processGroupId });
+  }
+  writeDevelopmentProcessRegistry(root, registry);
+  const result = await stopDevelopmentApplications(root, options);
+  assert.deepEqual(result.stoppedServices, ["Web"]);
+  assert.deepEqual(killed, [["/pid", "101", "/t", "/f"]]);
+  assert.equal(existsSync(developmentProcessRegistryPath(root)), false);
+});
+
+test("Windows cleanup keeps the registry on failed ownership inspection", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "linksense host "));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const registry = createDevelopmentProcessRegistry(root, "active");
+  registry.processes.push({ workspace: "@linksense/api", processGroupId: 101 });
+  writeDevelopmentProcessRegistry(root, registry);
+  await assert.rejects(stopDevelopmentApplications(root, {
+    platform: "win32",
+    spawnSync: () => ({ status: 1 }),
+  }), /inspect/iu);
+  assert.ok(existsSync(developmentProcessRegistryPath(root)));
+});
 
 test("Compose discovery reads working directories only for development Watch and log candidates", () => {
   const reads = [];

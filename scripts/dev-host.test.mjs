@@ -5,13 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseEnv } from "node:util";
+import { windowsGitBash } from "../packages/shared/src/windows-host.ts";
 
 import {
   assertHostDependencyEndpoints,
   assertHostDshNodeVersion,
   buildHostDevelopmentEnvironment,
   hostDevelopmentCommands,
+  hostPnpmCommand,
   hostPreparationCommands,
+  loadHostEnvironment,
   readDshInstallState,
   waitForHostDevelopmentApplicationReadiness,
 } from "./dev-host.mjs";
@@ -57,15 +60,58 @@ test("host development exposes cleanup as a recovery command", async () => {
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
   );
 
-  assert.equal(
-    packageJson.scripts["dev:host"],
-    "LINKSENSE_ENV_FILE=.env.host node scripts/dev-host.mjs",
-  );
+  assert.equal(packageJson.scripts["dev:host"], "node scripts/dev-host.mjs");
   assert.equal(
     packageJson.scripts["dev:host:cleanup"],
     "node scripts/dev-host.mjs --cleanup",
   );
   assert.equal(packageJson.scripts["dev:host:stop"], undefined);
+});
+
+test("host startup reads only .env.host or the explicit override", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "linksense host "));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, ".env"), "MODE=docker");
+  assert.throws(() => loadHostEnvironment(root, {}), /\.env\.host/u);
+  await writeFile(join(root, ".env.host"), "MODE=host");
+  await writeFile(join(root, ".env.other"), "MODE=other");
+  assert.equal(loadHostEnvironment(root, {}).MODE, "host");
+  assert.equal(loadHostEnvironment(root, { LINKSENSE_ENV_FILE: ".env.other" }).MODE, "other");
+});
+
+test("Windows Host locates Git Bash under Program Files or next to git.exe and ignores WSL", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "linksense Git "));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const cmd = join(root, "Git", "cmd");
+  const tools = join(root, "Git", "usr", "bin");
+  await mkdir(cmd, { recursive: true });
+  await mkdir(tools, { recursive: true });
+  await writeFile(join(root, "bash.exe"), "");
+  await writeFile(join(cmd, "git.exe"), "");
+  assert.throws(() => windowsGitBash({ PATH: root }), /Git for Windows/u);
+  const bash = join(tools, "bash.exe");
+  await writeFile(bash, "");
+  assert.equal(windowsGitBash({ ProgramFiles: root }), bash);
+  assert.equal(windowsGitBash({ PATH: cmd }), bash);
+});
+
+test("Windows host pnpm uses the active CLI and handles command shims without shell injection", () => {
+  const cli = "C:\\Program Files\\corepack\\pnpm.cjs";
+  const native = "C:\\Program Files\\pnpm\\pnpm.exe";
+  const { args } = hostDevelopmentCommands(buildHostDevelopmentEnvironment(dependencies)).at(-1);
+  assert.deepEqual(hostPnpmCommand(args, "win32", cli), [process.execPath, [cli, ...args]]);
+  assert.deepEqual(hostPnpmCommand(args, "win32", native), [native, args]);
+  assert.deepEqual(hostPnpmCommand(args, "linux", cli), ["pnpm", args]);
+  for (const command of [...hostPreparationCommands(), ["install", "--prod", "--frozen-lockfile"], args]) {
+    assert.deepEqual(hostPnpmCommand(command, "win32", "pnpm.cmd"), [
+      process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "pnpm", ...command],
+    ]);
+  }
+  for (const invalid of ["localhost&echo", "%PATH%", "127.0.0.1\nexit"]) {
+    for (const entry of [cli, native, ""]) {
+      assert.throws(() => hostPnpmCommand(["--host", invalid], "win32", entry), /unsafe/iu);
+    }
+  }
 });
 
 test("the tracked host template is a valid minimal Core configuration", async () => {
@@ -98,6 +144,7 @@ test("the tracked host template is a valid minimal Core configuration", async ()
 });
 
 test("host development selects the non-isolated provider and preserves the configured Web port", () => {
+  const root = join(tmpdir(), "linksense host");
   const environment = buildHostDevelopmentEnvironment(
     {
       ...dependencies,
@@ -107,7 +154,7 @@ test("host development selects the non-isolated provider and preserves the confi
       LINKSENSE_DEV_RUNNER_PORT: "4110",
       LINKSENSE_USER_DATA_ROOT: "${PWD}/.data/host-users",
     },
-    "/tmp/linksense",
+    root,
   );
 
   assert.equal(environment.NODE_ENV, "development");
@@ -120,7 +167,7 @@ test("host development selects the non-isolated provider and preserves the confi
   assert.equal(environment.LINKSENSE_DEV_WEB_PORT, "5273");
   assert.equal(
     environment.LINKSENSE_USER_DATA_ROOT,
-    "/tmp/linksense/.data/host-users",
+    join(root, ".data/host-users"),
   );
   assert.equal(environment.LINKSENSE_USER_DATA_VOLUME, undefined);
 });
@@ -135,14 +182,15 @@ test("host development checks the DeepSeek Harness Node engine before preparing 
 });
 
 test("host development keeps the DSH runtime inside the user data root", () => {
+  const root = join(tmpdir(), "linksense host");
   const environment = buildHostDevelopmentEnvironment({
     ...dependencies,
     LINKSENSE_USER_DATA_ROOT: "${PWD}/.data/host-users",
-  }, "/tmp/linksense");
+  }, root);
 
   assert.equal(
     environment.LINKSENSE_DSH_BOOTSTRAP_DIR,
-    "/tmp/linksense/.data/host-users/.dsh-runtime",
+    join(root, ".data/host-users/.dsh-runtime"),
   );
 });
 
@@ -241,14 +289,18 @@ for (const workspace of ["api", "runner"]) {
         'process.stdout.write("browser-extension-built\\n");\n',
       );
     }
-    const result = spawnSync("/bin/sh", [
-      "-c",
-      'tsx() { printf "%s\\n" "$@"; }\n' + packageJson.scripts.dev,
-    ], { cwd: appDirectory, encoding: "utf8", timeout: 5_000 });
+    const options = { cwd: appDirectory, encoding: "utf8", timeout: 5_000 };
+    const windows = process.platform === "win32";
+    if (windows) {
+      await writeFile(join(appDirectory, "tsx.cmd"), "@node -e \"console.log(process.argv.slice(1).join('\\n'))\" -- %*\r\n");
+    }
+    const result = windows
+      ? spawnSync("cmd.exe", ["/d", "/s", "/c", `"${packageJson.scripts.dev}"`], { ...options, windowsVerbatimArguments: true })
+      : spawnSync("/bin/sh", ["-c", 'tsx() { printf "%s\\n" "$@"; }\n' + packageJson.scripts.dev], options);
 
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.stdout.trimEnd().split("\n"), [
+    assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/u), [
       ...(workspace === "api" ? ["browser-extension-built"] : []),
       "watch", "--include", "../../packages/shared/src/**/*.ts", "src/index.ts",
     ]);

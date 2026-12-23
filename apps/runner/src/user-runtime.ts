@@ -180,7 +180,7 @@ export async function initializeUserRuntime(
     await runCommand(
       options.pythonCommand ??
         basePythonCommand(options.basePythonSitePackages) ??
-        "python3",
+        (process.platform === "win32" ? "python" : "python3"),
       [
         "-m",
         "venv",
@@ -213,7 +213,7 @@ export async function initializeUserRuntime(
     paths,
     environment: userRuntimeEnvironment(
       paths,
-      process.env.PATH ?? "/usr/bin:/bin",
+      process.env.PATH ?? (process.platform === "win32" ? "" : "/usr/bin:/bin"),
       options.baseNodeProject,
       options.nodeRegisterHook,
       options.basePythonSitePackages,
@@ -254,14 +254,14 @@ export function userRuntimeEnvironment(
   return {
     PATH: [
       runtimeToolBin,
-      path.join(paths.pythonEnvironment, "bin"),
+      path.join(paths.pythonEnvironment, process.platform === "win32" ? "Scripts" : "bin"),
       paths.nodeBin,
       path.join(paths.pnpmHome, "bin"),
       paths.pnpmHome,
       ...(baseNodeProject
         ? [path.join(baseNodeProject, "node_modules", ".bin")]
         : []),
-      basePath,
+      ...(basePath ? [basePath] : []),
     ].join(path.delimiter),
     ...(bashEnvironmentFile ? { BASH_ENV: bashEnvironmentFile } : {}),
     VIRTUAL_ENV: paths.pythonEnvironment,
@@ -277,6 +277,7 @@ export function userRuntimeEnvironment(
     COREPACK_HOME: paths.corepackHome,
     XDG_CACHE_HOME: paths.cacheRoot,
     TMPDIR: paths.temporaryRoot,
+    ...(process.platform === "win32" ? { TMP: paths.temporaryRoot, TEMP: paths.temporaryRoot } : {}),
     LINKSENSE_RUNTIME_TOOL_BIN: runtimeToolBin,
     LINKSENSE_PYTHON_PACKAGE_INDEX_URL: pythonPackageIndexUrl,
     LINKSENSE_NODE_PACKAGE_REGISTRY_URL: nodePackageRegistryUrl,
@@ -362,7 +363,7 @@ async function assertRuntimeTools(
       if (!info?.isFile() || info.isSymbolicLink()) {
         throw new Error("managed runtime tool is unavailable")
       }
-      await access(candidate, constants.X_OK).catch(() => {
+      await access(candidate, process.platform === "win32" ? constants.R_OK : constants.X_OK).catch(() => {
         throw new Error("managed runtime tool is not executable")
       })
     }),
@@ -387,6 +388,7 @@ function runtimeCommandEnvironment(
   const keys = [
     "PATH",
     "TMPDIR",
+    ...(process.platform === "win32" ? ["SystemRoot", "TMP", "TEMP"] : []),
     "LANG",
     "LC_ALL",
     "SSL_CERT_FILE",

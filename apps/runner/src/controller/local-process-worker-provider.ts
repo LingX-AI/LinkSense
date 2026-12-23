@@ -1,4 +1,5 @@
-import { runtimeEnvironmentPath } from "@linksense/shared"
+import { isWindowsHostDevelopment, runtimeEnvironmentPath } from "@linksense/shared"
+import { killWindowsProcessTree } from "@linksense/shared/windows-host"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
@@ -23,7 +24,7 @@ import type {
   WorkerInstance,
   WorkerOwnerPaths,
   WorkerProvider,
-  PosixWorkerProviderCapabilities,
+  WorkerProviderCapabilities,
 } from "./worker-provider.js"
 import { isNodeError } from "./worker-provider-utils.js"
 import {
@@ -33,6 +34,8 @@ import {
 } from "./local-process-runtime-tools.js"
 
 export interface LocalWorkerProcess {
+  connected?: boolean
+  disconnect?(): void
   exitCode: number | null
   pid?: number | undefined
   signalCode: NodeJS.Signals | null
@@ -70,7 +73,7 @@ type ManagedLocalProcess = {
 
 export class LocalProcessWorkerProvider implements WorkerProvider {
   readonly kind = "local-process" as const
-  readonly capabilities: PosixWorkerProviderCapabilities
+  readonly capabilities: WorkerProviderCapabilities
 
   private readonly preparedPaths = new Map<string, WorkerOwnerPaths>()
   private readonly processes = new Map<string, ManagedLocalProcess>()
@@ -82,9 +85,7 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
   private readonly spawnWorker: NonNullable<
     LocalProcessWorkerProviderOptions["spawnWorker"]
   >
-  private readonly terminateWorker: NonNullable<
-    LocalProcessWorkerProviderOptions["terminateWorker"]
-  >
+  private readonly terminateWorker: LocalProcessWorkerProviderOptions["terminateWorker"]
   private readonly runtimeToolRoot: string
   private runtimeToolBin: string | undefined
 
@@ -98,7 +99,7 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
     this.capabilities = {
       isolation: "none",
       persistentWorkers: false,
-      workspaceIdentity: {
+      workspaceIdentity: isWindowsHostDevelopment() ? null : {
         apiUid: uid ?? -1,
         taskUid: uid ?? -1,
         sharedGid: gid ?? -1,
@@ -108,7 +109,7 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
     this.processEnvironment = options.processEnvironment ?? process.env
     this.runnerEntry = options.runnerEntry ?? resolveRunnerEntry(import.meta.url)
     this.spawnWorker = options.spawnWorker ?? spawnLocalWorker
-    this.terminateWorker = options.terminateWorker ?? terminateLocalWorker
+    this.terminateWorker = options.terminateWorker
     this.runtimeToolRoot = path.join(
       config.LINKSENSE_USER_DATA_ROOT,
       ".local-process-runtime-tools",
@@ -125,10 +126,8 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
         "local-process workers are restricted to explicit development configuration",
       )
     }
-    if (
-      this.capabilities.workspaceIdentity.apiUid < 1 ||
-      this.capabilities.workspaceIdentity.sharedGid < 1
-    ) {
+    const identity = this.capabilities.workspaceIdentity
+    if (identity && (identity.apiUid < 1 || identity.sharedGid < 1)) {
       throw new Error("local-process workers require a POSIX user identity")
     }
     await mkdir(this.config.LINKSENSE_USER_DATA_ROOT, {
@@ -190,7 +189,7 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
       [...process.execArgv, this.runnerEntry],
       {
         cwd: repositoryRoot(import.meta.url),
-        detached: true,
+        detached: process.platform !== "win32",
         env: localWorkerEnvironment(
           this.config,
           input.ownerId,
@@ -281,7 +280,9 @@ export class LocalProcessWorkerProvider implements WorkerProvider {
   private async releaseOnce(worker: WorkerInstance): Promise<void> {
     const managed = this.processes.get(worker.id)
     if (!managed) return
-    await this.terminateWorker(managed.processGroupId)
+    if (this.terminateWorker) await this.terminateWorker(managed.processGroupId)
+    else if (process.platform === "win32") await terminateWindowsWorker(managed.child)
+    else await terminateLocalWorker(managed.processGroupId)
     managed.worker.state = "stopped"
     this.processes.delete(worker.id)
   }
@@ -323,11 +324,15 @@ function prepareManagedAgentsLink(paths: WorkerOwnerPaths): void {
     }
     rmdirSync(paths.homeAgentsMountpoint)
   }
-  symlinkSync(
-    path.relative(path.dirname(paths.homeAgentsMountpoint), paths.managedAgents),
-    paths.homeAgentsMountpoint,
-    "dir",
-  )
+  if (process.platform === "win32") {
+    symlinkSync(paths.managedAgents, paths.homeAgentsMountpoint, "junction")
+  } else {
+    symlinkSync(
+      path.relative(path.dirname(paths.homeAgentsMountpoint), paths.managedAgents),
+      paths.homeAgentsMountpoint,
+      "dir",
+    )
+  }
 }
 
 function localWorkerEnvironment(
@@ -350,12 +355,16 @@ function localWorkerEnvironment(
       "HTTPS_PROXY",
       "NO_PROXY",
       "NODE_OPTIONS",
+      ...(process.platform === "win32"
+        ? ["SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles"]
+        : []),
     ].flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]])),
   )
   return {
     ...environment,
     NODE_ENV: "development",
     HOME: paths.home,
+    ...(process.platform === "win32" ? { USERPROFILE: paths.home } : {}),
     CODEX_HOME: path.join(paths.control, "supervisor-codex"),
     CODEX_BIN: config.CODEX_BIN,
     LINKSENSE_RUNNER_MODE: "worker",
@@ -460,6 +469,17 @@ async function allocateLoopbackPort(): Promise<number> {
       })
     })
   })
+}
+
+async function terminateWindowsWorker(child: LocalWorkerProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  // The worker's disconnect handler uses the same graceful shutdown as SIGTERM.
+  if (child.connected) child.disconnect?.()
+  const deadline = Date.now() + 5_000
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+  }
+  killWindowsProcessTree(child)
 }
 
 async function terminateLocalWorker(processGroupId: number): Promise<void> {

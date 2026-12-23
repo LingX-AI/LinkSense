@@ -10,8 +10,9 @@ import {
   type Server,
 } from "node:http";
 import { constants } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, resolve, win32 } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { killWindowsProcessTree, windowsGitBash } from "@linksense/shared/windows-host";
 
 import type {
   HarnessV2NetworkSandboxSession,
@@ -43,6 +44,16 @@ type WorkspaceSandboxOptions = {
 };
 
 const maxCommandOutputBytes = 1024 * 1024;
+
+// Harness uses POSIX paths even when Node and the local filesystem use drive letters.
+export function gitBashPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^([a-z]):\//iu, (_, drive: string) => "/" + drive.toLowerCase() + "/");
+}
+
+export function nativeWindowsPath(path: string): string {
+  const drive = /^\/([a-z])(?:\/|$)/iu.exec(path)?.[1];
+  return drive ? win32.join(drive.toUpperCase() + ":\\", path.slice(3)) : path;
+}
 
 // Drain the pipe while retaining a byte tail for Pi's own tool output truncation.
 async function readCommandOutput(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -96,6 +107,7 @@ export function createWorkspaceSandbox(
   options: WorkspaceSandboxOptions = {},
 ): WorkspaceSandboxSession {
   const root = resolve(workspace);
+  const windows = process.platform === "win32";
   const requestTransformations: HarnessV2RequestTransformation[] = [];
   const gateway = options.modelGatewayBaseUrl ? new URL(options.modelGatewayBaseUrl) : undefined;
   if (gateway && (gateway.protocol !== "http:" || gateway.hostname !== "127.0.0.1" ||
@@ -107,6 +119,7 @@ export function createWorkspaceSandbox(
 
   const resolvePath = (target: string): string => {
     if (target.includes("\0")) throw new Error("path contains a NUL byte");
+    if (windows) target = nativeWindowsPath(target);
     return isAbsolute(target) ? resolve(target) : resolve(root, target);
   };
   const isMissing = (error: unknown): boolean =>
@@ -225,22 +238,30 @@ export function createWorkspaceSandbox(
 
   const startCommand = (input: ProcessOptions): Experimental_WritableSandboxProcess => {
     input.abortSignal?.throwIfAborted();
-    const child = spawn("/bin/bash", ["-c", input.command], {
+    const shell = windows ? windowsGitBash() : "/bin/bash";
+    const env: NodeJS.ProcessEnv = {
+      ...(options.inheritProcessEnvironment === false ? {} : process.env),
+      ...options.processEnvironment,
+      ...options.toolEnvironment,
+      ...(input.env ?? {}),
+    };
+    if (windows) {
+      if (env.HOME) env.HOME = gitBashPath(env.HOME);
+      env.PATH = [dirname(shell), env.PATH].filter(Boolean).join(delimiter);
+    }
+    const child = spawn(shell, ["-c", input.command], {
       cwd: input.workingDirectory ? resolvePath(input.workingDirectory) : root,
-      env: {
-        ...(options.inheritProcessEnvironment === false ? {} : process.env),
-        ...options.processEnvironment,
-        ...options.toolEnvironment,
-        ...(input.env ?? {}),
-      },
-      detached: true,
+      env,
+      detached: !windows,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let closed = false;
     const killGroup = (): void => {
       if (closed || child.pid === undefined) return;
       try {
-        process.kill(-child.pid, "SIGKILL");
+        if (windows) killWindowsProcessTree(child);
+        else process.kill(-child.pid, "SIGKILL");
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
@@ -278,7 +299,7 @@ export function createWorkspaceSandbox(
   const sandbox: WorkspaceSandboxSession = {
     id,
     description,
-    defaultWorkingDirectory: root,
+    defaultWorkingDirectory: windows ? gitBashPath(root) : root,
     ports: [],
     async getPortEndpoint() {
       throw new Error("Local workspace sandbox does not expose ports");

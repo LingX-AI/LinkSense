@@ -21,7 +21,7 @@ import {
   type LinkSenseRunnerEvent,
 } from "../codex/event-mapper.js";
 import { WorkspaceManager } from "./workspace-manager.js";
-import { readPrivateRegularFile, resolveChildPath, writeSharedRegularFileAtomically } from "./filesystem.js";
+import { readPrivateRegularFile, resolveChildPath, syncDirectory, writeSharedRegularFileAtomically } from "./filesystem.js";
 
 const outboxFilePattern = /^(\d{16})-([0-9a-f-]{36})\.json$/iu;
 const maxHarnessTerminalReceiptBytes = 32;
@@ -383,15 +383,6 @@ export class RunnerEventOutboxStore {
         this.appendLocks.delete(conversationId);
       }
     }
-  }
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
   }
 }
 

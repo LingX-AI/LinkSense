@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { z } from "zod"
 import { aiHarnessKindSchema } from "@linksense/shared"
 
-import { resolveChildPath } from "./workspace/filesystem.js"
+import { resolveChildPath, syncDirectory } from "./workspace/filesystem.js"
 import type { WorkspaceManager } from "./workspace/workspace-manager.js"
 
 const uuid = z.uuid()
@@ -293,15 +293,6 @@ async function writeExclusiveDurable(path: string, contents: string): Promise<vo
   const handle = await open(path, "wx", 0o600)
   try {
     await handle.writeFile(contents, "utf8")
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-}
-
-async function syncDirectory(path: string): Promise<void> {
-  const handle = await open(path, "r")
-  try {
     await handle.sync()
   } finally {
     await handle.close()

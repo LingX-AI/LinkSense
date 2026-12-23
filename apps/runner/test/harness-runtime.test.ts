@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
   type HarnessChildOutput,
 } from "../src/harness/protocol.js";
 import { readHarnessCheckpoint } from "../src/harness/checkpoint.js";
+import { readPrivateRegularFile } from "../src/workspace/filesystem.js";
 import { coreToolTokenMatches, type CoreToolTokens } from "../src/core-tool-authorization.js";
 import {
   ConversationRuntimeActiveError,
@@ -35,6 +36,34 @@ const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
   vi.useRealTimers();
+});
+
+it("reads Windows host checkpoints and receipts only through regular, unlinked files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linksense-checkpoint-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "checkpoint");
+  const checkpoint = { projectionTurnId: randomUUID(), resumeFrom: {
+    type: "resume-session", harnessId: "codex", specificationVersion: "harness-v2", data: {},
+  } };
+  const text = JSON.stringify(checkpoint);
+  await writeFile(file, text);
+  await chmod(file, 0o666);
+  vi.stubGlobal("process", Object.create(process, {
+    platform: { value: "win32" },
+    env: { value: { ...process.env, NODE_ENV: "development", LINKSENSE_WORKER_PROVIDER: "local-process" } },
+  }));
+  try {
+    await expect(readHarnessCheckpoint(file)).resolves.toMatchObject({ checkpoint });
+    await expect(readPrivateRegularFile(file, 512)).resolves.toBe(text);
+    await expect(readPrivateRegularFile(file, 10)).rejects.toThrow();
+    await link(file, join(root, "alias"));
+    await expect(readHarnessCheckpoint(file)).rejects.toThrow();
+    await expect(readPrivateRegularFile(file, 512)).rejects.toThrow();
+    await symlink(root, join(root, "directory-link"), "junction");
+    await expect(readPrivateRegularFile(join(root, "directory-link", "checkpoint"), 512)).rejects.toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([
@@ -129,7 +158,7 @@ it("keeps the probe home until a timed-out child is confirmed closed", async () 
   await expect(stat(child.home)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it.each(["pi", "claude"] as const)("opens and destroys a real %s session without prompting the model", { timeout: 60_000 }, async harness => {
+it.each(["codex", "pi", "claude"] as const)("opens and destroys a real %s session without prompting the model", { timeout: 60_000 }, async harness => {
   // The loopback placeholder has no provider; any prompt or inference attempt would fail.
   const runtime = await createProbeRuntime(harness);
   await expect(runtime.probeStartup()).resolves.toBeUndefined();

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -8,7 +9,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { stopWindowsProcessTree, windowsSystemDirectory } from "../packages/shared/src/windows-host.ts";
+
+export { stopWindowsProcessTree };
 
 const registryVersion = 1;
 const defaultGracePeriodMilliseconds = 2_000;
@@ -343,13 +347,37 @@ function signalCandidate(processInspector, candidate, signal, warnings) {
   }
 }
 
-export async function stopDevelopmentApplications(rootDirectory, options = {}) {
-  if (process.platform === "win32" && !options.processInspector) {
-    throw new Error(
-      "pnpm dev:stop currently requires macOS or Linux process-group support.",
-    );
-  }
+// argv[0] survives in Win32_Process.CommandLine even if pnpm runs outside the checkout.
+export function windowsHostProcessTag({ repositoryRoot, sessionId }, workspace) {
+  return `linksense-host-${hash("sha256", JSON.stringify([repositoryRoot, sessionId, workspace]))}`;
+}
 
+function stopWindowsApplications(registry, serviceByWorkspace, warnings, run = spawnSync) {
+  const stoppedServices = [];
+  for (const entry of registry?.processes ?? []) {
+    const service = serviceByWorkspace.get(entry?.workspace);
+    const pid = entry?.processGroupId;
+    if (!service?.port || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue;
+    const inspection = run(
+      join(windowsSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command",
+        `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop).CommandLine`],
+      { encoding: "utf8", windowsHide: true, timeout: 5_000 },
+    );
+    if (inspection.error) throw inspection.error;
+    if (inspection.status !== 0) throw new Error(`Unable to inspect Windows process ${pid}`);
+    const expected = windowsHostProcessTag(registry, service.workspace);
+    if (!inspection.stdout.startsWith(`${expected} `)) {
+      warnings.push(`Ignored stale Windows development process ${pid}.`);
+      continue;
+    }
+    if (stopWindowsProcessTree(pid, run)) stoppedServices.push(service.label);
+  }
+  if (registry) removeDevelopmentProcessRegistry(registry.repositoryRoot, registry.sessionId);
+  return { stoppedServices, forcedServices: stoppedServices, warnings };
+}
+
+export async function stopDevelopmentApplications(rootDirectory, options = {}) {
   const repositoryRoot = resolve(rootDirectory);
   const services = servicesFor(repositoryRoot);
   const serviceByWorkspace = new Map(
@@ -369,6 +397,9 @@ export async function stopDevelopmentApplications(rootDirectory, options = {}) {
   const candidates = new Map();
   const registryResult = readDevelopmentProcessRegistry(repositoryRoot);
   if (registryResult.warning) warnings.push(registryResult.warning);
+  if ((options.platform ?? process.platform) === "win32" && !options.processInspector) {
+    return stopWindowsApplications(registryResult.registry, serviceByWorkspace, warnings, options.spawnSync);
+  }
 
   for (const processEntry of registryResult.registry?.processes ?? []) {
     const service = serviceByWorkspace.get(processEntry.workspace);

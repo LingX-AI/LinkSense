@@ -8,6 +8,7 @@ import {
   capabilitySnapshotIdSchema,
   capabilitySnapshotManifest,
   capabilitySnapshotSchema,
+  isWindowsHostDevelopment,
   type CapabilitySnapshot,
 } from "@linksense/shared"
 
@@ -90,7 +91,7 @@ export class CapabilitySnapshotStore {
     if (projection?.isSymbolicLink()) {
       const target = await readlink(this.projection)
       const id = path.basename(target)
-      if (target !== `${capabilitySnapshotDirectory}/${id}` || !capabilitySnapshotIdSchema.safeParse(id).success) throw new Error("snapshot projection is invalid")
+      if (!capabilitySnapshotIdSchema.safeParse(id).success || target !== capabilityLinkTarget(path.dirname(this.root), `${capabilitySnapshotDirectory}/${id}`)) throw new Error("snapshot projection is invalid")
       referenced.add(id)
     }
     const candidates: Array<{ id: string; time: number }> = []
@@ -144,12 +145,23 @@ async function ensureDirectory(target: string, mode: number): Promise<void> {
   assertDirectory(await lstat(target), mode)
 }
 
+export function capabilityLinkTarget(agents: string, relativeTarget: string): string {
+  return isWindowsHostDevelopment() ? path.join(agents, relativeTarget) : relativeTarget
+}
+
+export function hasSnapshotPermissions(info: Stats, mode?: number): boolean {
+  return isWindowsHostDevelopment() || (
+    info.uid === process.getuid?.() && info.gid === process.getgid?.() &&
+    (mode === undefined || (info.mode & 0o7777) === mode)
+  )
+}
+
 function assertDirectory(info: Stats, mode: number): void {
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.gid !== process.getgid?.() || (info.mode & 0o7777) !== mode) throw new Error("snapshot directory boundary is invalid")
+  if (!info.isDirectory() || info.isSymbolicLink() || !hasSnapshotPermissions(info, mode)) throw new Error("snapshot directory boundary is invalid")
 }
 
 function assertRegularFile(info: Stats, mode: number): void {
-  if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.gid !== process.getgid?.() || (info.mode & 0o7777) !== mode) throw new Error("snapshot file boundary is invalid")
+  if (!info.isFile() || info.isSymbolicLink() || !hasSnapshotPermissions(info, mode)) throw new Error("snapshot file boundary is invalid")
 }
 
 async function maybeStat(target: string): Promise<Stats | null> {
@@ -159,7 +171,8 @@ async function maybeStat(target: string): Promise<Stats | null> {
   })
 }
 
-async function syncDirectory(target: string): Promise<void> {
+export async function syncDirectory(target: string): Promise<void> {
+  if (isWindowsHostDevelopment()) return
   const file = await open(target, "r")
   try { await file.sync() } finally { await file.close() }
 }

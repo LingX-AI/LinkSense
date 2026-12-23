@@ -286,6 +286,37 @@ describe("persistent user runtime", () => {
     )
   })
 
+  it("bootstraps and reuses the Windows host venv with readable command launchers", async ({ onTestFinished }) => {
+    const root = await temporaryRoot()
+    const runtimeToolBin = path.join(root, "host tools")
+    const tool = "linksense-plugin-stdio.cmd"
+    await mkdir(runtimeToolBin)
+    await writeFile(path.join(runtimeToolBin, tool), "@echo off\r\n", { mode: 0o700 })
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const runCommand = vi.fn(async (_command: string, args: string[]) => {
+      if (await emulateUserNodePackageCommand(args)) return
+      const environment = args.at(-1)!
+      await mkdir(path.join(environment, "Scripts"), { recursive: true })
+      await writeFile(path.join(environment, "pyvenv.cfg"), "home = C:\\Python\n")
+    })
+    const options = { runtimeToolBin, requiredRuntimeTools: [tool], runCommand }
+    const { paths, environment } = await initializeUserRuntime(root, options)
+    await chmod(path.join(runtimeToolBin, tool), 0o600)
+    await initializeUserRuntime(root, options)
+    expect(runCommand.mock.calls.filter(([, args]) => args[0] === "-m")).toEqual([
+      ["python", ["-m", "venv", paths.pythonEnvironment]],
+    ])
+    expect(environment.PATH?.split(path.delimiter).slice(0, 2)).toEqual([
+      runtimeToolBin, path.join(paths.pythonEnvironment, "Scripts"),
+    ])
+    expect(environment).toMatchObject({ TEMP: paths.temporaryRoot, TMP: paths.temporaryRoot })
+    const windows = { SystemRoot: "C:\\Windows", TEMP: root, TMP: root }
+    expect(runtimeCommandEnvironmentForTesting({
+      ...windows, LINKSENSE_RUNNER_SHARED_SECRET: "test",
+    })).toEqual(windows)
+  })
+
   it("rejects writable and symbolic-link managed Bash bootstrap files", async () => {
     const root = await temporaryRoot()
     const runtimeRoot = path.join(root, "runtime")

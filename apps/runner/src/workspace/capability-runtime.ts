@@ -14,6 +14,7 @@ import {
   capabilitySnapshotIdSchema,
   capabilitySnapshotSchema,
   type CapabilitySnapshot,
+  isWindowsHostDevelopment,
   linksenseRuntimeIdentity,
   PUBLIC_SITE_SKILL_NAME,
   publicSiteRuntimeSkillName,
@@ -516,17 +517,20 @@ export class CapabilityRuntimeManager {
   private async assertAgentsProjection(userHome: string): Promise<{ root: string; manifest: CapabilitySnapshot } | null> {
     const agents = path.join(userHome, ".agents")
     const agentsInfo = await lstat(agents)
+    const managedAgents = path.join(path.dirname(userHome), "managed", "agents")
     if (agentsInfo.isSymbolicLink()) {
-      const expected = path.join(path.dirname(userHome), "managed", "agents")
-      if (path.resolve(userHome, await readlink(agents)) !== expected) throw new CapabilityRuntimeError()
-      await this.assertDirectory(expected, 0o750, this.#apiIdentity)
+      if (path.resolve(userHome, await readlink(agents)) !== managedAgents) throw new CapabilityRuntimeError()
+      await this.assertDirectory(managedAgents, 0o750, this.#apiIdentity)
     } else await this.assertDirectory(agents, 0o750, this.#apiIdentity)
     const projection = path.join(agents, "current")
     const current = await lstat(projection)
     if (!current.isSymbolicLink()) throw new CapabilityRuntimeError()
     const target = await readlink(projection)
     const id = path.basename(target)
-    if (!capabilitySnapshotIdSchema.safeParse(id).success || target !== `${capabilitySnapshotDirectory}/${id}`) throw new CapabilityRuntimeError()
+    const expected = isWindowsHostDevelopment()
+      ? path.join(managedAgents, capabilitySnapshotDirectory, id)
+      : `${capabilitySnapshotDirectory}/${id}`
+    if (!capabilitySnapshotIdSchema.safeParse(id).success || target !== expected) throw new CapabilityRuntimeError()
     const snapshotParent = path.join(agents, capabilitySnapshotDirectory)
     const root = path.join(snapshotParent, id)
     await Promise.all([
@@ -573,7 +577,7 @@ export class CapabilityRuntimeManager {
     // Desktop's virtual filesystem. The shared GID and exact modes define
     // the access domain; symlink, path and content checks above preserve the
     // trust boundary without rejecting a valid host-side UID projection.
-    if (info.gid !== identity.gid || (info.mode & 0o7777) !== mode) {
+    if (!isWindowsHostDevelopment() && (info.gid !== identity.gid || (info.mode & 0o7777) !== mode)) {
       throw new CapabilityRuntimeError()
     }
   }

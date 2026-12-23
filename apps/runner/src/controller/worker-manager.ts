@@ -21,6 +21,7 @@ import {
   agentRuntimeVersionSchema,
   aiHarnessKindSchema,
   DEFAULT_AI_HARNESS,
+  isWindowsHostDevelopment,
   codexModelReasoningCatalogSchema,
   runtimeAiHarnessHeader,
   runtimeWorkspaceHeader,
@@ -152,9 +153,11 @@ const taskOwnedDirectoryPreparationDependencies: TaskOwnedDirectoryPreparationDe
 }
 
 export class WorkerManager {
-  private get runtimeIdentities(): RuntimeIdentities {
+  private get runtimeIdentities(): RuntimeIdentities | null {
     const identity = this.provider.capabilities.workspaceIdentity
-    if (!identity) throw new Error("worker provider requires a workspace identity")
+    if (!identity && (this.provider.kind !== "local-process" || !isWindowsHostDevelopment())) {
+      throw new Error("worker provider requires a workspace identity")
+    }
     return identity
   }
   private readonly workers = new Map<string, ManagedWorker>()
@@ -520,9 +523,9 @@ export class WorkerManager {
           workspacePermissionPolicy.sharedDirectory, identity,
         )
       }
-      const runtime = await prepareConversationControl(directories, conversationId, workspacePath, {
+      const runtime = await prepareConversationControl(directories, conversationId, workspacePath, identity ? {
         uid: identity.apiUid, gid: identity.sharedGid,
-      })
+      } : undefined)
       return {
         statusCode: 200,
         headers: { "content-type": "application/json" },
@@ -1085,19 +1088,21 @@ export class WorkerManager {
       await assertSafeDirectory(directories.root, parent)
     }
     await assertSafeDirectory(directories.root, directories.owner)
-    await chown(directories.owner, identities.apiUid, identities.sharedGid)
-    await chmod(directories.owner, 0o770)
-
-    await mkdir(directories.home, { mode: 0o770 }).catch(
-      ignoreExistingDirectory,
-    )
-    await assertSafeDirectory(directories.root, directories.home)
-    await chown(directories.home, identities.taskUid, identities.sharedGid)
-    await chmod(directories.home, 0o770)
+    if (identities) {
+      await chown(directories.owner, identities.apiUid, identities.sharedGid)
+      await chmod(directories.owner, 0o770)
+    }
 
     const runtimeRoot = safeChildPath(
       safeChildPath(safeChildPath(directories.home, ".local"), "share"),
       "linksense",
+    )
+    await prepareTaskOwnedDirectory(
+      directories.root,
+      directories.home,
+      taskOwnedDirectoryPreparationDependencies,
+      0o770,
+      identities,
     )
     await prepareTaskOwnedDirectory(
       directories.root,
@@ -1129,6 +1134,8 @@ export class WorkerManager {
       ignoreExistingDirectory,
     )
     await assertSafeDirectory(directories.root, directories.control)
+    // Windows inherits the host account's ACL. Never mark a POSIX repair as applied there.
+    if (!identities) return
     await chown(directories.control, identities.apiUid, identities.sharedGid)
     await chmod(directories.control, 0o700)
 
@@ -1178,12 +1185,12 @@ export class WorkerManager {
     // production the controller never receives that override and always
     // validates the API-owned projection without changing it.
     if (this.options.prepareUserDirectories) return
-    const managedAgentsRoot = this.userDirectories(ownerId, serviceSessionId).managedAgents
-    const apiIdentity = {
-      uid: this.runtimeIdentities.apiUid,
-      gid: this.runtimeIdentities.sharedGid,
-    }
-    if (this.provider.capabilities.isolation === "container") {
+    const directories = this.userDirectories(ownerId, serviceSessionId)
+    const managedAgentsRoot = directories.managedAgents
+    const identities = this.runtimeIdentities
+    if (!identities) await assertSafeDirectory(directories.owner, directories.managed)
+    const apiIdentity = identities && { uid: identities.apiUid, gid: identities.sharedGid }
+    if (apiIdentity && this.provider.capabilities.isolation === "container") {
       await repairRootOwnedManagedProjectionBoundary(
         managedAgentsRoot,
         apiIdentity,
@@ -1226,11 +1233,13 @@ export class WorkerManager {
     }).catch((error: unknown) => {
       if (!isNodeError(error, "EEXIST")) throw error
     })
-    await chown(markerPath, identities.apiUid, identities.sharedGid)
-    await chmod(markerPath, 0o640)
+    if (identities) {
+      await chown(markerPath, identities.apiUid, identities.sharedGid)
+      await chmod(markerPath, 0o640)
+    }
     await assertManagedProjectionBoundary(
       directories.managedAgents,
-      { uid: identities.apiUid, gid: identities.sharedGid },
+      identities && { uid: identities.apiUid, gid: identities.sharedGid },
       {
         requireExactOwnership:
           this.provider.capabilities.isolation === "container",
@@ -1444,12 +1453,13 @@ export async function prepareTaskOwnedDirectory(
   dependencies: TaskOwnedDirectoryPreparationDependencies =
     taskOwnedDirectoryPreparationDependencies,
   mode = 0o770,
-  identities: RuntimeIdentities = linksenseRuntimeIdentity,
+  identities: RuntimeIdentities | null = linksenseRuntimeIdentity,
 ): Promise<void> {
   await dependencies.mkdir(directory, { mode }).catch(
     ignoreExistingDirectory,
   )
   await dependencies.assertSafeDirectory(userDataRoot, directory)
+  if (!identities) return
   await dependencies.chown(
     directory,
     identities.taskUid,
@@ -1461,10 +1471,11 @@ export async function prepareTaskOwnedDirectory(
 async function prepareApiOwnedDirectory(
   userDataRoot: string,
   directory: string,
-  identities: RuntimeIdentities = linksenseRuntimeIdentity,
+  identities: RuntimeIdentities | null,
 ): Promise<void> {
   await mkdir(directory, { mode: 0o750 }).catch(ignoreExistingDirectory)
   await assertSafeDirectory(userDataRoot, directory)
+  if (!identities) return
   await chown(directory, identities.apiUid, identities.sharedGid)
   await chmod(directory, 0o750)
 }

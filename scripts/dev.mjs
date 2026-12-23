@@ -29,6 +29,7 @@ export { sourceFingerprint } from "./source-fingerprint.mjs";
 
 import {
   stopDevelopmentApplications,
+  stopWindowsProcessTree,
 } from "./dev-processes.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
@@ -1072,6 +1073,7 @@ export function createApplicationShutdown(
       }
       try {
         if (detached) killProcess(-child.pid, signal);
+        else if ((options.platform ?? process.platform) === "win32") stopWindowsProcessTree(child.pid, options.spawnSync);
         else child.kill(signal);
       } catch (error) {
         if (error?.code !== "ESRCH") firstUnexpectedError ??= error;

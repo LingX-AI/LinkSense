@@ -5,6 +5,7 @@ import path from "node:path"
 import { promisify } from "node:util"
 
 import {
+  isWindowsHostDevelopment,
   linksenseRuntimeIdentity,
   managedProjectionProbeContents,
   managedProjectionProbeFileName,
@@ -56,7 +57,7 @@ export class ManagedProjectionAccessProbeError extends Error {
 
 export async function assertManagedProjectionBoundary(
   managedAgentsRoot: string,
-  apiIdentity: ProcessIdentity = {
+  apiIdentity: ProcessIdentity | null = {
     uid: linksenseRuntimeIdentity.apiUid,
     gid: linksenseRuntimeIdentity.sharedGid,
   },
@@ -70,19 +71,21 @@ export async function assertManagedProjectionBoundary(
     lstat(managedAgentsRoot),
     lstat(markerPath),
   ])
+  const requireOwnership = options.requireExactOwnership ?? true
+  const invalidPermissions = apiIdentity === null
+    ? requireOwnership || !isWindowsHostDevelopment()
+    : (rootInfo.mode & 0o7777) !== 0o750 ||
+      (markerInfo.mode & 0o7777) !== 0o640 ||
+      (requireOwnership && (
+        rootInfo.uid !== apiIdentity.uid || rootInfo.gid !== apiIdentity.gid ||
+        markerInfo.uid !== apiIdentity.uid || markerInfo.gid !== apiIdentity.gid
+      ))
   if (
     !rootInfo.isDirectory() ||
     rootInfo.isSymbolicLink() ||
-    ((options.requireExactOwnership ?? true) &&
-      (rootInfo.uid !== apiIdentity.uid ||
-        rootInfo.gid !== apiIdentity.gid)) ||
-    (rootInfo.mode & 0o7777) !== 0o750 ||
+    invalidPermissions ||
     !markerInfo.isFile() ||
     markerInfo.isSymbolicLink() ||
-    ((options.requireExactOwnership ?? true) &&
-      (markerInfo.uid !== apiIdentity.uid ||
-        markerInfo.gid !== apiIdentity.gid)) ||
-    (markerInfo.mode & 0o7777) !== 0o640 ||
     markerInfo.size > 128
   ) {
     throw new ManagedProjectionAccessProbeError(
