@@ -5,12 +5,13 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HarnessWorkerSandbox } from "../src/controller/harness-sandbox-channel.js";
 import { parseRunnerConfig } from "../src/config.js";
 import { durableTurnRequestFingerprint } from "../src/harness/durable-request-fingerprint.js";
 import type { HarnessRuntime } from "../src/harness/runtime.js";
 import type { ModelGatewayLease, ModelGatewayLeaseInput } from "../src/model-gateway/model-gateway.js";
 import type { AppServerProcessPool } from "../src/process-pool.js";
-import { buildRunnerServer } from "../src/server.js";
+import { buildRunnerServer, startTurnBodySchema } from "../src/server.js";
 import { WorkspaceManager } from "../src/workspace/workspace-manager.js";
 import { deferred } from "./deferred.js";
 
@@ -62,7 +63,8 @@ function recoveryBody(original: ReturnType<typeof startBody>) {
     projectionTurnId: original.projectionTurnId,
     expectedRuntimeGeneration: original.expectedRuntimeGeneration,
     collaborationMode: original.collaborationMode,
-    operationFingerprint: durableTurnRequestFingerprint(original),
+    operationFingerprint: durableTurnRequestFingerprint(startTurnBodySchema.parse(original)),
+    readableAttachmentPaths: [],
     appServerProcessLimit: original.appServerProcessLimit,
     model: original.model,
     reasoningEffort: original.reasoningEffort,
@@ -158,6 +160,80 @@ async function createWorker() {
 }
 
 describe("worker durable harness HTTP routes", () => {
+  it("admits only the HTTP-prepared Controller lease and closes the channel on takeover and release", async () => {
+    const worker = await createWorker();
+    const endpoint = await worker.server.listen({ host: "127.0.0.1", port: 0 });
+    const original = { ...startBody(), expectedRuntimeGeneration: worker.paths.runtimeGeneration };
+    const headers = (epoch: number) => ({
+      authorization: "Bearer " + workerSecret,
+      "x-linksense-owner-id": ownerId,
+      "x-linksense-ai-harness": "ai-sdk",
+      "x-linksense-workspace": "workspace",
+      "x-linksense-binding-owner": "controller-" + epoch,
+      "x-linksense-binding-epoch": String(epoch),
+    });
+    const post = (operation: string, epoch: number, payload: object) => worker.server.inject({
+      method: "POST",
+      url: "/conversations/" + conversationId + "/turns/durable/" + operation,
+      headers: headers(epoch),
+      payload,
+    });
+    const connect = (epoch: number) => HarnessWorkerSandbox.connect(endpoint, {
+      ...headers(epoch),
+      "x-linksense-conversation-id": conversationId,
+      "x-linksense-projection-turn-id": projectionTurnId,
+      "x-linksense-runtime-generation": worker.paths.runtimeGeneration,
+      "x-linksense-binding-revision": "3",
+      "x-linksense-binding-expires-at": String(Date.now() + 60_000),
+    }, { sessionId: randomUUID() });
+    try {
+      await expect(connect(1)).rejects.toThrow(/403/u);
+      const prepared = await post("prepare", 1, original);
+      expect(prepared.statusCode).toBe(200);
+      const first = await connect(1);
+      await expect(connect(2)).rejects.toThrow(/403/u);
+      const entered = deferred<void>();
+      const resume = deferred<void>();
+      worker.recoverDurableTurn.mockImplementationOnce(async () => {
+        entered.resolve();
+        await resume.promise;
+        throw new Error("Worker temporarily unavailable");
+      });
+      const pending = post("recover", 2, recoveryBody(original)).then(response => response);
+      await Promise.race([entered.promise, pending]);
+      try {
+        await vi.waitFor(async () => expect(first.stat({ path: "." })).rejects.toThrow(/closed/u));
+        expect(worker.releaseLease).toHaveBeenCalledOnce();
+        await expect(connect(1)).rejects.toThrow(/403/u);
+        await expect(connect(2)).rejects.toThrow(/403/u);
+      } finally {
+        resume.resolve();
+        await first.destroy();
+      }
+      expect((await pending).statusCode).toBe(503);
+      await expect(connect(1)).rejects.toThrow(/403/u);
+      const staleRelease = await post("release", 1, {
+        projectionTurnId, gatewayLeaseId: prepared.json().gatewayLeaseId,
+      });
+      expect(staleRelease.statusCode).toBe(409);
+      const recovered = await post("recover", 2, recoveryBody(original));
+      expect(recovered.statusCode).toBe(200);
+      const second = await connect(2);
+      await expect(connect(1)).rejects.toThrow(/403/u);
+      expect(await second.stat({ path: "." })).toMatchObject({ type: "directory" });
+      const released = await post("release", 2, {
+        projectionTurnId, gatewayLeaseId: recovered.json().gatewayLeaseId,
+      });
+      expect(released.json()).toEqual({ released: true });
+      expect(worker.releaseLease).toHaveBeenCalledTimes(2);
+      expect(worker.releaseDurableTurn).toHaveBeenCalledOnce();
+      await vi.waitFor(async () => expect(second.stat({ path: "." })).rejects.toThrow(/closed/u));
+      await expect(connect(2)).rejects.toThrow(/403/u);
+    } finally {
+      await worker.server.close();
+    }
+  });
+
   it("prepares a durable turn with a scoped model lease and releases it", async () => {
     const worker = await createWorker();
     const headers = {
@@ -362,6 +438,11 @@ describe("worker durable harness HTTP routes", () => {
       expect(wrongScope.statusCode).toBe(403);
       const withPrompt = await request("recover", fence("controller-b", 2), { ...recovery, context: start.context });
       expect(withPrompt.statusCode).toBe(400);
+      const changedAttachments = await request("recover", fence("controller-b", 2), {
+        ...recovery, readableAttachmentPaths: [path.resolve(tmpdir(), "ungranted.txt")],
+      });
+      expect(changedAttachments.statusCode).toBe(409);
+      expect(changedAttachments.json()).toEqual({ error_code: "RUNNER_START_OPERATION_CONFLICT" });
       const conflicting = await request("recover", fence("controller-b", 2), {
         ...recovery, operationFingerprint: "b".repeat(64),
       });

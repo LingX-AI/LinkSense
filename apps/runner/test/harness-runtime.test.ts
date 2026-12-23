@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1061,6 +1061,37 @@ it.each(["interrupt", "tool", "failed"] as const)("discards a Goal marker before
   expect(events.at(-1)).not.toHaveProperty("payload.goal_outcome");
 });
 
+it("revalidates durable attachments under the Worker home when preparing and recovering a turn", async () => {
+  const workspacePath = join("projects", randomUUID());
+  const { input, runtime, workspaceManager } = await fixture({
+    workspacePath,
+    coreToolEnvironmentFor: () => ({}),
+  });
+  const { home } = workspaceManager.pathsFor(input.conversationId);
+  const directory = join(home, "workspace/attachments");
+  await mkdir(directory, { recursive: true });
+  const shared = join(directory, "shared.txt");
+  const linked = join(directory, "linked");
+  await writeFile(shared, "notes");
+  await symlink(shared, linked);
+  const prepare = (name: string) => runtime.prepareDurableTurn({
+    ...input,
+    collaborationMode: "default",
+    attachments: [{ homeRelativePath: join("workspace/attachments", name), filename: name }],
+  });
+  await expect(prepare("linked")).rejects.toThrow(/attachment/u);
+  const prepared = await prepare("shared.txt");
+  const expected = await realpath(shared);
+  expect(prepared.readableAttachmentPaths).toEqual([expected]);
+  const recover = (file: string) => runtime.recoverDurableTurn({ ...input, readableAttachmentPaths: [file] });
+  await expect(recover(expected)).resolves.toMatchObject({ workspacePath });
+  await expect(recover(linked)).rejects.toThrow(/attachment/u);
+  await expect(recover(join(home, "../other-owner/private"))).rejects.toThrow(/attachment/u);
+  await link(shared, join(directory, "alias"));
+  await expect(recover(expected)).rejects.toThrow(/attachment/u);
+  await expect(runtime.releaseDurableTurn(input.conversationId, input.projectionTurnId)).resolves.toBe(true);
+});
+
 it("prepares durable turns with scoped core-tool credentials and releases them", async () => {
   const seen: { mode: string; token: string | undefined }[] = [];
   const { runtime, input, workspaceManager } = await fixture({
@@ -1076,7 +1107,7 @@ it("prepares durable turns with scoped core-tool credentials and releases them",
   });
   const prepared = await runtime.prepareDurableTurn({ ...input, collaborationMode: "default" });
   expect(prepared.workspacePath).toBe("workspace");
-  expect(prepared.workspaceDirectory).toBe(workspaceManager.pathsFor(input.conversationId).workspace);
+  expect(prepared.workspaceDirectory).toBe(await realpath(workspaceManager.pathsFor(input.conversationId).workspace));
   expect(prepared.promptText).toContain("Test prompt");
   expect(runtime.size).toBe(1);
   const environment = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
@@ -1154,7 +1185,7 @@ it("recovers the persisted workspace and fresh Plan tool authorization on a repl
       UNLISTED_WRITE_ENDPOINT: "http://mcp/write",
     }),
   });
-  const plan = { ...input, collaborationMode: "plan" as const };
+  const plan = { ...input, collaborationMode: "plan" as const, readableAttachmentPaths: [] };
   await runtime.prepareDurableTurn(plan, workspacePath);
   const originalToken = runtime.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId)?.LINKSENSE_CURRENT_USER_TOKEN;
   expect(originalToken).toEqual(expect.any(String));
@@ -1172,7 +1203,7 @@ it("recovers the persisted workspace and fresh Plan tool authorization on a repl
   expect(reserveProcessSlot).toHaveBeenCalledOnce();
   await expect(replacement.recoverDurableTurn(plan, workspacePath)).resolves.toEqual({
     workspacePath,
-    workspaceDirectory,
+    workspaceDirectory: await realpath(workspaceDirectory),
   });
   const environment = replacement.durableCoreToolEnvironment(input.conversationId, input.projectionTurnId);
   expect(environment).toMatchObject({

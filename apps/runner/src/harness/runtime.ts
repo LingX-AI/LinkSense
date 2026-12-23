@@ -264,12 +264,13 @@ export class HarnessSkillUnavailableError extends Error {}
 
 // Alternative harnesses treat every readable path as an allowed root. Only authorize individual
 // files at their declared location, never a directory or symlink target.
-async function validateHarnessAttachments(home: string, attachments: NonNullable<HarnessStartInput["attachments"]>): Promise<void> {
-  for (const attachment of attachments) {
+async function validateHarnessAttachments(home: string, attachmentPaths: readonly string[]): Promise<void> {
+  for (const attachment of attachmentPaths) {
     try {
-      const target = resolveChildPath(home, attachment.homeRelativePath);
+      const target = resolveChildPath(home, attachment);
       await assertTaskDirectoryParents(home, target);
-      if (!(await lstat(target)).isFile()) throw new Error("Expected a regular file");
+      const info = await lstat(target);
+      if (!info.isFile() || info.nlink !== 1) throw new Error("Expected an unlinked regular file");
     } catch {
       // Do not expose paths or filesystem errors from another project.
       throw new HarnessAttachmentBoundaryError("Invalid planning attachment");
@@ -403,8 +404,8 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
   }> {
     return this.withLock(input.conversationId, async () => {
       const paths = await this.durableWorkspace(input, expectedWorkspacePath);
-      if ((input.collaborationMode === "plan" || this.options.harness === "claude") && input.attachments) {
-        await validateHarnessAttachments(paths.home, input.attachments);
+      if (input.attachments) {
+        await validateHarnessAttachments(paths.home, input.attachments.map(item => item.homeRelativePath));
       }
       const prompt = await prepareHarnessPrompt(input, paths);
       if (prompt.initialText.length > maxHarnessTextCharacters) {
@@ -422,9 +423,13 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     });
   }
 
-  async recoverDurableTurn(input: DurableTurnInput, expectedWorkspacePath?: string): Promise<DurableTurnWorkspace> {
+  async recoverDurableTurn(
+    input: DurableTurnInput & { readableAttachmentPaths: readonly string[] },
+    expectedWorkspacePath?: string,
+  ): Promise<DurableTurnWorkspace> {
     return this.withLock(input.conversationId, async () => {
       const paths = await this.durableWorkspace(input, expectedWorkspacePath);
+      await validateHarnessAttachments(paths.home, input.readableAttachmentPaths);
       if (!this.options.coreToolEnvironmentFor) throw new ConversationRuntimeActiveError();
       const workspacePath = relative(paths.home, paths.workspace);
       await this.reserveDurableTurn(input, workspacePath, true);
@@ -442,7 +447,10 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
     }
     await assertTaskDirectoryParents(paths.home, paths.workspace);
     if (!(await lstat(paths.workspace)).isDirectory()) throw new WorkspaceBoundaryError("durable workspace directory is unavailable");
-    return paths;
+    // The Controller has a separate mount namespace. Only the Worker can
+    // resolve the owner's root and return canonical paths for its sandbox.
+    const home = await realpath(paths.home);
+    return { ...paths, home, workspace: resolveChildPath(home, relative(paths.home, paths.workspace)) };
   }
 
   private async reserveDurableTurn(input: DurableTurnInput, workspacePath: string, refreshCoreTools = false): Promise<void> {
@@ -585,7 +593,7 @@ export class HarnessRuntime implements CoreToolTurnAuthorizer {
         throw new StartOperationRuntimeGenerationMismatchError();
       }
       if ((input.collaborationMode === "plan" || harness === "claude") && input.attachments) {
-        await validateHarnessAttachments(paths.home, input.attachments);
+        await validateHarnessAttachments(paths.home, input.attachments.map(item => item.homeRelativePath));
       }
       const prompt = compact ? null : await prepareHarnessPrompt(input, paths);
       if (prompt && prompt.initialText.length > maxHarnessTextCharacters) {

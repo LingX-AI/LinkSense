@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
@@ -9,7 +9,22 @@ import { createServer, request as httpRequest } from "node:http";
 import type { Duplex } from "node:stream";
 
 import type { HarnessV2RequestTransformation } from "@ai-sdk/harness";
-import { aiHarnessKindSchema, runtimeAiHarnessHeader, runtimeServiceSessionHeader, runtimeWorkspaceHeader, userWorkspacePathSchema } from "@linksense/shared";
+import {
+  isGatewayCredentialPlaceholder,
+  maxCodexReadableFileBytes,
+  readBoundedSandboxFile,
+} from "@linksense/ai-adapter/workspace-sandbox";
+import {
+  aiHarnessKindSchema,
+  HARNESS_SESSION_MAX_LEASE_TTL_MS,
+  runtimeAiHarnessHeader,
+  runtimeBindingEpochHeader,
+  runtimeBindingOwnerHeader,
+  runtimeServiceSessionHeader,
+  runtimeWorkspaceHeader,
+  userWorkspacePathSchema,
+  type AiHarnessKind,
+} from "@linksense/shared";
 import type { Logger } from "pino";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
 import { z } from "zod";
@@ -27,7 +42,6 @@ const maxFileBytes = 8 * 1024 * 1024;
 const maxGatewayRequestBodyBytes = 8 * 1024 * 1024;
 const maxOutputBytes = 1024 * 1024;
 const backpressureBytes = 4 * 1024 * 1024;
-const maxChannelBindings = 4096;
 // Runtime variables materialized for user tools; never copy Worker secrets.
 const taskRuntimeEnvironmentKeys = [
   "PATH",
@@ -66,6 +80,7 @@ const clientMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("request"),
     id: z.string().min(1).max(64),
     op: z.enum([
+      "bindCredential",
       "readTextFile",
       "readBinaryFile",
       "writeTextFile",
@@ -86,6 +101,10 @@ const clientMessageSchema = z.discriminatedUnion("kind", [
     workingDirectory: z.string().max(4096).optional(),
     stdin: z.boolean().optional(),
     env: z.record(z.string().min(1).max(128), z.string().max(8192)).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("lease-renewed"),
+    expiresAt: z.number().int().positive(),
   }),
   z.strictObject({
     kind: z.literal("stdin"),
@@ -118,6 +137,7 @@ const serverMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("hello"),
     defaultWorkingDirectory: z.string().min(1).max(4096),
+    nativeGatewayBaseUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/v1$/u).optional(),
   }),
   z.strictObject({
     kind: z.literal("response"),
@@ -171,6 +191,40 @@ const serverMessageSchema = z.discriminatedUnion("kind", [
 type ClientMessage = z.infer<typeof clientMessageSchema>;
 type ServerMessage = z.infer<typeof serverMessageSchema>;
 
+export type DurableTurnFence = {
+  ownerInstanceId: string;
+  ownerLeaseEpoch: number;
+};
+
+export function readDurableFence(
+  request: Pick<IncomingMessage, "headers">,
+): { ok: true; fence?: DurableTurnFence } | { ok: false } {
+  const owner = request.headers[runtimeBindingOwnerHeader];
+  const epochRaw = request.headers[runtimeBindingEpochHeader];
+  if (owner === undefined && epochRaw === undefined) return { ok: true };
+  if (typeof owner !== "string" || typeof epochRaw !== "string") return { ok: false };
+  const ownerInstanceId = owner.trim();
+  if (!ownerInstanceId || ownerInstanceId.length > 120 || !/^\d+$/u.test(epochRaw)) {
+    return { ok: false };
+  }
+  const ownerLeaseEpoch = Number(epochRaw);
+  if (!Number.isSafeInteger(ownerLeaseEpoch)) return { ok: false };
+  return { ok: true, fence: { ownerInstanceId, ownerLeaseEpoch } };
+}
+
+/** The Worker installs this scope during HTTP prepare/recover, before the channel opens. */
+export type HarnessSandboxTurnScope = {
+  ownerId: string;
+  serviceSessionId?: string | undefined;
+  harness: AiHarnessKind;
+  runtimeGeneration: string;
+  projectionTurnId: string;
+  workspacePath: string;
+  readableAttachmentPaths: readonly string[];
+  fence: DurableTurnFence | undefined;
+  lease: { token: string };
+};
+
 export type HarnessSandboxChannelOptions = {
   sharedSecret: string;
   /**
@@ -179,10 +233,8 @@ export type HarnessSandboxChannelOptions = {
    * Controller/test hosts pass the root secret and derive the owner token.
    */
   sharedSecretIsOwnerScoped?: boolean;
-  workspaceManager: Pick<
-    WorkspaceManager,
-    "bindOwner" | "bindWorkspace" | "ownerFor" | "pathsFor" | "readRuntimeGeneration"
-  > & { restoreWorkspaceBinding?(conversationId: string): Promise<void> };
+  getTurnScope(conversationId: string): HarnessSandboxTurnScope | undefined;
+  workspaceManager: Pick<WorkspaceManager, "ownerFor" | "pathsFor" | "readRuntimeGeneration">;
   /** Loopback URL of the Worker-owned Model Gateway. */
   modelGatewayBaseUrl?: string;
   /** Task identity used for setpriv isolation inside Docker workers. */
@@ -193,32 +245,31 @@ export type HarnessSandboxChannelOptions = {
 };
 
 export type HarnessSandboxChannelServer = {
+  revoke(conversationId: string): void;
   close(): Promise<void>;
 };
 
 /**
  * Worker-side half of the authenticated Controller↔Worker sandbox channel.
- * Only one conversation/owner/runtime-generation/revision may use a channel,
- * and every path is confined to that owner's home directory.
+ * Each channel is tied to one Worker turn and its current Controller lease.
  */
 export function attachHarnessSandboxChannel(
   server: HttpServer,
   options: HarnessSandboxChannelOptions,
 ): HarnessSandboxChannelServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes });
-  type ChannelBindingState = { revision: number; socket?: WebSocket | undefined };
-  const channelBindings = new Map<string, ChannelBindingState>();
-  const sockets = new Set<WebSocket>();
-
-  const rememberBinding = (key: string, state: ChannelBindingState) => {
-    channelBindings.delete(key);
-    channelBindings.set(key, state);
-    if (channelBindings.size <= maxChannelBindings) return;
-    for (const [candidateKey, candidate] of channelBindings) {
-      if (candidateKey === key || candidate.socket) continue;
-      channelBindings.delete(candidateKey);
-      break;
-    }
+  type ChannelBinding = {
+    scope: HarnessSandboxTurnScope;
+    revision: number;
+    socket: WebSocket;
+    cancellation: AbortController;
+  };
+  const channels = new Map<string, ChannelBinding>();
+  const revoke = (conversationId: string) => {
+    const current = channels.get(conversationId);
+    channels.delete(conversationId);
+    current?.cancellation.abort();
+    current?.socket.terminate();
   };
 
   const reject = (socket: Duplex, status: string) => {
@@ -259,6 +310,8 @@ export function attachHarnessSandboxChannel(
       .int()
       .positive()
       .safeParse(request.headers["x-linksense-binding-revision"]);
+    const fence = readDurableFence(request);
+    const expiry = z.coerce.number().int().positive().safeParse(request.headers["x-linksense-binding-expires-at"]);
     const harness = aiHarnessKindSchema.safeParse(request.headers[runtimeAiHarnessHeader]);
     const service = uuid.optional().safeParse(request.headers[runtimeServiceSessionHeader]);
     const workspace = userWorkspacePathSchema.optional().safeParse(
@@ -270,6 +323,8 @@ export function attachHarnessSandboxChannel(
       !runtimeGeneration.success ||
       !projectionTurnId.success ||
       !revision.success ||
+      !fence.ok || !fence.fence?.ownerLeaseEpoch ||
+      !expiry.success || expiry.data <= Date.now() || expiry.data > Date.now() + HARNESS_SESSION_MAX_LEASE_TTL_MS ||
       !harness.success ||
       !service.success ||
       !workspace.success
@@ -289,32 +344,38 @@ export function attachHarnessSandboxChannel(
       reject(socket, "INVALID_AUTH");
       return;
     }
-    let paths: ReturnType<WorkspaceManager["pathsFor"]>;
+    const id = conversationId.data;
+    const scope = options.getTurnScope(id);
+    if (!scope || scope.ownerId !== ownerId.data || scope.serviceSessionId !== service.data ||
+        scope.projectionTurnId !== projectionTurnId.data || scope.runtimeGeneration !== runtimeGeneration.data ||
+        scope.harness !== harness.data || scope.workspacePath !== workspace.data ||
+        scope.fence?.ownerInstanceId !== fence.fence.ownerInstanceId ||
+        scope.fence.ownerLeaseEpoch !== fence.fence.ownerLeaseEpoch) {
+      reject(socket, "STALE_TURN");
+      return;
+    }
+    let home: string;
+    let root: string;
     try {
-      options.workspaceManager.bindOwner(conversationId.data, ownerId.data);
-      await options.workspaceManager.restoreWorkspaceBinding?.(conversationId.data);
-      if (workspace.data !== undefined) {
-        options.workspaceManager.bindWorkspace(conversationId.data, workspace.data);
-      }
-      if (options.workspaceManager.ownerFor(conversationId.data) !== ownerId.data) {
-        reject(socket, "OWNER_MISMATCH");
-        return;
-      }
-      const current = await options.workspaceManager.readRuntimeGeneration(
-        conversationId.data,
-      );
-      if (current !== runtimeGeneration.data) {
+      if (options.workspaceManager.ownerFor(id) !== scope.ownerId ||
+          await options.workspaceManager.readRuntimeGeneration(id) !== scope.runtimeGeneration) {
         reject(socket, "STALE_GENERATION");
         return;
       }
-      paths = options.workspaceManager.pathsFor(conversationId.data);
-      await mkdir(paths.workspace, { recursive: true, mode: 0o700 });
+      // Only the HTTP preparation path may bind an owner or select a workspace.
+      const paths = options.workspaceManager.pathsFor(id);
+      if (relative(paths.home, paths.workspace) !== scope.workspacePath) {
+        reject(socket, "WORKSPACE_MISMATCH");
+        return;
+      }
+      home = await realpath(paths.home);
+      root = confinePath(home, home, scope.workspacePath);
+      await assertNoSymlinkPath(home, root);
+      if (!(await lstat(root)).isDirectory()) throw new Error("missing workspace");
     } catch {
       reject(socket, "WORKSPACE_UNAVAILABLE");
       return;
     }
-    const canonicalRoot = await canonicalHome(paths.workspace);
-    const canonicalOwnerHome = await canonicalHome(paths.home);
     let runtimeEnvironment: Record<string, string> = {};
     if (options.runtimeEnvironmentForOwner) {
       try {
@@ -324,44 +385,59 @@ export function attachHarnessSandboxChannel(
         return;
       }
     }
-    const bindingKey = `${conversationId.data}:${runtimeGeneration.data}:${harness.data}`;
-    const previous = channelBindings.get(bindingKey);
-    const previousRevision = previous?.revision ?? 0;
-    const previousSocketOpen =
-      previous?.socket !== undefined &&
-      previous.socket.readyState !== WebSocket.CLOSED &&
-      previous.socket.readyState !== WebSocket.CLOSING;
-    if (revision.data < previousRevision || (revision.data === previousRevision && previousSocketOpen)) {
+    if (options.getTurnScope(id) !== scope || expiry.data <= Date.now()) {
+      reject(socket, "STALE_TURN");
+      return;
+    }
+    const previous = channels.get(id);
+    if (previous?.scope === scope &&
+        (revision.data < previous.revision ||
+          (revision.data === previous.revision && previous.socket.readyState === WebSocket.OPEN))) {
       reject(socket, "STALE_REVISION");
       return;
     }
-    const staleSocket = previousSocketOpen ? previous?.socket : undefined;
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      staleSocket?.terminate();
-      rememberBinding(bindingKey, { revision: revision.data, socket: ws });
-      sockets.add(ws);
-      ws.once("close", () => {
-        sockets.delete(ws);
-        const current = channelBindings.get(bindingKey);
-        if (current?.socket === ws) current.socket = undefined;
-      });
-      serveSandboxSocket(ws, {
-        root: canonicalRoot,
-        home: canonicalOwnerHome,
+    wss.handleUpgrade(request, socket, head, ws => {
+      revoke(id);
+      const cancellation = new AbortController();
+      channels.set(id, { scope, revision: revision.data, socket: ws, cancellation });
+      const roots: SandboxRoots = {
+        root,
+        home,
+        scope,
+        signal: cancellation.signal,
         modelGatewayBaseUrl: options.modelGatewayBaseUrl,
         ...(options.processIdentity ? { processIdentity: options.processIdentity } : {}),
         runtimeEnvironment,
-      });
+      };
+      let leaseExpiresAt = expiry.data;
+      let timer: ReturnType<typeof setTimeout>;
+      const expire = () => {
+        cancellation.abort();
+        ws.terminate();
+      };
+      const renew = (expiresAt: number) => {
+        if (expiresAt > Date.now() + HARNESS_SESSION_MAX_LEASE_TTL_MS) return expire();
+        if (expiresAt < leaseExpiresAt) return;
+        leaseExpiresAt = expiresAt;
+        clearTimeout(timer);
+        timer = setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+        timer.unref();
+      };
+      const active = () => !cancellation.signal.aborted && ws.readyState === WebSocket.OPEN &&
+        options.getTurnScope(id) === scope && leaseExpiresAt > Date.now();
+      ws.once("close", () => cancellation.abort());
+      cancellation.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+      renew(leaseExpiresAt);
+      void serveSandboxSocket(ws, roots, active, renew).catch(() => expire());
     });
   }
 
   server.on("upgrade", onUpgrade);
   return {
+    revoke,
     async close() {
       server.off("upgrade", onUpgrade);
-      for (const socket of sockets) socket.terminate();
-      sockets.clear();
-      channelBindings.clear();
+      for (const id of channels.keys()) revoke(id);
       await new Promise<void>((resolveClose) => wss.close(() => resolveClose()));
     },
   };
@@ -377,13 +453,11 @@ function confinePath(home: string, workspace: string, target: string): string {
   return resolved;
 }
 
-async function canonicalHome(home: string): Promise<string> {
-  return await realpath(home).catch(() => resolve(home));
-}
-
 type SandboxRoots = {
   root: string;
   home: string;
+  scope: HarnessSandboxTurnScope;
+  signal: AbortSignal;
   modelGatewayBaseUrl?: string | undefined;
   processIdentity?: ProcessIdentity;
   runtimeEnvironment?: Record<string, string>;
@@ -504,115 +578,62 @@ function resolveGatewayUrl(baseUrl: string, requestPath: string): URL {
   return target;
 }
 
-function forwardGatewayRequest(
-  ws: WebSocket,
-  message: Extract<ClientMessage, { kind: "http-request" }>,
-  baseUrl: string | undefined,
-  active: Map<string, { cancel(): void }>,
-  closed: () => boolean,
-) {
-  const send = (payload: ServerMessage) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
-  };
-  let target: URL;
-  try {
-    if (!baseUrl) throw new Error("worker model gateway is unavailable");
-    target = resolveGatewayUrl(baseUrl, message.path);
-  } catch (error) {
-    send({
-      kind: "http-error",
-      id: message.id,
-      message: error instanceof Error ? error.message : "gateway unavailable",
-    });
-    return;
-  }
-  const body = Buffer.from(message.body, "base64");
-  if (body.byteLength > maxGatewayRequestBodyBytes) {
-    send({ kind: "http-error", id: message.id, message: "gateway request body too large" });
-    return;
-  }
+/** Both native CLIs and remote sandbox callers use the same bounded, fixed-target hop. */
+async function forwardGatewayRequest(
+  roots: SandboxRoots,
+  options: Parameters<HarnessWorkerSandbox["gatewayRequest"]>[0],
+): Promise<void> {
+  if (!roots.modelGatewayBaseUrl) throw new Error("worker model gateway is unavailable");
+  const target = resolveGatewayUrl(roots.modelGatewayBaseUrl, options.path);
+  if (options.body.byteLength > maxGatewayRequestBodyBytes) throw new Error("gateway request body too large");
   const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(message.headers)) {
+  for (const [name, value] of Object.entries(options.headers)) {
     const lower = name.toLowerCase();
     if (allowedGatewayRequestHeaders.has(lower)) headers[lower] = value;
   }
-  headers["content-length"] = String(body.byteLength);
-  const outbound = httpRequest(
-    target,
-    { method: "POST", headers, timeout: 130_000 },
-    (response) => {
-      const responseHeaders: Record<string, string> = {};
-      for (const [name, value] of Object.entries(response.headers)) {
-        const lower = name.toLowerCase();
-        if (!allowedGatewayResponseHeaders.has(lower) || value === undefined) continue;
-        responseHeaders[lower] = Array.isArray(value) ? value.join(", ") : value;
-      }
-      send({
-        kind: "http-head",
-        id: message.id,
-        status: response.statusCode ?? 502,
-        headers: responseHeaders,
-      });
-      let total = 0;
-      response.on("data", (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > maxGatewayResponseBytes) {
-          response.destroy();
-          send({ kind: "http-error", id: message.id, message: "gateway response too large" });
-          active.delete(message.id);
-          return;
-        }
-        const payload = JSON.stringify({
-          kind: "http-chunk",
-          id: message.id,
-          data: chunk.toString("base64"),
-        } satisfies ServerMessage);
-        if (ws.bufferedAmount > backpressureBytes) {
-          response.pause();
-          ws.send(payload, () => {
-            if (!closed()) response.resume();
-          });
-        } else {
-          ws.send(payload);
-        }
-      });
-      response.on("end", () => {
-        active.delete(message.id);
-        send({ kind: "http-end", id: message.id });
-      });
-      response.on("error", () => {
-        active.delete(message.id);
-        send({ kind: "http-error", id: message.id, message: "gateway response failed" });
-      });
-    },
-  );
-  outbound.on("timeout", () => outbound.destroy(new Error("gateway request timed out")));
-  outbound.on("error", (error) => {
-    active.delete(message.id);
-    send({
-      kind: "http-error",
-      id: message.id,
-      message: error instanceof Error ? error.message : "gateway request failed",
-    });
+  if (headers.authorization !== "Bearer " + roots.scope.lease.token) {
+    throw new Error("gateway credential unavailable");
+  }
+  headers["content-length"] = String(options.body.byteLength);
+  const response = await new Promise<IncomingMessage>((resolveResponse, reject) => {
+    const outbound = httpRequest(
+      target,
+      { method: "POST", headers, timeout: 130_000, signal: options.signal },
+      resolveResponse,
+    );
+    outbound.on("timeout", () => outbound.destroy(new Error("gateway request timed out")));
+    outbound.on("error", reject);
+    outbound.end(options.body);
   });
-  active.set(message.id, {
-    cancel: () => {
-      outbound.destroy(new Error("gateway request cancelled"));
-    },
-  });
-  outbound.end(body);
+  try {
+    const responseHeaders: Record<string, string> = {};
+    for (const [name, value] of Object.entries(response.headers)) {
+      const lower = name.toLowerCase();
+      if (!allowedGatewayResponseHeaders.has(lower) || value === undefined) continue;
+      responseHeaders[lower] = Array.isArray(value) ? value.join(", ") : value;
+    }
+    options.onHead(response.statusCode ?? 502, responseHeaders);
+    let total = 0;
+    for await (const chunk of response) {
+      total += chunk.length;
+      if (total > maxGatewayResponseBytes) throw new Error("gateway response too large");
+      await options.onChunk(chunk);
+    }
+  } finally {
+    response.destroy();
+  }
 }
 
 async function serveSandboxSocket(
   ws: WebSocket,
   roots: SandboxRoots,
+  active: () => boolean,
+  renew: (expiresAt: number) => void,
 ) {
   const processes = new Map<string, ChildProcess>();
-  const gatewayRequests = new Map<string, { cancel(): void }>();
-  let closed = false;
-
+  const gatewayRequests = new Map<string, AbortController>();
   const send = (message: ServerMessage) => {
-    if (closed || ws.readyState !== WebSocket.OPEN) return;
+    if (!active()) return;
     ws.send(JSON.stringify(message));
   };
   const sendError = (id: string, error: unknown) => {
@@ -630,30 +651,61 @@ async function serveSandboxSocket(
       },
     });
   };
-  const killAll = () => {
+  let nativeProxy: Awaited<ReturnType<typeof createHarnessGatewayProxy>> | undefined;
+  let credential: string | undefined;
+  roots.signal.addEventListener("abort", () => {
     for (const child of processes.values()) killProcessGroup(child);
     processes.clear();
-    for (const pending of gatewayRequests.values()) pending.cancel();
+    for (const pending of gatewayRequests.values()) pending.abort();
     gatewayRequests.clear();
-  };
-
-  ws.once("close", () => {
-    closed = true;
-    killAll();
+    void nativeProxy?.close();
+  }, { once: true });
+  ws.on("error", () => ws.terminate());
+  const { harness, lease } = roots.scope;
+  if (harness === "codex" || harness === "claude") {
+    nativeProxy = await createHarnessGatewayProxy({
+      applyGatewayRequestTransformations: ({ headers }) => {
+        if (!active() || !credential || headers.authorization !== credential) {
+          throw new Error("gateway credential unavailable");
+        }
+        return { ...headers, authorization: "Bearer " + lease.token };
+      },
+      gatewayRequest: options => {
+        const path = options.path.split("?")[0];
+        if (!active() || (harness === "codex"
+          ? path !== "/v1/responses"
+          : path !== "/v1/messages" && path !== "/v1/messages/count_tokens")) {
+          throw new Error("gateway route unavailable");
+        }
+        return forwardGatewayRequest(roots, {
+          ...options,
+          signal: options.signal ? AbortSignal.any([roots.signal, options.signal]) : roots.signal,
+        });
+      },
+    });
+    if (!active()) {
+      await nativeProxy.close();
+      return;
+    }
+  }
+  send({
+    kind: "hello",
+    defaultWorkingDirectory: roots.root,
+    ...(nativeProxy ? { nativeGatewayBaseUrl: nativeProxy.baseUrl } : {}),
   });
-  ws.on("error", () => {
-    closed = true;
-    killAll();
-  });
-  send({ kind: "hello", defaultWorkingDirectory: roots.root });
   ws.on("message", (data: RawData) => {
     void (async () => {
+      if (!active()) return ws.terminate();
       let message: ClientMessage;
       try {
         const raw = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
         message = clientMessageSchema.parse(JSON.parse(raw.toString("utf8")));
       } catch {
         ws.close(1008, "invalid message");
+        return;
+      }
+      if (message.kind === "lease-renewed") {
+        renew(message.expiresAt);
         return;
       }
       if (message.kind === "stdin") {
@@ -673,12 +725,38 @@ async function serveSandboxSocket(
         return;
       }
       if (message.kind === "http-request") {
-        forwardGatewayRequest(ws, message, roots.modelGatewayBaseUrl, gatewayRequests, () => closed);
+        const { id, path, headers } = message;
+        if (nativeProxy || gatewayRequests.has(id)) return ws.terminate();
+        const request = new AbortController();
+        gatewayRequests.set(id, request);
+        try {
+          await forwardGatewayRequest(roots, {
+            path,
+            headers,
+            body: Buffer.from(message.body, "base64"),
+            signal: request.signal,
+            onHead: (status, headers) => send({ kind: "http-head", id, status, headers }),
+            onChunk: chunk => {
+              if (!active()) throw new Error("sandbox closed");
+              const payload = JSON.stringify({
+                kind: "http-chunk", id, data: Buffer.from(chunk).toString("base64"),
+              } satisfies ServerMessage);
+              if (ws.bufferedAmount <= backpressureBytes) return ws.send(payload);
+              return new Promise<void>((resolve, reject) => {
+                ws.send(payload, error => error ? reject(error) : resolve());
+              });
+            },
+          });
+          send({ kind: "http-end", id });
+        } catch {
+          send({ kind: "http-error", id, message: "gateway request failed" });
+        } finally {
+          gatewayRequests.delete(id);
+        }
         return;
       }
       if (message.kind === "http-cancel") {
-        gatewayRequests.get(message.id)?.cancel();
-        gatewayRequests.delete(message.id);
+        gatewayRequests.get(message.id)?.abort();
         return;
       }
       if (message.op === "spawn") {
@@ -686,6 +764,14 @@ async function serveSandboxSocket(
         return;
       }
       try {
+        if (message.op === "bindCredential") {
+          if (!nativeProxy || !message.content || !isGatewayCredentialPlaceholder(message.content)) {
+            throw new Error("gateway credential unavailable");
+          }
+          credential = message.content;
+          send({ kind: "response", id: message.id, ok: true });
+          return;
+        }
         const result = await handleRequest(message, roots);
         const payload = JSON.stringify({
           kind: "response",
@@ -697,11 +783,11 @@ async function serveSandboxSocket(
           sendError(message.id, new Error("sandbox response exceeds channel limit"));
           return;
         }
-        if (!closed && ws.readyState === WebSocket.OPEN) ws.send(payload);
+        if (active()) ws.send(payload);
       } catch (error) {
         sendError(message.id, error);
       }
-    })();
+    })().catch(() => ws.terminate());
   });
 }
 
@@ -714,6 +800,7 @@ async function assertNoSymlinkPath(
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error("path escapes the owner sandbox");
   }
+  if (!(await lstat(home)).isDirectory()) throw new Error("invalid sandbox home");
   const parts = rel.split(sep).filter((part) => part.length > 0 && part !== ".");
   let current = home;
   for (let index = 0; index < parts.length; index += 1) {
@@ -735,7 +822,7 @@ async function assertNoSymlinkPath(
   }
 }
 
-async function ensureTaskDirectory(home: string, directory: string): Promise<void> {
+async function ensureTaskDirectory(home: string, directory: string, signal: AbortSignal): Promise<void> {
   const rel = relative(home, directory);
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error("path escapes the owner sandbox");
@@ -757,6 +844,7 @@ async function ensureTaskDirectory(home: string, directory: string): Promise<voi
           throw error;
         }
         try {
+          signal.throwIfAborted();
           await mkdir(current);
         } catch (mkdirError) {
           if (!isNodeError(mkdirError, "EEXIST")) throw mkdirError;
@@ -769,20 +857,45 @@ async function ensureTaskDirectory(home: string, directory: string): Promise<voi
 async function resolveWorkerPath(
   roots: SandboxRoots,
   target: string | undefined,
-  options: { allowFinalSymlink?: boolean } = {},
+  op: Extract<ClientMessage, { kind: "request" }>["op"],
 ): Promise<string> {
   if (!target) throw new Error("path is required");
-  const home = await canonicalHome(roots.home);
-  const workspace = await canonicalHome(roots.root);
-  const resolved = confinePath(home, workspace, target);
-  if (resolved === home) throw new Error("path must stay inside the task workspace or home");
-  await assertNoSymlinkPath(home, resolved, options);
+  const { home, root, scope, signal } = roots;
+  const resolved = confinePath(home, root, target);
+  const read = op === "readTextFile" || op === "readBinaryFile" || op === "stat";
+  const attachment = scope.readableAttachmentPaths.includes(resolved);
+  // The official sandbox also stores session state below HOME/.ai-sdk-harness.
+  const state = join(home, ".ai-sdk-harness");
+  const inWorkspace = resolved === root || resolved.startsWith(root + sep);
+  const inState = resolved === state || resolved.startsWith(state + sep);
+  if (attachment ? !read : !inWorkspace && !inState) {
+    throw new Error("path is unavailable in this task");
+  }
+  await assertNoSymlinkPath(home, resolved, { allowFinalSymlink: op === "deleteFile" });
+  signal.throwIfAborted();
   return resolved;
 }
 
-const readNoFollowFlags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
-const writeNoFollowFlags =
-  fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW;
+async function writeSandboxFile(roots: SandboxRoots, path: string, content: Buffer): Promise<void> {
+  if (content.byteLength > maxFileBytes) throw new Error("file exceeds channel limit");
+  await ensureTaskDirectory(roots.home, dirname(path), roots.signal);
+  roots.signal.throwIfAborted();
+  // Check the open descriptor before truncating so a hard link cannot
+  // silently turn a workspace write into an edit to an attachment.
+  const file = await open(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    const [info, current, canonical] = await Promise.all([file.stat(), lstat(path), realpath(path)]);
+    if (!info.isFile() || info.nlink !== 1 || canonical !== path ||
+        info.dev !== current.dev || info.ino !== current.ino) {
+      throw new Error("file is unavailable in this task");
+    }
+    roots.signal.throwIfAborted();
+    await file.truncate(0);
+    await file.writeFile(content, { signal: roots.signal });
+  } finally {
+    await file.close();
+  }
+}
 
 function buildTaskEnvironment(
   roots: SandboxRoots,
@@ -810,25 +923,20 @@ async function handleRequest(
   message: Extract<ClientMessage, { kind: "request" }>,
   roots: SandboxRoots,
 ): Promise<unknown> {
-  const path = await resolveWorkerPath(roots, message.path, {
-    allowFinalSymlink: message.op === "deleteFile",
-  });
-  const safeHome = await canonicalHome(roots.home);
+  const path = await resolveWorkerPath(roots, message.path, message.op);
   switch (message.op) {
+    case "readBinaryFile":
     case "readTextFile": {
-      const encoding = (message.encoding ?? "utf-8") as BufferEncoding;
-      const info = await lstat(path).catch((error: unknown) => {
+      const limit = roots.scope.harness === "codex" ? maxCodexReadableFileBytes : maxFileBytes;
+      const content = await readBoundedSandboxFile(path, limit, roots.signal).catch((error: unknown) => {
         if (isNodeError(error, "ENOENT")) return null;
         throw error;
       });
-      if (info === null) return null;
-      if (info.isSymbolicLink()) throw new Error("path must not traverse symbolic links");
-      if (info.size > maxFileBytes) throw new Error("file exceeds channel limit");
-      const text = await readFile(path, { encoding, flag: readNoFollowFlags }).catch((error: unknown) => {
-        if (isNodeError(error, "ENOENT")) return null;
-        throw error;
-      });
-      if (text === null) return null;
+      if (content === null) return null;
+      if (message.op === "readBinaryFile") return content.toString("base64");
+      const encoding = message.encoding ?? "utf-8";
+      if (!Buffer.isEncoding(encoding)) throw new Error("invalid file encoding");
+      const text = content.toString(encoding);
       if (message.startLine === undefined && message.endLine === undefined) return text;
       const lines = text.split("\n");
       const start = Math.max((message.startLine ?? 1) - 1, 0);
@@ -838,37 +946,14 @@ async function handleRequest(
           : Math.min(message.endLine, lines.length);
       return lines.slice(start, end).join("\n");
     }
-    case "readBinaryFile": {
-      const info = await lstat(path).catch((error: unknown) => {
-        if (isNodeError(error, "ENOENT")) return null;
-        throw error;
-      });
-      if (info === null) return null;
-      if (info.isSymbolicLink()) throw new Error("path must not traverse symbolic links");
-      if (info.size > maxFileBytes) throw new Error("file exceeds channel limit");
-      const content = await readFile(path, { flag: readNoFollowFlags }).catch((error: unknown) => {
-        if (isNodeError(error, "ENOENT")) return null;
-        throw error;
-      });
-      if (content === null) return null;
-      if (content.byteLength > maxFileBytes) throw new Error("file exceeds channel limit");
-      return content.toString("base64");
-    }
     case "writeTextFile": {
-      const content = Buffer.from(
-        message.content ?? "",
-        (message.encoding ?? "utf-8") as BufferEncoding,
-      );
-      if (content.byteLength > maxFileBytes) throw new Error("file exceeds channel limit");
-      await ensureTaskDirectory(safeHome, dirname(path));
-      await writeFile(path, content, { flag: writeNoFollowFlags });
+      const encoding = message.encoding ?? "utf-8";
+      if (!Buffer.isEncoding(encoding)) throw new Error("invalid file encoding");
+      await writeSandboxFile(roots, path, Buffer.from(message.content ?? "", encoding));
       return null;
     }
     case "writeBinaryFile": {
-      const content = Buffer.from(message.contentBase64 ?? "", "base64");
-      if (content.byteLength > maxFileBytes) throw new Error("file exceeds channel limit");
-      await ensureTaskDirectory(safeHome, dirname(path));
-      await writeFile(path, content, { flag: writeNoFollowFlags });
+      await writeSandboxFile(roots, path, Buffer.from(message.contentBase64 ?? "", "base64"));
       return null;
     }
     case "stat": {
@@ -911,7 +996,7 @@ async function handleRequest(
       }
     }
     case "mkdir":
-      await ensureTaskDirectory(safeHome, path);
+      await ensureTaskDirectory(roots.home, path, roots.signal);
       return null;
     default:
       throw new Error("unsupported sandbox operation");
@@ -928,9 +1013,9 @@ async function handleSpawn(
 ) {
   try {
     if (!message.command) throw new Error("command is required");
-    const cwd = message.workingDirectory
-      ? await resolveWorkerPath(roots, message.workingDirectory)
-      : await canonicalHome(roots.root);
+    const cwd = await resolveWorkerPath(roots, message.workingDirectory ?? ".", "spawn");
+    if (processes.has(message.id)) throw new Error("duplicate process id");
+    roots.signal.throwIfAborted();
     const invocation = isolatedChildInvocation(
       "/bin/bash",
       ["-c", message.command],
@@ -1029,6 +1114,16 @@ export class HarnessWorkerSandbox {
   readonly id: string;
   readonly description = "Worker task workspace";
   private defaultWorkingDirectoryValue = ".";
+  private nativeGatewayUrl: string | undefined;
+
+  get nativeGatewayBaseUrl(): string | undefined {
+    return this.nativeGatewayUrl;
+  }
+
+  renewLease(expiresAt: number): void {
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(encodeClientMessage({ kind: "lease-renewed", expiresAt }));
+  }
   readonly ports: never[] = [];
   get defaultWorkingDirectory(): string {
     return this.defaultWorkingDirectoryValue;
@@ -1134,6 +1229,10 @@ export class HarnessWorkerSandbox {
         clearTimeout(timer);
         rejectConnect(error);
       });
+      ws.once("close", () => {
+        clearTimeout(timer);
+        rejectConnect(new Error("worker sandbox channel closed"));
+      });
     });
   }
 
@@ -1152,10 +1251,25 @@ export class HarnessWorkerSandbox {
   async addRequestTransformations(
     transformations: ReadonlyArray<HarnessV2RequestTransformation>,
   ): Promise<void> {
-    // Credentials stay outside the Worker sandbox: the Controller-side
-    // gateway proxy applies these transformations after filtering the
-    // placeholder request headers.
-    this.requestTransformations.push(...transformations);
+    if (!this.nativeGatewayUrl) {
+      this.requestTransformations.push(...transformations);
+      return;
+    }
+    // Direct-mode Codex and Claude inject a placeholder into the child
+    // environment. Send only that value to the Worker, never an upstream
+    // target or provider credential. The Worker already owns the lease.
+    const url = new URL(this.nativeGatewayUrl);
+    for (const transformation of transformations) {
+      const header = transformation.match.headers?.find(item =>
+        item.key && "exact" in item.key && item.key.exact.toLowerCase() === "authorization",
+      );
+      const authorization = header?.value && "exact" in header.value ? header.value.exact : undefined;
+      if (!authorization || !isGatewayCredentialPlaceholder(authorization) ||
+          !matchesGatewayTransformation(transformation, url, { authorization }, "POST")) {
+        throw new Error("unsupported native gateway transformation");
+      }
+      await this.request({ op: "bindCredential", content: authorization });
+    }
   }
 
   applyGatewayRequestTransformations(input: {
@@ -1217,6 +1331,7 @@ export class HarnessWorkerSandbox {
     }
     if (message.kind === "hello") {
       this.defaultWorkingDirectoryValue = message.defaultWorkingDirectory;
+      this.nativeGatewayUrl = message.nativeGatewayBaseUrl;
       this.onReady?.();
       return;
     }
@@ -1657,18 +1772,11 @@ export class HarnessWorkerSandbox {
 }
 
 export async function createHarnessGatewayProxy(
-  sandbox: HarnessWorkerSandbox,
-  options: {
-    maxRequestBytes?: number;
-    /** Address the proxy listens on. Defaults to loopback. */
-    bindHost?: string;
-    /** Host placed in the returned base URL. Defaults to loopback. */
-    baseUrlHost?: string;
-  } = {},
+  sandbox: Pick<HarnessWorkerSandbox, "applyGatewayRequestTransformations" | "gatewayRequest">,
+  options: { maxRequestBytes?: number } = {},
 ): Promise<{ baseUrl: string; close(): Promise<void> }> {
   const maxRequestBytes = options.maxRequestBytes ?? maxGatewayRequestBodyBytes;
-  const bindHost = options.bindHost ?? "127.0.0.1";
-  const baseUrlHost = options.baseUrlHost ?? "127.0.0.1";
+  const bindHost = "127.0.0.1";
   const capability = randomBytes(16).toString("hex");
   const prefix = `/${capability}`;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -1716,11 +1824,10 @@ export async function createHarnessGatewayProxy(
             headers[lower] = Array.isArray(value) ? value.join(", ") : value;
           }
         }
-        const requestHost = request.headers.host ?? "127.0.0.1";
         const transformedHeaders = sandbox.applyGatewayRequestTransformations({
           method: request.method,
-          url: new URL(rawPath, `http://${requestHost}`),
-          alternateUrls: [new URL(path, `http://${requestHost}`)],
+          url: new URL(rawPath, "http://" + bindHost),
+          alternateUrls: [new URL(path, "http://" + bindHost)],
           headers,
         });
         await sandbox.gatewayRequest({
@@ -1767,7 +1874,7 @@ export async function createHarnessGatewayProxy(
     throw new Error("gateway proxy failed to bind a port");
   }
   return {
-    baseUrl: `http://${baseUrlHost}:${address.port}${prefix}/v1`,
+    baseUrl: `http://${bindHost}:${address.port}${prefix}/v1`,
     close: async () => {
       server.closeAllConnections?.();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));

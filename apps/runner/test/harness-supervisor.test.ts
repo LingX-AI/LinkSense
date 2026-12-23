@@ -58,6 +58,9 @@ function createBinding(overrides: Partial<HarnessSessionBinding> = {}): HarnessS
     operationFingerprint: "fingerprint-1",
     phase: "reserved",
     revision: 1,
+    ownerInstanceId: "controller-test",
+    ownerLeaseEpoch: 1,
+    ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     providerRevision: null,
     capabilityGeneration: null,
     mcpGeneration: null,
@@ -68,6 +71,7 @@ function createBinding(overrides: Partial<HarnessSessionBinding> = {}): HarnessS
 }
 
 function createFakeSandbox() {
+  const renewLease = vi.fn();
   const destroy = vi.fn(async () => undefined);
   const gatewayRequest = vi.fn(
     async (options: {
@@ -79,7 +83,9 @@ function createFakeSandbox() {
     },
   );
   return {
+    renewLease,
     sandbox: {
+      renewLease,
       destroy,
       gatewayRequest,
       applyGatewayRequestTransformations: (input: { headers: Record<string, string> }) => input.headers,
@@ -225,9 +231,7 @@ function setup(overrides: {
       ...(overrides.idleSessionTtlMs === undefined
         ? {}
         : { idleSessionTtlMs: overrides.idleSessionTtlMs }),
-      ...(overrides.ownerInstanceId === undefined
-        ? {}
-        : { ownerInstanceId: overrides.ownerInstanceId }),
+      ownerInstanceId: overrides.ownerInstanceId ?? "controller-test",
       ...(overrides.leaseTtlMs === undefined
         ? {}
         : { leaseTtlMs: overrides.leaseTtlMs }),
@@ -248,6 +252,82 @@ function openInput(binding: HarnessSessionBinding) {
 }
 
 describe("HarnessSupervisor", () => {
+  it.each(["409", "ok"])("ignores a delayed %s claim from the prior turn after a new lease was attached", async (outcome) => {
+    const ownerInstanceId = "controller-a";
+    const binding = createBinding({
+      ownerInstanceId,
+      ownerLeaseEpoch: 3,
+      revision: 7,
+      phase: "idle",
+    });
+    const c = setup({ binding, ownerInstanceId, leaseTtlMs: 30_000 });
+    const { deferred } = await import("./deferred.js");
+    const sup = await c.supervisorPromise;
+    vi.useFakeTimers();
+    try {
+      await sup.openSession(openInput(binding));
+      const pending = deferred<void>();
+      vi.mocked(c.bindingClient.claim).mockImplementationOnce(async () => {
+        await pending.promise;
+        if (outcome === "409") throw new HarnessBindingClientError(409, "prior turn");
+        return { binding, acquired: true };
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(c.bindingClient.claim).toHaveBeenCalledTimes(1);
+      const next = {
+        ...binding,
+        phase: "reserved" as const,
+        revision: 8,
+        projectionTurnId: randomUUID(),
+        ownerLeaseEpoch: 4,
+      };
+      vi.mocked(c.bindingClient.attach).mockResolvedValueOnce({
+        binding: next,
+        disposition: "executable",
+        reasonCode: null,
+      });
+      await sup.openSession(openInput(next));
+      pending.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      vi.mocked(c.bindingClient.advance).mockResolvedValueOnce({
+        binding: { ...next, phase: "active", revision: 9 },
+        applied: true,
+      });
+      await sup.advanceBinding(next.sessionId, { phase: "active" });
+      expect(vi.mocked(c.bindingClient.advance).mock.calls[0]?.[0].expectedRevision).toBe(8);
+    } finally {
+      vi.useRealTimers();
+      await sup.close();
+    }
+  });
+
+  it("renews the Worker channel and revokes it by the last confirmed expiry when the API is unreachable", async () => {
+    vi.useFakeTimers();
+    const binding = createBinding({ ownerLeaseExpiresAt: new Date(Date.now() + 15_000).toISOString() });
+    const context = setup({ binding, leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+    try {
+      await supervisor.openSession(openInput(binding));
+      const initial = await context.fakeAgent.resolveContext(binding.sessionId);
+      expect(initial).toBeDefined();
+      const expiry = Date.now() + 25_000;
+      vi.mocked(context.bindingClient.claim)
+        .mockResolvedValueOnce({ binding: { ...binding, ownerLeaseExpiresAt: new Date(expiry).toISOString() }, acquired: true })
+        .mockRejectedValue(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(context.sandbox.renewLease).toHaveBeenCalledWith(expiry);
+      expect(context.sandbox.destroy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(context.sandbox.destroy).toHaveBeenCalledOnce();
+      expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeUndefined();
+      await expect(initial?.getSandbox(binding.sessionId)).rejects.toThrow();
+      expect(context.connectSandbox).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      await supervisor.close();
+    }
+  });
+
   it("initializes in order, never calls world.start, and resolves per-session gateway credentials", async () => {
     const context = setup();
     const supervisor = await context.supervisorPromise;
@@ -438,7 +518,7 @@ describe("HarnessSupervisor", () => {
     const binding = createBinding({
       ownerInstanceId,
       ownerLeaseEpoch: 3,
-      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+      ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       runIncarnationId: "incarnation-1",
       executionScope: {
         workspace: "/home/owner/workspace",
@@ -496,13 +576,13 @@ describe("HarnessSupervisor", () => {
   });
 
   it("adopts a pre-lease binding by claiming the lease and re-attaching", async () => {
-    const binding = createBinding();
+    const binding = createBinding({ ownerInstanceId: null, ownerLeaseEpoch: 0, ownerLeaseExpiresAt: null });
     const ownerInstanceId = "controller-owner-legacy";
     const adopted = {
       ...binding,
       ownerInstanceId,
       ownerLeaseEpoch: 1,
-      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+      ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     };
     const context = setup({ binding, ownerInstanceId });
     const supervisor = await context.supervisorPromise;
@@ -533,7 +613,7 @@ describe("HarnessSupervisor", () => {
     const binding = createBinding({
       ownerInstanceId,
       ownerLeaseEpoch: 5,
-      ownerLeaseExpiresAt: "2026-12-21T00:01:00.000Z",
+      ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
     const context = setup({ binding, ownerInstanceId, leaseTtlMs: 15_000 });
     const supervisor = await context.supervisorPromise;

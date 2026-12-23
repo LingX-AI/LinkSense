@@ -246,8 +246,16 @@ class DurableStartInterruptedError extends Error {
   }
 }
 
-function durableStartFingerprint(body: DurableHarnessTurnBody): string {
-  return durableTurnRequestFingerprint(body);
+function attachmentPathsFingerprint(paths: readonly string[]): string | undefined {
+  return paths.length ? createHash("sha256").update(JSON.stringify(paths)).digest("hex") : undefined;
+}
+
+function modelLimits(provider: DurableHarnessTurnBody["modelProvider"]) {
+  return {
+    ...(provider.modelContextWindow === undefined ? {} : { contextWindow: provider.modelContextWindow }),
+    ...(provider.modelAutoCompactTokenLimit === undefined
+      ? {} : { modelAutoCompactTokenLimit: provider.modelAutoCompactTokenLimit }),
+  };
 }
 
 function isDurableHarness(harness: AiHarnessKind): boolean {
@@ -640,7 +648,7 @@ export class DurableTurnController {
   ): Promise<DurableTurnResponse> {
     const supervisor = this.readySupervisor(body.harness);
     if (!supervisor) return errorResponse(503, "RUNNER_START_OPERATION_UNAVAILABLE");
-    const fingerprint = durableStartFingerprint(body);
+    const fingerprint = durableTurnRequestFingerprint(body);
     const resume = launchResumeOf(body);
     let state: StartOperationState;
     try {
@@ -828,6 +836,7 @@ export class DurableTurnController {
           ? {} : { serviceSessionId: ctx.serviceSessionId }),
         model: body.model,
         reasoningEffort: body.reasoningEffort,
+        ...modelLimits(body.modelProvider),
         gatewayToken: preparedTurn.gatewayToken,
         workspace: preparedTurn.workspaceDirectory,
         workspaceHeader: preparedTurn.workspacePath,
@@ -853,6 +862,7 @@ export class DurableTurnController {
           workspace: preparedTurn.workspaceDirectory,
           workspaceHeader: preparedTurn.workspacePath,
           sandboxId: binding.sandboxId,
+          readableAttachmentPathsFingerprint: attachmentPathsFingerprint(preparedTurn.readableAttachmentPaths),
           model: body.model,
           modelProviderRevision: body.modelProvider.revision,
           privacyMaskingRevision: body.modelProvider.privacyMasking?.revision ?? null,
@@ -1984,6 +1994,10 @@ export class DurableTurnController {
     const { resume, preparedTurn, opened: previousSession } = record;
     let prepared: z.infer<typeof recoveredWorkerTurnSchema> | undefined;
     try {
+      if (attachmentPathsFingerprint(preparedTurn.readableAttachmentPaths) !==
+          binding.executionScope?.readableAttachmentPathsFingerprint) {
+        throw new DurableHttpError(409, "RUNNER_RUNTIME_GENERATION_MISMATCH");
+      }
       const runtime = await this.bindingClient.recover({
         ...identity,
         projectionTurnId: record.projectionTurnId,
@@ -2003,6 +2017,7 @@ export class DurableTurnController {
           expectedRuntimeGeneration: record.runtimeGeneration,
           collaborationMode: resume.collaborationMode ?? "default",
           operationFingerprint: binding.operationFingerprint,
+          readableAttachmentPaths: preparedTurn.readableAttachmentPaths,
         },
         120_000,
         fence,
@@ -2016,6 +2031,7 @@ export class DurableTurnController {
         ...identity,
         model: runtime.model,
         reasoningEffort: runtime.reasoningEffort,
+        ...modelLimits(runtime.modelProvider),
         gatewayToken: prepared.gatewayToken,
         workspace: prepared.workspaceDirectory,
         workspaceHeader: prepared.workspacePath,

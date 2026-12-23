@@ -6,6 +6,7 @@ import {
   reconcileBodySchema,
   startTurnBodySchema,
 } from "../src/server.js";
+import { durableTurnRequestFingerprint } from "../src/harness/durable-request-fingerprint.js";
 import { sanitizeZodIssues } from "../src/turn-start-contract.js";
 
 describe("turn-start contract diagnostics", () => {
@@ -194,8 +195,8 @@ describe("turn-start contract diagnostics", () => {
     }).success).toBe(true);
   });
 
-  it("accepts a bounded model context window at the runner boundary", () => {
-    const body = {
+  function modelRequest() {
+    return {
       ownerId: "01900000-0000-7000-8000-000000000002",
       projectionTurnId: "01900000-0000-7000-8000-000000000004",
       appServerProcessLimit: 20,
@@ -220,7 +221,36 @@ describe("turn-start contract diagnostics", () => {
         modelAutoCompactTokenLimit: 127_500,
       },
     };
+  }
 
+  it("distinguishes prompt, capability and provider changes without binding retries to credentials", () => {
+    const body = startTurnBodySchema.parse(modelRequest());
+    const fingerprint = durableTurnRequestFingerprint(body);
+    const { context, modelProvider } = body;
+    for (const changed of [
+      { ...context, officeSelectionContext: "selection" },
+      { ...context, conversationHistory: "previous turn" },
+      { ...context, prioritySkills: [{ id: "skill-id", name: "example" }] },
+      { ...context, automationExecution: true as const },
+      { ...context, requireFinalResponse: true },
+    ]) {
+      expect(durableTurnRequestFingerprint({ ...body, context: changed })).not.toBe(fingerprint);
+    }
+    for (const changed of [
+      { capabilityGeneration: "b".repeat(64) },
+      { mcpGeneration: "c".repeat(64) },
+      { modelProvider: { ...modelProvider, modelAutoCompactTokenLimit: 99_000 } },
+      { modelProvider: { ...modelProvider, supportsImageInput: true } },
+    ]) {
+      expect(durableTurnRequestFingerprint({ ...body, ...changed })).not.toBe(fingerprint);
+    }
+    expect(durableTurnRequestFingerprint({
+      ...body, modelProvider: { ...modelProvider, apiKey: "refreshed" },
+    })).toBe(fingerprint);
+  });
+
+  it("accepts a bounded model context window at the runner boundary", () => {
+    const body = modelRequest();
     expect(startTurnBodySchema.safeParse(body).success).toBe(true);
     const invalid = startTurnBodySchema.safeParse({
       ...body,

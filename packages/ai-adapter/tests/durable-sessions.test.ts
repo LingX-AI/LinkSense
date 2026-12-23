@@ -108,6 +108,51 @@ beforeEach(() => {
 });
 
 describe("durable harness agent definitions", () => {
+  const sessionId = randomUUID();
+  const workspace = "/home/linksense/task-" + sessionId;
+  it("Codex Plan reads files that live only in the Worker", async () => {
+    const worker = {
+      defaultWorkingDirectory: workspace,
+      readTextFile: vi.fn(async () => "project contents"),
+    };
+    const ctx = makeContext(sessionId, {
+      workspace,
+      collaborationMode: "plan",
+      getSandbox: async () => worker,
+    });
+    createDurableCodexAgent({ world, resolveContext: () => ctx });
+    const agent = state.agentOptions.get(DURABLE_CODEX_AGENT_ID)!;
+    const prepared = await agent.prepareCall({ options: { sessionId }, model: "x" });
+    const tool = agent.tools?.readFile as {
+      execute: (args: unknown, opts: unknown) => Promise<unknown>;
+    };
+    const toolsContext = prepared.toolsContext as { readFile: unknown };
+    const read = (path: string) => tool.execute({ path }, {
+      messages: [],
+      toolCallId: "read-1",
+      context: toolsContext.readFile,
+      experimental_sandbox: worker,
+    });
+    expect(JSON.stringify(await read("project.txt"))).toContain("project contents");
+    await expect(read("../other-task.txt")).rejects.toThrow(/unavailable/u);
+    expect(worker.readTextFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "project.txt" }));
+  });
+
+  it("AI SDK can prepare authorized attachments only accessible on Worker", async () => {
+    const ctx = makeContext(sessionId, {
+      workspace,
+      readableAttachmentPaths: ["/home/linksense/attachments/" + sessionId + ".txt"],
+    });
+    createDurableAiSdkAgent({ world, resolveContext: () => ctx });
+    const agent = state.agentOptions.get(DURABLE_AI_SDK_AGENT_ID)!;
+    const prepared = await agent.prepareCall({ options: { sessionId }, model: "x" });
+    expect(prepared.builtinToolApprovalPolicy).toMatchObject({
+      overrides: { fileReads: { status: "denied", rules: expect.arrayContaining([
+        { path: ctx.readableAttachmentPaths?.[0], status: "approved" },
+      ]) } },
+    });
+  });
+
   it("uses distinct stable Agent ids for the four Postgres World harnesses", () => {
     expect([
       DURABLE_AI_SDK_AGENT_ID,

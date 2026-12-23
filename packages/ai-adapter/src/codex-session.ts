@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HarnessCapabilityUnsupportedError } from "@ai-sdk/harness";
@@ -27,7 +26,7 @@ import {
   type HarnessTurn,
   type SessionInput,
 } from "./harness-v2-session.js";
-import { createWorkspaceSandbox } from "./workspace-sandbox.js";
+import { createWorkspaceSandbox, maxCodexReadableFileBytes, readBoundedSandboxFile } from "./workspace-sandbox.js";
 
 export type CodexSessionInput = SessionInput & {
   instructions?: string;
@@ -50,8 +49,6 @@ const codexConfigurationSchema = sessionConfigurationSchema.extend({
   }).optional(),
 });
 
-// The official reader loads the source before it applies its line limits.
-const maxReadableFileBytes = 512 * 1024;
 const readFileInput = z.strictObject({
   path: z.string().min(1).max(4096).refine(value => !value.includes("\0")),
   startLine: z.number().int().positive().safe().optional(),
@@ -98,26 +95,7 @@ async function createCodexFileReader(
       if (!target || await realpath(target).catch(() => null) !== target) {
         throw new Error("File is unavailable in this task");
       }
-      const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const [info, current, canonical] = await Promise.all([file.stat(), lstat(target), realpath(target)]);
-        if (!info.isFile() || info.nlink !== 1 || !current.isFile() || current.nlink !== 1 ||
-          canonical !== target || info.dev !== current.dev || info.ino !== current.ino) {
-          throw new Error("File is unavailable in this task");
-        }
-        if (info.size > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        const chunks: Buffer[] = [];
-        for await (const chunk of file.createReadStream({
-          autoClose: false,
-          end: maxReadableFileBytes,
-          ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-        })) chunks.push(chunk);
-        const bytes = Buffer.concat(chunks);
-        if (bytes.length > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        return bytes.toString("utf8");
-      } finally {
-        await file.close();
-      }
+      return (await readBoundedSandboxFile(target, maxCodexReadableFileBytes, abortSignal)).toString("utf8");
     },
   };
 
@@ -149,73 +127,6 @@ const durableCodexReadFileContextSchema = z.strictObject({
   readableAttachmentPaths: z.array(z.string().min(1)),
 });
 
-async function createBoundedDurableCodexSandbox<T extends { readTextFile: unknown }>(
-  base: T,
-  workspace: string,
-  attachmentPaths: readonly string[],
-): Promise<T> {
-  if (!(await lstat(workspace)).isDirectory()) throw new Error("Invalid task workspace");
-  const realWorkspace = await realpath(workspace);
-  const attachments = new Map<string, string>();
-  for (const attachmentPath of attachmentPaths) {
-    const attachment = resolve(attachmentPath);
-    let commonRoot = workspace;
-    let suffix = relative(commonRoot, attachment);
-    while (!isWithinRoot(suffix)) {
-      const parent = dirname(commonRoot);
-      if (parent === commonRoot) throw new Error("Invalid task attachment path");
-      commonRoot = parent;
-      suffix = relative(commonRoot, attachment);
-    }
-    const target = resolve(await realpath(commonRoot), suffix);
-    attachments.set(attachment, target);
-    attachments.set(target, target);
-  }
-  const baseSession = base as unknown as ReturnType<typeof createWorkspaceSandbox>;
-  const boundedSandbox: ReturnType<typeof createWorkspaceSandbox> = {
-    ...baseSession,
-    async readTextFile({ path, abortSignal }) {
-      abortSignal?.throwIfAborted();
-      const absolute = resolve(workspace, path);
-      const fromWorkspace = relative(workspace, absolute);
-      let target = attachments.get(absolute);
-      if (!target && isWithinRoot(fromWorkspace)) target = resolve(realWorkspace, fromWorkspace);
-      if (!target && isWithinRoot(relative(realWorkspace, absolute))) target = absolute;
-      if (!target || await realpath(target).catch(() => null) !== target) {
-        throw new Error("File is unavailable in this task");
-      }
-      const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const [info, current, canonical] = await Promise.all([file.stat(), lstat(target), realpath(target)]);
-        if (!info.isFile() || info.nlink !== 1 || !current.isFile() || current.nlink !== 1 ||
-          canonical !== target || info.dev !== current.dev || info.ino !== current.ino) {
-          throw new Error("File is unavailable in this task");
-        }
-        if (info.size > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        const chunks: Buffer[] = [];
-        for await (const chunk of file.createReadStream({
-          autoClose: false,
-          end: maxReadableFileBytes,
-          ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-        })) chunks.push(chunk);
-        const bytes = Buffer.concat(chunks);
-        if (bytes.length > maxReadableFileBytes) throw new Error("File exceeds the Codex read limit");
-        return bytes.toString("utf8");
-      } finally {
-        await file.close();
-      }
-    },
-  };
-  // Preserve prototype methods on restricted sandbox sessions.
-  return new Proxy(base as object, {
-    get(target, property, receiver) {
-      if (property === "readTextFile") return boundedSandbox.readTextFile;
-      const value = Reflect.get(target, property, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  }) as T;
-}
-
 function createDurableCodexReadFileTool() {
   const readFile = createAiSdkBuiltinTools().readFile;
   const execute = readFile.execute;
@@ -225,21 +136,15 @@ function createDurableCodexReadFileTool() {
     ...readFile,
     contextSchema: durableCodexReadFileContextSchema,
     async execute(args: Parameters<Execute>[0], options: Parameters<Execute>[1]) {
-      readFileInput.parse(args);
-      const context = durableCodexReadFileContextSchema.parse(
-        (options as { context?: unknown }).context,
-      );
-      const sandbox = options.experimental_sandbox;
-      if (!sandbox) throw new Error("File is unavailable in this task");
-      const bounded = await createBoundedDurableCodexSandbox(
-        sandbox as unknown as { readTextFile: unknown },
-        context.workspace,
-        context.readableAttachmentPaths,
-      );
-      return await execute(args, {
-        ...options,
-        experimental_sandbox: bounded as unknown as NonNullable<typeof options.experimental_sandbox>,
-      });
+      const { path } = readFileInput.parse(args);
+      const context = durableCodexReadFileContextSchema.parse(options.context);
+      const target = resolve(context.workspace, path);
+      if (!isWithinRoot(relative(context.workspace, target)) &&
+          !context.readableAttachmentPaths.includes(target)) {
+        throw new Error("File is unavailable in this task");
+      }
+      // Only the Worker can validate links, file identity and size on its filesystem.
+      return await execute(args, options);
     },
   } as unknown as typeof readFile;
 }

@@ -210,21 +210,24 @@ async function main() {
   if (!mcpAddress || typeof mcpAddress === "string") throw new Error("no mcp port");
   const mcpServerUrl = `http://127.0.0.1:${mcpAddress.port}/mcp`;
 
-  const bindings = new Map<string, string>();
+  const fence = { ownerInstanceId: "integration-test", ownerLeaseEpoch: 1 };
+  const turnScope = {
+    ownerId,
+    projectionTurnId,
+    runtimeGeneration,
+    harness: "ai-sdk" as const,
+    workspacePath: "workspace",
+    readableAttachmentPaths: [],
+    fence,
+    get lease() { return lease; },
+  };
   const channelServer = createServer((_request, response) => response.writeHead(404).end());
   const channel = attachHarnessSandboxChannel(channelServer, {
     sharedSecret: secret,
     modelGatewayBaseUrl: gateway.baseUrl,
+    getTurnScope: id => id === conversationId ? turnScope : undefined,
     workspaceManager: {
-      bindOwner(conversation: string, owner: string) {
-        bindings.set(conversation, owner);
-      },
-      bindWorkspace() {},
-      ownerFor(conversation: string) {
-        const owner = bindings.get(conversation);
-        if (!owner) throw new Error("owner not bound");
-        return owner;
-      },
+      ownerFor: () => ownerId,
       pathsFor() {
         return {
           home,
@@ -236,8 +239,7 @@ async function main() {
         };
       },
       readRuntimeGeneration: async () => runtimeGeneration,
-      restoreWorkspaceBinding: async () => undefined,
-    } as never,
+    },
   });
   await new Promise<void>((resolve) => channelServer.listen(0, "127.0.0.1", resolve));
   cleanups.push(async () => {
@@ -265,6 +267,8 @@ async function main() {
     operationFingerprint: "supervisor-it-fingerprint",
     phase: "reserved",
     revision: 1,
+    ...fence,
+    ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     providerRevision: null,
     capabilityGeneration: null,
     mcpGeneration: null,
@@ -275,6 +279,7 @@ async function main() {
   let releaseCalls = 0;
   const supervisor = await HarnessSupervisor.create({
     logger,
+    ownerInstanceId: fence.ownerInstanceId,
     sharedSecret: secret,
     worldSettings: {
       connectionString: cloudAdmin.url,
@@ -369,6 +374,7 @@ async function main() {
     model: MODEL,
     reasoningEffort: "high",
     gatewayToken: lease.token,
+    workspaceHeader: turnScope.workspacePath,
     mcpServers: { core: { url: mcpServerUrl } },
   });
   assert.equal(opened.sessionId, sessionId);

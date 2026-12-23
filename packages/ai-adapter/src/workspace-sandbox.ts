@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import {
   createServer,
   request as httpRequest,
@@ -13,6 +13,7 @@ import { constants } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 
+import { isSandboxCredentialPlaceholder } from "@ai-sdk/harness/utils";
 import type {
   HarnessV2NetworkSandboxSession,
   HarnessV2RequestTransformation,
@@ -41,6 +42,43 @@ type WorkspaceSandboxOptions = {
   /** Keep the host environment out of an in-process, multi-session caller. */
   inheritProcessEnvironment?: boolean;
 };
+
+// The official reader loads the source before it applies its line limits.
+export const maxCodexReadableFileBytes = 512 * 1024;
+
+/** Read an already authorized, canonical path without following a late link swap. */
+export async function readBoundedSandboxFile(
+  target: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  signal?.throwIfAborted();
+  const file = await open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    const [info, current, canonical] = await Promise.all([file.stat(), lstat(target), realpath(target)]);
+    if (!info.isFile() || info.nlink !== 1 || !current.isFile() || current.nlink !== 1 ||
+        canonical !== target || info.dev !== current.dev || info.ino !== current.ino) {
+      throw new Error("File is unavailable in this task");
+    }
+    if (info.size > limit) throw new Error("file exceeds channel limit");
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.createReadStream({
+      autoClose: false,
+      end: limit,
+      ...(signal ? { signal } : {}),
+    })) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length > limit) throw new Error("file exceeds channel limit");
+    return bytes;
+  } finally {
+    await file.close();
+  }
+}
+
+/** The direct Codex and Claude adapters broker a single Bearer placeholder. */
+export function isGatewayCredentialPlaceholder(value: string): boolean {
+  return value.startsWith("Bearer ") && isSandboxCredentialPlaceholder(value.slice("Bearer ".length));
+}
 
 const maxCommandOutputBytes = 1024 * 1024;
 

@@ -1,58 +1,38 @@
 import { createHash } from "node:crypto";
+import type { z } from "zod";
 
-/** Structural subset of a durable start request that defines its identity. */
-export type DurableTurnFingerprintInput = {
-  context: {
-    userInput: string;
-    attachments?: unknown;
-    selectedKnowledgeBases?: unknown;
-    applicationInstructions?: string | undefined;
-    approvedPlanText?: string | undefined;
-  };
-  model: string;
-  reasoningEffort: string;
-  modelProvider: {
-    revision: number;
-    baseUrl: string;
-    protocolMode?: unknown;
-    modelContextWindow?: unknown;
-    pricing?: unknown;
-    privacyMasking?: { revision?: number | undefined } | null | undefined;
-  };
-  collaborationMode?: string | undefined;
-  goal?: {
-    objective: string;
-    tokenBudget?: number | null | undefined;
-  } | null | undefined;
-  operationKind?: string | undefined;
-};
+import type { startTurnBodySchema } from "../server.js";
 
-/**
- * Canonical request identity for durable turn preparation. Credentials may
- * rotate between retries, so the API key is intentionally excluded; every
- * input that changes the prepared prompt, model route, or execution semantics
- * is included.
- */
-export function durableTurnRequestFingerprint(body: DurableTurnFingerprintInput): string {
+type StartTurn = z.infer<typeof startTurnBodySchema>;
+
+/** Recovery renews credentials without resending the user's prompt. */
+export function durableTurnAuthorizationFingerprint(
+  body: Pick<StartTurn, "model" | "reasoningEffort" | "collaborationMode" | "modelProvider">,
+): string {
+  const provider = body.modelProvider;
   return createHash("sha256").update(JSON.stringify([
-    body.context.userInput,
     body.model,
     body.reasoningEffort,
-    body.modelProvider.revision,
-    body.modelProvider.baseUrl,
-    body.modelProvider.protocolMode,
-    body.modelProvider.modelContextWindow,
-    body.modelProvider.pricing,
-    body.modelProvider.privacyMasking?.revision ?? null,
-    body.context.attachments,
-    body.context.selectedKnowledgeBases ?? [],
-    ...(body.context.applicationInstructions === undefined
-      ? [] : [body.context.applicationInstructions]),
-    ...(body.collaborationMode === "plan" ? [{ collaborationMode: "plan" }] : []),
-    ...(body.goal
-      ? [{ objective: body.goal.objective, tokenBudget: body.goal.tokenBudget ?? null }]
-      : []),
-    ...(body.context.approvedPlanText ? [{ approvedPlanText: body.context.approvedPlanText }] : []),
-    ...(body.operationKind === "compact" ? [{ operationKind: "compact" }] : []),
+    body.collaborationMode,
+    provider.revision,
+    provider.baseUrl,
+    provider.protocolMode,
+    provider.modelContextWindow,
+    provider.modelAutoCompactTokenLimit,
+    provider.supportsImageInput,
+    provider.pricing,
+    provider.privacyMasking?.revision ?? null,
+  ])).digest("hex");
+}
+
+/** Both callers use the parsed start schema, including its defaults and field order. */
+export function durableTurnRequestFingerprint(body: StartTurn): string {
+  return createHash("sha256").update(JSON.stringify([
+    durableTurnAuthorizationFingerprint(body),
+    body.context,
+    body.operationKind,
+    body.goal,
+    body.capabilityGeneration,
+    body.mcpGeneration,
   ])).digest("hex");
 }

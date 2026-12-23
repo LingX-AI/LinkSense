@@ -1,18 +1,27 @@
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { createCredentialRequestTransformation, generateSandboxCredentialPlaceholder } from "@ai-sdk/harness/utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   HarnessWorkerSandbox,
+  type HarnessSandboxTurnScope,
   attachHarnessSandboxChannel,
   createHarnessGatewayProxy,
 } from "../src/controller/harness-sandbox-channel.js";
+import { deferred } from "./deferred.js";
 import { ownerWorkerSecret } from "../src/controller/storage-key.js";
-import { runtimeAiHarnessHeader, runtimeServiceSessionHeader } from "@linksense/shared";
+import {
+  runtimeAiHarnessHeader,
+  runtimeBindingEpochHeader,
+  runtimeBindingOwnerHeader,
+  runtimeServiceSessionHeader,
+  runtimeWorkspaceHeader,
+} from "@linksense/shared";
 
 type Cleanup = () => Promise<void>;
 const cleanups: Cleanup[] = [];
@@ -38,6 +47,7 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 async function createChannelFixture(options: {
   runtimeEnvironment?: Record<string, string>;
   ownerScopedSecret?: boolean;
+  modelGatewayBaseUrl?: string;
 } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "linksense-sandbox-channel-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -50,21 +60,23 @@ async function createChannelFixture(options: {
 
   const ownerId = randomUUID();
   const conversationId = randomUUID();
-  let runtimeGeneration = randomUUID();
+  let runtimeGeneration: string = randomUUID();
   const projectionTurnId = randomUUID();
   const serviceSessionId = randomUUID();
   const sharedSecret = "s".repeat(40);
-  const owners = new Map<string, string>();
+  let scope: HarnessSandboxTurnScope = {
+    ownerId,
+    serviceSessionId,
+    projectionTurnId,
+    runtimeGeneration,
+    harness: "ai-sdk",
+    workspacePath: "workspace",
+    readableAttachmentPaths: [path.join(home, "outside.txt")],
+    fence: { ownerInstanceId: "controller-a", ownerLeaseEpoch: 3 },
+    lease: { token: randomUUID() },
+  };
   const workspaceManager = {
-    bindOwner(conversation: string, owner: string) {
-      owners.set(conversation, owner);
-    },
-    bindWorkspace() {},
-    ownerFor(conversation: string) {
-      const owner = owners.get(conversation);
-      if (!owner) throw new Error("owner not bound");
-      return owner;
-    },
+    ownerFor: () => ownerId,
     pathsFor() {
       return {
         home,
@@ -76,7 +88,6 @@ async function createChannelFixture(options: {
       };
     },
     readRuntimeGeneration: async () => runtimeGeneration,
-    restoreWorkspaceBinding: async () => undefined,
   };
   const server = createServer((_request, response) => {
     response.writeHead(404);
@@ -85,7 +96,9 @@ async function createChannelFixture(options: {
   const channel = attachHarnessSandboxChannel(server, {
     sharedSecret,
     ...(options.ownerScopedSecret ? { sharedSecretIsOwnerScoped: true } : {}),
-    workspaceManager: workspaceManager as never,
+    workspaceManager,
+    getTurnScope: id => id === conversationId ? scope : undefined,
+    ...(options.modelGatewayBaseUrl ? { modelGatewayBaseUrl: options.modelGatewayBaseUrl } : {}),
     ...(options.runtimeEnvironment
       ? { runtimeEnvironmentForOwner: async () => options.runtimeEnvironment! }
       : {}),
@@ -106,7 +119,11 @@ async function createChannelFixture(options: {
     "x-linksense-runtime-generation": runtimeGeneration,
     "x-linksense-projection-turn-id": projectionTurnId,
     "x-linksense-binding-revision": String(revision),
-    [runtimeAiHarnessHeader]: "ai-sdk",
+    [runtimeAiHarnessHeader]: scope.harness,
+    [runtimeWorkspaceHeader]: scope.workspacePath,
+    [runtimeBindingOwnerHeader]: scope.fence!.ownerInstanceId,
+    [runtimeBindingEpochHeader]: String(scope.fence!.ownerLeaseEpoch),
+    "x-linksense-binding-expires-at": String(Date.now() + 60_000),
     [runtimeServiceSessionHeader]: serviceSessionId,
     ...overrides,
   });
@@ -121,9 +138,12 @@ async function createChannelFixture(options: {
     serviceSessionId,
     endpoint,
     headers,
-    rotateGeneration() {
-      runtimeGeneration = randomUUID();
+    get scope() { return scope; },
+    updateScope(update: Partial<HarnessSandboxTurnScope>) {
+      scope = { ...scope, ...update };
+      runtimeGeneration = scope.runtimeGeneration;
     },
+    revoke() { channel.revoke(conversationId); },
     async connect(revision = 1, overrides: Record<string, string> = {}) {
       let lastError: unknown;
       for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -146,47 +166,118 @@ async function createChannelFixture(options: {
 }
 
 describe("harness worker sandbox channel", () => {
+  it("allows takeover at the same revision only after the Worker installs the new turn fence", async () => {
+    const fixture = await createChannelFixture();
+    const first = await fixture.connect(7);
+    const oldHeaders = fixture.headers(8);
+    const connect = (headers: Record<string, string>) =>
+      HarnessWorkerSandbox.connect(fixture.endpoint, headers, { sessionId: randomUUID() });
+    for (const mismatch of [
+      { [runtimeBindingOwnerHeader]: "controller-b" },
+      { [runtimeBindingEpochHeader]: "4" },
+      { "x-linksense-projection-turn-id": randomUUID() },
+      { "x-linksense-binding-expires-at": String(Date.now() - 1) },
+      { [runtimeAiHarnessHeader]: "pi" },
+      { [runtimeWorkspaceHeader]: "other" },
+    ]) {
+      await expect(connect(fixture.headers(8, mismatch))).rejects.toThrow(/403/u);
+    }
+    expect(await first.stat({ path: "." })).toMatchObject({ type: "directory" });
+    const child = await first.spawn({ command: "sleep 60" });
+    const stopped = expect(child.wait()).rejects.toThrow(/closed/u);
+    fixture.updateScope({ fence: { ownerInstanceId: "controller-b", ownerLeaseEpoch: 4 } });
+    const next = await fixture.connect(7);
+    await stopped;
+    await expect(connect(oldHeaders)).rejects.toThrow(/403/u);
+    expect(await next.stat({ path: "." })).toMatchObject({ type: "directory" });
+    fixture.revoke();
+    await vi.waitFor(async () => expect(next.stat({ path: "." })).rejects.toThrow(/closed/u));
+  });
+
+  it("expires a disconnected Controller's authority after the last confirmed renewal", async () => {
+    const fixture = await createChannelFixture();
+    const closed = deferred<void>();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const sandbox = await HarnessWorkerSandbox.connect(
+        fixture.endpoint,
+        fixture.headers(1, { "x-linksense-binding-expires-at": String(Date.now() + 30_000) }),
+        { sessionId: randomUUID(), onClose: () => closed.resolve() },
+      );
+      cleanups.push(() => sandbox.destroy());
+      sandbox.renewLease(Date.now() + 60_000);
+      await sandbox.stat({ path: "." });
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(await sandbox.stat({ path: "." })).toMatchObject({ type: "directory" });
+      await vi.advanceTimersByTimeAsync(25_000);
+      await closed.promise;
+      await expect(sandbox.stat({ path: "." })).rejects.toThrow(/closed/u);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("limits Codex reads to bounded regular files in the workspace and explicitly authorized attachments", async () => {
+    const fixture = await createChannelFixture();
+    fixture.updateScope({ harness: "codex" });
+    const sandbox = await fixture.connect();
+    const external = path.join(fixture.home, "outside.txt");
+    await writeFile(external, "authorized");
+    await writeFile(path.join(fixture.home, "private.txt"), "private");
+    await writeFile(path.join(fixture.workspace, "big"), Buffer.alloc(512 * 1024 + 1));
+    expect(await sandbox.readTextFile({ path: "../outside.txt" })).toBe("authorized");
+    await expect(sandbox.readTextFile({ path: "../private.txt" })).rejects.toThrow();
+    await expect(sandbox.writeTextFile({ path: external, content: "edit" })).rejects.toThrow();
+    await expect(sandbox.deleteFile({ path: external })).rejects.toThrow();
+    await expect(sandbox.readTextFile({ path: "big" })).rejects.toThrow(/limit/u);
+    await expect(sandbox.readBinaryFile({ path: "big" })).rejects.toThrow(/limit/u);
+    await link(external, path.join(fixture.workspace, "alias"));
+    await expect(sandbox.readTextFile({ path: "alias" })).rejects.toThrow();
+    await expect(sandbox.readTextFile({ path: external })).rejects.toThrow();
+  });
+
+  it.each(["claude", "codex"] as const)("brokers %s credentials at a Worker loopback proxy scoped to the channel", async harness => {
+    const requests: Array<{ path?: string | undefined; authorization?: string | undefined }> = [];
+    const gateway = createServer((request, response) => {
+      requests.push({ path: request.url, authorization: request.headers.authorization });
+      response.end("ok");
+    });
+    await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
+    cleanups.push(async () => {
+      gateway.closeAllConnections();
+      await new Promise<void>(resolve => gateway.close(() => resolve()));
+    });
+    const address = gateway.address();
+    if (!address || typeof address === "string") throw new Error("missing gateway port");
+    const fixture = await createChannelFixture({ modelGatewayBaseUrl: "http://127.0.0.1:" + address.port + "/v1" });
+    fixture.updateScope({ harness });
+    const sandbox = await fixture.connect();
+    const baseUrl = sandbox.nativeGatewayBaseUrl;
+    if (!baseUrl) throw new Error("missing Worker gateway proxy");
+    expect(new URL(baseUrl).hostname).toBe("127.0.0.1");
+    const endpoint = harness === "codex" ? "/responses" : "/messages";
+    const placeholder = "Bearer " + generateSandboxCredentialPlaceholder();
+    const authorization = "Bearer " + fixture.scope.lease.token;
+    await sandbox.addRequestTransformations([createCredentialRequestTransformation({
+      matchUrl: harness === "codex" ? baseUrl : baseUrl.replace(/\/v1$/u, ""),
+      matchHeaders: { Authorization: placeholder },
+      transformHeaders: { Authorization: authorization },
+    })]);
+    const request = (token: string) => fetch(baseUrl + endpoint, {
+      method: "POST",
+      headers: { authorization: token },
+      body: "{}",
+    });
+    expect((await request("Bearer wrong")).ok).toBe(false);
+    expect(requests).toEqual([]);
+    expect(await (await request(placeholder)).text()).toBe("ok");
+    expect(requests).toEqual([{ path: "/v1" + endpoint, authorization }]);
+    fixture.revoke();
+    await vi.waitFor(async () => expect(request(placeholder)).rejects.toThrow());
+    expect(requests).toHaveLength(1);
+  });
+
   it("authenticates, confines files to the owner home, runs processes and proxies /v1", async () => {
-    const root = await (await import("node:fs/promises")).realpath(
-      await mkdtemp(path.join(tmpdir(), "linksense-sandbox-channel-")),
-    );
-    cleanups.push(() => rm(root, { recursive: true, force: true }));
-    const home = path.join(root, "home");
-    const workspace = path.join(home, "workspace");
-    await import("node:fs/promises").then((fs) => fs.mkdir(workspace, { recursive: true }));
-    await writeFile(path.join(home, "outside.txt"), "owner data", "utf8");
-
-    const ownerId = randomUUID();
-    const conversationId = randomUUID();
-    const runtimeGeneration = randomUUID();
-    const projectionTurnId = randomUUID();
-    const serviceSessionId = randomUUID();
-    const sharedSecret = "s".repeat(40);
-    const owners = new Map<string, string>();
-    const workspaceManager = {
-      bindOwner(conversation: string, owner: string) {
-        owners.set(conversation, owner);
-      },
-      bindWorkspace() {},
-      ownerFor(conversation: string) {
-        const owner = owners.get(conversation);
-        if (!owner) throw new Error("owner not bound");
-        return owner;
-      },
-      pathsFor() {
-        return {
-          home,
-          ownerControl: path.join(root, "control"),
-          control: path.join(root, "control", conversationId),
-          taskControl: path.join(root, "control", conversationId),
-          workspace,
-          codexHome: path.join(home, ".codex"),
-        };
-      },
-      readRuntimeGeneration: async () => runtimeGeneration,
-      restoreWorkspaceBinding: async () => undefined,
-    };
-
     const gatewayRequests: Array<{ url?: string | undefined; headers: Record<string, unknown> }> = [];
     const gatewayServer = createServer((request, response) => {
       gatewayRequests.push({ url: request.url, headers: request.headers });
@@ -209,35 +300,12 @@ describe("harness worker sandbox channel", () => {
     const gatewayAddress = gatewayServer.address();
     if (!gatewayAddress || typeof gatewayAddress === "string") throw new Error("no gateway port");
 
-    const server = createServer((_request, response) => {
-      response.writeHead(404);
-      response.end();
+    const fixture = await createChannelFixture({
+      modelGatewayBaseUrl: "http://127.0.0.1:" + gatewayAddress.port + "/v1",
     });
-    const channel = attachHarnessSandboxChannel(server, {
-      sharedSecret,
-      workspaceManager: workspaceManager as never,
-      modelGatewayBaseUrl: `http://127.0.0.1:${gatewayAddress.port}/v1`,
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    cleanups.push(async () => {
-      await channel.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    });
-    const serverAddress = server.address();
-    if (!serverAddress || typeof serverAddress === "string") throw new Error("no server port");
-    const endpoint = `http://127.0.0.1:${serverAddress.port}`;
-    const headers = (revision = 1, overrides: Record<string, string> = {}) => ({
-      authorization: `Bearer ${ownerWorkerSecret(ownerId, sharedSecret, serviceSessionId)}`,
-      "x-linksense-owner-id": ownerId,
-      "x-linksense-conversation-id": conversationId,
-      "x-linksense-runtime-generation": runtimeGeneration,
-      "x-linksense-projection-turn-id": projectionTurnId,
-      "x-linksense-binding-revision": String(revision),
-      [runtimeAiHarnessHeader]: "ai-sdk",
-      [runtimeServiceSessionHeader]: serviceSessionId,
-      ...overrides,
-    });
+    fixture.updateScope({ lease: { token: "transformed-token" } });
+    const { endpoint, home, headers } = fixture;
+    await writeFile(path.join(home, "outside.txt"), "owner data", "utf8");
 
     await expect(
       HarnessWorkerSandbox.connect(endpoint, headers(1, { authorization: "Bearer wrong" }), {
@@ -311,12 +379,14 @@ describe("harness worker sandbox channel", () => {
     });
     expect(withoutCapability.status).toBe(404);
     expect(gatewayRequests.length).toBe(gatewayRequestCount);
-    const workerProxy = await createHarnessGatewayProxy(sandbox, {
-      bindHost: "127.0.0.1",
-      baseUrlHost: "runner",
+    expect(proxyUrl.hostname).toBe("127.0.0.1");
+    const unrelated = await fetch(proxy.baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer unrelated-turn", "content-type": "application/json" },
+      body: "{}",
     });
-    expect(new URL(workerProxy.baseUrl).hostname).toBe("runner");
-    await workerProxy.close();
+    expect(unrelated.ok).toBe(false);
+    expect(gatewayRequests).toHaveLength(gatewayRequestCount);
     const response = await fetch(`${proxy.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -339,7 +409,7 @@ describe("harness worker sandbox channel", () => {
 
     const messages = await fetch(`${proxy.baseUrl}/messages?beta=true`, {
       method: "POST",
-      headers: { authorization: "Bearer gateway-token", "content-type": "application/json" },
+      headers: { authorization: "Bearer transformed-token", "content-type": "application/json" },
       body: "{}",
     });
     expect(messages.status).toBe(200);
@@ -347,7 +417,7 @@ describe("harness worker sandbox channel", () => {
 
     const redirect = await fetch(`${proxy.baseUrl}/redirect`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { authorization: "Bearer transformed-token", "content-type": "application/json" },
       body: "{}",
       redirect: "manual",
     });
@@ -396,11 +466,12 @@ describe("harness worker sandbox channel", () => {
     const reconnected = await fixture.connect(1);
     expect(await reconnected.stat({ path: "." })).not.toBeNull();
 
-    fixture.rotateGeneration();
+    fixture.updateScope({ runtimeGeneration: randomUUID() });
     const nextGeneration = await fixture.connect(1);
     expect(await nextGeneration.stat({ path: "." })).not.toBeNull();
 
-    const codex = await fixture.connect(1, { [runtimeAiHarnessHeader]: "codex" });
+    fixture.updateScope({ harness: "codex" });
+    const codex = await fixture.connect(1);
     expect(await codex.stat({ path: "." })).not.toBeNull();
   }, 15_000);
 

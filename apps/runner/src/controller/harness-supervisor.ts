@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { createWorld, migrateDatabase } from "@workflow/world-postgres";
 import {
   aiHarnessKindSchema,
+  HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   runtimeAiHarnessHeader,
+  runtimeBindingEpochHeader,
+  runtimeBindingOwnerHeader,
   runtimeServiceSessionHeader,
   runtimeWorkspaceHeader,
   type AiHarnessKind,
@@ -83,8 +86,6 @@ type SupervisorDurableContext = DurableHarnessSessionContextBase & {
 export type HarnessSupervisorOptions = {
   logger: Pick<Logger, "info" | "warn" | "error">;
   bindingClient: HarnessBindingClientLike;
-  /** Host workers use to reach the controller-side harness gateway proxy. */
-  gatewayProxyHost?: string;
   openWorkerEndpoint: (
     ownerId: string,
     serviceSessionId?: string,
@@ -193,6 +194,7 @@ export type RegisteredHarnessSession = {
   readonly deploymentId: string;
   readonly ownerInstanceId: string;
   readonly ownerLeaseEpoch: number;
+  readonly lease: { expiresAt: number; timer?: ReturnType<typeof setTimeout> };
   readonly runIncarnationId: string;
   readonly executionScope?: HarnessExecutionScope | undefined;
 };
@@ -205,10 +207,6 @@ type SandboxHandle = {
 };
 
 type HarnessSession = Awaited<ReturnType<DurableAiSdkAgent["createSession"]>>;
-
-function isLoopbackHost(host: string): boolean {
-  return host === "127.0.0.1" || host === "localhost" || host === "::1";
-}
 
 function onceAsync(operation: () => Promise<void>): () => Promise<void> {
   let pending: Promise<void> | undefined;
@@ -228,7 +226,6 @@ export class HarnessSupervisor {
   private readonly logger: HarnessSupervisorOptions["logger"];
   private readonly bindingClient: HarnessBindingClientLike;
   private readonly openWorkerEndpoint: HarnessSupervisorOptions["openWorkerEndpoint"];
-  private readonly gatewayProxyHost: string;
   private readonly sharedSecret: string;
   private readonly settings: HarnessSupervisorWorldSettings;
   private readonly agents = new Map<DurableV2HarnessKind, DurableHarnessAgent>();
@@ -255,9 +252,8 @@ export class HarnessSupervisor {
     this.logger = options.logger;
     this.bindingClient = options.bindingClient;
     this.ownerInstanceId = options.ownerInstanceId ?? randomUUID();
-    this.leaseTtlMs = options.leaseTtlMs ?? 60_000;
+    this.leaseTtlMs = options.leaseTtlMs ?? HARNESS_SESSION_DEFAULT_LEASE_TTL_MS;
     this.openWorkerEndpoint = options.openWorkerEndpoint;
-    this.gatewayProxyHost = options.gatewayProxyHost ?? "127.0.0.1";
     this.sharedSecret = options.sharedSecret;
     this.settings = settings;
     this.world = world;
@@ -419,6 +415,10 @@ export class HarnessSupervisor {
     }
     const binding = attached.binding;
     this.assertBindingMatches(binding, attachInput);
+    const expiresAt = Date.parse(binding.ownerLeaseExpiresAt ?? "");
+    if (binding.ownerInstanceId !== this.ownerInstanceId || !binding.ownerLeaseEpoch || !(expiresAt > Date.now())) {
+      throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+    }
     const executionScope = input.executionScope ??
       binding.executionScope ??
       (input.workspace !== undefined && input.workspaceHeader !== undefined
@@ -463,31 +463,30 @@ export class HarnessSupervisor {
       ...(input.activeTools === undefined ? {} : { activeTools: input.activeTools }),
       ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
       deploymentId: binding.deploymentId,
-      ownerInstanceId: binding.ownerInstanceId ?? this.ownerInstanceId,
-      ownerLeaseEpoch: binding.ownerLeaseEpoch ?? 0,
+      ownerInstanceId: binding.ownerInstanceId,
+      ownerLeaseEpoch: binding.ownerLeaseEpoch,
+      lease: { expiresAt },
       runIncarnationId: input.runIncarnationId ??
         binding.runIncarnationId ??
         randomUUID(),
       ...(executionScope === undefined ? {} : { executionScope }),
     };
+    // Reopening rotates Worker credentials even when the binding revision is unchanged.
     const existing = this.contexts.get(context.sessionId);
-    if (
-      existing &&
-      (existing.ownerId !== context.ownerId ||
-        existing.conversationId !== context.conversationId ||
-        existing.runtimeGeneration !== context.runtimeGeneration ||
-        existing.harness !== context.harness ||
-        existing.projectionTurnId !== context.projectionTurnId ||
-        existing.bindingRevision !== context.bindingRevision ||
-        existing.serviceSessionId !== context.serviceSessionId)
-    ) {
-      // The new turn has already reserved and attached a fresh lease (and
-      // epoch). Revoke the stale local context without releasing that lease.
+    if (existing) {
+      if (existing.ownerLeaseEpoch > context.ownerLeaseEpoch ||
+          (existing.ownerLeaseEpoch === context.ownerLeaseEpoch && existing.bindingRevision > context.bindingRevision)) {
+        throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+      }
       await this.revokeSession(context.sessionId, { releaseLease: false });
+      if (this.contexts.has(context.sessionId)) {
+        throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+      }
     }
     if (this.closed) throw new HarnessSupervisorShutdownError();
     this.clearIdleTimer(context.sessionId);
     this.contexts.set(context.sessionId, context);
+    this.scheduleLeaseExpiry(context);
     this.startLeaseHeartbeat();
     const sessionOptions = {
       sessionId: context.sessionId,
@@ -496,10 +495,8 @@ export class HarnessSupervisor {
     };
     try {
       const session = await this.ensureWorldStarted(agent, sessionOptions);
-      if (this.closed) {
-        this.contexts.delete(context.sessionId);
-        throw new HarnessSupervisorShutdownError();
-      }
+      if (this.closed) throw new HarnessSupervisorShutdownError();
+      this.assertCurrentLease(context);
       this.sessions.set(context.sessionId, { agent, session });
       return {
         sessionId: session.sessionId,
@@ -511,8 +508,9 @@ export class HarnessSupervisor {
           : { executionScope: context.executionScope }),
       };
     } catch (error) {
-      this.contexts.delete(context.sessionId);
-      this.clearIdleTimer(context.sessionId);
+      if (this.contexts.get(context.sessionId)?.lease === context.lease) {
+        await this.revokeSession(context.sessionId, { releaseLease: false });
+      }
       throw error;
     }
   }
@@ -595,6 +593,7 @@ export class HarnessSupervisor {
     context: RegisteredHarnessSession,
   ): Promise<HarnessWorkerSandbox> {
     if (this.closed) throw new HarnessSupervisorShutdownError();
+    this.assertCurrentLease(context);
     const existing = this.sandboxes.get(context.sessionId);
     if (existing?.sandbox) return existing.sandbox;
     if (existing?.opening) return await existing.opening;
@@ -610,6 +609,8 @@ export class HarnessSupervisor {
       let sandbox: HarnessWorkerSandbox | undefined;
       let proxy: { baseUrl: string; close(): Promise<void> } | undefined;
       try {
+        const current = this.assertCurrentLease(context);
+        const expiresAt = current.lease.expiresAt;
         const headers: Record<string, string> = {
           authorization: `Bearer ${ownerWorkerSecret(
             context.ownerId,
@@ -620,7 +621,10 @@ export class HarnessSupervisor {
           "x-linksense-conversation-id": context.conversationId,
           "x-linksense-runtime-generation": context.runtimeGeneration,
           "x-linksense-projection-turn-id": context.projectionTurnId,
-          "x-linksense-binding-revision": String(context.bindingRevision),
+          "x-linksense-binding-revision": String(current.bindingRevision),
+          "x-linksense-binding-expires-at": String(expiresAt),
+          [runtimeBindingOwnerHeader]: current.ownerInstanceId,
+          [runtimeBindingEpochHeader]: String(current.ownerLeaseEpoch),
           [runtimeAiHarnessHeader]: context.harness,
         };
         if (context.serviceSessionId) {
@@ -640,10 +644,15 @@ export class HarnessSupervisor {
         if (this.sandboxes.get(context.sessionId) !== handle) {
           throw new Error("worker sandbox channel was released while connecting");
         }
-        proxy = await createHarnessGatewayProxy(sandbox, {
-          bindHost: isLoopbackHost(this.gatewayProxyHost) ? "127.0.0.1" : "0.0.0.0",
-          baseUrlHost: this.gatewayProxyHost,
-        });
+        // Native CLIs run in the Worker's network namespace. Its loopback
+        // proxy is bound to the socket and uses only this turn's gateway lease.
+        if (context.harness === "codex" || context.harness === "claude") {
+          if (!sandbox.nativeGatewayBaseUrl) throw new Error("worker gateway proxy is unavailable");
+        } else {
+          proxy = await createHarnessGatewayProxy(sandbox);
+        }
+        this.assertCurrentLease(context);
+        if (context.lease.expiresAt > expiresAt) sandbox.renewLease(context.lease.expiresAt);
         if (this.sandboxes.get(context.sessionId) !== handle) {
           throw new Error("worker sandbox channel was released while connecting");
         }
@@ -708,13 +717,16 @@ export class HarnessSupervisor {
     context: RegisteredHarnessSession,
   ): Promise<SupervisorDurableContext> {
     if (this.closed) throw new HarnessSupervisorShutdownError();
-    await this.ensureSandbox(context);
-    const proxy = this.sandboxes.get(context.sessionId)?.proxy;
-    if (!proxy) throw new Error("harness gateway proxy is unavailable");
+    const sandbox = await this.ensureSandbox(context);
+    this.assertCurrentLease(context);
+    const gatewayBaseUrl = context.harness === "codex" || context.harness === "claude"
+      ? sandbox.nativeGatewayBaseUrl
+      : this.sandboxes.get(context.sessionId)?.proxy?.baseUrl;
+    if (!gatewayBaseUrl) throw new Error("harness gateway proxy is unavailable");
     return {
       model: context.model,
       reasoningEffort: context.reasoningEffort,
-      gatewayBaseUrl: proxy.baseUrl,
+      gatewayBaseUrl,
       gatewayToken: context.gatewayToken,
       sandboxId: context.sandboxId,
       ...(context.workspace === undefined ? {} : { workspace: context.workspace }),
@@ -878,17 +890,14 @@ export class HarnessSupervisor {
       ...(update.executionScope === undefined ? {} : { executionScope: update.executionScope }),
       ...(update.phase === undefined ? {} : { phase: update.phase }),
     });
-    if (result.applied || result.binding.revision !== context.bindingRevision) {
-      const updated: RegisteredHarnessSession = {
-        ...context,
+    const current = this.contexts.get(sessionId);
+    if (current?.lease === context.lease && this.matchesLease(current, result.binding) &&
+        result.binding.revision > current.bindingRevision) {
+      this.contexts.set(sessionId, {
+        ...current,
         bindingRevision: result.binding.revision,
         runId: result.binding.runId,
-        ownerLeaseEpoch: result.binding.ownerLeaseEpoch ?? context.ownerLeaseEpoch,
-        ...(result.binding.ownerInstanceId
-          ? { ownerInstanceId: result.binding.ownerInstanceId }
-          : {}),
-      };
-      this.contexts.set(sessionId, updated);
+      });
     }
     return result;
   }
@@ -927,6 +936,40 @@ export class HarnessSupervisor {
     this.idleTimers.set(sessionId, timer);
   }
 
+  private matchesLease(context: RegisteredHarnessSession, binding: HarnessSessionBinding): boolean {
+    return binding.sessionId === context.sessionId &&
+      binding.ownerId === context.ownerId &&
+      binding.conversationId === context.conversationId &&
+      binding.harness === context.harness &&
+      binding.runtimeGeneration === context.runtimeGeneration &&
+      binding.projectionTurnId === context.projectionTurnId &&
+      binding.ownerInstanceId === context.ownerInstanceId &&
+      binding.ownerLeaseEpoch === context.ownerLeaseEpoch;
+  }
+
+  private assertCurrentLease(context: RegisteredHarnessSession): RegisteredHarnessSession {
+    const current = this.contexts.get(context.sessionId);
+    if (current?.lease !== context.lease || current.lease.expiresAt <= Date.now()) {
+      throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+    }
+    return current;
+  }
+
+  private scheduleLeaseExpiry(context: RegisteredHarnessSession): void {
+    const { lease, sessionId } = context;
+    clearTimeout(lease.timer);
+    lease.timer = setTimeout(() => {
+      if (this.contexts.get(sessionId)?.lease !== lease) return;
+      void this.revokeSession(sessionId, { releaseLease: false }).catch((error: unknown) => {
+        this.logger.warn(
+          { sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
+          "expired harness lease cleanup failed",
+        );
+      });
+    }, Math.max(0, lease.expiresAt - Date.now()));
+    lease.timer.unref?.();
+  }
+
   private startLeaseHeartbeat(): void {
     if (this.leaseHeartbeat || this.closed) return;
     const interval = Math.max(1_000, Math.floor(this.leaseTtlMs / 3));
@@ -955,15 +998,21 @@ export class HarnessSupervisor {
           leaseTtlMs: this.leaseTtlMs,
         });
         const current = this.contexts.get(context.sessionId);
-        if (!current) return;
-        if (
-          result.binding.ownerInstanceId !== context.ownerInstanceId ||
-          (result.binding.ownerLeaseEpoch ?? 0) !== context.ownerLeaseEpoch
-        ) {
+        // The same durable session can already have a different projection
+        // and Worker channel by the time an earlier claim completes.
+        if (current?.lease !== context.lease) return;
+        const expiresAt = Date.parse(result.binding.ownerLeaseExpiresAt ?? "");
+        if (result.acquired === false || !this.matchesLease(current, result.binding) ||
+            current.lease.expiresAt <= Date.now() || !Number.isFinite(expiresAt)) {
           await this.revokeSession(context.sessionId, { releaseLease: false });
           return;
         }
-        if (result.binding.revision !== current.bindingRevision) {
+        if (expiresAt > current.lease.expiresAt) {
+          current.lease.expiresAt = expiresAt;
+          this.scheduleLeaseExpiry(current);
+          this.sandboxes.get(current.sessionId)?.sandbox?.renewLease(expiresAt);
+        }
+        if (result.binding.revision > current.bindingRevision) {
           this.contexts.set(context.sessionId, {
             ...current,
             bindingRevision: result.binding.revision,
@@ -978,7 +1027,8 @@ export class HarnessSupervisor {
           },
           "durable harness lease renewal failed",
         );
-        if (error instanceof HarnessBindingClientError && error.statusCode === 409) {
+        if (this.contexts.get(context.sessionId)?.lease === context.lease &&
+            error instanceof HarnessBindingClientError && error.statusCode === 409) {
           await this.revokeSession(context.sessionId, { releaseLease: false });
         }
       }
@@ -1017,16 +1067,16 @@ export class HarnessSupervisor {
   ): Promise<void> {
     this.clearIdleTimer(sessionId);
     const context = this.contexts.get(sessionId);
+    clearTimeout(context?.lease.timer);
     this.contexts.delete(sessionId);
     this.sessions.delete(sessionId);
     const handle = this.sandboxes.get(sessionId);
     this.sandboxes.delete(sessionId);
-    if (context && options.releaseLease !== false) {
-      await this.releaseBindingLease(context);
-    }
-    if (!handle) return;
-    const opening = handle.opening;
-    await this.disposeSandboxHandle(handle);
+    const opening = handle?.opening;
+    await Promise.all([
+      handle ? this.disposeSandboxHandle(handle) : undefined,
+      context && options.releaseLease !== false ? this.releaseBindingLease(context) : undefined,
+    ]);
     if (opening) {
       void opening.then(
         (sandbox) => sandbox.destroy().catch(() => undefined),
@@ -1038,7 +1088,8 @@ export class HarnessSupervisor {
   private requireSession(sessionId: string): { agent: DurableHarnessAgent; session: HarnessSession } {
     if (this.closed) throw new HarnessSupervisorShutdownError();
     const entry = this.sessions.get(sessionId);
-    if (!entry || !this.contexts.has(sessionId)) {
+    const context = this.contexts.get(sessionId);
+    if (!entry || !context || context.lease.expiresAt <= Date.now()) {
       throw new Error(`Durable harness session ${sessionId} is unavailable`);
     }
     return entry;

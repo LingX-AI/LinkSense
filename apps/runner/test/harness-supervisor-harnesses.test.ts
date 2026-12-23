@@ -59,6 +59,9 @@ function bindingFor(harness: AiHarnessKind): HarnessSessionBinding {
     operationFingerprint: `fingerprint-${harness}`,
     phase: "reserved",
     revision: 1,
+    ownerInstanceId: "controller-test",
+    ownerLeaseEpoch: 1,
+    ownerLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     providerRevision: null,
     capabilityGeneration: null,
     mcpGeneration: null,
@@ -88,6 +91,7 @@ function fakeAgent() {
 function fakeSandbox() {
   return {
     sandbox: {
+      nativeGatewayBaseUrl: "http://127.0.0.1:1234/v1",
       destroy: vi.fn(async () => undefined),
       gatewayRequest: vi.fn(async (options: { onHead(status: number, headers: Record<string, string>): void; onChunk(chunk: Uint8Array): Promise<void> | void }) => {
         options.onHead(200, { "content-type": "application/json" });
@@ -130,6 +134,7 @@ describe("HarnessSupervisor durable harness definitions", () => {
       openWorkerEndpoint: vi.fn(async () => ({ endpoint: "http://127.0.0.1:1", release: vi.fn(async () => undefined) })),
       sharedSecret: secret,
       worldSettings: settings,
+      ownerInstanceId: "controller-test",
       migrate: vi.fn(async () => undefined),
       createWorld: vi.fn(() => ({ close: worldClose, start: vi.fn(async () => undefined) }) as unknown as DurableHarnessWorld),
       createAgentForHarness: vi.fn((harness, _world, resolveContext) => {
