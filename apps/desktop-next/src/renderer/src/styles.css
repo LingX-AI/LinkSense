@@ -3666,85 +3666,29 @@ body.workbench-resize-active * {
   }
 }
 
-/* Code highlighting (rehype-highlight tokens) */
-.hljs-comment,
-.hljs-quote {
-  color: var(--text-tertiary);
-  font-style: italic;
-}
-.hljs-keyword,
-.hljs-selector-tag,
-.hljs-built_in,
-.hljs-tag {
-  color: #8250df;
-}
-.hljs-string,
-.hljs-attr,
-.hljs-template-tag,
-.hljs-addition {
-  color: #0a7f5a;
-}
-.hljs-number,
-.hljs-literal,
-.hljs-symbol,
-.hljs-bullet {
-  color: #b8781f;
-}
-.hljs-title,
-.hljs-section,
-.hljs-name,
-.hljs-function .hljs-title {
-  color: #1f5fbf;
-}
-.hljs-variable,
-.hljs-template-variable,
-.hljs-attribute,
-.hljs-type,
-.hljs-class .hljs-title {
-  color: #c4402f;
-}
-.hljs-deletion {
-  color: var(--danger);
-}
-.hljs-emphasis {
-  font-style: italic;
-}
-.hljs-strong {
-  font-weight: 600;
-}
+/* Code highlighting (viewport-gated Prism tokens) */
+.tok-comment { color: var(--text-tertiary); font-style: italic; }
+.tok-keyword { color: #8250df; }
+.tok-string { color: #0a7f5a; }
+.tok-number { color: #b8781f; }
+.tok-title { color: #1f5fbf; }
+.tok-variable { color: #c4402f; }
+.tok-deletion { color: var(--danger); }
+
+:root[data-theme='dark'] .tok-keyword { color: #c39cff; }
+:root[data-theme='dark'] .tok-string { color: #6fd39b; }
+:root[data-theme='dark'] .tok-number { color: #e5b25d; }
+:root[data-theme='dark'] .tok-title { color: #7fb4ff; }
+:root[data-theme='dark'] .tok-variable { color: #ff8a75; }
+
 @media (prefers-color-scheme: dark) {
-  .hljs-keyword,
-  .hljs-selector-tag,
-  .hljs-built_in,
-  .hljs-tag {
-    color: #c39cff;
-  }
-  .hljs-string,
-  .hljs-attr,
-  .hljs-template-tag,
-  .hljs-addition {
-    color: #6fd39b;
-  }
-  .hljs-number,
-  .hljs-literal,
-  .hljs-symbol,
-  .hljs-bullet {
-    color: #e5b25d;
-  }
-  .hljs-title,
-  .hljs-section,
-  .hljs-name,
-  .hljs-function .hljs-title {
-    color: #7fb4ff;
-  }
-  .hljs-variable,
-  .hljs-template-variable,
-  .hljs-attribute,
-  .hljs-type,
-  .hljs-class .hljs-title {
-    color: #ff8a75;
-  }
+  :root:not([data-theme]) .tok-keyword { color: #c39cff; }
+  :root:not([data-theme]) .tok-string { color: #6fd39b; }
+  :root:not([data-theme]) .tok-number { color: #e5b25d; }
+  :root:not([data-theme]) .tok-title { color: #7fb4ff; }
+  :root:not([data-theme]) .tok-variable { color: #ff8a75; }
 }
+
 /* Native runtime activity stays in the Chat column and inherits its typography. */
 .runtime-agents[open] .tool-caret { transform: rotate(90deg); }
 .runtime-agent-details > summary::-webkit-details-marker { display: none; }

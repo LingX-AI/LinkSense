@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
-import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import { markdownComponents } from '../../src/renderer/src/MarkdownBlocks'
 import { MESSAGE_PROSE } from '../../src/renderer/src/markdownProse'
@@ -40,7 +39,7 @@ export default {
     return (
       <div className="msg-body">
         <div className={MESSAGE_PROSE}>
-          <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={markdownComponents}>
+          <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
             {markdown}
           </Markdown>
         </div>

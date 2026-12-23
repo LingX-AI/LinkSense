@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useContext,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -29,6 +30,7 @@ import { tableClipboardHtml, tableClipboardText, tableCsvText, tableRowsFromElem
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
 import { useOnceInView } from './useOnceInView'
+import { HighlightedCode } from './HighlightedCode'
 import { RichOutput, RichOutputProvider } from './RichOutput'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
@@ -275,11 +277,9 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
 function CodeBlock({
   source,
   presentation,
-  children,
 }: {
   source: string
   presentation: CodeBlockPresentation
-  children: ReactNode
 }) {
   return (
     <figure className="markdown-code-block relative mt-2.5 mb-3 overflow-hidden border border-edge rounded-[14px] bg-[color-mix(in_srgb,var(--bg-elevated)_54%,var(--bg-code))] not-prose">
@@ -290,22 +290,51 @@ function CodeBlock({
         </span>
         <ClipboardButton value={source} />
       </figcaption>
-      <div className="markdown-code-scroll overflow-x-auto">{children}</div>
+      <div className="markdown-code-scroll overflow-x-auto">
+        <pre><HighlightedCode source={source} language={presentation.language} /></pre>
+      </div>
     </figure>
   )
 }
 
+const darkSubscribers = new Set<() => void>()
+let darkObserver: MutationObserver | null = null
+let darkMedia: MediaQueryList | null = null
+const notifyDarkSubscribers = () => {
+  for (const listener of darkSubscribers) listener()
+}
+
+function subscribeDarkAppearance(listener: () => void): () => void {
+  darkSubscribers.add(listener)
+  if (darkSubscribers.size === 1) {
+    if (typeof MutationObserver !== 'undefined') {
+      darkObserver = new MutationObserver(notifyDarkSubscribers)
+      darkObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    }
+    darkMedia = window.matchMedia('(prefers-color-scheme: dark)')
+    darkMedia.addEventListener('change', notifyDarkSubscribers)
+  }
+  return () => {
+    darkSubscribers.delete(listener)
+    if (darkSubscribers.size === 0) {
+      darkObserver?.disconnect()
+      darkObserver = null
+      darkMedia?.removeEventListener('change', notifyDarkSubscribers)
+      darkMedia = null
+    }
+  }
+}
+
+function readDarkAppearance(): boolean {
+  const explicit = document.documentElement.dataset.theme
+  if (explicit === 'dark') return true
+  if (explicit === 'light') return false
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+/** Follows the app's resolved data-theme attribute with one shared observer, not per-message media listeners. */
 export function useDarkAppearance(): boolean {
-  const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
-
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-color-scheme: dark)')
-    const update = () => setDark(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-
-  return dark
+  return useSyncExternalStore(subscribeDarkAppearance, readDarkAppearance, () => false)
 }
 
 let mermaidQueue = Promise.resolve()
@@ -650,11 +679,7 @@ function MermaidDiagram({ source }: { source: string }) {
     return (
       <div className="mermaid-error mt-3.5 mb-4 not-prose" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
         <div className="mermaid-error-title mb-2 text-danger text-[13px]">{t('markdown.renderError')}</div>
-        <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')}>
-          <pre>
-            <code>{source}</code>
-          </pre>
-        </CodeBlock>
+        <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')} />
       </div>
     )
   }
@@ -856,7 +881,7 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
         ? visible
           ? <iframe aria-label={t('richOutput.htmlPreview')} sandbox={interactiveHtmlPreviewSandbox} srcDoc={source} />
           : <div className="markdown-html-placeholder" aria-hidden="true" />
-        : <pre className="font-mono"><code>{source}</code></pre>}
+        : <pre className="font-mono"><HighlightedCode source={source} language="html" /></pre>}
     </figure>
   )
 }
@@ -868,11 +893,7 @@ function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode 
   if (block.presentation.language === 'html-preview') return <HtmlPreviewBlock source={block.source} codeOnly={false} />
   if (block.presentation.language === 'html' || block.presentation.language === 'htm') return <HtmlPreviewBlock source={block.source} codeOnly />
   if (block.presentation.diagram) return <MermaidDiagram source={block.source} />
-  return (
-    <CodeBlock source={block.source} presentation={block.presentation}>
-      <pre>{children}</pre>
-    </CodeBlock>
-  )
+  return <CodeBlock source={block.source} presentation={block.presentation} />
 }
 
 export const markdownComponents: Components = {

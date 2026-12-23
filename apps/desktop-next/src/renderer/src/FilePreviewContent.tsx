@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Highlight, themes } from 'prism-react-renderer'
 import Markdown from 'react-markdown'
-import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import type { PreviewData } from '../../shared/spreadsheet'
 import { IconFile } from './icons'
@@ -100,7 +99,6 @@ export function FilePreviewContent(props: Props) {
         <Markdown
           urlTransform={markdownUrlTransform}
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeHighlight]}
           components={markdownComponents}
         >
           {props.content ?? ''}
