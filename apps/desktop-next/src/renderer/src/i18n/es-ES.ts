@@ -1845,13 +1845,6 @@ export const esES: Messages = {
         failed: 'Fallido',
       },
     },
-    composerActivity: {
-      region: 'Tareas activas',
-      devServers: 'Servidores de desarrollo',
-      needsAttention_one: '{{count}} requiere atención',
-      needsAttention_other: '{{count}} requieren atención',
-      stopping: 'Deteniendo…',
-    },
     plan: {
       title: 'Plan de tarea',
       summary: '{{completed}}/{{total}} completados',

@@ -1846,13 +1846,6 @@ export const jaJP: Messages = {
         failed: '失敗',
       },
     },
-    composerActivity: {
-      region: '実行中のタスク',
-      devServers: '開発サーバー',
-      needsAttention_one: '{{count}} 件要確認',
-      needsAttention_other: '{{count}} 件要確認',
-      stopping: '停止中…',
-    },
     plan: {
       title: 'タスク計画',
       summary: '{{completed}}/{{total}} 完了',

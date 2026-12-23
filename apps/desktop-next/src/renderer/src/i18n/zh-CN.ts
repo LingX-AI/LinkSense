@@ -1820,13 +1820,6 @@ export const zhCN: Messages = {
         failed: '失败',
       },
     },
-    composerActivity: {
-      region: '活跃任务',
-      devServers: '开发服务',
-      needsAttention_one: '{{count}} 项需关注',
-      needsAttention_other: '{{count}} 项需关注',
-      stopping: '正在停止…',
-    },
     plan: {
       title: '任务计划',
       summary: '{{completed}}/{{total}} 已完成',
