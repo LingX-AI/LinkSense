@@ -2908,6 +2908,9 @@ body.workbench-resize-active * {
 }
 .thread-message {
   min-width: 0;
+  /* Paint containment clips the -6px hover pills on left-aligned rows; keep their alignment inside it. */
+  padding-inline: 6px;
+  margin-inline: -6px;
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
