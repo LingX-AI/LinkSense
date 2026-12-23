@@ -23,6 +23,11 @@ export const POPOVER_ITEM_CHECK_CLASS = 'popover-item-check flex-none text-brand
 export const POPOVER_SECTION_CLASS = 'popover-section m-0 px-[9px] py-1.5 text-xs font-semibold text-subtle'
 export const POPOVER_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-1.5 bg-divider'
 
+const COMPACT_POPOVER_CLASS = 'popover-compact w-max min-w-[148px] max-w-[220px] p-1 rounded-xl text-ink bg-[var(--compact-menu-bg)] shadow-[var(--compact-menu-shadow),0_0_0_1px_var(--compact-menu-border)]'
+const COMPACT_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-[3px] bg-[var(--compact-menu-separator)]'
+const COMPACT_ICON_CLASS = 'popover-item-icon inline-flex text-current opacity-92'
+const COMPACT_ITEM_CLASS = 'popover-item w-full flex items-center min-h-8 gap-2 px-2 py-1.5 rounded-lg text-left text-[length:var(--desktop-ui-size)] font-[450] text-ink hover:not-disabled:bg-[var(--compact-menu-hover)] focus-visible:outline-none focus-visible:bg-[var(--compact-menu-hover)] disabled:opacity-50 data-[highlighted]:bg-[var(--compact-menu-hover)] [&[aria-pressed=true]:not(.mp-fast)]:bg-selected [&[aria-checked=true]:not(.mp-fast)]:bg-selected [&[aria-pressed=true]:not(.mp-fast):hover]:bg-selected [&[aria-checked=true]:not(.mp-fast):hover]:bg-selected [&.is-danger]:text-ink [&.is-danger:hover:not(:disabled)]:text-danger [&.is-danger:hover:not(:disabled)]:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] [&.is-danger:focus-visible]:text-danger [&.is-danger:focus-visible]:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]'
+
 export interface MenuItem {
   id: string
   label: string
@@ -73,6 +78,7 @@ interface Props {
   /** Popover opens above the trigger (composer) or below it (elsewhere). */
   side?: 'top' | 'bottom'
   className?: string
+  popoverClassName?: string
   /** Class for the trigger button; defaults to a pill. */
   triggerClassName?: string
   disabled?: boolean
@@ -88,10 +94,10 @@ interface Props {
   onOpenChange?: (open: boolean) => void
 }
 
-function MenuContents({ entry }: { entry: MenuItem }) {
+function MenuContents({ entry, compact }: { entry: MenuItem; compact?: boolean }) {
   return (
     <>
-      {entry.icon && <span className={POPOVER_ITEM_ICON_CLASS}>{entry.icon}</span>}
+      {entry.icon && <span className={compact ? COMPACT_ICON_CLASS : POPOVER_ITEM_ICON_CLASS}>{entry.icon}</span>}
       <span className={POPOVER_ITEM_BODY_CLASS}>
         <span className={POPOVER_ITEM_LABEL_CLASS}>{entry.label}</span>
         {entry.description && <span className={POPOVER_ITEM_DESC_CLASS}>{entry.description}</span>}
@@ -130,14 +136,14 @@ export function MenuSurface({
   return (
     <div
       ref={surfaceRef}
-      className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}${className ? ` ${className}` : ''}`}
+      className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}${inlineDesc ? ' popover-inline' : ''}${className ? ` ${className}` : ''}`}
       data-browser-occluder=""
       role="menu"
       style={style}
     >
       {entries.map(entry => {
         if ('separator' in entry)
-          return <div key={menuEntryKey(entry)} className={POPOVER_SEPARATOR_CLASS} role="separator" />
+          return <div key={menuEntryKey(entry)} className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} role="separator" />
         if ('section' in entry)
           return (
             <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
@@ -150,14 +156,14 @@ export function MenuSurface({
             type="button"
             role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={entry.checked === undefined ? undefined : entry.checked}
-            className={`${POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+            className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
             disabled={entry.disabled}
             onClick={() => {
               onSelect?.()
               entry.onSelect?.()
             }}
           >
-            <MenuContents entry={entry} />
+            <MenuContents entry={entry} compact={compact} />
           </button>
         )
       })}
@@ -229,6 +235,7 @@ export function Menu({
   align = 'start',
   side = 'top',
   className,
+  popoverClassName,
   triggerClassName = PILL_CLASS,
   disabled,
   ariaLabel,
@@ -252,7 +259,7 @@ export function Menu({
           <Dropdown.Positioner align={align} side={side} sideOffset={6} collisionPadding={8}
             className="menu-position">
             <Dropdown.Popup
-              className={`popover${compact ? ' popover-compact' : ''}${inlineDesc ? ' popover-inline' : ''}`}
+              className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}${inlineDesc ? ' popover-inline' : ''}${popoverClassName ? ` ${popoverClassName}` : ''}`}
               data-browser-occluder=""
               data-trigger={className}
               finalFocus={finalFocus}
@@ -260,7 +267,7 @@ export function Menu({
               {entries.map(entry => {
                 if ('separator' in entry) return <Dropdown.Separator
                   key={menuEntryKey(entry)}
-                  className={POPOVER_SEPARATOR_CLASS} />
+                  className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} />
                 if ('section' in entry) return <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
                   {entry.section}
                 </div>
@@ -268,9 +275,9 @@ export function Menu({
                   <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
                     role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
                     aria-checked={entry.checked} label={entry.label}
-                    className={`${POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+                    className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
                     disabled={entry.disabled} onClick={entry.onSelect}>
-                    <MenuContents entry={entry} />
+                    <MenuContents entry={entry} compact={compact} />
                   </Dropdown.Item>
                 )
               })}

@@ -3474,117 +3474,49 @@ body.workbench-resize-active * {
 
 
 
-.popover-compact {
-  width: max-content;
-  min-width: 148px;
-  max-width: 220px;
-  padding: 4px;
-  border-radius: 12px;
-  color: var(--text);
-  background: var(--compact-menu-bg);
-  box-shadow:
-    var(--compact-menu-shadow),
-    0 0 0 1px var(--compact-menu-border);
-}
-.popover-compact .popover-item {
-  min-height: 32px;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  color: var(--text);
-  font-size: var(--desktop-ui-size);
-  font-weight: 450;
-}
-.popover-compact .popover-item:hover:not(:disabled),
-.popover-compact .popover-item:focus-visible {
-  outline: none;
-  background: var(--compact-menu-hover);
-}
-.popover-compact .popover-item-icon {
-  color: currentColor;
-  opacity: 0.92;
-}
-.popover-compact .popover-separator {
-  margin: 3px 4px;
-  background: var(--compact-menu-separator);
-}
-.popover-compact .popover-item.is-danger {
-  color: var(--text);
-}
-.popover-compact .popover-item.is-danger:hover:not(:disabled),
-.popover-compact .popover-item.is-danger:focus-visible {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
 
-.popover[data-trigger="task-agent-picker"] {
-  width: min(272px, var(--available-width, calc(100vw - 16px)));
-  border-radius: 12px;
-}
-.popover[data-trigger="task-agent-picker"] .popover-section {
-  padding: 4px 8px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 15px;
-}
-.popover[data-trigger="task-agent-picker"] .popover-item {
-  min-height: 36px;
-  gap: 8px;
-  padding: 4px 8px;
-}
-.popover[data-trigger="task-agent-picker"] .popover-item-icon {
-  flex: 0 0 26px;
-  justify-content: center;
-}
-.popover[data-trigger="task-agent-picker"] .popover-item-label {
-  font-weight: 550;
-  line-height: 17px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.popover[data-trigger="task-agent-picker"] .popover-item-desc {
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 15px;
-}
-.popover[data-trigger="task-agent-picker"] .popover-separator { margin: 4px 5px; }
-.task-agent-glyph {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--bg-hover);
-}
-.task-agent-glyph img {
-  display: block;
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-}
-.task-agent-glyph img[data-agent='pi'] {
-  width: 14px;
-  height: 14px;
-}
-.task-agent-trigger-logo {
-  flex: none;
-  display: block;
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-}
-.task-agent-trigger-logo[data-agent='pi'] {
-  width: 14px;
-  height: 14px;
-}
-[data-trigger="task-agent-picker"] [aria-checked="true"] .task-agent-glyph {
-  color: var(--brand);
-  background: var(--bg-elevated);
-}
-.task-agent-action {
-  flex: none;
-  color: var(--text-tertiary);
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* Notices */
 
