@@ -127,8 +127,60 @@ export class SystemService {
 
   async prepare(): Promise<void> {
     await this.expireMaintenanceSettings()
+    await this.ensureDefaultAiHarnessSelected()
     const settings = await this.getProductSettings()
     this.defaultLocaleCache = settings.default_locale
+  }
+
+  private async ensureDefaultAiHarnessSelected(): Promise<void> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { id: SYSTEM_SETTINGS_ID },
+    })
+    const current = asObject(row?.settingsJson)
+    if (
+      current.system_initialized !== true ||
+      selectedAiHarness(current) !== null
+    ) {
+      return
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended('linksense-system-settings', 0))
+      `
+      // Re-check under the shared settings lock so an explicit administrator
+      // selection committed after the fast-path read is never overwritten.
+      const latest = await tx.systemSetting.findUnique({
+        where: { id: SYSTEM_SETTINGS_ID },
+      })
+      const settings = asObject(latest?.settingsJson)
+      if (
+        settings.system_initialized !== true ||
+        selectedAiHarness(settings) !== null
+      ) {
+        return
+      }
+      await tx.systemSetting.update({
+        where: { id: SYSTEM_SETTINGS_ID },
+        data: {
+          settingsJson: {
+            ...settings,
+            [DEFAULT_AI_HARNESS_SETTING_KEY]: DEFAULT_AI_HARNESS,
+            default_ai_harness_selection_required: false,
+          },
+        },
+      })
+      await tx.auditLog.create({
+        data: {
+          actorId: null,
+          action: "default_ai_harness_selected",
+          targetType: "system_settings",
+          targetId: SYSTEM_SETTINGS_ID,
+          result: "success",
+          metadataJson: { harness: DEFAULT_AI_HARNESS },
+        },
+      })
+    })
   }
 
   async bootstrap() {

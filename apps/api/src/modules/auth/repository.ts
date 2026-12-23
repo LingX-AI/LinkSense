@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { isLocale, loginMethodSchema, type Locale } from "@linksense/shared"
+import { DEFAULT_AI_HARNESS, isLocale, loginMethodSchema, type Locale } from "@linksense/shared"
 
 import {
   Prisma,
@@ -101,9 +101,11 @@ export class PrismaAuthRepository implements AuthPersistence {
       const settingsJson = mergeSettings(settings?.settingsJson, {
         system_initialized: true,
         initialized_at: input.now.toISOString(),
-        // A fresh installation must choose its Agent. Installations initialized
-        // before this setting existed keep their implicit Codex default.
-        default_ai_harness_selection_required: true,
+        // Fresh installations default to the durable Codex harness and still
+        // require model configuration during initial setup; the administrator
+        // can switch Agents before completing setup.
+        default_ai_harness: DEFAULT_AI_HARNESS,
+        default_ai_harness_selection_required: false,
         initial_setup_required: true,
       })
       await transaction.systemSetting.upsert({
