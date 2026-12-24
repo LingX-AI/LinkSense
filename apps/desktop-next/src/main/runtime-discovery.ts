@@ -4,7 +4,7 @@ import { access, open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { compareAgentRuntimeVersions } from '@linksense/shared'
 import { z } from 'zod'
-import type { CliAgent } from '../shared/local-agents.ts'
+import { localRuntimeVersions, type CliAgent } from '../shared/local-agents.ts'
 import { readLocalConfig } from './local-config.ts'
 
 interface DiscoveryOptions {
@@ -21,10 +21,16 @@ export type RuntimeDiscovery =
 const windows = process.platform === 'win32'
 const missing: RuntimeDiscovery = { source: 'missing', path: null, version: null }
 
-// Keep the tested compatibility floor independent of the managed download target.
+// Codex keeps a lower tested compatibility floor; Claude Code must match the
+// Adapter target because older runtimes fail the current harness protocol.
 const minimumRuntimeVersions = {
-  codex: '0.172.0', claude: '2.1.257',
+  codex: '0.172.0', claude: localRuntimeVersions.claude,
 } as const satisfies Record<CliAgent, string>
+
+// A freshly unpacked native runtime can take longer than a warm system CLI for
+// its first launch (Gatekeeper/code-signature checks). Do not misreport a slow
+// first probe as an invalid download.
+const managedProbeTimeoutMs = 10_000
 
 function absolute(value: string): boolean {
   return (windows ? /^[a-z]:[\\/]/iu.test(value) : path.isAbsolute(value)) && !value.includes('\0')
@@ -171,9 +177,9 @@ export async function discoverRuntime(agent: CliAgent, options: DiscoveryOptions
       }
       if (!file || seen.has(file) || (!isManaged && (managed.includes(file) || path.dirname(file) === process.cwd()))) continue
       seen.add(file)
-      const timeout = isManaged ? 2000 : Math.ceil(deadline - performance.now())
+      const timeout = isManaged ? managedProbeTimeoutMs : Math.ceil(deadline - performance.now())
       if (timeout < 1) continue
-      const version = await probe(agent, file, safeEnv, Math.min(timeout, 2000))
+      const version = await probe(agent, file, safeEnv, isManaged ? timeout : Math.min(timeout, 2000))
       const minimum = minimumRuntimeVersions[agent]
       if (version && version.split('.')[0] === minimum.split('.')[0] &&
           compareAgentRuntimeVersions(version, minimum) >= 0) {

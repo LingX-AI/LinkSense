@@ -271,5 +271,5 @@ exit 0
   console.log('Passed permission settings, recheck, local Codex and Claude decisions, missing helper and browser isolation')
 } finally {
   if (app) await app.close()
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
 }

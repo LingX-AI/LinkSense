@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
   ) => {
     probes.push(file)
     assert.deepEqual(args, ['--version'])
-    assert.ok(options.timeout && options.timeout <= 3000)
+    assert.ok(options.timeout && options.timeout <= 10_000)
     assert.ok(options.maxBuffer && options.maxBuffer <= 16_384)
     assert.equal(options.env?.NODE_OPTIONS, undefined)
     assert.equal(options.env?.HOME, path.join(home, 'probe'))
@@ -55,13 +55,13 @@ test('every Adapter target version satisfies the local CLI compatibility policy'
 
 test('a compatible CLI takes precedence even when a private symlink is first on PATH', async t => {
   const { home, env, probes, install } = await fixture(t)
-  const managedPath = await install(path.join(home, 'private', binary('claude')), '2.1.350')
+  const managedPath = await install(path.join(home, 'private', binary('claude')), '2.1.353')
   const alias = path.join(home, 'earlier')
   await symlink(path.dirname(managedPath), alias, windows ? 'junction' : 'dir')
-  const cli = await install(path.join(home, 'bin', binary('claude')), '2.1.351')
+  const cli = await install(path.join(home, 'bin', binary('claude')), '2.1.354')
   env.PATH = [alias, path.dirname(cli)].join(path.delimiter)
   assert.deepEqual(await discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [managedPath] }), {
-    source: 'system', path: cli, version: '2.1.351',
+    source: 'system', path: cli, version: '2.1.354',
   })
   assert.deepEqual(probes, [cli])
   env.PATH = [path.dirname(managedPath), path.dirname(cli)].join(path.delimiter)
@@ -106,14 +106,26 @@ test('old versions and unrecognized output do not expose a runnable path or raw 
   const cli = path.join(home, 'bin', binary('claude'))
   env.LINKSENSE_CLAUDE_BIN = cli
   const lookup = () => discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [] })
-  for (const version of ['2.1.256', '3.0.0']) {
+  for (const version of ['2.1.256', '2.1.257', '2.1.352', '3.0.0']) {
     await install(cli, version + ' (Claude Code)')
     assert.deepEqual(await lookup(), { source: 'incompatible', path: null, version })
   }
-  await install(cli, 'diagnostic line mentioning 2.1.347')
+  await install(cli, 'diagnostic line mentioning 2.1.353')
   assert.deepEqual(await lookup(), { source: 'incompatible', path: null, version: null })
-  await install(cli, '2.1.347 (Claude Code)\n')
-  assert.deepEqual(await lookup(), { source: 'system', path: cli, version: '2.1.347' })
+  await install(cli, '2.1.353 (Claude Code)\n')
+  assert.deepEqual(await lookup(), { source: 'system', path: cli, version: '2.1.353' })
+})
+
+test('a managed Claude runtime below the Adapter target is rejected so the current release is installed', async t => {
+  const { home, env, install } = await fixture(t)
+  env.LINKSENSE_CLAUDE_BIN = path.join(home, 'not-installed')
+  const current = path.join(home, 'runtime', 'claude', localRuntimeVersions.claude, binary('claude'))
+  const previous = await install(path.join(home, 'runtime', 'claude', '2.1.257', binary('claude')), '2.1.257')
+  const lookup = () => discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [current, previous] })
+  assert.deepEqual(await lookup(), { source: 'incompatible', path: null, version: '2.1.257' },
+    'An old cached Claude runtime must not be treated as usable')
+  await install(current, localRuntimeVersions.claude)
+  assert.deepEqual(await lookup(), { source: 'managed', path: current, version: localRuntimeVersions.claude })
 })
 
 test('a symlink replacing a managed runtime directory cannot redirect a version probe', async t => {
@@ -145,21 +157,21 @@ test('Windows Claude Code npm shims resolve only the native executable, rejectin
   const cli = path.join(root, 'bin', 'claude.exe')
   await install(cli, 'do not execute', Buffer.from('#!/bin/sh'))
   await writeFile(path.join(root, 'package.json'), JSON.stringify({
-    name: '@anthropic-ai/claude-code', bin: { claude: 'bin/claude.exe' }, version: '2.1.347',
+    name: '@anthropic-ai/claude-code', bin: { claude: 'bin/claude.exe' }, version: '2.1.353',
   }))
   assert.equal(await windowsClaudeBinary(shim), null)
-  await install(cli, '2.1.349 (Claude Code)', Buffer.from('4d5a0000', 'hex'))
+  await install(cli, '2.1.353 (Claude Code)', Buffer.from('4d5a0000', 'hex'))
   assert.equal(await windowsClaudeBinary(shim), cli)
   assert.deepEqual(probes, [])
   if (windows) {
     env.PATH = home
     assert.deepEqual(await discoverRuntime('claude', { home, probeHome: path.join(home, 'probe'), env, managedPaths: [] }), {
-      source: 'system', path: cli, version: '2.1.349',
+      source: 'system', path: cli, version: '2.1.353',
     })
     assert.deepEqual(probes, [cli])
   }
   await writeFile(path.join(root, 'package.json'), JSON.stringify({
-    name: '@anthropic-ai/claude-code', bin: { claude: '../unexpected.cmd' }, version: '2.1.347',
+    name: '@anthropic-ai/claude-code', bin: { claude: '../unexpected.cmd' }, version: '2.1.353',
   }))
   assert.equal(await windowsClaudeBinary(shim), null)
 })
