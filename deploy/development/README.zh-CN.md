@@ -155,6 +155,7 @@ Host 模式还会关闭内置 `linksense-browser` Skill、托管浏览器 MCP �
 | Agent 分包 | `worker-dev` 内置 Agent 运行时，Runner 默认使用 `LINKSENSE_AGENT_PACKAGES=false`。 | 模板固定设置 `LINKSENSE_AGENT_PACKAGES=true`。下载分包需要 Controller 内置受信任的发行公钥，Docker Worker 镜像必须固定到与发布记录一致的 SHA-256 摘要。 |
 | `LINKSENSE_VERSION` | 默认为 `v0.0.0`。API 只接受 `v主版本.次版本.补丁版本` 格式的正式版本号，不能填写 Git 提交号或预发布标签。 | 使用发行清单提供的版本号。 |
 | 用户数据 | 基础配置绑定挂载宿主机 `LINKSENSE_USER_DATA_ROOT` 目录，默认为 `.data/users`。 | 安装器创建外部命名卷，卷名由 `LINKSENSE_USER_DATA_VOLUME` 指定。 |
+| Durable harness（World 与默认 Agent） | 原始 Compose 与 `.env.example` 默认 `WORKFLOW_POSTGRES_MANAGED=false`；如需启用需自行提供 World 密码、URL 与密钥环。 | 安装、升级、修复默认自动生成受管 World 配置并初始化；默认预选 Codex durable harness，未保存过默认 Agent 的升级实例在系统初始化时自动启用 Codex。显式 `WORKFLOW_POSTGRES_MANAGED=false`（URL 与密钥环为空）保持关闭，并在后续升级与修复中保留。 |
 
 在隔离测试中用 `worker-dev` 搭配发行版模板时，使用测试专用 Compose 覆盖文件将 `services.runner.environment.LINKSENSE_AGENT_PACKAGES` 设为 `"false"`。模板直接指定了这个值，只修改 `.env` 不会生效。签名分包下载需要使用正式发行镜像单独验证。
 

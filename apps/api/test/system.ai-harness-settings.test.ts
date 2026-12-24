@@ -507,4 +507,73 @@ describe("administrator AI harness settings routes", () => {
       await app.close()
     }
   })
+
+  it.each([
+    [{ system_initialized: true, initial_setup_required: false }, false],
+    [{ system_initialized: true, initial_setup_required: true, default_ai_harness_selection_required: true }, true],
+    [{ system_initialized: true, default_ai_harness: null }, false],
+  ])("enables the durable Codex harness during startup initialization when no Agent is saved (%j)", async (initial, initialSetupRequired) => {
+    const state = fixture(initial)
+    await state.service().prepare()
+
+    expect(state.systemSetting.update).toHaveBeenCalledTimes(1)
+    expect(state.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: null,
+        action: "default_ai_harness_selected",
+        targetType: "system_settings",
+        result: "success",
+        metadataJson: { harness: "codex" },
+      }),
+    })
+    await expect(state.service().bootstrap()).resolves.toMatchObject({
+      ai_harness: "codex",
+      default_ai_harness_selection_required: false,
+      initial_setup_required: initialSetupRequired,
+    })
+    await expect(state.service().getAiHarnessSettings()).resolves.toMatchObject({
+      selected: "codex",
+      effective: "codex",
+      selection_required: false,
+    })
+    if (initialSetupRequired) {
+      // Harness selection is resolved; only the remaining model setup gate blocks admission.
+      await expect(state.service().resolveDefaultAiHarness()).rejects.toMatchObject({ code: "MODEL_PROVIDER_NOT_CONFIGURED" })
+    } else {
+      await expect(state.service().resolveDefaultAiHarness()).resolves.toBe("codex")
+    }
+
+    // Re-running system initialization is idempotent and does not duplicate writes or audit entries.
+    await state.service().prepare()
+    expect(state.systemSetting.update).toHaveBeenCalledTimes(1)
+    expect(state.auditLog.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("preserves an existing administrator Agent choice during startup initialization", async () => {
+    const state = fixture({ system_initialized: true, default_ai_harness: "pi", initial_setup_required: false })
+    await state.service().prepare()
+    expect(state.systemSetting.update).not.toHaveBeenCalled()
+    expect(state.auditLog.create).not.toHaveBeenCalled()
+    await expect(state.service().resolveDefaultAiHarness()).resolves.toBe("pi")
+  })
+
+  it("does not preselect an Agent before system initialization completes", async () => {
+    const state = fixture({ system_initialized: false })
+    await state.service().prepare()
+    expect(state.systemSetting.update).not.toHaveBeenCalled()
+    expect(state.auditLog.create).not.toHaveBeenCalled()
+  })
+
+  it("does not overwrite a concurrent administrator choice committed after the startup fast-path read", async () => {
+    const state = fixture({ system_initialized: true, initial_setup_required: false })
+    // Call 1: maintenance cleanup read; Call 2: fast-path read (no choice yet);
+    // Call 3: transaction read after acquiring the settings lock (admin choice committed).
+    state.systemSetting.findUnique
+      .mockResolvedValueOnce({ settingsJson: { system_initialized: true, initial_setup_required: false } })
+      .mockResolvedValueOnce({ settingsJson: { system_initialized: true, initial_setup_required: false } })
+      .mockResolvedValueOnce({ settingsJson: { system_initialized: true, initial_setup_required: false, default_ai_harness: "pi" } })
+    await state.service().prepare()
+    expect(state.systemSetting.update).not.toHaveBeenCalled()
+    expect(state.auditLog.create).not.toHaveBeenCalled()
+  })
 })

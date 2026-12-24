@@ -55,7 +55,7 @@ import { RuntimeCleanupError } from "../runtime-cleanup.js";
 import { HarnessBindingClientError, HarnessBindingHttpClient } from "../harness/binding-client.js";
 import { writeSharedRegularFileAtomically } from "../workspace/filesystem.js";
 import { HarnessSupervisorUnavailableError } from "./harness-supervisor.js";
-import type { HarnessSupervisor } from "./harness-supervisor.js";
+import type { HarnessSupervisor, HarnessSessionRevokedEvent } from "./harness-supervisor.js";
 import type { WorkerManager } from "./worker-manager.js";
 import type { WorkerHttpResponse } from "./worker-http-client.js";
 import type { WorkerRequestTrace } from "./worker-lifecycle.js";
@@ -211,6 +211,9 @@ type ActiveDurableTurn = {
   cancellation: AbortController;
   done: Promise<void>;
   resolveDone: () => void;
+  projector?: DurableTurnProjector;
+  projectionChain: Promise<void>;
+  revocationConvergence?: Promise<void>;
 };
 
 type PendingDurableStart = {
@@ -338,6 +341,7 @@ export class DurableTurnController {
   private initialization: Promise<void> | undefined;
   private recoveryRun: Promise<void> | undefined;
   private readonly recoveryTimer: ReturnType<typeof setInterval>;
+  private attachedSupervisor: HarnessSupervisor | undefined;
   private closed = false;
 
   constructor(options: {
@@ -378,6 +382,76 @@ export class DurableTurnController {
       });
     }, 5_000);
     this.recoveryTimer.unref?.();
+    this.ensureSupervisorHook();
+  }
+
+  private ensureSupervisorHook(): HarnessSupervisor | undefined {
+    const supervisor = this.getSupervisor();
+    if (supervisor && this.attachedSupervisor !== supervisor) {
+      supervisor.setSessionRevokedHandler?.((event) => this.handleSessionRevoked(event));
+      this.attachedSupervisor = supervisor;
+    }
+    return supervisor;
+  }
+
+  /**
+   * When the Supervisor loses or revokes a session lease, local credentials are
+   * already gone: abort the reader/driver and actively project an interrupted
+   * terminal state so neither `conversation_turns` nor the UI can stay stuck in
+   * `running` waiting on a hanging stream or drive.
+   */
+  private handleSessionRevoked(event: HarnessSessionRevokedEvent): void {
+    if (this.closed || !event.interruptsTurn) return;
+    const active = this.active.get(event.conversationId);
+    if (!active || active.sessionId !== event.sessionId || active.finishing || active.revocationConvergence) return;
+    this.logger.warn(
+      {
+        sessionId: active.sessionId,
+        conversationId: active.conversationId,
+        projectionTurnId: active.projectionTurnId,
+        reason: event.reason,
+      },
+      "durable active turn interrupted after session revocation",
+    );
+    active.interrupted = true;
+    active.cancellation.abort();
+    // Lifecycle is bounded by turn.done and tracked in turn.revocationConvergence.
+    active.revocationConvergence = this.convergeRevokedTurn(active).catch((error: unknown) => {
+      this.logger.warn(
+        { projectionTurnId: active.projectionTurnId, errorClass: errorClass(error) },
+        "durable revoked turn convergence failed",
+      );
+    });
+  }
+
+  private async convergeRevokedTurn(turn: ActiveDurableTurn): Promise<void> {
+    try {
+      if (turn.projector) {
+        await this.writeTurnProjection(turn, async () => {
+          const current = turn.projector;
+          if (current && !current.terminalStatus) {
+            await current.complete(null, "interrupted");
+          }
+        });
+      }
+      if (this.closed) return;
+      const status = turn.projector?.terminalStatus;
+      if (status) await this.finalizeTurn(turn, status);
+      if (!this.closed) {
+        // If binding phase could not be advanced with revoked credentials, settle
+        // and release the retained launch record immediately rather than waiting
+        // for the next periodic recovery tick to flush deferred terminal events.
+        await this.recoverPendingTurns().catch((error: unknown) => {
+          this.logger.warn(
+            { projectionTurnId: turn.projectionTurnId, errorClass: errorClass(error) },
+            "durable revoked turn recovery reconciliation failed",
+          );
+        });
+      }
+    } finally {
+      if (this.active.get(turn.conversationId) === turn) this.active.delete(turn.conversationId);
+      turn.resolveDone();
+    }
   }
 
   private launchRecordPath(conversationId: string): string {
@@ -1052,6 +1126,7 @@ export class DurableTurnController {
           cancellation: new AbortController(),
           done,
           resolveDone,
+          projectionChain: Promise.resolve(),
         };
         await this.writeLaunchRecord({
           ...activeLaunchRecord(),
@@ -1074,6 +1149,7 @@ export class DurableTurnController {
       state = activeEntry.state;
       const activeTurn = activeEntry.entry;
       const activeProjector = projector;
+      activeTurn.projector = activeProjector;
       projector = undefined;
       void this.runTurn(activeTurn, activeProjector).catch((error: unknown) => {
         this.logger.error(
@@ -1207,7 +1283,7 @@ export class DurableTurnController {
         );
       }
       if (openedSession) {
-        await supervisor.revokeSession(openedSession.sessionId).catch(() => undefined);
+        await supervisor.revokeSession(openedSession.sessionId, { reason: "cleanup" }).catch(() => undefined);
       }
     }
     if (preparedTurn) {
@@ -1335,12 +1411,35 @@ export class DurableTurnController {
     }
   }
 
+  /** Serializes one turn's projector writes so concurrent convergence and runTurn never interleave. */
+  private writeTurnProjection<T>(turn: ActiveDurableTurn, write: () => Promise<T>): Promise<T> {
+    const run = turn.projectionChain.then(write, write);
+    turn.projectionChain = run.then(() => undefined, () => undefined);
+    return this.writeProjection(() => run);
+  }
+
+  /** Stops awaiting drive() once local cancellation fires, even if drive ignores its abort signal. */
+  private async awaitDriveOrCancel(drive: Promise<boolean>, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false;
+    let onAbort: (() => void) | undefined;
+    const cancelled = new Promise<boolean>((resolve) => {
+      onAbort = () => resolve(false);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([drive, cancelled]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+  }
+
   private async runTurn(
     turn: ActiveDurableTurn,
     projector: DurableTurnProjector,
   ): Promise<void> {
+    turn.projector = projector;
     if (this.closed) return;
-    const supervisor = this.getSupervisor();
+    const supervisor = this.ensureSupervisorHook();
     const planning = turn.collaborationMode === "plan";
     const structured = planning || turn.goal;
     let status: "completed" | "interrupted" | "failed" | undefined;
@@ -1348,7 +1447,7 @@ export class DurableTurnController {
     try {
       if (!supervisor) throw new Error("durable supervisor is unavailable");
       if (turn.interrupted) {
-        await this.writeProjection(() => projector.complete(null, "interrupted"));
+        await this.writeTurnProjection(turn, () => projector.complete(null, "interrupted"));
         if (!this.closed && projector.terminalStatus) await this.finalizeTurn(turn, projector.terminalStatus);
         return;
       }
@@ -1367,14 +1466,14 @@ export class DurableTurnController {
             fullText += part.text;
             // Replayed output can diverge after a crash. Never append a different prefix.
             if (fullText.startsWith(projector.confirmedText)) {
-              await this.writeProjection(() => projector.pushText(fullText));
+              await this.writeTurnProjection(turn, () => projector.pushText(fullText));
             }
           } else if (part.type === "tool-call") {
-            await this.writeProjection(() => projector.toolStarted(part.toolCallId, part.toolName));
+            await this.writeTurnProjection(turn, () => projector.toolStarted(part.toolCallId, part.toolName));
           } else if (
             part.type === "tool-result" || part.type === "tool-error" || part.type === "tool-output-denied"
           ) {
-            await this.writeProjection(() => projector.toolCompleted(part.toolCallId, part.toolName));
+            await this.writeTurnProjection(turn, () => projector.toolCompleted(part.toolCallId, part.toolName));
           } else if (part.type === "error") {
             streamFailed = true;
             turn.cancellation.abort();
@@ -1388,18 +1487,20 @@ export class DurableTurnController {
         turn.cancellation.abort();
       }
       if (this.closed) return;
-      const driveSucceeded = await drive;
+      const driveSucceeded = await this.awaitDriveOrCancel(drive, turn.cancellation.signal);
       if (this.closed) return;
       if (streamFailed || !driveSucceeded) {
         status = "failed";
-        this.logger.warn(
-          {
-            sessionId: turn.sessionId,
-            projectionTurnId: turn.projectionTurnId,
-            stage: streamFailed ? "stream" : "drive",
-          },
-          "durable turn stream ended with an error",
-        );
+        if (!turn.interrupted) {
+          this.logger.warn(
+            {
+              sessionId: turn.sessionId,
+              projectionTurnId: turn.projectionTurnId,
+              stage: streamFailed ? "stream" : "drive",
+            },
+            "durable turn stream ended with an error",
+          );
+        }
       }
       if (turn.interrupted) status = "interrupted";
       if (!status) {
@@ -1426,7 +1527,7 @@ export class DurableTurnController {
         }
       }
       const terminalStatus = status;
-      const terminal = await this.writeProjection(() => projector.complete(
+      const terminal = await this.writeTurnProjection(turn, () => projector.complete(
         finalText || projector.confirmedText ? finalText : null,
         terminalStatus,
         { streamText: !structured, goalOutcome },
@@ -1450,7 +1551,7 @@ export class DurableTurnController {
       );
       try {
         const terminalStatus = status;
-        await this.writeProjection(() => projector.complete(null, terminalStatus));
+        await this.writeTurnProjection(turn, () => projector.complete(null, terminalStatus));
       } catch (projectorError) {
         this.logger.warn(
           {
@@ -1475,32 +1576,56 @@ export class DurableTurnController {
     turn: ActiveDurableTurn,
     status: "completed" | "interrupted" | "failed",
   ): Promise<void> {
+    if (turn.finishing) return;
     turn.finishing = true;
     const supervisor = this.getSupervisor();
     try {
       if (!supervisor) return;
-      await supervisor.advanceBinding(turn.sessionId, { phase: status === "completed" ? "idle" : status });
-      await this.releaseWorkerTurn({
-        conversationId: turn.conversationId,
-        ownerId: turn.ownerId,
-        harness: turn.harness,
-        workspace: turn.workspace,
-        serviceSessionId: turn.serviceSessionId,
-        trace: { requestId: "durable-" + turn.projectionTurnId },
-      }, turn.projectionTurnId, turn.gatewayLeaseId, turn.workerFence);
-      if (status !== "completed") await supervisor.revokeSession(turn.sessionId);
-      // The API may start queued work inside terminal delivery. Free the local turn first.
-      await this.withLock(turn.conversationId, async () => {
-        if (this.closed) return;
-        await this.writeProjection(async () => {
-          if (this.active.get(turn.conversationId) === turn) this.active.delete(turn.conversationId);
-          await this.clearLaunchRecord(turn.conversationId, turn.projectionTurnId, turn.workerFence?.ownerLeaseEpoch);
+      let bindingSettled = false;
+      try {
+        await supervisor.advanceBinding(turn.sessionId, { phase: status === "completed" ? "idle" : status });
+        bindingSettled = true;
+      } catch (error) {
+        // Keep the launch record when binding phase was not persisted: background
+        // recovery re-claims a fresh lease and reconciles the phase so the next
+        // turn reservation is not blocked by a stale `active` binding.
+        this.logger.warn(
+          { projectionTurnId: turn.projectionTurnId, errorClass: errorClass(error) },
+          "durable terminal binding update failed",
+        );
+      }
+      try {
+        await this.releaseWorkerTurn({
+          conversationId: turn.conversationId,
+          ownerId: turn.ownerId,
+          harness: turn.harness,
+          workspace: turn.workspace,
+          serviceSessionId: turn.serviceSessionId,
+          trace: { requestId: "durable-" + turn.projectionTurnId },
+        }, turn.projectionTurnId, turn.gatewayLeaseId, turn.workerFence);
+      } catch (error) {
+        this.logger.warn(
+          { projectionTurnId: turn.projectionTurnId, errorClass: errorClass(error) },
+          "durable worker turn release failed",
+        );
+      }
+      if (status !== "completed") {
+        await supervisor.revokeSession(turn.sessionId, { reason: "turn_terminal" }).catch(() => undefined);
+      }
+      if (bindingSettled) {
+        // The API may start queued work inside terminal delivery. Free the local turn first.
+        await this.withLock(turn.conversationId, async () => {
+          if (this.closed) return;
+          await this.writeProjection(async () => {
+            if (this.active.get(turn.conversationId) === turn) this.active.delete(turn.conversationId);
+            await this.clearLaunchRecord(turn.conversationId, turn.projectionTurnId, turn.workerFence?.ownerLeaseEpoch);
+          });
         });
-      });
+      }
     } catch (error) {
       this.logger.warn(
         { projectionTurnId: turn.projectionTurnId, errorClass: errorClass(error) },
-        "durable terminal binding update failed",
+        "durable terminal cleanup failed",
       );
     } finally {
       if (this.active.get(turn.conversationId) === turn) this.active.delete(turn.conversationId);
@@ -1606,11 +1731,12 @@ export class DurableTurnController {
     const supervisor = this.getSupervisor();
     if (!supervisor) {
       active.cancelState = "failed";
+      active.cancellation.abort();
       return;
     }
     active.cancelState = "requested";
     try {
-      const result = await supervisor.cancel(active.sessionId);
+      const result = await supervisor.cancel(active.sessionId, active.projectionTurnId);
       active.cancelState = "submitted";
       this.logger.info(
         { sessionId: active.sessionId, cancelSubmissionId: result.submissionId },
@@ -1622,6 +1748,9 @@ export class DurableTurnController {
         { sessionId: active.sessionId, errorClass: errorClass(error) },
         "durable interrupt cancel failed",
       );
+    } finally {
+      // Aborting the reader can finalize the binding before cancel checks ownership.
+      active.cancellation.abort();
     }
   }
 
@@ -1652,7 +1781,6 @@ export class DurableTurnController {
       ) {
         active.interrupted = true;
         await this.operations.requestInterrupt(ctx.conversationId, projectionTurnId);
-        active.cancellation.abort();
         // The interrupt route acknowledges phase 1 without waiting for the provider.
         void this.submitCancellation(active);
         return "requested" as const;
@@ -1860,7 +1988,7 @@ export class DurableTurnController {
   }
 
   private async runRecovery(): Promise<void> {
-    const supervisor = this.getSupervisor();
+    const supervisor = this.ensureSupervisorHook();
     if (!supervisor || this.closed) return;
     await this.ensureInitialized().catch(() => undefined);
     const conversations = await this.workspaceManager.listConversationIds();
@@ -2088,6 +2216,8 @@ export class DurableTurnController {
         cancellation: new AbortController(),
         done,
         resolveDone,
+        projector,
+        projectionChain: Promise.resolve(),
       };
       this.active.set(record.conversationId, turn);
       void this.runTurn(turn, projector).catch((error: unknown) => {
@@ -2098,7 +2228,7 @@ export class DurableTurnController {
       });
     } catch (error) {
       if (prepared) await this.releaseWorkerTurn(ctx, record.projectionTurnId, prepared.gatewayLeaseId, fence);
-      await supervisor.revokeSession(binding.sessionId, { releaseLease: false }).catch(() => undefined);
+      await supervisor.revokeSession(binding.sessionId, { releaseLease: false, reason: "cleanup" }).catch(() => undefined);
       // Keep the original receipt for another scan on any inconclusive response.
       if (!permanentRecoveryFailure(error)) throw error;
       // An expired authorization or missing persisted workspace cannot safely resume.
@@ -2170,13 +2300,12 @@ export class DurableTurnController {
     if (!active) return;
     if (active.finishing) return waitForRuntimeStop(active.done);
     active.interrupted = true;
-    active.cancellation.abort();
     const stop = async () => {
-      if (!supervisor) return;
       await this.submitCancellation(active);
+      if (!supervisor) return;
       // A late cancel must not revoke a replacement session.
       if (active.cancelState !== "requested" && this.active.get(conversationId) === active && !active.finishing) {
-        await supervisor.revokeSession(active.sessionId).catch(() => undefined);
+        await supervisor.revokeSession(active.sessionId, { reason: "session_revoked" }).catch(() => undefined);
       }
     };
     await waitForRuntimeStop(Promise.all([stop(), active.done]));
@@ -2186,6 +2315,10 @@ export class DurableTurnController {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.recoveryTimer);
+    if (this.attachedSupervisor) {
+      this.attachedSupervisor.setSessionRevokedHandler?.(undefined);
+      this.attachedSupervisor = undefined;
+    }
     // Shutdown detaches local readers. Persisted submissions are recovered by the next Controller.
     for (const turn of this.active.values()) {
       turn.cancellation.abort();

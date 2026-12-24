@@ -206,6 +206,15 @@ export type RunnerHarnessSessionRouteResult = z.infer<
   typeof runnerHarnessSessionRouteResultSchema
 >;
 
+// A World recovery delivery contains only a run ID, before any owner is attached.
+export const runnerHarnessPendingRunInputSchema = z.strictObject({
+  runId: harnessSessionBindingSchema.shape.runId.unwrap(),
+  deploymentId: harnessSessionBindingSchema.shape.deploymentId,
+});
+export type RunnerHarnessPendingRunInput = z.infer<typeof runnerHarnessPendingRunInputSchema>;
+export const runnerHarnessPendingRunResultSchema = z.strictObject({ pending: z.boolean() });
+export type RunnerHarnessPendingRunResult = z.infer<typeof runnerHarnessPendingRunResultSchema>;
+
 export const runnerModelProviderRuntimeSchema = z.strictObject({
   memoryExtraction: memoryExtractionRuntimeSchema.optional(),
   revision: z.number().int().positive(),

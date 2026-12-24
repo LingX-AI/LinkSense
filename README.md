@@ -1,6 +1,10 @@
 <p align="center"> <picture> <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/linksense-lockup-dark.png"> <img src="./docs/brand/linksense-lockup-light.png" alt="LinkSense" width="280"> </picture> </p>
 
-<h2 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h2>
+<h3 align="center">The open-source alternative to WorkBuddy / ChatGPT Enterprise.</h3>
+
+<p align="center">For organizations that want to build and own their AI capabilities without compromising data security or governance.</p>
+
+<hr>
 
 <p align="center"> English | <a href="./README.zh-CN.md">简体中文</a> </p>
 
@@ -43,7 +47,7 @@ Help me install and start LinkSense Core by following https://linksense.org/raw/
 ```
 
 For a manual installation, choose [Core](https://linksense.org/doc/deploy/core/) or [Full](https://linksense.org/doc/deploy/full/). The site covers host checks, Docker requirements, installation commands, and [first-time setup](https://linksense.org/doc/deploy/first-setup/).
-After installation, the first administrator [chooses Codex, Pi, DeepSeek Harness, Claude Agent, or AI SDK](./Install.md#choose-the-default-agent-after-installation) and tests a default chat model. The server downloads and verifies packaged Agents on demand; AI SDK is included with the Runner. Upgrades keep the existing default.
+After installation, durable harness sessions are enabled by default: the release installer provisions the managed Postgres World on both fresh installs and upgrades, and new installations preselect Codex as the default Agent. The first administrator still [completes initial setup](./Install.md#choose-the-default-agent-after-installation) by configuring and testing a default chat model (or switching to Pi, DeepSeek Harness, Claude Agent, or AI SDK). Upgrades preserve an explicitly saved Agent choice and enable durable harness World during system initialization when none was saved. See the [World setup and session diagnostics guide](./docs/development/ai-agent-durable-sessions-operations.md) for configuration and opt-out.
 
 ## Key features
 

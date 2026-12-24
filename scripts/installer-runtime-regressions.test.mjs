@@ -1410,3 +1410,121 @@ run_full_release_probe
     assert.equal(result.status, accepted ? 0 : 1, result.stderr)
   })
 }
+
+const releaseDir = new URL("../deploy/release", import.meta.url).pathname
+test("Full probe failure surfaces a safe reason code in terminal, install-failure.env and diagnose", t => {
+  const root = directory(t)
+  const fixture = path.join(root, "probe.log")
+  writeFileSync(fixture, [
+    "Full release probe failed: stage=ocr_poll code=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE cause=TimeoutError",
+    "FULL_PROBE_FAILURE stage=ocr_poll code=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
+    "",
+  ].join("\n"))
+  const script = `
+set -eu
+${["run_full_release_probe", "fail", "on_exit", "restore_pre_migration_upgrade"].map(shellFunction).join("\n")}
+host_text() { :; }
+host_event() { :; }
+host_transfer_cancelled() { return 1; }
+cleanup() { :; }
+log() { :; }
+compose_bounded() { cat "$1"; return 1; }
+PROGRAM=installer
+ACTION=install
+EDITION=full
+TMP_ROOT="$2/tmp"
+INSTALL_DIR="$2/install"
+DIAGNOSTICS_READY=false
+INSTALL_CHECKPOINT_READY=true
+INSTALL_STARTED_EPOCH=100
+LAST_STAGE="Stage 6/7: start services"
+mkdir -m 700 "$TMP_ROOT" "$INSTALL_DIR"
+printf 'STATE_FORMAT=2\\n' > "$INSTALL_DIR/install.pending"
+chmod 600 "$INSTALL_DIR/install.pending"
+date() { printf '130\\n'; }
+compose_bounded() { cat "$PROBE_FIXTURE"; return 1; }
+trap on_exit EXIT
+run_full_release_probe
+`
+  const failed = spawnSync("sh", ["-c", script, "sh", releaseDir, root], {
+    encoding: "utf8",
+    env: { ...process.env, PROBE_FIXTURE: fixture, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  })
+  assert.equal(failed.status, 1, failed.stderr)
+  assert.match(failed.stderr, /stage=ocr_poll/u)
+  assert.match(failed.stderr, /KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE/u)
+
+  const recordPath = path.join(root, "install", "install-failure.env")
+  const record = readFileSync(recordPath, "utf8")
+  assert.match(record, /^FAILED_STAGE=6$/mu)
+  assert.match(record, /^FAILED_REASON_CODE=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE$/mu)
+  assert.equal(statSync(recordPath).mode & 0o777, 0o600)
+
+  // Spoofed log lines with non-whitelisted lowercase stage names map stage to unknown.
+  const spoofScript = script
+    .replace("trap on_exit EXIT\nrun_full_release_probe", "run_full_release_probe")
+    .replaceAll("PROBE_FIXTURE", "SPOOF_FIXTURE")
+  const spoofFixture = path.join(root, "spoof.log")
+  writeFileSync(spoofFixture, "FULL_PROBE_FAILURE stage=bogus_stage code=PROBE_OCR_TEXT_MISMATCH\n")
+  const spoofRoot = directory(t)
+  const spoof = spawnSync("sh", ["-c", spoofScript, "sh", releaseDir, spoofRoot], {
+    encoding: "utf8",
+    env: { ...process.env, SPOOF_FIXTURE: spoofFixture, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  })
+  assert.equal(spoof.status, 1, spoof.stderr)
+  assert.match(spoof.stderr, /stage=unknown, code=PROBE_OCR_TEXT_MISMATCH/u)
+  assert.doesNotMatch(spoof.stderr, /bogus_stage/u)
+
+  const installDir = path.dirname(recordPath)
+  writeFileSync(path.join(installDir, "install.pending"), [
+    "STATE_FORMAT=2", "STATE_EDITION=full", "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.16", `STATE_MANIFEST_SHA256=${"f".repeat(64)}`,
+    "STATE_STARTED_AT=2026-12-14T00:00:00Z", "",
+  ].join("\n"), { mode: 0o600 })
+  writeFileSync(path.join(root, "uname"), `#!/bin/sh
+case "$1" in -s) echo ${process.getuid() === 0 ? "Linux" : "Darwin"} ;; -m) echo x86_64 ;; esac
+`, { mode: 0o700 })
+  const diagnose = () => spawnSync("sh", [path.join(releaseDir, "linksense-installer.sh"), "--diagnose"], {
+    encoding: "utf8", timeout: 10_000,
+    env: {
+      PATH: root + ":/usr/bin:/bin", HOME: root, LINKSENSE_INSTALL_ACTION: "install",
+      LINKSENSE_INSTALL_EDITION: "full", LINKSENSE_INSTALL_DIR: installDir,
+    },
+  })
+  const current = diagnose()
+  assert.equal(current.status, 0, current.stderr)
+  assert.match(current.stdout, /FAILED_REASON_CODE=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE/u)
+
+  const legacyRecord = "FAILED_STAGE=6\nELAPSED_SECONDS=30\nEXIT_CODE=1\n"
+  writeFileSync(recordPath, legacyRecord)
+  const legacy = diagnose()
+  assert.equal(legacy.status, 0, legacy.stderr)
+  assert.ok(legacy.stdout.includes(legacyRecord))
+  assert.doesNotMatch(legacy.stdout, /FAILED_REASON_CODE/u)
+
+  writeFileSync(recordPath, "FAILED_STAGE=synthetic\nFAILED_REASON_CODE=bad;id\nFAILED_REASON_CODE=lower_case\n")
+  const tampered = diagnose()
+  assert.equal(tampered.status, 0, tampered.stderr)
+  assert.doesNotMatch(tampered.stdout + tampered.stderr, /synthetic|bad;id|lower_case/u)
+
+  const guide = readFileSync(new URL("../Install.md", import.meta.url), "utf8")
+  assert.ok(guide.includes('sh "$setup_dir/install-full.sh" --diagnose'))
+})
+
+test("Full probe warm-up hint is localized in all six supported locales", () => {
+  const locales = ["zh-CN", "en-US", "es-ES", "pt-BR", "fr-FR", "ja-JP"]
+  const seen = new Set()
+  for (const locale of locales) {
+    const result = spawnSync("sh", ["-c", '. ./linksense-host.sh && host_text full_probe_warmup'], {
+      cwd: releaseDir,
+      encoding: "utf8",
+      env: { ...process.env, LINKSENSE_CLI_LANGUAGE: locale },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const text = result.stdout.trim()
+    assert.ok(text.length > 10, `${locale} must provide a non-empty warm-up message`)
+    assert.notEqual(text, "%s")
+    seen.add(text)
+  }
+  assert.equal(seen.size, locales.length)
+})

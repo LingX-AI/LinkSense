@@ -7,6 +7,7 @@ import { Separator } from "@/components/ui/separator"
 import { AdminSocialSettings } from "@/features/social-auth/admin-social-settings"
 import { ListCard } from "@/components/ui/list-card"
 import {
+  useContext,
   useDeferredValue,
   useRef,
   useState,
@@ -100,7 +101,7 @@ import {
 } from "@/api/contracts"
 import { getErrorMessage } from "@/api/error-message"
 import { useAuth } from "@/app/auth-state"
-import { useBootstrap } from "@/app/bootstrap-state"
+import { BootstrapContext, useBootstrap } from "@/app/bootstrap-state"
 import { ExecutionConcurrencySettingsForm } from "@/features/admin/execution-concurrency-settings-form"
 import {
   AuditConversationDetailDialog,
@@ -5108,6 +5109,8 @@ function isHttpsUrl(value: string): boolean {
 
 function HealthPage() {
   const { t, i18n } = useTranslation()
+  const bootstrap = useContext(BootstrapContext)?.bootstrap
+  const knowledgeEnabled = bootstrap?.knowledge?.enabled !== false
   const productName = useProductName()
   const language = normalizeLanguage(i18n.resolvedLanguage) ?? "zh-CN"
   const queryClient = useQueryClient()
@@ -5157,6 +5160,7 @@ function HealthPage() {
         schema: knowledgeMaintenanceResponseSchema,
         signal,
       }),
+    enabled: knowledgeEnabled,
     refetchInterval: (queryState) => {
       const status = queryState.state.data?.status
       return status === "pending" || status === "queued" || status === "running"
@@ -5215,17 +5219,19 @@ function HealthPage() {
             onRetryAllCleanup={() => setCleanupRetryAllOpen(true)}
             retryingAllCleanup={retryAllCleanup.isPending}
           />
-          <KnowledgeMaintenanceSection
-            task={maintenance.data}
-            loading={maintenance.isLoading}
-            error={maintenance.error}
-            onRetryLoad={() => void maintenance.refetch()}
-            onStart={() => setRebuildOpen(true)}
-          />
+          {knowledgeEnabled && (
+            <KnowledgeMaintenanceSection
+              task={maintenance.data}
+              loading={maintenance.isLoading}
+              error={maintenance.error}
+              onRetryLoad={() => void maintenance.refetch()}
+              onStart={() => setRebuildOpen(true)}
+            />
+          )}
         </div>
       )}
       <Dialog
-        open={rebuildOpen}
+        open={knowledgeEnabled && rebuildOpen}
         onOpenChange={(open) => {
           setRebuildOpen(open)
           if (!open) setRebuildReason("")

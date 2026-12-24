@@ -5,6 +5,7 @@ import {
   runnerMemoryUsageCaptureSchema,
   runnerPrivacyMaskingCaptureSchema,
   runnerEventBatchSchema,
+  runnerHarnessPendingRunInputSchema,
   runnerHarnessSessionAdvanceInputSchema,
   runnerHarnessSessionAttachInputSchema,
   runnerHarnessSessionClaimInputSchema,
@@ -114,6 +115,16 @@ export const internalRunnerRoutes: FastifyPluginAsync<{ services: AppServices }>
       if (body.ownerId !== ownerId) throw new AppError("FORBIDDEN")
       const input = withRunnerServiceSessionScope(request, body)
       return reply.send(ok(await services.harnessSessionBindings.route(input), request.id))
+    })
+
+    app.post("/runner/harness-sessions/pending-run", async (request, reply) => {
+      reply.header("cache-control", "no-store")
+      if (request.headers["x-linksense-owner-id"] !== undefined ||
+          request.headers[runtimeServiceSessionHeader] !== undefined) {
+        throw new AppError("FORBIDDEN")
+      }
+      const input = runnerHarnessPendingRunInputSchema.parse(request.body)
+      return reply.send(ok(await services.harnessSessionBindings.pendingRun(input), request.id))
     })
 
     app.post("/runner/harness-sessions/recover", async (request, reply) => {

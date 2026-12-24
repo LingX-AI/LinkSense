@@ -6,10 +6,11 @@ import { createPi } from "@ai-sdk/harness-pi";
 import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 import { z } from "zod";
 
-import type {
-  DurableHarnessAgent,
-  DurableHarnessSessionContextBase,
-  DurableHarnessWorld,
+import {
+  durableSessionUnauthorizedError,
+  type DurableHarnessAgent,
+  type DurableHarnessSessionContextBase,
+  type DurableHarnessWorld,
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
@@ -42,7 +43,7 @@ export function createDurablePiAgent(options: {
 }): DurablePiAgent {
   const requireContext = async (sessionId: string): Promise<DurablePiSessionContext> => {
     const context = await options.resolveContext(sessionId);
-    if (!context) throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+    if (!context) throw durableSessionUnauthorizedError(sessionId);
     return context;
   };
   return new HarnessAgent<HarnessV2, ToolSet, Context, never, DurablePiCallOptions>({

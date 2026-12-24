@@ -159,21 +159,47 @@ printf '%s\\n' "$WORKFLOW_POSTGRES_MANAGED" "$WORKFLOW_POSTGRES_URL" "$WORKFLOW_
     "linksense-harness-v1",
   ]);
 
-  for (const environment of [{}, { WORKFLOW_POSTGRES_MANAGED: "false" }]) {
-    const disabled = spawnSync("/bin/sh", ["-s"], {
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, ...environment },
-      input: `set -eu
+  // Explicit MANAGED=false with no external URL remains an opt-out.
+  const optOut = spawnSync("/bin/sh", ["-s"], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, WORKFLOW_POSTGRES_MANAGED: "false" },
+    input: `set -eu
 fail() { exit 1; }
 ${functions}
 random_hex() { exit 91; }
 random_base64_32() { exit 92; }
 ensure_harness_world_env
 test -z "\${WORKFLOW_POSTGRES_URL:-}\${WORKFLOW_POSTGRES_ENCRYPTION_KEYS:-}"
+test "$WORKFLOW_POSTGRES_MANAGED" = "false"
 `,
-    });
-    assert.equal(disabled.status, 0, disabled.stderr);
-  }
+  });
+  assert.equal(optOut.status, 0, optOut.stderr);
+
+  // An unset MANAGED flag enables the managed durable harness World by default
+  // and keeps credentials stable across repeated installer passes.
+  const byDefault = spawnSync("/bin/sh", ["-s"], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH },
+    input: `set -eu
+fail() { echo "$1" >&2; exit 1; }
+${functions}
+ensure_harness_world_env
+first_url="$WORKFLOW_POSTGRES_URL"
+first_keys="$WORKFLOW_POSTGRES_ENCRYPTION_KEYS"
+ensure_harness_world_env
+test "$first_url" = "$WORKFLOW_POSTGRES_URL"
+test "$first_keys" = "$WORKFLOW_POSTGRES_ENCRYPTION_KEYS"
+printf '%s\\n%s\\n%s\\n' "$WORKFLOW_POSTGRES_MANAGED" "$WORKFLOW_POSTGRES_URL" "$WORKFLOW_POSTGRES_ENCRYPTION_KEYS"
+`,
+  });
+  assert.equal(byDefault.status, 0, byDefault.stderr);
+  const [defaultManaged, defaultUrl, defaultKeysJson] = byDefault.stdout.trim().split("\n");
+  assert.equal(defaultManaged, "true");
+  assert.match(defaultUrl, /^postgresql:\/\/linksense_world:[a-f0-9]{64}@postgres:5432\/linksense_world$/u);
+  const defaultRing = JSON.parse(defaultKeysJson);
+  assert.equal(defaultRing.length, 1);
+  assert.equal(defaultRing[0].id, "world-v1");
+  assert.equal(Buffer.from(defaultRing[0].key, "base64").length, 32);
 });
 
 test("the release CLI skips legacy World initialization and continues startup after an opted-in connection failure", async t => {

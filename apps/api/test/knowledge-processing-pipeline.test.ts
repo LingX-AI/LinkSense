@@ -259,6 +259,28 @@ describe("knowledge processing pipeline", () => {
     }
   )
 
+  it("does not switch the active version after losing its lease during reconciliation", async () => {
+    const lock = new AbortController()
+    const loss = new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_BUSY", { retryable: true })
+    const workspace = memoryWorkspace()
+    vi.mocked(workspace.prepareActivation).mockResolvedValue({
+      parentCount: 1,
+      childCount: 2,
+      embeddingProfileHash: job().embeddingProfileHash,
+      indexIntegrityDigest: "e".repeat(64),
+    })
+    const elasticsearch = elasticsearchAdapter()
+    const reconcile = vi.spyOn(elasticsearch, "reconcileActiveDocumentVersion")
+      .mockImplementation(async () => lock.abort(loss))
+    const pipeline = processor({ state: stateStore(), workspace, elasticsearch })
+
+    await expect(pipeline.process(job(), "activating", lock.signal)).rejects.toBe(loss)
+    expect(workspace.finalizeActivation).not.toHaveBeenCalled()
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ signal: lock.signal, preserveOtherVersions: true })
+    )
+  })
+
   it("keeps a non-missing external task active for a retry", async () => {
     const fixture = externalTaskRecoveryFixture("convert", {
       waitError: new KnowledgeProcessingError(

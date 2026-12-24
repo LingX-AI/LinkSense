@@ -825,7 +825,11 @@ export class PrismaMinioKnowledgePipelineWorkspace
         version.processingGeneration !== job.processingGeneration ||
         version.processingStage !== "activating" ||
         version.progressPercent !== 98 ||
-        version.cancelRequestedAt !== null ||
+        version.cancelRequestedAt !== null
+      ) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+      }
+      if (
         version.parentCount === null ||
         version.parentCount <= 0 ||
         version.childCount === null ||
@@ -841,7 +845,7 @@ export class PrismaMinioKnowledgePipelineWorkspace
           version.imageUnderstandingConfigDigest,
         )
       ) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+        throw invalidArtifact()
       }
       const previousCurrentVersionId =
         version.activationPreviousCurrentVersionId ?? document.currentVersionId
@@ -902,7 +906,11 @@ export class PrismaMinioKnowledgePipelineWorkspace
         version.processingGeneration !== job.processingGeneration ||
         version.processingStage !== "activating" ||
         version.progressPercent !== 98 ||
-        version.cancelRequestedAt !== null ||
+        version.cancelRequestedAt !== null
+      ) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+      }
+      if (
         version.parentCount === null ||
         version.parentCount <= 0 ||
         version.childCount === null ||
@@ -918,7 +926,7 @@ export class PrismaMinioKnowledgePipelineWorkspace
           version.imageUnderstandingConfigDigest,
         )
       ) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+        throw invalidArtifact()
       }
       if (
         previousCurrentVersionId &&

@@ -98,27 +98,36 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           zig_dir="$RUNNER_TEMP/zig-aarch64-macos-0.14.1"
-          zig_verified=false
-          rm -f "$zig_dir.tar.xz"
-          for zig_url in \
-            "https://pkg.machengine.org/zig/zig-aarch64-macos-0.14.1.tar.xz" \
-            "https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz"; do
-            echo "Downloading zig 0.14.1 from $zig_url"
-            if curl --fail --silent --show-error --location --proto '=https' \
-              --retry 2 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 360 \
-              --speed-limit 65536 --speed-time 20 \
-              "$zig_url" -o "$zig_dir.tar.xz" && \
-              printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_dir.tar.xz" | shasum -a 256 -c -; then
-              zig_verified=true
+          zig_archive="$RUNNER_TEMP/zig-aarch64-macos-0.14.1.tar.xz"
+          # ziglang.org is a single host that rate-limits CI downloads; try community mirrors
+          # and verify the pinned SHA-256 on each candidate before extracting.
+          mirrors=(
+            https://pkg.hexops.org/zig
+            https://zig.linus.dev/zig
+            https://zig.mirror.mschae23.de/zig
+            https://pkg.alexrp.com/zig
+            https://zig.bcr.ist
+            https://zig.vortan.dev/zig
+          )
+          downloaded=false
+          for mirror in "${mirrors[@]}"; do
+            rm -f "$zig_archive"
+            if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --connect-timeout 8 --max-time 60 \
+              "$mirror/0.14.1/zig-aarch64-macos-0.14.1.tar.xz?source=linksense-ci" -o "$zig_archive" && \
+              printf '%s  %s\n' 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa "$zig_archive" | shasum -a 256 -c -; then
+              downloaded=true
               break
             fi
-            rm -f "$zig_dir.tar.xz"
+            echo "Zig mirror $mirror unavailable or checksum mismatch; trying next mirror" >&2
           done
-          if [ "$zig_verified" != true ]; then
-            echo "Failed to download and verify zig 0.14.1 from all sources" >&2
+          if [ "$downloaded" != true ]; then
+            rm -f "$zig_archive"
+            echo "Failed to download and verify Zig 0.14.1 from all community mirrors" >&2
             exit 1
           fi
-          tar -xf "$zig_dir.tar.xz" -C "$RUNNER_TEMP"
+          tar -xf "$zig_archive" -C "$RUNNER_TEMP"
+          test "$("$zig_dir/zig" version)" = "0.14.1"
           export PATH="$zig_dir:$PATH"
 
           packages="$RUNNER_TEMP/manager-packages"

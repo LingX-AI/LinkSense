@@ -8,7 +8,10 @@ import {
   runnerHarnessSessionReserveResultSchema,
   runnerHarnessSessionRouteResultSchema,
   runnerHarnessRecoveryRuntimeSchema,
+  runnerHarnessPendingRunResultSchema,
   runtimeServiceSessionHeader,
+  type RunnerHarnessPendingRunInput,
+  type RunnerHarnessPendingRunResult,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAdvanceResult,
   type RunnerHarnessSessionAttachInput,
@@ -38,6 +41,7 @@ export class HarnessBindingClientError extends Error {
 
 export interface HarnessBindingClientLike {
   probe(): Promise<void>;
+  pendingRun(input: RunnerHarnessPendingRunInput): Promise<RunnerHarnessPendingRunResult>;
   reserve(
     input: RunnerHarnessSessionReserveInput,
   ): Promise<RunnerHarnessSessionReserveResult>;
@@ -107,6 +111,14 @@ export class HarnessBindingHttpClient implements HarnessBindingClientLike {
       "/internal/runner/harness-sessions/route",
       input,
       runnerHarnessSessionRouteResultSchema,
+    );
+  }
+
+  async pendingRun(input: RunnerHarnessPendingRunInput): Promise<RunnerHarnessPendingRunResult> {
+    return this.post(
+      "/internal/runner/harness-sessions/pending-run",
+      input,
+      runnerHarnessPendingRunResultSchema,
     );
   }
 
@@ -215,7 +227,7 @@ export class HarnessBindingHttpClient implements HarnessBindingClientLike {
       | undefined;
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.sharedSecret}`,
-      "x-linksense-owner-id": input?.ownerId ?? "",
+      ...(input?.ownerId ? { "x-linksense-owner-id": input.ownerId } : {}),
     };
     if (input?.serviceSessionId) {
       headers[runtimeServiceSessionHeader] = input.serviceSessionId;

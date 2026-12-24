@@ -140,6 +140,45 @@ const downloadAgent = () => screen.getByRole("button", { name: "下载 Agent" })
 describe("first administrator setup", () => {
   setupApplicationTests()
 
+  it("starts from the preselected durable Codex default without requiring an Agent selection step", async () => {
+    const { save, verify } = installSetupApi({ selected: "codex" })
+    const user = userEvent.setup()
+    renderApp("/initial-setup")
+
+    expect(
+      await screen.findByRole("button", { name: "返回选择 Agent" })
+    ).toBeVisible()
+    expect(screen.queryByRole("radio")).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+
+    await user.click(await complete())
+    expect(verify).toHaveBeenCalledExactlyOnceWith({
+      harness: "codex",
+      expected_revision: 2,
+    })
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("allows switching away from the preselected durable Codex default during initial setup", async () => {
+    const { save, verify } = installSetupApi({ selected: "codex" })
+    const user = userEvent.setup()
+    renderApp("/initial-setup")
+
+    await user.click(
+      await screen.findByRole("button", { name: "返回选择 Agent" })
+    )
+    expect(await screen.findByRole("radio", { name: "Codex" })).toBeChecked()
+    await user.click(screen.getByRole("radio", { name: "Pi" }))
+    await user.click(await agentStep())
+
+    expect(save).toHaveBeenCalledExactlyOnceWith({ harness: "pi" })
+    await user.click(await complete())
+    expect(verify).toHaveBeenCalledExactlyOnceWith({
+      harness: "pi",
+      expected_revision: 2,
+    })
+  })
+
   it("waits for the chosen package to pass verification before saving, with an explicit retry", async () => {
     const { prepare, save } = installSetupApi({ download: true })
     prepare.mockResolvedValueOnce(

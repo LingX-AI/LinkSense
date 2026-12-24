@@ -14,10 +14,11 @@ import { harnessSessionDataDirectoryPathV2, readWorkDirSkillsV2 } from "@ai-sdk/
 import { modelAutoCompactTokenLimitFor } from "@linksense/shared";
 import { z } from "zod";
 
-import type {
-  DurableHarnessAgent,
-  DurableHarnessSessionContextBase,
-  DurableHarnessWorld,
+import {
+  durableSessionUnauthorizedError,
+  type DurableHarnessAgent,
+  type DurableHarnessSessionContextBase,
+  type DurableHarnessWorld,
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
@@ -168,7 +169,7 @@ export function createDurableCodexAgent(options: {
 }): DurableCodexAgent {
   const requireContext = async (sessionId: string): Promise<DurableCodexSessionContext> => {
     const context = await options.resolveContext(sessionId);
-    if (!context) throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+    if (!context) throw durableSessionUnauthorizedError(sessionId);
     return context;
   };
   const readFileTool = createDurableCodexReadFileTool();

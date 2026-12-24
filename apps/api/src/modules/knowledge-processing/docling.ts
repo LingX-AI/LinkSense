@@ -24,7 +24,7 @@ import {
   parseHybridChunkResponse,
   requiredHybridMultipartFields,
 } from "./docling-hybrid.js"
-import { KnowledgeProcessingError } from "./errors.js"
+import { isKnowledgeProcessingError, KnowledgeProcessingError } from "./errors.js"
 import { DOCLING_HYBRID_PROBE_TIMEOUT_MS, doclingRuntimeVersions } from "./config.js"
 
 const failureCategorySchema = z.enum([
@@ -180,6 +180,7 @@ export type DoclingResult =
 export class DoclingServeClient {
   private readonly baseUrl: string
   private readonly tenantId: string
+  private readonly requestTimeoutMs: number
   private hybridProbeSucceededUntil = 0
   private hybridProbeInFlight: Promise<void> | undefined
 
@@ -199,6 +200,7 @@ export class DoclingServeClient {
     private readonly fetcher: typeof fetch = fetch,
   ) {
     this.baseUrl = config.baseUrl.replace(/\/$/u, "")
+    this.requestTimeoutMs = config.requestTimeoutMs ?? 30_000
     this.tenantId = z
       .string()
       .trim()
@@ -401,21 +403,48 @@ export class DoclingServeClient {
     continueCheck?: () => Promise<boolean>
   }): Promise<DoclingTaskStatus> {
     const pollInterval = this.config.pollIntervalMs ?? 2_000
-    for (;;) {
+    const remainingBudget = (cause?: unknown) => {
       if (input.signal?.aborted) {
         throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
       }
-      if (input.continueCheck && !(await input.continueCheck())) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
-      }
-      if (Date.now() >= input.deadlineEpochMs) {
+      const remainingMs = input.deadlineEpochMs - Date.now()
+      if (remainingMs <= 0) {
         throw new KnowledgeProcessingError(
           "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
-          { retryable: true },
+          { retryable: true, cause },
         )
       }
-      const status = await this.poll(input.taskId, input.signal)
-      if (status.task_status === "success") return status
+      return remainingMs
+    }
+    let consecutivePollFailures = 0
+    for (;;) {
+      if (input.continueCheck) {
+        remainingBudget()
+        if (!(await input.continueCheck())) {
+          throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+        }
+      }
+      const budget = remainingBudget()
+      let signal = input.signal
+      if (budget < this.requestTimeoutMs) {
+        const deadline = AbortSignal.timeout(budget)
+        signal = signal ? AbortSignal.any([signal, deadline]) : deadline
+      }
+      let status: DoclingTaskStatus
+      try {
+        status = await this.poll(input.taskId, signal)
+      } catch (error) {
+        if (!input.signal?.aborted && !isRetryableDoclingPollError(error)) throw error
+        const remainingMs = remainingBudget(error)
+        consecutivePollFailures += 1
+        const backoffMs = Math.min(
+          pollInterval * (consecutivePollFailures + 1),
+          5_000,
+          remainingMs,
+        )
+        await abortableDelay(backoffMs, input.signal)
+        continue
+      }
       if (
         status.task_status === "failure" ||
         status.task_status === "partial_success" ||
@@ -423,7 +452,10 @@ export class DoclingServeClient {
       ) {
         throw new KnowledgeProcessingError("KNOWLEDGE_DOCLING_RESULT_INVALID")
       }
-      await abortableDelay(pollInterval, input.signal)
+      const remainingMs = remainingBudget()
+      if (status.task_status === "success") return status
+      consecutivePollFailures = 0
+      await abortableDelay(Math.min(pollInterval, remainingMs), input.signal)
     }
   }
 
@@ -491,7 +523,7 @@ export class DoclingServeClient {
     path: string,
     init: RequestInit,
   ): Promise<Response> {
-    const timeout = AbortSignal.timeout(this.config.requestTimeoutMs ?? 30_000)
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const signal = init.signal
       ? AbortSignal.any([init.signal, timeout])
       : timeout
@@ -1063,6 +1095,19 @@ async function abortableDelay(milliseconds: number, signal?: AbortSignal): Promi
     }
     throw error
   }
+}
+
+function isRetryableDoclingPollError(error: unknown): boolean {
+  if (isKnowledgeProcessingError(error)) {
+    if (error.code === "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE") return error.retryable
+    if (error.code !== "KNOWLEDGE_EXTERNAL_RESPONSE_INVALID") return false
+    // A fetch timeout can interrupt response.json() after the HTTP headers arrive.
+    error = error.cause
+  }
+  return (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  )
 }
 
 function toFetchBody(stream: Readable): BodyInit {

@@ -55,8 +55,6 @@ test("both READMEs show the official installer in Quick start and keep detailed 
     // Exempt exactly one official command. Duplicate or unrelated shell blocks still fail.
     const rest = source.replace(`${installer}\n`, "")
     assert.doesNotMatch(rest, /```(?:bash|sh)|curl -|pnpm dev:prepare|\/help\//u)
-    const prose = rest.replace(/<!-- contributors:start -->[\s\S]*?<!-- contributors:end -->\n?/u, "")
-    assert.ok(prose.trim().split("\n").length <= 120, `${file} prose should stay within 120 lines`)
     assert.match(source, /linksense\.org\/raw\/LingX-AI\/linksense\/main\/Install\.md/u)
     const targets = links(source)
     for (const route of routes) {

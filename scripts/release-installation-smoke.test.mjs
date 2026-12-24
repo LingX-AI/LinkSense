@@ -6,18 +6,24 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, startModelFixture, verificationPassword, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
+import { administratorId, assertCleanDaemon, assertPreserved, configureInstalledHarness, createSmokeCertificates, ensureInstalledAgentPackage, installationBudget, installedAgentBootstrap, parseEnvironment, parseInstallTimings, publishedInstallationFixture, readSystemCaBundle, redactOutput, requireProbeCompletion, resourcePeaks, runInstallationSmoke, runManager, runSmokeCommand, verificationPassword, verifyDefaultWorldEnvironment, verifyHarnessTurns, verifyInstalledContainers, verifyInstalledReadiness, verifyInstalledResources, verifyInstalledWorker, verifyManagerInstall, verifyManagerReady, verifyReadyStatus } from "./release-installation-smoke.mjs"
 import { createHarnessModelFixture, harnessFixtureModel, harnessFixtureTurns } from "./fixtures/installed-harness-model.mjs"
 
-test("the model fixture runs from a fixed read-only mount relative to the repository", async () => {
-  const docker = async (args, options) => {
-    const mount = args[args.indexOf("--mount") + 1]
-    assert.equal(mount, "type=bind,source=./scripts/fixtures/installed-harness-model.mjs,target=/tmp/model.mjs,readonly")
-    assert.equal(options.cwd, path.resolve(import.meta.dirname, ".."))
-    assert.equal(args.includes(options.env.LINKSENSE_FIXTURE_KEY), false)
-    return "container"
+test("smoke TLS uses a temporary CA signing a non-self-signed loopback server certificate", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "linksense-smoke-cert-test-"))
+  try {
+    const certificate = path.join(directory, "certificate.pem")
+    const privateKey = path.join(directory, "private-key.pem")
+    const caBundle = path.join(directory, "ca-bundle.pem")
+    await createSmokeCertificates({ directory, certificate, privateKey, caBundle })
+    const verify = spawnSync("openssl", ["verify", "-CAfile", caBundle, certificate], { encoding: "utf8" })
+    assert.equal(verify.status, 0, verify.stderr)
+    const text = spawnSync("openssl", ["x509", "-in", certificate, "-noout", "-text"], { encoding: "utf8" }).stdout
+    assert.match(text, /CA:FALSE/u)
+    assert.match(text, /IP Address:127\.0\.0\.1/u)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
-  assert.equal(await startModelFixture(docker, { name: "sample", env: {}, image: "fixture", id: "test", key: "test-key" }), "container")
 })
 
 test("an upgrade-only installation acceptance requires published baseline assets", async () => {
@@ -80,6 +86,59 @@ test("only matching API and Worker images with Agent settings enter the Agent ru
   assert.equal(await installedAgentBootstrap(() => assert.fail("Mixed images"), {
     localImages: { api: { digest: "fixture" } },
   }), undefined)
+})
+
+test("installation smoke requires model setup with Codex preselected on fresh installs and World enabled after upgrade", async () => {
+  const routes = []
+  const request = async (route, options) => {
+    routes.push({ route, method: options?.method })
+    if (route.endsWith("/prepare")) return { status: "ready" }
+    return { selected: "codex", selection_required: false }
+  }
+  const preselected = { initialized: true, initial_setup_required: true, default_ai_harness_selection_required: false, ai_harness: "codex" }
+  assert.equal(await configureInstalledHarness(request, "fixture-session", "codex", preselected, { requireSetup: true }), true)
+  assert.deepEqual(routes, [
+    { route: "/admin/ai-harness-settings/prepare", method: "POST" },
+    { route: "/admin/ai-harness-settings", method: "PUT" },
+  ])
+  await assert.rejects(
+    configureInstalledHarness(async () => ({}), "fixture-session", "codex", { initialized: true, initial_setup_required: false, ai_harness: "codex" }, { requireSetup: true }),
+    /model configuration/u,
+  )
+  await assert.rejects(
+    configureInstalledHarness(async () => ({}), "fixture-session", "codex", { initialized: true, initial_setup_required: true, ai_harness: "pi" }, { requireSetup: true }),
+    /durable Codex harness/u,
+  )
+  verifyDefaultWorldEnvironment({
+    WORKFLOW_POSTGRES_MANAGED: "true",
+    WORKFLOW_POSTGRES_PASSWORD: "a".repeat(64),
+    WORKFLOW_POSTGRES_URL: "postgresql://linksense_world:pw@postgres:5432/linksense_world",
+    WORKFLOW_POSTGRES_ENCRYPTION_KEYS: '[{"id":"world-v1"}]',
+  })
+  assert.throws(() => verifyDefaultWorldEnvironment({}), /managed World/u)
+  assert.doesNotMatch("services:\n  runner:\n", /^  world-init:$/mu)
+})
+
+test("ensureInstalledAgentPackage waits for package readiness and rejects failures", async () => {
+  const bodies = []
+  await ensureInstalledAgentPackage(async (route, options) => {
+    assert.equal(route, "/admin/ai-harness-settings/prepare")
+    bodies.push(options.body)
+    return bodies.length < 3 ? { status: "preparing" } : { status: "ready" }
+  }, "fixture-session", "codex", { intervalMs: 1 })
+  assert.deepEqual(bodies, [
+    { harness: "codex", start: true },
+    { harness: "codex", start: false },
+    { harness: "codex", start: false },
+  ])
+  await assert.rejects(
+    ensureInstalledAgentPackage(async () => ({ status: "failed" }), "fixture-session", "codex", { intervalMs: 1 }),
+    /Agent package preparation failed/u,
+  )
+  await assert.rejects(
+    ensureInstalledAgentPackage(async () => ({ status: "preparing" }), "fixture-session", "codex", { timeoutMs: 10, intervalMs: 1 }),
+    /timed out/u,
+  )
 })
 
 test("fresh and upgraded installations save the chosen Agent through the administrator API", async () => {

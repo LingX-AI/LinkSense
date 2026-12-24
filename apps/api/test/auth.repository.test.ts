@@ -25,7 +25,8 @@ describe("PrismaAuthRepository transactions", () => {
     const settingsJson = expect.objectContaining({
       system_initialized: true,
       initial_setup_required: true,
-      default_ai_harness_selection_required: true,
+      default_ai_harness: "codex",
+      default_ai_harness_selection_required: false,
       organization_display_name: "Example",
     })
     expect(transaction.systemSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
