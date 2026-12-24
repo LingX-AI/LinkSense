@@ -205,6 +205,17 @@ export interface DesktopBrowserAnnotationEvent {
   event: DesktopBrowserAnnotationPageEvent
 }
 
+/** The LinkSense desktop renderer itself is not a browser page and cannot run in the in-app browser. */
+export function isDesktopRendererUrl(value: string, rendererUrl: string | undefined): boolean {
+  if (!rendererUrl) return false
+  const target = URL.parse(value)
+  const renderer = URL.parse(rendererUrl)
+  if (!target || !renderer || target.protocol !== renderer.protocol || target.port !== renderer.port) return false
+  if (target.hostname === renderer.hostname) return true
+  const loopback = (hostname: string) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+  return loopback(target.hostname) && loopback(renderer.hostname)
+}
+
 /** Only normal web destinations are sent to Chromium or the system browser. */
 export function browserUrl(value: string): string | null {
   if (value.length > desktopBrowserUrlLimit || !/^https?:\/\/[^/?#]/iu.test(value) ||

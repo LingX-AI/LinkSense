@@ -953,7 +953,7 @@ function createWindow(): void {
     },
   })
 
-  const browser = new InAppBrowsers(win, covered => linkSenseEditor?.setCovered(covered))
+  const browser = new InAppBrowsers(win, covered => linkSenseEditor?.setCovered(covered), process.env.ELECTRON_RENDERER_URL)
   inAppBrowser = browser
   win.on('close', windowClose.onClose)
   win.webContents.setWindowOpenHandler(({ url }) => {

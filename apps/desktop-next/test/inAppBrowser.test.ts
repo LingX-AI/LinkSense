@@ -2,9 +2,19 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   browserAddress, browserShortcut, browserUrl, cloudDesktopBrowserScope, desktopBrowserCommandSchema,
-  desktopBrowserRequestSchema, globalDesktopBrowserScope, localDesktopBrowserScope,
+  desktopBrowserRequestSchema, globalDesktopBrowserScope, isDesktopRendererUrl, localDesktopBrowserScope,
 } from '../src/shared/in-app-browser.ts'
 import { inAppBrowserPartition } from '../src/main/browser-partition.ts'
+
+test('the desktop renderer origin and its loopback aliases are not browser pages', () => {
+  const renderer = 'http://localhost:5173'
+  assert.equal(isDesktopRendererUrl('http://localhost:5173/', renderer), true)
+  assert.equal(isDesktopRendererUrl('http://127.0.0.1:5173/missing', renderer), true)
+  assert.equal(isDesktopRendererUrl('http://[::1]:5173/', renderer), true)
+  assert.equal(isDesktopRendererUrl('http://localhost:5174/', renderer), false)
+  assert.equal(isDesktopRendererUrl('https://example.com/', renderer), false)
+  assert.equal(isDesktopRendererUrl('http://localhost:5173/', undefined), false)
+})
 
 test('web links admit HTTP(S) with a real host and exclude credentials and local or external schemes', () => {
   assert.equal(browserUrl('https://example.com/path?q=2#top'), 'https://example.com/path?q=2#top')

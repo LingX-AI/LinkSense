@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { session, shell, WebContentsView, type BrowserWindow, type Input } from 'electron'
 import {
   browserAddress, browserAnnotationBounds, browserShortcut, browserUrl, defaultDesktopBrowserAnnotationState,
+  isDesktopRendererUrl,
   desktopBrowserAnnotationCommandSchema, desktopBrowserAnnotationPageEventSchema,
   desktopBrowserAnnotationRequestSchema, desktopBrowserCommandSchema,
   desktopBrowserRequestSchema, desktopBrowserScopeIdSchema, desktopBrowserTabLimit,
@@ -47,6 +48,7 @@ class InAppBrowserScope {
     private readonly parent: BrowserWindow,
     private readonly scopeId: string,
     private readonly onChange: () => void,
+    private readonly rendererUrl?: string,
   ) {}
 
   get isVisible(): boolean {
@@ -452,6 +454,15 @@ class InAppBrowserScope {
   }
 
   private load(tab: BrowserTab, url: string): void {
+    if (isDesktopRendererUrl(url, this.rendererUrl)) {
+      tab.requestedUrl = url
+      tab.url = url
+      tab.error = 'load'
+      tab.loading = false
+      this.place()
+      this.publish()
+      return
+    }
     const view = tab.view ?? this.createView(tab)
     tab.view = view
     this.sendConfigure(tab)
@@ -485,6 +496,11 @@ class InAppBrowserScope {
     })
     const contents = view.webContents
     const validate = (event: Electron.Event & { isMainFrame: boolean; url: string }) => {
+      if (isDesktopRendererUrl(event.url, this.rendererUrl)) {
+        event.preventDefault()
+        if (event.isMainFrame && tab.loading) this.fail(tab, 'load')
+        return
+      }
       if (browserUrl(event.url) || (!event.isMainFrame && /^(?:about:(?:blank|srcdoc)$|blob:|data:)/iu.test(event.url))) return
       event.preventDefault()
       if (event.isMainFrame && tab.loading) this.fail(tab, 'blocked')
@@ -713,6 +729,7 @@ export class InAppBrowsers {
   constructor(
     private readonly parent: BrowserWindow,
     private readonly coverEditor: (covered: boolean) => void,
+    private readonly rendererUrl?: string,
   ) {}
 
   state(input: unknown): DesktopBrowserState | null {
@@ -797,7 +814,7 @@ export class InAppBrowsers {
   private ensure(scopeId: string): InAppBrowserScope {
     let scope = this.scopes.get(scopeId)
     if (!scope) {
-      scope = new InAppBrowserScope(this.parent, scopeId, () => this.syncCover())
+      scope = new InAppBrowserScope(this.parent, scopeId, () => this.syncCover(), this.rendererUrl)
       this.scopes.set(scopeId, scope)
       scope.setSelected(scopeId === this.selectedScopeId)
     }
