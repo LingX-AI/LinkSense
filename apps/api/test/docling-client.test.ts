@@ -424,6 +424,125 @@ describe("Docling Serve waitForSuccess polling resilience", () => {
     expect(calls).toBe(4)
   })
 
+  it.each(["TimeoutError", "AbortError"])(
+    "retries %s while reading the successful HTTP response body",
+    async (name) => {
+      const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException("Body read timed out", name))
+          },
+        })))
+        .mockResolvedValueOnce(statusResponse("success"))
+      const client = new DoclingServeClient({ ...baseConfig, pollIntervalMs: 1 }, fetcher)
+
+      await expect(client.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 5_000,
+      })).resolves.toMatchObject({ task_status: "success" })
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it("does not retry malformed status JSON", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{"))
+    const client = new DoclingServeClient(baseConfig, fetcher)
+
+    await expect(client.waitForSuccess({
+      taskId: "task-1",
+      deadlineEpochMs: Date.now() + 5_000,
+    })).rejects.toMatchObject({ code: "KNOWLEDGE_EXTERNAL_RESPONSE_INVALID" })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it("aborts an in-flight response body at the task deadline", async () => {
+    vi.useFakeTimers()
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms)
+      return controller.signal
+    })
+    try {
+      const fetcher = vi.fn<typeof fetch>(async (_url, init) =>
+        new Response(new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason))
+          },
+        })),
+      )
+      const client = new DoclingServeClient(baseConfig, fetcher)
+      const result = client.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 70,
+        signal: new AbortController().signal,
+      }).catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(70)
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(await result).toMatchObject({
+        code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
+        retryable: true,
+      })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    } finally {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("rejects a retry that returns success after the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const deadlineEpochMs = Date.now() + 5_000
+      const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockImplementationOnce(async () => {
+          vi.setSystemTime(deadlineEpochMs + 1)
+          return statusResponse("success")
+        })
+      const client = new DoclingServeClient({ ...baseConfig, pollIntervalMs: 1 }, fetcher)
+
+      await expect(client.waitForSuccess({
+        taskId: "task-1", deadlineEpochMs,
+      })).rejects.toMatchObject({ code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE", retryable: true })
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("limits ordinary pending-task delays to the remaining budget", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => statusResponse("started"))
+    const client = new DoclingServeClient({ ...baseConfig, pollIntervalMs: 5_000 }, fetcher)
+
+    await expect(client.waitForSuccess({
+      taskId: "task-1",
+      deadlineEpochMs: Date.now() + 50,
+      signal: AbortSignal.timeout(1_000),
+    })).rejects.toMatchObject({ code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE", retryable: true })
+    expect(fetcher).toHaveBeenCalled()
+  })
+
+  it("preserves a definitive authentication failure at the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const deadlineEpochMs = Date.now() + 5_000
+      const fetcher = vi.fn<typeof fetch>(async () => {
+        vi.setSystemTime(deadlineEpochMs)
+        return new Response(null, { status: 403 })
+      })
+      const client = new DoclingServeClient(baseConfig, fetcher)
+
+      await expect(client.waitForSuccess({ taskId: "task-1", deadlineEpochMs }))
+        .rejects.toMatchObject({
+          code: "KNOWLEDGE_EXTERNAL_SERVICE_AUTHENTICATION_FAILED",
+          retryable: false,
+        })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("does not retry authentication failures or missing tasks", async () => {
     const authFetcher = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({ detail: "Unauthorized" }, { status: 401 }),
