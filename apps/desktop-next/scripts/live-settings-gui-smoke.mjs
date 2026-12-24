@@ -429,7 +429,8 @@ try {
   const liveOutput = firstReply.locator('.work-details .msg-output-count')
   assert.equal(await firstReply.locator('.work-details .lucide-activity').count(), 0,
     'Completed work details do not add a leading wave icon')
-  await liveOutput.getByText('21 chars', { exact: true }).waitFor()
+  await liveOutput.locator('bdi number-flow-react').waitFor()
+  assert.match(await liveOutput.locator('bdi').innerText(), /chars/u)
   assert.equal(await liveOutput.locator('.sr-only').textContent(), 'Characters received in this reply · 21')
   const outputScreenshots = process.env.LINKSENSE_MESSAGE_OUTPUT_SCREENSHOTS
   if (outputScreenshots) {

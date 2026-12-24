@@ -41,6 +41,8 @@ import {
   TraceTitle,
 } from '@/components/ui/trace'
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from '@/components/ui/code-block'
+import { COMPACT_NUMBER_FORMAT, MetricNumber, flowNumber } from '@/components/ui/number-flow'
+import { WorkDuration } from './WorkDuration'
 import { RuntimeActivity } from './RuntimeActivity'
 import thinkingOrb from '../../../../web/src/assets/figma/thinking-orb.webp'
 import thinkingStill from '../../../../web/src/assets/figma/thinking-orb.svg'
@@ -1211,28 +1213,29 @@ function elapsedSince(createdAt: string): number {
   return Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0
 }
 
+const OUTPUT_AMOUNT_SLOT = '\uE000'
+
 function OutputCount({ output }: { output: MessageOutput }) {
   const { t, i18n } = useTranslation()
-  const formats = useMemo(() => ({
-    compact: new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
-    exact: new Intl.NumberFormat(i18n.language),
-  }), [i18n.language])
+  const exactFormat = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
   const [shortLabel, exactLabel] = output.kind === 'tokens'
     ? ['chat.work.outputTokens', 'chat.work.outputTokensExact']
     : output.kind === 'thinking'
       ? ['chat.work.thinkingTokens', 'chat.work.thinkingTokensExact']
       : ['chat.work.receivedCharacters', 'chat.work.receivedCharactersExact']
-  const label = t(shortLabel, {
-    amount: formats.compact.format(output.count),
-  })
+  const [before, after = ''] = t(shortLabel, { amount: OUTPUT_AMOUNT_SLOT }).split(OUTPUT_AMOUNT_SLOT)
   const exact = t(exactLabel, {
-    amount: formats.exact.format(output.count),
+    amount: exactFormat.format(output.count),
   })
   return (
     <span className="msg-output-count flex-none inline-flex items-center gap-[3px] text-muted text-xs tabular-nums whitespace-nowrap">
       <span className="sr-only">{exact}</span>
       {output.kind === 'tokens' && <ArrowDownIcon size={12} aria-hidden="true" />}
-      <bdi aria-hidden="true">{label}</bdi>
+      <bdi aria-hidden="true" className="inline-flex items-baseline whitespace-pre">
+        {before && <span>{before}</span>}
+        <MetricNumber value={flowNumber(output.count)} format={COMPACT_NUMBER_FORMAT} />
+        <span>{after}</span>
+      </bdi>
     </span>
   )
 }
@@ -1299,7 +1302,7 @@ function WorkDetails({
         : waiting ? <CirclePauseIcon size={16} aria-hidden="true" /> : null}
       <span role={!hasTimeline && streaming ? 'status' : undefined} className={streaming && !waiting ? 'shimmer' : undefined}>{summary}</span>
       {reasoningPreview && <span className="work-details-preview">{reasoningPreview}</span>}
-      {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
+      {streaming && <span className="work-timer" aria-hidden="true"><WorkDuration durationMs={liveDuration} /></span>}
       {output && <OutputCount output={output} />}
       {!open && failed > 0 && (
         <span className="tool-status-label">{t('chat.message.failedCount', { count: failed })}</span>

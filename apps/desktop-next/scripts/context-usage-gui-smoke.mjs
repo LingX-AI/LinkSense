@@ -249,7 +249,7 @@ try {
   await ring.click()
   const dialog = page.locator('.context-usage-popup')
   await dialog.waitFor()
-  await dialog.getByText(/used$/).waitFor()
+  await dialog.locator('.context-usage-overview strong .sr-only').filter({ hasText: /used$/ }).waitFor()
   assert.match(await dialog.locator('.context-usage-overview').innerText(), /\/ 200k/)
   for (const label of ['Input', 'Output', 'Free space']) {
     await dialog.getByText(label, { exact: true }).first().waitFor()
