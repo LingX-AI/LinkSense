@@ -1333,7 +1333,7 @@ function WorkDetails({
     <>
       {streaming && !waiting ? <ThinkingOrb />
         : waiting ? <CirclePauseIcon size={16} aria-hidden="true" /> : null}
-      <span role={!hasTimeline && streaming ? 'status' : undefined}>{summary}</span>
+      <span role={!hasTimeline && streaming ? 'status' : undefined} className={streaming && !waiting ? 'shimmer' : undefined}>{summary}</span>
       {reasoningPreview && <span className="work-details-preview">{reasoningPreview}</span>}
       {streaming && <span className="work-timer" aria-hidden="true">{formatWorkDuration(liveDuration, t)}</span>}
       {output && <OutputCount output={output} />}

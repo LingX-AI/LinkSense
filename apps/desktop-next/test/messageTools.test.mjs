@@ -50,6 +50,7 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
 
   const live = page.locator('#live')
+  await live.locator('.work-details-toggle .shimmer').waitFor()
   await live.locator('.work-details-toggle').click()
   const activity = live.getByRole('button', { name: 'Running 1 command' })
   await activity.waitFor()
