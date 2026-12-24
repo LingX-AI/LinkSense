@@ -713,6 +713,39 @@ describe("HarnessSupervisor", () => {
     }
   });
 
+  it("never cancels runs or interrupts active turns on idle expiry or default revocation", async () => {
+    vi.useFakeTimers();
+    const context = setup({ idleSessionTtlMs: 5_000 });
+    const supervisor = await context.supervisorPromise;
+    const revoked: HarnessSessionRevokedEvent[] = [];
+    supervisor.setSessionRevokedHandler((event) => revoked.push(event));
+    try {
+      await supervisor.openSession(openInput(context.binding));
+      await supervisor.prompt({ sessionId: context.binding.sessionId, prompt: "long running task" });
+      // Idle timer is armed by prompt() finally; firing it must behave as pure credential cleanup.
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await context.fakeAgent.resolveContext(context.binding.sessionId)).toBeUndefined();
+      expect(revoked).toEqual([{
+        sessionId: context.binding.sessionId,
+        conversationId: context.binding.conversationId,
+        reason: "cleanup",
+        interruptsTurn: false,
+      }]);
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+
+      await supervisor.openSession(openInput(context.binding));
+      revoked.length = 0;
+      await supervisor.revokeSession(context.binding.sessionId);
+      expect(revoked).toHaveLength(1);
+      expect(revoked[0]!.interruptsTurn).toBe(false);
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+      await supervisor.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never interrupts in-flight runs on replacement handoff or graceful shutdown", async () => {
     const context = setup();
     const supervisor = await context.supervisorPromise;

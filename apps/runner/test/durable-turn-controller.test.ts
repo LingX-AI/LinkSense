@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
 import { HttpRunnerEventSink } from "../src/event-sink.js";
+import { DurableTurnProjector } from "../src/harness/durable-projection.js";;
 import { buildControllerServer } from "../src/controller/server.js";
 import {
   DurableTurnController,
@@ -365,6 +366,95 @@ it("converges an active turn when its durable session lease is revoked even if s
       );
     }, { timeout: 3_000 });
   } finally {
+    await controller.close();
+  }
+});
+
+it("serializes natural completion and revocation convergence into a single projector terminal write", async () => {
+  const originalComplete = DurableTurnProjector.prototype.complete;
+  let completedEntered!: () => void;
+  const completedEnteredPromise = new Promise<void>((resolve) => { completedEntered = resolve; });
+  const releaseCompleted = deferred<void>();
+  let activeCompletes = 0;
+  let maxConcurrentCompletes = 0;
+  const completeSpy = vi.spyOn(DurableTurnProjector.prototype, "complete").mockImplementation(async function (
+    this: DurableTurnProjector,
+    ...args: Parameters<DurableTurnProjector["complete"]>
+  ) {
+    activeCompletes += 1;
+    maxConcurrentCompletes = Math.max(maxConcurrentCompletes, activeCompletes);
+    try {
+      if (args[1] === "completed") {
+        completedEntered();
+        await releaseCompleted.promise;
+      }
+      return await originalComplete.apply(this, args);
+    } finally {
+      activeCompletes -= 1;
+    }
+  });
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
+  const { controller, deliveredEvents, emitSessionRevoked } = await createController({ logger });
+  try {
+    void controller.handleConversationRequest(start);
+    await completedEnteredPromise;
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseCompleted.resolve();
+    await vi.waitFor(() => {
+      expect(deliveredEvents.filter((event) => event.eventType === statusEvent)).toHaveLength(1);
+    }, { timeout: 3_000 });
+    // Give the losing convergence branch time to run if it was not serialized.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(maxConcurrentCompletes).toBe(1);
+    const statusEvents = deliveredEvents.filter((event) => event.eventType === statusEvent);
+    expect(statusEvents).toHaveLength(1);
+    expect((statusEvents[0]!.payload as { turn_status: string }).turn_status).toBe("completed");
+    expect(completeSpy.mock.calls.some((call) => call[1] === "interrupted")).toBe(false);
+  } finally {
+    releaseCompleted.resolve();
+    completeSpy.mockRestore();
+    await controller.close();
+  }
+});
+
+it("unblocks a hanging drive promise after revocation cancellation without reporting a stream error", async () => {
+  const readStream = vi.fn(async (_id: string, _start: unknown, signal?: AbortSignal) => ({
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) return resolve();
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
+  const completeSpy = vi.spyOn(DurableTurnProjector.prototype, "complete");
+  const { controller, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+    logger,
+  });
+  try {
+    void controller.handleConversationRequest(start);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await vi.waitFor(() => {
+      // Both convergeRevokedTurn and runTurn must reach completion (serialized) rather than runTurn
+      // staying suspended forever on `await drive`.
+      expect(completeSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    }, { timeout: 2_000 });
+    await vi.waitFor(() => {
+      expect(deliveredEvents.filter((event) => event.eventType === statusEvent)).toHaveLength(1);
+    });
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "durable turn stream ended with an error",
+    );
+  } finally {
+    completeSpy.mockRestore();
     await controller.close();
   }
 });

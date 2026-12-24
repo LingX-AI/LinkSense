@@ -972,7 +972,7 @@ export class HarnessSupervisor {
     const timer = setTimeout(() => {
       this.idleTimers.delete(sessionId);
       if (this.closed) return;
-      void this.revokeSession(sessionId).catch((error: unknown) => {
+      void this.revokeSession(sessionId, { reason: "cleanup" }).catch((error: unknown) => {
         this.logger.warn(
           { sessionId, errorClass: error instanceof Error ? error.name : "unknown" },
           "durable harness idle session cleanup failed",
@@ -1127,7 +1127,7 @@ export class HarnessSupervisor {
     this.clearIdleTimer(sessionId);
     const context = this.contexts.get(sessionId);
     const entry = this.sessions.get(sessionId);
-    const reason = options.reason ?? "session_revoked";
+    const reason = options.reason ?? "cleanup";
     const shouldInterrupt = context !== undefined && interruptsActiveTurn(reason);
     clearTimeout(context?.lease.timer);
     this.contexts.delete(sessionId);
