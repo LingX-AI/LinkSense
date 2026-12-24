@@ -32,8 +32,6 @@ export function CloudModelPicker({ models, disabled }: {
       defaultEffort={selected?.default_reasoning_effort}
       status={status}
       onRetry={error === 'load' ? reload : undefined}
-      scopeHint={choices.length > 1 || (selected && selected.supported_reasoning_efforts.length > 1)
-        ? t('chat.model.cloudScope') : undefined}
     />
   )
 }

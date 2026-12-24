@@ -120,7 +120,6 @@ export function ModelPicker({
       }))}
       fast={fast && fastControl(fast, value => onSetConfig(agent, fast.id, value))}
       fastDisabled={running}
-      scopeHint={running ? t('chat.model.runningScope') : undefined}
     />
   )
 }

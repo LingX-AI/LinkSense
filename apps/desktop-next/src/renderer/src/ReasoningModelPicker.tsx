@@ -41,7 +41,6 @@ interface Props {
   status?: string
   onRetry?: () => void
   onManage?: () => void
-  scopeHint?: string
 }
 
 function shortcutIndex(event: KeyboardEvent) {
@@ -109,7 +108,7 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose,
 /** Both runtimes render the options their model source advertises. */
 export function ReasoningModelPicker({
   label, choices, selected, onSelect, disabled, efforts = [], effort, defaultEffort,
-  fast, fastDisabled, status, onManage, onRetry, scopeHint,
+  fast, fastDisabled, status, onManage, onRetry,
 }: Props) {
   const { t, i18n } = useTranslation()
   const [limit, setLimit] = useState(modelPageSize)
@@ -267,7 +266,6 @@ export function ReasoningModelPicker({
                   </button>
                 </>
               )}
-              {scopeHint && <div className={`${MP_NOTE_CLASS} mp-scope [text-wrap:pretty]`}>{scopeHint}</div>}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

@@ -1691,8 +1691,6 @@ export const zhCN: Messages = {
       load: "无法加载模型",
       save: "未能保存模型偏好",
       denied: "无权更改模型",
-      cloudScope: "更改也会用于之后新建的云端任务。",
-      runningScope: '当前回复继续使用原模型，从下一条消息起使用新模型。',
       levels: {
         none: '关闭',
         off: '关闭',

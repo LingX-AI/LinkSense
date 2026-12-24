@@ -1704,8 +1704,6 @@ export const enUS = {
       load: "Could not load models",
       save: "Could not save model preferences",
       denied: "You cannot change this model",
-      cloudScope: "Changes also apply to new cloud tasks.",
-      runningScope: 'The current reply keeps its model; your next message uses the new one.',
       levels: {
         none: 'Off',
         off: 'Off',
