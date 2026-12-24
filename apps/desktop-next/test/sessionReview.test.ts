@@ -97,18 +97,3 @@ test('a sparse streaming transcript still shows confirmed files and does not rep
   assert.equal(result.files[0].name, 'notes.md')
   assert.equal(result.tools[0].status, 'interrupted')
 })
-
-test('session details keeps the latest development server state from the transcript and background events', () => {
-  const running: Part = {
-    type: 'event', kind: 'dev_server',
-    data: { schema_version: 1, id: 'server-1', title: 'dev', command: 'pnpm dev', status: 'running' },
-  }
-  const result = sessionReview([assistant('a', [running])], 'one', 'local', [{
-    id: 'event-1', task_id: 'one', agent: 'codex', kind: 'runtime.part', created_at: '',
-    data: { key: 'dev-server:server-1', part: {
-      type: 'event', kind: 'dev_server',
-      data: { schema_version: 1, id: 'server-1', title: 'dev', command: 'pnpm dev', status: 'stopped' },
-    } },
-  }])
-  assert.deepEqual(result.devServers.map(server => server.status), ['stopped'])
-})

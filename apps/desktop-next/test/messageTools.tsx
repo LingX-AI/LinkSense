@@ -21,6 +21,10 @@ const publishedCommand: Part = {
   status: 'completed', output: '{"content":[{"type":"text","text":"literal JSON"}]}',
   _meta: { toolOutputFormat: 'text' },
 }
+const hiddenDevServer: Part = {
+  type: 'event', kind: 'dev_server',
+  data: { schema_version: 1, id: 'server-1', title: 'Start the development server', command: 'pnpm dev', status: 'running' },
+}
 const steered: Message = {
   id: 'steered', task_id: 't', role: 'user', agent: 'codex', status: 'done', created_at: '',
   parts: [
@@ -31,7 +35,7 @@ const steered: Message = {
 const messages: Message[] = [
   steered,
   { id: 'finished', task_id: 't', role: 'assistant', agent: 'codex', status: 'done',
-    created_at: '', parts: [compaction, publishedCommand] },
+    created_at: '', parts: [hiddenDevServer, compaction, publishedCommand] },
   { id: 'live', task_id: 't', role: 'assistant', agent: 'codex', status: 'streaming',
     created_at: new Date().toISOString(), parts: [localCommand] },
 ]

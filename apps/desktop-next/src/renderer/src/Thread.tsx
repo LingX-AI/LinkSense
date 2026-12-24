@@ -25,11 +25,9 @@ import { ElicitationCard } from './ElicitationCard'
 import { PermissionCard } from './PermissionCard'
 import { pendingRequestPresentation } from './pendingRequestPresentation'
 import type { ContextCompaction } from './contextUsage'
-import { DevServerCard, MessageItem } from './Message'
-import type { StopDevServer } from './devServerPresentation'
+import { MessageItem } from './Message'
 import { CompactionActivity } from './CompactionActivity'
 import type { CloudMessage } from './cloudEvents'
-import { parseDevServerPart } from '../../shared/dev-server.ts'
 import { RuntimeActivity } from './RuntimeActivity'
 import { GoalBar } from './GoalBar'
 import type { TaskGoal } from './goalPresentation'
@@ -86,7 +84,6 @@ interface Props {
   onQuote?: (quote: DraftQuote) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: StopDevServer
   onManageModels?: () => void
   /** Stable key for remembering reviewed files in change dialogs. */
   reviewScope?: string
@@ -131,7 +128,6 @@ export function Thread({
   onQuote,
   onSideChat,
   onOpenUrl,
-  onStopDevServer,
   onManageModels,
   reviewScope,
   empty,
@@ -139,13 +135,12 @@ export function Thread({
   const { t } = useTranslation()
   // Inline callbacks from the two hosts change on every delta. Stable dispatchers keep
   // completed rows memoized while clicks still use the current task and permissions.
-  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat, onOpenUrl, onStopDevServer, onManageModels }
+  const handlers = { onEdit, onCancelEdit, onSubmitEdit, onRetry, onContinue, onOpenArtifact, onOpenFile, onOpenCloudFile, onOpenCitation, onOpenChanges, onSideChat, onOpenUrl, onManageModels }
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
   const canOpenChanges = Boolean(onOpenChanges)
   const canOpenSideChat = Boolean(onSideChat)
   const canOpenUrl = Boolean(onOpenUrl)
-  const canStopDevServer = Boolean(onStopDevServer)
   const canManageModels = Boolean(onManageModels)
   const actions = useMemo<typeof handlers>(() => ({
     onEdit: message => current.current.onEdit(message),
@@ -160,9 +155,8 @@ export function Thread({
     onOpenChanges: canOpenChanges ? (...args) => current.current.onOpenChanges?.(...args) : undefined,
     onSideChat: canOpenSideChat ? source => current.current.onSideChat?.(source) : undefined,
     onOpenUrl: canOpenUrl ? url => current.current.onOpenUrl?.(url) : undefined,
-    onStopDevServer: canStopDevServer ? async id => { await current.current.onStopDevServer?.(id) } : undefined,
     onManageModels: canManageModels ? () => current.current.onManageModels?.() : undefined,
-  }), [canOpenChanges, canOpenSideChat, canOpenUrl, canStopDevServer, canManageModels])
+  }), [canOpenChanges, canOpenSideChat, canOpenUrl, canManageModels])
   const pendingView = useMemo(() => permission
     ? pendingRequestPresentation({ kind: 'permission', request: permission.request }, t)
     : elicitation
@@ -205,17 +199,6 @@ export function Thread({
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
     return buildThreadWindow(messages, requested)
   }, [messages, pages, editingMessage])
-  const backgroundDevServers = useMemo(() => {
-    const latest = new Map<string, ReturnType<typeof parseDevServerPart>>()
-    for (const part of backgroundParts) {
-      if (part.type !== 'event' || part.kind !== 'dev_server') continue
-      const data = parseDevServerPart(part.data)
-      if (data) latest.set(data.id, data)
-    }
-    return [...latest.values()].filter((data): data is NonNullable<typeof data> => data !== null)
-  }, [backgroundParts])
-  const backgroundDevServerIds = useMemo(() => new Set(backgroundDevServers.map(server => server.id)), [backgroundDevServers])
-
   const compactionsBeforeMessage = useMemo(() => {
     const byMessage = new Map<string | undefined, ContextCompaction[]>()
     if (!contextCompactions?.length) return byMessage
@@ -516,7 +499,6 @@ export function Thread({
                         hideMessageActions={hideMessageActions}
                         cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
                         reviewScope={reviewScope}
-                        hiddenDevServerIds={backgroundDevServerIds}
                         onAddReview={onAddReview}
                         revealActions={keyboardNavigation}
                         {...actions}
@@ -541,7 +523,6 @@ export function Thread({
                         hideMessageActions={hideMessageActions}
                         cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
                         reviewScope={reviewScope}
-                        hiddenDevServerIds={backgroundDevServerIds}
                         onAddReview={onAddReview}
                         revealActions={keyboardNavigation}
                         {...actions}
@@ -551,8 +532,6 @@ export function Thread({
                 </Fragment>
               )
             })}
-            {backgroundDevServers.map(data => <DevServerCard key={`background-dev-server:${data.id}`} data={data}
-              onOpenUrl={onOpenUrl} onStop={onStopDevServer} />)}
             <RuntimeActivity parts={backgroundParts} />
             {compactionsBeforeMessage.get(undefined)?.map(entry => (
               <CompactionActivity key={entry.id} active={false} label={t('commands.compactDone')} />

@@ -126,12 +126,12 @@ test('stored-only event parts never count as visible content while streaming', (
   })
 })
 
-test('development server event parts remain visible for the chat card', () => {
+test('development server event parts stay hidden from the transcript', () => {
   const server: Part = { type: 'event', kind: 'dev_server', data: { schema_version: 1 } }
   const answer = text('Ready.')
   assert.deepEqual(partitionAssistantParts([server, answer], false), {
     workParts: [],
-    visibleParts: [server, answer],
+    visibleParts: [answer],
   })
 })
 
@@ -282,14 +282,14 @@ test('answer text after the last tool stays visible when an earlier narration an
   })
 })
 
-test('development server cards after a last tool stay visible alongside late thoughts', () => {
+test('development server events after a last tool stay hidden alongside late thoughts', () => {
   const server: Part = { type: 'event', kind: 'dev_server', data: { schema_version: 1 } }
   const answer = text('Server is up')
   const lateThought = thought('Trailing thought')
 
   assert.deepEqual(partitionAssistantParts([answer, server, lateThought], false), {
     workParts: [lateThought],
-    visibleParts: [answer, server],
+    visibleParts: [answer],
   })
 })
 

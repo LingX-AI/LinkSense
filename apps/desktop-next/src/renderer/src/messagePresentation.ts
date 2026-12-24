@@ -591,8 +591,8 @@ export function partitionAssistantParts(
   allParts: Part[],
   streaming: boolean,
 ): AssistantPartPresentation {
-  // Most event parts are stored metadata. Development-server parts are durable UI content.
-  const parts = allParts.filter((part) => part.type !== 'event' || part.kind === 'dev_server')
+  // Event parts are stored metadata and never render as transcript content.
+  const parts = allParts.filter((part) => part.type !== 'event')
   const finalAnswerIndex = parts.findIndex((part) => textPhase(part) === 'final_answer')
   if (finalAnswerIndex >= 0) {
     return {

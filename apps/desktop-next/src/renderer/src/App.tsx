@@ -1306,19 +1306,6 @@ export function App() {
     [elicitation, t],
   )
 
-  const stopDevServer = async (id: string): Promise<void> => {
-    if (!taskId || !agent) return
-    setError(null)
-    try {
-      await request('chat.command', { task_id: taskId, agent, command: 'dev_server.stop', arguments: id })
-    } catch (error) {
-      if (taskRef.current !== taskId) return
-      const detail = userErrorMessage(error, t)
-      setError(t(detail === 'COMMAND_UNAVAILABLE_WHILE_RUNNING' ? 'chat.devServer.stopWhileRunning'
-        : detail === 'DEV_SERVER_NOT_FOUND' ? 'chat.devServer.notFound' : 'chat.devServer.stopFailed'))
-    }
-  }
-
   const draftProjectId = draft ? (task?.project_id ?? null) : null
   const allLocalTasks = useMemo(() => Object.values(tasksByProject).flat(), [tasksByProject])
   const recoveryView = useMemo(
@@ -2595,9 +2582,8 @@ export function App() {
         )}
         {taskId && (
           <Tooltip label={t('workspace.reviewTitle')}>
-            <SessionReview key={taskId} source="local" taskId={taskId} title={mainTitle} messages={messages} backgroundEvents={backgroundEvents}
+            <SessionReview key={taskId} source="local" taskId={taskId} title={mainTitle} messages={messages}
               reviewScope={`local:${taskId}`} host={reviewHost} previewOpen={workbenchOpen}
-              onOpenUrl={url => browser.open(url).catch(fail)}
               projectPath={projectPath} projectName={project?.name} agentName={preferredName}
               modelName={sessionModel?.value === 'default' ? t('chat.model.defaultModel') : sessionModel?.name}
               onOpenChanges={(path, trigger) => openChanges(undefined, path, trigger)}
@@ -2605,7 +2591,6 @@ export function App() {
                 if (file.kind === 'artifact') void previewArtifact(file.reference)
                 if (file.kind === 'file') void previewProjectFile({ path: file.path })
               }}
-              onStopDevServer={agent ? stopDevServer : undefined}
               onAddReview={editingMessage ? undefined : addLocalReview} />
           </Tooltip>
         )}
@@ -2856,7 +2841,6 @@ export function App() {
                     onOpenArtifact={(path) => void previewArtifact(path)}
                     onOpenFile={(reference) => void previewProjectFile(reference)}
                     onOpenUrl={(url) => browser.open(url).catch(fail)}
-                    onStopDevServer={taskId && agent ? stopDevServer : undefined}
                     onManageModels={() => openDesktopSettings('models')}
                     onOpenChanges={openChanges}
                     onSideChat={agent === 'codex' || agent === 'claude' ? openSideChat : undefined}

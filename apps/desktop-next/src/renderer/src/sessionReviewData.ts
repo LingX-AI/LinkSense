@@ -1,5 +1,4 @@
-import type { AgentEvent, ArtifactReference, Message } from '../../shared/protocol'
-import { parseDevServerPart, type DevServerPartData } from '../../shared/dev-server.ts'
+import type { ArtifactReference, Message } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { ExecutionLocation } from './taskStart'
 import { artifactName, artifactsFromParts } from './artifactPresentation.ts'
@@ -18,19 +17,14 @@ type ReviewTool = { key: string; title: string; status: 'completed' | 'failed' |
 
 // The transcript replaces changed messages. Reuse parsed patches for the others
 // without retaining old transcripts or matching by ID across edits or accounts.
-const completed = new WeakMap<Message, { source: ExecutionLocation; files: ReviewFile[]; tools: ReviewTool[]; edits: RecordedEdit[]; devServers: DevServerPartData[] }>()
+const completed = new WeakMap<Message, { source: ExecutionLocation; files: ReviewFile[]; tools: ReviewTool[]; edits: RecordedEdit[] }>()
 
 function reviewMessage(message: Message, source: ExecutionLocation) {
   const saved = completed.get(message)
   if (saved?.source === source) return saved
   const files: ReviewFile[] = []
   const tools: ReviewTool[] = []
-  const devServers: DevServerPartData[] = []
   for (const part of message.parts) {
-    if (part?.type === 'event' && part.kind === 'dev_server') {
-      const server = parseDevServerPart(part.data)
-      if (server) devServers.push(server)
-    }
     if (part?.type !== 'tool_call') continue
     tools.push({
       key: JSON.stringify([message.id, part.id]), title: part.title,
@@ -58,37 +52,28 @@ function reviewMessage(message: Message, source: ExecutionLocation) {
       })
     }
   }
-  const result = { source, files, tools, edits: messageFileEdits(message), devServers }
+  const result = { source, files, tools, edits: messageFileEdits(message) }
   if (message.status !== 'streaming') completed.set(message, result)
   return result
 }
 
-export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation, backgroundEvents: readonly AgentEvent[] = []) {
+export function sessionReview(messages: readonly Message[], taskId: string, source: ExecutionLocation) {
   const files = new Map<string, ReviewFile>()
-  const devServers = new Map<string, DevServerPartData>()
   const tools: ReviewTool[] = []
   const edits: RecordedEdit[] = []
   for (const message of messages) {
     if (message.role !== 'assistant' || message.task_id !== taskId) continue
     const review = reviewMessage(message, source)
     for (const tool of review.tools) tools.push(tool)
-    for (const server of review.devServers) devServers.set(server.id, server)
     for (const edit of review.edits) edits.push(edit)
     for (const file of review.files) {
       files.delete(file.key)
       files.set(file.key, file)
     }
   }
-  for (const event of backgroundEvents) {
-    if (event.task_id !== taskId || event.kind !== 'runtime.part' || !event.data || typeof event.data !== 'object') continue
-    const part = 'part' in event.data ? event.data.part : undefined
-    if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'event' || !('kind' in part) || part.kind !== 'dev_server') continue
-    const server = 'data' in part ? parseDevServerPart(part.data) : null
-    if (server) devServers.set(server.id, server)
-  }
   const changes = changeGroups(edits)
   for (const { path, latest } of changes) {
     if (latest.operation === 'delete') files.delete('file:' + path)
   }
-  return { files: [...files.values()].reverse(), tools: tools.reverse(), changes, devServers: [...devServers.values()].reverse() }
+  return { files: [...files.values()].reverse(), tools: tools.reverse(), changes }
 }

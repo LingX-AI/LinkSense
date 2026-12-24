@@ -74,6 +74,8 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   assert.equal(borderColors.tool, borderColors.work)
   assert.equal(await finished.locator('.tool-output').textContent(), '{"content":[{"type":"text","text":"literal JSON"}]}')
   assert.doesNotMatch(await finished.innerHTML(), /INTERNAL_COMPACTION_MARKER/)
+  assert.equal(await finished.locator('.dev-server-card').count(), 0)
+  assert.doesNotMatch(await finished.textContent(), /Start the development server|No browser URL was reported/)
 
   const live = page.locator('#live')
   await live.locator('.work-details-toggle .shimmer').waitFor()

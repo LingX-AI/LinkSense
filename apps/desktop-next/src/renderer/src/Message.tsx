@@ -78,8 +78,6 @@ import {
   ListCollapseIcon,
   WrenchIcon,
   TriangleAlertIcon,
-  ExternalLinkIcon,
-  EllipsisIcon,
 } from 'lucide-react'
 import { PreviewFileIcon } from './PreviewTabs'
 import { cloudFileSize } from './cloudAttachments'
@@ -123,9 +121,6 @@ import { readMessageOutput, type MessageOutput } from './messageOutput'
 import { Brain, MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
-import { devServerStatusKey, parseDevServerPart, type DevServerPartData } from '../../shared/dev-server'
-import { devServerText, useDevServerStop, type StopDevServer } from './devServerPresentation'
-import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
 import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
 import { Button, IconButton } from '@/components/ui/button'
@@ -155,10 +150,8 @@ interface Props {
   onOpenChanges?: (messageId: string, path: string | undefined, trigger: HTMLButtonElement) => void
   onSideChat?: (source: SideChatSource) => void
   onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: StopDevServer
   onManageModels?: () => void
   reviewScope?: string
-  hiddenDevServerIds?: ReadonlySet<string>
   extraActions?: ReactNode
   revealActions?: boolean
 }
@@ -267,10 +260,8 @@ export function MessageItem({
   onOpenChanges,
   onSideChat,
   onOpenUrl,
-  onStopDevServer,
   onManageModels,
   reviewScope,
-  hiddenDevServerIds,
   extraActions,
   revealActions = false,
 }: Props) {
@@ -414,13 +405,6 @@ export function MessageItem({
   }
 
   const { workParts, visibleParts } = partitionAssistantParts(parts, streaming)
-  const renderedParts = hiddenDevServerIds
-    ? visibleParts.filter(part => {
-        if (part.type !== 'event' || part.kind !== 'dev_server') return true
-        const data = parseDevServerPart(part.data)
-        return !data || !hiddenDevServerIds.has(data.id)
-      })
-    : visibleParts
   const showWorkStatus = shouldShowWorkStatus(workParts, streaming)
   const output = readMessageOutput(message, outputTokens)
   const showReplyMetadata = !showWorkStatus && (message.duration_ms != null || output !== null)
@@ -464,7 +448,7 @@ export function MessageItem({
             onManageModels={onManageModels}
           />
         )}
-        {renderedParts.map((part, index) => {
+        {visibleParts.map((part, index) => {
           const originalIndex = partIndexes.get(part) ?? -1
           const key = part.type === 'tool_call' ? `tool:${part.id}` : `${part.type}:${originalIndex}`
           return (
@@ -472,9 +456,7 @@ export function MessageItem({
               key={key}
               part={part}
               contentId={`part-${originalIndex}`}
-              live={streaming && index === renderedParts.length - 1}
-              onOpenUrl={onOpenUrl}
-              onStopDevServer={onStopDevServer}
+              live={streaming && index === visibleParts.length - 1}
               onManageModels={onManageModels}
               active={
                 (part.type === 'tool_call' && part.id === activeToolId) ||
@@ -838,81 +820,11 @@ function CopyAction({ text, label, rich }: {
   )
 }
 
-export function DevServerCard({ data, onOpenUrl, onStop }: {
-  data: DevServerPartData | null
-  onOpenUrl?: (url: string) => Promise<void> | void
-  onStop?: StopDevServer
-}) {
-  const { t } = useTranslation()
-  const [logsOpen, setLogsOpen] = useState(data?.status !== 'running' && !data?.url)
-  const { stopping, stop } = useDevServerStop(data?.id, onStop)
-  if (!data) return null
-  const statusLabel = devServerText(t, devServerStatusKey(data.status), data.status === 'running' ? 'Running' : data.status === 'failed' ? 'Failed' : 'Stopped')
-  const open = () => {
-    if (!data.url || !onOpenUrl) return
-    void Promise.resolve(onOpenUrl(data.url))
-  }
-  return (
-    <section className={`dev-server-card dev-server-${data.status}`} aria-label={devServerText(t, 'aria', 'Development server')}>
-      <div className="dev-server-heading">
-        <SquareTerminalIcon size={17} aria-hidden="true" />
-        <div className="dev-server-heading-text">
-          <strong>{data.title}</strong>
-          <span>{statusLabel}</span>
-        </div>
-      </div>
-      {data.url ? (
-        <code className="dev-server-url">{data.url}</code>
-      ) : (
-        <span className="dev-server-no-url">{devServerText(t, 'noUrl', 'No browser URL was reported. View the server logs below.')}</span>
-      )}
-      <div className="dev-server-actions">
-        {data.url && onOpenUrl && (
-          <Button bare type="button" className="dev-server-action dev-server-open" onClick={open}>
-            <ExternalLinkIcon size={14} aria-hidden="true" />
-            {devServerText(t, 'open', 'Open')}
-          </Button>
-        )}
-        <Menu
-          plain
-          compact
-          align="end"
-          side="bottom"
-          trigger={<EllipsisIcon size={17} aria-hidden="true" />}
-          triggerClassName="dev-server-more grid w-[30px] h-[30px] p-0 border border-edge rounded-lg text-muted bg-bubble place-items-center hover:text-ink hover:bg-hover focus-visible:text-ink focus-visible:bg-hover data-[popup-open]:text-ink data-[popup-open]:bg-hover"
-          ariaLabel={devServerText(t, 'actions', 'Server actions')}
-          entries={[
-            {
-              id: 'logs',
-              label: logsOpen
-                ? devServerText(t, 'hideLogs', 'Hide logs')
-                : devServerText(t, 'viewLogs', 'View logs'),
-              disabled: !data.logs,
-              onSelect: () => setLogsOpen(value => !value),
-            },
-            { separator: 'dev-server-stop' },
-            {
-              id: 'stop',
-              label: devServerText(t, 'stop', 'Stop server'),
-              danger: true,
-              disabled: data.status !== 'running' || !onStop || stopping,
-              onSelect: () => void stop(),
-            },
-          ]}
-        />
-      </div>
-      {logsOpen && data.logs && <pre className="dev-server-logs">{data.logs}</pre>}
-    </section>
-  )
-}
-
-function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, onManageModels }: {
+function PartView({ part, live, active, contentId, onManageModels }: {
   part: Part
   live: boolean
   active: boolean
   contentId: string
-  onOpenUrl?: (url: string) => Promise<void> | void
-  onStopDevServer?: StopDevServer
   onManageModels?: () => void
 }) {
   const { t } = useTranslation()
@@ -937,8 +849,7 @@ function PartView({ part, live, active, contentId, onOpenUrl, onStopDevServer, o
     case 'error':
       return <FailureNotice message={part.message} onManageModels={onManageModels} />
     case 'event':
-      if (part.kind !== 'dev_server') return null
-      return <DevServerCard data={parseDevServerPart(part.data)} onOpenUrl={onOpenUrl} onStop={onStopDevServer} />
+      return null
     case 'image':
     case 'file':
       // Attachments belong to user messages; nothing to show on an assistant turn.
