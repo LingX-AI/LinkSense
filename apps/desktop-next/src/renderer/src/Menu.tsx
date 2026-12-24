@@ -9,24 +9,24 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Menu as Dropdown } from '@base-ui/react/menu'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 
 export const PILL_CLASS = 'pill inline-flex items-center gap-1.5 max-w-full h-8 px-2 rounded-[9px] text-xs font-[450] text-muted whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
 export const PILL_LABEL_CLASS = 'pill-label min-w-0 truncate'
 export const PILL_CHEVRON_CLASS = 'pill-chevron text-muted'
 export const POPOVER_ITEM_CLASS = 'popover-item min-h-[34px] w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--r-sm)] text-left text-[13px] leading-[18px] hover:not-disabled:bg-hover focus-visible:not-disabled:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ls-selection-border)] focus-visible:outline-offset-[-1px] disabled:opacity-50 data-[highlighted]:bg-hover [&[aria-pressed=true]:not(.mp-fast)]:bg-selected [&[aria-checked=true]:not(.mp-fast)]:bg-selected [&[aria-pressed=true]:not(.mp-fast):hover]:bg-selected [&[aria-checked=true]:not(.mp-fast):hover]:bg-selected'
 export const POPOVER_ITEM_ICON_CLASS = 'popover-item-icon inline-flex text-muted'
-export const POPOVER_ITEM_BODY_CLASS = 'popover-item-body flex-1 min-w-0 flex flex-col gap-px'
-export const POPOVER_ITEM_LABEL_CLASS = 'popover-item-label overflow-hidden text-ellipsis whitespace-nowrap'
-export const POPOVER_ITEM_DESC_CLASS = 'popover-item-desc text-xs text-subtle overflow-hidden text-ellipsis [overflow-wrap:anywhere]'
+export const POPOVER_ITEM_BODY_CLASS = 'popover-item-body flex-1 min-w-0 flex flex-col gap-0.5'
+export const POPOVER_ITEM_LABEL_CLASS = 'popover-item-label overflow-hidden text-ellipsis whitespace-nowrap leading-[1.35]'
+export const POPOVER_ITEM_DESC_CLASS = 'popover-item-desc text-xs text-subtle overflow-hidden text-ellipsis [overflow-wrap:anywhere] leading-[1.4]'
 export const POPOVER_ITEM_CHECK_CLASS = 'popover-item-check flex-none text-brand'
-export const POPOVER_SECTION_CLASS = 'popover-section m-0 px-[9px] py-1.5 text-xs font-semibold text-subtle'
-export const POPOVER_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-1.5 bg-divider'
+export const POPOVER_SECTION_CLASS = 'popover-section m-0 px-2 pt-1.5 pb-1 text-[11px] leading-4 font-semibold tracking-[0.01em] text-subtle'
+export const POPOVER_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-1 bg-divider'
 
-const COMPACT_POPOVER_CLASS = 'popover-compact w-max min-w-[148px] max-w-[220px] p-1 rounded-xl text-ink bg-[var(--compact-menu-bg)] shadow-[var(--compact-menu-shadow),0_0_0_1px_var(--compact-menu-border)]'
-const COMPACT_SEPARATOR_CLASS = 'popover-separator h-px mx-1 my-[3px] bg-[var(--compact-menu-separator)]'
-const COMPACT_ICON_CLASS = 'popover-item-icon inline-flex text-current opacity-92'
-const COMPACT_ITEM_CLASS = 'popover-item w-full flex items-center min-h-8 gap-2 px-2 py-1.5 rounded-lg text-left text-[length:var(--desktop-ui-size)] font-[450] text-ink hover:not-disabled:bg-[var(--compact-menu-hover)] focus-visible:outline-none focus-visible:bg-[var(--compact-menu-hover)] disabled:opacity-50 data-[highlighted]:bg-[var(--compact-menu-hover)] [&[aria-pressed=true]:not(.mp-fast)]:bg-selected [&[aria-checked=true]:not(.mp-fast)]:bg-selected [&[aria-pressed=true]:not(.mp-fast):hover]:bg-selected [&[aria-checked=true]:not(.mp-fast):hover]:bg-selected [&.is-danger]:text-ink [&.is-danger:hover:not(:disabled)]:text-danger [&.is-danger:hover:not(:disabled)]:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] [&.is-danger:focus-visible]:text-danger [&.is-danger:focus-visible]:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]'
+const COMPACT_POPOVER_CLASS = 'popover-compact w-max min-w-[176px] max-w-[260px] p-1.5 rounded-xl border-0 text-ink bg-[var(--compact-menu-bg)] shadow-[var(--compact-menu-shadow),0_0_0_1px_var(--compact-menu-border)]'
+const COMPACT_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-[var(--compact-menu-separator)]'
+const COMPACT_ICON_CLASS = 'popover-item-icon inline-flex items-center justify-center flex-none w-4 h-4 text-muted [&>svg]:w-3.5 [&>svg]:h-3.5'
+const COMPACT_ITEM_CLASS = 'popover-item w-full flex items-center min-h-[32px] gap-2.5 px-2 py-1.5 rounded-[8px] text-left text-[13px] leading-[18px] font-[450] text-ink transition-colors duration-75 hover:not-disabled:bg-[var(--compact-menu-hover)] focus-visible:outline-none focus-visible:bg-[var(--compact-menu-hover)] disabled:opacity-45 data-[highlighted]:bg-[var(--compact-menu-hover)] [&[aria-pressed=true]:not(.mp-fast)]:bg-selected [&[aria-checked=true]:not(.mp-fast)]:bg-selected [&[aria-pressed=true]:not(.mp-fast):hover]:bg-selected [&[aria-checked=true]:not(.mp-fast):hover]:bg-selected [&.is-danger]:text-ink [&.is-danger:hover:not(:disabled)]:text-danger [&.is-danger:hover:not(:disabled)]:bg-[color-mix(in_srgb,var(--danger)_9%,transparent)] [&.is-danger:focus-visible]:text-danger [&.is-danger:focus-visible]:bg-[color-mix(in_srgb,var(--danger)_9%,transparent)] [&.is-danger:hover:not(:disabled)_.popover-item-icon]:text-danger'
 
 export interface MenuItem {
   id: string
@@ -38,6 +38,8 @@ export interface MenuItem {
   disabled?: boolean
   danger?: boolean
   onSelect?: () => void
+  /** Entries of a nested submenu opened on hover, click, or ArrowRight. */
+  submenu?: MenuEntry[]
 }
 
 export type MenuEntry = MenuItem | { section: string } | { separator: string }
@@ -102,8 +104,8 @@ function MenuContents({ entry, compact }: { entry: MenuItem; compact?: boolean }
         <span className={POPOVER_ITEM_LABEL_CLASS}>{entry.label}</span>
         {entry.description && <span className={POPOVER_ITEM_DESC_CLASS}>{entry.description}</span>}
       </span>
-      {entry.endIcon}
-      {entry.checked ? <Check size={15} aria-hidden="true" className={POPOVER_ITEM_CHECK_CLASS} /> : null}
+      {entry.endIcon && <span className="popover-item-end inline-flex items-center text-subtle [&>svg]:w-3.5 [&>svg]:h-3.5">{entry.endIcon}</span>}
+      {entry.checked ? <Check size={14} aria-hidden="true" className={POPOVER_ITEM_CHECK_CLASS} /> : null}
     </>
   )
 }
@@ -230,6 +232,54 @@ export function ContextMenu({
   )
 }
 
+function MenuEntryItems({ entries, compact }: { entries: MenuEntry[]; compact?: boolean }) {
+  return <>
+    {entries.map(entry => {
+      if ('separator' in entry) return <Dropdown.Separator
+        key={menuEntryKey(entry)}
+        className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} />
+      if ('section' in entry) return <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
+        {entry.section}
+      </div>
+      if (entry.submenu?.length) return (
+        <Dropdown.SubmenuRoot key={menuEntryKey(entry)}>
+          <Dropdown.SubmenuTrigger
+            render={<button type="button" />}
+            nativeButton
+            label={entry.label}
+            disabled={entry.disabled}
+            className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''} data-[popup-open]:bg-[var(--compact-menu-hover)]`}
+          >
+            <MenuContents
+              entry={{ ...entry, endIcon: entry.endIcon ?? <ChevronRight size={14} className="flex-none text-subtle" aria-hidden="true" /> }}
+              compact={compact}
+            />
+          </Dropdown.SubmenuTrigger>
+          <Dropdown.Portal>
+            <Dropdown.Positioner side="right" align="start" sideOffset={4} collisionPadding={8} className="menu-position">
+              <Dropdown.Popup
+                className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}`}
+                data-browser-occluder=""
+              >
+                <MenuEntryItems entries={entry.submenu} compact={compact} />
+              </Dropdown.Popup>
+            </Dropdown.Positioner>
+          </Dropdown.Portal>
+        </Dropdown.SubmenuRoot>
+      )
+      return (
+        <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
+          role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
+          aria-checked={entry.checked} label={entry.label}
+          className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
+          disabled={entry.disabled} onClick={entry.onSelect}>
+          <MenuContents entry={entry} compact={compact} />
+        </Dropdown.Item>
+      )
+    })}
+  </>
+}
+
 export function Menu({
   trigger,
   entries,
@@ -265,23 +315,7 @@ export function Menu({
               data-trigger={className}
               finalFocus={finalFocus}
             >
-              {entries.map(entry => {
-                if ('separator' in entry) return <Dropdown.Separator
-                  key={menuEntryKey(entry)}
-                  className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} />
-                if ('section' in entry) return <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
-                  {entry.section}
-                </div>
-                return (
-                  <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
-                    role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
-                    aria-checked={entry.checked} label={entry.label}
-                    className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
-                    disabled={entry.disabled} onClick={entry.onSelect}>
-                    <MenuContents entry={entry} compact={compact} />
-                  </Dropdown.Item>
-                )
-              })}
+              <MenuEntryItems entries={entries} compact={compact} />
             </Dropdown.Popup>
           </Dropdown.Positioner>
         </Dropdown.Portal>

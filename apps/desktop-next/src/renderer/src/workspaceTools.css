@@ -241,7 +241,7 @@
 }
 .session-environment {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   margin: 2px 8px 4px;
   font-size: 12px;
 }

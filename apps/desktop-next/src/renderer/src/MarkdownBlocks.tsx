@@ -1,4 +1,5 @@
 import { ArrowsOutSimpleIcon as ArrowsOutSimple } from '@phosphor-icons/react/dist/csr/ArrowsOutSimple'
+import { CopyIcon as Copy } from '@phosphor-icons/react/dist/csr/Copy'
 import { CodeIcon as Code } from '@phosphor-icons/react/dist/csr/Code'
 import { DownloadSimpleIcon as DownloadSimple } from '@phosphor-icons/react/dist/csr/DownloadSimple'
 import {
@@ -797,7 +798,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
         onClick={() => void copy()}
         aria-label={copyLabel}
       >
-        {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
+        {copied ? <IconCheck size={16} /> : <Copy size={16} />}
       </button>
       <button
         type="button"
@@ -832,7 +833,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
   return (
     <>
-      <figure className="markdown-table-block relative mt-3.5 mb-3.5 not-prose">
+      <figure className="markdown-table-block relative mx-0 mt-3.5 mb-3.5 not-prose">
         <div className="markdown-table-toolbar flex justify-end mb-1">{actions()}</div>
         <div className="md-table-scroll max-w-full overflow-x-auto [overscroll-behavior-inline:contain] border border-edge rounded-xl my-3.5" tabIndex={0} role="region" aria-label={t('transcript.table')}>
           <table ref={tableRef}>{children}</table>
@@ -848,7 +849,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
             if (event.target === event.currentTarget) setExpanded(false)
           }}
         >
-          <div className="markdown-table-modal-header">
+          <div className="markdown-table-modal-header self-end">
             {actions(true)}
           </div>
           <div className="md markdown-table-modal-body">

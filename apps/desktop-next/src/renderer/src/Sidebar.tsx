@@ -21,8 +21,9 @@ import {
   ArrowLeftIcon, ChevronRight, ChevronsUpDown as IconSort, Ellipsis as IconMore, Folder as IconFolder,
   FolderPlus as IconFolderPlus,
   Bell, Clock3, ListFilter,
-  MessageSquare as IconChat, Pencil as IconEdit, Plus as IconPlus,
+  Pencil as IconEdit, Plus as IconPlus,
   Pin, PinOff, Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
+  ChevronsDownUp, ChevronsUpDown,
 } from 'lucide-react'
 import { DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
 import type { Project, Task } from '../../shared/protocol'
@@ -35,7 +36,9 @@ import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 
-type SortMode = 'recent' | 'name'
+type SortField = 'updated' | 'created' | 'name'
+type SortDirection = 'desc' | 'asc'
+type SortState = { field: SortField; direction: SortDirection }
 type Confirming =
   | { type: 'project'; id: string; name: string }
   | { type: 'task'; id: string; name: string }
@@ -56,8 +59,6 @@ type ChatRenameState = {
   saving: boolean
   failed: boolean
 }
-type SidebarPreviewContent = { kind: 'project'; project: Project; taskCount: number; activeCount: number }
-type SidebarPreview = SidebarPreviewContent & { left: number; top: number }
 
 const SORT_KEY = 'linksense.sidebar.sort'
 const COLLAPSED_PROJECTS_KEY = 'linksense.sidebar.collapsed-projects'
@@ -108,8 +109,8 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
       <div className="section-head flex items-center justify-between mt-[13px] mb-1 pe-[9px] text-[11.5px] font-semibold text-muted">
         <button type="button" className="sidebar-section-toggle flex flex-1 items-center gap-1 min-w-0 min-h-[26px] px-1.5 rounded-[var(--r-sm)] text-start hover:bg-hover hover:text-ink focus-visible:outline-offset-[-2px] [&>svg]:flex-none [&[aria-expanded='true']>svg]:rotate-90 [&>span]:truncate pointer-coarse:min-h-[var(--nav-row)]" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
-          <ChevronRight size={13} aria-hidden="true" />
           <span>{label}</span>
+          <ChevronRight size={13} aria-hidden="true" />
         </button>
         {actions}
       </div>
@@ -118,19 +119,21 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   )
 }
 
-function readSort(): SortMode {
+function readSort(): SortState {
   try {
-    return localStorage.getItem(SORT_KEY) === 'name' ? 'name' : 'recent'
+    const raw = localStorage.getItem(SORT_KEY)
+    if (raw === 'recent') return { field: 'updated', direction: 'desc' }
+    if (raw === 'name') return { field: 'name', direction: 'asc' }
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    if (parsed && typeof parsed === 'object' && 'field' in parsed && 'direction' in parsed) {
+      const { field, direction } = parsed
+      if ((field === 'updated' || field === 'created' || field === 'name') &&
+          (direction === 'desc' || direction === 'asc')) return { field, direction }
+    }
   } catch {
-    return 'recent'
+    // A malformed stored sort falls back to the default order.
   }
-}
-
-function compactPath(value: string) {
-  return value
-    .replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
-    .replace(/^\/home\/[^/]+(?=\/|$)/, '~')
-    .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
+  return { field: 'updated', direction: 'desc' }
 }
 
 function clickTextOffset(target: HTMLElement, x: number, y: number): number | null {
@@ -253,9 +256,10 @@ export function Sidebar({
   onDeleteTask,
 }: Props) {
   const { t } = useTranslation()
-  const [sort, setSort] = useState<SortMode>(readSort)
+  const [sort, setSort] = useState<SortState>(readSort)
   const [collapsedProjects, setCollapsedProjects] = useState(() => readCollapsedItems(COLLAPSED_PROJECTS_KEY))
   const [collapsedSections, setCollapsedSections] = useState(() => readCollapsedItems(COLLAPSED_SECTIONS_KEY))
+  const pinnedExpanded = !collapsedSections.has('pinned')
   const recentsExpanded = !collapsedSections.has('recents')
   const projectsExpanded = !collapsedSections.has('projects')
   const [projectEditor, setProjectEditor] = useState<ProjectEditor | null>(null)
@@ -264,39 +268,18 @@ export function Sidebar({
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   const [resizing, setResizing] = useState(false)
   const [itemContextMenu, setItemContextMenu] = useState<ItemContextMenu | null>(null)
-  const [sidebarPreview, setSidebarPreview] = useState<SidebarPreview | null>(null)
   const [renamingChat, setRenamingChat] = useState<ChatRenameState | null>(null)
   const renameInput = useRef<HTMLInputElement>(null)
   const renameSaving = useRef(false)
   const renameClosing = useRef(false)
   const renameKey = renamingChat ? `${renamingChat.location}:${renamingChat.id}` : null
   const renameCaret = useRef<number | null>(null)
-  const previewTimer = useRef<number | null>(null)
-  const previewHideTimer = useRef<number | null>(null)
   const sidebarWidthRef = useRef(sidebarWidth)
   const sidebarResizeRef = useRef<{
     pointerId: number
     startX: number
     startWidth: number
   } | null>(null)
-
-  const clearPreviewTimer = useCallback(() => {
-    if (previewTimer.current === null) return
-    window.clearTimeout(previewTimer.current)
-    previewTimer.current = null
-  }, [])
-
-  const clearPreviewHideTimer = useCallback(() => {
-    if (previewHideTimer.current === null) return
-    window.clearTimeout(previewHideTimer.current)
-    previewHideTimer.current = null
-  }, [])
-
-  const hideSidebarPreview = useCallback(() => {
-    clearPreviewTimer()
-    clearPreviewHideTimer()
-    setSidebarPreview(null)
-  }, [clearPreviewHideTimer, clearPreviewTimer])
 
   useLayoutEffect(() => {
     if (!renamingChat || renamingChat.saving) return
@@ -335,7 +318,6 @@ export function Sidebar({
 
   const beginSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault()
-    hideSidebarPreview()
     sidebarResizeRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -364,48 +346,6 @@ export function Sidebar({
     persistSidebarWidth(updateSidebarWidth(next))
   }
 
-  const schedulePreviewHide = useCallback(
-    (delay: number) => {
-      clearPreviewTimer()
-      clearPreviewHideTimer()
-      previewHideTimer.current = window.setTimeout(() => {
-        previewHideTimer.current = null
-        setSidebarPreview(null)
-      }, delay)
-    },
-    [clearPreviewHideTimer, clearPreviewTimer],
-  )
-
-  const showSidebarPreview = useCallback(
-    (
-      anchor: HTMLButtonElement,
-      content: SidebarPreviewContent,
-      delay: number,
-      estimatedHeight: number,
-    ) => {
-      clearPreviewTimer()
-      clearPreviewHideTimer()
-      const rect = anchor.getBoundingClientRect()
-      const preview = {
-        ...content,
-        left: Math.max(
-          8,
-          Math.min(rect.right + (content.kind === 'project' ? 6 : 8), window.innerWidth - 328),
-        ),
-        top: Math.max(8, Math.min(rect.top - 1, window.innerHeight - estimatedHeight - 8)),
-      }
-      if (delay === 0) {
-        setSidebarPreview(preview)
-        return
-      }
-      previewTimer.current = window.setTimeout(() => {
-        previewTimer.current = null
-        setSidebarPreview(preview)
-      }, delay)
-    },
-    [clearPreviewHideTimer, clearPreviewTimer],
-  )
-
   useEffect(() => {
     if (!confirming && !projectEditor) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -417,16 +357,6 @@ export function Sidebar({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [confirming, deleting, projectEditor])
 
-  useEffect(() => {
-    const dismiss = () => hideSidebarPreview()
-    window.addEventListener('resize', dismiss)
-    return () => {
-      window.removeEventListener('resize', dismiss)
-      clearPreviewTimer()
-      clearPreviewHideTimer()
-    }
-  }, [clearPreviewHideTimer, clearPreviewTimer, hideSidebarPreview])
-
   useEffect(
     () => () => {
       document.body.classList.remove('sidebar-resize-active')
@@ -434,17 +364,16 @@ export function Sidebar({
     [],
   )
 
-  const chooseSort = (next: SortMode) => {
+  const chooseSort = (next: SortState) => {
     setSort(next)
     try {
-      localStorage.setItem(SORT_KEY, next)
+      localStorage.setItem(SORT_KEY, JSON.stringify(next))
     } catch {
       // Sorting is a local convenience; persistence is optional.
     }
   }
 
   const toggleProject = (projectId: string) => {
-    hideSidebarPreview()
     setCollapsedProjects((current) => {
       const next = new Set(current)
       if (next.has(projectId)) next.delete(projectId)
@@ -458,8 +387,7 @@ export function Sidebar({
     })
   }
 
-  const toggleSection = (section: 'recents' | 'projects') => {
-    hideSidebarPreview()
+  const toggleSection = (section: 'pinned' | 'recents' | 'projects') => {
     setItemContextMenu(null)
     const next = new Set(collapsedSections)
     if (next.has(section)) next.delete(section)
@@ -481,33 +409,59 @@ export function Sidebar({
       )
       return latest || project.created_at
     }
+    const direction = sort.direction === 'asc' ? 1 : -1
     return [...projects].sort((a, b) => {
-      if (sort === 'name') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-      const recent = Number(b.id === recentProjectId) - Number(a.id === recentProjectId)
-      return recent || projectActivity(b).localeCompare(projectActivity(a))
+      if (sort.field === 'name') return direction * a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      if (sort.field === 'updated' && sort.direction === 'desc') {
+        const recent = Number(b.id === recentProjectId) - Number(a.id === recentProjectId)
+        if (recent) return recent
+      }
+      const left = sort.field === 'created' ? a.created_at : projectActivity(a)
+      const right = sort.field === 'created' ? b.created_at : projectActivity(b)
+      return direction * left.localeCompare(right)
     })
   }, [projects, tasksByProject, sort, recentProjectId])
   const orderedTasksByProject = useMemo(() => {
+    const direction = sort.direction === 'asc' ? 1 : -1
     const ordered: Record<string, Task[]> = {}
     for (const [projectId, tasks] of Object.entries(tasksByProject)) {
       ordered[projectId] = [...tasks]
-        .filter((task) => task.message_count > 0)
-        .sort((a, b) =>
-          (Number(b.pinned) - Number(a.pinned)) ||
-          (sort === 'name'
+        .filter((task) => task.message_count > 0 && !task.pinned)
+        .sort((a, b) => {
+          const compare = sort.field === 'name'
             ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
-            : b.updated_at.localeCompare(a.updated_at)),
-        )
+            : sort.field === 'created'
+              ? a.created_at.localeCompare(b.created_at)
+              : a.updated_at.localeCompare(b.updated_at)
+          return direction * compare
+        })
     }
     return ordered
   }, [tasksByProject, sort])
+  const persistCollapsedProjects = (next: Set<string>) => {
+    try {
+      localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...next]))
+    } catch {
+      // Collapsing remains functional when local persistence is unavailable.
+    }
+  }
+  const collapseAllProjects = () => {
+    const next = new Set(orderedProjects.map(project => project.id))
+    persistCollapsedProjects(next)
+    setCollapsedProjects(next)
+  }
+  const expandAllProjects = () => {
+    const next = new Set<string>()
+    persistCollapsedProjects(next)
+    setCollapsedProjects(next)
+  }
   const orderedTasks = (projectId: string) => orderedTasksByProject[projectId] ?? []
   const [recentLimit, setRecentLimit] = useState(12)
   const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'needs-input' | 'unread'>('all')
   const [agentFilter, setAgentFilter] = useState<AiHarnessKind | null>(null)
   const recents = useMemo(
-    () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort),
-    [tasksByProject, cloudHistory.items, sort],
+    () => mergeRecentTasks(tasksByProject, cloudHistory.items, '', sort.field === 'name' ? 'name' : 'recent'),
+    [tasksByProject, cloudHistory.items, sort.field],
   )
   const agentChoices = useMemo(() => {
     const seen = new Set<AiHarnessKind>()
@@ -517,7 +471,11 @@ export function Sidebar({
     }
     return [...seen].sort((a, b) => cloudAgentName[a].localeCompare(cloudAgentName[b]))
   }, [recents])
-  const filteredRecents = useMemo(() => recents.filter(row => {
+  const isPinnedRecent = (row: typeof recents[number]) =>
+    row.location === 'local' ? row.task.pinned : row.task.pinned_at != null
+  const pinnedRecents = useMemo(() => recents.filter(isPinnedRecent), [recents])
+  const unpinnedRecents = useMemo(() => recents.filter(row => !isPinnedRecent(row)), [recents])
+  const filteredRecents = useMemo(() => unpinnedRecents.filter(row => {
     const local = row.location === 'local' ? row.task : null
     const cloud = row.location === 'cloud' ? row.task : null
     const agent = local ? local.agent : cloud?.ai_harness ?? DEFAULT_AI_HARNESS
@@ -526,7 +484,7 @@ export function Sidebar({
       ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds })
       : cloudAttention(cloud)
     return matchesTaskFilter(taskFilter, attention)
-  }), [recents, agentFilter, taskFilter, workingTaskIds, waitingTaskIds, unreadTaskIds])
+  }), [unpinnedRecents, agentFilter, taskFilter, workingTaskIds, waitingTaskIds, unreadTaskIds])
   const chooseTaskFilter = (next: typeof taskFilter) => {
     if (!recentsExpanded) toggleSection('recents')
     setTaskFilter(next)
@@ -550,7 +508,6 @@ export function Sidebar({
   const visibleRecents = filteredRecents.slice(0, recentLimit)
   const selectedInRecents = recentsExpanded && visibleRecents.some(item => item.location === 'local' && item.task.id === selectedTaskId)
   const goTo = (item: typeof recents[number]) => {
-    hideSidebarPreview()
     if (item.location === 'local') onSelectTask(item.task.id)
     else onSelectCloudTask(item.task.id)
   }
@@ -586,7 +543,6 @@ export function Sidebar({
 
   const startChatRename = (location: 'local' | 'cloud', id: string, title: string, caret: number | null = null) => {
     if (renameSaving.current) return
-    hideSidebarPreview()
     closeItemContextMenu()
     renameClosing.current = false
     renameCaret.current = caret
@@ -686,7 +642,6 @@ export function Sidebar({
   }
 
   const openProjectEditor = (project: Project) => {
-    hideSidebarPreview()
     closeItemContextMenu()
     setProjectEditor({ project, name: project.name, path: project.path, saving: false })
   }
@@ -700,7 +655,6 @@ export function Sidebar({
     if ((event.target as HTMLElement).closest('input, textarea')) return
     event.preventDefault()
     event.stopPropagation()
-    hideSidebarPreview()
     setItemContextMenu({
       type,
       id,
@@ -720,7 +674,6 @@ export function Sidebar({
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
     event.preventDefault()
     event.stopPropagation()
-    hideSidebarPreview()
     const rect = event.currentTarget.getBoundingClientRect()
     setItemContextMenu({
       type,
@@ -732,41 +685,98 @@ export function Sidebar({
     })
   }
 
-  const itemEntries = (type: ItemContextMenu['type'], id: string, name: string): MenuEntry[] => {
-    const entries: MenuEntry[] = [{
-      id: 'rename',
-      label: type === 'project' ? t('nav.edit') : t('nav.rename'),
-      icon: <IconEdit size={14} />,
-      onSelect: () => {
-        if (type === 'project') {
-          const project = projects.find((candidate) => candidate.id === id)
-          if (project) openProjectEditor(project)
-        } else {
-          startChatRename('local', id, name)
-        }
+  const taskEntries = (id: string, name: string): MenuEntry[] => {
+    const pinned = Object.values(tasksByProject).flat().find(task => task.id === id)?.pinned === true
+    return [
+      {
+        id: 'rename',
+        label: t('nav.rename'),
+        icon: <IconEdit size={14} />,
+        onSelect: () => startChatRename('local', id, name),
       },
-    }]
-    if (type === 'task') {
-      const pinned = Object.values(tasksByProject).flat().find(task => task.id === id)?.pinned === true
-      entries.push({
+      {
         id: pinned ? 'unpin' : 'pin',
         label: t(pinned ? 'nav.unpinChat' : 'nav.pinChat'),
         icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
         onSelect: () => void onSetPinned('local', id, !pinned),
-      })
-    }
-    entries.push(
+      },
       { separator: 'before-delete' },
       {
         id: 'delete',
-        label: type === 'project' ? t('nav.deleteProject') : t('nav.deleteChat'),
+        label: t('nav.deleteChat'),
         icon: <IconTrash size={14} />,
         danger: true,
-        onSelect: () => setConfirming({ type, id, name }),
+        onSelect: () => setConfirming({ type: 'task', id, name }),
+      },
+    ]
+  }
+
+  const projectEntries = (id: string, name: string): MenuEntry[] => {
+    const project = projects.find(candidate => candidate.id === id)
+    const entries: MenuEntry[] = [
+      {
+        id: 'new-session',
+        label: t('nav.newSession'),
+        icon: <IconPlus size={14} />,
+        onSelect: () => {
+          closeItemContextMenu()
+          onNewProjectChat(id)
+        },
+      },
+    ]
+    if (project) {
+      entries.push({
+        id: 'edit',
+        label: t('nav.editProject'),
+        icon: <IconEdit size={14} />,
+        onSelect: () => openProjectEditor(project),
+      })
+    }
+    entries.push(
+      { separator: 'project-order' },
+      {
+        id: 'sort-az',
+        label: t('nav.sortAZ'),
+        icon: <IconSort size={14} />,
+        onSelect: () => chooseSort({ field: 'name', direction: 'asc' }),
+      },
+      { id: 'collapse-all', label: t('nav.collapseAll'), icon: <ChevronsDownUp size={14} />, onSelect: collapseAllProjects },
+      { id: 'expand-all', label: t('nav.expandAll'), icon: <ChevronsUpDown size={14} />, onSelect: expandAllProjects },
+      { separator: 'before-delete' },
+      {
+        id: 'delete',
+        label: t('nav.deleteProject'),
+        icon: <IconTrash size={14} />,
+        danger: true,
+        onSelect: () => setConfirming({ type: 'project', id, name }),
       },
     )
     return entries
   }
+
+  const sortFieldLabel = sort.field === 'name'
+    ? t('nav.sortName')
+    : sort.field === 'created' ? t('nav.dateCreated') : t('nav.lastUpdated')
+  const projectSortEntries: MenuEntry[] = [
+    {
+      id: 'sort-by',
+      label: t('nav.sortBy'),
+      endIcon: <span className="flex flex-none items-center gap-1 text-subtle">{sortFieldLabel}<ChevronRight size={14} aria-hidden="true" /></span>,
+      submenu: [
+        { id: 'updated', label: t('nav.lastUpdated'), checked: sort.field === 'updated',
+          onSelect: () => chooseSort({ ...sort, field: 'updated' }) },
+        { id: 'created', label: t('nav.dateCreated'), checked: sort.field === 'created',
+          onSelect: () => chooseSort({ ...sort, field: 'created' }) },
+        { id: 'name', label: t('nav.sortName'), checked: sort.field === 'name',
+          onSelect: () => chooseSort({ ...sort, field: 'name' }) },
+        { separator: 'sort-direction' },
+        { id: 'descending', label: t('nav.descending'), checked: sort.direction === 'desc',
+          onSelect: () => chooseSort({ ...sort, direction: 'desc' }) },
+        { id: 'ascending', label: t('nav.ascending'), checked: sort.direction === 'asc',
+          onSelect: () => chooseSort({ ...sort, direction: 'asc' }) },
+      ],
+    },
+  ]
 
   const confirmDelete = async () => {
     if (!confirming || deleting) return
@@ -814,6 +824,115 @@ export function Sidebar({
     }
   }
 
+  const renderTaskRow = (row: typeof recents[number]) => {
+    const { task, location } = row
+    const local = row.location === 'local' ? row.task : null
+    const cloud = row.location === 'cloud' ? row.task : null
+    const selected = task.id === (local ? selectedTaskId : selectedCloudId)
+    const attention = local
+      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds }, selected)
+      : cloudAttention(cloud, selected)
+    const indicator = taskIndicator(attention)
+    const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
+    const label = t(`mode.${location}`)
+    const title = [task.title, label, project?.name].filter(Boolean).join(' · ')
+    const rename = renamingChat?.location === location && renamingChat.id === task.id
+      ? renamingChat
+      : null
+    return (
+      <div
+        key={row.key}
+        className="nav-row relative flex items-center nav-task-row recent-task group/nav"
+        onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
+      >
+        {rename ? (
+          <div
+            className={`${SIDEBAR_ITEM_CLASS} is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+            data-location={location}
+            aria-current={selected ? 'page' : undefined}
+          >
+            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
+            <input
+              ref={renameInput}
+              className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
+              {...renameInputHandlers}
+            />
+            {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`${SIDEBAR_ITEM_CLASS} ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+            data-location={location}
+            aria-current={selected ? 'page' : undefined}
+            aria-label={title}
+            aria-keyshortcuts="F2"
+            onClick={event => {
+              if (event.detail > 1) return
+              goTo(row)
+            }}
+            onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
+          >
+            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
+            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
+              onClick={event => startChatRenameFromLabel(
+                event, selected, location, task.id, task.title,
+              )}>
+              {task.title}
+            </span>
+          </button>
+        )}
+        {indicator === 'needs-input' ? (
+          <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
+        ) : indicator === 'working' || indicator === 'scheduled' ? (
+          <span className="nav-working absolute top-1/2 right-[14px] w-4 h-4 inline-flex items-center justify-center text-brand -translate-y-1/2 pointer-events-none transition-opacity duration-[120ms] ease-[ease]" role="status"
+            aria-label={t(indicator === 'working' ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
+            {indicator === 'scheduled'
+              ? <Clock3 size={14} aria-hidden="true" />
+              : <span className="nav-working-spinner" aria-hidden="true" />}
+          </span>
+        ) : indicator === 'unread' ? (
+          <span className="nav-unread" role="status" aria-label={t('start.unread')} />
+        ) : null}
+        {local && (
+          <Menu
+            plain compact side="bottom" align="end"
+            className="nav-actions"
+            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+            trigger={<IconMore size={14} />}
+            ariaLabel={t('nav.chatItemActions', { title: task.title })}
+            entries={taskEntries(task.id, task.title)}
+            onOpenChange={isOpen => {
+              if (isOpen) {
+                closeItemContextMenu()
+              }
+            }}
+          />
+        )}
+        {cloud && (
+          <Menu
+            plain compact side="bottom" align="end"
+            className="nav-actions"
+            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+            trigger={<IconMore size={14} />}
+            ariaLabel={t('nav.chatItemActions', { title: task.title })}
+            entries={[{
+              id: cloud.pinned_at ? 'unpin' : 'pin',
+              label: t(cloud.pinned_at ? 'nav.unpinChat' : 'nav.pinChat'),
+              icon: cloud.pinned_at ? <PinOff size={14} /> : <Pin size={14} />,
+              onSelect: () => void onSetPinned('cloud', cloud.id, !cloud.pinned_at),
+            }]}
+            onOpenChange={isOpen => {
+              if (isOpen) {
+                closeItemContextMenu()
+              }
+            }}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
     <aside
       className={`sidebar relative w-[var(--sidebar)] flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))] ${open ? '' : ' collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
@@ -826,7 +945,6 @@ export function Sidebar({
 
         <div
           className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)] ${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' overflow-y-auto pt-[6px] pb-[14px]'}`}
-          onScroll={hideSidebarPreview}
         >
           {settingsOpen ? (
             <>
@@ -834,7 +952,6 @@ export function Sidebar({
                 type="button"
                 className="nav-item sidebar-back-to-app w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] flex-none min-h-[var(--nav-row)] mb-0.5"
                 onClick={() => {
-                  hideSidebarPreview()
                   onBackToApp()
                 }}
               >
@@ -871,7 +988,7 @@ export function Sidebar({
                   aria-label={attentionCount > 0
                     ? t('attentionCenter.openWithCount', { count: attentionCount })
                     : t('attentionCenter.open')}
-                  onClick={() => { hideSidebarPreview(); onOpenAttention() }}
+                  onClick={onOpenAttention}
                 >
                   <Bell size={14} aria-hidden="true" />
                   {attentionCount > 0 && (
@@ -895,7 +1012,7 @@ export function Sidebar({
                       aria-current={active ? 'page' : undefined}
                       aria-label={label}
                       tabIndex={open ? 0 : -1}
-                      onClick={() => { hideSidebarPreview(); action() }}
+                      onClick={() => action()}
                     >
                       {icon}
                       <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{label}</span>
@@ -903,32 +1020,15 @@ export function Sidebar({
                   ))}
                 </nav>
               )}
+          {pinnedRecents.length > 0 && (
+            <SidebarSection label={t('nav.pinned')} className="pinned-tasks"
+              expanded={pinnedExpanded} onToggle={() => toggleSection('pinned')}>
+              {pinnedExpanded && pinnedRecents.map(renderTaskRow)}
+            </SidebarSection>
+          )}
           <SidebarSection label={t('nav.projects')} expanded={projectsExpanded}
             onToggle={() => toggleSection('projects')} actions={
             <div className="section-actions flex items-center gap-px">
-              <Menu
-                plain
-                side="bottom"
-                align="end"
-                className="sidebar-sort"
-                triggerClassName="icon-btn small"
-                trigger={<IconSort size={14} />}
-                ariaLabel={t('nav.sort')}
-                entries={[
-                  {
-                    id: 'recent',
-                    label: t('nav.recentActivity'),
-                    checked: sort === 'recent',
-                    onSelect: () => chooseSort('recent'),
-                  },
-                  {
-                    id: 'name',
-                    label: t('nav.nameAZ'),
-                    checked: sort === 'name',
-                    onSelect: () => chooseSort('name'),
-                  },
-                ]}
-              />
               <button
                 type="button"
                 className="icon-btn small"
@@ -952,91 +1052,53 @@ export function Sidebar({
               className={`project mb-px ${collapsed && !shownTasks.length ? ' is-collapsed' : ''}`}
             >
               <div
-                className="nav-row relative flex items-center project-nav-row"
+                className="nav-row relative flex items-center project-nav-row group/nav"
                 onContextMenu={(event) =>
                   openItemContextMenu(event, 'project', project.id, project.name)
                 }
               >
                 <button
                   type="button"
-                  className={`${SIDEBAR_ITEM_CLASS} pr-[68px] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
+                  className={`${SIDEBAR_ITEM_CLASS} pr-[68px] group-hover/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] group-focus-within/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
                   aria-expanded={!collapsed}
-                  aria-controls={`project-tasks-${project.id}${
-                    sidebarPreview?.kind === 'project' && sidebarPreview.project.id === project.id
-                      ? ' sidebar-project-preview'
-                      : ''
-                  }`}
+                  aria-controls={`project-tasks-${project.id}`}
                   onClick={() => toggleProject(project.id)}
-                  onMouseEnter={(event) => {
-                    const tasks = orderedTasks(project.id)
-                    showSidebarPreview(
-                      event.currentTarget,
-                      {
-                        kind: 'project',
-                        project,
-                        taskCount: tasks.length,
-                        activeCount: tasks.filter((task) => workingTaskIds.has(task.id)).length,
-                      },
-                      360,
-                      142,
-                    )
-                  }}
-                  onMouseLeave={() => schedulePreviewHide(120)}
-                  onFocus={(event) => {
-                    const tasks = orderedTasks(project.id)
-                    showSidebarPreview(
-                      event.currentTarget,
-                      {
-                        kind: 'project',
-                        project,
-                        taskCount: tasks.length,
-                        activeCount: tasks.filter((task) => workingTaskIds.has(task.id)).length,
-                      },
-                      0,
-                      142,
-                    )
-                  }}
-                  onBlur={() => schedulePreviewHide(120)}
                   onKeyDown={(event) =>
                     openKeyboardItemMenu(event, 'project', project.id, project.name)
                   }
                 >
-                  <IconFolder size={14} />
-                  <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{project.name}</span>
+                  <span className="nav-label min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{project.name}</span>
+                  <ChevronRight size={13} aria-hidden="true"
+                    className={`flex-none text-muted transition-transform duration-[120ms] ease-[ease] ${collapsed ? '' : 'rotate-90'}`} />
                 </button>
-                <button
-                  type="button"
-                  className="nav-more project-new-chat w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] absolute z-[3] top-1/2 right-9 -translate-y-1/2"
-                  aria-label={t('nav.newProjectChat', { name: project.name })}
-                  onMouseEnter={hideSidebarPreview}
-                  onFocus={hideSidebarPreview}
-                  onClick={() => {
-                    hideSidebarPreview()
-                    closeItemContextMenu()
-                    onNewProjectChat(project.id)
-                  }}
-                >
-                  <IconPlus size={14} aria-hidden="true" />
-                </button>
-                <Menu
+                <div className="menu nav-actions flex items-center gap-0.5">
+                  <Menu
                     plain
                     side="bottom"
                     align="end"
-                    className="nav-actions"
+                    className="project-sort"
                     triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
-                    trigger={<IconMore size={14} />}
-                    ariaLabel={t('nav.projectItemActions', {
-                      name: project.name,
-                    })}
-                    entries={itemEntries('project', project.id, project.name)}
+                    trigger={<ListFilter size={14} />}
+                    ariaLabel={t('nav.sortBy')}
+                    entries={projectSortEntries}
                     compact
                     onOpenChange={(isOpen) => {
-                      if (!isOpen) return
-                      hideSidebarPreview()
-                      closeItemContextMenu()
+                      if (isOpen) closeItemContextMenu()
                     }}
                   />
+                  <button
+                    type="button"
+                    className="nav-more project-new-chat w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+                    aria-label={t('nav.newProjectChat', { name: project.name })}
+                    onClick={() => {
+                      closeItemContextMenu()
+                      onNewProjectChat(project.id)
+                    }}
+                  >
+                    <IconPlus size={14} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
 
               <div
@@ -1046,7 +1108,7 @@ export function Sidebar({
               >
                 <div className="project-tasks-inner">
                   {shownTasks.map((task) => {
-                    const selected = !selectedInRecents && task.id === selectedTaskId
+                    const selected = task.id === selectedTaskId
                     const rename = !selectedInRecents && renamingChat?.location === 'local' && renamingChat.id === task.id
                       ? renamingChat
                       : null
@@ -1065,7 +1127,7 @@ export function Sidebar({
                     >
                       {rename ? (
                         <div
-                          className={`${SIDEBAR_ITEM_CLASS} nav-task is-editing pl-[28px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`${SIDEBAR_ITEM_CLASS} nav-task is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
@@ -1079,12 +1141,11 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          className={`${SIDEBAR_ITEM_CLASS} nav-task pl-[28px] ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
+                          className={`${SIDEBAR_ITEM_CLASS} nav-task ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={selected ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
                             if (event.detail > 1) return
-                            hideSidebarPreview()
                             onSelectTask(task.id)
                           }}
                           onKeyDown={(event) =>
@@ -1092,7 +1153,6 @@ export function Sidebar({
                           }
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
-                          {task.pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
                           <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
                             onClick={event => startChatRenameFromLabel(
                               event, selected, 'local', task.id, task.title,
@@ -1124,11 +1184,10 @@ export function Sidebar({
                           ariaLabel={t('nav.chatItemActions', {
                             title: task.title,
                           })}
-                          entries={itemEntries('task', task.id, task.title)}
+                          entries={taskEntries(task.id, task.title)}
                           compact
                           onOpenChange={(isOpen) => {
                             if (!isOpen) return
-                            hideSidebarPreview()
                             closeItemContextMenu()
                           }}
                         />
@@ -1142,7 +1201,7 @@ export function Sidebar({
           })}
           </SidebarSection>
 
-              {(recents.length > 0 || cloudHistory.failed || cloudHistory.hasMore) && (
+              {(unpinnedRecents.length > 0 || cloudHistory.failed || cloudHistory.hasMore) && (
                 <SidebarSection label={t('nav.recents')} className="recent-tasks"
                   expanded={recentsExpanded} onToggle={() => toggleSection('recents')}
                   actions={<Menu plain compact side="bottom" align="end" className="recent-filter"
@@ -1151,118 +1210,7 @@ export function Sidebar({
                     ariaLabel={t('runningMessages.filter')}
                     entries={filterEntries}
                   />}>
-                  {recentsExpanded && visibleRecents.map(row => {
-                    const { task, location } = row
-                    const local = row.location === 'local' ? row.task : null
-                    const cloud = row.location === 'cloud' ? row.task : null
-                    const selected = task.id === (local ? selectedTaskId : selectedCloudId)
-                    const attention = local
-                      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds }, selected)
-                      : cloudAttention(cloud, selected)
-                    const indicator = taskIndicator(attention)
-                    const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
-                    const pinned = local ? local.pinned : cloud?.pinned_at != null
-                    const label = t(`mode.${location}`)
-                    const title = [task.title, label, project?.name].filter(Boolean).join(' · ')
-                    const rename = renamingChat?.location === location && renamingChat.id === task.id
-                      ? renamingChat
-                      : null
-                    return (
-                      <div
-                        key={row.key}
-                        className="nav-row relative flex items-center nav-task-row recent-task group/nav"
-                        onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
-                      >
-                        {rename ? (
-                          <div
-                            className={`${SIDEBAR_ITEM_CLASS} is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
-                            data-location={location}
-                            aria-current={selected ? 'page' : undefined}
-                          >
-                            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-                            <input
-                              ref={renameInput}
-                              className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
-                              {...renameInputHandlers}
-                            />
-                            {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`${SIDEBAR_ITEM_CLASS} ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
-                            data-location={location}
-                            aria-current={selected ? 'page' : undefined}
-                            aria-label={title}
-                            aria-keyshortcuts="F2"
-                            onClick={event => {
-                              if (event.detail > 1) return
-                              goTo(row)
-                            }}
-                            onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
-                          >
-                            <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-                            {pinned && <Pin size={12} className="task-pin" role="img" aria-label={t('nav.pinnedChat')} />}
-                            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
-                              onClick={event => startChatRenameFromLabel(
-                                event, selected, location, task.id, task.title,
-                              )}>
-                              {task.title}
-                            </span>
-                          </button>
-                        )}
-                        {indicator === 'needs-input' ? (
-                          <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
-                        ) : indicator === 'working' || indicator === 'scheduled' ? (
-                          <span className="nav-working absolute top-1/2 right-[14px] w-4 h-4 inline-flex items-center justify-center text-brand -translate-y-1/2 pointer-events-none transition-opacity duration-[120ms] ease-[ease]" role="status"
-                            aria-label={t(indicator === 'working' ? 'nav.working' : 'runningMessages.scheduled', { title: task.title })}>
-                            {indicator === 'scheduled'
-                              ? <Clock3 size={14} aria-hidden="true" />
-                              : <span className="nav-working-spinner" aria-hidden="true" />}
-                          </span>
-                        ) : indicator === 'unread' ? (
-                          <span className="nav-unread" role="status" aria-label={t('start.unread')} />
-                        ) : null}
-                        {local && (
-                          <Menu
-                            plain compact side="bottom" align="end"
-                            className="nav-actions"
-                            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
-                            trigger={<IconMore size={14} />}
-                            ariaLabel={t('nav.chatItemActions', { title: task.title })}
-                            entries={itemEntries('task', task.id, task.title)}
-                            onOpenChange={isOpen => {
-                              if (isOpen) {
-                                hideSidebarPreview()
-                                closeItemContextMenu()
-                              }
-                            }}
-                          />
-                        )}
-                        {cloud && (
-                          <Menu
-                            plain compact side="bottom" align="end"
-                            className="nav-actions"
-                            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
-                            trigger={<IconMore size={14} />}
-                            ariaLabel={t('nav.chatItemActions', { title: task.title })}
-                            entries={[{
-                              id: cloud.pinned_at ? 'unpin' : 'pin',
-                              label: t(cloud.pinned_at ? 'nav.unpinChat' : 'nav.pinChat'),
-                              icon: cloud.pinned_at ? <PinOff size={14} /> : <Pin size={14} />,
-                              onSelect: () => void onSetPinned('cloud', cloud.id, !cloud.pinned_at),
-                            }]}
-                            onOpenChange={isOpen => {
-                              if (isOpen) {
-                                hideSidebarPreview()
-                                closeItemContextMenu()
-                              }
-                            }}
-                          />
-                        )}
-                      </div>
-                    )
-                  })}
+                  {recentsExpanded && visibleRecents.map(renderTaskRow)}
                   {recentsExpanded && (cloudHistory.failed ? (
                     <div className="cloud-list-error grid gap-[7px] m-2 p-[9px] border border-[color-mix(in_srgb,var(--danger)_34%,var(--border))] rounded-[9px] text-danger text-[11.5px] [overflow-wrap:anywhere] [&_button]:justify-self-start [&_button]:text-ink [&_button]:underline" role="alert">
                       {t('start.loadFailed')}
@@ -1271,7 +1219,7 @@ export function Sidebar({
                   ) : (filteredRecents.length > recentLimit || cloudHistory.hasMore) ? (
                     <button
                       type="button"
-                      className="block mx-auto mt-0.5 mb-2 px-2.5 py-1 rounded-md border-0 bg-transparent text-xs leading-[1.4] text-subtle hover:enabled:bg-hover hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-muted focus-visible:text-ink disabled:cursor-default disabled:opacity-60"
+                      className="block w-full mt-0.5 mb-2 px-2.5 py-1 rounded-md border-0 bg-transparent text-xs leading-[1.4] text-subtle hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-muted focus-visible:text-ink disabled:cursor-default disabled:opacity-60"
                       disabled={cloudHistory.loading}
                       onClick={() => {
                         setRecentLimit(limit => limit + 20)
@@ -1296,7 +1244,6 @@ export function Sidebar({
               type="button"
               className="nav-item sidebar-settings-trigger w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
               onClick={() => {
-                hideSidebarPreview()
                 onOpenSettings()
               }}
               aria-label={t('nav.openSettings')}
@@ -1311,11 +1258,9 @@ export function Sidebar({
 
         {itemContextMenu && (
           <ContextMenu
-            entries={itemEntries(
-              itemContextMenu.type,
-              itemContextMenu.id,
-              itemContextMenu.name,
-            )}
+            entries={itemContextMenu.type === 'project'
+              ? projectEntries(itemContextMenu.id, itemContextMenu.name)
+              : taskEntries(itemContextMenu.id, itemContextMenu.name)}
             x={itemContextMenu.x}
             y={itemContextMenu.y}
             compact
@@ -1324,46 +1269,6 @@ export function Sidebar({
             onClose={closeItemContextMenu}
           />
         )}
-
-        {sidebarPreview?.kind === 'project' &&
-          createPortal(
-            <div
-              id="sidebar-project-preview"
-              className="nav-project-preview fixed z-[90] w-[320px] p-1.5 rounded-2xl text-ink bg-[color-mix(in_srgb,var(--bg-elevated)_98%,transparent)] shadow-[0_14px_36px_rgba(0,0,0,0.32),0_0_0_1px_var(--border)] [animation:nav-project-preview-in_0.12s_cubic-bezier(0.2,0.8,0.2,1)]"
-              role="group"
-              aria-label={`Project details for ${sidebarPreview.project.name}`}
-              style={{ left: sidebarPreview.left, top: sidebarPreview.top }}
-              onMouseEnter={clearPreviewHideTimer}
-              onMouseLeave={hideSidebarPreview}
-            >
-              <div className="nav-project-preview-heading min-w-0 flex items-center gap-[9px] p-[3px_4px] [&_svg]:flex-none [&_svg]:text-subtle [&_strong]:min-w-0 [&_strong]:truncate [&_strong]:text-section-title [&_strong]:font-[550]">
-                <IconFolder size={18} />
-                <strong>{sidebarPreview.project.name}</strong>
-              </div>
-              <div className="nav-project-preview-stat min-w-0 flex items-center gap-[9px] p-[3px_4px] text-muted text-ui [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate">
-                <IconChat size={16} />
-                <span>
-                  {sidebarPreview.taskCount} {sidebarPreview.taskCount === 1 ? 'task' : 'tasks'} ·{' '}
-                  {sidebarPreview.activeCount} active
-                </span>
-              </div>
-              <div className="nav-project-preview-separator h-px my-1 bg-edge" />
-              <div className="nav-project-preview-path min-w-0 flex items-center gap-[9px] p-[3px_4px] text-muted text-ui [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate">
-                <IconFolder size={16} />
-                <span>{compactPath(sidebarPreview.project.path)}</span>
-              </div>
-              <div className="nav-project-preview-separator h-px my-1 bg-edge" />
-              <button
-                type="button"
-                className="nav-project-preview-edit min-w-0 w-full flex items-center gap-[9px] p-[3px_4px] rounded-lg text-ink text-ui text-left hover:bg-hover hover:outline-none focus-visible:outline-none focus-visible:bg-hover [&_svg]:flex-none [&_svg]:text-subtle [&_span]:min-w-0 [&_span]:truncate"
-                onClick={() => openProjectEditor(sidebarPreview.project)}
-              >
-                <IconSettings size={17} />
-                <span>{t('nav.editProject')}</span>
-              </button>
-            </div>,
-            document.body,
-          )}
 
         {projectEditor &&
           createPortal(

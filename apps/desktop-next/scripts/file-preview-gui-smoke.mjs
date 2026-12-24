@@ -335,22 +335,22 @@ try {
   await recentTask.waitFor()
 
   const projectNewChat = sidebar.getByRole('button', { name: 'New chat in Fixture project', exact: true })
-  const projectMore = sidebar.getByRole('button', { name: 'Actions for project Fixture project', exact: true })
+  const projectSort = sidebar.getByRole('button', { name: 'Sort by', exact: true })
   const sidebarResize = sidebar.getByRole('separator', { name: 'Resize sidebar' })
   await sidebarResize.press('Home')
   assert.equal(await sidebarResize.getAttribute('aria-valuenow'), await sidebarResize.getAttribute('aria-valuemin'))
-  const [projectLabel, newChatBounds, moreBounds] = await Promise.all([
-    projectFolder.locator('.nav-label').boundingBox(), projectNewChat.boundingBox(), projectMore.boundingBox(),
+  const [projectLabel, sortBounds, newChatBounds] = await Promise.all([
+    projectFolder.locator('.nav-label').boundingBox(), projectSort.boundingBox(), projectNewChat.boundingBox(),
   ])
-  assert.ok(projectLabel && newChatBounds && moreBounds)
-  assert.ok(projectLabel.x + projectLabel.width <= newChatBounds.x)
-  assert.ok(newChatBounds.x + newChatBounds.width <= moreBounds.x)
+  assert.ok(projectLabel && sortBounds && newChatBounds)
+  assert.ok(projectLabel.x + projectLabel.width <= sortBounds.x)
+  assert.ok(sortBounds.x + sortBounds.width <= newChatBounds.x)
   await sidebarResize.dblclick()
 
   await projectFolder.press('Enter')
   assert.equal(await projectFolder.getAttribute('aria-expanded'), 'false')
-  await projectMore.press('Enter')
-  await page.getByRole('menuitem', { name: 'Edit', exact: true }).waitFor()
+  await projectFolder.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Edit project', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await input.fill('A draft with a folder')
   await projectNewChat.press('Enter')
