@@ -168,7 +168,7 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
             <AutoCompactionSetting status={details?.autoCompact} control={compaction} tokens={tokens} />
             <dl className="context-usage-breakdown flex flex-col gap-0 mt-1.5 mx-0 mb-0 text-muted text-[11.5px]">
               {rows.map(row => (
-                <div key={row.kind + ':' + row.id} className="context-usage-row flex items-center justify-between gap-1.5 min-h-[21px] p-0 whitespace-nowrap tabular-nums [&_dt]:flex [&_dt]:items-center [&_dt]:gap-1.5 [&_dd]:m-0 [&_dd]:text-muted [&_dd]:tabular-nums [&_dd]:whitespace-nowrap [&_dd_span]:min-w-[34px] [&_dd_span]:text-subtle [&_dd_span]:text-end" data-kind={row.kind}>
+                <div key={row.kind + ':' + row.id} className="context-usage-row flex items-center justify-between gap-1.5 min-h-[21px] p-0 whitespace-nowrap tabular-nums [&_dt]:flex [&_dt]:items-center [&_dt]:gap-1.5 [&_dd]:m-0 [&_dd]:inline-flex [&_dd]:items-baseline [&_dd]:gap-1.5 [&_dd]:text-muted [&_dd]:tabular-nums [&_dd]:whitespace-nowrap [&_dd_span]:min-w-[34px] [&_dd_span]:text-subtle [&_dd_span]:text-end" data-kind={row.kind}>
                   <dt>
                     <span className="context-usage-dot flex-none w-1.5 h-1.5 rounded-[2px] bg-[var(--context-color,color-mix(in_srgb,var(--text-secondary)_33%,transparent))]" data-category={row.id} aria-hidden="true" />
                     <span>{t('contextUsage.' + row.id)}</span>
