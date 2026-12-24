@@ -13,7 +13,8 @@ export interface InAppBrowserAutomationTab {
 
 export interface InAppBrowserAutomationHost {
   tabs(): InAppBrowserAutomationTab[]
-  ensureVisible(): void
+  ensureAttached(): void
+  panelVisible(): boolean
   activeWebContents(): WebContents | null
   openInApp(url: string): Promise<void>
   navigate(url: string): Promise<void>
@@ -60,7 +61,7 @@ function executePageFunction<T, A>(contents: WebContents, fn: (args: A) => T, ar
 }
 
 async function currentPage(host: InAppBrowserAutomationHost): Promise<{ contents: WebContents; url: string; title: string }> {
-  host.ensureVisible()
+  host.ensureAttached()
   await host.waitForIdle()
   const contents = host.activeWebContents()
   if (!contents) throw new Error('No page is open in the built-in browser. Open a URL first.')
@@ -76,6 +77,24 @@ async function currentPage(host: InAppBrowserAutomationHost): Promise<{ contents
 async function pageSummary(host: InAppBrowserAutomationHost, prefix: string): Promise<CallToolResult> {
   const page = await currentPage(host)
   return textResult(`${prefix}\n### Page\n- Page URL: ${page.url}\n- Page Title: ${page.title}`)
+}
+
+async function captureBrowserPage(contents: WebContents, rect?: { x: number; y: number; width: number; height: number }) {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const image = rect ? await contents.capturePage(rect) : await contents.capturePage()
+      if (!image.isEmpty()) return image
+      lastError = new Error('Screenshot is empty')
+    } catch (error) {
+      lastError = error
+    }
+    // Hidden views stop producing compositor frames after navigation. Invalidating
+    // the page makes the next capture trigger a paint without showing the panel.
+    contents.invalidate()
+    await delay(80)
+  }
+  throw lastError instanceof Error ? lastError : new Error('Screenshot is empty')
 }
 
 async function tabsSummary(host: InAppBrowserAutomationHost, prefix?: string): Promise<CallToolResult> {
@@ -112,6 +131,18 @@ function electronKeyCode(key: string): string {
   if (mapped[key]) return mapped[key]
   if (key === ' ') return 'Space'
   return key
+}
+
+async function scrollBackgroundPage(contents: WebContents, key: string): Promise<void> {
+  const delta = key === 'PageDown' ? 0.85 : key === 'PageUp' ? -0.85 : 0
+  const pixel = key === 'ArrowDown' ? 40 : key === 'ArrowUp' ? -40 : 0
+  const script = key === 'Home' ? `(() => { const el = document.activeElement; if (el && (/^(?:INPUT|TEXTAREA|SELECT)$/u.test(el.tagName) || el.isContentEditable)) return false; window.scrollTo(0, 0); return true })()`
+    : key === 'End' ? `(() => { const el = document.activeElement; if (el && (/^(?:INPUT|TEXTAREA|SELECT)$/u.test(el.tagName) || el.isContentEditable)) return false; window.scrollTo(0, document.documentElement.scrollHeight); return true })()`
+    : delta ? `(() => { window.scrollBy(0, window.innerHeight * ${delta}); return true })()`
+    : pixel ? `(() => { const el = document.activeElement; if (el && (/^(?:INPUT|TEXTAREA|SELECT)$/u.test(el.tagName) || el.isContentEditable)) return false; window.scrollBy(0, ${pixel}); return true })()`
+    : ''
+  if (!script) return
+  await contents.executeJavaScript(script, true).catch(() => false)
 }
 
 function sendKey(contents: WebContents, key: string): void {
@@ -204,12 +235,12 @@ export async function callInAppBrowserTool(
   try {
     signal.throwIfAborted()
     const args = parseInAppBrowserToolArguments(name, rawArgs)
-    host.ensureVisible()
+    host.ensureAttached()
     switch (name) {
       case openInAppBrowserToolName: {
         const url = browserUrl(requireString(args, 'url', 'Missing browser URL'))
         await host.openInApp(url)
-        return await pageSummary(host, `Opened ${url} in LinkSense's built-in browser beside the conversation.`)
+        return await pageSummary(host, `Opened ${url} in LinkSense's built-in browser.`)
       }
       case 'browser_navigate': {
         const url = browserUrl(requireString(args, 'url', 'Missing browser URL'))
@@ -292,6 +323,7 @@ export async function callInAppBrowserTool(
         const key = requireString(args, 'key', 'Missing key')
         const page = await currentPage(host)
         sendKey(page.contents, key)
+        if (!host.panelVisible()) await scrollBackgroundPage(page.contents, key)
         await settleAfterAction(host, page.contents)
         return await pageSummary(host, `Pressed ${key}.`)
       }
@@ -403,9 +435,9 @@ export async function callInAppBrowserTool(
             width: Math.max(1, Math.ceil(info.width ?? 1)),
             height: Math.max(1, Math.ceil(info.height ?? 1)),
           }
-          image = await page.contents.capturePage(rect)
+          image = await captureBrowserPage(page.contents, rect)
         } else {
-          image = await page.contents.capturePage()
+          image = await captureBrowserPage(page.contents)
         }
         if (image.isEmpty()) throw new Error('Screenshot is empty')
         const format = args.type === 'jpeg' ? 'jpeg' : 'png'

@@ -19,7 +19,7 @@ function defineTool(name: string, description: string, input: z.ZodObject, title
 // Advertise only the arguments implemented by the Electron browser.
 const definitions = [
   defineTool(openInAppBrowserToolName,
-    'Open an HTTP(S) website in the LinkSense built-in browser beside the conversation. Use this when asked to open or show a website.',
+    'Open an HTTP(S) website in the LinkSense built-in browser. The page keeps running in the background when the browser panel is collapsed; the user can open the panel to view it. Use this when asked to open or browse a website.',
     z.object({ url })),
   defineTool('browser_close', 'Close the current built-in browser tab.', z.object({}), 'Close browser'),
   defineTool('browser_evaluate', 'Evaluate a JavaScript function on the current page or a selected element.', z.object({

@@ -153,7 +153,8 @@ try {
   ].map(name => 'mcp__linksense_browser__' + name))
   for (const call of calls) assert.equal(call.status, 'completed', `${call.title} failed`)
   assert.match(calls.at(-1).output, /matched/)
-  await page.locator('.workbench-panel .browser-panel').waitFor()
+  assert.equal(await page.locator('.workbench-panel .browser-panel').count(), 0,
+    'Agent browser automation stays in the background while the browser panel is collapsed')
   const finalPage = await app.evaluate(async ({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0]
     const view = parent.contentView.children.find(child => child.webContents && child.webContents !== parent.webContents)
@@ -164,9 +165,18 @@ try {
   assert.equal(submitted, '花生十三415')
   assert.match(finalPage.url, /\/result$/)
   assert.match(finalPage.body, /花生十三415 result page/)
+  await page.locator('.browser-toggle').click()
+  const browser = page.locator('.workbench-panel .browser-panel')
+  await browser.waitFor()
+  await browser.getByRole('tab', { name: 'Result', exact: true, selected: true }).waitFor()
+  await page.locator('.workbench-panel .workbench-tab-close').first().click()
+  await browser.waitFor({ state: 'detached' })
+  await page.locator('.browser-toggle').click()
+  await browser.waitFor()
+  await browser.getByRole('tab', { name: 'Result', exact: true, selected: true }).waitFor()
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
   assert.deepEqual(errors, [])
-  console.log('Passed built-in Browser Use open, find, type/submit, snapshot, click and evaluation without launching host Chrome')
+  console.log('Passed background built-in Browser Use automation, user reveal/collapse, and reopen without launching host Chrome')
 } finally {
   try { await closeSmokeApp(app) } finally {
     server.closeAllConnections()

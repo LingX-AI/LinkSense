@@ -12,7 +12,8 @@ import {
   type DesktopBrowserAnnotationState,
   type DesktopBrowserState, type DesktopBrowserTab,
 } from '../shared/in-app-browser'
-import { fitViewBounds, type ViewBounds } from '../shared/view-bounds'
+import { browserViewPlacement } from '../shared/browserViewPlacement'
+import type { ViewBounds } from '../shared/view-bounds'
 import { inAppBrowserPartition } from './browser-partition'
 import type { InAppBrowserAutomationHost } from './in-app-browser-automation.ts'
 
@@ -31,7 +32,9 @@ class InAppBrowserScope {
   private visible = false
   private occluded = false
   private bounds: ViewBounds | null = null
+  private lastBounds: ViewBounds | null = null
   private attached: WebContentsView | null = null
+  private awakened: WebContentsView | null = null
   private activation = 0
   private addressFocus = 0
   private atTabLimit = false
@@ -84,19 +87,24 @@ class InAppBrowserScope {
   show(): void {
     this.activation++
     if (!this.active) this.addTab(null)
+    if (!this.bounds && this.lastBounds) this.bounds = this.lastBounds
     this.setVisible(true)
     this.focusAddress()
   }
 
-  open(value: string): boolean {
+  open(value: string, options: { reveal?: boolean } = {}): boolean {
+    const reveal = options.reveal !== false
     const url = browserUrl(value)
     if (!url) return false
-    this.activation++
-    this.setVisible(true)
+    if (reveal) {
+      this.activation++
+      if (!this.bounds && this.lastBounds) this.bounds = this.lastBounds
+      this.setVisible(true)
+    }
     const existing = this.tabs.find(tab => tab.url === url || tab.requestedUrl === url)
-    if (existing) this.select(existing)
+    if (existing) this.select(existing, reveal)
     else if (this.active && !this.active.requestedUrl) this.load(this.active, url)
-    else this.addTab(url)
+    else this.addTab(url, true, reveal)
     this.publish()
     return true
   }
@@ -105,10 +113,11 @@ class InAppBrowserScope {
     const tabs = () => this.tabs.map((tab, index) => ({
       id: tab.id, index, url: tab.url, title: tab.title, active: tab === this.active,
     }))
-    const ensureVisible = () => {
+    // Automation never reveals the panel: it only keeps the active page
+    // attached (hidden when collapsed) so background input and scripting work.
+    const ensureAttached = () => {
       if (!this.active) return
-      if (!this.visible) this.setVisible(true)
-      else this.place()
+      this.place()
     }
     const waitForIdle = async (timeoutMs = 15_000) => {
       const deadline = Date.now() + timeoutMs
@@ -123,39 +132,37 @@ class InAppBrowserScope {
     }
     return {
       tabs,
-      ensureVisible,
+      ensureAttached,
+      panelVisible: () => this.visible,
       activeWebContents: () => {
         const contents = this.active?.view?.webContents
         return contents && !contents.isDestroyed() ? contents : null
       },
       openInApp: async url => {
-        if (!this.open(url)) throw new Error('Invalid web address')
+        if (!this.open(url, { reveal: false })) throw new Error('Invalid web address')
         await waitForIdle()
       },
       navigate: async url => {
-        if (!this.active) this.addTab(url)
+        if (!this.active) this.addTab(url, true, false)
         else this.load(this.active, url)
-        if (!this.visible) this.setVisible(true)
         this.publish()
         await waitForIdle()
       },
       newTab: async (url = null) => {
         if (this.tabs.length >= desktopBrowserTabLimit) throw new Error('Browser tab limit reached')
-        this.addTab(url)
-        if (!this.visible) this.setVisible(true)
+        this.addTab(url, true, false)
         this.publish()
         if (url) await waitForIdle()
       },
       selectTab: async index => {
         const tab = this.tabs[index]
         if (!tab) throw new Error('Browser tab not found')
-        if (!this.visible) this.setVisible(true)
-        this.select(tab)
+        this.select(tab, false)
         await waitForIdle()
       },
       closeTab: async index => {
         const tab = index === undefined ? this.active : this.tabs[index]
-        if (tab) this.close(tab)
+        if (tab) this.close(tab, false)
       },
       goBack: async () => {
         const tab = this.active
@@ -175,6 +182,7 @@ class InAppBrowserScope {
   }
 
   hide(): void {
+    if (this.bounds && this.bounds.width > 0 && this.bounds.height > 0) this.lastBounds = this.bounds
     this.bounds = null
     this.setVisible(false)
   }
@@ -186,6 +194,8 @@ class InAppBrowserScope {
     this.tabs = []
     this.active = null
     this.atTabLimit = false
+    this.lastBounds = null
+    this.awakened = null
     this.publish()
   }
 
@@ -344,6 +354,7 @@ class InAppBrowserScope {
     if (!this.visible) return
     if (command.type === 'bounds') {
       this.bounds = command.bounds
+      if (command.bounds.width > 0 && command.bounds.height > 0) this.lastBounds = command.bounds
       this.place()
       return
     }
@@ -406,7 +417,7 @@ class InAppBrowserScope {
     this.publish()
   }
 
-  private addTab(url: string | null, foreground = true): void {
+  private addTab(url: string | null, foreground = true, focus = true): void {
     if (this.tabs.length >= desktopBrowserTabLimit) {
       this.atTabLimit = true
       this.publish()
@@ -418,27 +429,27 @@ class InAppBrowserScope {
       annotationMap: new Map(),
     }
     this.tabs.push(tab)
-    if (foreground) this.select(tab)
+    if (foreground) this.select(tab, focus)
     else this.publish()
   }
 
-  private select(tab: BrowserTab): void {
+  private select(tab: BrowserTab, focus = true): void {
     this.active = tab
     this.atTabLimit = false
     if (!tab.view && tab.requestedUrl && !tab.error) this.load(tab, tab.requestedUrl)
-    else if (!tab.requestedUrl) this.focusAddress()
+    else if (!tab.requestedUrl && focus) this.focusAddress()
     this.place()
     this.publish()
   }
 
-  private close(tab: BrowserTab): void {
+  private close(tab: BrowserTab, focus = true): void {
     const index = this.tabs.indexOf(tab)
     this.tabs.splice(index, 1)
     this.atTabLimit = false
     if (this.active === tab) {
       this.active = null
       const next = this.tabs[Math.min(index, this.tabs.length - 1)]
-      if (next) this.select(next)
+      if (next) this.select(next, focus)
       else this.hide()
     }
     this.disposeView(tab)
@@ -449,6 +460,7 @@ class InAppBrowserScope {
     const view = tab.view
     tab.view = null
     if (!view) return
+    if (this.awakened === view) this.awakened = null
     this.place()
     if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false })
   }
@@ -491,6 +503,7 @@ class InAppBrowserScope {
     const view = new WebContentsView({
       webPreferences: {
         session: this.getSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true,
+        backgroundThrottling: false,
         preload: join(__dirname, '../preload/in-app-browser.js'),
       },
     })
@@ -518,7 +531,7 @@ class InAppBrowserScope {
     contents.on('will-redirect', validate)
     contents.setWindowOpenHandler(({ url, disposition, postBody }) => {
       const destination = browserUrl(url)
-      if (destination && !postBody && this.visible && this.active === tab) {
+      if (destination && !postBody && this.active === tab) {
         this.addTab(destination, disposition !== 'background-tab')
       }
       return { action: 'deny' }
@@ -528,11 +541,14 @@ class InAppBrowserScope {
     })
     const recordDestination = (details: { isMainFrame: boolean; url: string }) => {
       const url = details.isMainFrame && browserUrl(details.url)
-      if (url && tab.view === view) tab.requestedUrl = url
+      if (!url || tab.view !== view) return
+      tab.requestedUrl = url
+      if (this.awakened === view) this.awakened = null
     }
     const loading = (loading: boolean) => {
       if (tab.view !== view) return
       tab.loading = loading
+      if (!loading) this.place()
       this.publish()
     }
     contents.on('did-start-navigation', recordDestination)
@@ -578,23 +594,38 @@ class InAppBrowserScope {
 
   private place(): void {
     if (this.parent.isDestroyed()) return
-    if (!this.selectedForWindow) {
-      this.detachView()
-      return
-    }
-    const panel = this.visible && !this.occluded && this.active && !this.active.error ? this.bounds : null
+    const active = this.active
     const [width, height] = this.parent.getContentSize()
-    const bounds = panel && fitViewBounds(panel, width, height, this.parent.webContents.getZoomFactor())
-    const next = bounds && bounds.width > 0 && bounds.height > 0 ? this.active?.view ?? null : null
+    const placement = browserViewPlacement({
+      selected: this.selectedForWindow, visible: this.visible, occluded: this.occluded,
+      hasView: Boolean(active?.view), hasError: Boolean(active?.error),
+      bounds: this.bounds, lastBounds: this.lastBounds, width, height,
+      zoom: this.parent.webContents.getZoomFactor(),
+    })
+    const next = placement.attached ? active?.view ?? null : null
     if (this.attached !== next) {
       this.detachView()
       this.attached = next
-      if (next) {
-        this.parent.contentView.addChildView(next)
-        next.setVisible(true)
-      }
+      if (next) this.parent.contentView.addChildView(next)
     }
-    if (next && bounds) next.setBounds(bounds)
+    if (!next) return
+    if (placement.bounds) next.setBounds(placement.bounds)
+    if (placement.visible) {
+      this.awakened = next
+      next.setVisible(true)
+      return
+    }
+    if (this.awakened !== next && !active?.loading) {
+      // macOS only routes programmatic input to a WebContentsView after it has
+      // been visible once. Toggling it within the same turn initializes input
+      // without presenting a frame, so background automation works before the
+      // user ever opens the browser panel.
+      this.awakened = next
+      next.setVisible(true)
+      next.setVisible(false)
+      return
+    }
+    next.setVisible(false)
   }
 
   private detachView(): void {

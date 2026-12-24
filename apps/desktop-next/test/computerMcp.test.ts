@@ -246,7 +246,8 @@ test('browser tools expose only the built-in browser, validate commands and resp
   } as unknown as WebContents
   const bridge: InAppBrowserAutomationHost = {
     tabs: () => [],
-    ensureVisible: () => {},
+    ensureAttached: () => {},
+    panelVisible: () => false,
     activeWebContents: () => fakeContents,
     openInApp: async url => { opened.push(url) },
     navigate: async url => {

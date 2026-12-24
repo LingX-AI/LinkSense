@@ -86,7 +86,8 @@ try {
   const expectTab = async name => browser.getByRole('tab', { name, exact: true, selected: true }).waitFor()
   const visibleContents = () => app.evaluate(({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0]
-    const contents = parent.contentView.children.find(view => view.webContents && view.webContents !== parent.webContents)
+    const contents = parent.contentView.children.find(view =>
+      view.webContents && view.webContents !== parent.webContents && view.getVisible())
     return contents ? { id: contents.webContents.id, bounds: contents.getBounds() } : null
   })
   const clickWeb = async selector => {
