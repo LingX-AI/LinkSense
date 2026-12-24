@@ -1,4 +1,5 @@
 import { AppWindowIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { LinkSenseApplication } from '../../shared/applications'
@@ -70,7 +71,7 @@ export function ApplicationList({ applications, accountScope, status, loading, o
             <ResourceSummary
               title={app.name}
               icon={AppWindowIcon}
-              badges={<span className="capability-kind">{t(`resourceActions.${app.kind}`)}</span>}
+              badges={<Badge variant="secondary" className="h-auto min-h-[18px] rounded-md bg-[color-mix(in_srgb,var(--ls-muted)_9%,transparent)] px-1.5 py-0 text-xs font-normal leading-4 text-[var(--ls-muted)]">{t(`resourceActions.${app.kind}`)}</Badge>}
             >
               {app.description && <span>{app.description}</span>}
               <span className="resource-meta">

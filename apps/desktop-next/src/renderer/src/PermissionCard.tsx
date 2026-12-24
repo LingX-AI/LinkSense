@@ -11,6 +11,7 @@ import { ApprovalFailure } from './ApprovalFailure'
 import { approvalSubmitShortcut } from './approvalShortcuts'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
 
 const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col [&_pre]:select-text [&_code]:select-text'
@@ -28,7 +29,7 @@ const APPROVAL_CONTEXT_CLASS = 'approval-context flex flex-wrap gap-x-2 gap-y-1 
 const APPROVAL_INPUT_CLASS = 'approval-input mt-2 text-[12px] text-muted'
 const APPROVAL_VERSION_CLASS = 'approval-file-version mt-2 text-muted'
 const APPROVAL_OPTIONS_CLASS = 'approval-options border-0 pt-0 pr-2 pb-2 pl-2 m-0 min-w-0 flex flex-col gap-0.5'
-const APPROVAL_OPTION_BASE = 'approval-option flex items-start gap-[9px] p-2 rounded-md text-[13px] leading-[1.4] cursor-pointer [overflow-wrap:anywhere] [&_input]:shrink-0 [&_input]:mt-0.5 [&_input]:mx-0 [&_input]:mb-0 [&_input]:accent-[var(--text)] [&_input]:w-3.5 [&_input]:h-3.5 [&_input]:focus-visible:outline-2 [&_input]:focus-visible:outline-offset-[3px] [&_input]:focus-visible:outline-[var(--text-secondary)] [&_small]:block [&_small]:mt-[3px] [&_small]:text-[11px] [&_small]:text-muted'
+const APPROVAL_OPTION_BASE = 'approval-option flex items-start gap-[9px] p-2 rounded-md text-[13px] leading-[1.4] cursor-pointer [overflow-wrap:anywhere] [&_[data-slot=radio]]:mt-0.5 [&_small]:block [&_small]:mt-[3px] [&_small]:text-[11px] [&_small]:text-muted'
 const APPROVAL_FOOTER_CLASS = 'approval-footer flex justify-end items-center flex-wrap gap-1.5 border-t border-divider py-2 px-3'
 const APPROVAL_CANCEL_CLASS = 'approval-cancel min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer flex items-center gap-[7px] text-muted bg-transparent hover:bg-hover disabled:opacity-45 disabled:cursor-default [&_kbd]:font-[inherit] [&_kbd]:text-[10px] [&_kbd]:text-subtle [&_kbd]:py-px [&_kbd]:px-1 [&_kbd]:rounded [&_kbd]:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
 const APPROVAL_SUBMIT_CLASS = 'approval-submit min-h-[30px] py-[5px] px-3 rounded-2xl border-0 font-[inherit] text-[12px] cursor-pointer bg-ink text-canvas font-semibold hover:enabled:opacity-85 disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)] flex items-center gap-[7px] [&_kbd]:font-[inherit] [&_kbd]:text-[10px] [&_kbd]:font-normal [&_kbd]:opacity-75 [&_kbd]:py-px [&_kbd]:px-1 [&_kbd]:rounded [&_kbd]:bg-[color-mix(in_srgb,var(--canvas)_20%,transparent)]'
@@ -124,7 +125,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
         if (event.key === 'Escape' && !pending) { event.preventDefault(); event.stopPropagation(); choose(model.cancelOptionId); return }
         if (pending || !valid || !approvalSubmitShortcut(event.nativeEvent)) return
         const target = event.target as HTMLElement | null
-        if (target?.closest('button, summary, a, textarea, select, input:not([type="radio"])')) return
+        if (target?.closest('button, summary, a, textarea, select, input:not([type="radio"]), [data-slot="radio"]')) return
         event.preventDefault()
         event.stopPropagation()
         choose(selected)
@@ -152,13 +153,15 @@ export function PermissionCard({ request, agentName, onChoose }: {
       </div>
       <fieldset className={APPROVAL_OPTIONS_CLASS} disabled={pending}>
         <legend className="sr-only">{t('permission.card.chooseScope')}</legend>
-        {model.options.map(option => (
-          <label key={option.id} className={`${APPROVAL_OPTION_BASE}${selected === option.id && !disabled(option) ? ' is-selected' : ''}${disabled(option) ? ' is-disabled' : ''}`}>
-            <input type="radio" name={`${id}-decision`} value={option.id} checked={selected === option.id && !disabled(option)}
-              disabled={disabled(option)} onChange={() => { setSelected(option.id); setFailed(false) }} />
-            <span>{option.label}{option.description && <small>{option.description}</small>}</span>
-          </label>
-        ))}
+        <RadioGroup name={`${id}-decision`} value={selected} disabled={pending}
+          onValueChange={next => { setSelected(next); setFailed(false) }} className="gap-0.5">
+          {model.options.map(option => (
+            <label key={option.id} className={`${APPROVAL_OPTION_BASE}${selected === option.id && !disabled(option) ? ' is-selected' : ''}${disabled(option) ? ' is-disabled' : ''}`}>
+              <RadioGroupItem value={option.id} disabled={pending || disabled(option)} />
+              <span>{option.label}{option.description && <small>{option.description}</small>}</span>
+            </label>
+          ))}
+        </RadioGroup>
       </fieldset>
       <div className={APPROVAL_FOOTER_CLASS}>
         {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}

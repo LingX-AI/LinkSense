@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { useTranslation } from 'react-i18next'
 import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
 import { ApplicationList } from './ApplicationList'
@@ -404,8 +405,8 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
               <CapabilitySummary
                 item={capability}
                 badges={<>
-                  <span className="capability-kind">{typeLabel(capability.type)}</span>
-                  {capability.is_builtin && <span className="capability-kind">{t('capabilities.builtIn')}</span>}
+                  <Badge variant="secondary" className="h-auto min-h-[18px] rounded-md bg-[color-mix(in_srgb,var(--ls-muted)_9%,transparent)] px-1.5 py-0 text-xs font-normal leading-4 text-[var(--ls-muted)]">{typeLabel(capability.type)}</Badge>
+                  {capability.is_builtin && <Badge variant="secondary" className="h-auto min-h-[18px] rounded-md bg-[color-mix(in_srgb,var(--ls-muted)_9%,transparent)] px-1.5 py-0 text-xs font-normal leading-4 text-[var(--ls-muted)]">{t('capabilities.builtIn')}</Badge>}
                   <span className={`resource-status status-${capability.status}`}>{statusLabel(capability.status)}</span>
                 </>}
               />
@@ -448,7 +449,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
           <article className="capability-row" key={item.listing_id} aria-label={item.release.display_name || item.release.name}>
             <CapabilitySummary
               item={item}
-              badges={<span className="capability-kind">{typeLabel(item.type)}</span>}
+              badges={<Badge variant="secondary" className="h-auto min-h-[18px] rounded-md bg-[color-mix(in_srgb,var(--ls-muted)_9%,transparent)] px-1.5 py-0 text-xs font-normal leading-4 text-[var(--ls-muted)]">{typeLabel(item.type)}</Badge>}
             />
             {item.installed_capability_id && !item.update_available ? (
               <span className="capability-installed">

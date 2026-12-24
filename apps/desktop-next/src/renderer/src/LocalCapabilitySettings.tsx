@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link2Icon, RefreshCwIcon, UnlinkIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CapabilitySource, CodexHostCapabilities, CodexMcpServerSummary, CodexSkillSummary } from '../../shared/protocol'
@@ -10,7 +10,10 @@ import {
   mcpStatusTone,
 } from './capabilityPresentation'
 import { IconButton } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type Entry = CodexSkillSummary | CodexMcpServerSummary
 type Change = { id: string; action: 'import' | 'unlink' } | { id: string; action: 'toggle'; enabled: boolean }
@@ -48,13 +51,14 @@ function CapabilityList({ items, busy, change }: {
   return (
     <div className="px-[var(--section-space)] pb-[var(--section-space)]">
       {items.length > 0 && <div className="capability-filters pt-3">
-        <input type="search" className="settings-text-input" aria-label={t(prefix + 'search')}
+        <Input type="search" className="settings-text-input" aria-label={t(prefix + 'search')}
           value={search} placeholder={t(prefix + 'search')} onChange={e => setSearch(e.target.value)} />
-        <SettingsSelect aria-label={t(prefix + 'allSources')} value={filter} onChange={e => setSource(e.target.value)}>
-          <option value="">{t(prefix + 'allSources')}</option>
-          <option value="linked">{t(prefix + 'linked')}</option>
-          {sources.map(id => <option key={id} value={id}>{label(id)}</option>)}
-        </SettingsSelect>
+        <SettingsSelect aria-label={t(prefix + 'allSources')} value={filter} onChange={setSource}
+          options={[
+            { value: '', label: t(prefix + 'allSources') },
+            { value: 'linked', label: t(prefix + 'linked') },
+            ...sources.map(id => ({ value: id, label: label(id) })),
+          ]} />
       </div>}
       <div className="capability-card rounded-[10px] overflow-hidden" ref={list}>
         {!items.length && <div className="capability-empty" role="status">{t(prefix + 'none')}</div>}
@@ -103,11 +107,9 @@ function CapabilityList({ items, busy, change }: {
                 </IconButton>
               )}
               {typeof item.enabled === 'boolean' && (
-                <button type="button" role="switch" className="settings-switch" aria-label={item.name}
-                  aria-checked={item.enabled} disabled={!!busy}
-                  onClick={() => change({ action: 'toggle', id: item.id, enabled: !item.enabled })}>
-                  <span className="settings-switch-knob" />
-                </button>
+                <Switch aria-label={item.name}
+                  checked={item.enabled} disabled={!!busy}
+                  onCheckedChange={next => change({ action: 'toggle', id: item.id, enabled: next })} />
               )}
             </div>
           )
@@ -141,19 +143,6 @@ function CapabilityList({ items, busy, change }: {
 }
 
 type CapabilityTab = 'skills' | 'mcp' | 'apps'
-
-function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')]
-  const current = tabs.indexOf(document.activeElement as HTMLButtonElement)
-  if (!tabs.length || current < 0) return
-  event.preventDefault()
-  const next = event.key === 'Home' ? 0
-    : event.key === 'End' ? tabs.length - 1
-      : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-  tabs[next]?.focus()
-  tabs[next]?.click()
-}
 
 export function LocalCapabilitySettings({ projectPath }: { projectPath: string | null }) {
   const { t } = useTranslation()
@@ -212,58 +201,44 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
     <SettingsSection id="settings-codex-host-heading" title={t(prefix + 'heading')}
       description={t(prefix + 'description')}>
       <div className="settings-card local-capabilities">
-        <div className="settings-capability-summary flex flex-wrap items-center justify-between gap-2 px-[var(--section-space)] pt-2 border-b border-[var(--desktop-divider)]">
-          <div className="capability-tabs flex items-center gap-1" role="tablist" aria-label={t(prefix + 'summaryAria')} onKeyDown={navigateTabs}>
-            {tabs.map(item => {
-              const active = activeTab === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  id={`settings-capability-tab-${item.id}`}
-                  aria-selected={active}
-                  aria-controls="settings-capability-tabpanel"
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => setTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 -mb-px border-b-2 text-[13px] font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[var(--ls-primary)] text-ink'
-                      : 'border-transparent text-muted hover:text-ink'
-                  }`}
-                >
+        <Tabs value={activeTab} onValueChange={value => setTab(value as CapabilityTab)} className="gap-0">
+          <div className="settings-capability-summary flex flex-wrap items-center justify-between gap-2 px-[var(--section-space)] pt-2 border-b border-[var(--desktop-divider)]">
+            <TabsList className="capability-tabs relative flex items-center gap-1" aria-label={t(prefix + 'summaryAria')}>
+              {tabs.map(item => (
+                <TabsTrigger key={item.id} value={item.id} id={`settings-capability-tab-${item.id}`}
+                  className="group inline-flex items-center gap-1.5 px-2.5 py-2 -mb-px rounded-none text-[13px] font-medium transition-colors cursor-pointer">
                   <span>{item.label}</span>
-                  <span className={`px-1.5 py-0.5 rounded-full text-[11px] leading-4 tabular-nums ${active ? 'bg-[color-mix(in_srgb,var(--ls-primary)_12%,transparent)] text-[var(--ls-primary)]' : 'bg-hover text-muted'}`}>
+                  <span className="px-1.5 py-0.5 rounded-full text-[11px] leading-4 tabular-nums bg-hover text-muted group-data-active:bg-[color-mix(in_srgb,var(--ls-primary)_12%,transparent)] group-data-active:text-[var(--ls-primary)]">
                     {item.count}
                   </span>
-                </button>
-              )
-            })}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <div className="flex items-center gap-2.5 pb-1">
+              {healthBadges}
+              <IconButton type="button" className="settings-refresh" disabled={!!busy}
+                aria-label={t(prefix + 'refresh')} aria-busy={busy === 'load'} onClick={() => void update()}>
+                {busy === 'load' ? <span className="settings-action-spinner" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
+              </IconButton>
+            </div>
           </div>
-          <div className="flex items-center gap-2.5 pb-1">
-            {healthBadges}
-            <IconButton type="button" className="settings-refresh" disabled={!!busy}
-              aria-label={t(prefix + 'refresh')} aria-busy={busy === 'load'} onClick={() => void update()}>
-              {busy === 'load' ? <span className="settings-action-spinner" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
-            </IconButton>
-          </div>
-        </div>
-        {(error || data?.incomplete) && (
-          <div className="settings-inline-error mx-[var(--section-space)] mt-3" role="alert">{t(prefix + (error ? 'updateError' : 'loadErrors'))}</div>
-        )}
-        {data && (
-          <div role="tabpanel" id="settings-capability-tabpanel" aria-labelledby={`settings-capability-tab-${activeTab}`}>
-            {activeTab === 'skills' ? (
-              data.codexAvailable
-                ? <CapabilityList items={data.skills} busy={busy} change={action => void update(action)} />
-                : <div className="capability-empty py-4" role="status">{t(prefix + 'codexRequired')}</div>
-            ) : activeTab === 'mcp' ? (
-              <CapabilityList items={data.mcpServers} busy={busy} change={action => void update(action)} />
-            ) : (
-              <p className="m-0 px-[var(--section-space)] py-4 text-[12.5px] text-muted">{t(prefix + 'appsHint', { count: data.appCount })}</p>
-            )}
-          </div>
-        )}
+          {(error || data?.incomplete) && (
+            <div className="settings-inline-error mx-[var(--section-space)] mt-3" role="alert">{t(prefix + (error ? 'updateError' : 'loadErrors'))}</div>
+          )}
+          {data && (
+            <TabsContent value={activeTab} id="settings-capability-tabpanel">
+              {activeTab === 'skills' ? (
+                data.codexAvailable
+                  ? <CapabilityList items={data.skills} busy={busy} change={action => void update(action)} />
+                  : <div className="capability-empty py-4" role="status">{t(prefix + 'codexRequired')}</div>
+              ) : activeTab === 'mcp' ? (
+                <CapabilityList items={data.mcpServers} busy={busy} change={action => void update(action)} />
+              ) : (
+                <p className="m-0 px-[var(--section-space)] py-4 text-[12.5px] text-muted">{t(prefix + 'appsHint', { count: data.appCount })}</p>
+              )}
+            </TabsContent>
+          )}
+        </Tabs>
       </div>
     </SettingsSection>
   )

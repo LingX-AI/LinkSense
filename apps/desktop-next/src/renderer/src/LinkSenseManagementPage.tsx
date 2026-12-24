@@ -6,6 +6,7 @@ import { LinkSenseManagementHeading } from './LinkSenseManagementHeading'
 import { InlineEditor } from './InlineEditor'
 import { createResourceEditor, type ResourceEditorSession } from './resourceEditor'
 import { cloudAccount } from './useCloudHistory'
+import { Input } from '@/components/ui/input'
 
 type OpenEditor = (target: LinkSenseWebEditor, trigger: HTMLButtonElement) => Promise<void>
 export const ResourceEditorContext = createContext<OpenEditor | null>(null)
@@ -46,7 +47,7 @@ export function ResourceSearch({ value, onChange, label, placeholder }: {
   return (
     <label className="capabilities-search">
       <SearchIcon size={16} aria-hidden="true" />
-      <input type="search" value={value} aria-label={label} placeholder={placeholder}
+      <Input bare type="search" value={value} aria-label={label} placeholder={placeholder}
         onChange={event => onChange(event.currentTarget.value)} />
     </label>
   )

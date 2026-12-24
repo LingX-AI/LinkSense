@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { _electron } from 'playwright'
 import { build } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
 
 async function composer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'linksense-composer-'))
@@ -17,14 +18,18 @@ async function composer(t) {
   })
   await build({
     configFile: false, logLevel: 'error',
+    plugins: [tailwindcss()],
+    resolve: { alias: { '@': join(import.meta.dirname, '../src/renderer/src') } },
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       outDir: directory,
+      cssCodeSplit: false,
+      rollupOptions: { output: { assetFileNames: 'check.[ext]' } },
       lib: { entry: join(import.meta.dirname, 'cloud-composer-removal.tsx'),
         formats: ['iife'], name: 'Removal', fileName: () => 'check.js' },
     },
   })
-  await writeFile(join(directory, 'check.html'), '<body><script src="./check.js"></script></body>')
+  await writeFile(join(directory, 'check.html'), '<body><link rel="stylesheet" href="./check.css"><script src="./check.js"></script></body>')
   await writeFile(entry, `
     const { app, BrowserWindow } = require('electron')
     app.setPath('userData', __dirname)

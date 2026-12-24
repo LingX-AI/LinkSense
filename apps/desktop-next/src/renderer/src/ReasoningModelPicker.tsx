@@ -1,4 +1,7 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Switch } from '@/components/ui/switch'
+import { Separator } from '@/components/ui/separator'
+import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Brain, Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -201,7 +204,7 @@ export function ReasoningModelPicker({
               {choices.length > 6 && (
                 <label className="project-search h-8 mx-0.5 mt-0 mb-1 px-2 gap-[7px] border border-[var(--desktop-group-edge)] rounded-lg bg-[color-mix(in_srgb,var(--bg-elevated)_72%,transparent)] transition-[border-color,background-color,box-shadow] duration-150 [&_input]:text-[12px]">
                   <Search size={15} />
-                  <input type="search" ref={search} value={query} placeholder={t('chat.model.search')}
+                  <Input bare type="search" ref={search} value={query} placeholder={t('chat.model.search')}
                     aria-label={t('chat.model.search')} onChange={event => {
                       setQuery(event.currentTarget.value)
                       setLimit(modelPageSize)
@@ -245,7 +248,7 @@ export function ReasoningModelPicker({
                 {onRetry && <button type="button" onClick={onRetry}>{t('cloud.list.retry')}</button>}
               </div>}
               {canChooseEffort && <>
-                <div className={MP_SEPARATOR_CLASS} />
+                <Separator className={MP_SEPARATOR_CLASS} />
                 <EffortMenu choices={efforts} effort={effort} level={level} defaultEffort={defaultEffort}
                   boundary={boundary} disabled={disabled} onChoose={choice => {
                     if (disabled) return
@@ -254,14 +257,15 @@ export function ReasoningModelPicker({
                   }} />
               </>}
               {fast && (
-                <button type="button" role="switch" aria-checked={fast.enabled} className={`${MP_ITEM_CLASS} mp-fast`}
-                  disabled={disabled || fastDisabled} onClick={fast.toggle}>
-                  <Zap size={15} />{t('chat.model.fast')}<span aria-hidden="true" />
-                </button>
+                <label className={MP_ITEM_CLASS}>
+                  <Zap size={15} aria-hidden="true" />{t('chat.model.fast')}
+                  <Switch aria-label={t('chat.model.fast')} checked={fast.enabled} className="ml-auto"
+                    disabled={disabled || fastDisabled} onCheckedChange={fast.toggle} />
+                </label>
               )}
               {onManage && (
                 <>
-                  <div className={MP_SEPARATOR_CLASS} />
+                  <Separator className={MP_SEPARATOR_CLASS} />
                   <button type="button" className={`${MP_SMALL_ITEM_CLASS} mp-manage text-muted`}
                     onClick={() => { toggle(false); onManage() }}>
                     <Settings2 size={15} />{t('chat.model.manage')}

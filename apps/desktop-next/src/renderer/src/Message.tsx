@@ -119,6 +119,7 @@ import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
 import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
 import { IconButton } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 
 interface Props {
   message: Message
@@ -683,7 +684,7 @@ function InlineMessageEditor({
           </IconButton>
         </div>
       )}
-      <textarea
+      <Textarea
         className="w-full min-h-[72px] max-h-[260px] p-0 border-0 outline-0 bg-transparent resize-none field-sizing-content leading-[1.5] select-text"
         autoFocus
         rows={1}

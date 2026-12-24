@@ -119,7 +119,7 @@ try {
   await input.waitFor()
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.keyboard.press(shortcutKey + '+/')
-  await page.locator('dialog.shortcut-sheet[open]').waitFor()
+  await page.locator('[data-slot="dialog-content"].shortcut-sheet').waitFor()
   await page.keyboard.press('Escape')
   assert.equal(await input.innerText(), 'Recover this unsent draft')
   assert.equal(await page.locator('.task-location-picker:visible').count(), 1)
@@ -190,7 +190,7 @@ try {
   assert.ok(await panel.evaluate(el => {
     if (matchMedia('(forced-colors: active), (prefers-contrast: more)').matches) return true
     const group = getComputedStyle(el.querySelector('.settings-card'))
-    const field = getComputedStyle(el.querySelector('select'))
+    const field = getComputedStyle(el.querySelector('[data-slot="select-trigger"]'))
     const line = getComputedStyle(el.querySelector('.settings-row + .settings-row'), '::before')
     return group.backgroundColor !== field.backgroundColor &&
       group.borderTopColor === 'rgba(0, 0, 0, 0)' && line.backgroundColor !== field.borderTopColor
@@ -209,18 +209,19 @@ try {
   assert.deepEqual(settingsNav, workbenchNav, 'Keep settings aligned with the workbench sidebar')
   assert.equal(settingsNav[3], '13px')
   assert.equal(await family(activeSettings), await family(page.locator('body')))
-  assert.equal(await family(panel.locator('select').first()), await family(page.locator('body')))
-  assert.equal(await panel.locator('select').first().evaluate(el => getComputedStyle(el).fontSize), '13px')
+  assert.equal(await family(panel.locator('[data-slot="select-trigger"]').first()), await family(page.locator('body')))
+  assert.equal(await panel.locator('[data-slot="select-trigger"]').first().evaluate(el => getComputedStyle(el).fontSize), '13px')
   if (process.platform === 'darwin' || process.platform === 'win32') {
     const windows = process.platform === 'win32'
-    const language = panel.locator('select.settings-language-select')
+    const language = panel.locator('button.settings-language-select')
     const body = page.locator('body')
     const hasOppo = () => page.evaluate(() =>
       [...document.fonts].some(face => face.family.includes('OPPO') && face.status === 'loaded'))
     assert.equal(await hasOppo(), false, 'An English launch should not load the Chinese font')
-    assert.deepEqual(await language.locator('option').evaluateAll(options =>
-      options.map(option => option.value)), ['system', 'zh-CN', 'en-US'])
-    await language.selectOption('zh-CN')
+    await language.click()
+    await page.getByRole('option').first().waitFor()
+    assert.deepEqual(await page.getByRole('option').allTextContents(), ['System language', '简体中文', 'English'])
+    await page.getByRole('option', { name: '简体中文', exact: true }).click()
     await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
     const chinese = await family(body)
     assert.match(chinese, windows ? /^"LinkSense OPPO Sans"/ : /^system-ui, "PingFang SC"/)
@@ -228,7 +229,8 @@ try {
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
     assert.equal(await hasOppo(), windows)
     assert.equal(await page.locator('.settings-font-notice').count(), windows ? 1 : 0)
-    await language.selectOption('en-US')
+    await language.click()
+    await page.getByRole('option', { name: 'English', exact: true }).click()
     await page.waitForFunction(() => document.documentElement.lang === 'en-US')
   }
   const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
@@ -651,7 +653,7 @@ try {
   await quotes.click()
   await page.locator('td[data-cell="A1"]').filter({ hasText: '500' }).waitFor()
   await page.getByRole('button', { name: 'Previous preview' }).click()
-  await page.locator('dialog td[data-cell="A1"]').filter({ hasText: '428' }).waitFor()
+  await page.locator('.preview-revision-dialog td[data-cell="A1"]').filter({ hasText: '428' }).waitFor()
   await page.keyboard.press('Escape')
   await hidePreview.click()
   assert.equal(errors.length, 0, errors.join('\n'))

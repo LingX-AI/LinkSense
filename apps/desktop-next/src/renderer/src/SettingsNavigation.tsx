@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { useTranslation } from 'react-i18next'
 import { desktopSettings, personalSettings, settingsIcons, type SettingsCategory } from './settingsCatalog'
 import { settingsSearchText } from './settingsSearch'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export type { SettingsCategory } from './settingsCatalog'
 
@@ -56,24 +58,27 @@ export function SettingsNavigation({ category, compact = false, onChange, search
 
   if (compact) {
     return (
-      <select
-        className="settings-text-input"
-        aria-label={t('nav.settings')}
+      <Select
         value={category}
-        onChange={event => {
-          const id = event.currentTarget.value
-          const item = [...desktopSettings, ...personalSettings].find(entry => entry === id)
+        onValueChange={value => {
+          const item = [...desktopSettings, ...personalSettings].find(entry => entry === value)
           if (item) onChange(item)
         }}
       >
-        {groups.map(group => (
-          <optgroup key={group.name} label={t(`settings.navigation.${group.name}`)}>
-            {group.items.map(id => (
-              <option key={id} value={id}>{t(`settings.categories.${id}`)}</option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+        <SelectTrigger className="settings-select w-auto" aria-label={t('nav.settings')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {groups.map(group => (
+            <SelectGroup key={group.name}>
+              <SelectGroupLabel>{t(`settings.navigation.${group.name}`)}</SelectGroupLabel>
+              {group.items.map(id => (
+                <SelectItem key={id} value={id}>{t(`settings.categories.${id}`)}</SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
+        </SelectContent>
+      </Select>
     )
   }
 
@@ -86,10 +91,11 @@ export function SettingsNavigation({ category, compact = false, onChange, search
     <div className="settings-navigation min-h-0 flex flex-1 flex-col">
       <label className="settings-search">
         <span className="nav-glyph nav-search inline-block flex-none w-4 h-4 bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
-        <input
+        <Input
           type="search"
           ref={searchInput}
           value={search}
+          className="h-auto min-h-0 rounded-none border-0 bg-transparent px-0 py-0 focus:border-0"
           aria-label={t('settings.navigation.search')}
           placeholder={t('settings.navigation.search')}
           onChange={event => setSearch(event.currentTarget.value)}

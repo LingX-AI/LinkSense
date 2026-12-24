@@ -47,7 +47,8 @@
   color: var(--text-secondary);
 }
 .runtime-meta { justify-content: space-between; }
-.runtime-setup progress { width: 100%; height: 7px; accent-color: var(--brand); }
+.runtime-setup [data-slot="progress"] { width: 100%; }
+.runtime-setup [data-slot="progress-track"] { height: 7px; }
 .runtime-setup :is([role=alert], .runtime-notice) { color: var(--danger); }
 .runtime-setup footer { margin-top: 18px; justify-content: flex-end; }
 .runtime-link { min-height: 28px; color: var(--brand); margin-inline-end: auto; font-size: 12px; gap: 4px; }

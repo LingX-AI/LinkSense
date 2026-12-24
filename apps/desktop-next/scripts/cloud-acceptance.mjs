@@ -445,16 +445,16 @@ try {
     .filter({ hasText: 'Input required' })
     .last()
   await formCard.waitFor({ timeout: 180_000 })
-  const environmentSelect = formCard.locator('select').first()
+  const environmentSelect = formCard.getByRole('combobox').first()
   const environmentRadio = formCard.getByRole('radio', { name: /staging/iu })
   if (await environmentRadio.count()) {
     await environmentRadio.first().check()
   } else if (await environmentSelect.count()) {
-    const optionLabel = (await environmentSelect.locator('option').allTextContents()).find(
-      label => /staging/iu.test(label),
-    )
-    assert.ok(optionLabel, 'Cloud form did not offer a staging option')
-    await environmentSelect.selectOption({ label: optionLabel })
+    await environmentSelect.click()
+    const options = current.page.getByRole('option')
+    const option = options.filter({ hasText: /staging/iu }).first()
+    assert.ok(await option.count(), 'Cloud form did not offer a staging option')
+    await option.click()
   } else {
     const answer = formCard.locator('textarea, input[type="text"]').first()
     await answer.fill('staging')

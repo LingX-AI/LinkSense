@@ -15,6 +15,7 @@ import {
   type CloudResourceKind,
 } from './cloudResources'
 import './cloudResources.css'
+import { Input } from '@/components/ui/input'
 
 interface Props {
   skillsAvailable?: boolean
@@ -145,7 +146,8 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
       </div>}
       <label className="cloud-resource-search">
         <IconSearch size={14} />
-        <input
+        <Input
+          bare
           ref={searchRef}
           type="search"
           maxLength={160}

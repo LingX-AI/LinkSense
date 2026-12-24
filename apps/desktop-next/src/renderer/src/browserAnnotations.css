@@ -14,7 +14,7 @@
   cursor: pointer;
   user-select: none;
 }
-.browser-annotation-page-info input { margin: 0; accent-color: var(--brand); }
+.browser-annotation-page-info [data-slot="checkbox"] { margin: 0; }
 .browser-annotation-row {
   display: flex;
   align-items: center;

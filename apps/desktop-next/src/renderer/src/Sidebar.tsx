@@ -1,4 +1,5 @@
 import { conversationSchema } from '@linksense/shared'
+import { Input } from '@/components/ui/input'
 import {
   useCallback,
   useEffect,
@@ -929,7 +930,8 @@ export function Sidebar({
             aria-current={active ? 'page' : undefined}
           >
             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-            <input
+            <Input
+              bare
               ref={renameInput}
               className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
               {...renameInputHandlers}
@@ -1218,7 +1220,8 @@ export function Sidebar({
                           aria-current={active ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
-                          <input
+                          <Input
+                            bare
                             ref={renameInput}
                             className="nav-title-input flex-1 min-w-0 w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] select-text truncate"
                             {...renameInputHandlers}
@@ -1396,7 +1399,8 @@ export function Sidebar({
                   <span className="project-editor-name-icon grid flex-[0_0_34px] border-r border-edge text-muted place-items-center">
                     <IconFolder size={17} />
                   </span>
-                  <input
+                  <Input
+                    bare
                     className="min-w-0 flex-1 px-[10px] py-0 border-0 outline-0 bg-transparent text-ink [font:inherit] text-ui select-text disabled:opacity-60"
                     autoFocus
                     value={projectEditor.name}

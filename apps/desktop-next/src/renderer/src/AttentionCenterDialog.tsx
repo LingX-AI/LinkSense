@@ -19,6 +19,7 @@ import {
 import './attentionCenter.css'
 import { IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Checkbox } from '@/components/ui/checkbox'
 
 export function AttentionCenterDialog({
   items,
@@ -84,10 +85,9 @@ export function AttentionCenterDialog({
           const enabled = !preferences.mutedKinds.includes(kind)
           return (
             <label key={kind} className={`attention-center-category${enabled ? ' is-enabled' : ''}`}>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={enabled}
-                onChange={() => onToggleKind(kind)}
+                onCheckedChange={() => onToggleKind(kind)}
               />
               <span>{kindLabel(kind)}</span>
             </label>

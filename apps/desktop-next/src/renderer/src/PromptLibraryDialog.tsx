@@ -16,6 +16,8 @@ import {
 import './promptLibrary.css'
 import { IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 export function PromptLibraryDialog({ onInsert, onClose }: {
   onInsert: (content: string) => void
@@ -130,7 +132,7 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
           <aside className="prompt-library-list-pane" aria-label={t('promptLibrary.savedHeading')}>
             <label className="prompt-library-search">
               <Search size={15} aria-hidden="true" />
-              <input type="search" aria-label={t('promptLibrary.search')} placeholder={t('promptLibrary.search')}
+              <Input type="search" aria-label={t('promptLibrary.search')} placeholder={t('promptLibrary.search')}
                 disabled={Boolean(editing)} value={search}
                 onChange={event => { setSearch(event.target.value); resetAction() }} />
             </label>
@@ -159,12 +161,12 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
                 <h3>{t(editing === 'new' ? 'promptLibrary.newTitle' : 'promptLibrary.editTitle')}</h3>
                 <label className="prompt-library-field">
                   <span>{t('promptLibrary.name')}</span>
-                  <input ref={nameRef} className="prompt-library-input" placeholder={t('promptLibrary.namePlaceholder')}
+                  <Input ref={nameRef} className="prompt-library-input" placeholder={t('promptLibrary.namePlaceholder')}
                     value={title} aria-invalid={titleTooLong} onChange={event => setTitle(event.target.value)} />
                 </label>
                 <label className="prompt-library-field prompt-library-field-grow">
                   <span>{t('promptLibrary.content')}</span>
-                  <textarea className="prompt-library-textarea" placeholder={t('promptLibrary.contentPlaceholder')}
+                  <Textarea className="prompt-library-textarea" placeholder={t('promptLibrary.contentPlaceholder')}
                     value={content} aria-invalid={chars > contentLimit} onChange={event => setContent(event.target.value)}
                     onKeyDown={event => {
                       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {

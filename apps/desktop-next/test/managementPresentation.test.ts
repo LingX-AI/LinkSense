@@ -77,7 +77,7 @@ test('account settings show the active form inline on selection with no second l
   }
 })
 
-test('search and native pickers retain their accessible names and selected values', () => {
+test('search and pickers retain their accessible names and selected values', () => {
   const search = render(createElement(ResourceSearch, {
     label: enUS.sites.searchAria, placeholder: enUS.sites.searchPlaceholder, value: 'report', onChange: () => {},
   }))
@@ -85,10 +85,12 @@ test('search and native pickers retain their accessible names and selected value
   assert.match(search, /type="search".*value="report"/)
   const select = render(createElement(SettingsSelect, {
     id: 'provider', 'aria-label': enUS.models.sharedDefault, value: 'two', onChange: () => {},
-  }, createElement('option', { value: 'one' }, 'One'), createElement('option', { value: 'two' }, 'Two')))
-  assert.match(select, /<select/)
+    options: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }],
+  }))
+  assert.ok(select.includes(`id="provider"`))
   assert.ok(select.includes(`aria-label="${enUS.models.sharedDefault}"`))
-  assert.match(select, /value="two" selected=""/)
+  assert.ok(select.includes('Two'))
+  assert.ok(!select.includes('>two<'))
 })
 
 test('filtered resource states announce no matches and summaries preserve complete title and metadata', () => {

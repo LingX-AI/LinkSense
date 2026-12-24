@@ -10,6 +10,7 @@ import { SpreadsheetPreview } from './SpreadsheetPreview'
 import './previewRevision.css'
 import { IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Textarea } from '@/components/ui/textarea'
 
 interface Props {
   name: string
@@ -157,7 +158,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
               <label htmlFor={`${id}-input`}>
                 {t(quote ? 'previewRevision.selectionFeedback' : 'previewRevision.fileFeedback')}
               </label>
-              <textarea
+              <Textarea
                 ref={input}
                 id={`${id}-input`}
                 rows={4}

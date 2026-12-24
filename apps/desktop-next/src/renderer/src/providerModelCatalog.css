@@ -86,37 +86,12 @@
   cursor: pointer;
 }
 .catalog-check {
-  display: grid;
-  place-items: center;
-  color: var(--ls-primary-foreground);
-}
-.catalog-check svg {
-  grid-area: 1 / 1;
-  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .catalog-select {
-  grid-area: 1 / 1;
-  margin: 0;
-  width: 16px;
-  height: 16px;
   cursor: inherit;
-}
-@media (forced-colors: none) {
-  .catalog-select {
-    appearance: none;
-    border: 1px solid color-mix(in srgb, var(--ls-muted) 50%, var(--ls-border));
-    border-radius: 5px;
-    background: var(--ls-card);
-  }
-  .catalog-select:checked {
-    background: var(--ls-primary-action);
-    border-color: var(--ls-primary-action);
-  }
-}
-@media (forced-colors: active) {
-  .catalog-check svg {
-    display: none;
-  }
 }
 .catalog-model {
   min-width: 0;

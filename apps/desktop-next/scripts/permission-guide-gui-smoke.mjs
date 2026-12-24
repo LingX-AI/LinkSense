@@ -168,7 +168,7 @@ exit 0
   })
   const answers = () => app.evaluate(({ ipcMain }) => ipcMain.permissionAnswers)
   const card = page.locator('.permission-approval')
-  const allow = card.locator('[value=allow]')
+  const allow = card.locator('label.approval-option:has(input[value="allow"]) [data-slot="radio"]')
   const submit = card.locator('.approval-submit')
   const send = async (key, agent, tool) => {
     await app.evaluate(({ BrowserWindow }, msg) => BrowserWindow.getAllWindows()[0].webContents.send('core:permission-request', msg), {
@@ -217,7 +217,7 @@ exit 0
   assert.match(await action.getAttribute('aria-label'), /辅助功能/)
   await action.click()
   await waitForEvent('open accessibility zh-CN', 2)
-  await card.locator('[value=deny]').check()
+  await card.locator('label.approval-option:has(input[value="deny"])').click()
   await submit.click()
   await closed()
   assert.deepEqual((await answers()).at(-1), ['control', 'deny'])

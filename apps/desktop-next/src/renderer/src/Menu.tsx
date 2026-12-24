@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Separator } from '@/components/ui/separator'
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 
 export const PILL_CLASS = 'pill inline-flex items-center gap-1.5 max-w-full h-8 px-2 rounded-[9px] text-xs font-[450] text-muted whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
@@ -147,7 +148,7 @@ export function MenuSurface({
     >
       {entries.map(entry => {
         if ('separator' in entry)
-          return <div key={menuEntryKey(entry)} className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} role="separator" />
+          return <Separator key={menuEntryKey(entry)} className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} />
         if ('section' in entry)
           return (
             <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>

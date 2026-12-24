@@ -15,6 +15,7 @@ import {
 import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
 import { IconButton } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
 
 
 const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none min-h-[min(180px,var(--available-height,100vh))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
@@ -315,7 +316,7 @@ export function useComposerCommands({
                 )}
                 {browse === 'skills' && skillItems.map(renderCommand)}
                 {!browse && skillItems.length > 0 && commandItems.length > 0 && (
-                  <div role="separator" className={COMMAND_SEPARATOR_CLASS} />
+                  <Separator className={COMMAND_SEPARATOR_CLASS} />
                 )}
                 {!browse && commandItems.length > 0 && (
                   <>

@@ -9,6 +9,7 @@ import type {
 import './sessionHistory.css'
 import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 
 type SourceFilter = 'all' | AgentSessionHistorySource
 
@@ -130,7 +131,8 @@ export function SessionHistoryDialog({
       </header>
 
       <div className="session-history-controls">
-        <input
+        <Input
+          bare
           type="search"
           value={query}
           onChange={event => setQuery(event.currentTarget.value)}

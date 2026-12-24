@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 
 export function ChatRenameDialog({ title, onSave, onClose }: {
   title: string
@@ -59,7 +60,7 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
             <X size={17} aria-hidden="true" />
           </button>
         </header>
-        <input ref={input} className="chat-rename-input w-full h-[34px] mt-2 px-[10px] py-0 border border-edge rounded-[9px] outline-0 bg-[color-mix(in_srgb,var(--bg)_36%,var(--bg-elevated))] text-ink [font:inherit] text-ui select-text focus:border-[var(--text-secondary)]" aria-label={t('nav.chatName')}
+        <Input ref={input} className="chat-rename-input w-full h-[34px] mt-2 px-[10px] py-0 border border-edge rounded-[9px] outline-0 bg-[color-mix(in_srgb,var(--bg)_36%,var(--bg-elevated))] text-ink [font:inherit] text-ui select-text focus:border-[var(--text-secondary)]" aria-label={t('nav.chatName')}
           value={name} maxLength={conversationSchema.shape.title.maxLength ?? undefined} readOnly={saving}
           onChange={event => { setName(event.target.value); setStatus('editing') }} />
         {status === 'failed' && <p className="chat-rename-error m-0 mt-2 text-danger text-[13px]" role="alert">{t('nav.renameChatFailed')}</p>}

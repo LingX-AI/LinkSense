@@ -16,6 +16,8 @@ import { DesktopHandoffSettings } from './DesktopHandoffSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { ConnectionSettings } from './ConnectionSettings'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
+import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
 import { ComputerAccessSettings } from './ComputerAccess'
 import { WindowsSandboxSettings } from './WindowsSandboxSettings'
 import { LocalCapabilitySettings } from './LocalCapabilitySettings'
@@ -180,15 +182,15 @@ export function Settings({
               <div className="settings-row">
                 <label className="settings-copy" htmlFor="settings-default-agent">{t('models.defaultAgent')}</label>
                 <SettingsSelect id="settings-default-agent" value={localDefault ?? ''}
+                  placeholder={!localDefault ? t('models.noRuntime') : undefined}
                   disabled={providerChangesLocked || !agents.some(item => enabled[item.id] && item.available)}
-                  onChange={event => {
-                    const agent = agents.find(item => item.id === event.currentTarget.value && item.available)
+                  options={agents.filter(item => enabled[item.id] || item.id === localDefault).map(item => ({
+                    value: item.id, label: item.name, disabled: !item.available,
+                  }))}
+                  onChange={value => {
+                    const agent = agents.find(item => item.id === value && item.available)
                     if (agent && enabled[agent.id]) onChooseDefault(agent.id)
-                  }}>
-                  {!localDefault && <option value="" disabled>{t('models.noRuntime')}</option>}
-                  {agents.filter(item => enabled[item.id] || item.id === localDefault).map(item =>
-                    <option key={item.id} value={item.id} disabled={!item.available}>{item.name}</option>)}
-                </SettingsSelect>
+                  }} />
               </div>
               {agents.map(agent => {
                 const isEnabled = enabled[agent.id]
@@ -204,7 +206,7 @@ export function Settings({
                       <span className="settings-provider-name">
                         <strong>{agent.name}</strong>
                         {isEnabled && agent.available && localDefault === agent.id &&
-                          <span className="settings-badge">{t('models.defaultAgent')}</span>}
+                          <Badge variant="secondary" className="h-auto rounded-[5px] bg-[var(--ls-selection)] px-1.5 py-px text-xs font-medium leading-[18px] text-[var(--ls-primary)]">{t('models.defaultAgent')}</Badge>}
                       </span>
                       {agent.runtime?.version && <span>
                         {t(builtin ? 'runtimeSetup.builtin' : agent.runtime.source === 'managed' ? 'runtimeSetup.managed' : 'runtimeSetup.system',
@@ -233,16 +235,13 @@ export function Settings({
                       </div>}
                     </div>
                     {agent.available ? (
-                      <button type="button" role="switch"
-                        className={`settings-switch${isEnabled ? ' is-on' : ''}`}
+                      <Switch
                         aria-label={t(isEnabled ? 'settings.localProviders.disableProvider' : 'settings.localProviders.enableProvider',
                           { name: agent.name })}
-                        aria-checked={isEnabled}
+                        checked={isEnabled}
                         disabled={providerChangesLocked}
-                        onClick={() => onEnabledChange(agent.id, !isEnabled)}
-                      >
-                        <span className="settings-switch-knob" />
-                      </button>
+                        onCheckedChange={next => onEnabledChange(agent.id, next)}
+                      />
                     ) : builtin ? null : (
                       <button type="button" className="settings-action"
                         disabled={installed && scanning}

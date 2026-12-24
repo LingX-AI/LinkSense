@@ -1,14 +1,17 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckIcon, ChevronDownIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
+import { ChevronDownIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
 import type { ModelProviderModel as Model } from '../../shared/model-providers'
 import { SettingsSelect } from './SettingsSection'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   catalogRows, filterCatalog, manualModels, parseTokenLimit, updateSelection, withMetadata,
   type CatalogRow, type MetadataField,
 } from './providerCatalogSelection'
 import './providerModelCatalog.css'
 import { IconButton } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 interface Props {
   available: Model[]
@@ -104,16 +107,14 @@ export function ProviderModelCatalog({
           <span className="catalog-value">{display(field, model)}</span>
         ) : field === 'supportsImageInput' ? (
           <SettingsSelect name={field} aria-label={label} value={String(model[field] ?? '')}
-            onChange={event => {
-              const value = event.currentTarget.value
-              update(row, field, value === '' ? undefined : value === 'true')
-            }}>
-            <option value="">{t('providerCatalog.unknown')}</option>
-            <option value="true">{t('providerCatalog.yes')}</option>
-            <option value="false">{t('providerCatalog.no')}</option>
-          </SettingsSelect>
+            options={[
+              { value: '', label: t('providerCatalog.unknown') },
+              { value: 'true', label: t('providerCatalog.yes') },
+              { value: 'false', label: t('providerCatalog.no') },
+            ]}
+            onChange={value => update(row, field, value === '' ? undefined : value === 'true')} />
         ) : (
-          <input className="settings-text-input" type="text" name={field} inputMode="numeric"
+          <Input className="settings-text-input" type="text" name={field} inputMode="numeric"
             autoComplete="off" spellCheck={false} aria-label={label}
             aria-invalid={error !== undefined} aria-describedby={error !== undefined ? id + field : undefined}
             value={error ?? model[field] ?? ''} placeholder={t('providerCatalog.optional')}
@@ -174,7 +175,7 @@ export function ProviderModelCatalog({
       {allowManual && (
         <>
           <div className="catalog-manual">
-            <textarea id="provider-model" className="settings-text-input" rows={1} autoComplete="off"
+            <Textarea id="provider-model" className="settings-text-input min-h-0" rows={1} autoComplete="off"
               aria-label={t('modelProbe.modelId')} spellCheck={false} aria-invalid={manualError}
               aria-describedby={manualError || manual.trim() ? id + '-manual' : undefined}
               placeholder={t('providerCatalog.placeholder')} value={manual}
@@ -194,7 +195,7 @@ export function ProviderModelCatalog({
       {(rows.length > 1 || query) && (
         <label className="catalog-search">
           <SearchIcon size={15} aria-hidden="true" />
-          <input type="search" autoComplete="off" spellCheck={false} className="settings-text-input"
+          <Input type="search" autoComplete="off" spellCheck={false} className="settings-text-input"
             aria-label={t('providerCatalog.search')} placeholder={t('providerCatalog.search')}
             value={query} onChange={event => { event.stopPropagation(); search(event.currentTarget.value) }} />
         </label>
@@ -220,10 +221,9 @@ export function ProviderModelCatalog({
                 <div className="catalog-summary">
                   <label className="catalog-choice">
                     <span className="catalog-check">
-                      <input type="checkbox" className="catalog-select" checked={enabled}
+                      <Checkbox className="catalog-select size-4" checked={enabled}
                         aria-label={model.name === model.id ? model.id : model.name + ' · ' + model.id}
-                        onChange={() => select([model], !enabled)} />
-                      {enabled && <CheckIcon size={14} strokeWidth={2.5} aria-hidden="true" />}
+                        onCheckedChange={() => select([model], !enabled)} />
                     </span>
                     <span className="catalog-model">
                       <strong translate="no">{model.name}</strong>

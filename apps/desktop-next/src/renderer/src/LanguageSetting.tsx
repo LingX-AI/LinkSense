@@ -30,12 +30,11 @@ export function LanguageSetting() {
       aria-labelledby="settings-language-heading"
       aria-describedby="settings-language-heading-description"
       value={preference}
-      onChange={event => void change(event.currentTarget.value)}
-    >
-      <option value="system">{t('appearance.systemLanguage')}</option>
-      {desktopLocales.map(locale => (
-        <option key={locale} value={locale}>{languageNames[locale]}</option>
-      ))}
-    </SettingsSelect>
+      options={[
+        { value: 'system', label: t('appearance.systemLanguage') },
+        ...desktopLocales.map(locale => ({ value: locale, label: languageNames[locale] })),
+      ]}
+      onChange={value => void change(value)}
+    />
   )
 }

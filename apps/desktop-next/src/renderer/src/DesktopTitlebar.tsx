@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { useTranslation } from 'react-i18next'
 import { IconSidebarToggle } from './icons'
 import { IconButton } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 const isMac = navigator.platform.startsWith('Mac')
 
@@ -172,7 +173,8 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
         role={pageHeading ? 'heading' : undefined} aria-level={pageHeading ? 1 : undefined}>
         {editing ? (
           <span className="main-title-edit flex min-w-0 max-w-full items-center">
-            <input
+            <Input
+              bare
               ref={input}
               className="main-title-input w-auto min-w-[1ch] max-w-full h-auto p-0 border-0 rounded-none outline-0 appearance-none bg-transparent shadow-none text-inherit caret-[var(--text)] [font:inherit] [field-sizing:content]"
               aria-label={t('nav.chatName')}

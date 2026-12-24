@@ -3,6 +3,7 @@ import { GitBranch, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import type { RewindMode, RewindTurnOption } from './rewindPlan'
 
 interface Props {
@@ -70,7 +71,7 @@ export function RewindDialog({
 
           <div>
             <div className="mb-2 text-[12px] font-medium text-subtle">{t('rewind.pickTurn')}</div>
-            <div className="flex max-h-[26vh] flex-col gap-1.5 overflow-y-auto rounded-[12px] border border-edge bg-canvas p-2">
+            <RadioGroup name="rewind-target" value={selected?.messageId} onValueChange={next => setTargetId(String(next))} className="max-h-[26vh] flex-col gap-1.5 overflow-y-auto rounded-[12px] border border-edge bg-canvas p-2" aria-label={t('rewind.pickTurn')}>
               {options.map(option => {
                 const active = option.messageId === selected?.messageId
                 return (
@@ -80,13 +81,7 @@ export function RewindDialog({
                       active ? 'border-brand bg-[color-mix(in_srgb,var(--brand)_9%,transparent)]' : 'border-transparent bg-transparent hover:bg-hover'
                     }`}
                   >
-                    <input
-                      type="radio"
-                      name="rewind-target"
-                      className="mt-0.5 flex-none accent-[var(--brand)]"
-                      checked={active}
-                      onChange={() => setTargetId(option.messageId)}
-                    />
+                    <RadioGroupItem value={option.messageId} className="mt-0.5" />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2 text-[11px] text-subtle">
                         <span className="tabular-nums">#{option.userIndex}</span>
@@ -101,10 +96,10 @@ export function RewindDialog({
                   </label>
                 )
               })}
-            </div>
+            </RadioGroup>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <RadioGroup name="rewind-mode" value={mode} onValueChange={next => setMode(next as RewindMode)} className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label={t('rewind.title')}>
             {([
               ['before', t('rewind.modeBefore'), t('rewind.modeBeforeDesc')],
               ['after', t('rewind.modeAfter'), t('rewind.modeAfterDesc')],
@@ -117,13 +112,7 @@ export function RewindDialog({
                     active ? 'border-brand bg-[color-mix(in_srgb,var(--brand)_7%,transparent)]' : 'border-edge bg-canvas hover:bg-hover'
                   }`}
                 >
-                  <input
-                    type="radio"
-                    name="rewind-mode"
-                    className="mt-1 flex-none accent-[var(--brand)]"
-                    checked={active}
-                    onChange={() => setMode(value)}
-                  />
+                  <RadioGroupItem value={value} className="mt-1" />
                   <span className="min-w-0">
                     <span className="block text-[13px] font-medium text-ink">{label}</span>
                     <span className="mt-0.5 block text-[12px] leading-5 text-muted">{description}</span>
@@ -131,7 +120,7 @@ export function RewindDialog({
                 </label>
               )
             })}
-          </div>
+          </RadioGroup>
 
           {mode === 'before' && (
             <div className="rounded-[10px] border border-edge bg-canvas px-3 py-2 text-[12px] leading-5 text-muted" role="status">

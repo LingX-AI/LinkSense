@@ -23,6 +23,11 @@ import {
   type FormValue,
 } from './cloudFormPresentation'
 import './decisionCards.css'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Textarea } from '@/components/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const OTHER = '__other__'
 
@@ -165,50 +170,36 @@ function QuestionInputCard({
                 {question.question}
               </legend>
               {options.length > 0 && (
-                <div className={CHOICE_LIST_CLASS}>
-                  {options.map((option, index) => (
-                    <label key={`${option.label}:${index}`} className={CHOICE_CLASS}>
-                      <input
-                        type="radio"
-                        name={`${request.id}:${question.id}`}
-                        value={String(index)}
-                        checked={selected === String(index)}
-                        onChange={() =>
-                          setSelections(current => ({
-                            ...current,
-                            [question.id]: String(index),
-                          }))
-                        }
-                      />
-                      <span className="min-w-0 grid gap-0.5">
-                        <strong className="text-[12.5px] font-[540]">{option.label}</strong>
-                        {option.description && <small className="text-subtle text-[11px] leading-[1.4]">{option.description}</small>}
-                      </span>
-                    </label>
-                  ))}
-                  {question.is_other && (
-                    <label className={CHOICE_CLASS}>
-                      <input
-                        type="radio"
-                        name={`${request.id}:${question.id}`}
-                        value={OTHER}
-                        checked={selected === OTHER}
-                        onChange={() =>
-                          setSelections(current => ({
-                            ...current,
-                            [question.id]: OTHER,
-                          }))
-                        }
-                      />
-                      <span className="min-w-0 grid gap-0.5">
-                        <strong className="text-[12.5px] font-[540]">{t('cloudAttention.question.other')}</strong>
-                      </span>
-                    </label>
-                  )}
-                </div>
+                <>
+                  <RadioGroup
+                    name={`${request.id}:${question.id}`}
+                    value={selected}
+                    disabled={disabled}
+                    onValueChange={next => setSelections(current => ({ ...current, [question.id]: next }))}
+                    className="gap-[5px]"
+                  >
+                    {options.map((option, index) => (
+                      <label key={`${option.label}:${index}`} className={CHOICE_CLASS}>
+                        <RadioGroupItem value={String(index)} disabled={disabled} className="mt-0.5" />
+                        <span className="min-w-0 grid gap-0.5">
+                          <strong className="text-[12.5px] font-[540]">{option.label}</strong>
+                          {option.description && <small className="text-subtle text-[11px] leading-[1.4]">{option.description}</small>}
+                        </span>
+                      </label>
+                    ))}
+                    {question.is_other && (
+                      <label className={CHOICE_CLASS}>
+                        <RadioGroupItem value={OTHER} disabled={disabled} className="mt-0.5" />
+                        <span className="min-w-0 grid gap-0.5">
+                          <strong className="text-[12.5px] font-[540]">{t('cloudAttention.question.other')}</strong>
+                        </span>
+                      </label>
+                    )}
+                  </RadioGroup>
+                </>
               )}
               {(options.length === 0 || selected === OTHER) && (
-                <input
+                <Input
                   className={FORM_INPUT_CLASS}
                   type={question.is_secret ? 'password' : 'text'}
                   maxLength={4_000}
@@ -355,27 +346,44 @@ function StructuredInputCard({
                 </label>
               )}
               {field.description && <small id={`${id}-description`}>{field.description}</small>}
-              {field.type === 'array' || radio ? (
-                <div
-                  className={radio ? CHOICE_LIST_CLASS : CHECKBOX_LIST_CLASS}
-                  role={radio ? 'radiogroup' : 'group'}
+              {radio ? (
+                <RadioGroup
+                  name={fieldId}
+                  value={typeof value === 'string' ? value : ''}
+                  onValueChange={next => setValue(next)}
+                  disabled={disabled}
                   aria-labelledby={`${id}-label`}
                   aria-describedby={describedBy}
-                  aria-required={radio ? input.required : undefined}
-                  aria-invalid={input['aria-invalid']}
+                  aria-required={input.required}
+                  className={CHOICE_LIST_CLASS}
                 >
                   {options.map(option => (
-                    <label key={option.value} className={radio ? CHOICE_CLASS : CHECKBOX_LIST_ITEM_CLASS}>
-                      <input
-                        type={radio ? 'radio' : 'checkbox'}
+                    <label key={option.value} className={CHOICE_CLASS}>
+                      <RadioGroupItem value={option.value} disabled={disabled} className="mt-0.5" />
+                      <span className="min-w-0 grid gap-0.5">
+                        <strong className="text-[12.5px] font-[540]">{option.label}</strong>
+                        {option.description && <small className="text-subtle text-[11px] leading-[1.4]">{option.description}</small>}
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
+              ) : field.type === 'array' ? (
+                <div
+                  className={CHECKBOX_LIST_CLASS}
+                  role="group"
+                  aria-labelledby={`${id}-label`}
+                  aria-describedby={describedBy}
+                >
+                  {options.map(option => (
+                    <label key={option.value} className={CHECKBOX_LIST_ITEM_CLASS}>
+                      <Checkbox
                         name={fieldId}
                         value={option.value}
-                        checked={radio ? value === option.value : Array.isArray(value) && value.includes(option.value)}
+                        checked={Array.isArray(value) && value.includes(option.value)}
                         disabled={disabled}
-                        onChange={event => {
-                          if (radio) return setValue(option.value)
+                        onCheckedChange={next => {
                           const current = Array.isArray(value) ? value : []
-                          setValue(event.currentTarget.checked
+                          setValue(next
                             ? [...current, option.value]
                             : current.filter(item => item !== option.value))
                         }}
@@ -388,32 +396,42 @@ function StructuredInputCard({
                   ))}
                 </div>
               ) : options.length > 0 ? (
-                <select
-                  {...input}
-                  className={FORM_INPUT_CLASS}
+                <Select
                   value={typeof value === 'string' ? value : ''}
-                  onChange={event => setValue(event.currentTarget.value)}
+                  items={[
+                    { value: '', label: t('cloudAttention.form.choose') },
+                    ...options.map(option => ({ value: option.value, label: option.label })),
+                  ]}
+                  onValueChange={next => setValue(next ?? '')}
+                  disabled={disabled}
+                  name={fieldId}
                 >
-                  <option value="">{t('cloudAttention.form.choose')}</option>
-                  {options.map(option => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id={id} aria-label={label} aria-invalid={input['aria-invalid']} className={`${FORM_INPUT_CLASS} h-auto`}>
+                    <SelectValue placeholder={t('cloudAttention.form.choose')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">{t('cloudAttention.form.choose')}</SelectItem>
+                    {options.map(option => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : field.type === 'boolean' ? (
                 <label className={CHECKBOX_CLASS}>
-                  <input
-                    {...input}
-                    type="checkbox"
-                    required={false}
+                  <Checkbox
+                    id={id}
+                    name={fieldId}
                     checked={value === true}
-                    onChange={event => setValue(event.currentTarget.checked)}
+                    disabled={disabled}
+                    onCheckedChange={next => setValue(next)}
+                    className="mt-0.5"
                   />
                   <span>{label}</span>
                 </label>
               ) : field.type === 'number' || field.type === 'integer' ? (
-                <input
+                <Input
                   {...input}
                   className={FORM_INPUT_CLASS}
                   type="number"
@@ -425,14 +443,14 @@ function StructuredInputCard({
                   onChange={event => setValue(event.currentTarget.value)}
                 />
               ) : hint?.control === 'textarea' || ('maxLength' in field && (field.maxLength ?? 0) > 500) ? (
-                <textarea
+                <Textarea
                   {...text}
                   className={`${FORM_INPUT_CLASS} cloud-form-textarea resize-y leading-[1.45]`}
                   rows={4}
                   onChange={event => setValue(event.currentTarget.value)}
                 />
               ) : (
-                <input
+                <Input
                   {...text}
                   className={FORM_INPUT_CLASS}
                   type={('format' in field && field.format === 'email') ? 'email'
@@ -531,7 +549,7 @@ export function CloudPlanReviewCard({
         </div>
       )}
       {revising && (
-        <textarea
+        <Textarea
           className={`${FORM_INPUT_CLASS} cloud-form-textarea resize-y leading-[1.45]`}
           rows={3}
           disabled={disabled}

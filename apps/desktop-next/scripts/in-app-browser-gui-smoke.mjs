@@ -163,7 +163,7 @@ try {
     'The existing browser page should be reattached without reloading')
 
   await page.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click()
-  const shortcutsDialog = page.locator('dialog.shortcut-sheet[open]')
+  const shortcutsDialog = page.locator('[data-slot="dialog-content"].shortcut-sheet')
   await shortcutsDialog.waitFor()
   for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -193,7 +193,7 @@ try {
   await agentMenu.waitFor()
 
   await agentMenu.locator('.popover-item').filter({ hasText: 'Claude' }).click()
-  const setupDialog = page.locator('dialog.runtime-setup[open]')
+  const setupDialog = page.locator('[data-slot="dialog-content"].runtime-setup')
   await setupDialog.waitFor()
   for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {
     await new Promise(resolve => setTimeout(resolve, 50))

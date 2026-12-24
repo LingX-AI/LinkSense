@@ -10,12 +10,15 @@ import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 import { PERMISSION_ACTIONS_CLASS, PERMISSION_CLASS, PERMISSION_HEAD_CLASS, PERMISSION_TITLE_CLASS } from './permissionClasses'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Input } from '@/components/ui/input'
 
 
 const ELICITATION_FIELDS_CLASS = 'elicitation-fields flex flex-col gap-2 my-0.5'
 const ELICITATION_FIELD_CLASS = 'elicitation-field flex flex-col gap-[5px] min-w-0 p-0 border-0 [&_legend]:mb-[5px] [&_legend]:text-ink [&_legend]:text-[13px] [&_legend]:font-semibold'
 const ELICITATION_DESCRIPTION_CLASS = 'elicitation-description text-muted text-[12.5px] leading-[1.45]'
-const ELICITATION_CHOICE_CLASS = 'elicitation-choice flex items-start gap-2 py-2 px-2.5 border border-edge rounded-[var(--r-sm)] cursor-pointer hover:bg-hover [&_input]:mt-0.5 [&_span]:flex [&_span]:flex-col [&_span]:gap-0.5 [&_span]:text-[13px] [&_small]:text-muted [&_small]:text-[12px] [&_small]:font-normal'
+const ELICITATION_CHOICE_CLASS = 'elicitation-choice flex items-start gap-2 py-2 px-2.5 border border-edge rounded-[var(--r-sm)] cursor-pointer hover:bg-hover [&_[data-slot=checkbox]]:mt-0.5 [&_[data-slot=radio]]:mt-0.5 [&_span]:flex [&_span]:flex-col [&_span]:gap-0.5 [&_span]:text-[13px] [&_small]:text-muted [&_small]:text-[12px] [&_small]:font-normal'
 const ELICITATION_INPUT_CLASS = 'elicitation-input min-h-[34px] py-[7px] px-2.5 border border-[var(--border-strong)] rounded-[var(--r-sm)] bg-canvas text-ink font-[inherit] focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--text-secondary)]'
 const ELICITATION_URL_CLASS = 'elicitation-url-host self-start py-[5px] px-2 rounded-[var(--r-sm)] bg-[var(--bg-subtle)] text-muted font-[var(--mono)] text-[12px] break-all'
 
@@ -221,34 +224,33 @@ export function ElicitationCard({
               {field.required && <span aria-label={t('permission.question.required')}> *</span>}
             </legend>
             {field.description && <div className={ELICITATION_DESCRIPTION_CLASS}>{field.description}</div>}
-            {field.kind === 'single-select' &&
-              field.choices.map((choice) => (
-                <label key={String(choice.value)} className={ELICITATION_CHOICE_CLASS}>
-                  <input
-                    type="radio"
-                    name={field.key}
-                    checked={values[field.key] === choice.value}
-                    onChange={() => setValue(field.key, choice.value)}
-                  />
-                  <span>
-                    <strong>{choice.label}</strong>
-                    {choice.description && <small>{choice.description}</small>}
-                  </span>
-                </label>
-              ))}
+            {field.kind === 'single-select' && (
+              <RadioGroup name={field.key} value={values[field.key] as string | undefined} disabled={pending}
+                onValueChange={next => setValue(field.key, next)} className="gap-1.5">
+                {field.choices.map((choice) => (
+                  <label key={String(choice.value)} className={ELICITATION_CHOICE_CLASS}>
+                    <RadioGroupItem value={choice.value} disabled={pending} />
+                    <span>
+                      <strong>{choice.label}</strong>
+                      {choice.description && <small>{choice.description}</small>}
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+            )}
             {field.kind === 'multi-select' &&
               field.choices.map((choice) => {
                 const current = Array.isArray(values[field.key]) ? (values[field.key] as string[]) : []
                 const value = String(choice.value)
                 return (
                   <label key={value} className={ELICITATION_CHOICE_CLASS}>
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      disabled={pending}
                       checked={current.includes(value)}
-                      onChange={(event) =>
+                      onCheckedChange={(next) =>
                         setValue(
                           field.key,
-                          event.target.checked
+                          next
                             ? [...current, value]
                             : current.filter((item) => item !== value),
                         )
@@ -262,33 +264,28 @@ export function ElicitationCard({
                 )
               })}
             {field.kind === 'boolean' && field.required && (
-              <div className="elicitation-boolean">
+              <RadioGroup name={field.key} value={typeof values[field.key] === 'boolean' ? String(values[field.key]) : undefined} disabled={pending}
+                onValueChange={next => setValue(field.key, next === 'true')} className="elicitation-boolean">
                 {[true, false].map(answer => (
                   <label className={ELICITATION_CHOICE_CLASS} key={String(answer)}>
-                    <input
-                      type="radio"
-                      name={field.key}
-                      value={String(answer)}
-                      checked={values[field.key] === answer}
-                      onChange={() => setValue(field.key, answer)}
-                    />
+                    <RadioGroupItem value={String(answer)} disabled={pending} />
                     <span>{t(answer ? 'permission.question.yes' : 'decisionForm.no')}</span>
                   </label>
                 ))}
-              </div>
+              </RadioGroup>
             )}
             {field.kind === 'boolean' && !field.required && (
               <label className={ELICITATION_CHOICE_CLASS}>
-                <input
-                  type="checkbox"
+                <Checkbox
+                  disabled={pending}
                   checked={values[field.key] === true}
-                  onChange={(event) => setValue(field.key, event.target.checked)}
+                  onCheckedChange={(next) => setValue(field.key, next)}
                 />
                 <span>{t('permission.question.yes')}</span>
               </label>
             )}
             {field.kind === 'text' && (
-              <input
+              <Input
                 className={ELICITATION_INPUT_CLASS}
                 aria-label={field.label}
                 value={
@@ -299,7 +296,7 @@ export function ElicitationCard({
               />
             )}
             {field.kind === 'number' && (
-              <input
+              <Input
                 className={ELICITATION_INPUT_CLASS}
                 aria-label={field.label}
                 type="number"

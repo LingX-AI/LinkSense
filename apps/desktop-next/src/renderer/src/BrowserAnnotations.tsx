@@ -6,6 +6,8 @@ import { browserAnnotationNoteLimit } from '../../shared/in-app-browser'
 import { useBrowserAnnotationPageInfo } from './browserAnnotationBridge'
 import './browserAnnotations.css'
 import { IconButton } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Textarea } from '@/components/ui/textarea'
 
 export function BrowserAnnotations({
   annotations, onUpdateNote, onRemove, onSetIncluded,
@@ -22,10 +24,9 @@ export function BrowserAnnotations({
   return (
     <div className="browser-annotations" aria-label={t('browserAnnotations.title')}>
       <label className="browser-annotation-page-info">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={includePageInfo}
-          onChange={event => setIncludePageInfo(event.currentTarget.checked)}
+          onCheckedChange={next => setIncludePageInfo(next)}
         />
         <span>{t('browserAnnotations.includePageInfo')}</span>
       </label>
@@ -56,15 +57,15 @@ export function BrowserAnnotations({
             {open && (
               <div className="browser-annotation-card">
                 <label className="browser-annotation-include">
-                  <input type="checkbox" checked={annotation.included !== false}
-                    onChange={event => onSetIncluded(annotation.id, event.currentTarget.checked)} />
+                  <Checkbox checked={annotation.included !== false}
+                    onCheckedChange={next => onSetIncluded(annotation.id, next)} />
                   <span>{t('browserAnnotations.included')}</span>
                 </label>
                 {screenshot && <img className="browser-annotation-preview" src={screenshot}
                   alt={t('browserAnnotations.screenshot', { number: annotation.number })} />}
                 <label className="browser-annotation-note-label">
                   <span>{t('browserAnnotations.note')}</span>
-                  <textarea rows={2} maxLength={browserAnnotationNoteLimit} value={annotation.note}
+                  <Textarea rows={2} maxLength={browserAnnotationNoteLimit} value={annotation.note}
                     placeholder={t('browserAnnotations.notePlaceholder')}
                     onChange={event => onUpdateNote(annotation.id, event.currentTarget.value)} />
                 </label>

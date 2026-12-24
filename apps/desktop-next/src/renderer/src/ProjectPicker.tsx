@@ -2,6 +2,8 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Separator } from '@/components/ui/separator'
+import { Input } from '@/components/ui/input'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
 import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
 
@@ -81,7 +83,8 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
               {projects.length > 0 && (
                 <label className={PROJECT_SEARCH_CLASS}>
                   <Search size={16} />
-                  <input
+                  <Input
+                    bare
                     ref={searchRef}
                     type="search"
                     className={PROJECT_SEARCH_INPUT_CLASS}
@@ -140,7 +143,7 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                 )}
               </div>
 
-              <div className={PROJECT_SEPARATOR_CLASS} />
+              <Separator className={PROJECT_SEPARATOR_CLASS} />
               <button
                 type="button"
                 aria-pressed={selectedId === null}

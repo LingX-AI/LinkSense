@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { maxWorkbookBytes, type PreviewData } from '../../shared/spreadsheet'
 import { spreadsheetColumn } from './filePreviewPresentation'
@@ -6,6 +6,7 @@ import { IconChevronRight } from './icons'
 import type { SpreadsheetInput, SpreadsheetSheet } from './spreadsheetData'
 import './spreadsheetPreview.css'
 import { IconButton } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 interface Props extends PreviewData {
   name: string
@@ -76,24 +77,12 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
     setActive(index)
     setStart(0)
   }
-  const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
-    let next: number
-    switch (event.key) {
-      case 'Home': next = 0; break
-      case 'End': next = sheets.length - 1; break
-      case 'ArrowLeft': next = (active + sheets.length - 1) % sheets.length; break
-      case 'ArrowRight': next = (active + 1) % sheets.length; break
-      default: return
-    }
-    event.preventDefault()
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
-    choose(next)
-  }
-
   return (
-    <div className="workbench-content spreadsheet-preview flex-1 min-h-0 overflow-auto">
-      <div
+    <Tabs value={String(active)} onValueChange={value => choose(Number(value))}
+      className="workbench-content spreadsheet-preview flex-1 min-h-0 overflow-hidden">
+      <TabsContent
         key={sheet.name + '/' + start}
+        value={String(active)}
         className="spreadsheet-scroll"
         tabIndex={0}
         id={id + '-grid'}
@@ -122,7 +111,7 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
                 })}
               </tbody>
             </table>}
-      </div>
+      </TabsContent>
       {(sheet.name || sheet.limited || sheet.rows.length > pageSize) && (
         <div className="spreadsheet-footer">
           {sheet.name && <span>{t('spreadsheet.values')}</span>}
@@ -139,15 +128,12 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
         </div>
       )}
       {sheet.name && (
-        <div className="spreadsheet-tabs" role="tablist" aria-label={t('spreadsheet.sheets')} onKeyDown={navigate}>
+        <TabsList className="spreadsheet-tabs relative" aria-label={t('spreadsheet.sheets')}>
           {sheets.map((item, index) => (
-            <button type="button" key={item.name} role="tab" aria-selected={active === index}
-              tabIndex={active === index ? 0 : -1} aria-controls={id + '-grid'} onClick={() => choose(index)}>
-              {item.name}
-            </button>
+            <TabsTrigger key={item.name} value={String(index)}>{item.name}</TabsTrigger>
           ))}
-        </div>
+        </TabsList>
       )}
-    </div>
+    </Tabs>
   )
 })

@@ -17,6 +17,7 @@ test('tool disclosures show public commands and literal outputs while hiding pri
   })
   await build({
     configFile: false, logLevel: 'error',
+    resolve: { alias: { '@': join(import.meta.dirname, '../src/renderer/src') } },
     plugins: [react()],
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {

@@ -71,7 +71,7 @@
   user-select: none;
 }
 .attention-center-category.is-enabled { border-color: color-mix(in srgb, var(--brand) 35%, var(--desktop-divider)); color: var(--text); }
-.attention-center-category input { margin: 0; accent-color: var(--brand); }
+.attention-center-category [data-slot="checkbox"] { margin: 0; }
 .attention-center-list {
   flex: 1;
   min-height: 180px;

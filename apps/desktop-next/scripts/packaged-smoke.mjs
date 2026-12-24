@@ -192,7 +192,7 @@ try {
   assert.ok(await page.locator('.composer-area .send').isDisabled())
   await page.locator('.task-agent-picker > button').click()
   await page.locator('[data-trigger=task-agent-picker] [role^=menuitem]').filter({ hasText: 'Codex' }).click()
-  const setup = page.locator('dialog.runtime-setup[open]')
+  const setup = page.locator('[data-slot="dialog-content"].runtime-setup')
   await setup.waitFor()
   await page.keyboard.press('Escape')
   await setup.waitFor({ state: 'hidden' })

@@ -87,12 +87,15 @@
   background: var(--preview-chrome);
 }
 
+.spreadsheet-tabs [data-slot="tabs-indicator"] { display: none; }
+
 .spreadsheet-tabs button {
   flex: none;
   max-width: 184px;
   padding: 6px 10px;
   overflow: hidden;
   border-radius: 7px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

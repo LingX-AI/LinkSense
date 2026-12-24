@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import '../src/renderer/src/styles.css'
+import '../src/renderer/src/tailwind.css'
 import '../src/renderer/src/i18n'
 import { DesktopTitlebar } from '../src/renderer/src/DesktopTitlebar'
 import { CloudComposer } from '../src/renderer/src/CloudComposer'

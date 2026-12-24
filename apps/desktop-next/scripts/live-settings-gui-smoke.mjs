@@ -114,8 +114,12 @@ try {
   await sidebar.getByRole('button', { name: 'Open settings', exact: true }).click()
   await page.getByRole('button', { name: 'General', exact: true }).click()
   const preference = page.getByLabel('Follow-ups during a run')
-  assert.equal(await preference.inputValue(), 'steer')
-  await preference.selectOption('queue')
+  const choosePreference = async label => {
+    await preference.click()
+    await page.getByRole('option', { name: label, exact: true }).click()
+  }
+  assert.equal((await preference.innerText()).trim(), 'Guide the current turn')
+  await choosePreference('Queue for the next turn')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'queue')
   await page.getByRole('button', { name: 'Back to app', exact: true }).click()
   await page.keyboard.press('ControlOrMeta+k')
@@ -642,8 +646,8 @@ try {
 
   await sidebar.getByRole('button', { name: 'Open settings', exact: true }).click()
   await page.getByRole('button', { name: 'General', exact: true }).click()
-  assert.equal(await preference.inputValue(), 'queue')
-  await preference.selectOption('steer')
+  assert.equal((await preference.innerText()).trim(), 'Queue for the next turn')
+  await choosePreference('Guide the current turn')
   await page.waitForFunction(() => localStorage.getItem('linksense.running-message-action') === 'steer')
   await page.getByRole('button', { name: 'Back to app', exact: true }).click()
   const callsBeforeCommands = calls.length

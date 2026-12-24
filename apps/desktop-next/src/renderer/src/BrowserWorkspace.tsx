@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { Input } from '@/components/ui/input'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, MousePointer2, Plus, RotateCw, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -501,7 +502,7 @@ function BrowserAddress({ active, focus, onNavigate }: {
       onNavigate(url)
     }}>
       <Globe size={14} aria-hidden="true" />
-      <input ref={input} type="text" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} dir="ltr"
+      <Input bare ref={input} type="text" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} dir="ltr"
         maxLength={desktopBrowserUrlLimit} aria-label={t('inAppBrowser.address')} aria-invalid={invalid || undefined}
         aria-describedby={invalid ? id : undefined} placeholder="example.com" value={value}
         onChange={event => setDraft({ id: active.id, value: event.currentTarget.value })}

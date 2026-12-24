@@ -8,6 +8,7 @@ import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, setF
 import { composerShortcut } from './useComposer'
 import './changeReview.css'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Textarea } from '@/components/ui/textarea'
 import { Button, IconButton } from '@/components/ui/button'
 
 const operations = { add: FilePlus2, delete: FileMinus2, rename: FileSymlink, update: FileDiff, write: FileDiff }
@@ -364,7 +365,7 @@ function DiffCommentEditor({ target, saved, onCancel, onSave }: {
         <label htmlFor={id}>{t('changeReview.commentLine', { line: diffLineLabel(target, t) })}</label>
         <bdi>{target.file}</bdi>
       </div>
-      <textarea id={id} ref={input} rows={2} required maxLength={feedbackLimit} value={feedback}
+      <Textarea id={id} ref={input} rows={2} required maxLength={feedbackLimit} value={feedback}
         onChange={event => setFeedback(event.currentTarget.value)}
         onKeyDown={event => {
           if (composerShortcut(event.nativeEvent) !== 'Enter') return

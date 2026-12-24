@@ -8,6 +8,7 @@ import {
 import { quoteLimit, quoteNoteLimit, type DraftQuote } from './promptQuotes'
 import './messageSelection.css'
 import { IconButton } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 export type SideChatSource = { messageId: string; text: string }
 type SelectionAnchor = SideChatSource & {
@@ -45,7 +46,7 @@ function QuoteForm({ text, initialNote = '', onAdd }: {
       onAdd(note.trim())
     }}>
       <blockquote dir="auto">{text}</blockquote>
-      <input autoFocus type="text" placeholder={t('conversationActions.note')} aria-label={t('conversationActions.note')}
+      <Input bare autoFocus type="text" placeholder={t('conversationActions.note')} aria-label={t('conversationActions.note')}
         value={note} maxLength={quoteNoteLimit} onChange={event => setNote(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return

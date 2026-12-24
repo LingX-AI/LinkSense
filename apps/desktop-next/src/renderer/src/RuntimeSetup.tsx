@@ -4,6 +4,7 @@ import { Download, ExternalLink, MonitorCheck, RefreshCw } from 'lucide-react'
 import { localRuntimeCdn, localRuntimeVersions, type RuntimeFailure } from '../../shared/local-agents'
 import type { Agent } from '../../shared/protocol'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Progress, ProgressIndicator, ProgressTrack } from '@/components/ui/progress'
 
 interface Props {
   agent: Agent
@@ -86,7 +87,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
           <bdi>{localRuntimeCdn && 'LinkSense CDN · '}{source}</bdi>
           <span role="status">{busy ? percent === 100 ? t('runtimeSetup.verifying') : percent + '%' : size}</span>
         </div>
-        {busy && <progress aria-labelledby={title} value={percent} max={100} />}
+        {busy && <Progress aria-labelledby={title} value={percent} max={100} className="w-full"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
       </>}
       {failure && <p role="alert">{t(`runtimeSetup.${failure}`)}</p>}
       <footer>

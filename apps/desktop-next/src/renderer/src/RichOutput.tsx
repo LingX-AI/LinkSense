@@ -11,6 +11,10 @@ import type { ArtifactPreview } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import { cloudFileReference } from './cloudFileTabs'
 import { useOnceInView } from './useOnceInView'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 export interface RichOutputContextValue {
   files: readonly LinkSenseCloudFile[]
@@ -120,7 +124,7 @@ function Checklist({ props }: { props: RichOutputProps<'Checklist'> }) {
         {props.items.map(item => (
           <li key={item.id}>
             <label className="flex items-start gap-[9px] py-[9px] px-2.5 border border-edge rounded-[9px] cursor-pointer">
-              <input type="checkbox" />
+              <Checkbox />
               <span className="grid gap-[3px] min-w-0">
                 <strong>{item.label}</strong>
                 {item.detail && <small className="text-muted whitespace-pre-wrap">{item.detail}</small>}
@@ -163,20 +167,14 @@ function Comparison({ props }: { props: RichOutputProps<'Comparison'> }) {
   return (
     <section className={RICH_SECTION_CLASS} aria-label={props.title}>
       <h3 className={RICH_HEADING_CLASS}>{props.title}</h3>
-      <div className="rich-output-options flex flex-wrap gap-1.5" role="radiogroup" aria-label={props.title}>
+      <RadioGroup name={`rich-comparison-${props.title}`} value={selected.id} onValueChange={next => setSelectedId(String(next))} aria-label={props.title} className="rich-output-options flex-row flex-wrap gap-1.5">
         {props.options.map(option => (
           <label key={option.id} className={`inline-flex items-center gap-[7px] py-2 px-2.5 border border-edge rounded-[9px] cursor-pointer${option.id === selected.id ? ' is-selected' : ''}`}>
-            <input
-              type="radio"
-              name={`rich-comparison-${props.title}`}
-              value={option.id}
-              checked={option.id === selected.id}
-              onChange={() => setSelectedId(option.id)}
-            />
+            <RadioGroupItem value={option.id} />
             <span>{option.title}</span>
           </label>
         ))}
-      </div>
+      </RadioGroup>
       <div className="rich-output-comparison p-3 rounded-[10px] bg-hover">
         <RichText>{selected.description}</RichText>
         <div className="rich-output-comparison-columns grid grid-cols-2 gap-3.5 max-[680px]:grid-cols-1">
@@ -216,7 +214,7 @@ function DataTable({ props, compact = false }: { props: RichOutputProps<'DataTab
   }) : filtered
   return (
     <div className={`rich-output-table-wrap min-w-0 grid gap-[7px]${compact ? ' is-compact' : ''}`}>
-      {props.filterable && !compact && <input className="rich-output-filter w-[min(100%,280px)] border border-edge rounded-[7px] py-[7px] px-[9px] bg-[var(--surface)] text-ink" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('richOutput.filter', { title: props.title })} aria-label={t('richOutput.filter', { title: props.title })} />}
+      {props.filterable && !compact && <Input className="rich-output-filter w-[min(100%,280px)] border border-edge rounded-[7px] py-[7px] px-[9px] bg-[var(--surface)] text-ink" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('richOutput.filter', { title: props.title })} aria-label={t('richOutput.filter', { title: props.title })} />}
       {props.filterable && !compact && <p className={RICH_HINT_CLASS} role="status">{t('richOutput.rowCount', { shown: filtered.length, total: props.rows.length })}</p>}
       <div className="rich-output-table-scroll max-w-full overflow-auto border border-edge rounded-[9px]" role="region" aria-label={props.title} tabIndex={0}>
         <table className="rich-output-table w-full min-w-[420px] border-collapse text-[12px] [&_th,&_td]:py-2 [&_th,&_td]:px-2.5 [&_th,&_td]:border-b [&_th,&_td]:border-divider [&_th,&_td]:text-left [&_th,&_td]:align-top [&_th,&_td]:[overflow-wrap:anywhere] [&_th]:bg-hover [&_th]:font-semibold [&_th_button]:border-0 [&_th_button]:p-0 [&_th_button]:bg-transparent [&_th_button]:text-inherit [&_th_button]:font-inherit [&_th_button]:cursor-pointer [&_tr:last-child_td]:border-b-0">
@@ -354,7 +352,7 @@ function RenderElement({ output, id }: { output: RichOutput; id: string }) {
 function RichTabs({ props, children }: { props: RichOutputProps<'Tabs'>; children: ReactNode[] }) {
   const [active, setActive] = useState(props.tabs[0]?.id ?? '')
   const index = props.tabs.findIndex(tab => tab.id === active)
-  return <section className={RICH_SECTION_CLASS} aria-label={props.title}><h3 className={RICH_HEADING_CLASS}>{props.title}</h3><div className="rich-output-tabs flex gap-1 overflow-x-auto" role="tablist">{props.tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === active} onClick={() => setActive(tab.id)} className={RICH_BUTTON_CLASS}>{tab.label}</button>)}</div><div role="tabpanel">{children[index] ?? null}</div></section>
+  return <section className={RICH_SECTION_CLASS} aria-label={props.title}><h3 className={RICH_HEADING_CLASS}>{props.title}</h3><Tabs value={active} onValueChange={next => setActive(String(next))} className="gap-2"><TabsList className="rich-output-tabs relative flex w-full gap-1 overflow-x-auto [&>[data-slot=tabs-indicator]]:hidden">{props.tabs.map(tab => <TabsTrigger key={tab.id} value={tab.id} className={RICH_BUTTON_CLASS}>{tab.label}</TabsTrigger>)}</TabsList><TabsContent value={active} className="mt-0">{children[index] ?? null}</TabsContent></Tabs></section>
 }
 
 function useRichOutputContext() {

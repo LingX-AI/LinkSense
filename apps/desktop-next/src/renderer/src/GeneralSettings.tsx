@@ -8,6 +8,7 @@ import {
 } from '../../shared/notification-preferences'
 import { LanguageSetting } from './LanguageSetting'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
+import { Switch } from '@/components/ui/switch'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { runningMessageActions } from './useComposer'
 
@@ -117,15 +118,12 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
               <strong id="settings-next-step-suggestions">{t('nextStepSuggestions.title')}</strong>
               <span id="settings-next-step-suggestions-description">{t('nextStepSuggestions.description')}</span>
             </div>
-            <button
-              type="button"
-              role="switch"
-              className="settings-switch"
-              aria-checked={nextStepSuggestionsEnabled}
+            <Switch
+              checked={nextStepSuggestionsEnabled}
               aria-labelledby="settings-next-step-suggestions"
               aria-describedby="settings-next-step-suggestions-description"
-              onClick={() => onNextStepSuggestionsChange(!nextStepSuggestionsEnabled)}
-            ><span className="settings-switch-knob" /></button>
+              onCheckedChange={next => onNextStepSuggestionsChange(next)}
+            />
           </div>
           <div className="settings-row">
             <div className="settings-copy">
@@ -138,13 +136,11 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
               aria-busy={savingAction !== null}
               disabled={savingAction !== null}
               value={savingAction ?? runningMessageAction}
-              onChange={event => {
-                const value = event.currentTarget.value
+              options={runningMessageActions.map(action => ({ value: action, label: t(`runningMessages.${action}`) }))}
+              onChange={value => {
                 if (value === 'queue' || value === 'steer') void changeAction(value)
               }}
-            >
-              {runningMessageActions.map(action => <option key={action} value={action}>{t(`runningMessages.${action}`)}</option>)}
-            </SettingsSelect>
+            />
           </div>
           {actionError && <div className="settings-inline-error" role="alert">{t('runningMessages.preferenceFailed')}</div>}
         </div>
@@ -159,16 +155,13 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
             <div className="settings-copy">
               <strong id="settings-menu-bar-icon">{t('settings.menuBar.showIcon')}</strong>
             </div>
-            <button
-              type="button"
-              role="switch"
-              className="settings-switch"
-              aria-checked={trayEnabled === true}
+            <Switch
+              checked={trayEnabled === true}
               aria-labelledby="settings-menu-bar-icon"
               aria-busy={traySaving}
               disabled={trayEnabled === null || traySaving}
-              onClick={() => void changeTray()}
-            ><span className="settings-switch-knob" /></button>
+              onCheckedChange={() => void changeTray()}
+            />
           </div>
           {trayError && <div className="settings-inline-error" role="alert">{t('settings.menuBar.error')}</div>}
         </div>
@@ -184,16 +177,13 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
               <div className="settings-copy">
                 <strong id={`settings-notification-${kind}`}>{t(`settings.notifications.${kind}`)}</strong>
               </div>
-              <button
-                type="button"
-                role="switch"
-                className="settings-switch"
-                aria-checked={notifications?.[kind] === true}
+              <Switch
+                checked={notifications?.[kind] === true}
                 aria-labelledby={`settings-notification-${kind}`}
                 aria-busy={saving === kind}
                 disabled={!notifications || saving !== null}
-                onClick={() => void change(kind)}
-              ><span className="settings-switch-knob" /></button>
+                onCheckedChange={() => void change(kind)}
+              />
             </div>
           ))}
           {error && <div className="settings-inline-error" role="alert">{t('settings.notifications.error')}</div>}

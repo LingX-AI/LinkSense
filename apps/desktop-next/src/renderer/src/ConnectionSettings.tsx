@@ -6,6 +6,7 @@ import { CircleCheckIcon, LogInIcon, LogOutIcon } from 'lucide-react'
 import { SettingsSection } from './SettingsSection'
 import { cloudAgentName } from './taskStart'
 import { cleanSettingsUrl, instanceFailure, type DraftState } from './providerForm'
+import { Input } from '@/components/ui/input'
 
 const ORIGIN_KEY = 'linksense.server.origin'
 
@@ -126,7 +127,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
               {t('settings.linksense.serverUrlAria')}
             </label>
             <div className="settings-url-control">
-              <input
+              <Input
                 className="settings-text-input"
                 id="settings-server-origin"
                 ref={input}

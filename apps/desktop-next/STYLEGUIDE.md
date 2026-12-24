@@ -46,7 +46,7 @@ The desktop client should feel like a calm, native work surface: the conversatio
 ## Components
 
 - Shared primitives live in `src/renderer/src/components/ui` and follow shadcn/ui `base-rhea` (Base UI + Tailwind), imported through the `@/` alias with `cn` from `@/lib/utils`.
-- Use `@/components/ui/*` for buttons, icon buttons, popovers, dropdown menus, tooltips and dialogs. Do not add new `.btn`/`.icon-btn` rules or native `<dialog>` elements.
+- Use `@/components/ui/*` for buttons, icon buttons, popovers, dropdown menus, tooltips, dialogs, inputs, textareas, selects, checkboxes, radios, switches, tabs, badges, progress bars and separators. Do not add new `.btn`/`.icon-btn` rules or native `<dialog>` elements; use `bare` `Input` styling only for custom chrome such as inline rename fields and search-within-a-label controls.
 - `tailwind.css` maps shadcn semantic colors (`background`, `foreground`, `popover`, `primary`, `border`, `ring`, etc.) to desktop tokens. `muted` and `accent` keep their existing desktop meanings, so use `bg-hover` or `bg-selected` for hover surfaces instead of `bg-muted` or `bg-accent`.
 - Tailwind preflight stays disabled. Components must carry their own resets (`border`, `bg-*`, `p-0`, etc.) rather than relying on Tailwind base styles.
 

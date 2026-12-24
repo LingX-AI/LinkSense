@@ -10,6 +10,7 @@ import { providerProtocolSchema, type ProviderProtocol } from '../../shared/mode
 import { modelProviderNameSchema } from '@linksense/shared'
 import { CheckCircle2Icon, EyeIcon, EyeOffIcon, RefreshCwIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { SettingsSection, SettingsSelect } from './SettingsSection'
+import { Badge } from '@/components/ui/badge'
 import {
   cleanSettingsUrl, configuredModels, credentialRequired, draftForProvider, endpointFor, hasProviderChanges,
   providerFailure, providerNameFor, providerSelection, saveProviderDraft, toSaveItems, updateProviderUrl, type DraftState, type ProviderDraft,
@@ -19,6 +20,7 @@ import { useProviderDiscovery } from './useProviderDiscovery'
 import './providerForm.css'
 import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 
 function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithoutRef<'input'> & {
   inputRef: RefObject<HTMLInputElement | null>
@@ -45,7 +47,7 @@ function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithou
     <div className="provider-key-control" onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setVisible(false)
     }}>
-      <input
+      <Input
         {...input}
         ref={inputRef}
         className="settings-text-input"
@@ -308,14 +310,11 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             <SettingsSelect
               id="settings-model-provider"
               value={hasDefault ? activeId : ''}
+              placeholder={!hasDefault ? t(activeId ? 'models.sharedMissing' : 'models.noModelSelected') : undefined}
               disabled={busy || !!draft || !settings.providers.length}
-              onChange={event => void activate(event.currentTarget.value)}
-            >
-              {!hasDefault && <option value="" disabled>{t(activeId ? 'models.sharedMissing' : 'models.noModelSelected')}</option>}
-              {settings.providers.map(provider => (
-                <option key={provider.id} value={provider.id}>{provider.name}</option>
-              ))}
-            </SettingsSelect>
+              options={settings.providers.map(provider => ({ value: provider.id, label: provider.name }))}
+              onChange={value => void activate(value)}
+            />
             {!settings.providers.length && <div className="settings-copy settings-provider-current" role="status">
               <span>{t('models.required')}</span>
             </div>}
@@ -330,7 +329,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
               <div className="settings-copy">
                 <span className="settings-provider-name">
                   <strong>{provider.name}</strong>
-                  {activeId === provider.id && <span className="settings-badge">{t('models.active')}</span>}
+                  {activeId === provider.id && <Badge variant="secondary" className="h-auto rounded-[5px] bg-[var(--ls-selection)] px-1.5 py-px text-xs font-medium leading-[18px] text-[var(--ls-primary)]">{t('models.active')}</Badge>}
                 </span>
                 {provider.baseUrl && <span><code>{provider.baseUrl}</code></span>}
                 <span>{t(`models.apiProtocols.${provider.protocol ?? 'responses'}`)}</span>
@@ -383,7 +382,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
               <div className="settings-provider-fields">
                 <label className="model-provider-field">
                   <span>{t('models.name')}</span>
-                  <input
+                  <Input
                     className="settings-text-input"
                     ref={nameRef}
                     name="providerName"
@@ -398,7 +397,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 </label>
                 <label className="model-provider-field">
                   <span>{t('models.serverUrl')}</span>
-                  <input
+                  <Input
                     className="settings-text-input"
                     type="url"
                     ref={urlRef}
@@ -432,23 +431,19 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 {!isMagpie && <>
                   <label className="model-provider-field">
                     <span>{t('models.apiProtocol')}</span>
-                    <SettingsSelect value={draft.protocol ?? 'responses'} disabled={busy} onChange={event => {
-                      const protocol = providerProtocolSchema.parse(event.currentTarget.value)
-                      if (protocol === (draft.protocol ?? 'responses')) return
-                      setDraft({ ...draft, protocol, apiKey: '', clearKey: false })
-                    }}>
-                      {providerProtocolSchema.options.map(protocol => <option key={protocol} value={protocol}>
-                        {t(`models.apiProtocols.${protocol}`)}
-                      </option>)}
-                    </SettingsSelect>
+                    <SettingsSelect value={draft.protocol ?? 'responses'} disabled={busy}
+                      options={providerProtocolSchema.options.map(protocol => ({ value: protocol, label: t(`models.apiProtocols.${protocol}`) }))}
+                      onChange={value => {
+                        const protocol = providerProtocolSchema.parse(value)
+                        if (protocol === (draft.protocol ?? 'responses')) return
+                        setDraft({ ...draft, protocol, apiKey: '', clearKey: false })
+                      }} />
                   </label>
                   {(draft.protocol ?? 'responses') === 'anthropic-messages' && <label className="model-provider-field">
                     <span>{t('models.anthropicAuth')}</span>
                     <SettingsSelect value={draft.anthropicAuth ?? 'bearer'} disabled={busy}
-                      onChange={event => setDraft({ ...draft, anthropicAuth: event.currentTarget.value === 'api-key' ? 'api-key' : 'bearer' })}>
-                      <option value="bearer">Authorization: Bearer</option>
-                      <option value="api-key">x-api-key</option>
-                    </SettingsSelect>
+                      options={[{ value: 'bearer', label: 'Authorization: Bearer' }, { value: 'api-key', label: 'x-api-key' }]}
+                      onChange={value => setDraft({ ...draft, anthropicAuth: value === 'api-key' ? 'api-key' : 'bearer' })} />
                   </label>}
                 </>}
                 {!isMagpie && <div className="model-provider-field provider-key-field">
