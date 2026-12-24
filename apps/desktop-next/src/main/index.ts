@@ -711,6 +711,7 @@ function startCore(bash: string | null): CoreClient {
           ...runtimeEnv,
           LINKSENSE_SOURCE_HOME: capabilityDirs.home,
           LINKSENSE_SOURCE_CODEX: capabilityDirs.codex,
+          LINKSENSE_SOURCE_CLAUDE: capabilityDirs.claude,
         },
       }]),
     )),
@@ -1381,11 +1382,13 @@ ipcMain.handle('runtime:cancel', (event, id: unknown) => {
   runtimes.cancel(localAgentIdSchema.parse(id))
 })
 
-ipcMain.handle('skills:commands', async (event, projectPath: unknown) => {
+ipcMain.handle('skills:commands', async (event, projectPath: unknown, agent: unknown) => {
   assertBrowserSender(event)
+  const selected = agent === null || agent === undefined ? null : localAgentIdSchema.parse(agent)
   const bash = process.platform === 'win32' ? await windowsGitBash(process.env) : undefined
   return listWorkspaceSkillCommands(
-    capabilityDirs.dataDir,
+    capabilityDirs,
+    selected,
     typeof projectPath === 'string' && path.isAbsolute(projectPath) ? projectPath : null,
     bash ?? undefined,
   )

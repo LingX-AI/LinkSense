@@ -13,7 +13,7 @@ import type {
 } from '@linksense/ai-adapter'
 import { z } from 'zod'
 import { harnessCheckpointDirectory } from '../harness-checkpoints.ts'
-import { enabledLinkedSkillFolders } from '../local-skills.ts'
+import { agentSkillFolders, enabledLinkedSkillFolders } from '../local-skills.ts'
 import { DesktopCredentialStore, isMissingFile, writePrivateFile } from '../local-credentials.ts'
 import { sharedModelConfigSchema, type SharedModelConfig } from '../model-providers.ts'
 import { runtimeModelFailureSchema, type ModelProviderModel } from '../../shared/model-providers.ts'
@@ -170,6 +170,7 @@ export async function openDesktopHarness(agent: Agent, options: SessionInput, ar
 
 type DriverOptions = {
   dataDir: string
+  sources?: { home: string; codex: string; claude: string }
   bootstrapDir?: string
   bashPath?: string
   mcp: SessionMcpOptions
@@ -465,7 +466,9 @@ export class HarnessDriver implements NativeDriver {
   }
 
   private async openSkills(workspace: string, signal: AbortSignal, turnHome?: string) {
-    const folders = await enabledLinkedSkillFolders(this.options.dataDir)
+    const folders = this.options.sources
+      ? await agentSkillFolders({ dataDir: this.options.dataDir, ...this.options.sources }, this.agent)
+      : await enabledLinkedSkillFolders(this.options.dataDir)
     let scratch = turnHome
     try {
       if (!scratch && folders.length && this.receiptDirectory) {

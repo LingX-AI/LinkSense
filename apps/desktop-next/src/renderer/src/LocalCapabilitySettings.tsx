@@ -75,6 +75,7 @@ function CapabilityList({ items, busy, change }: {
                     <span className="capability-scope-label">{t(prefix + 'scope')}</span>{sourceNames(item)}
                   </span>
                   {item.state === 'linked' && <span className="capability-state state-ok">{t(prefix + 'linked')}</span>}
+                  {item.auto && item.state === 'available' && <span className="capability-state state-ok">{t(prefix + 'auto')}</span>}
                   {!isSkill && item.status && (
                     <span className={`capability-health state-${mcpStatusTone(item.status)}`}>
                       {t(prefix + item.status, { defaultValue: item.status })}

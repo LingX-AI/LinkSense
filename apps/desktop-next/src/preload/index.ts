@@ -4,6 +4,7 @@ import type {
   ElicitationRequest,
   ElicitationResponse,
   Notification,
+  AgentId,
   LinkSenseApi,
   PermissionRequest,
   PermissionResponse,
@@ -246,8 +247,8 @@ const api: LinkSenseApi = {
     return ipcRenderer.invoke('file:reveal', taskId, reference) as Promise<void>
   },
 
-  skillCommands(projectPath?: string | null) {
-    return ipcRenderer.invoke('skills:commands', projectPath ?? null)
+  skillCommands(projectPath?: string | null, agent?: AgentId | null) {
+    return ipcRenderer.invoke('skills:commands', projectPath ?? null, agent ?? null)
   },
 
   codexCapabilities(projectPath = null) {

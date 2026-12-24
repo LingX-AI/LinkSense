@@ -39,8 +39,12 @@ async function fixture() {
       return provider
     },
   }
-  const make = (open: typeof openDesktopHarness) => new HarnessDriver(
-    'codex', sink, { dataDir, mcp: {}, environment: {} }, open,
+  const make = (
+    open: typeof openDesktopHarness,
+    agent: 'codex' | 'claude' = 'codex',
+    sources?: { home: string; codex: string; claude: string },
+  ) => new HarnessDriver(
+    agent, sink, { dataDir, mcp: {}, environment: {}, ...(sources && { sources }) }, open,
   )
   return {
     dataDir, cwd, taskId, make, sink,
@@ -719,6 +723,43 @@ test('advertises project and explicitly linked skills, and loads only one copy o
     const result = await driver.prompt(input)
     assert.equal(result.stopReason, 'end_turn')
     assert.deepEqual(events.at(-1), expected)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('advertises the selected agent native skills without an explicit import', async () => {
+  const f = await fixture()
+  const events: unknown[] = []
+  f.sink.event = (kind, data) => { if (kind === 'available_commands_update') events.push(data) }
+  const home = join(f.dataDir, 'home')
+  const codex = join(home, '.codex')
+  const claude = join(home, '.claude')
+  const add = async (root: string, name: string, description: string) => {
+    const folder = join(root, name)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nUse this fixture.\n`)
+  }
+  try {
+    await add(join(claude, 'skills'), 'claude-native', 'Claude default')
+    await add(join(codex, 'skills'), 'codex-native', 'Codex default')
+    await add(join(home, '.agents', 'skills'), 'shared-default', 'Shared default')
+    const driver = f.make(async (_agent, options) => {
+      assert.deepEqual(options.host?.skills?.map(skill => skill.name).sort(), ['claude-native', 'shared-default'])
+      return {
+        async stream({ emit }) { emit({ type: 'finish', finishReason: 'stop' }) },
+        async exportCheckpoint() {
+          await writeFile(options.nativeHistoryPath!, 'fixture')
+          return { fixture: true }
+        },
+        async close() {},
+      }
+    }, 'claude', { home, codex, claude })
+    await driver.open(f)
+    const result = await driver.prompt(input)
+    assert.equal(result.stopReason, 'end_turn')
+    const last = events.at(-1) as { availableCommands: { name: string; description: string }[] }
+    assert.deepEqual(last.availableCommands.map(command => command.name).sort(), ['$claude-native', '$shared-default'])
   } finally {
     await f.cleanup()
   }

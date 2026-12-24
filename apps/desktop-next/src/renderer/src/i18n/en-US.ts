@@ -1125,7 +1125,7 @@ export const enUS = {
     },
     codexCapabilities: {
       heading: "Local skills & MCP",
-      description: "Import compatible MCP servers for local agents. Unlinking preserves the original files.",
+      description: "Local agents use their own skills and MCP servers by default. Import from other sources for all local agents; unlinking preserves the original files.",
       codexRequired: 'Viewing skills and apps requires a compatible Codex installation.',
       refresh: 'Refresh',
       summaryAria: 'Local capability summary',
@@ -1166,6 +1166,7 @@ export const enUS = {
       reimportName: "Re-import {{name}}",
       unlink: "Unlink {{name}}",
       linked: "Linked",
+      auto: "Default",
       conflict: "Name already in use",
       missing: "Source missing. You can unlink it.",
       changed: "Settings changed. Unlink and import again.",

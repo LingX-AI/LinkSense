@@ -3,9 +3,11 @@ import { lstat, mkdir, readdir, readlink, realpath, symlink, unlink } from 'node
 import path from 'node:path'
 import { parse } from 'smol-toml'
 import { z } from 'zod'
+import type { AgentId } from '../shared/local-agents.ts'
 import type { CapabilitySource, CodexSkillSummary } from '../shared/protocol'
 import type { CodexHostClient } from './codex-host.ts'
 import { codexHomePath, type CapabilityPaths } from './desktop-paths.ts'
+import { isAutoSkillSource, skillSourcesForAgent } from './local-agent-sources.ts'
 import { readLocalConfig } from './local-config.ts'
 
 const manifest = 'SKILL.md'
@@ -85,18 +87,22 @@ const skillConfigSchema = z.object({
   }).optional(),
 })
 
+async function disabledSkillPaths(dataDir: string): Promise<Set<string>> {
+  const config = await readLocalConfig(path.join(codexHomePath(dataDir), 'config.toml'))
+  const settings = skillConfigSchema.parse(config ? parse(config) : {})
+  return new Set(await Promise.all(
+    (settings.skills?.config ?? []).filter(entry => !entry.enabled)
+      .filter(entry => path.isAbsolute(entry.path))
+      .map(entry => realpath(entry.path).catch(() => entry.path)),
+  ))
+}
+
 /** Open only explicit LinkSense-owned links, with the same native enable/disable state as Settings. */
 export async function enabledLinkedSkillFolders(dataDir: string): Promise<string[]> {
   try {
     const links = await ownedLinks({ dataDir })
     if (!links.size) return []
-    const config = await readLocalConfig(path.join(codexHomePath(dataDir), 'config.toml'))
-    const settings = skillConfigSchema.parse(config ? parse(config) : {})
-    const disabled = new Set(await Promise.all(
-      (settings.skills?.config ?? []).filter(entry => !entry.enabled)
-        .filter(entry => path.isAbsolute(entry.path))
-        .map(entry => realpath(entry.path).catch(() => entry.path)),
-    ))
+    const disabled = await disabledSkillPaths(dataDir)
     const enabled = await Promise.all([...links.keys()].sort().map(async folder => {
       try {
         const file = path.join(folder, manifest)
@@ -111,6 +117,35 @@ export async function enabledLinkedSkillFolders(dataDir: string): Promise<string
     // Ambiguous local settings must not reactivate a disabled skill.
     return []
   }
+}
+
+/** Enabled links plus the native skill sources the selected agent already uses. */
+export async function agentSkillFolders(paths: CapabilityPaths, agent: AgentId): Promise<string[]> {
+  const explicit = await enabledLinkedSkillFolders(paths.dataDir)
+  let disabled: Set<string>
+  try {
+    disabled = await disabledSkillPaths(paths.dataDir)
+  } catch {
+    // Ambiguous local settings must not reactivate a disabled skill.
+    return []
+  }
+  const allowed = new Set(skillSourcesForAgent(agent))
+  const { sources } = await findSources(paths)
+  const selected = new Set(explicit)
+  const native: string[] = []
+  for (const folder of [...sources.keys()].sort()) {
+    if (selected.has(folder) || !sources.get(folder)?.some(source => allowed.has(source))) continue
+    const file = path.join(folder, manifest)
+    if (disabled.has(file)) continue
+    try {
+      if (await realpath(folder) !== folder || !(await lstat(file)).isFile()) continue
+    } catch {
+      continue
+    }
+    selected.add(folder)
+    native.push(folder)
+  }
+  return [...explicit, ...native]
 }
 
 export interface SkillEntry {
@@ -136,12 +171,14 @@ export async function listLocalSkills(paths: CapabilityPaths, host: CodexHostCli
     const system = skill.scope === 'system' || skill.scope === 'admin'
     const source = skill.scope === 'repo' ? 'project' : system ? 'builtin' : 'local'
     if (native) installed.add(skill.name)
+    const state = native ? links.has(folder) ? 'linked' : 'installed' : installed.has(skill.name) ? 'conflict' : 'available'
+    const auto = !native && state === 'available' && tags?.some(isAutoSkillSource) === true
     items.set(id, {
       folder, nativePath: native ? skill.path : undefined,
       summary: {
         id, name: skill.name, description: [skill.description, skill.pluginId].filter(Boolean).join(' · '),
         sources: tags ?? [source], enabled: native ? skill.enabled : null,
-        state: native ? links.has(folder) ? 'linked' : 'installed' : installed.has(skill.name) ? 'conflict' : 'available',
+        state, ...(auto && { auto: true }),
       },
     })
   }

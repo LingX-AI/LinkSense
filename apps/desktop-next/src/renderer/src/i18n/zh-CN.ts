@@ -1118,7 +1118,7 @@ export const zhCN: Messages = {
     },
     codexCapabilities: {
       heading: "本机技能与 MCP",
-      description: "导入兼容的 MCP 服务器，供本机 Agent 使用。取消关联会保留源文件。",
+      description: "本机 Agent 默认使用自身来源的技能和 MCP 服务器；导入其他来源后可供所有本机 Agent 使用。取消关联会保留源文件。",
       codexRequired: '查看技能和应用需要安装兼容版本的 Codex。',
       refresh: '刷新',
       summaryAria: '本机能力摘要',
@@ -1159,6 +1159,7 @@ export const zhCN: Messages = {
       reimportName: "重新导入 {{name}}",
       unlink: "取消关联 {{name}}",
       linked: "已关联",
+      auto: "默认",
       conflict: "同名项已存在",
       missing: "源文件已失效，可取消关联",
       changed: "配置已变更，请取消关联后重新导入",

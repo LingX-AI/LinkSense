@@ -3,18 +3,21 @@ import { rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parse } from 'smol-toml'
 import { z } from 'zod'
+import type { AgentId } from '../shared/local-agents.ts'
 import type { CodexMcpServerSummary } from '../shared/protocol'
 import { codexHomePath, type CapabilityPaths } from './desktop-paths.ts'
+import { isAutoMcpSource, mcpSourcesForAgent, type LocalMcpSource } from './local-agent-sources.ts'
 import { readLocalConfig } from './local-config.ts'
 
 // Only user-level sources. Never inherit project trust, hooks or OAuth caches.
-const source = z.enum(['global', 'codex', 'claude', 'cursor', 'gemini'])
+const source = z.enum(['global', 'codex', 'claude', 'pi', 'cursor', 'gemini'])
 type McpPaths = Pick<CapabilityPaths, 'home' | 'codex' | 'dataDir'>
-function files({ home, codex }: McpPaths): Record<z.infer<typeof source>, string> {
+function files({ home, codex }: McpPaths): Record<LocalMcpSource, string> {
   return {
     global: path.join(home, '.mcp.json'),
     codex: path.join(codex, 'config.toml'),
     claude: path.join(home, '.claude.json'),
+    pi: path.join(home, '.pi', 'agent', 'mcp.json'),
     cursor: path.join(home, '.cursor', 'mcp.json'),
     gemini: path.join(home, '.gemini', 'settings.json'),
   }
@@ -126,6 +129,7 @@ export async function listMcpSources(paths: CapabilityPaths, native: Set<string>
       items.push({
         id, name, sources: [origin], state, toolCount: null, detail: server?.detail ?? '',
         enabled: state === 'linked' ? current?.enabled : undefined,
+        ...(state === 'available' && isAutoMcpSource(origin) && { auto: true }),
       })
     }
   }
@@ -173,9 +177,10 @@ export async function changeMcpLink(paths: CapabilityPaths, id: string, change: 
 
 /** Resolve references only in the native worker. No config values in renderer IPC,
  * Core, shell arguments or the saved LinkSense profile. */
-export async function mcpConfigForSession(paths: McpPaths): Promise<Record<string, ServerConfig>> {
-  const links = (await references(paths).catch(() => [])).filter(link => link.enabled)
-  if (!links.length) return {}
+export async function mcpConfigForSession(paths: McpPaths, agent?: AgentId): Promise<Record<string, ServerConfig>> {
+  const allLinks = await references(paths).catch(() => [])
+  const links = allLinks.filter(link => link.enabled)
+  const disabledNames = new Set(allLinks.filter(link => !link.enabled).map(link => link.name))
   const local = await servers(privateConfig(paths)).catch(() => null)
   if (!local) return {}
   const config: Record<string, ServerConfig> = {}
@@ -189,6 +194,18 @@ export async function mcpConfigForSession(paths: McpPaths): Promise<Record<strin
       if (value === undefined || digest(value) !== link.digest) continue
       const server = normalize(value)
       if (server) config['mcp_servers.' + link.name] = server.config
+    }
+  }
+  if (agent) {
+    for (const key of mcpSourcesForAgent(agent)) {
+      const entries = await servers(locations[key]).catch(() => null)
+      if (!entries) continue
+      for (const [name, value] of Object.entries(entries)) {
+        if (disabledNames.has(name) || Object.hasOwn(local, name) || !serverName.safeParse(name).success) continue
+        if (Object.hasOwn(config, 'mcp_servers.' + name)) continue
+        const server = normalize(value)
+        if (server) config['mcp_servers.' + name] = server.config
+      }
     }
   }
   return config

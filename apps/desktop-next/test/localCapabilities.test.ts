@@ -6,7 +6,9 @@ import test, { type TestContext } from 'node:test'
 import { CodexHostClient } from '../src/main/codex-host.ts'
 import { codexHomePath, runtimeHomePath } from '../src/main/desktop-paths.ts'
 import { LocalCapabilities } from '../src/main/local-capabilities.ts'
+import { agentSkillFolders } from '../src/main/local-skills.ts'
 import { mcpConfigForSession } from '../src/main/local-mcp.ts'
+import { listWorkspaceSkillCommands } from '../src/main/skill-commands.ts'
 import { openSessionMcp, sessionMcpSources } from '../src/main/runtime/harness-mcp.ts'
 import { JsonRpcProcess } from '../src/main/runtime/json-rpc.ts'
 import { array, object } from '../src/main/runtime/protocol.ts'
@@ -73,7 +75,9 @@ test('with Codex unavailable, local MCP can be found, imported, used and removed
   const example = before.mcpServers.find(server => server.name === 'example')!
   const collision = before.mcpServers.find(server => server.name === 'reserved')!
   assert.equal(example.state, 'available')
+  assert.equal(example.auto, true)
   assert.equal(collision.state, 'conflict')
+  assert.equal(collision.auto, undefined)
   await assert.rejects(library.setLinked(collision.id, true))
   await library.setLinked(example.id, true)
   assert.equal((await list()).mcpServers.find(server => server.id === example.id)?.state, 'linked')
@@ -148,8 +152,10 @@ test('global and agent skills share one row per real folder, link into the host,
   const shared = before.skills.filter(s => s.name === 'shared-sample')
   assert.equal(shared.length, 1)
   assert.deepEqual(shared[0].sources, ['global', 'claude'])
+  assert.equal(shared[0].auto, true)
   const item = before.skills.find(s => s.name === 'codex-sample')!
   assert.equal(item.state, 'available')
+  assert.equal(item.auto, true)
   assert.ok(!JSON.stringify(before).includes(home))
   const active = async () => JSON.stringify(await host.request('skills/list', { cwds: [privateHome], forceReload: true }))
   assert.doesNotMatch(await active(), /shared-sample|codex-sample/)
@@ -265,6 +271,70 @@ test('invalid sources do not leak data or block other sources, and edits during 
   await writeFile(file, JSON.stringify({ mcpServers: { global_sample: { command: 'different' } } }))
   await assert.rejects(library.setLinked(candidate.id, true))
   assert.deepEqual(await mcpConfigForSession(paths), {})
+})
+
+test('each local agent uses its own native skills and MCP sources by default', async t => {
+  const { paths, home, skill } = await fixture(t)
+  const global = await skill(path.join(home, '.agents'), 'shared-global')
+  const claudeSkill = await skill(paths.claude, 'claude-native')
+  const codexSkill = await skill(paths.codex, 'codex-native')
+  await writeFile(path.join(home, '.mcp.json'), JSON.stringify({
+    mcpServers: { global_server: { command: 'global-command' } },
+  }))
+  await writeFile(path.join(home, '.claude.json'), JSON.stringify({
+    mcpServers: { claude_server: { command: 'claude-command' } },
+  }))
+  await writeFile(path.join(paths.codex, 'config.toml'), '[mcp_servers.codex_server]\ncommand="codex-command"\n')
+
+  assert.deepEqual((await agentSkillFolders(paths, 'claude')).sort(), [claudeSkill, global].sort())
+  assert.deepEqual((await agentSkillFolders(paths, 'codex')).sort(), [codexSkill, global].sort())
+
+  const claudeMcp = await mcpConfigForSession(paths, 'claude')
+  assert.ok('mcp_servers.claude_server' in claudeMcp)
+  assert.ok('mcp_servers.global_server' in claudeMcp)
+  assert.ok(!('mcp_servers.codex_server' in claudeMcp))
+  const codexMcp = await mcpConfigForSession(paths, 'codex')
+  assert.ok('mcp_servers.codex_server' in codexMcp)
+  assert.ok('mcp_servers.global_server' in codexMcp)
+  assert.ok(!('mcp_servers.claude_server' in codexMcp))
+  assert.deepEqual(await mcpConfigForSession(paths), {})
+
+  assert.deepEqual(
+    (await listWorkspaceSkillCommands(paths, 'claude', null)).map(command => command.name).sort(),
+    ['$claude-native', '$shared-global'],
+  )
+  assert.deepEqual(
+    (await listWorkspaceSkillCommands(paths, 'codex', null)).map(command => command.name).sort(),
+    ['$codex-native', '$shared-global'],
+  )
+
+  await writeFile(path.join(codexHomePath(paths.dataDir), 'config.toml'),
+    '[[skills.config]]\npath = ' + JSON.stringify(path.join(claudeSkill, 'SKILL.md')) + '\nenabled = false\n')
+  assert.deepEqual((await agentSkillFolders(paths, 'claude')).sort(), [global].sort())
+})
+
+test('native Claude MCP is available to a Claude session without import', async t => {
+  const { paths, home, privateHome } = await fixture(t)
+  const fixtureServer = path.join(import.meta.dirname, 'localMcpFixture.mjs')
+  const marker = path.join(privateHome, 'claude-mcp-started')
+  await writeFile(path.join(home, '.claude.json'), JSON.stringify({
+    mcpServers: {
+      claude_native: { command: process.execPath, args: [fixtureServer], env: { FIXTURE_READY: marker } },
+    },
+  }))
+  const params = { cwd: privateHome }
+  const mcp = await openSessionMcp({
+    sources: await sessionMcpSources({
+      linked: () => mcpConfigForSession(paths, 'claude'), params, restrict: false,
+    }),
+    params, sessionId: 'claude-native-mcp', signal: AbortSignal.timeout(5_000), approve: async () => false,
+  })
+  try {
+    assert.deepEqual(Object.keys(mcp.tools), ['mcp__claude_native__hello'])
+    assert.equal(await readFile(marker, 'utf8'), 'ready')
+  } finally {
+    await mcp.close()
+  }
 })
 
 test('native Codex connects to an imported stdio MCP only when opening a local thread', async t => {

@@ -136,6 +136,8 @@ export interface LocalCapability {
   name: string
   sources: CapabilitySource[]
   state: 'installed' | 'available' | 'linked' | 'conflict' | 'missing' | 'changed' | 'unsupported'
+  /** Available to its native local agent by default, without an explicit import. */
+  auto?: boolean
 }
 
 export interface CodexSkillSummary extends LocalCapability {
@@ -563,7 +565,7 @@ export interface LinkSenseApi {
   openProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   revealProjectFile(taskId: string, reference: ProjectFileReference): Promise<void>
   /** Inventory from the public Codex App Server used by the official desktop host. */
-  skillCommands(projectPath?: string | null): Promise<{ name: string; description: string }[]>
+  skillCommands(projectPath?: string | null, agent?: AgentId | null): Promise<{ name: string; description: string }[]>
   codexCapabilities(projectPath?: string | null): Promise<CodexHostCapabilities>
   installLocalRuntime(agent: AgentId): Promise<RuntimeResult>
   cancelLocalRuntime(agent: AgentId): Promise<void>

@@ -28,11 +28,16 @@ delete process.env.LINKSENSE_BROWSER_HOST
 delete process.env.LINKSENSE_BROWSER_SECRET
 delete process.env.LINKSENSE_COMPUTER_BIN
 delete process.env.LINKSENSE_COMPUTER_HOME
-const { LINKSENSE_SOURCE_HOME: home, LINKSENSE_SOURCE_CODEX: codex, LINKSENSE_DATA_DIR: dataDir } = process.env
+const {
+  LINKSENSE_SOURCE_HOME: home, LINKSENSE_SOURCE_CODEX: codex, LINKSENSE_SOURCE_CLAUDE: claude,
+  LINKSENSE_DATA_DIR: dataDir,
+} = process.env
 delete process.env.LINKSENSE_SOURCE_HOME
 delete process.env.LINKSENSE_SOURCE_CODEX
+delete process.env.LINKSENSE_SOURCE_CLAUDE
 if (!dataDir) throw new Error('HARNESS_DATA_DIR_REQUIRED')
-const linked = home && codex && !sideChat ? () => mcpConfigForSession({ home, codex, dataDir }) : undefined
+const sources = home && codex && claude ? { home, codex, claude } : undefined
+const linked = sources && !sideChat ? () => mcpConfigForSession({ home: sources.home, codex: sources.codex, dataDir }, provider) : undefined
 const environment = Object.fromEntries(
   ['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'PATHEXT']
     .flatMap(key => {
@@ -86,7 +91,7 @@ const sink: RuntimeSink = {
     }),
 }
 const driver = new HarnessDriver(provider, sink, {
-  dataDir, environment, sideChat, bashPath,
+  dataDir, environment, sideChat, bashPath, sources,
   bootstrapDir: process.env.LINKSENSE_DSH_BOOTSTRAP_DIR,
   mcp: { linked, sideChatUrl: sideChat ? process.env.LINKSENSE_SIDE_CHAT_MCP_URL : undefined },
 })
