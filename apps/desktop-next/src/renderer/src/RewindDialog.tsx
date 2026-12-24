@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { GitBranch, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Button, IconButton } from '@/components/ui/button'
 import type { RewindMode, RewindTurnOption } from './rewindPlan'
 
 interface Props {
@@ -64,9 +65,9 @@ export function RewindDialog({
             </h2>
             <p className="mt-1 mb-0 truncate text-[12px] text-muted">{title}</p>
           </div>
-          <button type="button" className="icon-btn small flex-none" aria-label={t('chat.dismiss')} disabled={busy} onClick={onClose}>
+          <IconButton type="button" size="small" className="flex-none" aria-label={t('chat.dismiss')} disabled={busy} onClick={onClose}>
             <X size={15} aria-hidden="true" />
-          </button>
+          </IconButton>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
@@ -150,10 +151,10 @@ export function RewindDialog({
             {t('rewind.codeSafeNote')}
           </span>
           <div className="flex items-center gap-2">
-            <button type="button" className="btn" disabled={busy} onClick={onClose}>{t('rewind.cancel')}</button>
-            <button type="submit" className="btn btn-primary" disabled={!selected || busy}>
+            <Button type="button" disabled={busy} onClick={onClose}>{t('rewind.cancel')}</Button>
+            <Button type="submit" variant="primary" disabled={!selected || busy}>
               {busy ? t('rewind.creating') : t('rewind.confirm')}
-            </button>
+            </Button>
           </div>
         </footer>
       </form>

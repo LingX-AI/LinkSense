@@ -6,6 +6,7 @@ import type { ContextDetails } from '../../shared/context-usage'
 import type { AgentConfigOption } from '../../shared/protocol'
 import { contextPanelRows, contextUsageCapacity, type ContextModel, type ContextPanelRow, type ContextUsage } from './contextUsage'
 import { Menu } from './Menu'
+import { Button } from '@/components/ui/button'
 
 const CONTEXT_TRIGGER_CLASS = 'pill context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
 
@@ -181,14 +182,14 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
             {!!details?.groups.length && <div className="context-usage-groups mt-[7px] pt-[3px] border-t border-divider">
               {details.groups.map(group => <ContextGroup key={group.id} group={group} tokens={tokens} />)}
             </div>}
-            {(lastCompactedAt || details || onOpenUsage) && <footer className="context-usage-footer flex flex-col gap-[3px] mt-[7px] pt-[7px] border-t border-divider text-subtle text-[10.5px] [&_.btn]:self-start [&_.btn]:min-h-[22px] [&_.btn]:py-px [&_.btn]:px-1.5 [&_.btn]:text-[11px]">
+            {(lastCompactedAt || details || onOpenUsage) && <footer className="context-usage-footer flex flex-col gap-[3px] mt-[7px] pt-[7px] border-t border-divider text-subtle text-[10.5px]">
               {lastCompactedAt && <div className="context-usage-note">
                 <time dateTime={lastCompactedAt}>
                   {t('contextUsage.lastCompacted', { when: relativeCompactionTime(lastCompactedAt, locale) })}
                 </time>
               </div>}
               {details?.categories.length ? <span className="context-usage-note">{t('contextUsage.estimates')}</span> : null}
-              {onOpenUsage && <Popover.Close className="btn" onClick={onOpenUsage}>{t('settings.categories.quota')}</Popover.Close>}
+              {onOpenUsage && <Popover.Close render={<Button className="self-start min-h-[22px] py-px px-1.5 text-[11px]" />} onClick={onOpenUsage}>{t('settings.categories.quota')}</Popover.Close>}
             </footer>}
           </Popover.Popup>
         </Popover.Positioner>

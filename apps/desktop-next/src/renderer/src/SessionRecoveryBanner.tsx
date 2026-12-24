@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { RecoveredLocalTask } from './sessionRecoveryPresentation'
+import { Button } from '@/components/ui/button'
 
 export function SessionRecoveryBanner({
   interrupted,
@@ -35,14 +36,15 @@ export function SessionRecoveryBanner({
         {interrupted.length > 3 && (
           <span className="recovery-more text-subtle whitespace-nowrap">{t('sessionRecovery.more', { count: interrupted.length - 3 })}</span>
         )}
-        <button
+        <Button
           type="button"
-          className="btn btn-ghost recovery-dismiss text-muted"
+          variant="ghost"
+          className="recovery-dismiss text-muted"
           aria-label={t('sessionRecovery.dismissAria')}
           onClick={onDismiss}
         >
           {t('sessionRecovery.dismiss')}
-        </button>
+        </Button>
       </div>
     </section>
   )

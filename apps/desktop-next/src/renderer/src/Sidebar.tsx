@@ -35,6 +35,7 @@ import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
+import { Button } from '@/components/ui/button'
 
 type SortField = 'updated' | 'created' | 'name'
 type SortDirection = 'desc' | 'asc'
@@ -1513,17 +1514,16 @@ export function Sidebar({
                     : `“${confirming.names[0] ?? ''}” and its conversation history will be removed.`}
               </p>
               <div className="confirm-actions">
-                <button
+                <Button
                   autoFocus
                   type="button"
-                  className="btn"
                   onClick={() => setConfirming(null)}
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn btn-danger"
+                  variant="danger"
                   disabled={deleting}
                   onClick={() => void confirmDelete()}
                 >
@@ -1534,7 +1534,7 @@ export function Sidebar({
                       : confirming.ids.length > 1
                         ? t('nav.deleteChats', { count: confirming.ids.length })
                         : t('nav.deleteChat')}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

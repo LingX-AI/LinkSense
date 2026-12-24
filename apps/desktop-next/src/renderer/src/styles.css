@@ -522,10 +522,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;
 }
-:root[data-theme='dark'] dialog.confirm-dialog .btn-danger { color: var(--bg); }
-:root[data-theme='light'] dialog.confirm-dialog .btn-danger:not(:hover) {
-  background: color-mix(in srgb, var(--danger) 88%, #000);
-}
 .confirm-dialog h2 {
   margin: 0 0 6px;
   font-size: 15px;
@@ -543,17 +539,6 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;
-}
-.btn-danger {
-  border-color: var(--danger);
-  background: var(--danger);
-  color: #fff;
-}
-.btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 88%, #000);
-}
-.btn-danger:disabled {
-  opacity: 0.58;
 }
 @keyframes confirm-fade-in {
   from {
@@ -3100,30 +3085,6 @@ body.workbench-resize-active * {
 .approval-option small { display: block; margin-top: 3px; font-size: 11px; color: var(--text-secondary); }
 .approval-option.is-disabled { opacity: .55; cursor: not-allowed; }
 
-
-.btn {
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  font-size: 13.5px;
-  font-weight: 500;
-}
-.btn:hover {
-  background: var(--bg-hover);
-}
-.btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-}
-.btn-primary:hover {
-  opacity: 0.9;
-  background: var(--accent);
-}
-.btn-ghost {
-  border-color: transparent;
-  color: var(--text-secondary);
-}
 
 /* Composer */
 

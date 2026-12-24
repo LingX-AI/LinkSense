@@ -17,6 +17,7 @@ import {
 import { ProviderModelCatalog } from './ProviderModelCatalog'
 import { useProviderDiscovery } from './useProviderDiscovery'
 import './providerForm.css'
+import { Button } from '@/components/ui/button'
 
 function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithoutRef<'input'> & {
   inputRef: RefObject<HTMLInputElement | null>
@@ -625,9 +626,9 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 <button type="button" className="settings-action" disabled={busy} onClick={() => removalDialog.current?.close()}>
                   {t('common.cancel')}
                 </button>
-                <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove(removing)}>
+                <Button type="button" variant="danger" disabled={busy} onClick={() => void remove(removing)}>
                   {t(busy ? 'nav.deleting' : 'models.remove')}
-                </button>
+                </Button>
               </div>
             </dialog>
           )}

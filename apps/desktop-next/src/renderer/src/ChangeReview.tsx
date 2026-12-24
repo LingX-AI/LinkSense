@@ -8,6 +8,7 @@ import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } fro
 import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, setFileReviewed } from './reviewProgress'
 import { composerShortcut } from './useComposer'
 import './changeReview.css'
+import { Button } from '@/components/ui/button'
 
 const operations = { add: FilePlus2, delete: FileMinus2, rename: FileSymlink, update: FileDiff, write: FileDiff }
 const FILE_PAGE = 32
@@ -367,9 +368,9 @@ function DiffCommentEditor({ target, saved, onCancel, onSave }: {
           event.currentTarget.form?.requestSubmit()
         }} />
       <div className="change-comment-actions">
-        {saved && <button type="button" className="btn change-comment-remove" onClick={() => onSave(null)}>
+        {saved && <Button type="button" className="change-comment-remove" onClick={() => onSave(null)}>
           {t('changeReview.removeComment')}
-        </button>}
+        </Button>}
         <button type="button" className="settings-action" onClick={onCancel}>{t('common.cancel')}</button>
         <button type="submit" className="settings-action settings-primary" disabled={!feedback.trim()}>
           {t(saved ? 'nav.save' : 'changeReview.addComment')}
@@ -464,7 +465,7 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
         ))}
       </table>
       {limit < total && <div className="change-diff-more">
-        <button type="button" className="btn" onClick={() => setLimit(n => n + LINE_PAGE)}>{t('changeReview.moreLines')}</button>
+        <Button type="button" onClick={() => setLimit(n => n + LINE_PAGE)}>{t('changeReview.moreLines')}</Button>
       </div>}
     </div>
   )

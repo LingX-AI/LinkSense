@@ -8,6 +8,7 @@ import type {
   AgentSessionImportInput,
 } from '../../shared/agent-session-history'
 import './sessionHistory.css'
+import { Button } from '@/components/ui/button'
 
 type SourceFilter = 'all' | AgentSessionHistorySource
 
@@ -168,7 +169,7 @@ export function SessionHistoryDialog({
         ) : failed ? (
           <p className="session-history-state is-error" role="alert">
             {t('sessionHistory.loadFailed')}
-            <button type="button" className="btn" onClick={() => void scan()}>{t('sessionHistory.retry')}</button>
+            <Button type="button" onClick={() => void scan()}>{t('sessionHistory.retry')}</Button>
           </p>
         ) : entries.length === 0 ? (
           <p className="session-history-state">{t('sessionHistory.empty')}</p>
@@ -193,14 +194,14 @@ export function SessionHistoryDialog({
                 <span><Clock3 size={12} aria-hidden="true" />{entry.resumeCommand}</span>
               </div>
             </div>
-            <button
+            <Button
               type="button"
-              className="btn session-history-import"
+              className="session-history-import"
               disabled={importing !== null}
               onClick={() => void startImport(entry)}
             >
               {importing === entry.key ? t('sessionHistory.importing') : t('sessionHistory.import')}
-            </button>
+            </Button>
           </article>
         ))}
       </div>

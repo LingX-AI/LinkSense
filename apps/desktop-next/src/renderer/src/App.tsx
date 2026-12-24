@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
@@ -2945,7 +2946,7 @@ export function App() {
                         <div className="workbench-crash flex flex-col items-start gap-2.5 p-6 text-muted [&_strong]:text-ink">
                           <strong>{t('renderError.panelTitle')}</strong>
                           <p>{t('renderError.panelDescription')}</p>
-                          <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
+                          <Button type="button" onClick={reset}>{t('renderError.closePanel')}</Button>
                         </div>
                       </aside>
                     )}
@@ -3070,16 +3071,16 @@ export function App() {
         <h2 id="discard-heading">{t('leaveForm.unsavedChangesTitle')}</h2>
         <p id="discard-message">{t('leaveForm.unsavedFormDescription')}</p>
         <div className="confirm-actions">
-          <button type="button" className="btn" onClick={() => {
+          <Button type="button" onClick={() => {
             pendingNavigation.current = null
             discardDialog.current?.close()
-          }}>{t('leaveForm.stayOnPage')}</button>
-          <button type="button" className="btn btn-danger" onClick={() => {
+          }}>{t('leaveForm.stayOnPage')}</Button>
+          <Button type="button" variant="danger" onClick={() => {
             const next = pendingNavigation.current
             pendingNavigation.current = null
             discardDialog.current?.close()
             next?.()
-          }}>{t('leaveForm.discardChanges')}</button>
+          }}>{t('leaveForm.discardChanges')}</Button>
         </div>
       </dialog>
       {attentionOpen && (

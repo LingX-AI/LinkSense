@@ -15,6 +15,7 @@ import type { AvailableCommand, Message } from '../../shared/protocol'
 import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
 import { ErrorBoundary } from './ErrorBoundary'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   hidden?: boolean
@@ -80,7 +81,7 @@ export function WorkbenchPanel({
     <div className="workbench-crash flex flex-col items-start gap-2.5 p-6 text-muted [&_strong]:text-ink" role="alert">
       <strong>{t('renderError.panelTitle')}</strong>
       <p>{t('renderError.panelDescription')}</p>
-      <button type="button" className="btn" onClick={reset}>{t('renderError.closePanel')}</button>
+      <Button type="button" onClick={reset}>{t('renderError.closePanel')}</Button>
     </div>
   )
 

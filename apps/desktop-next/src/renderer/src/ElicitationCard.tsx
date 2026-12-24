@@ -9,6 +9,7 @@ import { ApprovalFailure } from './ApprovalFailure'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 import { PERMISSION_ACTIONS_CLASS, PERMISSION_CLASS, PERMISSION_HEAD_CLASS, PERMISSION_TITLE_CLASS } from './permissionClasses'
+import { Button } from '@/components/ui/button'
 
 
 const ELICITATION_FIELDS_CLASS = 'elicitation-fields flex flex-col gap-2 my-0.5'
@@ -134,14 +135,15 @@ export function ElicitationCard({
           <span className="elicitation-minimized-title">{questionTitle}</span>
         )}
       </div>
-      <button
+      <Button
         type="button"
-        className="btn btn-ghost elicitation-show-question"
+        variant="ghost"
+        className="elicitation-show-question"
         onClick={() => setMinimized(false)}
       >
         <ChevronDown size={14} aria-hidden="true" />
         <span>{t('permission.question.showQuestion')}</span>
-      </button>
+      </Button>
     </div>
   )
 
@@ -168,22 +170,22 @@ export function ElicitationCard({
         <div className={ELICITATION_URL_CLASS}>{host}</div>
         <div className={PERMISSION_ACTIONS_CLASS}>
           {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
-          <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+          <Button type="button" variant="ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
             {t('common.cancel')}
-          </button>
-          <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
+          </Button>
+          <Button type="button" disabled={pending} onClick={() => respond({ action: 'decline' })}>
             {t('permission.question.notNow')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="btn btn-primary"
+            variant="primary"
             disabled={pending}
             onClick={() => attempt(() => window.linksense
               .openExternal(request.url)
               .then((): ElicitationResponse => ({ action: 'accept' })))}
           >
             {t('permission.question.openPage')}
-          </button>
+          </Button>
         </div>
       </div>
     )
@@ -316,15 +318,15 @@ export function ElicitationCard({
       </div>
       <div className={PERMISSION_ACTIONS_CLASS}>
         {failed && <ApprovalFailure onRetry={() => lastAttempt.current && attempt(lastAttempt.current)} />}
-        <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
+        <Button type="button" variant="ghost" disabled={pending} onClick={() => respond({ action: 'cancel' })}>
           {t('common.cancel')}
-        </button>
-        <button type="button" className="btn" disabled={pending} onClick={() => respond({ action: 'decline' })}>
+        </Button>
+        <Button type="button" disabled={pending} onClick={() => respond({ action: 'decline' })}>
           {t('permission.question.skip')}
-        </button>
-        <button type="submit" className="btn btn-primary" disabled={pending || missingRequired}>
+        </Button>
+        <Button type="submit" variant="primary" disabled={pending || missingRequired}>
           {t(pending ? 'permission.card.submitting' : 'permission.question.submit')}
-        </button>
+        </Button>
       </div>
     </form>
   )
