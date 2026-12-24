@@ -1145,8 +1145,13 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
       }
       try {
         await delayWithCancellation(pollMs, signal);
-      } catch {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
+      } catch (error) {
+        if (signal?.aborted) {
+          throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
+            cause: signal.reason,
+          });
+        }
+        throw error;
       }
     }
   }
@@ -1521,9 +1526,7 @@ export class KnowledgeProcessingScheduler {
     await this.documentLock.runExclusive(job.documentId, async () =>
       this.state.requestCancellation(job),
     );
-    for (const active of this.activeControllers.get(documentGenerationKey(job)) ?? []) {
-      active.abort();
-    }
+    this.abortGenerationJobs(documentGenerationKey(job));
     await Promise.all(
       [this.queues, this.documentRebuildQueues].flatMap((queues) =>
         knowledgeProcessingStageSchema.options.map(async (stage) => {
@@ -1578,6 +1581,9 @@ export class KnowledgeProcessingScheduler {
       } else {
         await this.processor.process(job, stage, controller.signal);
       }
+      if (controller.signal.aborted) {
+        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
+      }
       const next = nextStage(stage);
       if (next && (await this.state.isCurrentGeneration(job))) {
         await this.requiredQueue(next, this.queuesForLane(lane)).add(next, job, {
@@ -1601,7 +1607,7 @@ export class KnowledgeProcessingScheduler {
           stage,
           errorCode: stable.code,
         });
-        this.abortActiveDocumentJobs(job.documentId);
+        this.abortGenerationJobs(key);
         // BullMQ must never move a failed-lifecycle job back to delayed.
         throw new UnrecoverableError(stable.code);
       }
@@ -1714,6 +1720,12 @@ export class KnowledgeProcessingScheduler {
     void pending
       .finally(() => this.outerFailureConvergences.delete(pending))
       .catch(() => undefined);
+  }
+
+  private abortGenerationJobs(key: string): void {
+    for (const controller of this.activeControllers.get(key) ?? []) {
+      controller.abort();
+    }
   }
 
   private abortActiveDocumentJobs(documentId: string): void {
@@ -1941,9 +1953,15 @@ async function runLeaseRenewalLoop(input: {
       return;
     }
     if (input.stopSignal.aborted) return;
+    const remainingBeforeCommandMs = leaseExpiresAt - Date.now();
+    if (remainingBeforeCommandMs <= 0) {
+      // Local lease deadline already passed; do not issue a late renewal.
+      input.onLost();
+      return;
+    }
     const commandTimeoutMs = Math.max(
       50,
-      Math.min(input.renewalMs, Math.floor(input.leaseMs / 3)),
+      Math.min(input.renewalMs, Math.floor(input.leaseMs / 3), remainingBeforeCommandMs),
     );
     let renewed: unknown;
     try {

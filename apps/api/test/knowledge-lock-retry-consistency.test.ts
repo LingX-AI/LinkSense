@@ -269,7 +269,13 @@ function isElasticsearchError(value: unknown): boolean {
 }
 
 describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistency", () => {
-  function harness(processorProcess: () => Promise<unknown>) {
+  function harness(
+    processorProcess: (
+      job: KnowledgeProcessingJob,
+      stage: string,
+      signal?: AbortSignal,
+    ) => Promise<unknown>,
+  ) {
     const state: KnowledgePipelineStateStore = {
       isCurrentGeneration: vi.fn(async () => true),
       isCancellationRequested: vi.fn(async () => false),
@@ -299,16 +305,22 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
       },
       activeControllers: new Map<string, Set<AbortController>>(),
       queues: new Map(),
+      documentRebuildQueues: new Map(),
       queuesForLane: () => new Map(),
-      requiredQueue: () => ({ add: vi.fn(async () => undefined) }),
+      requiredQueue: () => ({ add: vi.fn(async () => undefined), getJob: vi.fn(async () => null) }),
+    })
+    const queueAdd = vi.fn(async () => undefined)
+    Object.assign(scheduler as unknown as Record<string, unknown>, {
+      requiredQueue: () => ({ add: queueAdd, getJob: vi.fn(async () => null) }),
     })
     const run = (
       attemptsMade: number,
       attemptsStarted: number,
       stage: KnowledgeProcessingJob["startStage"] = "indexing",
+      overrides: Partial<KnowledgeProcessingJob> = {},
     ) => {
       const queueJob = {
-        data: job(),
+        data: job(overrides),
         attemptsMade,
         attemptsStarted,
       } as unknown as Job<KnowledgeProcessingJob, void, typeof stage>
@@ -322,7 +334,7 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
         }
       ).processQueueJob(stage, queueJob, "normal")
     }
-    return { scheduler, state, run }
+    return { scheduler, state, run, queueAdd }
   }
 
   it("never lets BullMQ retry after marking the document failed on attempt-exhaustion from stalls", async () => {
@@ -387,13 +399,60 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
     })
 
     const siblingRun = run(0, 1, "parsing")
-    const siblingAssertion = expect(siblingRun).resolves.toBeUndefined()
+    const siblingAssertion = expect(siblingRun).rejects.toBeInstanceOf(UnrecoverableError)
     await started
     await expect(run(0, 1, "indexing")).rejects.toBeInstanceOf(UnrecoverableError)
     releaseSibling?.()
 
     expect(siblingSignal?.aborted).toBe(true)
     await siblingAssertion
+  })
+
+  it("never aborts controllers of a newer processing generation on an older generation terminal failure", async () => {
+    const genOld = "00000000-0000-4000-8000-0000000000a1"
+    const genNew = "00000000-0000-4000-8000-0000000000b2"
+    const verOld = "00000000-0000-4000-8000-0000000000a2"
+    const verNew = "00000000-0000-4000-8000-0000000000b3"
+    let releaseNew: (() => void) | undefined
+    const newGate = new Promise<void>((resolve) => {
+      releaseNew = resolve
+    })
+    let newSignal: AbortSignal | undefined
+    const base = harness(async (j, _stage, signal) => {
+      if (j.processingGeneration === genNew) {
+        newSignal = signal
+        await newGate
+        if (signal?.aborted) {
+          throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+        }
+        return
+      }
+      throw new KnowledgeProcessingError("KNOWLEDGE_DOCUMENT_STRUCTURE_INVALID")
+    })
+    const newRun = base.run(0, 1, "parsing", {
+      processingGeneration: genNew,
+      documentVersionId: verNew,
+    })
+    while (!newSignal) await sleep(5)
+    await expect(
+      base.run(0, 1, "indexing", {
+        processingGeneration: genOld,
+        documentVersionId: verOld,
+      }),
+    ).rejects.toBeInstanceOf(UnrecoverableError)
+    expect(newSignal!.aborted).toBe(false)
+    releaseNew?.()
+    await expect(newRun).resolves.toBeUndefined()
+  })
+
+  it("does not enqueue the next stage when its controller was aborted during a stage that returns cleanly", async () => {
+    let activeScheduler: KnowledgeProcessingScheduler | undefined
+    const { scheduler, run, queueAdd } = harness(async () => {
+      await activeScheduler!.cancelJob(job())
+    })
+    activeScheduler = scheduler
+    await expect(run(0, 1, "parsing")).rejects.toBeInstanceOf(UnrecoverableError)
+    expect(queueAdd).not.toHaveBeenCalled()
   })
 })
 
