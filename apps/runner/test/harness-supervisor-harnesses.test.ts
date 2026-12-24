@@ -112,6 +112,7 @@ describe("HarnessSupervisor durable harness definitions", () => {
       (sessionId: string) => Promise<DurableHarnessSessionContextBase | undefined> | DurableHarnessSessionContextBase | undefined
     >();
     const bindingClient: HarnessBindingClientLike = {
+      pendingRun: vi.fn(async () => ({ pending: false })),
       probe: vi.fn(async () => undefined),
       attach: vi.fn(async (input) => ({
         disposition: "executable" as const,
@@ -213,6 +214,7 @@ describe("HarnessSupervisor durable harness definitions", () => {
   it("still reports an unavailable harness when a test seam omits another definition", async () => {
     const binding = bindingFor("codex");
     const bindingClient: HarnessBindingClientLike = {
+      pendingRun: vi.fn(async () => ({ pending: false })),
       probe: vi.fn(async () => undefined),
       attach: vi.fn(async () => ({
         disposition: "executable" as const,

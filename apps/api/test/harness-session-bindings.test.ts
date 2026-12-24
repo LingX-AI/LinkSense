@@ -144,8 +144,12 @@ class FakePrisma {
       },
     },
     harnessSessionBinding: {
-      findUnique: async (args: { where: Parameters<typeof bindingKey>[0] }) => {
-        const row = this.bindings.get(bindingKey(args.where));
+      findUnique: async (args: { where: Parameters<typeof bindingKey>[0] | { runId: string } }) => {
+        const where = args.where;
+        if ("runId" in where) {
+          return [...this.bindings.values()].find((row) => row.runId === where.runId) ?? null;
+        }
+        const row = this.bindings.get(bindingKey(where));
         return row ? { ...row } : null;
       },
       create: async ({ data }: { data: Omit<BindingRow, "createdAt" | "updatedAt"> & { createdAt: Date; updatedAt: Date } }) => {
@@ -373,6 +377,24 @@ async function expectAppError(
     (error: unknown) => error instanceof AppError && error.code === code,
   );
 }
+
+describe("HarnessSessionBindingService.pendingRun", () => {
+  it("recognizes a pre-lease active run without authorizing another deployment or a terminal run", async () => {
+    const { db, service } = fixture();
+    db.addTurn();
+    await service.reserve(reserveInput());
+    const input = { runId: "wrun_existing", deploymentId: DEPLOYMENT_ID };
+    expect(await service.pendingRun(input)).toEqual({ pending: false });
+    await service.advance(advanceInput({ runId: input.runId, phase: "active" }));
+    expect(await service.pendingRun(input)).toEqual({ pending: true });
+    expect(await service.pendingRun({ ...input, deploymentId: "other" })).toEqual({ pending: false });
+    db.addConversation({ ownerId: OTHER_OWNER_ID });
+    expect(await service.pendingRun(input)).toEqual({ pending: false });
+    db.addConversation();
+    await service.advance(advanceInput({ expectedRevision: 2, phase: "interrupted" }));
+    expect(await service.pendingRun(input)).toEqual({ pending: false });
+  });
+});
 
 describe("HarnessSessionBindingService.route", () => {
   const identity = {

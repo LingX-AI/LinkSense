@@ -322,6 +322,26 @@ describe("PrismaMinioKnowledgePipelineWorkspace immutable artifacts", () => {
     },
   )
 
+  it.each(["prepareActivation", "finalizeActivation"] as const)(
+    "%s reports a missing image projection digest at 98% as an invalid checkpoint",
+    async (step) => {
+      const { workspace, state } = workspaceFixture()
+      await workspace.saveRetrievalManifest(job(), retrievalManifest())
+      await workspace.saveEmbeddedIndexCheckpoint(job(), indexedParents())
+      Object.assign(state.version, {
+        processingStage: "activating",
+        progressPercent: 98,
+        imageProjectionObjectId: VERSION_ID,
+        imageProjectionSha256: null,
+      })
+
+      await expect(workspace[step](job())).rejects.toMatchObject({
+        code: "KNOWLEDGE_DOCUMENT_STRUCTURE_INVALID",
+      })
+      expect(state.document.currentVersionId).toBeNull()
+    },
+  )
+
   it("uses explicit manifest counts, index digest, and prior-current pointer for activation", async () => {
     const fixture = workspaceFixture()
     const manifest = retrievalManifest()

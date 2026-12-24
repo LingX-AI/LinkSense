@@ -8,6 +8,8 @@ import {
   type HarnessExecutionScope,
   type HarnessSessionBinding,
   type HarnessSessionBindingPhase,
+  type RunnerHarnessPendingRunInput,
+  type RunnerHarnessPendingRunResult,
   type RunnerHarnessSessionAdvanceInput,
   type RunnerHarnessSessionAdvanceResult,
   type RunnerHarnessSessionAttachInput,
@@ -260,6 +262,30 @@ export class HarnessSessionBindingService {
       }
       return { backend: "unbound" };
     });
+  }
+
+  /** A positive result only defers queue delivery. It never grants execution. */
+  async pendingRun(input: RunnerHarnessPendingRunInput): Promise<RunnerHarnessPendingRunResult> {
+    const binding = await this.prisma.harnessSessionBinding.findUnique({
+      where: { runId: input.runId },
+      select: {
+        deploymentId: true, ownerId: true, conversationId: true,
+        runtimeGeneration: true, harness: true, phase: true,
+      },
+    });
+    if (!binding || binding.deploymentId !== input.deploymentId ||
+        (binding.phase !== "active" && binding.phase !== "reserved")) {
+      return { pending: false };
+    }
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: binding.conversationId, ownerId: binding.ownerId },
+      select: { archiveStatus: true, runtimeGeneration: true, aiHarness: true },
+    });
+    return {
+      pending: conversation?.archiveStatus === "active" &&
+        conversation.runtimeGeneration === binding.runtimeGeneration &&
+        conversation.aiHarness === binding.harness,
+    };
   }
 
   async recover(

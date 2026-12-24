@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
+import { bootstrapSchema } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n, { supportedLanguages, type SupportedLanguage } from "@/i18n"
 import { formatDateTime } from "@/i18n/date"
 import { AdminPages } from "@/pages/admin-pages"
@@ -130,14 +132,27 @@ const healthStatus = {
   },
 }
 
-function renderHealth() {
+function renderHealth(options: { knowledgeEnabled?: boolean } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const bootstrap = bootstrapSchema.parse({
+    initialized: true,
+    knowledge: { enabled: options.knowledgeEnabled ?? true },
   })
   return render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
-        <AdminPages page="health" />
+        <BootstrapContext.Provider
+          value={{
+            bootstrap,
+            isLoading: false,
+            error: null,
+            refetch: () => undefined,
+          }}
+        >
+          <AdminPages page="health" />
+        </BootstrapContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>
   )
@@ -171,6 +186,73 @@ describe("administrator health page", () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+  })
+
+  it("hides knowledge maintenance card and skips maintenance requests in Core", async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        calls.push(path)
+        if (path.endsWith("/admin/knowledge-maintenance/rebuild-all")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                statusCode: 404,
+                error: "Not Found",
+                message: "Not Found",
+              }),
+              {
+                status: 404,
+                headers: { "content-type": "application/json" },
+              }
+            )
+          )
+        }
+        return Promise.resolve(envelope(healthStatus))
+      })
+    )
+    renderHealth({ knowledgeEnabled: false })
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="health-sections"]')
+      ).not.toBeNull()
+    )
+    expect(
+      screen.queryByRole("region", {
+        name: i18n.t("health.knowledgeRebuild.title"),
+      })
+    ).toBeNull()
+    expect(
+      calls.some((p) =>
+        p.endsWith("/admin/knowledge-maintenance/rebuild-all")
+      )
+    ).toBe(false)
+    expect(screen.queryByText(i18n.t("errors.invalidResponse"))).toBeNull()
+  })
+
+  it("shows knowledge maintenance card and loads maintenance status when enabled", async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        calls.push(path)
+        return Promise.resolve(envelope(healthStatus))
+      })
+    )
+    renderHealth({ knowledgeEnabled: true })
+    await screen.findByRole("region", {
+      name: i18n.t("health.knowledgeRebuild.title"),
+    })
+    await waitFor(() =>
+      expect(
+        calls.some((p) =>
+          p.endsWith("/admin/knowledge-maintenance/rebuild-all")
+        )
+      ).toBe(true)
+    )
   })
 
   it.each([

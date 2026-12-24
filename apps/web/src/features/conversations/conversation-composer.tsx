@@ -1862,6 +1862,7 @@ export const ConversationComposer = forwardRef<
           onRetryCapabilities={onRetryCapabilities}
           onSelectCapability={selectSlashCapability}
           knowledgeBases={knowledgeBases}
+          knowledgeBasesUnsupported={knowledgeBasesUnsupported}
           knowledgeBasesLoading={knowledgeBasesLoading}
           knowledgeBasesError={knowledgeBasesError}
           knowledgeSearchCapability={knowledgeSearchCapability}

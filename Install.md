@@ -280,8 +280,23 @@ The installer pulls pinned images, initializes the selected deployment, starts
 services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
 credential into a public report. Verify `linksense status` and `linksense doctor`.
-If support needs the host environment, run `linksense diagnose`; add `--logs`
-only when sharing recent service logs is authorized.
+After installation, run `linksense diagnose` if support needs the host environment.
+Add `--logs` only when sharing recent service logs is authorized.
+
+If a first Full installation stops before the CLI is available, run
+`sh "$setup_dir/install-full.sh" --diagnose` with the original installation
+directory (`LINKSENSE_INSTALL_DIR`) and privileges. Use `sudo` on Linux and
+your regular account on macOS. When available, the installer prints
+`FAILED_STAGE`, `ELAPSED_SECONDS` and `EXIT_CODE` from `install-failure.env`.
+Full probe failures can also include a `FAILED_REASON_CODE` such as
+`KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE`.
+
+Stage 6 runs the Full capability probe, which loads and warms Docling OCR
+and chunker models on first run. On hosts near memory limits this warm-up
+can take several minutes and swap heavily. The probe retries transient
+status-poll timeouts within its overall budget. Prefer a host with
+about 24 GiB of memory (the 10 GiB preflight floor only covers minimum startup
+capacity), and allow extra time for first-run warm-up on smaller hosts.
 On macOS, add `$HOME/.local/bin` to the current PATH if necessary to locate
 `linksense`. Remove only the temporary files this setup created when finished.
 

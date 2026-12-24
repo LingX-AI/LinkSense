@@ -1,3 +1,4 @@
+import { HarnessSandboxAuthenticationError } from "@ai-sdk/harness";
 import type { HarnessV2 } from "@ai-sdk/harness";
 import type {
   BuiltinToolApprovalPolicy,
@@ -34,6 +35,24 @@ export type DurableGoal = {
  * construction time, so one stable Agent definition can serve concurrent
  * owners and rotate gateway leases without restarting.
  */
+export const DURABLE_HARNESS_AUTH_PROVIDER_ID = "linksense-worker";
+
+/**
+ * Non-retryable authorization failure for a revoked or lease-less durable
+ * session. Upstream classifies `HarnessSandboxAuthenticationError` as
+ * `permanent` in both effect and drive error policies, so the harness finishes
+ * the open turn with an error instead of re-enqueueing drives or nacking the
+ * queue job.
+ */
+export function durableSessionUnauthorizedError(
+  sessionId: string,
+): HarnessSandboxAuthenticationError {
+  return new HarnessSandboxAuthenticationError({
+    message: `Durable harness session ${sessionId} is no longer authorized`,
+    sandboxProviderId: DURABLE_HARNESS_AUTH_PROVIDER_ID,
+  });
+}
+
 export type DurableHarnessSessionContextBase = {
   readonly model: string;
   readonly reasoningEffort: z.infer<typeof reasoningEffortSchema>;

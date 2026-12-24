@@ -7,10 +7,11 @@ import { createAiSdk } from "@ai-sdk/harness-ai-sdk";
 import { createAiSdkBuiltinTools } from "@ai-sdk/harness-ai-sdk/builtin-tools";
 import { z } from "zod";
 
-import type {
-  DurableHarnessAgent,
-  DurableHarnessSessionContextBase,
-  DurableHarnessWorld,
+import {
+  durableSessionUnauthorizedError,
+  type DurableHarnessAgent,
+  type DurableHarnessSessionContextBase,
+  type DurableHarnessWorld,
 } from "./durable-agent.js";
 import {
   durableBuiltinToolApprovalPolicy,
@@ -55,7 +56,7 @@ export function createDurableAiSdkAgent(options: {
   const requireContext = async (sessionId: string): Promise<DurableAiSdkSessionContext> => {
     const context = await options.resolveContext(sessionId);
     if (!context) {
-      throw new Error(`Durable harness session ${sessionId} is no longer authorized`);
+      throw durableSessionUnauthorizedError(sessionId);
     }
     return context;
   };

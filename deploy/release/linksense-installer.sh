@@ -104,6 +104,7 @@ INSTALL_STAGING_DIR=
 INSTALL_CHECKPOINT_READY=false
 RELEASE_DOWNLOAD_JOBS=
 FULL_PROBE_PID=
+FAILURE_REASON_CODE=
 cleanup() {
   if [ -n "${INSTALL_STAGING_DIR:-}" ] && [ -d "$INSTALL_STAGING_DIR" ]; then
     rm -f "$INSTALL_STAGING_DIR/.env" "$INSTALL_STAGING_DIR/.env.tmp.$$" "$INSTALL_STAGING_DIR/.env.tmp.$$.legacy" \
@@ -254,6 +255,7 @@ verify_service_stability() {
   service_snapshot > "$TMP_ROOT/services.before"
   if [ "${ACTION:-}:${EDITION:-}" = install:full ]; then
     log "$(host_text full_probe_start)"
+    log "$(host_text full_probe_warmup)"
     HOST_TRANSFER_ACTIVE_FILE=$TMP_ROOT/active
     : > "$HOST_TRANSFER_ACTIVE_FILE"
     # Register the bounded probe before an interrupt can release the install lock.
@@ -408,9 +410,22 @@ on_exit() {
       # Keep a tiny, allowlisted summary, never raw Docker output or the environment.
       failure_stage=${LAST_STAGE#Stage }
       failure_stage=${failure_stage%%/*}
+      failure_reason=
+      if [ -n "${TMP_ROOT:-}" ] && [ -f "$TMP_ROOT/full-probe-failure.code" ]; then
+        failure_reason=$(cat "$TMP_ROOT/full-probe-failure.code" 2>/dev/null || true)
+      fi
+      case "$failure_reason" in
+        *[!A-Z0-9_]*|'') failure_reason= ;;
+      esac
+      [ "${#failure_reason}" -le 64 ] || failure_reason=
       if failure_tmp=$(mktemp "$INSTALL_DIR/.failure.XXXXXXXX"); then
-        printf 'FAILED_STAGE=%s\nELAPSED_SECONDS=%s\nEXIT_CODE=%s\n' "$failure_stage" "$((exit_epoch - INSTALL_STARTED_EPOCH))" "$status" > "$failure_tmp" &&
-          mv "$failure_tmp" "$INSTALL_DIR/install-failure.env" || rm -f "$failure_tmp"
+        if [ -n "$failure_reason" ]; then
+          printf 'FAILED_STAGE=%s\nELAPSED_SECONDS=%s\nEXIT_CODE=%s\nFAILED_REASON_CODE=%s\n' "$failure_stage" "$((exit_epoch - INSTALL_STARTED_EPOCH))" "$status" "$failure_reason" > "$failure_tmp" &&
+            mv "$failure_tmp" "$INSTALL_DIR/install-failure.env" || rm -f "$failure_tmp"
+        else
+          printf 'FAILED_STAGE=%s\nELAPSED_SECONDS=%s\nEXIT_CODE=%s\n' "$failure_stage" "$((exit_epoch - INSTALL_STARTED_EPOCH))" "$status" > "$failure_tmp" &&
+            mv "$failure_tmp" "$INSTALL_DIR/install-failure.env" || rm -f "$failure_tmp"
+        fi
       fi
     fi
     if [ "$DIAGNOSTICS_READY" = true ] && [ -f "$INSTALL_DIR/compose.common.yml" ]; then
@@ -2492,8 +2507,24 @@ wait_for_health() {
 run_full_release_probe() {
   [ "$EDITION" = full ] || return 0
   probe_output=$TMP_ROOT/full-release-probe.log
-  if ! compose_bounded 600 exec -T api node dist/release/full-installation-probe.js >"$probe_output" 2>&1; then
+  rm -f "$TMP_ROOT/full-probe-failure.code"
+  probe_rc=0
+  compose_bounded 900 exec -T api node dist/release/full-installation-probe.js >"$probe_output" 2>&1 || probe_rc=$?
+  if [ "$probe_rc" -ne 0 ]; then
     if [ "${ACTION:-}" = install ] && host_transfer_cancelled; then exit 130; fi
+    probe_stage=$(LC_ALL=C sed -n 's/^FULL_PROBE_FAILURE stage=\([a-z_]\{1,32\}\) code=[A-Z0-9_]\{1,64\}$/\1/p' "$probe_output" 2>/dev/null | tail -n 1)
+    probe_code=$(LC_ALL=C sed -n 's/^FULL_PROBE_FAILURE stage=[a-z_]\{1,32\} code=\([A-Z0-9_]\{1,64\}\)$/\1/p' "$probe_output" 2>/dev/null | tail -n 1)
+    case "$probe_stage" in
+      contract|ocr_submit|ocr_poll|ocr_result|ocr_verify|hybrid_chunker|unknown) ;;
+      *) probe_stage=unknown ;;
+    esac
+    case "$probe_code" in
+      ''|*[!A-Z0-9_]*) probe_code= ;;
+    esac
+    if [ -n "$probe_code" ]; then
+      printf '%s\n' "$probe_code" > "$TMP_ROOT/full-probe-failure.code" 2>/dev/null || true
+      fail "Full release probe failed (stage=$probe_stage, code=$probe_code). Inspect Docling and API service logs for details." probe
+    fi
     fail "Full release probe failed. Inspect the Docling and API service logs." probe
   fi
   grep -Fx 'Full release probe passed.' "$probe_output" >/dev/null || fail "Full release probe exited without completing its checks." probe
@@ -2747,7 +2778,7 @@ diagnose_install() {
   printf 'LINKSENSE_INSTALL_DIR=%s\nLINKSENSE_VERSION=%s\n' "$INSTALL_DIR" "$STATE_RELEASE_VERSION"
   if [ -f "$INSTALL_DIR/install-failure.env" ]; then
     verify_private_file "$INSTALL_DIR/install-failure.env" install-failure.env
-    LC_ALL=C grep -E '^(FAILED_STAGE=[1-7]|ELAPSED_SECONDS=[0-9]+|EXIT_CODE=[0-9]{1,3})$' "$INSTALL_DIR/install-failure.env" || true
+    LC_ALL=C grep -E '^(FAILED_STAGE=[1-7]|ELAPSED_SECONDS=[0-9]+|EXIT_CODE=[0-9]{1,3}|FAILED_REASON_CODE=[A-Z0-9_]{1,64})$' "$INSTALL_DIR/install-failure.env" || true
   fi
 }
 

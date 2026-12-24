@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseRunnerConfig } from "../src/config.js";
 import { HttpRunnerEventSink } from "../src/event-sink.js";
+import { DurableTurnProjector } from "../src/harness/durable-projection.js";;
 import { buildControllerServer } from "../src/controller/server.js";
 import {
   DurableTurnController,
@@ -224,7 +225,13 @@ async function createController(options: {
     updatedAt: "2026-12-22T00:00:00.000Z",
   };
   const advanceCalls: { sessionId: string; update: Record<string, unknown> }[] = [];
+  let sessionRevokedHandler:
+    | ((event: { sessionId: string; conversationId: string; reason: string; interruptsTurn: boolean }) => void)
+    | undefined;
   const supervisor = {
+    setSessionRevokedHandler: vi.fn((handler: unknown) => {
+      sessionRevokedHandler = handler as typeof sessionRevokedHandler;
+    }),
     deploymentId: "deployment-test",
     reserveBinding: vi.fn(async (input: Record<string, unknown>) => ({
       binding: { ...binding, ...input, revision },
@@ -305,6 +312,12 @@ async function createController(options: {
     deliveredEvents,
     terminalDelivered: terminalDelivered.promise,
     advanceCalls,
+    emitSessionRevoked: (event: {
+      sessionId: string;
+      conversationId: string;
+      reason: string;
+      interruptsTurn: boolean;
+    }) => sessionRevokedHandler?.(event),
   };
 }
 
@@ -315,6 +328,172 @@ const start = {
   body: startBody(),
 };
 const statusEvent = "conversation.status.changed";
+
+it("converges an active turn when its durable session lease is revoked even if stream and drive hang", async () => {
+  const readStream = vi.fn(async () => ({
+    fullStream: {
+      [Symbol.asyncIterator]() {
+        return { next: () => new Promise<never>(() => undefined) };
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const { controller, supervisor, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+
+    // Non-interrupting handoff or a different session id must not touch the active turn.
+    emitSessionRevoked({ sessionId, conversationId, reason: "replaced", interruptsTurn: false });
+    emitSessionRevoked({ sessionId: randomUUID(), conversationId, reason: "lease_lost", interruptsTurn: true });
+    expect(supervisor.advanceBinding).not.toHaveBeenCalledWith(sessionId, { phase: "interrupted" });
+
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await vi.waitFor(() => {
+      expect(deliveredEvents).toContainEqual(expect.objectContaining({
+        eventType: statusEvent,
+        turnId: projectionTurnId,
+        payload: expect.objectContaining({ turn_status: "interrupted" }),
+      }));
+    }, { timeout: 3_000 });
+    await vi.waitFor(() => {
+      expect(supervisor.revokeSession).toHaveBeenCalledWith(
+        sessionId,
+        expect.objectContaining({ reason: "turn_terminal" }),
+      );
+    }, { timeout: 3_000 });
+  } finally {
+    await controller.close();
+  }
+});
+
+it("serializes natural completion and revocation convergence into a single projector terminal write", async () => {
+  const originalComplete = DurableTurnProjector.prototype.complete;
+  let completedEntered!: () => void;
+  const completedEnteredPromise = new Promise<void>((resolve) => { completedEntered = resolve; });
+  const releaseCompleted = deferred<void>();
+  let activeCompletes = 0;
+  let maxConcurrentCompletes = 0;
+  const completeSpy = vi.spyOn(DurableTurnProjector.prototype, "complete").mockImplementation(async function (
+    this: DurableTurnProjector,
+    ...args: Parameters<DurableTurnProjector["complete"]>
+  ) {
+    activeCompletes += 1;
+    maxConcurrentCompletes = Math.max(maxConcurrentCompletes, activeCompletes);
+    try {
+      if (args[1] === "completed") {
+        completedEntered();
+        await releaseCompleted.promise;
+      }
+      return await originalComplete.apply(this, args);
+    } finally {
+      activeCompletes -= 1;
+    }
+  });
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
+  const { controller, deliveredEvents, emitSessionRevoked } = await createController({ logger });
+  try {
+    void controller.handleConversationRequest(start);
+    await completedEnteredPromise;
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseCompleted.resolve();
+    await vi.waitFor(() => {
+      expect(deliveredEvents.filter((event) => event.eventType === statusEvent)).toHaveLength(1);
+    }, { timeout: 3_000 });
+    // Give the losing convergence branch time to run if it was not serialized.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(maxConcurrentCompletes).toBe(1);
+    const statusEvents = deliveredEvents.filter((event) => event.eventType === statusEvent);
+    expect(statusEvents).toHaveLength(1);
+    expect((statusEvents[0]!.payload as { turn_status: string }).turn_status).toBe("completed");
+    expect(completeSpy.mock.calls.some((call) => call[1] === "interrupted")).toBe(false);
+  } finally {
+    releaseCompleted.resolve();
+    completeSpy.mockRestore();
+    await controller.close();
+  }
+});
+
+it("unblocks a hanging drive promise after revocation cancellation without reporting a stream error", async () => {
+  const readStream = vi.fn(async (_id: string, _start: unknown, signal?: AbortSignal) => ({
+    fullStream: {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<never>>((resolve) => {
+            const finish = () => resolve({ done: true, value: undefined });
+            if (signal?.aborted) return finish();
+            signal?.addEventListener("abort", finish, { once: true });
+          }),
+        };
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
+  const completeSpy = vi.spyOn(DurableTurnProjector.prototype, "complete");
+  const { controller, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+    logger,
+  });
+  try {
+    void controller.handleConversationRequest(start);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_lost", interruptsTurn: true });
+    await vi.waitFor(() => {
+      // Both convergeRevokedTurn and runTurn must reach completion (serialized) rather than runTurn
+      // staying suspended forever on `await drive`.
+      expect(completeSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    }, { timeout: 2_000 });
+    await vi.waitFor(() => {
+      expect(deliveredEvents.filter((event) => event.eventType === statusEvent)).toHaveLength(1);
+    });
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "durable turn stream ended with an error",
+    );
+  } finally {
+    completeSpy.mockRestore();
+    await controller.close();
+  }
+});
+
+it("reconciles binding phase through recovery when lease revocation prevents advanceBinding", async () => {
+  const readStream = vi.fn(async () => ({
+    fullStream: {
+      [Symbol.asyncIterator]() {
+        return { next: () => new Promise<never>(() => undefined) };
+      },
+    },
+    text: Promise.resolve(""),
+  }));
+  const drive = vi.fn(() => new Promise<never>(() => undefined));
+  const { controller, supervisor, deliveredEvents, emitSessionRevoked } = await createController({
+    supervisorOverrides: { readStream, drive },
+  });
+  try {
+    expect((await controller.handleConversationRequest(start))?.statusCode).toBe(200);
+    await vi.waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
+    vi.mocked(supervisor.advanceBinding).mockRejectedValue(new Error("Durable harness session is unavailable"));
+    emitSessionRevoked({ sessionId, conversationId, reason: "lease_expired", interruptsTurn: true });
+    // Even with advanceBinding failing, automatic recovery settles binding phase and flushes deferred terminal.
+    await vi.waitFor(() => {
+      expect(supervisor.updateBinding).toHaveBeenCalledWith(
+        expect.objectContaining({ phase: "interrupted" }),
+      );
+      expect(deliveredEvents).toContainEqual(expect.objectContaining({
+        eventType: statusEvent,
+        payload: expect.objectContaining({ turn_status: "interrupted" }),
+      }));
+    }, { timeout: 5_000, interval: 50 });
+  } finally {
+    await controller.close();
+  }
+});
 
 it.each(["ack", "receipt"])("keeps a dispatched steer uncertain after %s loss", async (lost) => {
   const steer = vi.fn(async () => {
@@ -1070,10 +1249,11 @@ describe("durable production turn controller", () => {
       releaseDrive = resolve;
     });
     const cancel = vi.fn(async () => await cancelResult);
+    const drive = vi.fn<(sessionId: string, signal: AbortSignal) => Promise<string>>(() => driveResult);
     const { controller, advanceCalls } = await createController({
       supervisorOverrides: {
         cancel,
-        drive: vi.fn(async () => await driveResult),
+        drive,
       },
     });
     try {
@@ -1084,6 +1264,7 @@ describe("durable production turn controller", () => {
         ctx: context(),
       });
       expect(started?.statusCode).toBe(200);
+      await vi.waitFor(() => expect(drive).toHaveBeenCalledOnce());
       const interruptBody = {
         ownerId,
         expectedRuntimeGeneration: runtimeGeneration,
@@ -1096,7 +1277,9 @@ describe("durable production turn controller", () => {
       });
       expect(first?.statusCode).toBe(200);
       expect(first?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
-      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(sessionId, projectionTurnId);
+      // Keep the active binding until the native cancel has checked its lease.
+      expect(drive.mock.calls[0]?.[1].aborted).toBe(false);
       // Retry while the provider cancel is still unacknowledged.
       const retryPending = await controller.handleConversationRequest({
         method: "POST",
@@ -1117,6 +1300,7 @@ describe("durable production turn controller", () => {
       });
       expect(retrySubmitted?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
       expect(cancel).toHaveBeenCalledTimes(1);
+      expect(drive.mock.calls[0]?.[1].aborted).toBe(true);
       releaseDrive("aborted");
       await vi.waitFor(() => {
         expect(advanceCalls.map(({ update }) => update)).toContainEqual({ phase: "interrupted" });

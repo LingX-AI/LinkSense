@@ -79,6 +79,7 @@ type ConversationSlashCommandMenuProps = Readonly<{
   onRetryCapabilities?: () => void
   onSelectCapability: (id: string) => void
   knowledgeBases: KnowledgeBase[]
+  knowledgeBasesUnsupported?: boolean
   knowledgeBasesLoading?: boolean
   knowledgeBasesError?: boolean
   knowledgeSearchCapability?: KnowledgeSearchCapability
@@ -965,6 +966,7 @@ export const ConversationSlashCommandMenu = forwardRef<
     onRetryCapabilities,
     onSelectCapability,
     knowledgeBases,
+    knowledgeBasesUnsupported,
     knowledgeBasesLoading,
     knowledgeBasesError,
     knowledgeSearchCapability,
@@ -1075,6 +1077,8 @@ export const ConversationSlashCommandMenu = forwardRef<
   )
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language)
   const visibleRootCommands = rootCommands.filter((command) => {
+    if (knowledgeBasesUnsupported && command.id === "knowledge-bases")
+      return false
     if (scope === "compact" && command.id !== "compact") return false
     if (
       scope === "tasks" &&
@@ -1223,7 +1227,7 @@ export const ConversationSlashCommandMenu = forwardRef<
               capabilities={capabilities}
               selectedCapabilityIds={selectedCapabilityIds}
               onSelectCapability={onSelectCapability}
-              knowledgeBases={knowledgeBases}
+              knowledgeBases={knowledgeBasesUnsupported ? [] : knowledgeBases}
               selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
               onSelectKnowledgeBase={onSelectKnowledgeBase}
               resourcesManagedByApplication={resourcesManagedByApplication}

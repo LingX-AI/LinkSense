@@ -1301,6 +1301,11 @@ export function ConversationPage({
     [conversationId, isNew, updateModelPreference]
   )
 
+  const knowledgeEnabled = bootstrap?.knowledge?.enabled !== false
+  const knowledgeBasesEnabled =
+    knowledgeEnabled &&
+    (isNew ||
+      (conversationQuery.isSuccess && !isManagedApplicationConversation))
   const knowledgeBaseQuery = useKnowledgeBaseList(
     {
       lifecycle: "active",
@@ -1308,13 +1313,11 @@ export function ConversationPage({
       search: "",
     },
     {
-      enabled:
-        isNew ||
-        (conversationQuery.isSuccess && !isManagedApplicationConversation),
+      enabled: knowledgeBasesEnabled,
     }
   )
   const knowledgeSearchCapability = useKnowledgeSearchCapability(
-    isNew || (conversationQuery.isSuccess && !isManagedApplicationConversation)
+    knowledgeBasesEnabled
   )
   const pagedKnowledgeBases = useMemo(
     () => knowledgeBaseQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -1326,10 +1329,12 @@ export function ConversationPage({
   )
   const missingSelectedKnowledgeBaseIds = useMemo(
     () =>
-      [...new Set(selectedKnowledgeBaseIds)].filter(
-        (knowledgeBaseId) => !pagedKnowledgeBaseIds.has(knowledgeBaseId)
-      ),
-    [pagedKnowledgeBaseIds, selectedKnowledgeBaseIds]
+      knowledgeEnabled
+        ? [...new Set(selectedKnowledgeBaseIds)].filter(
+            (knowledgeBaseId) => !pagedKnowledgeBaseIds.has(knowledgeBaseId)
+          )
+        : [],
+    [knowledgeEnabled, pagedKnowledgeBaseIds, selectedKnowledgeBaseIds]
   )
   const selectedKnowledgeBaseQueries = useQueries({
     queries: missingSelectedKnowledgeBaseIds.map((knowledgeBaseId) => ({
@@ -1339,6 +1344,8 @@ export function ConversationPage({
     })),
   })
   const availableKnowledgeBases = useMemo(() => {
+    // A disabled query can still expose cached data from a Full deployment.
+    if (!knowledgeEnabled) return []
     const byId = new Map(
       pagedKnowledgeBases.map((knowledgeBase) => [
         knowledgeBase.id,
@@ -1349,7 +1356,7 @@ export function ConversationPage({
       if (query.data) byId.set(query.data.id, query.data)
     }
     return [...byId.values()]
-  }, [pagedKnowledgeBases, selectedKnowledgeBaseQueries])
+  }, [knowledgeEnabled, pagedKnowledgeBases, selectedKnowledgeBaseQueries])
   const knowledgeBaseSelectionStatusById = useMemo(() => {
     const knowledgeBasesById = new Map(
       availableKnowledgeBases.map((knowledgeBase) => [
@@ -1367,8 +1374,9 @@ export function ConversationPage({
     for (const knowledgeBaseId of new Set(selectedKnowledgeBaseIds)) {
       const detailQuery = detailQueriesById.get(knowledgeBaseId)
       if (
-        detailQuery?.isError &&
-        isDefinitiveKnowledgeBaseSelectionError(detailQuery.error)
+        !knowledgeEnabled ||
+        (detailQuery?.isError &&
+          isDefinitiveKnowledgeBaseSelectionError(detailQuery.error))
       ) {
         statuses[knowledgeBaseId] = "unavailable"
         continue
@@ -1396,6 +1404,7 @@ export function ConversationPage({
     return statuses
   }, [
     availableKnowledgeBases,
+    knowledgeEnabled,
     missingSelectedKnowledgeBaseIds,
     selectedKnowledgeBaseIds,
     selectedKnowledgeBaseQueries,
@@ -1413,15 +1422,17 @@ export function ConversationPage({
     knowledgeBaseSelectionStatusById
   ).some((status) => status === "loading")
   const knowledgeBasesLoading =
-    knowledgeBaseQuery.isLoading ||
-    (knowledgeBaseQuery.isFetching &&
-      !knowledgeBaseQuery.isFetchedAfterMount) ||
-    knowledgeBaseSelectionLoading
+    knowledgeEnabled &&
+    (knowledgeBaseQuery.isLoading ||
+      (knowledgeBaseQuery.isFetching &&
+        !knowledgeBaseQuery.isFetchedAfterMount) ||
+      knowledgeBaseSelectionLoading)
   const knowledgeBasesError =
     knowledgeBaseQuery.isError || knowledgeBaseSelectionVerificationFailed
   const knowledgeBasesUnsupported =
-    knowledgeBaseQuery.error instanceof ApiError &&
-    knowledgeBaseQuery.error.status === 404
+    !knowledgeEnabled ||
+    (knowledgeBaseQuery.error instanceof ApiError &&
+      knowledgeBaseQuery.error.status === 404)
   const knowledgeBaseSelectionPending =
     selectedKnowledgeBaseIds.length > 0 &&
     (knowledgeBasesLoading || knowledgeBaseSelectionVerificationFailed)
@@ -7511,6 +7522,7 @@ export function ConversationPage({
             knowledgeBasesUnsupported={knowledgeBasesUnsupported}
             knowledgeSearchCapability={knowledgeSearchCapability.capability}
             onRetryKnowledgeBases={() => {
+              if (!knowledgeBasesEnabled) return
               void knowledgeBaseQuery.refetch()
               selectedKnowledgeBaseQueries.forEach((query, index) => {
                 const knowledgeBaseId = missingSelectedKnowledgeBaseIds[index]
@@ -7528,9 +7540,9 @@ export function ConversationPage({
             onSelectedKnowledgeBaseIdsChange={setSelectedKnowledgeBaseIds}
             hasMoreKnowledgeBases={knowledgeBaseQuery.hasNextPage}
             loadingMoreKnowledgeBases={knowledgeBaseQuery.isFetchingNextPage}
-            onLoadMoreKnowledgeBases={() =>
-              void knowledgeBaseQuery.fetchNextPage()
-            }
+            onLoadMoreKnowledgeBases={() => {
+              if (knowledgeBasesEnabled) void knowledgeBaseQuery.fetchNextPage()
+            }}
             attachments={attachments}
             pendingAttachmentUploads={pendingAttachmentUploads}
             isRunning={visuallyRunning}

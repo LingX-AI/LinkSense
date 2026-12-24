@@ -252,7 +252,7 @@ async function main() {
   const workerEndpoint = `http://127.0.0.1:${channelAddress.port}`;
 
   const deploymentId = "linksense-supervisor-it-v1";
-  const binding: HarnessSessionBinding = harnessSessionBindingSchema.parse({
+  let binding: HarnessSessionBinding = harnessSessionBindingSchema.parse({
     ownerId,
     conversationId,
     runtimeGeneration,
@@ -290,6 +290,9 @@ async function main() {
     },
     bindingClient: {
       async probe() {},
+      async pendingRun(input) {
+        return { pending: input.runId === binding.runId && binding.phase === "active" };
+      },
       async attach(input) {
         attachCalls.push(input);
         assert.equal(input.deploymentId, deploymentId);
@@ -298,8 +301,12 @@ async function main() {
       async reserve() {
         throw new Error("not used");
       },
-      async advance() {
-        throw new Error("not used");
+      async advance(input) {
+        assert.equal(input.expectedRevision, binding.revision);
+        assert.equal(input.expectedLeaseEpoch, binding.ownerLeaseEpoch);
+        binding = { ...binding, revision: binding.revision + 1,
+          phase: input.phase ?? binding.phase, runId: input.runId ?? binding.runId };
+        return { applied: true, binding };
       },
       async claim() {
         return { binding };
@@ -380,6 +387,7 @@ async function main() {
   assert.equal(opened.sessionId, sessionId);
   assert.equal(opened.runId.length > 0, true);
   assert.equal(attachCalls.length, 1);
+  await supervisor.advanceBinding(sessionId, { runId: opened.runId, phase: "active" });
 
   const projector = await DurableTurnProjector.open({
     conversationId,

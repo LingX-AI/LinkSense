@@ -31,6 +31,7 @@ import { ApplicationTestHistory } from "@/features/applications/application-test
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
 import { writeLocalConversationDraft } from "@/features/conversations/conversation-local-draft"
 import { clearConversationAttachmentPreviewCacheForTests } from "@/features/conversations/conversation-attachment-preview-cache"
+import { knowledgeBaseQueryKeys } from "@/features/knowledge-bases/knowledge-base-api"
 import { webSiteKeys } from "@/features/web-sites/api"
 import i18n from "@/i18n"
 import {
@@ -5000,7 +5001,8 @@ function renderPrewarmPage(
   aiHarness?: AiHarnessKind,
   existingHarness: AiHarnessKind = "codex",
   selectionRequired = false,
-  preference = modelPreference()
+  preference = modelPreference(),
+  knowledge?: { enabled: boolean; cached?: ReturnType<typeof activeKnowledgeBase> }
 ) {
   const createdId = "71000000-0000-4000-8000-000000000008"
   const createdTask = {
@@ -5094,6 +5096,19 @@ function renderPrewarmPage(
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  if (knowledge?.cached) {
+    queryClient.setQueryData(
+      knowledgeBaseQueryKeys.list({
+        lifecycle: "active",
+        scope: "all",
+        search: "",
+      }),
+      {
+        pages: [{ items: [knowledge.cached], next_cursor: null }],
+        pageParams: [undefined],
+      }
+    )
+  }
   render(
     <MemoryRouter initialEntries={["/conversations/new"]}>
       <QueryClientProvider client={queryClient}>
@@ -5102,6 +5117,7 @@ function renderPrewarmPage(
             bootstrap: bootstrapSchema.parse({
               initialized: true,
               ai_harness: aiHarness,
+              knowledge: knowledge && { enabled: knowledge.enabled },
               default_ai_harness_selection_required: selectionRequired,
             }),
             isLoading: false,
@@ -5136,3 +5152,158 @@ function renderPrewarmPage(
     },
   }
 }
+
+
+describe("ConversationPage knowledge feature gating", () => {
+  beforeEach(async () => {
+    window.localStorage.clear()
+    setAccessToken("conversation-knowledge-gating-token")
+    await i18n.changeLanguage("zh-CN")
+  })
+
+  afterEach(() => {
+    cleanup()
+    setAccessToken(null)
+    vi.unstubAllGlobals()
+  })
+
+  async function renderCoreAwareConversation(knowledgeEnabled: boolean) {
+    const requestedPaths: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname
+        requestedPaths.push(path)
+        if (path.endsWith("/knowledge-bases/search-capability")) {
+          return Promise.resolve(
+            envelope({
+              status: "available",
+              reason_code: null,
+              checked_at: "2026-07-11T08:43:00.000Z",
+            })
+          )
+        }
+        if (path.endsWith("/knowledge-bases")) {
+          return Promise.resolve(envelope({ items: [], next_cursor: null }))
+        }
+        if (path.endsWith("/model-preference")) {
+          return Promise.resolve(envelope(modelPreference()))
+        }
+        return Promise.resolve(errorEnvelope(404, "NOT_FOUND"))
+      })
+    )
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const bootstrap = bootstrapSchema.parse({
+      initialized: true,
+      ai_harness: "codex",
+      knowledge: { enabled: knowledgeEnabled },
+    })
+    render(
+      <MemoryRouter initialEntries={["/conversations/new"]}>
+        <QueryClientProvider client={queryClient}>
+          <BootstrapContext.Provider
+            value={{
+              bootstrap,
+              isLoading: false,
+              error: null,
+              refetch: () => undefined,
+            }}
+          >
+            <Routes>
+              <Route
+                path="/conversations/:conversationId"
+                element={<ConversationPage />}
+              />
+            </Routes>
+          </BootstrapContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+    await waitFor(() =>
+      expect(
+        requestedPaths.some(
+          (p) =>
+            p.includes("/model-preference") ||
+            p.includes("/personalization") ||
+            p.includes("/capabilities")
+        )
+      ).toBe(true)
+    )
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    return requestedPaths
+  }
+
+  it("does not request knowledge bases or search capability on Core conversations", async () => {
+    const paths = await renderCoreAwareConversation(false)
+    expect(paths.some((p) => p.endsWith("/knowledge-bases"))).toBe(false)
+    expect(paths.some((p) => p.endsWith("/knowledge-bases/search-capability"))).toBe(
+      false
+    )
+    expect(screen.queryByText(i18n.t("errors.invalidResponse"))).toBeNull()
+  })
+
+  it("hides the knowledge picker in Core's Add menu without refetching", async () => {
+    const interaction = userEvent.setup()
+    const paths = await renderCoreAwareConversation(false)
+    await interaction.click(screen.getByRole("button", { name: "添加内容" }))
+    expect(screen.getByRole("option", { name: "本地文件" })).toBeVisible()
+    expect(screen.queryByRole("option", { name: "知识库" })).toBeNull()
+    expect(paths.filter((path) => path.includes("/knowledge-bases"))).toEqual([])
+  })
+
+  it("hides the knowledge command in Core's slash menu", async () => {
+    const interaction = userEvent.setup()
+    const paths = await renderCoreAwareConversation(false)
+    await interaction.type(
+      screen.getByRole("textbox", { name: "任务输入框" }),
+      "/"
+    )
+    expect(screen.getByRole("option", { name: /插件列表/ })).toBeVisible()
+    expect(screen.queryByRole("option", { name: /知识库列表/ })).toBeNull()
+    expect(paths.filter((path) => path.includes("/knowledge-bases"))).toEqual([])
+  })
+
+  it("sends a restored Full draft on Core without cached or missing knowledge references", async () => {
+    const cachedId = "11000000-0000-4000-8000-000000000001"
+    const missingId = "11000000-0000-4000-8000-000000000002"
+    seedLocalDraft("new", {
+      input: "保修期多久？",
+      knowledgeBaseIds: [cachedId, missingId],
+    })
+    const { turnStartBodies } = renderPrewarmPage(
+      "codex",
+      "codex",
+      false,
+      modelPreference(),
+      { enabled: false, cached: activeKnowledgeBase(cachedId, "售后知识库") }
+    )
+    const send = await screen.findByRole("button", { name: "发送" })
+    await waitFor(() => expect(send).toBeEnabled())
+    expect(
+      screen.getAllByRole("button", { name: "移除知识库 知识库已不可用" })
+    ).toHaveLength(2)
+    await userEvent.click(send)
+    await waitFor(() =>
+      expect(turnStartBodies).toMatchObject([
+        { input_text: "保修期多久？", knowledge_base_ids: [] },
+      ])
+    )
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes("/knowledge-bases"))
+    ).toEqual([])
+  })
+
+  it("still loads knowledge bases on the new conversation page when knowledge is enabled", async () => {
+    const paths = await renderCoreAwareConversation(true)
+    await waitFor(() =>
+      expect(paths.some((p) => p.endsWith("/knowledge-bases"))).toBe(true)
+    )
+    expect(paths.some((p) => p.endsWith("/knowledge-bases/search-capability"))).toBe(
+      true
+    )
+  })
+})
