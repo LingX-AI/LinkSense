@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { AgentConfigOption } from '../src/shared/protocol.ts'
 import {
   blocksImageInput,
+  canSelectModelSource,
   displayedCurrentModel,
   filterModels,
   visibleModelChoices,
@@ -43,6 +44,23 @@ test('an explicit provider model named default is never replaced by a matching d
   assert.equal(displayedCurrentModel(claudeModels), fallback)
   assert.equal(displayedCurrentModel({ ...claudeModels, options: [fallback, sonnet, opus] }), fallback)
   assert.equal(displayedCurrentModel({ ...claudeModels, options: [sonnet, opus] }), undefined)
+})
+
+test('a missing model source can be replaced on an existing idle chat', () => {
+  assert.equal(canSelectModelSource(true, undefined), true)
+  for (const detail of [
+    'MODEL_PROVIDER_SELECTION_REQUIRED',
+    'MODEL_PROVIDER_MODEL_MISSING',
+    'MODEL_PROVIDER_INCOMPATIBLE',
+    'MODEL_PROVIDER_REQUIRED',
+    'MODEL_PROVIDER_KEY_UNAVAILABLE',
+    'MAGPIE_MODEL_MISSING',
+  ]) {
+    assert.equal(canSelectModelSource(false, detail), true, detail)
+  }
+  assert.equal(canSelectModelSource(false, 'MODEL_PROVIDER_MODEL_MISSING: old model removed'), true)
+  assert.equal(canSelectModelSource(false, undefined), false)
+  assert.equal(canSelectModelSource(false, 'HARNESS_TURN_FAILED'), false)
 })
 
 test('model search matches vendor identifiers and labels without reordering choices', () => {

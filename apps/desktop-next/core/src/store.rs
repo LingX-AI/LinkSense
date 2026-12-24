@@ -1476,6 +1476,28 @@ impl Store {
         provider_id: &str,
         model_id: &str,
     ) -> Result<bool> {
+        self.select_model_source_with(task_id, agent, provider_id, model_id, false)
+    }
+
+    /// Replace a source whose provider or model disappeared from settings on an idle chat.
+    pub fn select_model_source_replacing(
+        &self,
+        task_id: &str,
+        agent: &str,
+        provider_id: &str,
+        model_id: &str,
+    ) -> Result<bool> {
+        self.select_model_source_with(task_id, agent, provider_id, model_id, true)
+    }
+
+    fn select_model_source_with(
+        &self,
+        task_id: &str,
+        agent: &str,
+        provider_id: &str,
+        model_id: &str,
+        replace_unavailable: bool,
+    ) -> Result<bool> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let empty: bool = tx.query_row(
@@ -1483,16 +1505,26 @@ impl Store {
                 [task_id], |row| row.get(0),
             )?;
             if provider_id.is_empty() || model_id.is_empty() { return Ok(false); }
+            let busy: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND status = 'streaming')
+                 OR EXISTS (SELECT 1 FROM queued_messages WHERE task_id = ?1)",
+                [task_id], |row| row.get(0),
+            )?;
+            if busy { return Ok(false); }
             if !empty {
-                let legacy: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND agent = ?2)
-                     AND NOT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND status = 'streaming')
-                     AND NOT EXISTS (SELECT 1 FROM queued_messages WHERE task_id = ?1)
-                     AND NOT EXISTS (SELECT 1 FROM agent_config WHERE task_id = ?1 AND agent = ?2
-                       AND config_id IN ('linksense_provider','linksense_resolved_provider') AND value != '\"\"')",
+                let has_agent_messages: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM messages WHERE task_id = ?1 AND agent = ?2)",
                     params![task_id, agent], |row| row.get(0),
                 )?;
-                if !legacy { return Ok(false); }
+                if !has_agent_messages { return Ok(false); }
+                if !replace_unavailable {
+                    let legacy: bool = tx.query_row(
+                        "SELECT NOT EXISTS (SELECT 1 FROM agent_config WHERE task_id = ?1 AND agent = ?2
+                           AND config_id IN ('linksense_provider','linksense_resolved_provider') AND value != '\"\"')",
+                        params![task_id, agent], |row| row.get(0),
+                    )?;
+                    if !legacy { return Ok(false); }
+                }
             }
             tx.execute(
                 "DELETE FROM agent_config WHERE task_id = ?1 AND agent = ?2 AND config_id IN ('model', 'thought_level', 'reasoning_effort', 'linksense_provider', 'linksense_provider_model', 'linksense_resolved_provider', 'linksense_resolved_model')",
@@ -2086,6 +2118,34 @@ mod tests {
             store.model_source(&task.id, "claude").unwrap().0.as_deref(),
             Some("team")
         );
+    }
+
+    #[test]
+    fn missing_model_source_can_be_replaced_only_on_an_idle_chat() {
+        let store = Store::in_memory().unwrap();
+        let task = store.create_task(None, "chat").unwrap();
+        assert!(store
+            .select_model_source(&task.id, "codex", "old-provider", "old-model")
+            .unwrap());
+        store
+            .insert_message(&task.id, "user", Some("codex"), &text("hello"), "done")
+            .unwrap();
+        assert!(!store
+            .select_model_source(&task.id, "codex", "new-provider", "new-model")
+            .unwrap());
+        assert!(store
+            .select_model_source_replacing(&task.id, "codex", "new-provider", "new-model")
+            .unwrap());
+        assert_eq!(
+            store.model_source(&task.id, "codex").unwrap(),
+            (Some("new-provider".into()), Some("new-model".into()))
+        );
+        store
+            .insert_message(&task.id, "assistant", Some("codex"), &[], "streaming")
+            .unwrap();
+        assert!(!store
+            .select_model_source_replacing(&task.id, "codex", "other", "other-model")
+            .unwrap());
     }
 
     #[test]

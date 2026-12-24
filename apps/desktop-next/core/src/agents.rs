@@ -625,13 +625,18 @@ impl AgentPool {
         cli: Option<&Path>,
         provider_id: &str,
         model_id: &str,
+        replace_unavailable: bool,
     ) -> anyhow::Result<()> {
         let refresh = {
             let handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-            if !ctx
-                .store
-                .select_model_source(task_id, agent, provider_id, model_id)?
-            {
+            let selected = if replace_unavailable {
+                ctx.store
+                    .select_model_source_replacing(task_id, agent, provider_id, model_id)?
+            } else {
+                ctx.store
+                    .select_model_source(task_id, agent, provider_id, model_id)?
+            };
+            if !selected {
                 anyhow::bail!("MODEL_PROVIDER_DRAFT_ONLY");
             }
             handles

@@ -1,7 +1,7 @@
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
-import { displayedCurrentModel } from './modelPresentation'
+import { canSelectModelSource, displayedCurrentModel } from './modelPresentation'
 import { userErrorMessage } from './errorPresentation'
 import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
@@ -1249,7 +1249,7 @@ export function App() {
   const chooseModelSource = useCallback(async (target: AgentId, providerId: string, modelId: string) => {
     if (!taskId || taskRef.current !== taskId) return
     const key = pairKey(taskId, target)
-    if (!draft && statuses[key]?.detail !== 'MODEL_PROVIDER_SELECTION_REQUIRED') return
+    if (!canSelectModelSource(draft, statuses[key]?.detail)) return
     if (configRequests.current.has(key)) return
     configRequests.current.add(key)
     sourceSwitches.current.set(key, { providerId, modelId, retried: false })
@@ -1258,6 +1258,7 @@ export function App() {
     try {
       await request('agent.select_model_source', {
         task_id: taskId, agent: target, provider_id: providerId, model_id: modelId,
+        ...(!draft && { replace_unavailable: true }),
       })
       setPreparedTask(taskId)
     } catch (error) {

@@ -236,6 +236,8 @@ struct AgentModelSource {
     agent: String,
     provider_id: String,
     model_id: String,
+    #[serde(default)]
+    replace_unavailable: bool,
 }
 #[derive(Deserialize)]
 struct PermissionRespond {
@@ -593,6 +595,7 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
                 cli.as_deref(),
                 &p.provider_id,
                 &p.model_id,
+                p.replace_unavailable,
             )?;
             json!({})
         }

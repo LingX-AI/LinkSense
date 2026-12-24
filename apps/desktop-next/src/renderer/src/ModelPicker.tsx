@@ -5,6 +5,7 @@ import type { ModelProviderSummary } from '../../shared/model-providers'
 import { configuredModels } from './providerForm'
 import { ReasoningModelPicker } from './ReasoningModelPicker'
 import {
+  canSelectModelSource,
   displayedCurrentModel,
   selectableEfforts,
 } from './modelPresentation'
@@ -65,7 +66,7 @@ export function ModelPicker({
   if (!agent || !agents.some(a => a.available)) return null
   const connection = statusByAgent[agent]
   const issue = agentConnectionIssue(connection)
-  const canChooseSource = draft || connection?.detail === 'MODEL_PROVIDER_SELECTION_REQUIRED'
+  const canChooseSource = canSelectModelSource(draft, connection?.detail)
   const provider = sharedProviders.find(item => item.id === sharedProviderId)
   const current = model && displayedCurrentModel(model)
   const choices: AgentConfigSelectOption[] = []

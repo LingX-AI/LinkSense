@@ -40,6 +40,25 @@ export function visibleModelChoices(models: Choice[], selected: string | undefin
     : models.slice(0, limit)
 }
 
+/** Session failures where the old model source is gone, so a replacement can be chosen in place. */
+const sourceRecoveryDetails = new Set([
+  'MODEL_PROVIDER_SELECTION_REQUIRED',
+  'MODEL_PROVIDER_MODEL_MISSING',
+  'MODEL_PROVIDER_INCOMPATIBLE',
+  'MODEL_PROVIDER_REQUIRED',
+  'MODEL_PROVIDER_KEY_UNAVAILABLE',
+  'MAGPIE_MODEL_MISSING',
+])
+
+export function canSelectModelSource(draft: boolean, detail: string | null | undefined): boolean {
+  if (draft) return true
+  const text = detail?.trim() ?? ''
+  if (!text) return false
+  if (sourceRecoveryDetails.has(text)) return true
+  const code = text.match(/\b(?:MODEL_PROVIDER|MAGPIE)_[A-Z_]+\b/u)?.[0]
+  return !!code && sourceRecoveryDetails.has(code)
+}
+
 export function selectableEfforts(option: SelectOption | undefined): Choice[] {
   // A model switch can leave the previous model's level in the session.
   // The new model's advertised choices remain valid for an explicit selection.

@@ -1101,7 +1101,11 @@ ipcMain.handle('core:request', async (event, method: string, params: unknown) =>
       // Reject an unavailable source before an edit or retry can rewind the transcript.
       const source = startsTurn
         ? taskModelSource.parse(await client.request('agent.model_source', { task_id: taskId, agent: localAgentIdSchema.parse(input?.agent) }))
-        : sharedModelSelectionSchema.extend({ task_id: z.string().min(1), agent: localAgentIdSchema }).parse(params)
+        : sharedModelSelectionSchema.extend({
+          task_id: z.string().min(1),
+          agent: localAgentIdSchema,
+          replace_unavailable: z.boolean().optional(),
+        }).parse(params)
       await validateSharedModelSelection(capabilityDirs.dataDir, source.provider_id ?? undefined, source.model_id ?? undefined, currentServerProvider())
     }
     if (method === 'chat.send' && taskId && createdLocalDrafts.has(taskId)) {
