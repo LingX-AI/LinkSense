@@ -39,7 +39,8 @@ export async function generateNextStepSuggestion(input: NextStepSuggestionInput)
       apiKey: input.apiKey,
     }).responses(input.model),
     prompt: buildNextStepSuggestionPrompt(input.messages),
-    maxOutputTokens: 96,
+    // Reasoning models spend output tokens thinking before they emit the short suggestion.
+    maxOutputTokens: 1024,
     maxRetries: 0,
     abortSignal: input.signal,
     providerOptions: { openai: { store: false } },
