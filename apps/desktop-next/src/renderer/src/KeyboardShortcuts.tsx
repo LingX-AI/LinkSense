@@ -39,7 +39,7 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
       return
     }
     if (action === 'previous' || action === 'next' || action === 'stop') {
-      if (document.querySelector('[role=menu], [data-popup-open], .inline-editor')) return
+      if (document.querySelector('[role=menu], [data-popup-open]:not([data-slot="tooltip-trigger"]), .inline-editor')) return
       if (action === 'stop') {
         const stop = document.querySelector<HTMLButtonElement>('main:not([inert]) button:enabled[aria-keyshortcuts="Escape"]')
         if (!stop?.getClientRects().length) return

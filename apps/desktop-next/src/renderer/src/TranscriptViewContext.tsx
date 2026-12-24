@@ -49,7 +49,7 @@ export function TranscriptViewProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTranscriptCycleShortcut(event)) return
-      if (document.querySelector('[data-slot="dialog-content"], [role=menu], [data-popup-open]')) return
+      if (document.querySelector('[data-slot="dialog-content"], [role=menu], [data-popup-open]:not([data-slot="tooltip-trigger"])')) return
       event.preventDefault()
       event.stopPropagation()
       cycle()

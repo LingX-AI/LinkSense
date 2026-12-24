@@ -536,7 +536,7 @@ export function Sidebar({
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
           event.repeat || event.keyCode === 229 || event.defaultPrevented ||
-          document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+          document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open]:not([data-slot="tooltip-trigger"]), .inline-editor')) return
       if (event.key.toLowerCase() !== 'n') return
       event.preventDefault()
       onNewChat()

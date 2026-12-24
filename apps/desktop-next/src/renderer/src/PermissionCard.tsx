@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PermissionDetails, PermissionRequest } from '../../shared/protocol'
 import { IconFile, IconHand, IconTerminal } from './icons'
@@ -17,7 +17,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { motionTransition } from '@/lib/motion'
 
 
-const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col [&_pre]:select-text [&_code]:select-text'
+const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col focus:outline-none [&_pre]:select-text [&_code]:select-text'
 const APPROVAL_HEAD_CLASS = 'permission-head flex items-center gap-2 text-[12px] font-normal text-subtle mb-[5px]'
 const APPROVAL_TITLE_CLASS = 'permission-title font-[var(--font)] text-[14px] font-semibold leading-[1.5] [overflow-wrap:anywhere]'
 const APPROVAL_REASON_CLASS = 'm-0 mt-1 text-[12px] leading-[1.5] text-muted [overflow-wrap:anywhere]'
@@ -95,6 +95,35 @@ export function PermissionCard({ request, agentName, onChoose }: {
   const disabled = (option: typeof model.options[number]) =>
     option.disabled || (needsAccess && option.kind.startsWith('allow_'))
   const id = useId()
+  const formRef = useRef<HTMLFormElement>(null)
+  // Make the advertised Enter shortcut work immediately after a prompt asks for approval.
+  // Never steal focus from a dialog or from a composer that already holds a draft.
+  useEffect(() => {
+    const form = formRef.current
+    if (!form) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && form.contains(active)) return
+    const modalOpen = Array.from(document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"], [aria-modal="true"]'))
+      .some(element => element.getClientRects().length > 0)
+    if (modalOpen) return
+    if (active instanceof HTMLElement && active.closest('[role="menu"], [data-slot="popover-content"]')) return
+    const editable = active instanceof HTMLElement
+      ? active.closest<HTMLElement>('input, textarea, select, [contenteditable="true"], [role="textbox"]')
+      : null
+    if (editable) {
+      const inComposer = editable.closest('.composer-area, .side-chat-composer, .cloud-composer')
+      if (!inComposer) return
+      const draft = editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement
+        ? editable.value : editable.textContent ?? ''
+      const placeholderOnly = editable.querySelector('.cm-placeholder') !== null
+      if (!placeholderOnly && draft.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) return
+    }
+    const previous = active instanceof HTMLElement ? active : null
+    form.focus({ preventScroll: true })
+    return () => {
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [request.request_id])
   const [selected, setSelected] = useState<string | null>(model.initialOptionId)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -125,7 +154,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
   const Icon = details.kind === 'files' ? IconFile : details.kind === 'command' ? IconTerminal : IconHand
 
   return (
-    <form className={APPROVAL_FORM_CLASS} aria-busy={pending} aria-labelledby={`${id}-title`}
+    <form ref={formRef} tabIndex={-1} className={APPROVAL_FORM_CLASS} aria-busy={pending} aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-status`}
       onClickCapture={blockUnarmedPointer}
       onSubmit={event => { event.preventDefault(); if (valid && !pending) choose(selected) }}

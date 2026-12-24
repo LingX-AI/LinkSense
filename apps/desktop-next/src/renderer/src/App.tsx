@@ -2407,7 +2407,7 @@ export function App() {
   const handleAppShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = appShortcut(event)
     if (!action) return
-    if (document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+    if (document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open]:not([data-slot="tooltip-trigger"]), .inline-editor')) return
     if (action === 'command-palette') {
       event.preventDefault()
       setCommandPaletteOpen(true)
@@ -2445,7 +2445,7 @@ export function App() {
       lastEscAt.current = 0
       return
     }
-    if (document.querySelector('[data-slot="dialog-content"], [aria-modal="true"], [role="menu"], [data-popup-open], .inline-editor')) {
+    if (document.querySelector('[data-slot="dialog-content"], [aria-modal="true"], [role="menu"], [data-popup-open]:not([data-slot="tooltip-trigger"]), .inline-editor')) {
       lastEscAt.current = 0
       return
     }
