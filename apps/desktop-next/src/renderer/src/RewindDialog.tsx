@@ -137,13 +137,11 @@ export function RewindDialog({
             })}
           </div>
 
-          <div className="rounded-[10px] border border-edge bg-canvas px-3 py-2 text-[12px] leading-5 text-muted" role="status">
-            {mode === 'before'
-              ? canImportPrior
-                ? t('rewind.prefillNote')
-                : t('rewind.firstTurnNote')
-              : null}
-          </div>
+          {mode === 'before' && (
+            <div className="rounded-[10px] border border-edge bg-canvas px-3 py-2 text-[12px] leading-5 text-muted" role="status">
+              {canImportPrior ? t('rewind.prefillNote') : t('rewind.firstTurnNote')}
+            </div>
+          )}
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-edge px-5 py-3">
