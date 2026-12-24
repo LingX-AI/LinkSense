@@ -56,6 +56,7 @@ import { ComposerSessionIdentity } from './ComposerContextBar'
 import { useCloudSessionStats } from './useCloudSessionStats'
 import { TaskSuggestions, TaskWelcome } from './TaskWelcome'
 import { SessionReview } from './SessionReview'
+import { Tooltip } from './Tooltip'
 import { BrowserPanel, useInAppBrowser } from './BrowserWorkspace'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { promptWithQuotes, quoteCount, readPromptQuotes, type DraftQuote } from './promptQuotes'
@@ -1572,45 +1573,45 @@ export function CloudWorkspace({
                 </span>
               )}
               {visible && selectedId && (
-                <TranscriptViewMenu onExport={() => void exportCloudMarkdown()} />
+                <Tooltip label={t('transcriptView.menuLabel')}>
+                  <TranscriptViewMenu onExport={() => void exportCloudMarkdown()} />
+                </Tooltip>
               )}
               {visible && selectedId && connectionScope && !detailLoading && !missingSnapshot && !cloudBlocker && (
-                <SessionReview key={reviewScope} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
-                  reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null} cloudTurns={cloudTurns}
-                  loadExportMessages={async () => {
-                    const generation = detailGeneration.current
-                    const detail = await window.linksense.linksenseCloudExportHistory(selectedId, connectionScope)
-                    if (previousScope.current !== connectionScope || detailGeneration.current !== generation) {
-                      throw new Error('Cloud conversation changed during export')
-                    }
-                    return transcriptFromCloud(detail).messages
-                  }}
-                  host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
-                  projectName={sessionProject} agentName={cloudAgentName[harness]}
-                  modelName={sessionModel?.display_name ?? sessionModelId}
-                  onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
-                  onAddReview={composerBlocker ? undefined : addReviewDraft} />
+                <Tooltip label={t('workspace.reviewTitle')}>
+                  <SessionReview key={reviewScope} source="cloud" taskId={selectedId} title={title} messages={transcript.messages}
+                    reviewScope={reviewScope} tokenUsage={sessionStats?.tokens ?? null} cloudTurns={cloudTurns}
+                    host={reviewHost} previewOpen={previewOpen || Boolean(activeSideChat) || browserActive}
+                    projectName={sessionProject} agentName={cloudAgentName[harness]}
+                    modelName={sessionModel?.display_name ?? sessionModelId}
+                    onOpen={file => { if (file.kind === 'cloud') openCloudFile(file.file) }}
+                    onAddReview={composerBlocker ? undefined : addReviewDraft} />
+                </Tooltip>
               )}
-              <button
-                type="button"
-                className="icon-btn browser-toggle"
-                aria-label={t('inAppBrowser.title')}
-                aria-pressed={browserActive}
-                onClick={() => void browser.toggle().catch(() => undefined)}
-              >
-                <Globe size={17} aria-hidden="true" />
-              </button>
-              {activeFileTab && !browserActive && (
+              <Tooltip label={t('inAppBrowser.title')}>
                 <button
                   type="button"
-                  className="icon-btn preview-toggle"
-                  ref={previewToggleRef}
-                  aria-label={t('filePreview.cloudAria')}
-                  aria-pressed={previewOpen}
-                  onClick={toggleCloudPreview}
+                  className="icon-btn browser-toggle"
+                  aria-label={t('inAppBrowser.title')}
+                  aria-pressed={browserActive}
+                  onClick={() => void browser.toggle().catch(() => undefined)}
                 >
-                  <IconSidebarToggle open={previewOpen} className="preview-toggle-icon" size={17} />
+                  <Globe size={17} aria-hidden="true" />
                 </button>
+              </Tooltip>
+              {activeFileTab && !browserActive && (
+                <Tooltip label={t('filePreview.cloudAria')}>
+                  <button
+                    type="button"
+                    className="icon-btn preview-toggle"
+                    ref={previewToggleRef}
+                    aria-label={t('filePreview.cloudAria')}
+                    aria-pressed={previewOpen}
+                    onClick={toggleCloudPreview}
+                  >
+                    <IconSidebarToggle open={previewOpen} className="preview-toggle-icon" size={17} />
+                  </button>
+                </Tooltip>
               )}
             </>
           }

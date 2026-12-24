@@ -27,6 +27,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
 import { FailureNotice } from './FailureNotice'
+import { Tooltip } from './Tooltip'
 import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference } from '../../shared/protocol'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
@@ -328,15 +329,17 @@ export function MessageItem({
                   <CopyAction text={text} label={t('chat.message.copyMessage')} />
                 )}
                 {actionsMounted && !hideMessageActions && (
-                  <button
-                    type="button"
-                    className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
-                    onClick={() => onEdit(message)}
-                    disabled={busy}
-                    aria-label={t('chat.message.editMessage')}
-                  >
-                    <PencilIcon size={14} />
-                  </button>
+                  <Tooltip label={t('chat.message.editMessage')}>
+                    <button
+                      type="button"
+                      className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
+                      onClick={() => onEdit(message)}
+                      disabled={busy}
+                      aria-label={t('chat.message.editMessage')}
+                    >
+                      <PencilIcon size={14} />
+                    </button>
+                  </Tooltip>
                 )}
               </div>
             </>
@@ -490,10 +493,12 @@ export function MessageItem({
               )}
               {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
-                <button type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
-                  onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
-                  <MessageSquarePlus size={14} aria-hidden="true" />
-                </button>
+                <Tooltip label={t('conversationActions.askSide')}>
+                  <button type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
+                    onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
+                    <MessageSquarePlus size={14} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               )}
               {!hideMessageActions && message.status === 'cancelled' && (
                 <button
@@ -508,15 +513,17 @@ export function MessageItem({
                 </button>
               )}
               {!hideMessageActions && latest && (
-                <button
-                  type="button"
-                  className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
-                  onClick={() => onRetry(message)}
-                  disabled={busy || !latest}
-                  aria-label={t('chat.message.retryResponse')}
-                >
-                  <RotateCwIcon size={14} />
-                </button>
+                <Tooltip label={t('chat.message.retryResponse')}>
+                  <button
+                    type="button"
+                    className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
+                    onClick={() => onRetry(message)}
+                    disabled={busy || !latest}
+                    aria-label={t('chat.message.retryResponse')}
+                  >
+                    <RotateCwIcon size={14} />
+                  </button>
+                </Tooltip>
               )}
             </div>}
           </div>
@@ -752,15 +759,17 @@ function CopyAction({ text, label, rich }: {
   }
   const status = state === 'copied' ? t('chat.message.copied') : state === 'failed' ? t('chat.message.failed') : label
   return (
-    <button
-      type="button"
-      className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
-      data-copy={state}
-      onClick={() => void copy()}
-      aria-label={status}
-    >
-      {state === 'copied' ? <CheckIcon size={16} /> : state === 'failed' ? <TriangleAlertIcon size={16} /> : <CopyIcon size={14} />}
-    </button>
+    <Tooltip label={status}>
+      <button
+        type="button"
+        className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
+        data-copy={state}
+        onClick={() => void copy()}
+        aria-label={status}
+      >
+        {state === 'copied' ? <CheckIcon size={16} /> : state === 'failed' ? <TriangleAlertIcon size={16} /> : <CopyIcon size={14} />}
+      </button>
+    </Tooltip>
   )
 }
 

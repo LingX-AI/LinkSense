@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useR
 import { useTranslation } from 'react-i18next'
 import { LinkSenseManagementPage, ResourceSearch, ResourceState, ResourceSummary } from './LinkSenseManagementPage'
 import { ApplicationList } from './ApplicationList'
-import type { CapabilityTab } from './appHistory'
+import { CapabilityTab, type CapabilityTab as CapabilityTabType } from './appHistory'
 import { cloudAccount } from './useCloudHistory'
 import { cloudSkills, type CloudResource } from './cloudResources'
 import type { LinkSenseApplication } from '../../shared/applications'
@@ -17,8 +17,8 @@ import { errorMessage as message, formatBytes, formatDate } from './format'
 import { BlocksIcon, GlobeIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
 
 interface Props {
-  tab: CapabilityTab
-  onTabChange: (tab: CapabilityTab) => void
+  tab: CapabilityTabType
+  onTabChange: (tab: CapabilityTabType) => void
   onOpenSettings: () => void
   onOpenCloudTask?: (conversationId: string) => void
   onUseInCloud?: (resource: CloudResource) => void
@@ -81,7 +81,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
   const account = cloudAccount(status)
   const cloudReady = status?.bootstrap?.desktopCloudTasks && !status.bootstrap.selectionRequired &&
     (status.bootstrap.aiHarness ?? 'codex') === 'codex'
-  const query = tab === 'applications' ? '' : deferredSearch
+  const query = tab === CapabilityTab.Applications ? '' : deferredSearch
 
   const load = useCallback(async () => {
     const request = ++generation.current
@@ -101,17 +101,17 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
         ...(type === 'all' ? {} : { type }),
         ...(query ? { search: query } : {}),
       }
-      if (tab === 'applications') {
+      if (tab === CapabilityTab.Applications) {
         const apps = await window.linksense.linksenseApplications(account)
         if (generation.current === request) setApplications(apps)
-      } else if (tab === 'sites') {
+      } else if (tab === CapabilityTab.Sites) {
         const result = await window.linksense.linksenseSites({
           limit: 50,
           ...(siteStatus === 'all' ? {} : { status: siteStatus }),
           ...(query ? { search: query } : {}),
         })
         if (generation.current === request) setSites(result.items)
-      } else if (tab === 'installed') {
+      } else if (tab === CapabilityTab.Installed) {
         const managed = await window.linksense.linksenseCapabilities({ view: 'managed', ...filter })
         if (generation.current === request) setInstalled(managed.items)
       } else {
@@ -120,9 +120,9 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
       }
     } catch (loadError) {
       if (generation.current !== request) return
-      if (tab === 'applications') setApplications([])
-      if (tab === 'sites') setSites([])
-      setError(tab === 'applications' ? t('resourceActions.loadFailed') : message(loadError))
+      if (tab === CapabilityTab.Applications) setApplications([])
+      if (tab === CapabilityTab.Sites) setSites([])
+      setError(tab === CapabilityTab.Applications ? t('resourceActions.loadFailed') : message(loadError))
     } finally {
       if (generation.current === request) setLoading(false)
     }
@@ -198,10 +198,10 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
   const visibleApps = !searchTerm ? applications : applications.filter(app =>
     [app.name, app.description, app.ownerName].some(value => value?.toLowerCase().includes(searchTerm)),
   )
-  const items = tab === 'applications' ? visibleApps
-    : tab === 'sites' ? sites
-      : tab === 'installed' ? installed : marketplace
-  const filtered = Boolean(deferredSearch || (tab === 'sites' ? siteStatus !== 'all' : tab !== 'applications' && type !== 'all'))
+  const items = tab === CapabilityTab.Applications ? visibleApps
+    : tab === CapabilityTab.Sites ? sites
+      : tab === CapabilityTab.Installed ? installed : marketplace
+  const filtered = Boolean(deferredSearch || (tab === CapabilityTab.Sites ? siteStatus !== 'all' : tab !== CapabilityTab.Applications && type !== 'all'))
   const typeLabel = (capabilityType: CapabilityType) =>
     capabilityType === 'skill'
       ? t('capabilities.skill')
@@ -219,8 +219,8 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
 
   return (
     <LinkSenseManagementPage
-      description={tab === 'sites' ? t('sites.signInDescription') : t('capabilities.signInDescription')}
-      editor={tab === 'sites' ? 'sites' : 'applications'}
+      description={tab === CapabilityTab.Sites ? t('sites.signInDescription') : t('capabilities.signInDescription')}
+      editor={tab === CapabilityTab.Sites ? CapabilityTab.Sites : CapabilityTab.Applications}
       status={status}
       icon={BlocksIcon}
       onConnect={onOpenSettings}
@@ -233,7 +233,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
               role="group"
               aria-label={t('capabilities.viewsAria')}
             >
-              {(['applications', 'sites', 'installed', 'marketplace'] as const).map(value => (
+              {Object.values(CapabilityTab).map(value => (
                 <button
                   type="button"
                   key={value}
@@ -249,18 +249,18 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                     onTabChange(value)
                   }}
                 >
-                  {value === 'sites' ? t('nav.websites') : t(`resourceActions.${value}`)}
+                  {value === CapabilityTab.Sites ? t('nav.websites') : t(`resourceActions.${value}`)}
                 </button>
               ))}
             </div>
             <ResourceSearch
               value={search}
               onChange={setSearch}
-              placeholder={tab === 'sites' ? t('sites.searchPlaceholder') : t('capabilities.searchPlaceholder')}
-              label={tab === 'sites' ? t('sites.searchAria') : t('capabilities.searchAria')}
+              placeholder={tab === CapabilityTab.Sites ? t('sites.searchPlaceholder') : t('capabilities.searchPlaceholder')}
+              label={tab === CapabilityTab.Sites ? t('sites.searchAria') : t('capabilities.searchAria')}
             />
           </div>
-          {tab === 'sites' ? <div
+          {tab === CapabilityTab.Sites ? <div
             className="capabilities-filters"
             role="group"
             aria-label={t('sites.statusAria')}
@@ -282,7 +282,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 {label}
               </button>
             ))}
-          </div> : tab !== 'applications' && <div
+          </div> : tab !== CapabilityTab.Applications && <div
             className="capabilities-filters"
             role="group"
             aria-label={t('capabilities.typeAria')}
@@ -318,22 +318,22 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
           </div>
         )}
         {loading && items.length === 0 && (
-          <ResourceState loading>{tab === 'sites' ? t('sites.loading') : t('capabilities.loading')}</ResourceState>
+          <ResourceState loading>{tab === CapabilityTab.Sites ? t('sites.loading') : t('capabilities.loading')}</ResourceState>
         )}
         {!loading && !error && items.length === 0 && (
           <ResourceState filtered={filtered}>
-            {tab === 'sites'
+            {tab === CapabilityTab.Sites
               ? filtered ? t('sites.noMatches') : t('sites.empty')
               : filtered
                 ? t('capabilities.noMatches')
-                : tab === 'applications'
+                : tab === CapabilityTab.Applications
                   ? t('resourceActions.empty')
-                  : tab === 'installed'
+                  : tab === CapabilityTab.Installed
                     ? t('resourceActions.emptyTools')
                     : t('capabilities.emptyMarketplace')}
           </ResourceState>
         )}
-        {tab === 'applications' && account && status && (
+        {tab === CapabilityTab.Applications && account && status && (
           <ApplicationList
             key={account}
             applications={visibleApps}
@@ -343,7 +343,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
             onOpenCloudTask={onOpenCloudTask}
           />
         )}
-        {tab === 'sites' && sites.map(site => (
+        {tab === CapabilityTab.Sites && sites.map(site => (
           <article className="resource-row" key={site.id} aria-label={site.name}>
             <ResourceSummary
               title={site.name}
@@ -397,7 +397,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
             )}
           </article>
         ))}
-        {tab === 'installed' && installed.map((capability) => {
+        {tab === CapabilityTab.Installed && installed.map((capability) => {
           const skill = skills.get(capability.id)
           return (
             <article className="capability-row" key={capability.id} aria-label={capability.display_name || capability.name}>
@@ -444,7 +444,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
             </article>
           )
         })}
-        {tab === 'marketplace' && marketplace.map((item) => (
+        {tab === CapabilityTab.Marketplace && marketplace.map((item) => (
           <article className="capability-row" key={item.listing_id} aria-label={item.release.display_name || item.release.name}>
             <CapabilitySummary
               item={item}

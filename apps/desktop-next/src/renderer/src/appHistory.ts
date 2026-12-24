@@ -1,13 +1,42 @@
-export type AppHistoryPage = 'capabilities' | 'automations' | 'knowledge'
+export const AppView = {
+  Chat: 'chat',
+  Settings: 'settings',
+  Capabilities: 'capabilities',
+  Automations: 'automations',
+  Knowledge: 'knowledge',
+} as const
+export type AppView = (typeof AppView)[keyof typeof AppView]
 
-export type CapabilityTab = 'applications' | 'sites' | 'installed' | 'marketplace'
+export const AppHistoryPage = {
+  Capabilities: 'capabilities',
+  Automations: 'automations',
+  Knowledge: 'knowledge',
+} as const
+export type AppHistoryPage = (typeof AppHistoryPage)[keyof typeof AppHistoryPage]
+
+export const CapabilityTab = {
+  Applications: 'applications',
+  Sites: 'sites',
+  Installed: 'installed',
+  Marketplace: 'marketplace',
+} as const
+export type CapabilityTab = (typeof CapabilityTab)[keyof typeof CapabilityTab]
+
+export const AppHistoryKind = {
+  LocalTask: 'local-task',
+  LocalNew: 'local-new',
+  Cloud: 'cloud',
+  Settings: 'settings',
+  Page: 'page',
+} as const
+export type AppHistoryKind = (typeof AppHistoryKind)[keyof typeof AppHistoryKind]
 
 export type AppHistoryDestination =
-  | { kind: 'local-task'; taskId: string }
-  | { kind: 'local-new'; projectId: string | null }
-  | { kind: 'cloud'; conversationId: string | null }
-  | { kind: 'settings' }
-  | { kind: 'page'; view: AppHistoryPage; tab?: CapabilityTab }
+  | { kind: typeof AppHistoryKind.LocalTask; taskId: string }
+  | { kind: typeof AppHistoryKind.LocalNew; projectId: string | null }
+  | { kind: typeof AppHistoryKind.Cloud; conversationId: string | null }
+  | { kind: typeof AppHistoryKind.Settings }
+  | { kind: typeof AppHistoryKind.Page; view: AppHistoryPage; tab?: CapabilityTab }
 
 export interface AppHistory {
   readonly entries: readonly AppHistoryDestination[]
@@ -18,12 +47,12 @@ export const emptyAppHistory: AppHistory = { entries: [], index: -1 }
 
 export function destinationKey(destination: AppHistoryDestination): string {
   switch (destination.kind) {
-    case 'local-task': return `local-task:${destination.taskId}`
-    case 'local-new': return `local-new:${destination.projectId ?? ''}`
-    case 'cloud': return `cloud:${destination.conversationId ?? ''}`
-    case 'settings': return 'settings'
-    case 'page': return destination.view === 'capabilities'
-      ? `page:capabilities:${destination.tab ?? 'applications'}` : `page:${destination.view}`
+    case AppHistoryKind.LocalTask: return `local-task:${destination.taskId}`
+    case AppHistoryKind.LocalNew: return `local-new:${destination.projectId ?? ''}`
+    case AppHistoryKind.Cloud: return `cloud:${destination.conversationId ?? ''}`
+    case AppHistoryKind.Settings: return 'settings'
+    case AppHistoryKind.Page: return destination.view === AppHistoryPage.Capabilities
+      ? `page:capabilities:${destination.tab ?? CapabilityTab.Applications}` : `page:${destination.view}`
   }
 }
 

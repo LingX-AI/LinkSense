@@ -1,4 +1,4 @@
-import { AlignLeft, Brain, Download, GitBranch, ListTree, SlidersHorizontal } from 'lucide-react'
+import { AlignLeft, Brain, Download, Eye, GitBranch, ListTree } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Menu, type MenuEntry } from './Menu'
 import { useTranscriptViewControls } from './TranscriptViewContext'
@@ -69,7 +69,7 @@ export function TranscriptViewMenu({
       align="end"
       side="bottom"
       triggerClassName="icon-btn"
-      trigger={<SlidersHorizontal size={16} aria-hidden="true" />}
+      trigger={<Eye size={16} aria-hidden="true" />}
       entries={entries}
     />
   )
