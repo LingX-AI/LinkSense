@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { Menu } from './Menu'
+import { IconButton } from '@/components/ui/button'
 
 export function RunningMessageMenu({ disabled, canSteer, onSend }: {
   disabled: boolean
@@ -97,16 +98,16 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
               {item.text && attachments && <span className="queued-message-meta">{attachments}</span>}
               {item.state && <span className="queued-message-meta">{t(`runningMessages.${item.state}`)}</span>}
             </div>
-            {onStart && index === 0 && item.state !== 'steering' && <button
-              type="button" className="icon-btn small" disabled={disabled || acting !== null}
+            {onStart && index === 0 && item.state !== 'steering' && <IconButton size="small"
+              type="button" disabled={disabled || acting !== null}
               aria-label={t('runningMessages.startQueued')} aria-describedby={previewId}
               onClick={() => void run(item.id, onStart)}
-            ><ArrowUp size={15} aria-hidden="true" /></button>}
-            {item.canRecall && <button
-              type="button" className="icon-btn small" disabled={disabled || acting !== null}
+            ><ArrowUp size={15} aria-hidden="true" /></IconButton>}
+            {item.canRecall && <IconButton size="small"
+              type="button" disabled={disabled || acting !== null}
               aria-label={t('runningMessages.recall')} aria-describedby={previewId}
               onClick={() => void run(item.id, onRecall)}
-            ><Undo2 size={15} aria-hidden="true" /></button>}
+            ><Undo2 size={15} aria-hidden="true" /></IconButton>}
           </li>
         })}
       </ol>}

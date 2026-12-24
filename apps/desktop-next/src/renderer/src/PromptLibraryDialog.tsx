@@ -1,6 +1,5 @@
 import { ArrowDownLeft, BookOpen, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   contentLimit,
@@ -15,13 +14,14 @@ import {
   type PromptTemplate,
 } from './promptLibrary'
 import './promptLibrary.css'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 export function PromptLibraryDialog({ onInsert, onClose }: {
   onInsert: (content: string) => void
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const headingId = useId()
   const [templates, setTemplates] = useState(() => readPromptLibrary())
@@ -46,13 +46,6 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
   const titleTooLong = [...title].length > titleLimit
   const tooLong = titleTooLong || chars > contentLimit
   const canSave = !tooLong && Boolean(title.trim() && content.trim())
-
-  useLayoutEffect(() => {
-    const element = dialog.current
-    if (!element) return
-    element.showModal()
-    return () => element.close()
-  }, [])
 
   useEffect(() => {
     if (editing) nameRef.current?.focus()
@@ -111,17 +104,26 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
       count: chars, total: chars.toLocaleString(i18n.language),
     })}</span>
   )
-  return createPortal(
-    <dialog ref={dialog} className="prompt-library-dialog" aria-labelledby={headingId}
-      onCancel={event => { event.preventDefault(); if (editing || confirming) resetAction(); else onClose() }}
-      onClick={event => { if (event.target === event.currentTarget && !editing && !confirming) onClose() }}>
+  return (
+    <Dialog open onOpenChange={next => {
+      if (next) return
+      if (editing || confirming) resetAction()
+      else onClose()
+    }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-labelledby={headingId}
+        overlayClassName="bg-[rgb(12_26_55_/_24%)]"
+        className="prompt-library-dialog z-50 fixed inset-0 m-auto"
+      >
       <header className="prompt-library-header">
         <BookOpen size={18} aria-hidden="true" />
         <h2 id={headingId}>{t('promptLibrary.title')}</h2>
         {count > 0 && newPrompt}
-        <button type="button" className="icon-btn" aria-label={t('promptLibrary.close')} onClick={onClose}>
+        <IconButton type="button" aria-label={t('promptLibrary.close')} onClick={onClose}>
           <X size={16} aria-hidden="true" />
-        </button>
+        </IconButton>
       </header>
       <div className="prompt-library-body">
         {count > 0 && (
@@ -186,14 +188,14 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
               <div className="prompt-library-pane-body" key={selected.id}>
                 <div className="prompt-library-actions">
                   <h3>{selected.title}</h3>
-                  <button type="button" className="icon-btn prompt-library-edit" onClick={() => edit(selected)}
+                  <IconButton type="button" className="prompt-library-edit" onClick={() => edit(selected)}
                     aria-label={t('promptLibrary.edit')}>
                     <Pencil size={15} aria-hidden="true" />
-                  </button>
-                  <button type="button" className="icon-btn prompt-library-delete" onClick={() => setConfirming(true)}
+                  </IconButton>
+                  <IconButton type="button" className="prompt-library-delete" onClick={() => setConfirming(true)}
                     aria-label={t('promptLibrary.delete')}>
                     <Trash2 size={15} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
                 <pre className="prompt-library-content">{selected.content}</pre>
               </div>
@@ -221,6 +223,7 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
           )}
         </section>
       </div>
-    </dialog>, document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

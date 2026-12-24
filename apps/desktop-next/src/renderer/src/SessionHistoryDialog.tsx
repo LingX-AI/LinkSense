@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Clock3, Folder, GitBranch, RefreshCw, X } from 'lucide-react'
 import type {
@@ -8,7 +7,8 @@ import type {
   AgentSessionImportInput,
 } from '../../shared/agent-session-history'
 import './sessionHistory.css'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 type SourceFilter = 'all' | AgentSessionHistorySource
 
@@ -32,7 +32,6 @@ export function SessionHistoryDialog({
   onImport: (input: AgentSessionImportInput) => Promise<void>
 }) {
   const { t, i18n } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const [entries, setEntries] = useState<AgentSessionHistoryEntry[]>([])
   const [scannedFiles, setScannedFiles] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -58,12 +57,6 @@ export function SessionHistoryDialog({
       if (sequence === requestSequence.current) setLoading(false)
     }
   }
-
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
   useEffect(() => {
     void scan()
@@ -102,38 +95,37 @@ export function SessionHistoryDialog({
   }), [i18n.language])
 
   const label = t('sessionHistory.title')
-  return createPortal(
-    <dialog
-      className="session-history-dialog"
-      aria-label={label}
-      ref={dialog}
-      onCancel={event => { event.preventDefault(); if (!importing) onClose() }}
-      onClick={event => { if (event.target === event.currentTarget && !importing) onClose() }}
-    >
+  return (
+    <Dialog open onOpenChange={next => { if (!next && !importing) onClose() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-label={label}
+        overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+        className="session-history-dialog z-50 fixed inset-0"
+      >
       <header className="session-history-head">
         <div>
           <h2>{label}</h2>
           <p>{t('sessionHistory.subtitle')}</p>
         </div>
         <div className="session-history-head-actions">
-          <button
+          <IconButton size="small"
             type="button"
-            className="icon-btn small"
             aria-label={t('sessionHistory.refresh')}
             disabled={loading || importing !== null}
             onClick={() => void scan()}
           >
             <RefreshCw size={15} aria-hidden="true" className={loading ? 'spin' : undefined} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton size="small"
             type="button"
-            className="icon-btn small"
             aria-label={t('chat.dismiss')}
             disabled={importing !== null}
             onClick={onClose}
           >
             <X size={15} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </header>
 
@@ -210,7 +202,7 @@ export function SessionHistoryDialog({
         <span>{t('sessionHistory.footer', { count: scannedFiles })}</span>
         {importFailed && <span className="session-history-error" role="alert">{t('sessionHistory.importFailed')}</span>}
       </footer>
-    </dialog>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

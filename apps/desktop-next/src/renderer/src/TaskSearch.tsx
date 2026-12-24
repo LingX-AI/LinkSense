@@ -1,5 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Combobox } from '@base-ui/react/combobox'
 import { Folder, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +6,8 @@ import type { Project, Task } from '../../shared/protocol'
 import { LocationIcon } from './ExecutionModeSwitch'
 import { mergeRecentTasks } from './taskStart'
 import { useCloudHistory, type CloudHistory } from './useCloudHistory'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface SearchProps {
   account: string | null
@@ -21,7 +22,6 @@ interface SearchProps {
 
 export function TaskSearch({ account, history, tasks, projects, navigation, onTask, onProject, onClose }: SearchProps) {
   const { t } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const [input, setInput] = useState('')
   const [limit, setLimit] = useState(12)
   const query = input.trim()
@@ -53,16 +53,17 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
       .filter(item => includes(item.label) || (item.keywords ? item.keywords.toLocaleLowerCase().includes(normalized) : false))
       .map(item => ({ ...item, shortcut: item.shortcut as string | undefined, value: 'nav:' + item.label, hint: item.shortcut ? '' : item.hint ?? '' })),
   ]
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
   const label = t('workspace.find')
   const more = matches.length > limit || cloud.hasMore || matchingProjects.length > limit
-  return createPortal(
-    <dialog className="task-finder" aria-label={label} ref={dialog} onCancel={onClose}
-      onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+  return (
+    <Dialog open onOpenChange={next => { if (!next) onClose() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-label={label}
+        overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+        className="task-finder z-50 fixed inset-0"
+      >
       <Combobox.Root<string> inline open autoHighlight filter={null}
         items={options.map(item => item.value)} inputValue={input}
         onInputValueChange={value => { setInput(value); setLimit(12) }}
@@ -79,7 +80,7 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
               if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation()
               else if (event.key === 'Escape') { event.preventDefault(); onClose() }
             }} />
-          <button type="button" className="icon-btn small" aria-label={t('chat.dismiss')} onClick={onClose}><X size={15} /></button>
+          <IconButton size="small" type="button" aria-label={t('chat.dismiss')} onClick={onClose}><X size={15} /></IconButton>
         </header>
         <Combobox.List aria-label={label}>
           {options.map(item => (
@@ -100,6 +101,7 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
             if (cloud.hasMore && matches.length <= limit) void cloud.refresh(true)
           }}>{t('workspace.more')}</button>}
       </Combobox.Root>
-    </dialog>, document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

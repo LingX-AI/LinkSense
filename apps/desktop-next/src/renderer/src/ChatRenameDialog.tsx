@@ -2,6 +2,7 @@ import { conversationSchema } from '@linksense/shared'
 import { X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 export function ChatRenameDialog({ title, onSave, onClose }: {
   title: string
@@ -10,7 +11,6 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
 }) {
   const { t } = useTranslation()
   const headingId = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(title)
   const [status, setStatus] = useState<'editing' | 'saving' | 'failed'>('editing')
@@ -18,12 +18,8 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
   const normalized = name.trim()
 
   useLayoutEffect(() => {
-    const element = dialog.current
-    if (!element) return
-    element.showModal()
     input.current?.focus()
     input.current?.select()
-    return () => element.close()
   }, [])
 
   const close = () => {
@@ -47,9 +43,14 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
   }
 
   return (
-    <dialog ref={dialog} className="editor-modal chat-rename max-h-[calc(100vh-24px)] overflow-y-auto border border-edge rounded-[var(--r-md)] bg-elevated shadow-[0_24px_72px_rgba(0,0,0,0.44)] [animation:confirm-dialog-in_0.16s_cubic-bezier(0.2,0.8,0.2,1)] w-[min(420px,calc(100vw-20px))] p-0 m-auto text-ink" aria-labelledby={headingId}
-      onCancel={event => { event.preventDefault(); close() }}
-      onClick={event => { if (event.target === event.currentTarget) close() }}>
+    <Dialog open onOpenChange={next => { if (!next) close() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-labelledby={headingId}
+        overlayClassName="bg-black/36"
+        className="editor-modal chat-rename z-50 fixed inset-0 h-fit max-h-[calc(100vh-24px)] overflow-y-auto border border-edge rounded-[var(--r-md)] bg-elevated shadow-[0_24px_72px_rgba(0,0,0,0.44)] [animation:confirm-dialog-in_0.16s_cubic-bezier(0.2,0.8,0.2,1)] w-[min(420px,calc(100vw-20px))] p-0 m-auto text-ink"
+      >
       <form className="p-4" onSubmit={event => void submit(event)}>
         <header className="editor-header flex items-center justify-between min-h-[34px]">
           <h2 className="m-0 text-[15px] leading-[22px] font-semibold" id={headingId}>{t('nav.renameChat')}</h2>
@@ -73,6 +74,7 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
           </div>
         </footer>
       </form>
-    </dialog>
+      </DialogContent>
+    </Dialog>
   )
 }

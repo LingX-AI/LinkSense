@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconSidebarToggle } from './icons'
+import { IconButton } from '@/components/ui/button'
 
 const isMac = navigator.platform.startsWith('Mac')
 
@@ -17,24 +18,24 @@ function TitlebarNavigationButtons({ navigation }: { navigation: TitlebarNavigat
   const { t } = useTranslation()
   return (
     <div className="titlebar-navigation flex flex-none items-center gap-px" role="group" aria-label={t('nav.navigation')}>
-      <button
+      <IconButton
         type="button"
-        className="icon-btn titlebar-history-button w-7 h-7"
+        className="titlebar-history-button w-7 h-7"
         disabled={!navigation.canGoBack}
         onClick={navigation.onBack}
         aria-label={t('nav.back')}
       >
         <ChevronLeft size={18} aria-hidden="true" />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
         type="button"
-        className="icon-btn titlebar-history-button w-7 h-7"
+        className="titlebar-history-button w-7 h-7"
         disabled={!navigation.canGoForward}
         onClick={navigation.onForward}
         aria-label={t('nav.forward')}
       >
         <ChevronRight size={18} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   )
 }
@@ -46,15 +47,15 @@ export function SidebarTitlebar({ open, onClose, navigation }: {
 }) {
   const { t } = useTranslation()
   const toggle = (
-    <button
+    <IconButton
       type="button"
-      className="icon-btn sidebar-toggle no-drag"
+      className="sidebar-toggle no-drag"
       onClick={onClose}
       aria-label={t('nav.closeSidebar')}
       tabIndex={open ? 0 : -1}
     >
       <IconSidebarToggle open size={17} />
-    </button>
+    </IconButton>
   )
   return (
     <div className={`titlebar sidebar-titlebar h-[var(--titlebar)] flex-none flex items-center gap-2 px-[13px] [-webkit-app-region:drag] ${isMac ? ' with-traffic-lights' : ''}`}>
@@ -157,14 +158,14 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
   return (
     <header className={`titlebar main-titlebar h-[var(--titlebar)] flex-none flex items-center gap-[10px] [-webkit-app-region:drag] pr-[14px] pl-[18px] border-b border-edge bg-[var(--workspace-bg)] ${!sidebarOpen && isMac ? ' with-traffic-lights' : ''}`}>
       {!sidebarOpen && (
-        <button
+        <IconButton
           type="button"
-          className="icon-btn sidebar-toggle no-drag"
+          className="sidebar-toggle no-drag"
           onClick={onOpenSidebar}
           aria-label={t('nav.openSidebar')}
         >
           <IconSidebarToggle open={false} size={17} />
-        </button>
+        </IconButton>
       )}
       {navigation && !sidebarOpen && <TitlebarNavigationButtons navigation={navigation} />}
       <div className={`main-title min-w-0 max-w-full flex items-center px-2 py-1 -mx-2 -my-1 rounded-lg text-[13px] font-semibold whitespace-nowrap ${editing ? ' is-editing' : ''}`}

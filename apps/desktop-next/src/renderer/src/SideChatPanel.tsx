@@ -24,6 +24,7 @@ import { MessageItem } from './Message'
 import { SentQuote } from './MessageSelection'
 import { focusComposerFromToolbar } from './useComposer'
 import './sideChat.css'
+import { IconButton } from '@/components/ui/button'
 
 interface SideTurn {
   id: string
@@ -248,8 +249,8 @@ export function SideChatPanel({
       }}>
       {!tab && <header className="preview-topbar min-h-[38px] flex-none flex items-center pr-2 gap-1 border-b border-divider side-chat-heading">
         <MessagesSquare size={16} aria-hidden="true" /><h2>{t('conversationActions.sideChat')}</h2>
-        <button type="button" className="icon-btn small" onClick={onClose}
-          aria-label={t('workbench.hidePanel')}><X size={16} aria-hidden="true" /></button>
+        <IconButton size="small" type="button" onClick={onClose}
+          aria-label={t('workbench.hidePanel')}><X size={16} aria-hidden="true" /></IconButton>
       </header>}
       <div className="side-chat-transcript" ref={scroller} onScroll={event => {
         const node = event.currentTarget

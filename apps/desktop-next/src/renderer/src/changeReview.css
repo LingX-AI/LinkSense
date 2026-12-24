@@ -101,6 +101,10 @@
 .session-change-list { display: grid; gap: 2px; }
 
 .change-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
   width: min(1096px, calc(100vw - 48px));
   height: min(730px, calc(100dvh - 64px));
   max-width: none;
@@ -114,7 +118,6 @@
   border-radius: var(--r-md);
   box-shadow: var(--shadow);
 }
-.change-dialog[open] { display: flex; }
 .change-review-content {
   display: grid;
   flex: 1;
@@ -123,8 +126,6 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 .change-dialog[data-compact=true] { width: min(864px, calc(100vw - 48px)); height: min(425px, calc(100dvh - 64px)); }
-.change-dialog::backdrop { background: rgb(12 26 55 / 25%); }
-:root[data-theme=dark] .change-dialog::backdrop { background: rgb(0 0 0 / 58%); }
 .change-dialog-header {
   display: flex;
   align-items: center;
@@ -138,7 +139,7 @@
 .change-dialog-header h2 { margin: 0; font-size: 14px; font-weight: 650; }
 .change-dialog-file-count, .change-review-progress { color: var(--text-secondary); font-size: 11.5px; white-space: nowrap; }
 .change-review-progress { font-variant-numeric: tabular-nums; }
-.change-dialog-header > .icon-btn { margin-inline-start: auto; }
+.change-dialog-header > [data-slot="icon-button"] { margin-inline-start: auto; }
 .change-dialog-body { display: grid; grid-template-columns: minmax(185px, 25%) minmax(0, 1fr); min-height: 0; }
 .change-workbench { container-type: inline-size; }
 .change-workbench .change-dialog-header { padding-inline: 10px 6px; min-height: 38px; }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { computerPermissionReady, type ComputerPermissionTarget } from '../../shared/computer-permissions'
 import { SettingsSection } from './SettingsSection'
 import { type ComputerAccess, useComputerAccess } from './useComputerAccess'
+import { IconButton } from '@/components/ui/button'
 
 function GuideAction({ access, permission }: { access: ComputerAccess; permission: ComputerPermissionTarget }) {
   const { t } = useTranslation()
@@ -22,10 +23,10 @@ function Recheck({ access }: { access: ComputerAccess }) {
   const { t } = useTranslation()
   const label = t(access.status?.version ? 'settings.computer.checkVersion' : 'settings.computer.recheck')
   return (
-    <button type="button" className="icon-btn settings-refresh" disabled={access.checking} aria-busy={access.checking}
+    <IconButton type="button" className="settings-refresh" disabled={access.checking} aria-busy={access.checking}
       onClick={access.recheck} aria-label={label}>
       {access.checking ? <span className="settings-action-spinner" aria-hidden="true" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
-    </button>
+    </IconButton>
   )
 }
 

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useState } from 'react'
 import { GitBranch, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { RewindMode, RewindTurnOption } from './rewindPlan'
 
 interface Props {
@@ -25,7 +25,6 @@ export function RewindDialog({
   onConfirm,
 }: Props) {
   const { t } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const [targetId, setTargetId] = useState(() =>
     initialTargetId && options.some(option => option.messageId === initialTargetId)
       ? initialTargetId
@@ -35,20 +34,16 @@ export function RewindDialog({
   const selected = options.find(option => option.messageId === targetId) ?? options[0]
   const canImportPrior = Boolean(selected && priorHistoryIds.has(selected.messageId))
 
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
-  return createPortal(
-    <dialog
-      ref={dialog}
-      aria-label={t('rewind.title')}
-      className="rewind-dialog fixed inset-0 m-auto flex max-h-[84vh] w-[min(600px,92vw)] flex-col overflow-hidden rounded-[16px] border border-edge bg-elevated p-0 text-ink shadow-[var(--shadow)] backdrop:bg-[rgb(12_26_55_/_28%)]"
-      onCancel={event => { event.preventDefault(); if (!busy) onClose() }}
-      onClick={event => { if (event.target === event.currentTarget && !busy) onClose() }}
-    >
+  return (
+    <Dialog open onOpenChange={next => { if (!next && !busy) onClose() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-label={t('rewind.title')}
+        overlayClassName="bg-[rgb(12_26_55_/_28%)]"
+        className="rewind-dialog z-50 fixed inset-0 m-auto h-fit flex max-h-[84vh] w-[min(600px,92vw)] flex-col overflow-hidden rounded-[16px] border border-edge bg-elevated p-0 text-ink shadow-[var(--shadow)]"
+      >
       <form
         className="flex min-h-0 flex-col"
         onSubmit={event => {
@@ -158,7 +153,7 @@ export function RewindDialog({
           </div>
         </footer>
       </form>
-    </dialog>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

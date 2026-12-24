@@ -1,4 +1,4 @@
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronRight, Hash } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,7 +6,7 @@ import type { ContextDetails } from '../../shared/context-usage'
 import type { AgentConfigOption } from '../../shared/protocol'
 import { contextPanelRows, contextUsageCapacity, type ContextModel, type ContextPanelRow, type ContextUsage } from './contextUsage'
 import { Menu } from './Menu'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 const CONTEXT_TRIGGER_CLASS = 'pill context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
 
@@ -148,18 +148,17 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
     .filter(Boolean).join(' · ')
   const rows = open ? contextPanelRows(usage, total) : []
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger className="icon-btn context-usage-trigger flex-none w-7 h-7" aria-label={label}>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<IconButton size="small" className="context-usage-trigger flex-none w-7 h-7" />} aria-label={label}>
         {total === null ? <Hash size={14} aria-hidden="true" /> : <svg className="context-usage-ring w-4 h-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
           <circle className="context-usage-track [stroke:var(--text-secondary)] opacity-[0.32]" cx="10" cy="10" r="7" fill="none" strokeWidth="3" />
           {progress > 0 && <circle className="context-usage-arc [stroke:var(--brand)]" cx="10" cy="10" r="7" fill="none"
             strokeWidth="3" strokeLinecap="round" pathLength={100} strokeDasharray={progress + ' ' + (100 - progress)} />}
         </svg>}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner className="menu-position" side="top" align="end" sideOffset={8} collisionPadding={10}>
-          <Popover.Popup className="popover context-usage-popup w-[min(352px,var(--available-width,95vw))] py-[9px] px-2.5 rounded-xl [overscroll-behavior:contain]" data-browser-occluder="">
-            <Popover.Title className="context-usage-title mt-0 mx-0 mb-[7px] text-ink text-[12.5px] font-semibold leading-[18px]">{title}</Popover.Title>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="end" sideOffset={8} collisionPadding={10}
+        className="context-usage-popup w-[min(352px,var(--available-width,95vw))] py-[9px] px-2.5 rounded-xl [overscroll-behavior:contain]">
+            <PopoverTitle className="context-usage-title mt-0 mx-0 mb-[7px] text-ink text-[12.5px] font-semibold leading-[18px]">{title}</PopoverTitle>
             <div className="context-usage-overview flex items-baseline justify-between gap-2.5 tabular-nums [&_strong]:text-ink [&_strong]:text-[12px] [&_strong]:font-[550] [&>span]:text-muted [&>span]:text-[11.5px]">
               <strong>{percent === null ? amount : t('contextUsage.percentUsed', { percent })}</strong>
               {total !== null && <span>{t('contextUsage.capacity', { used: tokens(usedTokens), total: tokens(total) })}</span>}
@@ -189,11 +188,9 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
                 </time>
               </div>}
               {details?.categories.length ? <span className="context-usage-note">{t('contextUsage.estimates')}</span> : null}
-              {onOpenUsage && <Popover.Close render={<Button className="self-start min-h-[22px] py-px px-1.5 text-[11px]" />} onClick={onOpenUsage}>{t('settings.categories.quota')}</Popover.Close>}
+              {onOpenUsage && <PopoverClose render={<Button className="self-start min-h-[22px] py-px px-1.5 text-[11px]" />} onClick={onOpenUsage}>{t('settings.categories.quota')}</PopoverClose>}
             </footer>}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      </PopoverContent>
+    </Popover>
   )
 })

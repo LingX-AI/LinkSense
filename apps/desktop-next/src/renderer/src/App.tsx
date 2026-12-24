@@ -1,4 +1,5 @@
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
@@ -1431,12 +1432,12 @@ export function App() {
   // it can close. Even reselecting the current item supersedes an earlier click.
   const pendingNavigation = useRef<(() => void) | null>(null)
   const [draftState, setDraftState] = useState<DraftState>('clean')
-  const discardDialog = useRef<HTMLDialogElement>(null)
+  const [discardOpen, setDiscardOpen] = useState(false)
   const leaveSettings = (proceed: () => void) => {
     if (activeView === AppView.Settings && draftState !== 'clean') {
       if (draftState === 'saving') return
       pendingNavigation.current = proceed
-      if (!discardDialog.current?.open) discardDialog.current?.showModal()
+      setDiscardOpen(true)
       return
     }
     if (activeView !== AppView.Settings || !account) {
@@ -2405,7 +2406,7 @@ export function App() {
   const handleAppShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = appShortcut(event)
     if (!action) return
-    if (document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+    if (document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
     if (action === 'command-palette') {
       event.preventDefault()
       setCommandPaletteOpen(true)
@@ -2443,7 +2444,7 @@ export function App() {
       lastEscAt.current = 0
       return
     }
-    if (document.querySelector('dialog[open], [aria-modal="true"], [role="menu"], [data-popup-open], .inline-editor')) {
+    if (document.querySelector('[data-slot="dialog-content"], [aria-modal="true"], [role="menu"], [data-popup-open], .inline-editor')) {
       lastEscAt.current = 0
       return
     }
@@ -2608,26 +2609,26 @@ export function App() {
           </Tooltip>
         )}
         <Tooltip label={t('inAppBrowser.title')}>
-          <button
+          <IconButton
             type="button"
-            className="icon-btn browser-toggle"
+            className="browser-toggle"
             aria-label={t('inAppBrowser.title')}
             aria-pressed={browserActive}
             onClick={() => void browser.toggle().catch(fail)}
           >
             <Globe size={17} aria-hidden="true" />
-          </button>
+          </IconButton>
         </Tooltip>
         {taskId && taskWorkbenchTabs.length > 0 && !browserActive && (
           <Tooltip label={t('workbench.panelLabel.file')}>
-            <button
+            <IconButton
               type="button"
-              className="icon-btn preview-toggle"
+              className="preview-toggle"
               ref={previewToggleRef}
               aria-label={t('workbench.panelLabel.file')}
               aria-pressed={workbenchOpen}
               onClick={toggleWorkbench}
-            ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></button>
+            ><IconSidebarToggle open={workbenchOpen} className="preview-toggle-icon" size={17} /></IconButton>
           </Tooltip>
         )}
       </>}
@@ -3001,14 +3002,13 @@ export function App() {
           <div className={`toast absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[70%] pt-2 pr-2.5 pb-2 pl-3.5 rounded-[var(--r-md)] bg-elevated shadow-[var(--shadow)] text-[13.5px]${coreExited ? ' toast-error text-danger' : ''}`} role="alert">
             <span className="toast-text overflow-hidden text-ellipsis whitespace-nowrap">{notice}</span>
             {!coreExited && (
-              <button
+              <IconButton size="small"
                 type="button"
-                className="icon-btn small"
                 onClick={() => setError(null)}
                 aria-label={t('chat.dismiss')}
               >
                 <IconClose size={14} />
-              </button>
+              </IconButton>
             )}
           </div>
         )}
@@ -3061,28 +3061,35 @@ export function App() {
             onClose={() => setRenameTarget(current => current === renameTarget ? null : current)} />
         </Suspense>
       )}
-      <dialog
-        ref={discardDialog}
-        className="confirm-dialog settings-discard"
-        aria-labelledby="discard-heading"
-        aria-describedby="discard-message"
-        onCancel={() => { pendingNavigation.current = null }}
-      >
-        <h2 id="discard-heading">{t('leaveForm.unsavedChangesTitle')}</h2>
-        <p id="discard-message">{t('leaveForm.unsavedFormDescription')}</p>
-        <div className="confirm-actions">
-          <Button type="button" onClick={() => {
-            pendingNavigation.current = null
-            discardDialog.current?.close()
-          }}>{t('leaveForm.stayOnPage')}</Button>
-          <Button type="button" variant="danger" onClick={() => {
-            const next = pendingNavigation.current
-            pendingNavigation.current = null
-            discardDialog.current?.close()
-            next?.()
-          }}>{t('leaveForm.discardChanges')}</Button>
-        </div>
-      </dialog>
+      <Dialog open={discardOpen} onOpenChange={next => {
+        if (next) return
+        pendingNavigation.current = null
+        setDiscardOpen(false)
+      }}>
+        <DialogContent
+          bare
+          showCloseButton={false}
+          aria-labelledby="discard-heading"
+          aria-describedby="discard-message"
+          overlayClassName="bg-[rgb(12_26_55_/_28%)]"
+          className="confirm-dialog settings-discard z-50 fixed inset-0"
+        >
+          <h2 id="discard-heading">{t('leaveForm.unsavedChangesTitle')}</h2>
+          <p id="discard-message">{t('leaveForm.unsavedFormDescription')}</p>
+          <div className="confirm-actions">
+            <Button type="button" onClick={() => {
+              pendingNavigation.current = null
+              setDiscardOpen(false)
+            }}>{t('leaveForm.stayOnPage')}</Button>
+            <Button type="button" variant="danger" onClick={() => {
+              const next = pendingNavigation.current
+              pendingNavigation.current = null
+              setDiscardOpen(false)
+              next?.()
+            }}>{t('leaveForm.discardChanges')}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {attentionOpen && (
         <Suspense fallback={null}>
           <AttentionCenterDialog

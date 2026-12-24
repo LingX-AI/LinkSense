@@ -39,6 +39,7 @@ import {
   ATTACH_NAME_CLASS,
   ATTACH_REMOVE_CLASS,
 } from './attachmentClasses'
+import { IconButton } from '@/components/ui/button'
 
 const ImageThumbnail = ({ image }: { image: Extract<AttachmentDraft, { type: 'image' }> }) => (
   <img className="w-full h-full rounded-[inherit] object-cover block" src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
@@ -198,14 +199,13 @@ export function ComposerAttachments({
         <div className={ATTACHMENT_NOTICE_CLASS} role="status">
           <TriangleAlert size={13} />
           <span className="flex-1">{notice}</span>
-          <button
+          <IconButton size="small"
             type="button"
-            className="icon-btn small"
             aria-label={t('chat.composer.dismissNotice')}
             onClick={onDismissNotice}
           >
             <X size={12} />
-          </button>
+          </IconButton>
         </div>
       )}
     </>

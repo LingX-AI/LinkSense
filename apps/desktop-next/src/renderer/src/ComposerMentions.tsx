@@ -1,4 +1,4 @@
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent } from '@/components/ui/popover'
 import { isolateHistory } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight, File, Folder } from 'lucide-react'
@@ -179,22 +179,21 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
   }
 
   const panel = trigger && open && (
-    <Popover.Root open onOpenChange={(next, details) => {
+    <Popover open onOpenChange={(next, details) => {
       if (!next && !(details.event.target instanceof Node && input.current?.contains(details.event.target))) close()
     }}>
-      <Popover.Portal>
-        <Popover.Positioner className="menu-position" anchor={() => {
-          const field = input.current
-          if (!field) return null
-          return { contextElement: field, getBoundingClientRect() {
-            const point = EditorView.findFromDOM(field)?.coordsAtPos(trigger.start, 1)
-            const bounds = field.getBoundingClientRect()
-            return point ? new DOMRect(point.left, point.top, bounds.width, point.bottom - point.top) : bounds
-          } }
-        }} side="top" align="start" sideOffset={9} collisionPadding={10}
-          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className={MENTION_PANEL_CLASS} data-browser-occluder=""
-            initialFocus={false} finalFocus={false}>
+      <PopoverContent bare anchor={() => {
+        const field = input.current
+        if (!field) return null
+        return { contextElement: field, getBoundingClientRect() {
+          const point = EditorView.findFromDOM(field)?.coordsAtPos(trigger.start, 1)
+          const bounds = field.getBoundingClientRect()
+          return point ? new DOMRect(point.left, point.top, bounds.width, point.bottom - point.top) : bounds
+        } }
+      }} side="top" align="start" sideOffset={9} collisionPadding={10}
+        collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
+        className={MENTION_PANEL_CLASS}
+        initialFocus={false} finalFocus={false}>
             {folder && <button type="button" tabIndex={-1} className={MENTION_UP_CLASS}
               aria-label={t('workspace.up')} aria-keyshortcuts="ArrowLeft"
               onMouseDown={event => event.preventDefault()} onClick={() => browse(parent)}>
@@ -225,10 +224,8 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
             {pending && <div className={MENTION_STATUS_CLASS} role="status">{t('chat.composer.loadingMentions')}</div>}
             {!pending && searchError && <div className={MENTION_STATUS_CLASS} role="alert">{t('chat.composer.mentionsError')}</div>}
             {!pending && !searchError && !items.length && <div className={MENTION_STATUS_CLASS} role="status">{t('chat.composer.noMentions')}</div>}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      </PopoverContent>
+    </Popover>
   )
 
   return {

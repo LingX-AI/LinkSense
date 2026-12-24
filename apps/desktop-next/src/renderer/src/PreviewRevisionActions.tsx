@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { WORKBENCH_OPEN_CLASS } from './workbenchClasses'
 import { useTranslation } from 'react-i18next'
 import { HistoryIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
@@ -8,6 +8,8 @@ import type { PreviewSnapshot, WorkbenchTab } from './workbenchTabs'
 import { lastReview, retainReviewedFile, reviewSnapshot } from './revisionHistory'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import './previewRevision.css'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface Props {
   name: string
@@ -40,9 +42,10 @@ function selectedPassage(button: HTMLButtonElement): string {
 export function PreviewRevisionActions({ name, localFile, previous: livePrevious, onRequestRevision }: Props) {
   const { t } = useTranslation()
   const id = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [mode, setMode] = useState<'feedback' | 'previous' | null>(null)
+  const openRef = useRef(false)
+  openRef.current = mode !== null
   const [saving, setSaving] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const [retained, setRetained] = useState<PreviewSnapshot>()
@@ -61,12 +64,8 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
   const [quote, setQuote] = useState('')
   const [feedback, setFeedback] = useState('')
 
-  useLayoutEffect(() => {
-    const element = dialog.current
-    if (!element || !mode) return
-    element.showModal()
+  useEffect(() => {
     if (mode === 'feedback') input.current?.focus()
-    return () => element.close()
   }, [mode])
 
   if (!onRequestRevision && !previous) return null
@@ -86,7 +85,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
       } finally {
         setSaving(false)
       }
-      if (!dialog.current?.open) return
+      if (!openRef.current) return
     }
     close()
     onRequestRevision(request)
@@ -115,22 +114,21 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
         </button>
       )}
       {mode && (
-        <dialog
-          ref={dialog}
-          aria-labelledby={id}
-          aria-describedby={id + '-filename'}
-          className="preview-revision-dialog"
-          data-mode={mode}
-          onCancel={close}
-          onKeyDown={event => {
-            if (event.key === 'Escape') event.stopPropagation()
-          }}
-        >
+        <Dialog open onOpenChange={next => { if (!next) close() }}>
+          <DialogContent
+            bare
+            showCloseButton={false}
+            aria-labelledby={id}
+            aria-describedby={id + '-filename'}
+            overlayClassName="bg-[rgb(12_26_55_/_28%)]"
+            className="preview-revision-dialog z-50 fixed inset-0"
+            data-mode={mode}
+          >
           <header>
             <h2 id={id}>{t(mode === 'feedback' ? 'previewRevision.action' : 'previewRevision.previous')}</h2>
-            <button type="button" className="icon-btn" aria-label={t('filePreview.closeTitle')} onClick={close}>
+            <IconButton type="button" aria-label={t('filePreview.closeTitle')} onClick={close}>
               <XIcon size={16} />
-            </button>
+            </IconButton>
           </header>
           <p id={id + '-filename'}>{name}</p>
           {mode === 'previous' && previous && (
@@ -151,9 +149,9 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
               {quote && (
                 <div className="preview-revision-quote">
                   <blockquote>{quote}</blockquote>
-                  <button type="button" className="icon-btn" disabled={saving} aria-label={t('previewRevision.removeQuote')} onClick={() => { setQuote(''); input.current?.focus() }}>
+                  <IconButton type="button" disabled={saving} aria-label={t('previewRevision.removeQuote')} onClick={() => { setQuote(''); input.current?.focus() }}>
                     <XIcon size={14} />
-                  </button>
+                  </IconButton>
                 </div>
               )}
               <label htmlFor={`${id}-input`}>
@@ -178,7 +176,8 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
               </div>
             </form>
           )}
-        </dialog>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )

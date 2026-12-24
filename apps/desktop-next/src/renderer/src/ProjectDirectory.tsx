@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { ChevronRight, FileCode2, FileText, Folder, GitBranch, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ProjectDirectory as Listing } from '../../shared/protocol'
+import { IconButton } from '@/components/ui/button'
 
 interface TreeProps {
   taskId: string
@@ -89,11 +90,11 @@ export function ProjectDirectory({ taskId, root, expanded, onToggle, onOpen }: P
       <div className="directory-path">
         <bdi dir="auto">{folder}</bdi>
         {listing?.branch && <small><GitBranch size={12} /><bdi>{listing.branch}</bdi></small>}
-        <button className="icon-btn small" type="button" disabled={listing === undefined}
+        <IconButton size="small" type="button" disabled={listing === undefined}
           onClick={() => { setListing(undefined); refresh(value => value + 1) }}
           aria-label={t('workspace.refresh')}>
           <RefreshCw size={13} />
-        </button>
+        </IconButton>
       </div>
       <div key={`${taskId}:${revision}`} className="session-review-scroll project-tree">
         {listing === undefined ? <p className="project-tree-status" role="status">{t('workspace.listing')}</p>

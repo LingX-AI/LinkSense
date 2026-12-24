@@ -5,6 +5,7 @@ import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { browserAnnotationNoteLimit } from '../../shared/in-app-browser'
 import { useBrowserAnnotationPageInfo } from './browserAnnotationBridge'
 import './browserAnnotations.css'
+import { IconButton } from '@/components/ui/button'
 
 export function BrowserAnnotations({
   annotations, onUpdateNote, onRemove, onSetIncluded,
@@ -46,11 +47,11 @@ export function BrowserAnnotations({
                 <span className="browser-annotation-label">{summary}</span>
                 {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
               </button>
-              <button type="button" className="icon-btn small browser-annotation-remove"
+              <IconButton size="small" type="button" className="browser-annotation-remove"
                 aria-label={t('browserAnnotations.remove', { number: annotation.number, label: annotation.label })}
                 onClick={() => onRemove(annotation.id)}>
                 <X size={12} aria-hidden="true" />
-              </button>
+              </IconButton>
             </div>
             {open && (
               <div className="browser-annotation-card">

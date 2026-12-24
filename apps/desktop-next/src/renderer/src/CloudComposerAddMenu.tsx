@@ -1,4 +1,4 @@
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BookOpen, ChevronLeft, ChevronRight, Paperclip, Plus, Sparkles } from 'lucide-react'
@@ -40,36 +40,31 @@ export function CloudComposerAddMenu({
 
   return (
     <div className="menu composer-add -ms-[10px]">
-      <Popover.Root
+      <Popover
         open={open}
         onOpenChange={next => {
           setOpen(next)
           if (!next) setView('menu')
         }}
       >
-        <Popover.Trigger
+        <PopoverTrigger
           type="button"
           className={`${COMPOSER_PLUS_TRIGGER} composer-add-trigger${open ? ' pill-open' : ''}`}
           aria-label={t('chat.composer.addFilesAria')}
           disabled={disabled}
         >
           <Plus size={18} />
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner
-            side="top"
-            align="start"
-            sideOffset={6}
-            collisionPadding={8}
-            className="menu-position"
-          >
-            <Popover.Popup
-              className={`popover cloud-add-menu${view === 'resources' ? ' cloud-resource-panel' : ''}`}
-              data-browser-occluder=""
-              data-trigger="cloud-composer-add"
-              role="menu"
-              aria-label={t('chat.composer.addFilesAria')}
-            >
+        </PopoverTrigger>
+        <PopoverContent
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          className={`cloud-add-menu${view === 'resources' ? ' cloud-resource-panel' : ''}`}
+          data-trigger="cloud-composer-add"
+          role="menu"
+          aria-label={t('chat.composer.addFilesAria')}
+        >
               {view === 'resources' ? (
                 <>
                   <button
@@ -143,10 +138,8 @@ export function CloudComposerAddMenu({
                   </button>
                 </div>
               )}
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

@@ -67,7 +67,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.browser-annotation-remove.icon-btn {
+.browser-annotation-remove[data-slot="icon-button"] {
   flex: none;
   width: 26px;
   height: 26px;

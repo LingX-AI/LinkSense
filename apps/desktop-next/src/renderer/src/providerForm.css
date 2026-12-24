@@ -73,7 +73,7 @@
 .desktop-settings .provider-key-control .settings-text-input {
   padding-inline-end: 38px;
 }
-.provider-key-control .icon-btn {
+.provider-key-control [data-slot="icon-button"] {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 4px;

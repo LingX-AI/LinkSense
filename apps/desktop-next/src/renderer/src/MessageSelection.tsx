@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react'
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronDown, MessageSquarePlus, Quote, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -7,6 +7,7 @@ import {
 } from './draftQuoteHighlights'
 import { quoteLimit, quoteNoteLimit, type DraftQuote } from './promptQuotes'
 import './messageSelection.css'
+import { IconButton } from '@/components/ui/button'
 
 export type SideChatSource = { messageId: string; text: string }
 type SelectionAnchor = SideChatSource & {
@@ -156,7 +157,7 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
   if (!anchor) return null
   const { element, rect, messageId, text, source } = anchor
   return (
-    <Popover.Root open onOpenChange={(open, details) => {
+    <Popover open onOpenChange={(open, details) => {
       if (open) return
       const target = details.event.target
       const preserveSelection = details.reason === 'outside-press' && target instanceof Element &&
@@ -164,13 +165,12 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
         !target.closest('button, a, input, textarea, select, summary')
       close(preserveSelection)
     }}>
-      <Popover.Portal>
-        <Popover.Positioner className="menu-position" anchor={{ contextElement: element, getBoundingClientRect: () => rect }}
-          side="top" align="start" sideOffset={8} collisionPadding={12}
-          collisionBoundary={scroller.current ?? undefined}
-          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className="popover message-selection-popup" data-browser-occluder=""
-            initialFocus={false} finalFocus={false}>
+      <PopoverContent anchor={{ contextElement: element, getBoundingClientRect: () => rect }}
+        side="top" align="start" sideOffset={8} collisionPadding={12}
+        collisionBoundary={scroller.current ?? undefined}
+        collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
+        className="message-selection-popup"
+        initialFocus={false} finalFocus={false}>
             {editing ? <QuoteForm text={text} onAdd={note => {
               onQuote?.({ id: crypto.randomUUID(), text, note, ...(source ? { source } : {}) })
               close()
@@ -183,10 +183,8 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
                 <Quote size={14} aria-hidden="true" />{t('conversationActions.quote')}
               </button>}
             </div>}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -199,25 +197,22 @@ function QuoteDraftRow({ quote, onChange, onRemove }: {
   const [open, setOpen] = useState(false)
   return (
     <div className="quote-draft-row">
-      <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger className="quote-draft-trigger" aria-label={t('conversationActions.note')}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger className="quote-draft-trigger" aria-label={t('conversationActions.note')}>
           <Quote size={14} aria-hidden="true" /><bdi>{quote.text}</bdi>
           {quote.note && <span className="quote-draft-note">{quote.note}</span>}
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner className="menu-position" side="top" align="start" sideOffset={6} collisionPadding={12}
-            collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-            <Popover.Popup className="popover message-selection-popup" data-browser-occluder="">
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" sideOffset={6} collisionPadding={12}
+          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
+          className="message-selection-popup">
               <QuoteForm text={quote.text} initialNote={quote.note} onAdd={note => {
                 onChange({ ...quote, note })
                 setOpen(false)
               }} />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-      <button className="icon-btn small" type="button" aria-label={t('conversationActions.remove')}
-        onClick={onRemove}><X size={13} aria-hidden="true" /></button>
+        </PopoverContent>
+      </Popover>
+      <IconButton size="small" type="button" aria-label={t('conversationActions.remove')}
+        onClick={onRemove}><X size={13} aria-hidden="true" /></IconButton>
     </div>
   )
 }

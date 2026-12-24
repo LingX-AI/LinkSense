@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   BellOff,
@@ -18,6 +17,8 @@ import {
   type AttentionPreferences,
 } from '../../shared/attention-center'
 import './attentionCenter.css'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 export function AttentionCenterDialog({
   items,
@@ -39,29 +40,11 @@ export function AttentionCenterDialog({
   onClearMutes: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const counts = useMemo(() => summarizeAttention(items), [items])
   const projectNames = useMemo(() => new Map(
     items.flatMap(item => item.projectId ? [[item.projectId, item.projectName ?? item.projectId] as const] : []),
   ), [items])
   const taskTitles = useMemo(() => new Map(items.map(item => [item.taskId, item.title])), [items])
-
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const dateFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language, {
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -72,27 +55,27 @@ export function AttentionCenterDialog({
     preferences.mutedKinds.length
   const label = t('attentionCenter.title')
 
-  return createPortal(
-    <dialog
-      className="attention-center-dialog"
-      aria-label={label}
-      ref={dialog}
-      onCancel={event => { event.preventDefault(); onClose() }}
-      onClick={event => { if (event.target === event.currentTarget) onClose() }}
-    >
+  return (
+    <Dialog open onOpenChange={next => { if (!next) onClose() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-label={label}
+        overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+        className="attention-center-dialog z-50 fixed inset-0"
+      >
       <header className="attention-center-head">
         <div>
           <h2>{label}</h2>
           <p>{t('attentionCenter.subtitle')}</p>
         </div>
-        <button
+        <IconButton size="small"
           type="button"
-          className="icon-btn small"
           aria-label={t('attentionCenter.close')}
           onClick={onClose}
         >
           <X size={15} aria-hidden="true" />
-        </button>
+        </IconButton>
       </header>
 
       <div className="attention-center-categories" role="group" aria-label={t('attentionCenter.categories')}>
@@ -157,23 +140,21 @@ export function AttentionCenterDialog({
                   {t('attentionCenter.openTask')}
                   <ChevronRight size={14} aria-hidden="true" />
                 </button>
-                <button
+                <IconButton size="small"
                   type="button"
-                  className="icon-btn small"
                   aria-label={t('attentionCenter.muteTask')}
                   onClick={() => onToggleTaskMute(item.taskId)}
                 >
                   <BellOff size={14} aria-hidden="true" />
-                </button>
+                </IconButton>
                 {item.projectId && (
-                  <button
+                  <IconButton size="small"
                     type="button"
-                    className="icon-btn small"
                     aria-label={t('attentionCenter.muteProject')}
                     onClick={() => onToggleProjectMute(item.projectId as string)}
                   >
                     <span className="attention-center-mute-project" aria-hidden="true">P</span>
-                  </button>
+                  </IconButton>
                 )}
               </div>
             </article>
@@ -208,7 +189,7 @@ export function AttentionCenterDialog({
           </div>
         </footer>
       )}
-    </dialog>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

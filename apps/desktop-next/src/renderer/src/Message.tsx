@@ -118,6 +118,7 @@ import { devServerText, useDevServerStop, type StopDevServer } from './devServer
 import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
 import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
+import { IconButton } from '@/components/ui/button'
 
 interface Props {
   message: Message
@@ -673,14 +674,13 @@ function InlineMessageEditor({
         <div className={ATTACHMENT_NOTICE_CLASS} role="status">
           <TriangleAlertIcon size={13} />
           <span className="flex-1">{notice}</span>
-          <button
+          <IconButton size="small"
             type="button"
-            className="icon-btn small"
             onClick={() => setNotice(null)}
             aria-label={t('chat.composer.dismissNotice')}
           >
             <XIcon size={12} />
-          </button>
+          </IconButton>
         </div>
       )}
       <textarea

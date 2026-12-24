@@ -8,6 +8,7 @@ import {
   type CatalogRow, type MetadataField,
 } from './providerCatalogSelection'
 import './providerModelCatalog.css'
+import { IconButton } from '@/components/ui/button'
 
 interface Props {
   available: Model[]
@@ -164,9 +165,9 @@ export function ProviderModelCatalog({
             </button>
           )}
           {available.length > 0 && (
-            <button type="button" className="icon-btn" onClick={onRefresh} disabled={invalid} aria-label={t('modelDiscovery.refresh')}>
+            <IconButton type="button" onClick={onRefresh} disabled={invalid} aria-label={t('modelDiscovery.refresh')}>
               <RefreshCwIcon size={14} aria-hidden="true" />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -239,10 +240,10 @@ export function ProviderModelCatalog({
                       {t(primary ? 'providerCatalog.default' : 'providerCatalog.setDefault')}
                     </button>
                   )}
-                  <button type="button" className="icon-btn catalog-details-toggle" aria-expanded={open}
+                  <IconButton type="button" className="catalog-details-toggle" aria-expanded={open}
                     aria-label={t('providerCatalog.details', { id: model.id })} onClick={() => setExpanded(open ? null : model.id)}>
                     <ChevronDownIcon size={16} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
                 {open && <div className="catalog-fields">{fields.map(field => detail(row, field))}</div>}
               </div>

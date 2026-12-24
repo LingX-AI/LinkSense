@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronLeft, ChevronRight, ExternalLink, FileCode2, List, Square, SquareTerminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentEvent, Message } from '../../shared/protocol'
@@ -13,6 +13,7 @@ import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionUsage, type SessionCloudTurns, type SessionTokenTotals } from './sessionUsage'
 import { formatWorkDuration } from './messagePresentation'
+import { IconButton } from '@/components/ui/button'
 
 interface Props {
   host: HTMLDivElement | null
@@ -282,9 +283,9 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
   return (
     <section className="session-dev-server-detail" aria-label={devServerText(t, 'aria', 'Development server')}>
       <div className="session-dev-server-detail-head">
-        <button type="button" className="icon-btn small session-dev-server-back" aria-label={t('nav.back')} onClick={onBack}>
+        <IconButton size="small" type="button" className="session-dev-server-back" aria-label={t('nav.back')} onClick={onBack}>
           <ChevronLeft size={16} aria-hidden="true" />
-        </button>
+        </IconButton>
         <strong>{title}</strong>
         {running && onStop && (
           <button type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
@@ -381,7 +382,7 @@ export function SessionReview(props: Props) {
           </div>
         ) : <h2>{label}</h2>}
         <div className="session-review-actions">
-          <button type="button" className="icon-btn small" onClick={close} aria-label={t('workbench.hidePanel')}><X size={15} /></button>
+          <IconButton size="small" type="button" onClick={close} aria-label={t('workbench.hidePanel')}><X size={15} /></IconButton>
         </div>
       </header>
       {project && browse ? (
@@ -412,11 +413,11 @@ export function SessionReview(props: Props) {
     <>
       {dock && host ? (
         <>
-          <button ref={trigger} type="button" className="icon-btn session-review-toggle"
+          <IconButton ref={trigger} type="button" className="session-review-toggle"
             aria-label={label} aria-expanded={dockOpen} aria-controls={dockOpen ? panelId : undefined}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D" onClick={() => updateLayout({ ...layout, dockOpen: !dockOpen })}>
             <List size={17} aria-hidden="true" />
-          </button>
+          </IconButton>
           {dockOpen && createPortal(
             <aside id={panelId} className="session-review docked-review" aria-label={label}
               onKeyDown={event => {
@@ -428,23 +429,19 @@ export function SessionReview(props: Props) {
             </aside>, host)}
         </>
       ) : (
-        <Popover.Root open={open} onOpenChange={next => {
+        <Popover open={open} onOpenChange={next => {
           if (next) composing.current = false
           setOpen(next)
         }}>
-          <Popover.Trigger ref={trigger} className="icon-btn session-review-toggle" aria-label={label}
+          <PopoverTrigger render={<IconButton ref={trigger} className="session-review-toggle" />} aria-label={label}
             aria-keyshortcuts="Meta+Shift+D Control+Shift+D">
             <List size={17} aria-hidden="true" />
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Positioner className="menu-position" side="bottom" align="end" sideOffset={6} collisionPadding={12}>
-              <Popover.Popup className="popover session-review" data-browser-occluder=""
-                aria-label={label} finalFocus={() => !composing.current}>
-                {open && body()}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
+          </PopoverTrigger>
+          <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={12}
+            className="session-review" aria-label={label} finalFocus={() => !composing.current}>
+            {open && body()}
+          </PopoverContent>
+        </Popover>
       )}
       {diff && <ChangeReviewDialog files={diff.files} initialPath={diff.path} openable={diff.openable} project={project}
         reviewScope={props.reviewScope ?? `${source}:${taskId}`}

@@ -1,4 +1,9 @@
 .prompt-library-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
   width: min(800px, calc(100vw - 48px));
   height: min(536px, calc(100dvh - 64px));
   max-width: none;
@@ -13,8 +18,7 @@
   box-shadow: var(--shadow);
   font-size: 13px;
 }
-.prompt-library-dialog::backdrop { background: rgb(12 26 55 / 24%); }
-.prompt-library-dialog[open],
+.prompt-library-dialog,
 .prompt-library-list-pane,
 .prompt-library-pane,
 .prompt-library-form,
@@ -51,8 +55,8 @@
   overflow-wrap: anywhere;
 }
 .prompt-library-header > svg { flex: none; color: var(--text-secondary); }
-.prompt-library-dialog .icon-btn { flex: none; color: var(--text-secondary); }
-.prompt-library-dialog .icon-btn:hover { color: var(--text); }
+.prompt-library-dialog [data-slot="icon-button"] { flex: none; color: var(--text-secondary); }
+.prompt-library-dialog [data-slot="icon-button"]:hover { color: var(--text); }
 .prompt-library-dialog .prompt-library-delete:hover { color: var(--danger); }
 
 .prompt-library-body { display: flex; flex: 1; min-height: 0; }

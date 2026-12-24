@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState } from 'react'
 import { Combobox } from '@base-ui/react/combobox'
 import { FileCode, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ProjectFileSearchResult } from '../../shared/protocol'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface Props {
   taskId: string
@@ -14,7 +15,6 @@ interface Props {
 /** Codex-style Cmd/Ctrl+P quick file open: empty query lists root files, typing searches recursively. */
 export function QuickOpenFile({ taskId, onSelect, onClose }: Props) {
   const { t } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const requestSeq = useRef(0)
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
@@ -48,18 +48,17 @@ export function QuickOpenFile({ taskId, onSelect, onClose }: Props) {
     return () => { cancelled = true }
   }, [query, taskId])
 
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
-
   const label = t('quickOpen.placeholder')
   const visibleResults = results.slice(0, 40)
-  return createPortal(
-    <dialog className="task-finder quick-open-file" aria-label={t('quickOpen.label')} ref={dialog}
-      onCancel={event => { event.preventDefault(); onClose() }}
-      onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+  return (
+    <Dialog open onOpenChange={next => { if (!next) onClose() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-label={t('quickOpen.label')}
+        overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+        className="task-finder quick-open-file z-50 fixed inset-0"
+      >
       <Combobox.Root<string> inline open autoHighlight filter={null}
         items={visibleResults.map(item => item.path)} inputValue={input}
         onInputValueChange={value => setInput(value)}
@@ -77,7 +76,7 @@ export function QuickOpenFile({ taskId, onSelect, onClose }: Props) {
               else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
             }} />
           <kbd className="ml-2 flex-none rounded border border-edge px-1.5 py-0.5 text-[10.5px] leading-4 text-subtle">Esc</kbd>
-          <button type="button" className="icon-btn small" aria-label={t('chat.dismiss')} onClick={onClose}><X size={15} /></button>
+          <IconButton size="small" type="button" aria-label={t('chat.dismiss')} onClick={onClose}><X size={15} /></IconButton>
         </header>
         <Combobox.List aria-label={label}>
           {visibleResults.map(item => (
@@ -95,6 +94,7 @@ export function QuickOpenFile({ taskId, onSelect, onClose }: Props) {
           <p role="status">{query ? t('quickOpen.empty') : t('quickOpen.startHint')}</p>
         ) : null}
       </Combobox.Root>
-    </dialog>, document.body,
+      </DialogContent>
+    </Dialog>
   )
 }

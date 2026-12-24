@@ -9,6 +9,7 @@ import { PreviewRevisionActions } from './PreviewRevisionActions'
 import { CheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { cloudFileSize } from './cloudAttachments'
 import { cloudPreviewTabs, type CloudFileTab } from './cloudFileTabs'
+import { IconButton } from '@/components/ui/button'
 
 interface Props {
   file: LinkSenseCloudFile
@@ -155,9 +156,9 @@ export function CloudFilePanel({ file, tabs, preview, loading, error, onHide, on
           onSelect={onSelectTab}
           onClose={onCloseTab}
         />
-        <button type="button" className="icon-btn small" onClick={onHide} aria-label={t('filePreview.closeAria')}>
+        <IconButton size="small" type="button" onClick={onHide} aria-label={t('filePreview.closeAria')}>
           <XIcon size={16} />
-        </button>
+        </IconButton>
       </header>
       <CloudPreviewDocument
         key={file.id}

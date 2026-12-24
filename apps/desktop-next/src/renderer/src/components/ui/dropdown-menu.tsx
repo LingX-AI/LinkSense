@@ -24,25 +24,41 @@ function DropdownMenuContent({
   side = 'bottom',
   sideOffset = 4,
   anchor,
+  bare = false,
   className,
+  positionerClassName,
+  portalContainer,
+  collisionPadding = 8,
+  collisionBoundary,
+  collisionAvoidance,
   ...props
 }: MenuPrimitive.Popup.Props &
-  Pick<MenuPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset' | 'anchor'>) {
+  Pick<
+    MenuPrimitive.Positioner.Props,
+    'align' | 'alignOffset' | 'side' | 'sideOffset' | 'anchor' | 'collisionPadding' | 'collisionBoundary' | 'collisionAvoidance'
+  > & {
+    bare?: boolean
+    portalContainer?: MenuPrimitive.Portal.Props['container']
+    positionerClassName?: string
+  }) {
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal container={portalContainer}>
       <MenuPrimitive.Positioner
-        className="menu-position isolate z-[140] outline-none"
+        className={cn('menu-position isolate z-[140] outline-none', positionerClassName)}
         align={align}
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
         anchor={anchor}
+        collisionPadding={collisionPadding}
+        collisionBoundary={collisionBoundary}
+        collisionAvoidance={collisionAvoidance}
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           data-browser-occluder=""
           className={cn(
-            'popover z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-max min-w-32 max-w-[min(320px,var(--available-width))] origin-[var(--transform-origin)] overflow-x-hidden overflow-y-auto rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95',
+            !bare && 'popover z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-max min-w-32 max-w-[min(320px,var(--available-width))] origin-[var(--transform-origin)] overflow-x-hidden overflow-y-auto rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0',
             className,
           )}
           {...props}
@@ -75,17 +91,19 @@ function DropdownMenuItem({
   className,
   inset,
   variant = 'default',
+  bare = false,
   ...props
 }: MenuPrimitive.Item.Props & {
   inset?: boolean
   variant?: 'default' | 'destructive'
+  bare?: boolean
 }) {
   return (
     <MenuPrimitive.Item
       data-slot="dropdown-menu-item"
       data-inset={inset}
       data-variant={variant}
-      className={cn(ITEM_BASE, 'data-inset:pl-7', className)}
+      className={cn(!bare && ITEM_BASE, 'data-inset:pl-7', className)}
       {...props}
     />
   )
@@ -96,19 +114,21 @@ function DropdownMenuCheckboxItem({
   children,
   checked,
   inset,
+  bare = false,
+  indicatorClassName,
   ...props
-}: MenuPrimitive.CheckboxItem.Props & { inset?: boolean }) {
+}: MenuPrimitive.CheckboxItem.Props & { inset?: boolean; bare?: boolean; indicatorClassName?: string }) {
   return (
     <MenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
-      className={cn(ITEM_BASE, 'pr-8 data-inset:pl-7', className)}
+      className={cn(!bare && ITEM_BASE, 'pr-8 data-inset:pl-7', className)}
       checked={checked}
       {...props}
     >
-      <span className="pointer-events-none absolute right-2 flex items-center justify-center" data-slot="dropdown-menu-checkbox-item-indicator">
+      <span className={cn('pointer-events-none absolute right-2 flex items-center justify-center', indicatorClassName)} data-slot="dropdown-menu-checkbox-item-indicator">
         <MenuPrimitive.CheckboxItemIndicator>
-          <CheckIcon />
+          <CheckIcon className="size-4" />
         </MenuPrimitive.CheckboxItemIndicator>
       </span>
       {children}
@@ -124,18 +144,20 @@ function DropdownMenuRadioItem({
   className,
   children,
   inset,
+  bare = false,
+  indicatorClassName,
   ...props
-}: MenuPrimitive.RadioItem.Props & { inset?: boolean }) {
+}: MenuPrimitive.RadioItem.Props & { inset?: boolean; bare?: boolean; indicatorClassName?: string }) {
   return (
     <MenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       data-inset={inset}
-      className={cn(ITEM_BASE, 'pr-8 data-inset:pl-7', className)}
+      className={cn(!bare && ITEM_BASE, 'pr-8 data-inset:pl-7', className)}
       {...props}
     >
-      <span className="pointer-events-none absolute right-2 flex items-center justify-center" data-slot="dropdown-menu-radio-item-indicator">
+      <span className={cn('pointer-events-none absolute right-2 flex items-center justify-center', indicatorClassName)} data-slot="dropdown-menu-radio-item-indicator">
         <MenuPrimitive.RadioItemIndicator>
-          <CheckIcon />
+          <CheckIcon className="size-4" />
         </MenuPrimitive.RadioItemIndicator>
       </span>
       {children}
@@ -143,8 +165,8 @@ function DropdownMenuRadioItem({
   )
 }
 
-function DropdownMenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
-  return <MenuPrimitive.Separator data-slot="dropdown-menu-separator" className={cn('-mx-1 my-1 h-px bg-divider', className)} {...props} />
+function DropdownMenuSeparator({ className, bare = false, ...props }: MenuPrimitive.Separator.Props & { bare?: boolean }) {
+  return <MenuPrimitive.Separator data-slot="dropdown-menu-separator" className={cn(!bare && '-mx-1 my-1 h-px bg-divider', className)} {...props} />
 }
 
 function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<'span'>) {
@@ -158,18 +180,20 @@ function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
 function DropdownMenuSubTrigger({
   className,
   inset,
+  bare = false,
+  showChevron = true,
   children,
   ...props
-}: MenuPrimitive.SubmenuTrigger.Props & { inset?: boolean }) {
+}: MenuPrimitive.SubmenuTrigger.Props & { inset?: boolean; bare?: boolean; showChevron?: boolean }) {
   return (
     <MenuPrimitive.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
-      className={cn(ITEM_BASE, 'data-inset:pl-7 data-popup-open:bg-hover', className)}
+      className={cn(!bare && ITEM_BASE, 'data-inset:pl-7 data-popup-open:bg-hover', className)}
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto" />
+      {showChevron && <ChevronRightIcon className="ml-auto" />}
     </MenuPrimitive.SubmenuTrigger>
   )
 }

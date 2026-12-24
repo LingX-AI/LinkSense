@@ -20,6 +20,10 @@
   pointer-events: none;
 }
 .attention-center-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: fit-content;
   width: min(680px, 92vw);
   max-height: min(82vh, 720px);
   margin: auto;
@@ -34,7 +38,6 @@
   box-shadow: var(--shadow);
   font-size: 13px;
 }
-.attention-center-dialog::backdrop { background: rgb(12 26 55 / 22%); }
 .attention-center-head {
   display: flex;
   align-items: flex-start;

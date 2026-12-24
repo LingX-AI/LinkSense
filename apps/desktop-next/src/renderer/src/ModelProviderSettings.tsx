@@ -17,7 +17,8 @@ import {
 import { ProviderModelCatalog } from './ProviderModelCatalog'
 import { useProviderDiscovery } from './useProviderDiscovery'
 import './providerForm.css'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithoutRef<'input'> & {
   inputRef: RefObject<HTMLInputElement | null>
@@ -55,9 +56,8 @@ function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithou
         spellCheck={false}
         disabled={disabled}
       />
-      <button
+      <IconButton
         type="button"
-        className="icon-btn"
         aria-label={t(visible ? 'models.hideApiKey' : 'models.showApiKey')}
         aria-controls={input.id}
         aria-pressed={visible}
@@ -68,7 +68,7 @@ function ProviderKeyInput({ inputRef, disabled, ...input }: ComponentPropsWithou
         onClick={toggleVisibility}
       >
         <Icon size={16} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   )
 }
@@ -100,7 +100,6 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     return selection.some(model => !ids.has(model.id))
   }, [discovery.models, selection])
   const [removing, setRemoving] = useState<ModelProviderSummary | null>(null)
-  const removalDialog = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const urlRef = useRef<HTMLInputElement>(null)
   const keyRef = useRef<HTMLInputElement>(null)
@@ -130,9 +129,6 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
     // or scrolling again when a checkbox or metadata field changes.
     if (block.getBoundingClientRect().top > 0) block.scrollIntoView({ block: 'nearest' })
   }, [discovery.models, discovery.failure])
-  useEffect(() => {
-    if (removing) removalDialog.current?.showModal()
-  }, [removing])
 
   const loadProviders = useCallback(async () => {
     setError(null)
@@ -262,7 +258,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
       },
       t('models.removed', { name: provider.name }),
     )
-    removalDialog.current?.close()
+    setRemoving(null)
   }
 
   const activate = async (activeId: string) => {
@@ -610,28 +606,29 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             </div>
           )}
 
-          {removing && (
-            <dialog
-              ref={removalDialog}
-              className="confirm-dialog provider-remove"
+          <Dialog open={!!removing} onOpenChange={next => { if (!next && !busy) setRemoving(null) }}>
+            <DialogContent
+              bare
+              showCloseButton={false}
               aria-labelledby="provider-remove-title"
               aria-describedby="provider-remove-description"
-              onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}
-              onCancel={event => { if (busy) event.preventDefault() }}
-              onClose={() => setRemoving(null)}
+              overlayClassName="bg-[rgb(12_26_55_/_28%)]"
+              className="confirm-dialog provider-remove z-50 fixed inset-0"
             >
-              <h2 id="provider-remove-title">{t('providerForm.removeTitle', { name: removing.name })}</h2>
-              <p id="provider-remove-description">{t('providerForm.removeDescription')}</p>
-              <div className="confirm-actions">
-                <button type="button" className="settings-action" disabled={busy} onClick={() => removalDialog.current?.close()}>
-                  {t('common.cancel')}
-                </button>
-                <Button type="button" variant="danger" disabled={busy} onClick={() => void remove(removing)}>
-                  {t(busy ? 'nav.deleting' : 'models.remove')}
-                </Button>
-              </div>
-            </dialog>
-          )}
+              {removing && <>
+                <h2 id="provider-remove-title">{t('providerForm.removeTitle', { name: removing.name })}</h2>
+                <p id="provider-remove-description">{t('providerForm.removeDescription')}</p>
+                <div className="confirm-actions">
+                  <button type="button" className="settings-action" disabled={busy} onClick={() => setRemoving(null)}>
+                    {t('common.cancel')}
+                  </button>
+                  <Button type="button" variant="danger" disabled={busy} onClick={() => void remove(removing)}>
+                    {t(busy ? 'nav.deleting' : 'models.remove')}
+                  </Button>
+                </div>
+              </>}
+            </DialogContent>
+          </Dialog>
 
           {error && (
             <div className="settings-inline-error" role="alert">

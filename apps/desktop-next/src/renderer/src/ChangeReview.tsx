@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FileDiff, FileMinus2, FilePlus2, FileSymlink, List, MessageSquare, Plus, WrapText, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { artifactName } from './artifactPresentation'
@@ -8,7 +7,8 @@ import { diffLineLabel, diffReviewRequest, feedbackLimit, type DiffComment } fro
 import { adjacentPath, nextUnreviewedPath, readReviewedFiles, reviewFileId, setFileReviewed } from './reviewProgress'
 import { composerShortcut } from './useComposer'
 import './changeReview.css'
-import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Button, IconButton } from '@/components/ui/button'
 
 const operations = { add: FilePlus2, delete: FileMinus2, rename: FileSymlink, update: FileDiff, write: FileDiff }
 const FILE_PAGE = 32
@@ -123,7 +123,6 @@ interface ReviewProps {
 export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
   onClose: (returnFocus: boolean) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const transferred = useRef(false)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -131,28 +130,33 @@ export function ChangeReviewDialog({ onClose, ...props }: ReviewProps & {
   const [compact] = useState(() => props.files.length <= 5 && props.files.every(file => file.edits.every(item =>
     (item.diff?.hunks.reduce((lines, hunk) => lines + hunk.lines.length + 1, 0) ?? 0) <= 16)))
   useLayoutEffect(() => {
-    const element = dialog.current
-    if (!element) return
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    if (!element.open) element.showModal()
   }, [])
-  return createPortal(
-    <dialog className="change-dialog" data-compact={compact || undefined} ref={dialog} aria-labelledby={titleId}
-      onClose={() => {
-        const target = returnFocus.current
-        returnFocus.current = null
-        const restore = !transferred.current
-        onClose(restore)
-        if (restore && target?.isConnected) target.focus({ preventScroll: true })
-      }}>
-      <ChangeReviewContent {...props} titleId={titleId} onClose={() => dialog.current?.close()}
-        onOpenFile={props.onOpenFile && (path => { dialog.current?.close(); props.onOpenFile?.(path) })}
-        onAddReview={props.onAddReview && (request => {
-          transferred.current = true
-          dialog.current?.close()
-          props.onAddReview?.(request)
-        })} />
-    </dialog>, document.body,
+  const finish = (restore: boolean) => {
+    const target = returnFocus.current
+    returnFocus.current = null
+    onClose(restore)
+    if (restore && target?.isConnected) target.focus({ preventScroll: true })
+  }
+  return (
+    <Dialog open onOpenChange={next => { if (!next) finish(!transferred.current) }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-labelledby={titleId}
+        overlayClassName="bg-[rgb(12_26_55_/_25%)] dark:bg-[rgb(0_0_0_/_58%)]"
+        className="change-dialog z-50 fixed inset-0"
+        data-compact={compact || undefined}
+      >
+        <ChangeReviewContent {...props} titleId={titleId} onClose={() => finish(!transferred.current)}
+          onOpenFile={props.onOpenFile && (path => { finish(!transferred.current); props.onOpenFile?.(path) })}
+          onAddReview={props.onAddReview && (request => {
+            transferred.current = true
+            finish(false)
+            props.onAddReview?.(request)
+          })} />
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -275,12 +279,12 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
           {t('changeReview.reviewProgress', { reviewed: reviewedCount, total: files.length })}
         </span>}
         <ChangeCounts files={files} showPartial />
-        {!onClose && <button type="button" className="icon-btn small change-toggle-files"
+        {!onClose && <IconButton size="small" type="button" className="change-toggle-files"
           aria-label={t('changeReview.fileList')} aria-pressed={showFiles}
-          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></button>}
-        {onClose && <button type="button" className="icon-btn" aria-label={t('changeReview.close')} onClick={onClose}>
+          onClick={() => setShowFiles(value => !value)}><List size={16} aria-hidden="true" /></IconButton>}
+        {onClose && <IconButton type="button" aria-label={t('changeReview.close')} onClick={onClose}>
           <X size={17} aria-hidden="true" />
-        </button>}
+        </IconButton>}
       </header>
       <div className="change-dialog-body" data-hide-files={!showFiles || undefined}>
         {showFiles && <nav className="change-dialog-files" aria-label={t('changeReview.fileList')}>
@@ -302,23 +306,23 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
             </div>
             {selected.edits.length > 1 && (
               <div className="change-history-control" role="group" aria-label={t('changeReview.editHistory')}>
-                <button type="button" className="icon-btn small" aria-label={t('changeReview.previousEdit')}
-                  disabled={editIndex === 0} onClick={() => setEditOffset(offset => offset + 1)}><ChevronLeft size={15} aria-hidden="true" /></button>
+                <IconButton size="small" type="button" aria-label={t('changeReview.previousEdit')}
+                  disabled={editIndex === 0} onClick={() => setEditOffset(offset => offset + 1)}><ChevronLeft size={15} aria-hidden="true" /></IconButton>
                 <span aria-live="polite">{t('changeReview.editPosition', { position: editIndex + 1, total: selected.edits.length })}</span>
-                <button type="button" className="icon-btn small" aria-label={t('changeReview.nextEdit')}
-                  disabled={editIndex === selected.edits.length - 1} onClick={() => setEditOffset(offset => offset - 1)}><ChevronRight size={15} aria-hidden="true" /></button>
+                <IconButton size="small" type="button" aria-label={t('changeReview.nextEdit')}
+                  disabled={editIndex === selected.edits.length - 1} onClick={() => setEditOffset(offset => offset - 1)}><ChevronRight size={15} aria-hidden="true" /></IconButton>
               </div>
             )}
-            {edit.diff && edit.diff.hunks.length > 0 && <button type="button" className="icon-btn small" aria-pressed={wrap}
+            {edit.diff && edit.diff.hunks.length > 0 && <IconButton size="small" type="button" aria-pressed={wrap}
               aria-label={t('changeReview.wrap')} onClick={() => setWrap(!wrap)}>
               <WrapText size={16} aria-hidden="true" />
-            </button>}
-            {sourceAvailable && <button type="button" className="icon-btn small"
+            </IconButton>}
+            {sourceAvailable && <IconButton size="small" type="button"
               aria-label={t('changeReview.openFile')} onClick={() =>
-                sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></button>}
-            <button type="button" className="icon-btn small change-review-toggle" aria-pressed={selectedReviewed}
+                sourceAvailable(selected.path)}><ArrowUpRight size={16} aria-hidden="true" /></IconButton>}
+            <IconButton size="small" type="button" className="change-review-toggle" aria-pressed={selectedReviewed}
               aria-label={t('changeReview.markReviewed')}
-              onClick={toggleReviewed}><Check size={16} aria-hidden="true" /></button>
+              onClick={toggleReviewed}><Check size={16} aria-hidden="true" /></IconButton>
           </div>
           <DiffContent key={editKey} editKey={editKey} edit={edit} wrap={wrap} project={project}
             comments={comments} activeComment={editing?.target.key}

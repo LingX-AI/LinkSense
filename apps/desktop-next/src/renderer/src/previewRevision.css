@@ -30,6 +30,10 @@
 }
 
 .preview-revision-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: fit-content;
   box-sizing: border-box;
   width: min(460px, calc(100vw - 32px));
   max-height: calc(100vh - 56px);
@@ -43,10 +47,6 @@
   overflow: auto;
   overscroll-behavior: contain;
   text-align: start;
-}
-
-.preview-revision-dialog::backdrop {
-  background: rgb(12 26 55 / 28%);
 }
 
 .preview-revision-dialog[data-mode="previous"] {

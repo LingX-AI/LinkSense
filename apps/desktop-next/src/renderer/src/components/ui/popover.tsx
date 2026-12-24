@@ -12,6 +12,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 
 function PopoverContent({
   anchor,
+  bare = false,
   className,
   positionerClassName,
   align = 'center',
@@ -28,6 +29,7 @@ function PopoverContent({
     PopoverPrimitive.Positioner.Props,
     'align' | 'alignOffset' | 'anchor' | 'side' | 'sideOffset' | 'collisionPadding' | 'collisionBoundary' | 'collisionAvoidance'
   > & {
+    bare?: boolean
     portalContainer?: PopoverPrimitive.Portal.Props['container']
     positionerClassName?: string
   }) {
@@ -48,7 +50,7 @@ function PopoverContent({
           data-slot="popover-content"
           data-browser-occluder=""
           className={cn(
-            'popover z-50 flex w-[min(320px,var(--available-width))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))] flex-col overflow-y-auto overscroll-contain rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+            !bare && 'popover z-50 flex w-[min(320px,var(--available-width))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))] flex-col overflow-y-auto overscroll-contain rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
             className,
           )}
           {...props}
@@ -56,6 +58,10 @@ function PopoverContent({
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
   )
+}
+
+function PopoverClose({ ...props }: PopoverPrimitive.Close.Props) {
+  return <PopoverPrimitive.Close data-slot="popover-close" {...props} />
 }
 
 function PopoverHeader({ className, ...props }: ComponentProps<'div'>) {
@@ -70,4 +76,4 @@ function PopoverDescription({ className, ...props }: PopoverPrimitive.Descriptio
   return <PopoverPrimitive.Description data-slot="popover-description" className={cn('text-muted', className)} {...props} />
 }
 
-export { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger }
+export { Popover, PopoverClose, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger }

@@ -15,7 +15,7 @@ import type { AvailableCommand, Message } from '../../shared/protocol'
 import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
 import { ErrorBoundary } from './ErrorBoundary'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   hidden?: boolean
@@ -108,7 +108,7 @@ export function WorkbenchPanel({
           onSelect={onSelect}
           onClose={onClose}
         />
-        {onHide && <button type="button" className="icon-btn small" aria-label={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></button>}
+        {onHide && <IconButton size="small" type="button" aria-label={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></IconButton>}
       </header>
       {document && <div className={WORKBENCH_DOC_TOOLBAR_CLASS}>
         <div className={WORKBENCH_DOC_NAME_CLASS}>
@@ -123,9 +123,9 @@ export function WorkbenchPanel({
               <span>{t('workbench.published')}</span>
             </button>
           )}
-          <button type="button" className="icon-btn small" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')}>
+          <IconButton size="small" type="button" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')}>
             <FolderOpenIcon size={16} />
-          </button>
+          </IconButton>
           <button type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
             <ExternalLinkIcon size={15} />
             <span>{t('workbench.open')}</span>

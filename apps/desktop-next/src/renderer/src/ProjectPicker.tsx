@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '../../shared/protocol'
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Check, ChevronDown, Folder, FolderPlus, Search, X } from 'lucide-react'
 import { PILL_CHEVRON_CLASS, PILL_CLASS, PILL_LABEL_CLASS } from './Menu'
 
@@ -59,8 +59,8 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
 
   return (
     <div className="menu project-picker">
-      <Popover.Root open={open} onOpenChange={next => next ? setOpen(true) : close()}>
-        <Popover.Trigger
+      <Popover open={open} onOpenChange={next => next ? setOpen(true) : close()}>
+        <PopoverTrigger
           type="button"
           className={`${PILL_CLASS} project-picker-trigger`}
           aria-label={t('chat.project.triggerAria', {
@@ -72,13 +72,12 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
             {selected?.name ?? t('chat.project.choose')}
           </span>
           <ChevronDown size={14} className={PILL_CHEVRON_CLASS} />
-        </Popover.Trigger>
+        </PopoverTrigger>
 
-        <Popover.Portal>
-          <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={10} className="menu-position">
-            <Popover.Popup className={PROJECT_POPOVER_CLASS} data-browser-occluder=""
-              initialFocus={projects.length ? searchRef : true}
-              aria-label={t('chat.project.dialogAria')}>
+        <PopoverContent side="top" align="start" sideOffset={6} collisionPadding={10}
+          className={PROJECT_POPOVER_CLASS}
+          initialFocus={projects.length ? searchRef : true}
+          aria-label={t('chat.project.dialogAria')}>
               {projects.length > 0 && (
                 <label className={PROJECT_SEARCH_CLASS}>
                   <Search size={16} />
@@ -163,10 +162,8 @@ export function ProjectPicker({ projects, selectedId, onChoose, onAdd }: Props) 
                 <FolderPlus size={16} />
                 <span>{t('chat.project.newProject')}</span>
               </button>
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

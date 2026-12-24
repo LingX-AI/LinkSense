@@ -3,12 +3,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Menu as Dropdown } from '@base-ui/react/menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 
 export const PILL_CLASS = 'pill inline-flex items-center gap-1.5 max-w-full h-8 px-2 rounded-[9px] text-xs font-[450] text-muted whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
@@ -92,7 +93,7 @@ interface Props {
   inlineDesc?: boolean
   /** Use the denser menu treatment for short action lists. */
   compact?: boolean
-  finalFocus?: Dropdown.Popup.Props['finalFocus']
+  finalFocus?: ComponentProps<typeof DropdownMenuContent>['finalFocus']
   onOpenChange?: (open: boolean) => void
 }
 
@@ -235,15 +236,17 @@ export function ContextMenu({
 function MenuEntryItems({ entries, compact }: { entries: MenuEntry[]; compact?: boolean }) {
   return <>
     {entries.map(entry => {
-      if ('separator' in entry) return <Dropdown.Separator
+      if ('separator' in entry) return <DropdownMenuSeparator bare
         key={menuEntryKey(entry)}
         className={compact ? COMPACT_SEPARATOR_CLASS : POPOVER_SEPARATOR_CLASS} />
       if ('section' in entry) return <div key={menuEntryKey(entry)} className={POPOVER_SECTION_CLASS}>
         {entry.section}
       </div>
       if (entry.submenu?.length) return (
-        <Dropdown.SubmenuRoot key={menuEntryKey(entry)}>
-          <Dropdown.SubmenuTrigger
+        <DropdownMenuSub key={menuEntryKey(entry)}>
+          <DropdownMenuSubTrigger
+            bare
+            showChevron={false}
             render={<button type="button" />}
             nativeButton
             label={entry.label}
@@ -254,27 +257,27 @@ function MenuEntryItems({ entries, compact }: { entries: MenuEntry[]; compact?: 
               entry={{ ...entry, endIcon: entry.endIcon ?? <ChevronRight size={14} className="flex-none text-subtle" aria-hidden="true" /> }}
               compact={compact}
             />
-          </Dropdown.SubmenuTrigger>
-          <Dropdown.Portal>
-            <Dropdown.Positioner side="right" align="start" sideOffset={4} collisionPadding={8} className="menu-position">
-              <Dropdown.Popup
-                className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}`}
-                data-browser-occluder=""
-              >
-                <MenuEntryItems entries={entry.submenu} compact={compact} />
-              </Dropdown.Popup>
-            </Dropdown.Positioner>
-          </Dropdown.Portal>
-        </Dropdown.SubmenuRoot>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent
+            bare
+            side="right"
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+            className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}`}
+          >
+            <MenuEntryItems entries={entry.submenu} compact={compact} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )
       return (
-        <Dropdown.Item key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
+        <DropdownMenuItem bare key={menuEntryKey(entry)} render={<button type="button" />} nativeButton
           role={entry.checked === undefined ? 'menuitem' : 'menuitemradio'}
           aria-checked={entry.checked} label={entry.label}
           className={`${compact ? COMPACT_ITEM_CLASS : POPOVER_ITEM_CLASS}${entry.checked ? ' checked' : ''}${entry.danger ? ' is-danger' : ''}`}
           disabled={entry.disabled} onClick={entry.onSelect}>
           <MenuContents entry={entry} compact={compact} />
-        </Dropdown.Item>
+        </DropdownMenuItem>
       )
     })}
   </>
@@ -299,27 +302,26 @@ export function Menu({
 }: Props) {
   return (
     <div className={`menu${className ? ` ${className}` : ''}`}>
-      <Dropdown.Root modal={false} onOpenChange={onOpenChange}>
-        <Dropdown.Trigger
+      <DropdownMenu modal={false} onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger
           className={({ open }) => `${triggerClassName}${open ? ' pill-open' : ''}`} aria-label={ariaLabel} aria-keyshortcuts={ariaKeyShortcuts} disabled={disabled}
         >
           {trigger}
           {!plain && <ChevronDown size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />}
-        </Dropdown.Trigger>
-        <Dropdown.Portal>
-          <Dropdown.Positioner align={align} side={side} sideOffset={6} collisionPadding={8}
-            className="menu-position">
-            <Dropdown.Popup
-              className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}${inlineDesc ? ' popover-inline' : ''}${popoverClassName ? ` ${popoverClassName}` : ''}`}
-              data-browser-occluder=""
-              data-trigger={className}
-              finalFocus={finalFocus}
-            >
-              <MenuEntryItems entries={entries} compact={compact} />
-            </Dropdown.Popup>
-          </Dropdown.Positioner>
-        </Dropdown.Portal>
-      </Dropdown.Root>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          bare
+          align={align}
+          side={side}
+          sideOffset={6}
+          collisionPadding={8}
+          className={`popover${compact ? ` ${COMPACT_POPOVER_CLASS}` : ''}${inlineDesc ? ' popover-inline' : ''}${popoverClassName ? ` ${popoverClassName}` : ''}`}
+          data-trigger={className}
+          finalFocus={finalFocus}
+        >
+          <MenuEntryItems entries={entries} compact={compact} />
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

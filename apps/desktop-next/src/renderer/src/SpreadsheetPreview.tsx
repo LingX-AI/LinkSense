@@ -5,6 +5,7 @@ import { spreadsheetColumn } from './filePreviewPresentation'
 import { IconChevronRight } from './icons'
 import type { SpreadsheetInput, SpreadsheetSheet } from './spreadsheetData'
 import './spreadsheetPreview.css'
+import { IconButton } from '@/components/ui/button'
 
 interface Props extends PreviewData {
   name: string
@@ -128,11 +129,11 @@ export const SpreadsheetPreview = memo(function SpreadsheetPreview({ name, exten
           {sheet.limited && <span role="status">{t('spreadsheet.limited')}</span>}
           {sheet.rows.length > pageSize && (
             <div className="spreadsheet-pages">
-              <button type="button" className="icon-btn" aria-label={t('spreadsheet.previous')} disabled={!start}
-                onClick={() => setStart(start - pageSize)}><IconChevronRight size={14} /></button>
+              <IconButton type="button" aria-label={t('spreadsheet.previous')} disabled={!start}
+                onClick={() => setStart(start - pageSize)}><IconChevronRight size={14} /></IconButton>
               <span aria-live="polite">{t('spreadsheet.range', { start: start + 1, end, total: sheet.rows.length })}</span>
-              <button type="button" className="icon-btn" aria-label={t('spreadsheet.next')} disabled={end >= sheet.rows.length}
-                onClick={() => setStart(end)}><IconChevronRight size={14} /></button>
+              <IconButton type="button" aria-label={t('spreadsheet.next')} disabled={end >= sheet.rows.length}
+                onClick={() => setStart(end)}><IconChevronRight size={14} /></IconButton>
             </div>
           )}
         </div>

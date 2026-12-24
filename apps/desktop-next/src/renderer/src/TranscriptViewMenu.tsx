@@ -2,6 +2,7 @@ import { AlignLeft, Brain, Download, Eye, GitBranch, ListTree } from 'lucide-rea
 import { useTranslation } from 'react-i18next'
 import { Menu, type MenuEntry } from './Menu'
 import { useTranscriptViewControls } from './TranscriptViewContext'
+import { iconButtonVariants } from '@/components/ui/button'
 
 export function TranscriptViewMenu({
   onExport,
@@ -68,7 +69,7 @@ export function TranscriptViewMenu({
       plain
       align="end"
       side="bottom"
-      triggerClassName="icon-btn"
+      triggerClassName={iconButtonVariants()}
       trigger={<Eye size={16} aria-hidden="true" />}
       entries={entries}
     />

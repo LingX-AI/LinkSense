@@ -191,23 +191,6 @@ textarea:focus-visible {
   -webkit-app-region: no-drag;
 }
 
-.icon-btn {
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-sm);
-  color: var(--text-secondary);
-}
-.icon-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.icon-btn.small {
-  width: 24px;
-  height: 24px;
-}
 /* Sidebar toggle: chevron hidden at rest, surfaces on hover; flips by rotating
    around the content pane's centre so open→closed reads as one motion. */
 .icon-sidebar-toggle-chevron {
@@ -221,13 +204,13 @@ textarea:focus-visible {
 .icon-sidebar-toggle.is-closed .icon-sidebar-toggle-chevron {
   transform: rotate(180deg) scale(0.7);
 }
-.icon-btn:hover .icon-sidebar-toggle-chevron,
-.icon-btn:focus-visible .icon-sidebar-toggle-chevron {
+.sidebar-toggle:hover .icon-sidebar-toggle-chevron,
+.sidebar-toggle:focus-visible .icon-sidebar-toggle-chevron {
   opacity: 1;
   transform: rotate(0deg) scale(1);
 }
-.icon-btn:hover .icon-sidebar-toggle.is-closed .icon-sidebar-toggle-chevron,
-.icon-btn:focus-visible .icon-sidebar-toggle.is-closed .icon-sidebar-toggle-chevron {
+.sidebar-toggle:hover .icon-sidebar-toggle.is-closed .icon-sidebar-toggle-chevron,
+.sidebar-toggle:focus-visible .icon-sidebar-toggle.is-closed .icon-sidebar-toggle-chevron {
   transform: rotate(180deg) scale(1);
 }
 
@@ -433,7 +416,6 @@ body.sidebar-resize-active * {
   background: var(--bg-hover);
   color: var(--text);
 }
-.chat-rename::backdrop { background: rgba(0, 0, 0, 0.36); }
 .chat-rename form { padding: 16px; }
 .project-editor-remove,
 .editor-cancel,
@@ -496,6 +478,11 @@ body.sidebar-resize-active * {
   animation: confirm-fade-in 0.12s ease-out;
 }
 .confirm-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: fit-content;
+  margin: auto;
   width: min(390px, calc(100vw - 48px));
   padding: 16px;
   border-radius: var(--r-md);
@@ -505,20 +492,19 @@ body.sidebar-resize-active * {
     0 0 0 1px var(--border);
   animation: confirm-dialog-in 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-dialog.confirm-dialog:is(.settings-discard, .provider-remove) {
+.confirm-dialog:is(.settings-discard, .provider-remove) {
   margin: auto;
   border: 1px solid var(--border);
   color: var(--text);
   box-shadow: var(--shadow);
   animation: none;
 }
-dialog.confirm-dialog:is(.settings-discard, .provider-remove)::backdrop { background: rgb(12 26 55 / 28%); }
-dialog.confirm-dialog:is(.settings-discard, .provider-remove) .confirm-actions { flex-wrap: wrap; }
-dialog.confirm-dialog:is(.settings-discard, .provider-remove) button {
+.confirm-dialog:is(.settings-discard, .provider-remove) .confirm-actions { flex-wrap: wrap; }
+.confirm-dialog:is(.settings-discard, .provider-remove) button {
   min-height: 34px;
   border-radius: var(--r-sm);
 }
-dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visible {
+.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;
 }
@@ -947,7 +933,7 @@ dialog.confirm-dialog:is(.settings-discard, .provider-remove) button:focus-visib
   background: transparent;
 }
 .desktop-settings .settings-action:disabled,
-.desktop-settings .icon-btn:disabled {
+.desktop-settings [data-slot="icon-button"]:disabled {
   opacity: 0.5;
 }
 .desktop-settings .settings-action-spinner {
@@ -2453,7 +2439,7 @@ body.workbench-resize-active * {
 @media (forced-colors: active) {
   .workbench-tab.is-active { outline: 1px solid Highlight; }
 }
-.preview-pane .icon-btn.small {
+.preview-pane [data-slot="icon-button"] {
   flex: none;
   width: 28px;
   height: 28px;
@@ -3673,7 +3659,7 @@ body.workbench-resize-active * {
   .cloud-resource-trigger:active:not(:disabled), .cloud-send:active:not(:disabled), .send:active:not(:disabled) {
     scale: 0.96;
   }
-  .preview-revision-dialog[open] {
+  .preview-revision-dialog {
     animation: desktop-popover-in 330ms var(--spring-soft);
   }
   :is(.task-search, .settings-search) kbd { transition: transform 180ms var(--spring-follow); }

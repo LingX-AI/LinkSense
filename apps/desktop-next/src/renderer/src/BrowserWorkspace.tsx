@@ -23,6 +23,7 @@ import {
 import { shouldOccludeBrowser, type BrowserOcclusionOverlay, type BrowserOcclusionRect } from './browserOcclusion'
 import { measureViewBounds } from './measureViewBounds'
 import './browserWorkspace.css'
+import { IconButton } from '@/components/ui/button'
 
 interface InAppBrowserController {
   state: DesktopBrowserState | null
@@ -107,14 +108,14 @@ export function BrowserWorkspaceProvider({ children }: { children: ReactNode }) 
   const flushOcclusion = useCallback(() => {
     const overlays: BrowserOcclusionOverlay[] = []
     for (const element of document.querySelectorAll<HTMLElement>(
-      'dialog[open], [aria-modal="true"], [data-browser-occluder]',
+      '[data-slot="dialog-content"], [aria-modal="true"], [data-browser-occluder]',
     )) {
       const style = getComputedStyle(element)
       if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') continue
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) continue
       overlays.push({
-        modal: element.matches('dialog[open], [aria-modal="true"]'),
+        modal: element.matches('[data-slot="dialog-content"], [aria-modal="true"]'),
         bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
       })
     }
@@ -375,53 +376,53 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
                   {tab.loading ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
                   <bdi>{label}</bdi>
                 </button>
-                <button type="button" className="icon-btn browser-tab-close" tabIndex={selected ? 0 : -1} aria-label={t('inAppBrowser.closeTab', { title: label })}
+                <IconButton type="button" className="browser-tab-close" tabIndex={selected ? 0 : -1} aria-label={t('inAppBrowser.closeTab', { title: label })}
                   onClick={() => send({ type: 'close', id: tab.id })}>
                   <X size={13} aria-hidden="true" />
-                </button>
+                </IconButton>
               </div>
             )
           })}
         </div>
-        <button className="icon-btn browser-new-tab" type="button" disabled={!canAddTab} aria-label={t('inAppBrowser.newTab')}
+        <IconButton className="browser-new-tab" type="button" disabled={!canAddTab} aria-label={t('inAppBrowser.newTab')}
           onClick={() => send({ type: 'new-tab' })}>
           <Plus size={17} aria-hidden="true" />
-        </button>
+        </IconButton>
         {onHide && (
-          <button className="icon-btn browser-panel-close" type="button"
+          <IconButton className="browser-panel-close" type="button"
             aria-label={t('inAppBrowser.close')} onClick={requestHide}>
             <X size={15} aria-hidden="true" />
-          </button>
+          </IconButton>
         )}
       </header>
       <div className="browser-toolbar" role="group" aria-label={t('inAppBrowser.navigation')}>
-        <button className="icon-btn" type="button" disabled={!active.canGoBack}
+        <IconButton type="button" disabled={!active.canGoBack}
           aria-label={t('inAppBrowser.back')} onClick={() => send({ type: 'back' })}>
           <ArrowLeft size={17} aria-hidden="true" />
-        </button>
-        <button className="icon-btn" type="button" disabled={!active.canGoForward}
+        </IconButton>
+        <IconButton type="button" disabled={!active.canGoForward}
           aria-label={t('inAppBrowser.forward')} onClick={() => send({ type: 'forward' })}>
           <ArrowRight size={17} aria-hidden="true" />
-        </button>
-        <button className="icon-btn" type="button" disabled={!active.url}
+        </IconButton>
+        <IconButton type="button" disabled={!active.url}
           aria-label={t(active.loading ? 'inAppBrowser.stop' : 'inAppBrowser.reload')}
           onClick={() => send({ type: active.loading ? 'stop' : 'reload' })}>
           {active.loading ? <Square size={13} aria-hidden="true" /> : <RotateCw size={16} aria-hidden="true" />}
-        </button>
+        </IconButton>
         <BrowserAddress active={active} focus={state.addressFocus} onNavigate={url => {
           send({ type: 'navigate', id: active.id, url })
         }} />
-        <button className="icon-btn browser-annotate-toggle" type="button"
+        <IconButton className="browser-annotate-toggle" type="button"
           aria-pressed={state.annotation.active}
           disabled={!active.url || !!active.error || active.loading}
           aria-label={t(state.annotation.active ? 'inAppBrowser.exitAnnotate' : 'inAppBrowser.annotate')}
           onClick={() => sendAnnotation({ type: 'set-mode', active: !state.annotation.active })}>
           <MousePointer2 size={16} aria-hidden="true" />
-        </button>
-        <button className="icon-btn" type="button" disabled={!active.url}
+        </IconButton>
+        <IconButton type="button" disabled={!active.url}
           aria-label={t('inAppBrowser.openExternal')} onClick={() => send({ type: 'external' })}>
           <ArrowUpRight size={17} aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
       {(state.atTabLimit || commandFailed) && <p className="browser-notice" role="status">
         {t(state.atTabLimit ? 'inAppBrowser.tabLimit' : 'inAppBrowser.commandFailed')}

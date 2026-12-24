@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, ExternalLink, MonitorCheck, RefreshCw } from 'lucide-react'
 import { localRuntimeCdn, localRuntimeVersions, type RuntimeFailure } from '../../shared/local-agents'
 import type { Agent } from '../../shared/protocol'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface Props {
   agent: Agent
@@ -13,7 +14,6 @@ interface Props {
 
 export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
   const { t, i18n } = useTranslation()
-  const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   const [percent, setPercent] = useState<number | null>(null)
   const [failure, setFailure] = useState<Exclude<RuntimeFailure, 'cancelled'> | null>(null)
@@ -27,12 +27,10 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
     style: 'unit', unit: 'megabyte', maximumFractionDigits: 1,
   }).format((bytes ?? 0) / 1_000_000)
   useLayoutEffect(() => {
-    const el = dialog.current
-    el?.showModal()
     const unsubscribe = window.linksense.onRuntimeProgress(event => {
       if (event.agent === id) setPercent(Math.floor(100 * event.received / event.total))
     })
-    return () => { unsubscribe(); el?.close() }
+    return unsubscribe
   }, [id])
 
   async function proceed() {
@@ -65,8 +63,14 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
   }
 
   return (
-    <dialog ref={dialog} className="runtime-setup" aria-labelledby={title}
-      onCancel={event => { event.preventDefault(); cancel() }}>
+    <Dialog open onOpenChange={next => { if (!next) cancel() }}>
+      <DialogContent
+        bare
+        showCloseButton={false}
+        aria-labelledby={title}
+        overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+        className="runtime-setup z-50 fixed inset-0 m-auto"
+      >
       <header>
         {available ? <MonitorCheck /> : canDownload ? <Download /> : <RefreshCw />}
         <h2 id={title}>{agent.name}</h2>
@@ -95,6 +99,7 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
           {t(available ? 'common.enable' : canDownload ? 'runtimeSetup.download' : 'settings.localProviders.rescan')}
         </button>}
       </footer>
-    </dialog>
+      </DialogContent>
+    </Dialog>
   )
 }

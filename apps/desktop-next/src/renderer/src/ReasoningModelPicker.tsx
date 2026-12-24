@@ -1,5 +1,5 @@
-import { Menu as Dropdown } from '@base-ui/react/menu'
-import { Popover } from '@base-ui/react/popover'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Brain, Check, ChevronDown, ChevronRight, Gauge, Search, Settings2, Zap } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -61,8 +61,8 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose,
   const { t } = useTranslation()
   const label = t('chat.model.effort')
   return (
-    <Dropdown.Root modal={false}>
-      <Dropdown.Trigger openOnHover closeDelay={140} disabled={disabled} className={`${MP_SMALL_ITEM_CLASS} mp-effort-trigger [&>svg]:flex-none [&>svg]:text-muted`}
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger openOnHover closeDelay={140} disabled={disabled} className={`${MP_SMALL_ITEM_CLASS} mp-effort-trigger [&>svg]:flex-none [&>svg]:text-muted`}
         aria-label={label} onKeyDown={event => {
           if (event.key !== 'ArrowRight' || event.currentTarget.ariaExpanded === 'true') return
           event.preventDefault()
@@ -72,36 +72,40 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose,
         <span className={POPOVER_ITEM_BODY_CLASS}>{label}</span>
         {level && <span className="mp-effort-current max-w-[44%] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-muted">{level}</span>}
         <ChevronRight size={14} aria-hidden="true" />
-      </Dropdown.Trigger>
-      <Dropdown.Portal>
-        <Dropdown.Positioner side="right" align="start" sideOffset={5} collisionPadding={10}
-          collisionBoundary={boundary} collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }} className="menu-position">
-          <Dropdown.Popup aria-label={label} className="popover mp-effort-menu w-[min(224px,var(--available-width))] p-[5px] rounded-xl overflow-auto" data-browser-occluder="" onKeyDown={event => {
-            const choice = choices[shortcutIndex(event)]
-            if (!disabled && choice) {
-              event.preventDefault()
-              onChoose(choice)
-            }
-          }}>
-            <Dropdown.RadioGroup value={effort ?? null}>
-              {choices.map(choice => (
-                <Dropdown.RadioItem key={choice.value} value={choice.value} label={choice.name}
-                  render={<button type="button" />} nativeButton className={MP_EFFORT_ITEM_CLASS}
-                  disabled={disabled} onClick={() => onChoose(choice)}>
-                  <span className={MP_EFFORT_LABEL_CLASS}>{choice.name}</span>
-                  {choice.value !== '' && choice.value === defaultEffort && (
-                    <span className="mp-effort-default text-[11px] text-muted">{t('chat.model.levels.providerDefault')}</span>
-                  )}
-                  <Dropdown.RadioItemIndicator className={POPOVER_ITEM_CHECK_CLASS}>
-                    <Check size={15} aria-hidden="true" />
-                  </Dropdown.RadioItemIndicator>
-                </Dropdown.RadioItem>
-              ))}
-            </Dropdown.RadioGroup>
-          </Dropdown.Popup>
-        </Dropdown.Positioner>
-      </Dropdown.Portal>
-    </Dropdown.Root>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        bare
+        side="right"
+        align="start"
+        sideOffset={5}
+        collisionPadding={10}
+        collisionBoundary={boundary}
+        collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }}
+        aria-label={label}
+        className="popover mp-effort-menu w-[min(224px,var(--available-width))] p-[5px] rounded-xl overflow-auto"
+        onKeyDown={event => {
+          const choice = choices[shortcutIndex(event)]
+          if (!disabled && choice) {
+            event.preventDefault()
+            onChoose(choice)
+          }
+        }}
+      >
+        <DropdownMenuRadioGroup value={effort ?? null}>
+          {choices.map(choice => (
+            <DropdownMenuRadioItem bare key={choice.value} value={choice.value} label={choice.name}
+              render={<button type="button" />} nativeButton className={MP_EFFORT_ITEM_CLASS}
+              indicatorClassName={POPOVER_ITEM_CHECK_CLASS}
+              disabled={disabled} onClick={() => onChoose(choice)}>
+              <span className={MP_EFFORT_LABEL_CLASS}>{choice.name}</span>
+              {choice.value !== '' && choice.value === defaultEffort && (
+                <span className="mp-effort-default text-[11px] text-muted">{t('chat.model.levels.providerDefault')}</span>
+              )}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -163,10 +167,10 @@ export function ReasoningModelPicker({
   }
   return (
     <div ref={root} className="menu model-picker flex justify-end max-w-[min(264px,100%)]">
-      <Popover.Root open={open} onOpenChange={toggle} onOpenChangeComplete={shown => {
+      <Popover open={open} onOpenChange={toggle} onOpenChangeComplete={shown => {
         if (shown) active.current?.scrollIntoView({ block: 'nearest' })
       }}>
-        <Popover.Trigger disabled={disabled} className={MODEL_PILL_CLASS}
+        <PopoverTrigger disabled={disabled} className={MODEL_PILL_CLASS}
           aria-keyshortcuts={canChooseEffort
             ? 'Meta+Shift+I Control+Shift+I Meta+Shift+E Control+Shift+E'
             : 'Meta+Shift+I Control+Shift+I'}
@@ -180,14 +184,12 @@ export function ReasoningModelPicker({
           <span className={PILL_LABEL_CLASS}>{label}</span>
           {level && <span className={MP_LEVEL_CLASS}>{level}</span>}
           <ChevronDown size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner side="top" align="end" sideOffset={8} collisionPadding={10}
-            collisionBoundary={boundary}
-            collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
-            className="menu-position">
-            <Popover.Popup className="popover mp flex flex-col w-[min(264px,var(--available-width))] p-[5px] rounded-xl [&>:not(.mp-model-list)]:shrink-0" data-browser-occluder="" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
-              search.current ?? (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
+        </PopoverTrigger>
+        <PopoverContent side="top" align="end" sideOffset={8} collisionPadding={10}
+          collisionBoundary={boundary}
+          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
+          className="mp flex flex-col w-[min(264px,var(--available-width))] p-[5px] rounded-xl [&>:not(.mp-model-list)]:shrink-0" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
+            search.current ?? (active.current?.disabled ? null : active.current) ?? true} onKeyDown={event => {
                 if ((event.target as HTMLElement).closest('input, textarea, [role=menu]')) return
                 const choice = visible.filter(item => !item.disabled)[shortcutIndex(event)]
                 if (choice) {
@@ -195,7 +197,7 @@ export function ReasoningModelPicker({
                   choose(choice)
                 }
               }}>
-              <Popover.Title className={POPOVER_SECTION_CLASS}>{t('chat.model.label')}</Popover.Title>
+              <PopoverTitle className={POPOVER_SECTION_CLASS}>{t('chat.model.label')}</PopoverTitle>
               {choices.length > 6 && (
                 <label className="project-search h-8 mx-0.5 mt-0 mb-1 px-2 gap-[7px] border border-[var(--desktop-group-edge)] rounded-lg bg-[color-mix(in_srgb,var(--bg-elevated)_72%,transparent)] transition-[border-color,background-color,box-shadow] duration-150 [&_input]:text-[12px]">
                   <Search size={15} />
@@ -266,10 +268,8 @@ export function ReasoningModelPicker({
                   </button>
                 </>
               )}
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

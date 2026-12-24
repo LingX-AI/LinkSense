@@ -1,15 +1,16 @@
-import { useEffect, useEffectEvent, useId, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Keyboard, X } from 'lucide-react'
 import { workspaceShortcut } from './workspaceShortcuts'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 const menuKeys = { model: 'I', effort: 'E', permission: 'M', review: 'D' }
 
 export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) => void }) {
   const { t } = useTranslation()
   const title = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
   const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'
   const shortcuts = [
     [t('nav.newChat'), modifier, 'N'],
@@ -31,10 +32,10 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
   ]
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
     const action = workspaceShortcut(event)
-    if (!action || document.querySelector('dialog[open], [aria-modal=true]')) return
+    if (!action || document.querySelector('[data-slot="dialog-content"], [aria-modal=true]')) return
     if (action === 'help') {
       event.preventDefault()
-      dialog.current?.showModal()
+      setOpen(true)
       return
     }
     if (action === 'previous' || action === 'next' || action === 'stop') {
@@ -79,18 +80,23 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
   }, [])
   return (
     <>
-      <button type="button" className="icon-btn" aria-label={t('workspace.shortcuts')}
-        aria-keyshortcuts="Meta+/ Control+/" onClick={() => dialog.current?.showModal()}>
+      <IconButton type="button" aria-label={t('workspace.shortcuts')}
+        aria-keyshortcuts="Meta+/ Control+/" onClick={() => setOpen(true)}>
         <Keyboard size={16} aria-hidden="true" />
-      </button>
-      {createPortal(
-        <dialog className="shortcut-sheet" ref={dialog} aria-labelledby={title}
-          onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
+      </IconButton>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          bare
+          showCloseButton={false}
+          aria-labelledby={title}
+          overlayClassName="bg-[rgb(12_26_55_/_22%)]"
+          className="shortcut-sheet z-50 fixed inset-0 m-auto"
+        >
           <header>
             <h2 id={title}>{t('workspace.shortcuts')}</h2>
-            <button type="button" className="icon-btn" aria-label={t('chat.dismiss')} onClick={() => dialog.current?.close()}>
+            <IconButton type="button" aria-label={t('chat.dismiss')} onClick={() => setOpen(false)}>
               <X size={16} />
-            </button>
+            </IconButton>
           </header>
           <dl>
             {shortcuts.map(([label, ...keys]) => (
@@ -100,8 +106,8 @@ export function KeyboardShortcuts({ onCycle }: { onCycle: (direction: 1 | -1) =>
               </div>
             ))}
           </dl>
-        </dialog>, document.body,
-      )}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

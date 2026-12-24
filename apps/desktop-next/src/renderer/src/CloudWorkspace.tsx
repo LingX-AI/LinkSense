@@ -119,6 +119,7 @@ import {
 } from './icons'
 import { Thread } from './Thread'
 import { usePromptHistory } from './usePromptHistory'
+import { IconButton } from '@/components/ui/button'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
   messages: [],
@@ -1589,28 +1590,28 @@ export function CloudWorkspace({
                 </Tooltip>
               )}
               <Tooltip label={t('inAppBrowser.title')}>
-                <button
+                <IconButton
                   type="button"
-                  className="icon-btn browser-toggle"
+                  className="browser-toggle"
                   aria-label={t('inAppBrowser.title')}
                   aria-pressed={browserActive}
                   onClick={() => void browser.toggle().catch(() => undefined)}
                 >
                   <Globe size={17} aria-hidden="true" />
-                </button>
+                </IconButton>
               </Tooltip>
               {activeFileTab && !browserActive && (
                 <Tooltip label={t('filePreview.cloudAria')}>
-                  <button
+                  <IconButton
                     type="button"
-                    className="icon-btn preview-toggle"
+                    className="preview-toggle"
                     ref={previewToggleRef}
                     aria-label={t('filePreview.cloudAria')}
                     aria-pressed={previewOpen}
                     onClick={toggleCloudPreview}
                   >
                     <IconSidebarToggle open={previewOpen} className="preview-toggle-icon" size={17} />
-                  </button>
+                  </IconButton>
                 </Tooltip>
               )}
             </>
@@ -1820,9 +1821,8 @@ export function CloudWorkspace({
         {notice && (
           <div className="toast toast-error absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[70%] pt-2 pr-2.5 pb-2 pl-3.5 rounded-[var(--r-md)] bg-elevated shadow-[var(--shadow)] text-[13.5px] text-danger" role="alert">
             <span className="toast-text overflow-hidden text-ellipsis whitespace-nowrap">{notice}</span>
-            <button
+            <IconButton size="small"
               type="button"
-              className="icon-btn small"
               onClick={() => {
                 setError(null)
                 if (transcriptRef.current.error) {
@@ -1832,7 +1832,7 @@ export function CloudWorkspace({
               aria-label={t('cloud.dismiss')}
             >
               <IconClose size={14} />
-            </button>
+            </IconButton>
           </div>
         )}
       </main>

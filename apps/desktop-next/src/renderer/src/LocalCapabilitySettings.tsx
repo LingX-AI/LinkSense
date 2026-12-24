@@ -9,6 +9,8 @@ import {
   isCapabilityIssue,
   mcpStatusTone,
 } from './capabilityPresentation'
+import { IconButton } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 type Entry = CodexSkillSummary | CodexMcpServerSummary
 type Change = { id: string; action: 'import' | 'unlink' } | { id: string; action: 'toggle'; enabled: boolean }
@@ -28,7 +30,6 @@ function CapabilityList({ items, busy, change }: {
   const [search, setSearch] = useState('')
   const [source, setSource] = useState('')
   const [review, setReview] = useState<CodexMcpServerSummary | null>(null)
-  const dialog = useRef<HTMLDialogElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const label = (id: CapabilitySource) => id === 'global' || id === 'local' || id === 'builtin' || id === 'project'
     ? t(prefix + id) : agentNames[id]
@@ -42,7 +43,6 @@ function CapabilityList({ items, busy, change }: {
     return !needle || [item.name, sourceNames(item), 'description' in item ? item.description : item.detail]
       .some(value => value.toLowerCase().includes(needle))
   })
-  useEffect(() => { if (review) dialog.current?.showModal() }, [review])
   useEffect(() => { list.current?.scrollTo(0, 0) }, [search, filter])
 
   return (
@@ -96,11 +96,11 @@ function CapabilityList({ items, busy, change }: {
                 </button>
               )}
               {linked && (
-                <button type="button" className="icon-btn capability-unlink" disabled={!!busy}
+                <IconButton type="button" className="capability-unlink" disabled={!!busy}
                   aria-label={t(prefix + 'unlink', { name: item.name })}
                   onClick={() => change({ action: 'unlink', id: item.id })}>
                   <UnlinkIcon size={15} aria-hidden="true" />
-                </button>
+                </IconButton>
               )}
               {typeof item.enabled === 'boolean' && (
                 <button type="button" role="switch" className="settings-switch" aria-label={item.name}
@@ -113,22 +113,29 @@ function CapabilityList({ items, busy, change }: {
           )
         })}
       </div>
-      {review && (
-        <dialog ref={dialog} className="confirm-dialog capability-review" aria-labelledby="mcp-review-title"
-          aria-describedby="mcp-review-description" onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }}
-          onClose={() => setReview(null)}>
-          <h2 id="mcp-review-title">{t(prefix + 'trustTitle', { name: review.name })}</h2>
-          <p>{sourceNames(review)} · {review.detail}</p>
-          <p id="mcp-review-description">{t(prefix + 'trustDescription')}</p>
-          <div className="confirm-actions">
-            <button type="button" className="settings-action" onClick={() => dialog.current?.close()}>{t('common.cancel')}</button>
-            <button type="button" className="settings-action settings-primary" onClick={() => {
-              dialog.current?.close()
-              change({ action: 'import', id: review.id })
-            }}>{t(prefix + 'import')}</button>
-          </div>
-        </dialog>
-      )}
+      <Dialog open={!!review} onOpenChange={next => { if (!next) setReview(null) }}>
+        <DialogContent
+          bare
+          showCloseButton={false}
+          aria-labelledby="mcp-review-title"
+          aria-describedby="mcp-review-description"
+          overlayClassName="bg-[rgb(12_26_55_/_28%)]"
+          className="confirm-dialog capability-review z-50 fixed inset-0"
+        >
+          {review && <>
+            <h2 id="mcp-review-title">{t(prefix + 'trustTitle', { name: review.name })}</h2>
+            <p>{sourceNames(review)} · {review.detail}</p>
+            <p id="mcp-review-description">{t(prefix + 'trustDescription')}</p>
+            <div className="confirm-actions">
+              <button type="button" className="settings-action" onClick={() => setReview(null)}>{t('common.cancel')}</button>
+              <button type="button" className="settings-action settings-primary" onClick={() => {
+                setReview(null)
+                change({ action: 'import', id: review.id })
+              }}>{t(prefix + 'import')}</button>
+            </div>
+          </>}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -235,10 +242,10 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
           </div>
           <div className="flex items-center gap-2.5 pb-1">
             {healthBadges}
-            <button type="button" className="icon-btn settings-refresh" disabled={!!busy}
+            <IconButton type="button" className="settings-refresh" disabled={!!busy}
               aria-label={t(prefix + 'refresh')} aria-busy={busy === 'load'} onClick={() => void update()}>
               {busy === 'load' ? <span className="settings-action-spinner" /> : <RefreshCwIcon size={14} aria-hidden="true" />}
-            </button>
+            </IconButton>
           </div>
         </div>
         {(error || data?.incomplete) && (

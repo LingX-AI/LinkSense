@@ -16,6 +16,10 @@
 }
 .sidebar-inner .desktop-sidebar-footer { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .shortcut-sheet, .task-finder, .runtime-setup {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: fit-content;
   width: min(432px, 90vw);
   margin: auto;
   max-height: 85vh;
@@ -27,7 +31,6 @@
   box-shadow: var(--shadow);
   font-size: 13px;
 }
-.shortcut-sheet::backdrop, .task-finder::backdrop, .runtime-setup::backdrop { background: rgb(12 26 55 / 22%); }
 .runtime-setup { padding: 20px; }
 .runtime-setup :is(header, footer, .runtime-meta), .runtime-link {
   display: flex;
@@ -427,7 +430,7 @@
   .session-review button.session-entry { transition: color 140ms var(--spring-fade); }
   .session-review-toggle svg { transition: transform 190ms var(--spring-settle); }
   .session-review-toggle:active svg { transform: scale(.91); }
-  .popover.session-review, .shortcut-sheet[open], .task-finder[open], .runtime-setup[open] { animation: desktop-popover-in 160ms var(--spring-fade); }
+  .popover.session-review, .shortcut-sheet, .task-finder, .runtime-setup { animation: desktop-popover-in 160ms var(--spring-fade); }
   .session-entry[class*="state-"] { transition: color 150ms var(--spring-follow); }
   .session-entry.state-running { color: var(--brand); }
 }

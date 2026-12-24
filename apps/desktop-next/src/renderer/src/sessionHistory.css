@@ -1,4 +1,8 @@
 .session-history-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: fit-content;
   width: min(760px, 92vw);
   max-height: min(82vh, 720px);
   margin: auto;
@@ -13,7 +17,6 @@
   box-shadow: var(--shadow);
   font-size: 13px;
 }
-.session-history-dialog::backdrop { background: rgb(12 26 55 / 22%); }
 .session-history-head {
   display: flex;
   align-items: flex-start;

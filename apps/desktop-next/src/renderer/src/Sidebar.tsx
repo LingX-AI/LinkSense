@@ -35,7 +35,7 @@ import { ContextMenu, Menu, type MenuEntry } from './Menu'
 import { SidebarTitlebar, type TitlebarNavigation } from './DesktopTitlebar'
 import { nextRecentTask } from './workspaceShortcuts'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 type SortField = 'updated' | 'created' | 'name'
 type SortDirection = 'desc' | 'asc'
@@ -535,7 +535,7 @@ export function Sidebar({
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || event.isComposing ||
           event.repeat || event.keyCode === 229 || event.defaultPrevented ||
-          document.querySelector('dialog[open], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
+          document.querySelector('[data-slot="dialog-content"], [aria-modal=true], [role=menu], [data-popup-open], .inline-editor')) return
       if (event.key.toLowerCase() !== 'n') return
       event.preventDefault()
       onNewChat()
@@ -1055,19 +1055,19 @@ export function Sidebar({
                   <span className="nav-glyph nav-plus inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                   <span className="nav-label">{t('nav.newChat')}</span>
                 </button>
-                <button
+                <IconButton
                   type="button"
-                  className="icon-btn task-search-trigger"
+                  className="task-search-trigger"
                   aria-keyshortcuts="Meta+K Control+K"
                   aria-haspopup="dialog"
                   aria-label={t('start.search')}
                   onClick={onOpenSearch}
                 >
                   <span className="nav-glyph nav-search inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
-                </button>
-                <button
+                </IconButton>
+                <IconButton
                   type="button"
-                  className={`icon-btn attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
+                  className={`attention-trigger${attentionCount > 0 ? ' has-attention' : ''}`}
                   aria-haspopup="dialog"
                   aria-label={attentionCount > 0
                     ? t('attentionCenter.openWithCount', { count: attentionCount })
@@ -1080,7 +1080,7 @@ export function Sidebar({
                       {attentionCount > 99 ? '99+' : attentionCount}
                     </span>
                   )}
-                </button>
+                </IconButton>
               </div>
 
               {navItems.length > 0 && (
@@ -1113,14 +1113,13 @@ export function Sidebar({
           <SidebarSection label={t('nav.projects')} expanded={projectsExpanded}
             onToggle={() => toggleSection('projects')} actions={
             <div className="section-actions flex items-center gap-px">
-              <button
+              <IconButton size="small"
                 type="button"
-                className="icon-btn small"
                 onClick={onAddProject}
                 aria-label={t('nav.addProject')}
               >
                 <IconPlus size={14} />
-              </button>
+              </IconButton>
             </div>
           }>
           {projectsExpanded && orderedProjects.map((project) => {

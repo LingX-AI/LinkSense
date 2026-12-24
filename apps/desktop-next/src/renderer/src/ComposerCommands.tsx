@@ -1,4 +1,4 @@
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverContent } from '@/components/ui/popover'
 import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import {
@@ -14,6 +14,7 @@ import {
 } from './commandPresentation'
 import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
+import { IconButton } from '@/components/ui/button'
 
 
 const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none min-h-[min(180px,var(--available-height,100vh))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
@@ -286,22 +287,20 @@ export function useComposerCommands({
   }
 
   const panel = trigger && (
-    <Popover.Root open onOpenChange={(next, details) => {
+    <Popover open onOpenChange={(next, details) => {
       if (!next && !(details.event.target instanceof Node && input.current?.contains(details.event.target))) close()
     }}>
-      <Popover.Portal>
-        <Popover.Positioner className="menu-position" anchor={anchor}
-          side="top" align="start" sideOffset={7} collisionPadding={10}
-          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className={COMMAND_PANEL_CLASS}
-            data-browser-occluder=""
-            initialFocus={false} finalFocus={false}>
+      <PopoverContent bare anchor={anchor}
+        side="top" align="start" sideOffset={7} collisionPadding={10}
+        collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
+        className={COMMAND_PANEL_CLASS}
+        initialFocus={false} finalFocus={false}>
             <div className={COMMAND_RESULTS_CLASS}>
               {browse && (
                 <div className={COMPOSER_HEADING_CLASS}>
-                  <button type="button" className="icon-btn small" tabIndex={-1}
+                  <IconButton size="small" type="button" tabIndex={-1}
                     aria-label={t('chat.composer.backToQuickCommands')} onMouseDown={event => event.preventDefault()}
-                    onClick={showQuick}><ArrowLeft size={14} aria-hidden="true" /></button>
+                    onClick={showQuick}><ArrowLeft size={14} aria-hidden="true" /></IconButton>
                   {browseLabel(browse)}
                 </div>
               )}
@@ -338,10 +337,8 @@ export function useComposerCommands({
                 {preview.input?.hint && <code>{preview.input.hint}</code>}
               </div>
             </div>}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      </PopoverContent>
+    </Popover>
   )
 
   return {
