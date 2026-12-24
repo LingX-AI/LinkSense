@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { HarnessSandboxAuthenticationError } from "@ai-sdk/harness";
+import { InMemoryWorld } from "@ai-sdk/harness/agent";
+import { createDurableAiSdkAgent } from "@linksense/ai-adapter/ai-sdk-session";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -147,6 +149,7 @@ function createFakeAgent(options: {
 }
 
 function setup(overrides: {
+  world?: DurableHarnessWorld;
   binding?: HarnessSessionBinding;
   disposition?: "executable" | "unavailable";
   failFirstCreate?: boolean;
@@ -164,6 +167,7 @@ function setup(overrides: {
   });
   const worldStart = vi.fn(async () => undefined);
   const bindingClient: HarnessBindingClientLike = {
+    pendingRun: vi.fn(async () => ({ pending: true })),
     probe: vi.fn(async () => {
       events.push("probe");
     }),
@@ -225,11 +229,12 @@ function setup(overrides: {
       }),
       createWorld: vi.fn(() => {
         events.push("create-world");
-        return { close: worldClose, start: worldStart } as unknown as DurableHarnessWorld;
+        return overrides.world ?? { close: worldClose, start: worldStart } as unknown as DurableHarnessWorld;
       }),
       createAgent: vi.fn((_world, resolveContext) => {
         events.push("create-agent");
         fakeAgent.captureResolver(resolveContext);
+        if (overrides.world) return createDurableAiSdkAgent({ world: _world, resolveContext });
         return fakeAgent.agent;
       }),
       connectSandbox,
@@ -257,6 +262,79 @@ function openInput(binding: HarnessSessionBinding) {
 }
 
 describe("HarnessSupervisor", () => {
+  it("defers a persisted World submission until its own binding is attached, even across repeated deliveries", async () => {
+    const storage = new InMemoryWorld({ deploymentId: settings.deploymentId });
+    const delivery = new Map<string, (request: Request) => Promise<Response>>();
+    // Use the SDK's real storage and queue decoder behind a durable World boundary.
+    const world: DurableHarnessWorld = {
+      specVersion: storage.specVersion,
+      capabilities: storage.capabilities,
+      runs: storage.runs, events: storage.events, steps: storage.steps,
+      hooks: storage.hooks, streams: storage.streams, queue: storage.queue,
+      getDeploymentId: storage.getDeploymentId.bind(storage),
+      createRunId: storage.createRunId.bind(storage),
+      createQueueHandler: storage.createQueueHandler.bind(storage),
+      registerHandler: (prefix, handler) => { delivery.set(prefix, handler); },
+    };
+    const sessionId = randomUUID();
+    const previous = createDurableAiSdkAgent({
+      world,
+      resolveContext: () => ({
+        model: "fixture-model", reasoningEffort: "medium",
+        gatewayBaseUrl: "http://127.0.0.1:1/v1", gatewayToken: "fixture",
+        getSandbox: async () => { throw new Error("unexpected sandbox"); },
+      }),
+    });
+    const session = await previous.createSession({ sessionId, sandboxId: sessionId });
+    await previous.prompt({ session, prompt: "existing submission", options: { sessionId } });
+    const storedRun = await storage.runs.get(session.runId);
+    delivery.clear();
+    const c = setup({ world: { ...world }, binding: createBinding({ runId: null }) });
+    const supervisor = await c.supervisorPromise;
+    try {
+      // Recovering the first conversation starts the shared queue before the second is attached.
+      await supervisor.openSession(openInput(c.binding));
+      const registered = [...delivery.entries()][0];
+      if (!registered) throw new Error("missing queue handler");
+      const [prefix, handler] = registered;
+      const deliver = () => handler(new Request("http://localhost/", {
+        method: "POST",
+        headers: { "x-workflow-queue-name": prefix + storedRun.workflowName },
+        body: JSON.stringify({ runId: session.runId, traceContext: {} }),
+      }));
+      for (let attempt = 0; attempt < 9; attempt++) {
+        expect((await deliver()).status).toBe(500);
+      }
+      expect(c.connectSandbox).not.toHaveBeenCalled();
+      expect(c.bindingClient.pendingRun).toHaveBeenCalledWith({
+        runId: session.runId, deploymentId: settings.deploymentId,
+      });
+      const recovered = createBinding({
+        sessionId, sandboxId: sessionId, runId: session.runId, phase: "active",
+      });
+      vi.mocked(c.bindingClient.attach).mockResolvedValue({
+        binding: recovered, disposition: "executable", reasonCode: null,
+      });
+      c.connectSandbox.mockRejectedValue(new Error("test sandbox boundary"));
+      await supervisor.openSession(openInput(recovered));
+      vi.mocked(c.bindingClient.attach).mockResolvedValueOnce({
+        binding: { ...recovered, ownerLeaseEpoch: 2 }, disposition: "executable", reasonCode: null,
+      });
+      expect((await deliver()).status).toBe(500);
+      expect(c.connectSandbox).not.toHaveBeenCalled();
+      // A sandbox error from the resumed submission still reaches the World.
+      expect((await deliver()).status).toBe(500);
+      expect(c.connectSandbox).toHaveBeenCalledTimes(1);
+
+      await supervisor.revokeSession(sessionId);
+      vi.mocked(c.bindingClient.pendingRun).mockResolvedValue({ pending: false });
+      expect((await deliver()).status).toBe(200);
+      expect(c.connectSandbox).toHaveBeenCalledTimes(1);
+    } finally {
+      await supervisor.close();
+    }
+  });
+
   it.each(["409", "ok"])("ignores a delayed %s claim from the prior turn after a new lease was attached", async (outcome) => {
     const ownerInstanceId = "controller-a";
     const binding = createBinding({
@@ -682,7 +760,55 @@ describe("HarnessSupervisor", () => {
     }
   });
 
-  it("emits lease-expired revocation and requests native cancel on last confirmed expiry only", async () => {
+  it("detaches an idle controller without cancelling a new projection on the same run", async () => {
+    vi.useFakeTimers();
+    const context = setup({ leaseTtlMs: 30_000 });
+    const supervisor = await context.supervisorPromise;
+    try {
+      const { sessionId } = await supervisor.openSession(openInput(context.binding));
+      await supervisor.prompt({ sessionId, prompt: "first turn" });
+      await supervisor.drive(sessionId);
+      vi.mocked(context.bindingClient.advance).mockResolvedValueOnce({
+        applied: true, binding: { ...context.binding, phase: "idle", revision: 2 },
+      });
+      await supervisor.advanceBinding(sessionId, { phase: "idle" });
+      // A new projection can reuse the run before the previous owner's idle timer fires.
+      vi.mocked(context.bindingClient.claim).mockRejectedValueOnce(
+        new HarnessBindingClientError(409, "stale_owner_lease"),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await context.fakeAgent.resolveContext(sessionId)).toBeUndefined();
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+      expect(context.bindingClient.release).not.toHaveBeenCalled();
+    } finally {
+      await supervisor.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks the projection before sending an explicit cancel on a reused run", async () => {
+    const context = setup({ binding: createBinding({ phase: "active" }) });
+    const supervisor = await context.supervisorPromise;
+    const { sessionId, projectionTurnId } = context.binding;
+    try {
+      await supervisor.openSession(openInput(context.binding));
+      await expect(supervisor.cancel(sessionId, randomUUID())).rejects.toThrow();
+      vi.mocked(context.bindingClient.attach).mockResolvedValueOnce({
+        disposition: "executable",
+        reasonCode: null,
+        binding: { ...context.binding, ownerLeaseEpoch: 2 },
+      });
+      await expect(supervisor.cancel(sessionId, projectionTurnId)).rejects.toThrow();
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
+      await supervisor.cancel(sessionId, projectionTurnId);
+      await supervisor.revokeSession(sessionId, { reason: "session_revoked" });
+      expect(context.fakeAgent.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      await supervisor.close();
+    }
+  });
+
+  it("interrupts the local reader at the last confirmed expiry without cancelling a successor", async () => {
     vi.useFakeTimers();
     const binding = createBinding({
       ownerLeaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
@@ -703,11 +829,11 @@ describe("HarnessSupervisor", () => {
         reason: "lease_expired",
         interruptsTurn: true,
       }]);
-      expect(context.fakeAgent.cancel).toHaveBeenCalledTimes(1);
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
       expect(await context.fakeAgent.resolveContext(binding.sessionId)).toBeUndefined();
       await supervisor.close();
       expect(revoked).toHaveLength(1);
-      expect(context.fakeAgent.cancel).toHaveBeenCalledTimes(1);
+      expect(context.fakeAgent.cancel).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

@@ -41,6 +41,7 @@ afterEach(async () => {
 
 async function setup() {
   const route = vi.fn().mockResolvedValue({ backend: "legacy" });
+  const pendingRun = vi.fn().mockResolvedValue({ pending: true });
   const runtime = {
     model: "model-original", reasoningEffort: "medium",
     modelProvider: {
@@ -68,10 +69,10 @@ async function setup() {
     prefix: "/internal",
     services: {
       config: { runnerSharedSecret: sharedSecret },
-      harnessSessionBindings: { route, recover, reserve, attach, advance, claim, release },
+      harnessSessionBindings: { route, pendingRun, recover, reserve, attach, advance, claim, release },
     } as unknown as AppServices,
   });
-  return { app, route, recover, runtime, reserve, attach, advance, claim, release };
+  return { app, route, pendingRun, recover, runtime, reserve, attach, advance, claim, release };
 }
 
 function headers(
@@ -100,6 +101,25 @@ const reservePayload = {
 };
 
 describe("internal harness session binding routes", () => {
+  it("limits the World queue probe to the trusted controller and exposes only pending state", async () => {
+    const { app, pendingRun } = await setup();
+    const url = "/internal/runner/harness-sessions/pending-run";
+    const payload = { runId: "wrun_existing", deploymentId: binding.deploymentId };
+    const auth = { authorization: `Bearer ${sharedSecret}` };
+    expect((await app.inject({ method: "POST", url, payload })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url, payload, headers: headers() })).statusCode).toBe(403);
+    expect((await app.inject({
+      method: "POST", url, payload, headers: { ...auth, [runtimeServiceSessionHeader]: serviceSessionId },
+    })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url, headers: auth, payload: { ...payload, runId: "" } })).statusCode).toBe(400);
+    expect(pendingRun).not.toHaveBeenCalled();
+    const result = await app.inject({ method: "POST", url, headers: auth, payload });
+    expect(result.statusCode).toBe(200);
+    expect(result.json().data).toEqual({ pending: true });
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect(pendingRun).toHaveBeenCalledExactlyOnceWith(payload);
+  });
+
   it("routes a scoped request without requiring a runtime generation", async () => {
     const fixture = await setup();
     const payload = { ownerId, conversationId, harness: "ai-sdk" };

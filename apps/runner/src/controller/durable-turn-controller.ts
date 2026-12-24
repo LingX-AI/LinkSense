@@ -1731,11 +1731,12 @@ export class DurableTurnController {
     const supervisor = this.getSupervisor();
     if (!supervisor) {
       active.cancelState = "failed";
+      active.cancellation.abort();
       return;
     }
     active.cancelState = "requested";
     try {
-      const result = await supervisor.cancel(active.sessionId);
+      const result = await supervisor.cancel(active.sessionId, active.projectionTurnId);
       active.cancelState = "submitted";
       this.logger.info(
         { sessionId: active.sessionId, cancelSubmissionId: result.submissionId },
@@ -1747,6 +1748,9 @@ export class DurableTurnController {
         { sessionId: active.sessionId, errorClass: errorClass(error) },
         "durable interrupt cancel failed",
       );
+    } finally {
+      // Aborting the reader can finalize the binding before cancel checks ownership.
+      active.cancellation.abort();
     }
   }
 
@@ -1777,7 +1781,6 @@ export class DurableTurnController {
       ) {
         active.interrupted = true;
         await this.operations.requestInterrupt(ctx.conversationId, projectionTurnId);
-        active.cancellation.abort();
         // The interrupt route acknowledges phase 1 without waiting for the provider.
         void this.submitCancellation(active);
         return "requested" as const;
@@ -2297,10 +2300,9 @@ export class DurableTurnController {
     if (!active) return;
     if (active.finishing) return waitForRuntimeStop(active.done);
     active.interrupted = true;
-    active.cancellation.abort();
     const stop = async () => {
-      if (!supervisor) return;
       await this.submitCancellation(active);
+      if (!supervisor) return;
       // A late cancel must not revoke a replacement session.
       if (active.cancelState !== "requested" && this.active.get(conversationId) === active && !active.finishing) {
         await supervisor.revokeSession(active.sessionId, { reason: "session_revoked" }).catch(() => undefined);

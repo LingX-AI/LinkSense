@@ -39,6 +39,24 @@ const binding = harnessSessionBindingSchema.parse({
 });
 
 describe("HarnessBindingHttpClient", () => {
+  it("checks an unbound World run without owner credentials and rejects ambiguous replies", async () => {
+    const payload = { runId: "wrun_existing", deploymentId: binding.deploymentId };
+    let pending: unknown = true;
+    const client = new HarnessBindingHttpClient({
+      apiBaseUrl: "http://127.0.0.1:3001",
+      sharedSecret: "secret",
+      fetch: async (url, init) => {
+        expect(new URL(String(url)).pathname).toBe("/internal/runner/harness-sessions/pending-run");
+        expect(new Headers(init?.headers).get("x-linksense-owner-id")).toBeNull();
+        expect(JSON.parse(String(init?.body))).toEqual(payload);
+        return Response.json({ success: true, data: { pending } });
+      },
+    });
+    await expect(client.pendingRun(payload)).resolves.toEqual({ pending: true });
+    pending = null;
+    await expect(client.pendingRun(payload)).rejects.toBeInstanceOf(HarnessBindingClientError);
+  });
+
   it("probes the API with the refresh=false query and runner secret", async () => {
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
     const client = new HarnessBindingHttpClient({

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-import { HarnessSandboxAuthenticationError } from "@ai-sdk/harness";
 import { createWorld, migrateDatabase } from "@workflow/world-postgres";
+import { z } from "zod";
 import {
   aiHarnessKindSchema,
+  runnerHarnessPendingRunInputSchema,
   HARNESS_SESSION_DEFAULT_LEASE_TTL_MS,
   runtimeAiHarnessHeader,
   runtimeBindingEpochHeader,
@@ -19,7 +20,7 @@ import {
   type RunnerHarnessSessionClaimInput,
   type RunnerHarnessSessionReserveInput,
 } from "@linksense/shared";
-import type { HarnessAgentMcpServerConfig } from "@ai-sdk/harness/agent";
+import type { HarnessAgentMcpServerConfig, InMemoryWorld } from "@ai-sdk/harness/agent";
 import {
   DURABLE_AI_SDK_AGENT_ID,
   createDurableAiSdkAgent,
@@ -39,12 +40,13 @@ import {
   DURABLE_PI_AGENT_ID,
   createDurablePiAgent,
 } from "@linksense/ai-adapter/pi-session";
-import type {
-  DurableCollaborationMode,
-  DurableGoal,
-  DurableHarnessAgent,
-  DurableHarnessSessionContextBase,
-  DurableHarnessWorld,
+import {
+  durableSessionUnauthorizedError,
+  type DurableCollaborationMode,
+  type DurableGoal,
+  type DurableHarnessAgent,
+  type DurableHarnessSessionContextBase,
+  type DurableHarnessWorld,
 } from "@linksense/ai-adapter/durable-agent";
 import type { Logger } from "pino";
 
@@ -145,7 +147,8 @@ export type HarnessSessionRevokedEvent = {
   readonly interruptsTurn: boolean;
 };
 
-const SESSION_REVOKE_CANCEL_TIMEOUT_MS = 5_000;
+const SESSION_CANCEL_TIMEOUT_MS = 5_000;
+const deliverySchema = z.object({ runId: runnerHarnessPendingRunInputSchema.shape.runId });
 
 function interruptsActiveTurn(reason: HarnessSessionRevocationReason): boolean {
   return reason === "lease_expired" || reason === "lease_lost" || reason === "session_revoked";
@@ -274,7 +277,7 @@ export class HarnessSupervisor {
   private constructor(
     options: HarnessSupervisorOptions,
     settings: HarnessSupervisorWorldSettings,
-    world: DurableHarnessWorld,
+    world: Exclude<DurableHarnessWorld, InMemoryWorld>,
   ) {
     this.logger = options.logger;
     this.bindingClient = options.bindingClient;
@@ -283,6 +286,12 @@ export class HarnessSupervisor {
     this.openWorkerEndpoint = options.openWorkerEndpoint;
     this.sharedSecret = options.sharedSecret;
     this.settings = settings;
+    // Gate the dedicated World's decoded delivery before SDK drive can consume a retry.
+    const createQueueHandler = world.createQueueHandler;
+    world.createQueueHandler = (prefix, handler) =>
+      createQueueHandler.call(world, prefix, async (message, meta) => {
+        if (await this.canDeliverRun(message)) return handler(message, meta);
+      });
     this.world = world;
     this.idleSessionTtlMs = options.idleSessionTtlMs ?? 5 * 60_000;
     this.sessionRevokedHandler = options.onSessionRevoked;
@@ -609,7 +618,7 @@ export class HarnessSupervisor {
     harness: DurableV2HarnessKind,
     sessionId: string,
   ): Promise<SupervisorDurableContext | undefined> {
-    if (this.closed) return undefined;
+    if (this.closed) throw new HarnessSupervisorShutdownError();
     const context = this.contexts.get(sessionId);
     if (!context || context.harness !== harness) return undefined;
     try {
@@ -618,11 +627,9 @@ export class HarnessSupervisor {
       // Lease/binding loss is permanent for this session execution: surface a
       // non-retryable harness error so upstream finishes the turn instead of
       // re-driving forever. Transient sandbox reconnect errors stay transient.
-      if (error instanceof HarnessSupervisorUnavailableError) {
-        throw new HarnessSandboxAuthenticationError({
-          message: `Durable harness session ${sessionId} is no longer authorized`,
-          sandboxProviderId: "linksense-worker",
-        });
+      if (error instanceof HarnessSupervisorUnavailableError &&
+          this.contexts.get(sessionId)?.lease === context.lease) {
+        throw durableSessionUnauthorizedError(sessionId);
       }
       throw error;
     }
@@ -954,9 +961,59 @@ export class HarnessSupervisor {
     return await agent.steer({ session, prompt });
   }
 
-  async cancel(sessionId: string): Promise<{ submissionId: string }> {
+  private async canDeliverRun(message: unknown): Promise<boolean> {
+    if (this.closed) throw new HarnessSupervisorShutdownError();
+    const { runId } = deliverySchema.parse(message);
+    for (const context of this.contexts.values()) {
+      if (context.runId !== runId || context.lease.expiresAt <= Date.now()) continue;
+      if (await this.ownsActiveRun(context)) return true;
+      break;
+    }
+    // The first createSession starts recovery for every run in this deployment.
+    // Let the World retry an unclaimed delivery without recording a drive error
+    // against the turn. A retired binding has no remaining work to dispatch.
+    const { pending } = await this.bindingClient.pendingRun({ runId, deploymentId: this.deploymentId });
+    if (pending) throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+    return false;
+  }
+
+  private async ownsActiveRun(context: RegisteredHarnessSession): Promise<boolean> {
+    const { binding, disposition } = await this.bindingClient.attach({
+      ownerId: context.ownerId,
+      conversationId: context.conversationId,
+      runtimeGeneration: context.runtimeGeneration,
+      harness: context.harness,
+      ...(context.serviceSessionId === undefined ? {} : { serviceSessionId: context.serviceSessionId }),
+      deploymentId: context.deploymentId,
+      ownerInstanceId: context.ownerInstanceId,
+    });
+    return disposition === "executable" && binding?.phase === "active" &&
+      binding.runId !== null && binding.runId === this.sessions.get(context.sessionId)?.session.runId &&
+      binding.deploymentId === context.deploymentId && Date.parse(binding.ownerLeaseExpiresAt ?? "") > Date.now() &&
+      this.contexts.get(context.sessionId)?.lease === context.lease &&
+      context.lease.expiresAt > Date.now() && this.matchesLease(context, binding);
+  }
+
+  async cancel(sessionId: string, projectionTurnId: string): Promise<{ submissionId: string }> {
+    const context = this.contexts.get(sessionId);
+    // SDK cancellation targets whichever turn is current on the reusable run.
+    if (!context || context.projectionTurnId !== projectionTurnId || !await this.ownsActiveRun(context)) {
+      throw new HarnessSupervisorUnavailableError("unavailable", "lease_unavailable");
+    }
+    this.assertCurrentLease(context);
     const { agent, session } = this.requireSession(sessionId);
-    return await agent.cancel({ session });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        agent.cancel({ session }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("durable native cancel timed out")), SESSION_CANCEL_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private clearIdleTimer(sessionId: string): void {
@@ -1115,10 +1172,8 @@ export class HarnessSupervisor {
 
   /**
    * Revokes one session's local credentials and channel synchronously, then
-   * disposes resources. Only revocations that invalidate local turn liveness
-   * (`interruptsTurn`) also request a bounded native cancel on the captured
-   * durable session and notify the turn controller so it can settle the active
-   * turn instead of hanging on a revoked context.
+   * disposes resources. Losing a lease only interrupts local work. Another
+   * controller may already be running the next turn on the same session.
    */
   async revokeSession(
     sessionId: string,
@@ -1126,7 +1181,6 @@ export class HarnessSupervisor {
   ): Promise<void> {
     this.clearIdleTimer(sessionId);
     const context = this.contexts.get(sessionId);
-    const entry = this.sessions.get(sessionId);
     const reason = options.reason ?? "cleanup";
     const shouldInterrupt = context !== undefined && interruptsActiveTurn(reason);
     clearTimeout(context?.lease.timer);
@@ -1153,41 +1207,12 @@ export class HarnessSupervisor {
     await Promise.all([
       handle ? this.disposeSandboxHandle(handle) : undefined,
       context && options.releaseLease !== false ? this.releaseBindingLease(context) : undefined,
-      shouldInterrupt ? this.cancelRevokedSession(entry) : undefined,
     ]);
     if (opening) {
       void opening.then(
         (sandbox) => sandbox.destroy().catch(() => undefined),
         () => undefined,
       );
-    }
-  }
-
-  private async cancelRevokedSession(
-    entry: { agent: DurableHarnessAgent; session: HarnessSession } | undefined,
-  ): Promise<void> {
-    if (!entry || typeof entry.agent.cancel !== "function") return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        entry.agent.cancel({ session: entry.session }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("durable native cancel timed out")),
-            SESSION_REVOKE_CANCEL_TIMEOUT_MS,
-          );
-          timer.unref?.();
-        }),
-      ]);
-    } catch (error) {
-      // Native cancel is best-effort: the turn may already be finished, or the
-      // queue consumer owns cancellation via the appended log submission.
-      this.logger.info(
-        { errorClass: error instanceof Error ? error.name : "unknown" },
-        "durable revoked session native cancel not confirmed",
-      );
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
 

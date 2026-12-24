@@ -1249,10 +1249,11 @@ describe("durable production turn controller", () => {
       releaseDrive = resolve;
     });
     const cancel = vi.fn(async () => await cancelResult);
+    const drive = vi.fn<(sessionId: string, signal: AbortSignal) => Promise<string>>(() => driveResult);
     const { controller, advanceCalls } = await createController({
       supervisorOverrides: {
         cancel,
-        drive: vi.fn(async () => await driveResult),
+        drive,
       },
     });
     try {
@@ -1263,6 +1264,7 @@ describe("durable production turn controller", () => {
         ctx: context(),
       });
       expect(started?.statusCode).toBe(200);
+      await vi.waitFor(() => expect(drive).toHaveBeenCalledOnce());
       const interruptBody = {
         ownerId,
         expectedRuntimeGeneration: runtimeGeneration,
@@ -1275,7 +1277,9 @@ describe("durable production turn controller", () => {
       });
       expect(first?.statusCode).toBe(200);
       expect(first?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
-      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(sessionId, projectionTurnId);
+      // Keep the active binding until the native cancel has checked its lease.
+      expect(drive.mock.calls[0]?.[1].aborted).toBe(false);
       // Retry while the provider cancel is still unacknowledged.
       const retryPending = await controller.handleConversationRequest({
         method: "POST",
@@ -1296,6 +1300,7 @@ describe("durable production turn controller", () => {
       });
       expect(retrySubmitted?.body).toMatchObject({ code: "TURN_INTERRUPT_REQUESTED" });
       expect(cancel).toHaveBeenCalledTimes(1);
+      expect(drive.mock.calls[0]?.[1].aborted).toBe(true);
       releaseDrive("aborted");
       await vi.waitFor(() => {
         expect(advanceCalls.map(({ update }) => update)).toContainEqual({ phase: "interrupted" });
