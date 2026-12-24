@@ -8,6 +8,7 @@ import { canSelectModelSource, displayedCurrentModel } from './modelPresentation
 import { userErrorMessage } from './errorPresentation'
 import type { AgentRecoveryAction } from './localAgentPresentation'
 import { applyUpdates, collectUpdate, mergeLoadedHistory, type UpdateFrame } from './transcriptUpdates'
+import { archivedMessageVersion } from './messageVersions'
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeftIcon, Bell, Clock3, Download, GitBranch, Globe, Moon, Search } from 'lucide-react'
@@ -1177,6 +1178,7 @@ export function App() {
         parts: [],
         created_at: new Date().toISOString(),
         status: 'streaming',
+        revisions: [...(source.revisions ?? []), archivedMessageVersion(source)],
       },
     ]
     setError(null)
@@ -3297,12 +3299,19 @@ function reconcileAssistant(
   assistantMessageId: string,
   agent: AgentId,
 ): Message[] {
+  const revisions = prev.find((message) => message.id === temporaryAssistantId)?.revisions
   const hasRealAssistant = prev.some((message) => message.id === assistantMessageId)
   return prev
     .filter((message) => message.id !== temporaryAssistantId || !hasRealAssistant)
     .map((message) => {
       if (message.id === temporaryAssistantId) return { ...message, id: assistantMessageId }
-      if (message.id === assistantMessageId && !message.agent) return { ...message, agent }
+      if (message.id === assistantMessageId) {
+        return {
+          ...message,
+          agent: message.agent ?? agent,
+          ...(revisions?.length && !message.revisions?.length ? { revisions } : {}),
+        }
+      }
       return message
     })
 }

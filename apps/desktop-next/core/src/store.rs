@@ -175,6 +175,13 @@ CREATE TABLE IF NOT EXISTS queued_messages (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
     agent TEXT NOT NULL, parts TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS queued_messages_task ON queued_messages(task_id);
+CREATE TABLE IF NOT EXISTS message_versions (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+    user_message_id TEXT NOT NULL, role TEXT NOT NULL, agent TEXT, parts TEXT NOT NULL,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, duration_ms INTEGER, stop_reason TEXT,
+    usage TEXT, archived_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS message_versions_task ON message_versions(task_id);
+CREATE INDEX IF NOT EXISTS message_versions_user ON message_versions(user_message_id);
 CREATE TABLE IF NOT EXISTS handoff_receipts (
     task_id TEXT NOT NULL, request_id TEXT NOT NULL, user_message_id TEXT NOT NULL,
     assistant_message_id TEXT NOT NULL, PRIMARY KEY (task_id, request_id));
@@ -500,6 +507,7 @@ impl Store {
                 "agent_events",
                 "handoff_receipts",
                 "queued_messages",
+                "message_versions",
                 "messages",
             ] {
                 c.execute(
@@ -621,6 +629,7 @@ impl Store {
                 "agent_events",
                 "handoff_receipts",
                 "queued_messages",
+                "message_versions",
                 "messages",
             ] {
                 c.execute(&format!("DELETE FROM {table} WHERE task_id = ?1"), [id])?;
@@ -1124,6 +1133,7 @@ impl Store {
                     "DELETE FROM messages WHERE task_id = ?1 AND rowid >= ?2",
                     params![task_id, rowid],
                 )?;
+                Self::prune_message_versions(c, task_id)?;
                 c.execute("DELETE FROM agent_cursors WHERE task_id = ?1", [task_id])?;
                 c.execute("DELETE FROM agent_sessions WHERE task_id = ?1", [task_id])?;
                 c.execute(
@@ -1142,6 +1152,113 @@ impl Store {
                     Err(e)
                 }
             }
+        })
+    }
+
+    /// Archive an assistant reply and truncate its transcript, as Regenerate does.
+    /// The archived reply remains attached to the prompt above it for transcript paging;
+    /// it no longer participates in agent context or agent session replay.
+    pub fn archive_reply_and_truncate_from(
+        &self,
+        task_id: &str,
+        user_message_id: &str,
+        message_id: &str,
+    ) -> Result<bool> {
+        let changed_at = now();
+        self.with(|c| {
+            let rowid: Option<i64> = c
+                .query_row(
+                    "SELECT rowid FROM messages \
+                     WHERE id = ?1 AND task_id = ?2 AND role = 'assistant'",
+                    params![message_id, task_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(rowid) = rowid else {
+                return Ok(false);
+            };
+
+            c.execute_batch("BEGIN IMMEDIATE")?;
+            let result = (|| {
+                c.execute(
+                    "INSERT INTO message_versions \
+                     (id, task_id, user_message_id, role, agent, parts, status, created_at, \
+                      duration_ms, stop_reason, usage, archived_at) \
+                     SELECT id, task_id, ?3, role, agent, parts, status, created_at, \
+                            duration_ms, stop_reason, usage, ?4 \
+                     FROM messages WHERE id = ?1 AND task_id = ?2",
+                    params![message_id, task_id, user_message_id, &changed_at],
+                )?;
+                c.execute(
+                    "DELETE FROM messages WHERE task_id = ?1 AND rowid >= ?2",
+                    params![task_id, rowid],
+                )?;
+                Self::prune_message_versions(c, task_id)?;
+                c.execute("DELETE FROM agent_cursors WHERE task_id = ?1", [task_id])?;
+                c.execute("DELETE FROM agent_sessions WHERE task_id = ?1", [task_id])?;
+                c.execute(
+                    "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
+                    params![&changed_at, task_id],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })();
+            match result {
+                Ok(()) => {
+                    c.execute_batch("COMMIT")?;
+                    Ok(true)
+                }
+                Err(e) => {
+                    let _ = c.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            }
+        })
+    }
+
+    fn prune_message_versions(connection: &Connection, task_id: &str) -> rusqlite::Result<()> {
+        connection.execute(
+            "DELETE FROM message_versions WHERE task_id = ?1 \
+             AND user_message_id NOT IN \
+               (SELECT id FROM messages WHERE task_id = ?1 AND role = 'user')",
+            [task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Previous assistant replies grouped by their user prompt, oldest first.
+    pub fn message_versions(&self, task_id: &str) -> Result<HashMap<String, Vec<Message>>> {
+        self.with(|c| {
+            let mut versions: HashMap<String, Vec<Message>> = HashMap::new();
+            let mut statement = c.prepare(
+                "SELECT user_message_id, id, task_id, role, agent, parts, status, created_at, \
+                 duration_ms, stop_reason, usage \
+                 FROM message_versions WHERE task_id = ?1 ORDER BY rowid",
+            )?;
+            let rows = statement.query_map([task_id], |r| {
+                let user_message_id: String = r.get(0)?;
+                let parts: String = r.get(5)?;
+                let usage: Option<String> = r.get(10)?;
+                Ok((
+                    user_message_id,
+                    Message {
+                        id: r.get(1)?,
+                        task_id: r.get(2)?,
+                        role: r.get(3)?,
+                        agent: r.get(4)?,
+                        parts: serde_json::from_str(&parts).unwrap_or_default(),
+                        status: r.get(6)?,
+                        created_at: r.get(7)?,
+                        duration_ms: r.get(8)?,
+                        stop_reason: r.get(9)?,
+                        usage: usage.and_then(|u| serde_json::from_str(&u).ok()),
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (user_message_id, message) = row?;
+                versions.entry(user_message_id).or_default().push(message);
+            }
+            Ok(versions)
         })
     }
 
@@ -2028,6 +2145,54 @@ mod tests {
             vec![("model".to_string(), Value::from("gpt"))]
         );
         assert!(!s.truncate_messages_from(&t.id, "missing").unwrap());
+    }
+
+    #[test]
+    fn archived_replies_survive_regenerate_until_the_prompt_is_rewritten() {
+        let s = Store::in_memory().unwrap();
+        let t = s.create_task(None, "revisions").unwrap();
+        let user = s
+            .insert_message(&t.id, "user", Some("codex"), &text("prompt"), "done")
+            .unwrap();
+        let first = s
+            .insert_message(&t.id, "assistant", Some("codex"), &text("first"), "done")
+            .unwrap();
+        assert!(s
+            .archive_reply_and_truncate_from(&t.id, &user.id, &first.id)
+            .unwrap());
+        assert_eq!(
+            s.list_messages(&t.id)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            [user.id.clone()]
+        );
+        let versions = s.message_versions(&t.id).unwrap();
+        assert_eq!(
+            versions[&user.id].iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            [first.id.clone()]
+        );
+        assert_eq!(versions[&user.id][0].parts, text("first"));
+
+        let second = s
+            .insert_message(&t.id, "assistant", Some("codex"), &text("second"), "done")
+            .unwrap();
+        assert!(s
+            .archive_reply_and_truncate_from(&t.id, &user.id, &second.id)
+            .unwrap());
+        let versions = s.message_versions(&t.id).unwrap();
+        assert_eq!(
+            versions[&user.id].iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            [first.id.clone(), second.id]
+        );
+        assert_eq!(versions[&user.id][1].parts, text("second"));
+
+        assert!(s.truncate_messages_from(&t.id, &user.id).unwrap());
+        assert!(s.message_versions(&t.id).unwrap().is_empty());
+        assert!(!s
+            .archive_reply_and_truncate_from(&t.id, &user.id, &first.id)
+            .unwrap());
     }
 
     #[test]

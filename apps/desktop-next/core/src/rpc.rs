@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -221,6 +221,14 @@ struct ChatRetry {
     task_id: String,
     message_id: String,
     agent: String,
+}
+
+#[derive(Serialize)]
+struct HistoryMessage {
+    #[serde(flatten)]
+    message: crate::store::Message,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    revisions: Vec<crate::store::Message>,
 }
 #[derive(Deserialize)]
 struct AgentSetConfig {
@@ -450,13 +458,31 @@ async fn handle(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, Rp
             let p: TaskId = parse(params)?;
             let mut messages = store.list_messages(&p.task_id)?;
             store.reconcile_claude_history(&p.task_id, &mut messages)?;
-            for message in &mut messages {
+            let mut revisions_by_user = store.message_versions(&p.task_id)?;
+            let mut history = Vec::with_capacity(messages.len());
+            let mut current_user: Option<String> = None;
+            for mut message in messages {
+                if message.role == "user" {
+                    current_user = Some(message.id.clone());
+                }
                 // Never append synthetic indices to an actively streaming transcript.
                 if message.role == "assistant" && message.status != "streaming" {
                     crate::file_outputs::enrich(&mut message.parts);
                 }
+                let mut revisions = if message.role == "assistant" {
+                    current_user
+                        .as_deref()
+                        .and_then(|id| revisions_by_user.remove(id))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                for revision in &mut revisions {
+                    crate::file_outputs::enrich(&mut revision.parts);
+                }
+                history.push(HistoryMessage { message, revisions });
             }
-            json!(messages)
+            json!(history)
         }
         "chat.events" => {
             let p: TaskId = parse(params)?;
@@ -864,6 +890,52 @@ mod file_context_tests {
     }
 
     #[tokio::test]
+    async fn chat_history_exposes_archived_replies_only_as_revisions() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctx = Arc::new(Ctx {
+            store: crate::store::Store::in_memory().unwrap(),
+            out: Outbound(tx),
+            agents: crate::agents::AgentPool::default(),
+            projectless_dir: String::new(),
+            permissions: Mutex::default(),
+            elicitations: Mutex::default(),
+        });
+        let task = ctx.store.create_task(None, "Revisions").unwrap();
+        let user = ctx
+            .store
+            .insert_message(&task.id, "user", Some("codex"), &[Part::Text {
+                text: "prompt".into(), meta: None, message_id: None,
+            }], "done")
+            .unwrap();
+        let first = ctx
+            .store
+            .insert_message(&task.id, "assistant", Some("codex"), &[Part::Text {
+                text: "first".into(), meta: None, message_id: None,
+            }], "done")
+            .unwrap();
+        assert!(ctx.store
+            .archive_reply_and_truncate_from(&task.id, &user.id, &first.id)
+            .unwrap());
+        let current = ctx
+            .store
+            .insert_message(&task.id, "assistant", Some("codex"), &[Part::Text {
+                text: "current".into(), meta: None, message_id: None,
+            }], "done")
+            .unwrap();
+
+        let history = handle(&ctx, "chat.history", json!({"task_id": task.id}))
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(history.as_array().unwrap().len(), 2);
+        assert!(history[0].get("revisions").is_none());
+        assert_eq!(history[1]["id"], current.id);
+        assert_eq!(history[1]["revisions"].as_array().unwrap().len(), 1);
+        assert_eq!(history[1]["revisions"][0]["id"], first.id);
+        assert_eq!(history[1]["revisions"][0]["parts"][0]["text"], "first");
+        assert!(ctx.store.list_messages(&task.id).unwrap().iter().all(|m| m.id != first.id));
+    }
+
+    #[tokio::test]
     async fn preview_context_matches_execution_and_legacy_history_is_enriched_without_rewriting() {
         let (tx, _rx) = mpsc::unbounded_channel();
         let ctx = Arc::new(Ctx {
@@ -1110,7 +1182,7 @@ async fn chat_retry(ctx: &Arc<Ctx>, p: ChatRetry) -> Result<Value, RpcError> {
     let cli = ctx.agents.admit(&p.agent).map_err(RpcError::failed)?;
 
     ctx.agents.drop_task(&task.id);
-    if !store.truncate_messages_from(&task.id, &target.id)? {
+    if !store.archive_reply_and_truncate_from(&task.id, &user_message_id, &target.id)? {
         return Err(RpcError::invalid_params("unknown message_id"));
     }
     let assistant =

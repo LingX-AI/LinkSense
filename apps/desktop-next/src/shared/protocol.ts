@@ -64,6 +64,8 @@ export interface Message {
   knowledge_citations?: import('@linksense/shared').PublicKnowledgeCitation[]
   /** User-message display metadata from the cloud conversation contract. */
   display?: unknown
+  /** Previous replies replaced by Regenerate, oldest first. Present on local chat.history. */
+  revisions?: Message[]
 }
 
 export const turnSteeringEvent = 'turn.steering'

@@ -38,3 +38,12 @@ test('late history fills missing parts without reverting a new update or a termi
   assert.deepEqual(merged.parts, [...saved.parts, late.parts[1]])
   assert.deepEqual(mergeLoadedHistory([previous], [{ ...previous, id: 'next' }]).map(m => m.id), ['first', 'next'])
 })
+
+test('history merge keeps archived revisions when a live retry update has none', () => {
+  const revision = { ...previous, id: 'older' }
+  const saved = { ...previous, status: 'streaming' as const, revisions: [revision] }
+  const live = { ...previous, status: 'streaming' as const, parts: [{ type: 'text' as const, text: 'streamed' }] }
+  const [merged] = mergeLoadedHistory([saved], [live])
+  assert.deepEqual(merged.revisions?.map(message => message.id), ['older'])
+  assert.deepEqual(merged.parts, live.parts)
+})

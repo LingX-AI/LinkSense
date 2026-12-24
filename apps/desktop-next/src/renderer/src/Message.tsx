@@ -66,6 +66,7 @@ import {
   CirclePauseIcon,
   Clock3Icon,
   CheckIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   XIcon,
   CopyIcon,
@@ -120,6 +121,7 @@ import { toolRichContent } from './toolContentPresentation'
 import { storedToolOutputText } from '../../shared/tool-output'
 import { cloudFilesFromParts } from './cloudFilePresentation'
 import { readMessageOutput, type MessageOutput } from './messageOutput'
+import { messageVersions } from './messageVersions'
 import { Brain, MessageSquarePlus } from 'lucide-react'
 import { quoteLimit, readPromptQuotes } from './promptQuotes'
 import { SentQuote, type SideChatSource } from './MessageSelection'
@@ -239,13 +241,13 @@ function UserSteerMessage({ text, contentId, taskId, cloudMentionFiles, onOpenCl
 }
 
 export function MessageItem({
-  message,
+  message: activeMessage,
   outputTokens,
   projectPath,
   busy,
   hideChanges,
   waiting,
-  latest,
+  latest: activeLatest,
   editing,
   onEdit,
   onCancelEdit,
@@ -268,6 +270,17 @@ export function MessageItem({
   revealActions = false,
 }: Props) {
   const { t } = useTranslation()
+  const versions = useMemo(() => messageVersions(activeMessage), [activeMessage])
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
+  const message = (selectedVersionId && versions.find((version) => version.id === selectedVersionId)) || activeMessage
+  const viewingRevision = message.id !== activeMessage.id
+  const latest = activeLatest && !viewingRevision
+  const versionIndex = Math.max(0, versions.findIndex((version) => version.id === message.id))
+  const selectVersion = (index: number) => {
+    const target = versions[index]
+    if (!target) return
+    setSelectedVersionId(target.id === activeMessage.id ? null : target.id)
+  }
   const [actionsReady, setActionsReady] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   // Parts arrive by index and can be sparse for a moment.
@@ -470,7 +483,7 @@ export function MessageItem({
         {!streaming && !hideChanges && changes.length > 0 && <MessageChanges files={changes} project={projectPath}
           openable={new Set(artifacts.flatMap(item => item.kind === 'file' && item.reference.path ? [item.reference.path] : []))}
           onOpenFile={onOpenFile && (path => onOpenFile({ path }))} onAddReview={onAddReview}
-          onOpenChanges={onOpenChanges && ((path, trigger) => onOpenChanges(message.id, path, trigger))}
+          onOpenChanges={!viewingRevision && onOpenChanges ? (path, trigger) => onOpenChanges(message.id, path, trigger) : undefined}
           reviewScope={reviewScope} />}
         {visibleArtifacts.length > 0 && (
           <div
@@ -533,6 +546,39 @@ export function MessageItem({
                 {output && <OutputCount output={output} />}
               </span>
             )}
+            {versions.length > 1 && (
+              <div className="msg-version-pager inline-flex items-center gap-0.5 text-muted" role="group" aria-label={t('chat.message.versionPager')}>
+                <Tooltip label={t('chat.message.previousVersion')}>
+                  <IconButton bare
+                    type="button"
+                    className="msg-version-step w-6 min-h-6 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.35]"
+                    onClick={() => selectVersion(versionIndex - 1)}
+                    disabled={versionIndex <= 0}
+                    aria-label={t('chat.message.previousVersion')}
+                  >
+                    <ChevronLeftIcon size={14} aria-hidden="true" />
+                  </IconButton>
+                </Tooltip>
+                <span
+                  className="msg-version-count min-w-[34px] px-0.5 text-center text-[12px] tabular-nums leading-4 select-none"
+                  aria-live="polite"
+                  aria-label={t('chat.message.versionPosition', { current: versionIndex + 1, total: versions.length })}
+                >
+                  {versionIndex + 1} / {versions.length}
+                </span>
+                <Tooltip label={t('chat.message.nextVersion')}>
+                  <IconButton bare
+                    type="button"
+                    className="msg-version-step w-6 min-h-6 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.35]"
+                    onClick={() => selectVersion(versionIndex + 1)}
+                    disabled={versionIndex >= versions.length - 1}
+                    aria-label={t('chat.message.nextVersion')}
+                  >
+                    <ChevronRightIcon size={14} aria-hidden="true" />
+                  </IconButton>
+                </Tooltip>
+              </div>
+            )}
             {(latest || actionsReady || revealActions || extraActions) && <div className="msg-actions flex items-center flex-wrap gap-0.5 min-h-7 opacity-0 pointer-events-none">
               {copyableText && (
                 <CopyAction
@@ -541,8 +587,8 @@ export function MessageItem({
                   rich={() => assistantMessageClipboard(bodyRef.current)}
                 />
               )}
-              {extraActions}
-              {onSideChat && copyableText && message.status === 'done' && (
+              {!viewingRevision && extraActions}
+              {!viewingRevision && onSideChat && copyableText && message.status === 'done' && (
                 <Tooltip label={t('conversationActions.askSide')}>
                   <IconButton bare type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
                     onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
@@ -550,7 +596,7 @@ export function MessageItem({
                   </IconButton>
                 </Tooltip>
               )}
-              {!hideMessageActions && message.status === 'cancelled' && (
+              {!hideMessageActions && !viewingRevision && message.status === 'cancelled' && (
                 <IconButton bare
                   type="button"
                   className="msg-action msg-action-wide inline-flex h-7 items-center justify-center gap-1.5 rounded-[var(--r-sm)] border border-edge bg-elevated px-2.5 text-[12.5px] font-medium text-ink hover:not-disabled:border-[var(--border-strong)] hover:not-disabled:bg-hover focus-visible:not-disabled:border-[var(--border-strong)] focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
