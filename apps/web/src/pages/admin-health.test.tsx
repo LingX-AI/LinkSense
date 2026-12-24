@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
-import type { BootstrapStatus } from "@/api/contracts"
+import { bootstrapSchema } from "@/api/contracts"
 import { setAccessToken } from "@/api/session"
 import { BootstrapContext } from "@/app/bootstrap-state"
 import i18n, { supportedLanguages, type SupportedLanguage } from "@/i18n"
@@ -136,10 +136,10 @@ function renderHealth(options: { knowledgeEnabled?: boolean } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  const bootstrap = {
+  const bootstrap = bootstrapSchema.parse({
     initialized: true,
     knowledge: { enabled: options.knowledgeEnabled ?? true },
-  } as unknown as BootstrapStatus
+  })
   return render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>

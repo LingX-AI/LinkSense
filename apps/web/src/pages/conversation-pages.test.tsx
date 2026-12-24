@@ -25,10 +25,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 
 import { bootstrapSchema, type Conversation } from "@/api/contracts"
 import { beginLoginSession, setAccessToken } from "@/api/session"
-import {
-  BootstrapContext,
-  type BootstrapContextValue,
-} from "@/app/bootstrap-state"
+import { BootstrapContext } from "@/app/bootstrap-state"
 import { notify } from "@/components/feedback/notification"
 import { ApplicationTestHistory } from "@/features/applications/application-test-history"
 import { applicationIconArtwork } from "@/features/applications/application-icon-presets"
@@ -5180,11 +5177,11 @@ describe("ConversationPage knowledge feature gating", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     })
-    const bootstrap = {
+    const bootstrap = bootstrapSchema.parse({
       initialized: true,
       ai_harness: "codex",
       knowledge: { enabled: knowledgeEnabled },
-    } as unknown as NonNullable<BootstrapContextValue["bootstrap"]>
+    })
     render(
       <MemoryRouter initialEntries={["/conversations/new"]}>
         <QueryClientProvider client={queryClient}>
