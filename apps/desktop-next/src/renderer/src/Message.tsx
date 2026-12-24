@@ -468,11 +468,13 @@ export function MessageItem({
         {message.status === 'error' && !visibleParts.some(part => part.type === 'error') && (
           <FailureNotice onManageModels={onManageModels} />
         )}
-        {stopNote && (
-          <div className="msg-note inline-flex items-center gap-[5px] text-muted text-[13px] tabular-nums" role="status"><CirclePauseIcon size={15} aria-hidden="true" />{stopNote}</div>
-        )}
-        {!streaming && (showReplyMetadata || copyableText.length > 0 || extraActions || !hideMessageActions) && (
+        {!streaming && (stopNote || showReplyMetadata || copyableText.length > 0 || extraActions || !hideMessageActions) && (
           <div className="msg-response-footer flex flex-wrap items-center gap-x-2 gap-y-0.5 min-h-7">
+            {stopNote && (
+              <span className="msg-note inline-flex items-center gap-1.5 text-muted text-[12.5px] leading-4 tabular-nums" role="status">
+                <CirclePauseIcon size={14} aria-hidden="true" />{stopNote}
+              </span>
+            )}
             {showReplyMetadata && (
               <span className="msg-duration inline-flex items-center gap-[5px] text-muted text-xs tabular-nums leading-[14px]">
                 {message.duration_ms != null && (
@@ -503,12 +505,12 @@ export function MessageItem({
               {!hideMessageActions && message.status === 'cancelled' && (
                 <button
                   type="button"
-                  className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45] msg-action-wide w-auto px-2 gap-[5px] text-[13px]"
+                  className="msg-action msg-action-wide inline-flex h-7 items-center justify-center gap-1.5 rounded-[var(--r-sm)] border border-edge bg-elevated px-2.5 text-[12.5px] font-medium text-ink hover:not-disabled:border-[var(--border-strong)] hover:not-disabled:bg-hover focus-visible:not-disabled:border-[var(--border-strong)] focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                   onClick={onContinue}
                   disabled={busy || !latest}
                   aria-label={t('chat.message.continueResponse')}
                 >
-                  <PlayIcon size={14} />
+                  <PlayIcon size={13} aria-hidden="true" />
                   <span>{t('chat.message.continue')}</span>
                 </button>
               )}
