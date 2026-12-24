@@ -1,7 +1,7 @@
 import { UnrecoverableError } from "bullmq"
 import type { Job } from "bullmq"
-import type { Redis } from "ioredis"
-import { describe, expect, it, vi } from "vitest"
+import { Redis } from "ioredis"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { KnowledgeProcessingError } from "../src/modules/knowledge-processing/errors.js"
 import {
@@ -96,6 +96,72 @@ class FakeRedis {
     return "OK"
   }
 }
+
+describe.each([
+  { resource: "document lock", code: "KNOWLEDGE_DOCUMENT_BUSY" },
+  { resource: "indexing slot", code: "KNOWLEDGE_ELASTICSEARCH_OPERATION_FAILED" },
+])("Redis $resource deadlines", ({ resource, code }) => {
+  let redis: Redis
+  beforeEach(() => {
+    vi.useFakeTimers()
+    redis = new Redis({ lazyConnect: true, enableOfflineQueue: false })
+    vi.spyOn(redis, "set").mockResolvedValue("OK")
+    vi.spyOn(redis, "eval").mockResolvedValue(1)
+  })
+  afterEach(() => {
+    redis.disconnect()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  function run(operation: (signal: AbortSignal) => Promise<void>) {
+    return resource === "document lock"
+      ? new RedisKnowledgeDocumentLock("redis://localhost", {}, redis)
+          .runExclusive(ids.document, operation)
+      : new RedisKnowledgeIndexingExecutor("redis://localhost", "test", 1, {}, redis)
+          .run({ operation })
+  }
+
+  it("does not start work when the SET reply arrives after the TTL", async () => {
+    vi.mocked(redis.set).mockImplementationOnce(async () => {
+      await sleep(60_001)
+      return "OK" as const
+    })
+    const operation = vi.fn(async () => undefined)
+    const result = run(operation).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(60_001)
+    expect(operation).not.toHaveBeenCalled()
+    expect(await result).toMatchObject({ code, retryable: true })
+  })
+
+  it("expires at the server deadline despite a delayed PEXPIRE reply and later outages", async () => {
+    let expiresAt = 0
+    const start = performance.now()
+    vi.mocked(redis.eval).mockImplementationOnce(async () => {
+      expiresAt = performance.now() + 60_000
+      await sleep(15_000)
+      return 1
+    }).mockRejectedValue(new Error("Redis offline"))
+    let reason: unknown
+    const result = run(async (signal) => {
+      await sleep(80_001)
+      reason = signal.reason
+    }).catch((error: unknown) => error)
+
+    await vi.advanceTimersByTimeAsync(80_001)
+    expect(expiresAt - start).toBe(80_000)
+    expect(reason).toMatchObject({ code, retryable: true })
+    expect(await result).toMatchObject({ code, retryable: true })
+  })
+
+  it("rejects completion at expiry even when the renewal timer is delayed", async () => {
+    const result = run(async () => {
+      // Simulate an occupied event loop without yielding to timer callbacks.
+      vi.advanceTimersByTime(60_000)
+    })
+    await expect(result).rejects.toMatchObject({ code, retryable: true })
+  })
+})
 
 describe("RedisKnowledgeDocumentLock lease renewal resilience", () => {
   it("survives transient Redis renewal errors within the active lease window", async () => {

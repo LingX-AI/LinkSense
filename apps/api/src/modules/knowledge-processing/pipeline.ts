@@ -295,7 +295,7 @@ export class KnowledgePipelineProcessor {
           job.documentId,
           async (lockSignal) => {
             await this.assertCanContinue(job, lockSignal);
-            await this.activate(job);
+            await this.activate(job, lockSignal);
           },
           signal,
         );
@@ -901,6 +901,7 @@ export class KnowledgePipelineProcessor {
                 stage: "activating",
                 progress: 98,
               });
+              assertProcessingSignal(lockSignal);
               await this.dependencies.elasticsearch.replaceWholeDocument(
                 replacement,
               );
@@ -928,7 +929,7 @@ export class KnowledgePipelineProcessor {
               job,
               parents,
             );
-            if (wholeDocument) await this.activate(job);
+            if (wholeDocument) await this.activate(job, lockSignal);
           },
           executorSignal,
         );
@@ -966,12 +967,14 @@ export class KnowledgePipelineProcessor {
     }
   }
 
-  private async activate(job: KnowledgeProcessingJob): Promise<void> {
+  private async activate(job: KnowledgeProcessingJob, signal: AbortSignal): Promise<void> {
     // Keep the previous PG current pointer and its ES parents intact while the
     // candidate is made searchable. PG post-filtering continues to select the
     // old ready version until the final transaction switches the pointer.
+    assertProcessingSignal(signal);
     const activation = await this.dependencies.workspace.prepareActivation(job);
     const reconciliation = {
+      signal,
       knowledgeBaseId: job.knowledgeBaseId,
       documentId: job.documentId,
       activeDocumentVersionId: job.documentVersionId,
@@ -984,6 +987,7 @@ export class KnowledgePipelineProcessor {
       ...reconciliation,
       preserveOtherVersions: true,
     });
+    assertProcessingSignal(signal);
     await this.dependencies.workspace.finalizeActivation(job);
     // Once PG has atomically switched the ready pointer, stale ES versions are
     // harmless under the mandatory PG post-filter and can be reconciled
@@ -999,10 +1003,7 @@ export class KnowledgePipelineProcessor {
     signal?: AbortSignal,
     allowCompleted = false,
   ): Promise<void> {
-    if (signal?.aborted) {
-      if (isKnowledgeProcessingError(signal.reason)) throw signal.reason;
-      throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
-    }
+    assertProcessingSignal(signal);
     if (await this.dependencies.state.isCancellationRequested(job)) {
       throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
     }
@@ -1012,7 +1013,14 @@ export class KnowledgePipelineProcessor {
     ) {
       throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
     }
+    assertProcessingSignal(signal);
   }
+}
+
+function assertProcessingSignal(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (isKnowledgeProcessingError(signal.reason)) throw signal.reason;
+  throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
 }
 
 type StageQueue = Queue<KnowledgeProcessingJob, void, KnowledgeProcessingStage>;
@@ -1079,44 +1087,17 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
       throw new Error("invalid knowledge indexing lease configuration");
     }
     const token = randomUUID();
-    const slotKey = await this.acquireSlot(
-      token,
-      leaseMs,
-      pollMs,
-      input.signal,
-    );
-    const stop = new AbortController();
-    const lost = new AbortController();
-    const operationSignal = input.signal
-      ? AbortSignal.any([input.signal, lost.signal])
-      : lost.signal;
-    const renewal = this.renewSlot({
-      slotKey,
+    const slot = await this.acquireSlot(token, leaseMs, pollMs, input.signal);
+    return runWithRedisLease({
+      ...slot,
+      redis: this.redis,
       token,
       leaseMs,
       renewalMs,
-      stopSignal: stop.signal,
-      lost,
+      operation: input.operation,
+      signal: input.signal,
+      lostError: indexingUnavailable,
     });
-    try {
-      const result = await input.operation(operationSignal);
-      if (lost.signal.aborted) throw indexingUnavailable();
-      if (input.signal?.aborted) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
-      }
-      return result;
-    } catch (error) {
-      if (lost.signal.aborted && !input.signal?.aborted) {
-        throw indexingUnavailable();
-      }
-      throw error;
-    } finally {
-      stop.abort();
-      await renewal;
-      await this.redis
-        .eval(releaseDocumentLockScript, 1, slotKey, token)
-        .catch(() => undefined);
-    }
   }
 
   close(): Promise<void> {
@@ -1128,20 +1109,21 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
     leaseMs: number,
     pollMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ key: string; expiresAt: number }> {
     for (;;) {
       if (signal?.aborted) {
         throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
       }
       for (let slot = 0; slot < this.maximumConcurrency; slot += 1) {
         const key = `${this.keyPrefix}:${slot}`;
+        const expiresAt = performance.now() + leaseMs;
         let acquired: "OK" | null;
         try {
           acquired = await this.redis.set(key, token, "PX", leaseMs, "NX");
         } catch (error) {
           throw indexingUnavailable(error);
         }
-        if (acquired === "OK") return key;
+        if (acquired === "OK") return { key, expiresAt };
       }
       try {
         await delayWithCancellation(pollMs, signal);
@@ -1154,32 +1136,6 @@ export class RedisKnowledgeIndexingExecutor implements KnowledgeIndexingExecutor
         throw error;
       }
     }
-  }
-
-  private async renewSlot(input: {
-    slotKey: string;
-    token: string;
-    leaseMs: number;
-    renewalMs: number;
-    stopSignal: AbortSignal;
-    lost: AbortController;
-  }): Promise<void> {
-    await runLeaseRenewalLoop({
-      leaseMs: input.leaseMs,
-      renewalMs: input.renewalMs,
-      stopSignal: input.stopSignal,
-      renew: async () =>
-        this.redis.eval(
-          renewDocumentLockScript,
-          1,
-          input.slotKey,
-          input.token,
-          String(input.leaseMs),
-        ),
-      onLost: (cause) => {
-        input.lost.abort(indexingUnavailable(cause));
-      },
-    });
   }
 }
 
@@ -1234,6 +1190,7 @@ export class RedisKnowledgeDocumentLock implements KnowledgeDocumentLock {
       throw new Error("invalid document lock lease configuration");
     }
 
+    const expiresAt = performance.now() + leaseMs;
     let acquired: "OK" | null;
     try {
       acquired = await this.redis.set(key, token, "PX", leaseMs, "NX");
@@ -1249,80 +1206,21 @@ export class RedisKnowledgeDocumentLock implements KnowledgeDocumentLock {
       });
     }
 
-    const renewalController = new AbortController();
-    const lockLostController = new AbortController();
-    const operationSignal = signal
-      ? AbortSignal.any([signal, lockLostController.signal])
-      : lockLostController.signal;
-    const renewal = this.renewLease({
+    return runWithRedisLease({
       key,
+      redis: this.redis,
       token,
       leaseMs,
       renewalMs,
-      stopSignal: renewalController.signal,
-      lockLostController,
+      expiresAt,
+      operation,
+      signal,
+      lostError: documentLockLostError,
     });
-
-    try {
-      const result = await operation(operationSignal);
-      if (lockLostController.signal.aborted) {
-        throw documentLockLostError();
-      }
-      if (signal?.aborted) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED");
-      }
-      return result;
-    } catch (error) {
-      if (lockLostController.signal.aborted && !signal?.aborted) {
-        // Our own lease was lost: surface a retryable lock conflict rather than
-        // a downstream abort side effect or a false user-cancellation signal.
-        throw documentLockLostError();
-      }
-      if (signal?.aborted && !isKnowledgeProcessingError(error)) {
-        throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED", {
-          cause: error,
-        });
-      }
-      throw error;
-    } finally {
-      renewalController.abort();
-      await renewal;
-      try {
-        await this.redis.eval(releaseDocumentLockScript, 1, key, token);
-      } catch {
-        // The lease expires by itself; never mask the processing outcome.
-      }
-    }
   }
 
   close(): Promise<void> {
     return this.redis.quit().then(() => undefined);
-  }
-
-  private async renewLease(input: {
-    key: string;
-    token: string;
-    leaseMs: number;
-    renewalMs: number;
-    stopSignal: AbortSignal;
-    lockLostController: AbortController;
-  }): Promise<void> {
-    await runLeaseRenewalLoop({
-      leaseMs: input.leaseMs,
-      renewalMs: input.renewalMs,
-      stopSignal: input.stopSignal,
-      renew: async () =>
-        this.redis.eval(
-          renewDocumentLockScript,
-          1,
-          input.key,
-          input.token,
-          String(input.leaseMs),
-        ),
-      onLost: (cause) => {
-        input.lockLostController.abort(documentLockLostError(cause));
-      },
-    });
   }
 }
 
@@ -1937,62 +1835,101 @@ function normalizeQueueProcessingFailure(
   );
 }
 
-async function runLeaseRenewalLoop(input: {
+type RedisLease = {
+  redis: Redis;
+  key: string;
+  token: string;
   leaseMs: number;
   renewalMs: number;
-  stopSignal: AbortSignal;
-  renew: () => Promise<unknown>;
-  onLost: (cause?: unknown) => void;
-}): Promise<void> {
-  let leaseExpiresAt = Date.now() + input.leaseMs;
-  let delayMs = input.renewalMs;
-  for (;;) {
-    try {
-      await abortableDelay(delayMs, input.stopSignal);
-    } catch {
+  expiresAt: number;
+  lostError: (cause?: unknown) => KnowledgeProcessingError;
+};
+
+async function runWithRedisLease<T>(lease: RedisLease & {
+  operation: (signal: AbortSignal) => Promise<T>;
+  signal: AbortSignal | undefined;
+}): Promise<T> {
+  const stop = new AbortController();
+  const lost = new AbortController();
+  const signal = lease.signal
+    ? AbortSignal.any([lease.signal, lost.signal])
+    : lost.signal;
+  const renewal = runLeaseRenewalLoop(lease, stop.signal, lost);
+  const assertCurrent = () => {
+    assertProcessingSignal(signal);
+    // A delayed timer may not have signalled expiry before work starts or returns.
+    if (performance.now() >= lease.expiresAt) throw lease.lostError();
+  };
+  try {
+    assertCurrent();
+    const result = await lease.operation(signal);
+    assertCurrent();
+    return result;
+  } catch (error) {
+    assertCurrent();
+    throw error;
+  } finally {
+    stop.abort();
+    await renewal;
+    await lease.redis
+      .eval(releaseDocumentLockScript, 1, lease.key, lease.token)
+      .catch(() => undefined);
+  }
+}
+
+async function runLeaseRenewalLoop(
+  lease: RedisLease,
+  stopSignal: AbortSignal,
+  lost: AbortController,
+): Promise<void> {
+  const { leaseMs, renewalMs } = lease;
+  // Redis starts the TTL before we receive the reply. Count from the send
+  // time of SET or PEXPIRE, even when Redis takes a long time to respond.
+  let renewAt = lease.expiresAt - leaseMs + renewalMs;
+  while (!stopSignal.aborted) {
+    const delayMs = Math.min(renewAt, lease.expiresAt) - performance.now();
+    if (delayMs > 0) {
+      try {
+        await abortableDelay(delayMs, stopSignal);
+      } catch {
+        return;
+      }
+    }
+    if (stopSignal.aborted) return;
+    const sentAt = performance.now();
+    const remainingMs = lease.expiresAt - sentAt;
+    if (remainingMs <= 0) {
+      lost.abort(lease.lostError());
       return;
     }
-    if (input.stopSignal.aborted) return;
-    const remainingBeforeCommandMs = leaseExpiresAt - Date.now();
-    if (remainingBeforeCommandMs <= 0) {
-      // Local lease deadline already passed; do not issue a late renewal.
-      input.onLost();
-      return;
-    }
-    const commandTimeoutMs = Math.max(
-      50,
-      Math.min(input.renewalMs, Math.floor(input.leaseMs / 3), remainingBeforeCommandMs),
-    );
     let renewed: unknown;
     try {
       renewed = await runBoundedLeaseCommand(
-        input.renew(),
-        commandTimeoutMs,
-        input.stopSignal,
+        lease.redis.eval(renewDocumentLockScript, 1, lease.key, lease.token, String(leaseMs)),
+        Math.min(renewalMs, Math.floor(leaseMs / 3), remainingMs),
+        stopSignal,
       );
     } catch (error) {
-      if (input.stopSignal.aborted) return;
-      const remainingMs = leaseExpiresAt - Date.now();
-      if (remainingMs <= 0) {
-        input.onLost(error);
+      if (stopSignal.aborted) return;
+      const now = performance.now();
+      const remaining = lease.expiresAt - now;
+      if (remaining <= 0) {
+        lost.abort(lease.lostError(error));
         return;
       }
-      // Transient Redis transport/timeout errors get several retries inside the
-      // remaining lease TTL instead of aborting a healthy lease on first error.
-      delayMs = Math.max(
+      renewAt = now + Math.max(
         50,
-        Math.min(Math.floor(input.renewalMs / 2), Math.floor(remainingMs / 4)),
+        Math.min(Math.floor(renewalMs / 2), Math.floor(remaining / 4)),
       );
       continue;
     }
-    if (input.stopSignal.aborted) return;
-    if (Number(renewed) !== 1) {
-      // Redis explicitly reported missing key or token mismatch.
-      input.onLost();
+    if (stopSignal.aborted) return;
+    if (Number(renewed) !== 1 || performance.now() >= lease.expiresAt) {
+      lost.abort(lease.lostError());
       return;
     }
-    leaseExpiresAt = Date.now() + input.leaseMs;
-    delayMs = input.renewalMs;
+    lease.expiresAt = sentAt + leaseMs;
+    renewAt = sentAt + renewalMs;
   }
 }
 
