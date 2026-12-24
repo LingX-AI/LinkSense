@@ -281,7 +281,17 @@ services, runs readiness checks, and prints the real address and initialization
 credential. Direct the user to that private output instead of copying the
 credential into a public report. Verify `linksense status` and `linksense doctor`.
 If support needs the host environment, run `linksense diagnose`; add `--logs`
-only when sharing recent service logs is authorized.
+only when sharing recent service logs is authorized. For interrupted Full
+installs, `diagnose` also prints the allowlisted `install-failure.env` fields:
+`FAILED_STAGE`, `ELAPSED_SECONDS`, `EXIT_CODE`, and (for Full release probe
+failures) `FAILED_REASON_CODE` (a non-sensitive stage/error category such as
+`KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE`). Stage 6 runs the Full capability
+probe, which loads and warms Docling OCR and chunker models on first run; on
+hosts near memory limits this warm-up can take several minutes and swap
+heavily. The probe retries transient status-poll timeouts within its overall
+budget rather than failing on a single slow HTTP request. Prefer a host with
+about 24 GiB of memory (the 10 GiB preflight floor only covers minimum startup
+capacity), and allow extra time for first-run warm-up on smaller hosts.
 On macOS, add `$HOME/.local/bin` to the current PATH if necessary to locate
 `linksense`. Remove only the temporary files this setup created when finished.
 

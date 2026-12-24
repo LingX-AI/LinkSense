@@ -24,7 +24,7 @@ import {
   parseHybridChunkResponse,
   requiredHybridMultipartFields,
 } from "./docling-hybrid.js"
-import { KnowledgeProcessingError } from "./errors.js"
+import { isKnowledgeProcessingError, KnowledgeProcessingError } from "./errors.js"
 import { DOCLING_HYBRID_PROBE_TIMEOUT_MS, doclingRuntimeVersions } from "./config.js"
 
 const failureCategorySchema = z.enum([
@@ -401,6 +401,7 @@ export class DoclingServeClient {
     continueCheck?: () => Promise<boolean>
   }): Promise<DoclingTaskStatus> {
     const pollInterval = this.config.pollIntervalMs ?? 2_000
+    let consecutivePollFailures = 0
     for (;;) {
       if (input.signal?.aborted) {
         throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
@@ -414,7 +415,27 @@ export class DoclingServeClient {
           { retryable: true },
         )
       }
-      const status = await this.poll(input.taskId, input.signal)
+      let status: DoclingTaskStatus
+      try {
+        status = await this.poll(input.taskId, input.signal)
+      } catch (error) {
+        if (input.signal?.aborted) {
+          throw new KnowledgeProcessingError("KNOWLEDGE_PROCESSING_CANCELLED")
+        }
+        if (!isRetryableDoclingPollError(error)) throw error
+        consecutivePollFailures += 1
+        const remainingMs = input.deadlineEpochMs - Date.now()
+        if (remainingMs <= 0) throw error
+        // Retry idempotent status polls with bounded backoff, capped by the overall deadline.
+        const backoffMs = Math.min(
+          pollInterval * (consecutivePollFailures + 1),
+          5_000,
+          remainingMs,
+        )
+        await abortableDelay(backoffMs, input.signal)
+        continue
+      }
+      consecutivePollFailures = 0
       if (status.task_status === "success") return status
       if (
         status.task_status === "failure" ||
@@ -1063,6 +1084,19 @@ async function abortableDelay(milliseconds: number, signal?: AbortSignal): Promi
     }
     throw error
   }
+}
+
+function isRetryableDoclingPollError(error: unknown): boolean {
+  if (isKnowledgeProcessingError(error)) {
+    return (
+      error.code === "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE" &&
+      error.retryable
+    )
+  }
+  return (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  )
 }
 
 function toFetchBody(stream: Readable): BodyInit {

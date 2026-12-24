@@ -390,3 +390,139 @@ function openApiFixture() {
     },
   }
 }
+
+describe("Docling Serve waitForSuccess polling resilience", () => {
+  const statusResponse = (status: string) =>
+    Response.json({
+      task_id: "task-1",
+      task_type: "convert",
+      task_status: status,
+    })
+
+  it("retries transient poll timeouts and 5xx responses until the task succeeds", async () => {
+    let calls = 0
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) throw new DOMException("The operation timed out.", "TimeoutError")
+      if (calls === 2) {
+        return Response.json({ detail: "bad gateway" }, { status: 503 })
+      }
+      if (calls === 3) return statusResponse("started")
+      return statusResponse("success")
+    })
+    const client = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 10 },
+      fetcher,
+    )
+
+    await expect(
+      client.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 5_000,
+      }),
+    ).resolves.toMatchObject({ task_status: "success" })
+    expect(calls).toBe(4)
+  })
+
+  it("does not retry authentication failures or missing tasks", async () => {
+    const authFetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({ detail: "Unauthorized" }, { status: 401 }),
+    )
+    const authClient = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 10 },
+      authFetcher,
+    )
+    await expect(
+      authClient.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 5_000,
+      }),
+    ).rejects.toMatchObject({
+      code: "KNOWLEDGE_EXTERNAL_SERVICE_AUTHENTICATION_FAILED",
+    })
+    expect(authFetcher).toHaveBeenCalledTimes(1)
+
+    const missingFetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({ detail: "Task not found." }, { status: 404 }),
+    )
+    const missingClient = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 10 },
+      missingFetcher,
+    )
+    await expect(
+      missingClient.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 5_000,
+      }),
+    ).rejects.toMatchObject({
+      code: "KNOWLEDGE_DOCLING_TASK_NOT_FOUND",
+    })
+    expect(missingFetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it("maps caller cancellation during a failing poll to PROCESSING_CANCELLED without retrying", async () => {
+    const controller = new AbortController()
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      controller.abort()
+      const signal = init?.signal
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("Aborted", "AbortError")
+      }
+      throw new DOMException("The operation timed out.", "TimeoutError")
+    })
+    const client = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 20 },
+      fetcher,
+    )
+
+    await expect(
+      client.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: Date.now() + 5_000,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ code: "KNOWLEDGE_PROCESSING_CANCELLED" })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it("bounds transient poll retries by the overall deadline and stops promptly on abort during backoff", async () => {
+    const timeoutFetcher = vi.fn<typeof fetch>().mockRejectedValue(
+      new DOMException("The operation timed out.", "TimeoutError"),
+    )
+    const client = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 30 },
+      timeoutFetcher,
+    )
+    const startedAt = Date.now()
+    await expect(
+      client.waitForSuccess({
+        taskId: "task-1",
+        deadlineEpochMs: startedAt + 200,
+      }),
+    ).rejects.toMatchObject({
+      code: "KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE",
+      retryable: true,
+    })
+    expect(Date.now() - startedAt).toBeLessThan(1_500)
+    expect(timeoutFetcher.mock.calls.length).toBeGreaterThanOrEqual(2)
+
+    const abortController = new AbortController()
+    const alwaysTimeout = vi.fn<typeof fetch>().mockRejectedValue(
+      new DOMException("The operation timed out.", "TimeoutError"),
+    )
+    const backoffClient = new DoclingServeClient(
+      { ...baseConfig, pollIntervalMs: 2_000 },
+      alwaysTimeout,
+    )
+    const pending = backoffClient.waitForSuccess({
+      taskId: "task-1",
+      deadlineEpochMs: Date.now() + 30_000,
+      signal: abortController.signal,
+    })
+    setTimeout(() => abortController.abort(), 50)
+    await expect(pending).rejects.toMatchObject({
+      code: "KNOWLEDGE_PROCESSING_CANCELLED",
+    })
+    expect(alwaysTimeout).toHaveBeenCalledTimes(1)
+  })
+})
