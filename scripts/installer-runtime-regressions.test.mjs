@@ -1475,28 +1475,40 @@ run_full_release_probe
   assert.match(spoof.stderr, /stage=unknown, code=PROBE_OCR_TEXT_MISMATCH/u)
   assert.doesNotMatch(spoof.stderr, /bogus_stage/u)
 
-  const diagnoseScript = `
-set -eu
-${shellFunction("diagnose_install")}
-host_text() { :; }
-verify_private_file() { :; }
-validate_install_dir() { :; }
-read_install_checkpoint() { STATE_EDITION=full; STATE_RELEASE_VERSION=v0.0.0; :; }
-fail() { exit 1; }
-INSTALL_DIR="$1/install"
-diagnose_install
-`
-  const diagnose = spawnSync("sh", ["-c", diagnoseScript, "sh", root], {
-    encoding: "utf8",
+  const installDir = path.dirname(recordPath)
+  writeFileSync(path.join(installDir, "install.pending"), [
+    "STATE_FORMAT=2", "STATE_EDITION=full", "STATE_PLATFORM=linux-amd64",
+    "STATE_RELEASE_VERSION=v0.3.16", `STATE_MANIFEST_SHA256=${"f".repeat(64)}`,
+    "STATE_STARTED_AT=2026-12-14T00:00:00Z", "",
+  ].join("\n"), { mode: 0o600 })
+  writeFileSync(path.join(root, "uname"), `#!/bin/sh
+case "$1" in -s) echo ${process.getuid() === 0 ? "Linux" : "Darwin"} ;; -m) echo x86_64 ;; esac
+`, { mode: 0o700 })
+  const diagnose = () => spawnSync("sh", [path.join(releaseDir, "linksense-installer.sh"), "--diagnose"], {
+    encoding: "utf8", timeout: 10_000,
+    env: {
+      PATH: root + ":/usr/bin:/bin", HOME: root, LINKSENSE_INSTALL_ACTION: "install",
+      LINKSENSE_INSTALL_EDITION: "full", LINKSENSE_INSTALL_DIR: installDir,
+    },
   })
-  assert.equal(diagnose.status, 0, diagnose.stderr)
-  assert.match(diagnose.stdout, /FAILED_REASON_CODE=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE/u)
+  const current = diagnose()
+  assert.equal(current.status, 0, current.stderr)
+  assert.match(current.stdout, /FAILED_REASON_CODE=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE/u)
+
+  const legacyRecord = "FAILED_STAGE=6\nELAPSED_SECONDS=30\nEXIT_CODE=1\n"
+  writeFileSync(recordPath, legacyRecord)
+  const legacy = diagnose()
+  assert.equal(legacy.status, 0, legacy.stderr)
+  assert.ok(legacy.stdout.includes(legacyRecord))
+  assert.doesNotMatch(legacy.stdout, /FAILED_REASON_CODE/u)
 
   writeFileSync(recordPath, "FAILED_STAGE=synthetic\nFAILED_REASON_CODE=bad;id\nFAILED_REASON_CODE=lower_case\n")
-  const tampered = spawnSync("sh", ["-c", diagnoseScript, "sh", root], {
-    encoding: "utf8",
-  })
+  const tampered = diagnose()
+  assert.equal(tampered.status, 0, tampered.stderr)
   assert.doesNotMatch(tampered.stdout + tampered.stderr, /synthetic|bad;id|lower_case/u)
+
+  const guide = readFileSync(new URL("../Install.md", import.meta.url), "utf8")
+  assert.ok(guide.includes('sh "$setup_dir/install-full.sh" --diagnose'))
 })
 
 test("Full probe warm-up hint is localized in all six supported locales", () => {
