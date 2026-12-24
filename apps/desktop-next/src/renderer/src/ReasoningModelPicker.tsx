@@ -50,13 +50,14 @@ function shortcutIndex(event: KeyboardEvent) {
     ? Number(event.key) - 1 : -1
 }
 
-function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose }: {
+function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose, boundary }: {
   choices: Effort[]
   effort?: string
   level?: string
   defaultEffort?: string
   disabled: boolean
   onChoose: (choice: Effort) => void
+  boundary?: HTMLElement
 }) {
   const { t } = useTranslation()
   const label = t('chat.model.effort')
@@ -75,7 +76,7 @@ function EffortMenu({ choices, effort, level, defaultEffort, disabled, onChoose 
       </Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Positioner side="right" align="start" sideOffset={5} collisionPadding={10}
-          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }} className="menu-position">
+          collisionBoundary={boundary} collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }} className="menu-position">
           <Dropdown.Popup aria-label={label} className="popover mp-effort-menu w-[min(224px,var(--available-width))] p-[5px] rounded-xl overflow-auto" data-browser-occluder="" onKeyDown={event => {
             const choice = choices[shortcutIndex(event)]
             if (!disabled && choice) {
@@ -116,6 +117,8 @@ export function ReasoningModelPicker({
     () => new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
     [i18n.language],
   )
+  const root = useRef<HTMLDivElement>(null)
+  const boundary = root.current?.closest<HTMLElement>('.chat-workspace') ?? undefined
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const popup = useRef<HTMLDivElement>(null)
@@ -160,7 +163,7 @@ export function ReasoningModelPicker({
     if (choice.value !== selected) onSelect(choice.value)
   }
   return (
-    <div className="menu model-picker flex justify-end max-w-[min(264px,100%)]">
+    <div ref={root} className="menu model-picker flex justify-end max-w-[min(264px,100%)]">
       <Popover.Root open={open} onOpenChange={toggle} onOpenChangeComplete={shown => {
         if (shown) active.current?.scrollIntoView({ block: 'nearest' })
       }}>
@@ -181,6 +184,7 @@ export function ReasoningModelPicker({
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="top" align="end" sideOffset={8} collisionPadding={10}
+            collisionBoundary={boundary}
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             className="menu-position">
             <Popover.Popup className="popover mp flex flex-col w-[min(264px,var(--available-width))] p-[5px] rounded-xl [&>:not(.mp-model-list)]:shrink-0" data-browser-occluder="" ref={popup} initialFocus={type => type === 'touch' ? popup.current :
@@ -242,7 +246,7 @@ export function ReasoningModelPicker({
               {canChooseEffort && <>
                 <div className={MP_SEPARATOR_CLASS} />
                 <EffortMenu choices={efforts} effort={effort} level={level} defaultEffort={defaultEffort}
-                  disabled={disabled} onChoose={choice => {
+                  boundary={boundary} disabled={disabled} onChoose={choice => {
                     if (disabled) return
                     toggle(false)
                     if (choice.value !== effort) choice.select()
