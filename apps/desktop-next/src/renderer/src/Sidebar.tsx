@@ -1018,7 +1018,7 @@ export function Sidebar({
 
   return (
     <aside
-      className={`sidebar relative w-[var(--sidebar)] flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))] ${open ? '' : ' collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
+      className={`sidebar relative flex-none overflow-hidden bg-[color-mix(in_srgb,var(--ls-sidebar)_97%,var(--ls-text))] ${open ? 'w-[var(--sidebar)]' : 'collapsed w-0'}${resizing ? ' resizing transition-none' : ''}`}
       aria-hidden={!open}
       data-ls-palette="web"
       style={{ '--sidebar': `${sidebarWidth}px` } as CSSProperties}

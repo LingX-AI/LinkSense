@@ -68,12 +68,17 @@ try {
     assert.equal(await center(title), centerY, 'Expanded title aligns with the traffic lights')
     await collapse.click()
     await page.locator('.sidebar.collapsed').waitFor()
+    // The collapsed class alone is not enough: a width utility that wins the
+    // cascade keeps the sidebar visible at full width.
+    await page.waitForFunction(() => Math.round(document.querySelector('.sidebar')?.getBoundingClientRect().width ?? -1) === 0)
     assert.equal(await page.locator('.sidebar-titlebar .titlebar-navigation').count(), 0)
     assert.equal(await page.locator('.main-titlebar:visible .titlebar-navigation').count(), 1)
     assert.equal(await viewSelector.count(), 0)
     assert.equal(await center(expand.locator('svg')), centerY, 'Collapsed toggle aligns with the traffic lights')
     assert.equal(await center(title), centerY, 'Collapsed title aligns with the traffic lights')
     await expand.click()
+    await page.locator('.sidebar:not(.collapsed)').waitFor()
+    await page.waitForFunction(() => (document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0) > 0)
     assert.equal(await page.locator('.main-titlebar:visible .titlebar-navigation').count(), 0)
     assert.equal(await page.locator('.sidebar-titlebar .titlebar-navigation').count(), 1)
   }
