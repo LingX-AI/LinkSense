@@ -168,9 +168,10 @@ export function useComposerCommands({
     }
   }, [input, text])
 
+  const rowKeys = rows.map(row => row.key).join('\0')
   useLayoutEffect(() => {
     selectedRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeIndex, rows])
+  }, [activeName, rowKeys])
 
   function close() {
     setQueryDraft(null)
@@ -336,19 +337,21 @@ export function useComposerCommands({
                 {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
               </div>}
             </div>
-            <AnimatePresence initial={false} mode="wait">
-              {preview && <motion.div className="relative min-w-0 min-h-0" key={commandName(preview)}
-                initial={{ opacity: 0, x: 4 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -3 }}
-                transition={motionTransition.fast}>
-                <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
-                  <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
-                  {preview.description && <p>{preview.description}</p>}
-                  {preview.input?.hint && <code>{preview.input.hint}</code>}
-                </div>
-              </motion.div>}
-            </AnimatePresence>
+            <div className="relative min-w-0 min-h-0">
+              <AnimatePresence initial={false} mode="wait">
+                {preview && <motion.div className="absolute inset-0 min-w-0 min-h-0" key={commandName(preview)}
+                  initial={{ opacity: 0, x: 4 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -3 }}
+                  transition={motionTransition.fast}>
+                  <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
+                    <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
+                    {preview.description && <p>{preview.description}</p>}
+                    {preview.input?.hint && <code>{preview.input.hint}</code>}
+                  </div>
+                </motion.div>}
+              </AnimatePresence>
+            </div>
           </div>
       </PopoverContent>
     </Popover>

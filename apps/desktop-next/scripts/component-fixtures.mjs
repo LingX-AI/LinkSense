@@ -46,6 +46,7 @@ try {
     root,
     base: './',
     plugins: [tailwindcss()],
+    resolve: { alias: { '@': join(import.meta.dirname, '..', 'src', 'renderer', 'src') } },
     build: {
       outDir: directory,
       minify: false,
