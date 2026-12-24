@@ -35,6 +35,14 @@ test('known model and compaction codes keep their existing reasons', () => {
   assert.equal(diagnoseFailure('CONTEXT_COMPACTION_UNAVAILABLE').recovery, 'retry')
 })
 
+test('rate limited model failures point at switching models', () => {
+  assert.deepEqual(diagnoseFailure('MODEL_PROVIDER_RATE_LIMITED'), {
+    key: 'models.rateLimited',
+    message: 'MODEL_PROVIDER_RATE_LIMITED',
+    recovery: 'models',
+  })
+})
+
 test('unknown failures keep the raw message and offer a retry hint', () => {
   assert.deepEqual(diagnoseFailure('  Something unexpected broke  '), {
     key: null,

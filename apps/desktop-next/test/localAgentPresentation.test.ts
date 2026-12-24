@@ -37,6 +37,9 @@ test('a genuine connection failure identifies a recovery action without displayi
   assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'MODEL_PROVIDER_REQUIRED')), {
     scope: 'conversation', messageKey: 'models.required', actions: ['models'],
   })
+  assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'MODEL_PROVIDER_RATE_LIMITED')), {
+    scope: 'conversation', messageKey: 'models.rateLimited', actions: ['models'],
+  })
   assert.deepEqual(agentConnectionIssue(status(codex, 'exited', 'native runtime startup timed out')), {
     scope: 'conversation', messageKey: 'settings.localProviders.connectionTimeout', actions: ['retry'],
   })

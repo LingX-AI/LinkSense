@@ -35,6 +35,7 @@ const knownFailures = new Map<string, Recovery>([
   ['MAGPIE_MODEL_MISSING', { messageKey: 'models.magpieMissing', actions: ['models'] }],
   ['MODEL_PROVIDER_INCOMPATIBLE', { messageKey: 'models.sharedIncompatible', actions: ['models'] }],
   ['MODEL_PROVIDER_MODEL_MISSING', { messageKey: 'models.sharedMissing', actions: ['models'] }],
+  ['MODEL_PROVIDER_RATE_LIMITED', { messageKey: 'models.rateLimited', actions: ['models'] }],
   ['MODEL_PROVIDER_SETTINGS_UNREADABLE', { messageKey: 'models.unreadable', actions: ['models'] }],
   ['MODEL_PROVIDER_DRAFT_ONLY', { messageKey: 'models.sharedDraftOnly', actions: ['models'] }],
   ['MODEL_PROVIDER_KEY_UNAVAILABLE', providerKeyRecovery],

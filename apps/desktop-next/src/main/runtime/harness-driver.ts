@@ -415,6 +415,10 @@ export class HarnessDriver implements NativeDriver {
       if (signal.aborted) return { stopReason: 'cancelled' }
       const detail = error instanceof Error ? error.message : ''
       if (/^(?:MODEL_PROVIDER|MAGPIE|HARNESS)_[A-Z_]+$/.test(detail)) throw error
+      // Gateways report throttling and exhausted quotas as HTTP 429 or a provider-specific phrase.
+      // Keep that recovery distinct from an opaque runtime failure so the user knows to switch models.
+      if (/\b429\b|rate[ _-]?limit|too many requests|usage limit|quota|overloaded/iu.test(detail))
+        throw new Error('MODEL_PROVIDER_RATE_LIMITED')
       throw new Error('HARNESS_TURN_FAILED')
     } finally {
       await Promise.allSettled([this.turn?.close(), mcp?.close()])

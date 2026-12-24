@@ -861,6 +861,7 @@ export const enUS = {
     sharedIncompatible: "The selected provider or its upstream protocol is unavailable.",
     sharedDraftOnly: "Start a new chat to switch model providers.",
     sharedMissing: "The provider or selected model is no longer available. Update model settings.",
+    rateLimited: "The selected model is rate limited or out of quota. Switch models or try again later.",
     apiProtocols: {
       responses: "OpenAI Responses",
       "chat-completions": "OpenAI Chat Completions",

@@ -860,6 +860,7 @@ export const zhCN: Messages = {
     sharedIncompatible: "所选供应商或其上游协议当前不可用。",
     sharedDraftOnly: "请新建对话后切换模型供应商。",
     sharedMissing: "供应商或所选模型已不可用，请在模型设置中更新。",
+    rateLimited: "当前模型触发了限流，或免费额度/配额已用完。请切换模型，或稍后重试。",
     apiProtocols: {
       responses: "OpenAI Responses",
       "chat-completions": "OpenAI Chat Completions",

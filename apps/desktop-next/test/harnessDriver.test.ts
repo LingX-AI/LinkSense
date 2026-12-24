@@ -992,3 +992,37 @@ test('a pending writable approval stays manual when read-only is chosen for the 
     await f.cleanup()
   }
 })
+
+test('separates upstream rate limits from opaque turn failures', async () => {
+  const f = await fixture()
+  const failing = (message: string) => f.make(async () => ({
+    async stream() {
+      throw new Error(message)
+    },
+    async exportCheckpoint() {
+      return { fixture: true }
+    },
+    async close() {},
+  }))
+  try {
+    // Claude Code retries a 429 with backoff, then rejects with the gateway's Anthropic error text.
+    const limited = failing('API Error: Request rejected (429) · OpenCode Go: Free usage limit reached. '
+      + 'Free models work in OpenCode; subscribe to OpenCode Go to keep going (reset after 15m40s)')
+    await limited.open(f)
+    await assert.rejects(limited.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+
+    const throttled = failing('Too Many Requests: rate limit exceeded')
+    await throttled.open(f)
+    await assert.rejects(throttled.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+
+    const quota = failing('insufficient_quota: quota exceeded')
+    await quota.open(f)
+    await assert.rejects(quota.prompt(input), { message: 'MODEL_PROVIDER_RATE_LIMITED' })
+
+    const generic = failing('socket hang up')
+    await generic.open(f)
+    await assert.rejects(generic.prompt(input), { message: 'HARNESS_TURN_FAILED' })
+  } finally {
+    await f.cleanup()
+  }
+})
