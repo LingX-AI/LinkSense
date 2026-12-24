@@ -27,11 +27,16 @@ function commandInput(input: unknown): { command: string; title: string } | null
   return { command, title }
 }
 
+function normalizeLocalUrl(url: string): string {
+  return url.replace(/^(https?:\/\/)\[::1\](?=[:/]|$)/iu, '$1localhost')
+}
+
 function localUrl(value: string): string | undefined {
-  const match = value.replace(ansiCsiPattern, '').match(localUrlPattern)?.[0]
+  const matches = [...value.replace(ansiCsiPattern, '').matchAll(new RegExp(localUrlPattern.source, 'giu'))]
+    .map(match => match[0].replace(/[.,;:)\]}]+$/u, ''))
+  const match = matches.find(candidate => !/\[::1\]/iu.test(candidate)) ?? matches[0]
   if (!match) return undefined
-  const trimmed = match.replace(/[.,;:)\]}]+$/u, '')
-  return /^https?:\/\//iu.test(trimmed) ? trimmed : `http://${trimmed}`
+  return normalizeLocalUrl(/^https?:\/\//iu.test(match) ? match : `http://${match}`)
 }
 
 export function devServerStatusKey(status: DevServerStatus): 'running' | 'stopped' | 'failed' {
@@ -74,7 +79,7 @@ export function parseDevServerPart(value: unknown): DevServerPartData | null {
     title: record.title,
     command: record.command,
     status: record.status as DevServerStatus,
-    ...(typeof record.url === 'string' ? { url: record.url } : {}),
+    ...(typeof record.url === 'string' ? { url: normalizeLocalUrl(record.url) } : {}),
     ...(typeof record.logs === 'string' ? { logs: record.logs } : {}),
   }
 }

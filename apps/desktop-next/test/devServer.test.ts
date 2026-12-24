@@ -37,6 +37,34 @@ test('strips terminal color codes before extracting a development server URL', (
   assert.equal(part?.logs, 'Local: http://localhost:5173/')
 })
 
+test('prefers localhost and normalizes IPv6 loopback URLs for the server card', () => {
+  const preferred = devServerToolData(
+    { command: 'pnpm dev' },
+    'Listening on http://[::1]:5173/ and http://localhost:5173/',
+    'tool-ipv6-pair',
+    'running',
+  )
+  assert.equal(preferred?.url, 'http://localhost:5173/')
+  const normalized = devServerToolData(
+    { command: 'pnpm dev' },
+    'Local: http://[::1]:5173/',
+    'tool-ipv6',
+    'running',
+  )
+  assert.equal(normalized?.url, 'http://localhost:5173/')
+  const bare = devServerToolData(
+    { command: 'pnpm dev' },
+    'Local: [::1]:5173',
+    'tool-ipv6-bare',
+    'running',
+  )
+  assert.equal(bare?.url, 'http://localhost:5173')
+  assert.equal(parseDevServerPart({
+    schema_version: 1, id: 'stored-ipv6', title: 'Stored', command: 'pnpm dev', status: 'stopped',
+    url: 'http://[::1]:5173',
+  })?.url, 'http://localhost:5173')
+})
+
 test('keeps a server card for a headless development command without inventing a URL', () => {
   const part = devServerToolData({ command: 'python -m http.server 9000' }, 'Serving files', 'tool-2', 'completed')
   assert.equal(part?.url, undefined)
