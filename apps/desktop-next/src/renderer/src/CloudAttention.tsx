@@ -155,7 +155,7 @@ function QuestionInputCard({
           <h2 id={titleId}>{t('cloudAttention.question.title')}</h2>
         </div>
         <span className={ATTENTION_STATUS_CLASS} role="status">
-          {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
+          {submitting ? <span className="shimmer">{t('cloudAttention.submitting')}</span> : t('cloudAttention.waiting')}
         </span>
       </div>
       <div className="cloud-question-list grid gap-2.5 [&_fieldset]:min-w-0 [&_fieldset]:grid [&_fieldset]:gap-[9px] [&_fieldset]:m-0 [&_fieldset]:p-0 [&_fieldset]:border-0 [&_legend]:p-0 [&_legend]:text-ink [&_legend]:text-[13px] [&_legend]:font-[550] [&_legend]:leading-[1.45]">
@@ -230,7 +230,7 @@ function QuestionInputCard({
         </Button>
         <Button bare type="submit" className={PRIMARY_CLASS} disabled={disabled || !complete}>
           {submitting
-            ? t('cloudAttention.submitting')
+            ? <span className="shimmer">{t('cloudAttention.submitting')}</span>
             : t('cloudAttention.question.submit')}
         </Button>
       </div>
@@ -305,7 +305,7 @@ function StructuredInputCard({
           <h2 id={titleId}>{request.message}</h2>
         </div>
         <span className={ATTENTION_STATUS_CLASS} role="status">
-          {t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
+          {submitting ? <span className="shimmer">{t('cloudAttention.submitting')}</span> : t('cloudAttention.waiting')}
         </span>
       </div>
       <div className="cloud-form-grid grid gap-2.5">
@@ -476,7 +476,7 @@ function StructuredInputCard({
         </Button>
         <Button bare type="submit" className={PRIMARY_CLASS} disabled={disabled}>
           {submitting
-            ? t('cloudAttention.submitting')
+            ? <span className="shimmer">{t('cloudAttention.submitting')}</span>
             : approval.kind === 'approval'
               ? t('cloudAttention.form.submitDecision')
               : t('cloudAttention.form.submit')}
@@ -539,13 +539,13 @@ export function CloudPlanReviewCard({
           </h2>
         </div>
         <span className={ATTENTION_STATUS_CLASS} role="status">
-          {review.status === 'preparing'
-            ? t('cloudAttention.plan.preparing')
-            : t(submitting ? 'cloudAttention.submitting' : 'cloudAttention.waiting')}
+          {review.status === 'preparing' || submitting
+            ? <span className="shimmer">{t(review.status === 'preparing' ? 'cloudAttention.plan.preparing' : 'cloudAttention.submitting')}</span>
+            : t('cloudAttention.waiting')}
         </span>
       </div>
       {planText && (
-        <div className="cloud-plan-excerpt max-h-[170px] overflow-auto py-2.5 px-[11px] border border-edge rounded-[10px] bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] text-muted text-[11.5px] leading-normal whitespace-pre-wrap select-text" role="region" aria-label={t('cloudAttention.plan.title')} tabIndex={0}>
+        <div className="cloud-plan-excerpt scroll-fade-y max-h-[170px] overflow-auto py-2.5 px-[11px] border border-edge rounded-[10px] bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] text-muted text-[11.5px] leading-normal whitespace-pre-wrap select-text" role="region" aria-label={t('cloudAttention.plan.title')} tabIndex={0}>
           {planText}
         </div>
       )}
@@ -596,7 +596,7 @@ export function CloudPlanReviewCard({
               onClick={() => void decide('revise')}
             >
               {action === 'revise'
-                ? t('cloudAttention.plan.sending')
+                ? <span className="shimmer">{t('cloudAttention.plan.sending')}</span>
                 : t('cloudAttention.plan.submitRevision')}
             </Button>
           </>

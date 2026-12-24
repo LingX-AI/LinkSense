@@ -42,6 +42,12 @@ The desktop client should feel like a calm, native work surface: the conversatio
 - Transitions are short (roughly 120–200 ms, ease-out) and never delay input. Animate opacity/transform rather than layout properties.
 - Honor `prefers-reduced-motion: reduce`; decorative motion is removed there, state changes remain instant and clear.
 - Streaming and background work should look steady: no layout-shifting banners or bouncing toasts. Reuse the existing subtle working indicators.
+- Use Motion (`motion/react`) through the shared presets in `src/renderer/src/lib/motion.ts` (`motionEase`, `motionTransition`, `messageEnterVariants`, `floatingControlVariants`, `cardEnterVariants`). `main.tsx` wraps the renderer in `<MotionConfig reducedMotion="user">`; do not add a second provider or bypass it with unguarded infinite animations.
+- Keep the footprint small and purposeful:
+  - **Allowed:** message entry, floating controls, decision cards, attachment chips/notices, send/stop icon swaps, drag overlays, slash-command preview crossfade, workbench active-tab indicator (`layoutId`) and tab content fade, workbench toolbar, side-chat turns, welcome greeting/actions, settings header/panels, context ring progress and disclosure groups, file-tree children, and the `scroll-fade-*` / `shimmer` utilities.
+  - **Avoid:** animating every list row or nav item, animating height/layout on large surfaces, animating streaming tokens, loops outside short indeterminate indicators, and motion that blocks or delays focus, clicks, or typing.
+- Use the official shadcn utilities already wired in `tailwind.css`: `scroll-fade-x/y` on scrollable panes (code blocks, diffs, long command/diff previews, model lists, side-chat transcript, tree/review lists) and `shimmer` only on short pending labels/running trace titles (never on a whole button surface).
+- CSS keyframes are reserved for small ambient indicators (for example `.nav-working-spinner` and `.cloud-spinner`); their `prefers-reduced-motion` handling must live next to the rule.
 
 ## Components
 

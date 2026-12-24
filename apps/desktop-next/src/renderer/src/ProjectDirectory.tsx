@@ -3,6 +3,8 @@ import { ChevronRight, FileCode2, FileText, Folder, GitBranch, RefreshCw } from 
 import { useTranslation } from 'react-i18next'
 import type { ProjectDirectory as Listing } from '../../shared/protocol'
 import { Button, IconButton } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 interface TreeProps {
   taskId: string
@@ -49,7 +51,8 @@ function ProjectTreeNode({ taskId, item, expanded, onToggle, onOpen }: TreeProps
         {item.directory && <ChevronRight size={13} aria-hidden="true" />}
       </Button>
       {item.directory && open && (
-        <div id={childrenId} className="project-tree-children">
+        <motion.div id={childrenId} className="project-tree-children"
+          initial={{ opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}>
           {listing === undefined ? <p className="project-tree-status" role="status">{t('workspace.listing')}</p>
             : listing === null ? <p className="project-tree-status" role="alert">{t('workspace.folderError')}</p>
               : listing.entries.length === 0 ? <p className="project-tree-status">{t('workspace.emptyFolder')}</p>
@@ -62,7 +65,7 @@ function ProjectTreeNode({ taskId, item, expanded, onToggle, onOpen }: TreeProps
                   </ul>
                   {listing.truncated && <p className="project-tree-status" role="status">{t('workspace.truncated')}</p>}
                 </>}
-        </div>
+        </motion.div>
       )}
     </li>
   )
@@ -96,7 +99,7 @@ export function ProjectDirectory({ taskId, root, expanded, onToggle, onOpen }: P
           <RefreshCw size={13} />
         </IconButton>
       </div>
-      <div key={`${taskId}:${revision}`} className="session-review-scroll project-tree">
+      <div key={`${taskId}:${revision}`} className="session-review-scroll project-tree scroll-fade-y">
         {listing === undefined ? <p className="project-tree-status" role="status">{t('workspace.listing')}</p>
           : listing === null ? <p className="project-tree-status" role="alert">{t('workspace.folderError')}</p>
             : <>

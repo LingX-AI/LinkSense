@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { _electron } from 'playwright'
 import { build } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
 
 async function startPreview(t) {
   const directory = await mkdtemp(join(tmpdir(), 'linksense-harness-'))
@@ -17,6 +18,8 @@ async function startPreview(t) {
   })
   await build({
     configFile: false, logLevel: 'error', root: import.meta.dirname, base: './',
+    plugins: [tailwindcss()],
+    resolve: { alias: { '@': join(import.meta.dirname, '../src/renderer/src') } },
     define: { __OPPO_SANS_LICENSE__: 'null' },
     build: {
       outDir: directory, minify: false,
@@ -446,10 +449,12 @@ test('cloud annotation retry reuses staged screenshots and removes replaced or e
   assert.deepEqual(replaced.requests[2].fileIds, [replaced.uploads[1].id])
   assert.deepEqual(replaced.removed.at(-1), { id: unchanged.uploads[0].id, scope: unchanged.uploads[0].accountScope })
   await page.locator('.browser-annotation-chip').click()
-  await page.locator('.browser-annotation-include input').uncheck()
+  await page.locator('.browser-annotation-include').click()
+  assert.equal(await page.locator('.browser-annotation-include input').isChecked(), false)
   await submit(4)
   assert.deepEqual((await read()).requests[3].fileIds, [])
-  await page.locator('.browser-annotation-include input').check()
+  await page.locator('.browser-annotation-include').click()
+  assert.equal(await page.locator('.browser-annotation-include input').isChecked(), true)
   await page.evaluate(() => {
     window.annotationsFixture.acceptNext = true
     window.annotationsFixture.blockDeletion = true
@@ -643,7 +648,8 @@ test('cloud review waits for a turn’s final changes and exports persisted hist
     }
     window.linksense.saveMarkdown = async (...value) => { window.markdownExport = value; return true }
   })
-  await page.getByRole('button', { name: 'Export Markdown', exact: true }).click()
+  await page.getByRole('button', { name: 'View options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Export Markdown', exact: true }).click()
   await page.waitForFunction(() => window.markdownExport)
   const [markdown] = await page.evaluate(() => window.markdownExport)
   assert.match(markdown, /Older recovered message/)

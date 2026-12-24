@@ -22,6 +22,8 @@ import {
 import {
   ComposerAddMenu,
   ComposerAttachments,
+  ComposerDragOverlay,
+  IconSwap,
   COMPOSER_PLUS_TRIGGER,
   ComposerTextInput,
   useComposerAttachments,
@@ -553,9 +555,10 @@ export function Composer({
       />
       <div
         ref={composerRef}
-        className={`composer flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${dragging ? ' dragging' : ''}`}
+        className={`composer relative flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${dragging ? ' dragging' : ''}`}
         {...dragHandlers}
       >
+        <ComposerDragOverlay active={dragging} />
         <QuoteDrafts quotes={quotes} onChange={setQuotes} />
         <BrowserAnnotations
           annotations={browserAnnotations}
@@ -655,8 +658,10 @@ export function Composer({
                     : t('chat.composer.stopResponseAria')
                 }
               >
-                {cancelling ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
-                  : <IconStop size={13} fill="currentColor" />}
+                <IconSwap swapKey={cancelling ? 'stopping' : 'stop'}>
+                  {cancelling ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
+                    : <IconStop size={13} fill="currentColor" />}
+                </IconSwap>
               </Button>
             )}
             {(!streaming || hasContent) && (
@@ -668,9 +673,11 @@ export function Composer({
                 onClick={() => submit()}
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
               >
-                {submitting ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
-                  : delivery === 'queue' ? <ListPlus size={16} />
-                    : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
+                <IconSwap swapKey={submitting ? 'sending' : delivery ?? 'send'}>
+                  {submitting ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
+                    : delivery === 'queue' ? <ListPlus size={16} />
+                      : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
+                </IconSwap>
               </Button>
             )}
             {streaming && hasContent && <RunningMessageMenu

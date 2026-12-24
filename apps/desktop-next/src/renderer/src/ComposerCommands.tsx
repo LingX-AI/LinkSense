@@ -1,4 +1,6 @@
 import { Popover, PopoverContent, POPOVER_SURFACE_CLASS } from '@/components/ui/popover'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import {
@@ -334,13 +336,19 @@ export function useComposerCommands({
                 {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
               </div>}
             </div>
-            {preview && <div className="relative min-w-0 min-h-0" key={commandName(preview)}>
-              <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
-                <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
-                {preview.description && <p>{preview.description}</p>}
-                {preview.input?.hint && <code>{preview.input.hint}</code>}
-              </div>
-            </div>}
+            <AnimatePresence initial={false} mode="wait">
+              {preview && <motion.div className="relative min-w-0 min-h-0" key={commandName(preview)}
+                initial={{ opacity: 0, x: 4 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -3 }}
+                transition={motionTransition.fast}>
+                <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
+                  <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
+                  {preview.description && <p>{preview.description}</p>}
+                  {preview.input?.hint && <code>{preview.input.hint}</code>}
+                </div>
+              </motion.div>}
+            </AnimatePresence>
           </div>
       </PopoverContent>
     </Popover>

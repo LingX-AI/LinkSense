@@ -13,6 +13,8 @@ import { Button, IconButton } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Input } from '@/components/ui/input'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 
 const ELICITATION_FIELDS_CLASS = 'elicitation-fields flex flex-col gap-2 my-0.5'
@@ -122,8 +124,9 @@ export function ElicitationCard({
     </IconButton>
   )
   const minimizedView = (
-    <div
+    <motion.div
       className={`${PERMISSION_CLASS} elicitation is-minimized`}
+      initial={{ opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}
       role="group"
       aria-label={t('permission.question.waitingForAnswer', { agent: agentName })}
       data-request-kind={pendingView.kind}
@@ -147,7 +150,7 @@ export function ElicitationCard({
         <ChevronDown size={14} aria-hidden="true" />
         <span>{t('permission.question.showQuestion')}</span>
       </Button>
-    </div>
+    </motion.div>
   )
 
   if (minimized) return minimizedView
@@ -160,7 +163,8 @@ export function ElicitationCard({
       // The main process validates the URL again before opening it.
     }
     return (
-      <div className={`${PERMISSION_CLASS} elicitation`} role="group" aria-labelledby={id} aria-busy={pending}
+      <motion.div className={`${PERMISSION_CLASS} elicitation`} role="group" aria-labelledby={id} aria-busy={pending}
+        initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}
         aria-describedby={`${id}-status`} data-request-kind={pendingView.kind}
         onClickCapture={blockUnarmedPointer}>
         <span id={`${id}-status`} className="sr-only" role="status" aria-live="polite">{pendingView.liveStatus}</span>
@@ -190,13 +194,14 @@ export function ElicitationCard({
             {t('permission.question.openPage')}
           </Button>
         </div>
-      </div>
+      </motion.div>
     )
   }
 
   return (
-    <form
+    <motion.form
       className={`${PERMISSION_CLASS} elicitation`}
+      initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}
       aria-labelledby={id}
       aria-describedby={`${id}-status`}
       aria-busy={pending}
@@ -322,9 +327,9 @@ export function ElicitationCard({
           {t('permission.question.skip')}
         </Button>
         <Button type="submit" variant="primary" disabled={pending || missingRequired}>
-          {t(pending ? 'permission.card.submitting' : 'permission.question.submit')}
+          {pending ? <span className="shimmer">{t('permission.card.submitting')}</span> : t('permission.question.submit')}
         </Button>
       </div>
-    </form>
+    </motion.form>
   )
 }

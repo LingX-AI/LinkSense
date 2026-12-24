@@ -13,14 +13,16 @@ import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Button, IconButton } from '@/components/ui/button'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 
 const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col [&_pre]:select-text [&_code]:select-text'
 const APPROVAL_HEAD_CLASS = 'permission-head flex items-center gap-2 text-[12px] font-normal text-subtle mb-[5px]'
 const APPROVAL_TITLE_CLASS = 'permission-title font-[var(--font)] text-[14px] font-semibold leading-[1.5] [overflow-wrap:anywhere]'
 const APPROVAL_REASON_CLASS = 'm-0 mt-1 text-[12px] leading-[1.5] text-muted [overflow-wrap:anywhere]'
-const APPROVAL_PRE_CLASS = 'm-0 mt-[7px] py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto'
-const APPROVAL_VERSION_PRE_CLASS = 'm-0 mt-1 py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto'
+const APPROVAL_PRE_CLASS = 'm-0 mt-[7px] py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto scroll-fade-y'
+const APPROVAL_VERSION_PRE_CLASS = 'm-0 mt-1 py-2 px-2.5 bg-hover rounded-md font-[var(--mono)] text-[12px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[260px] overflow-auto scroll-fade-y'
 const APPROVAL_BODY_CLASS = 'approval-body p-3 pb-2 min-w-0'
 const APPROVAL_FILES_CLASS = 'approval-files mt-2.5 border border-divider rounded-[var(--r-sm)] bg-canvas overflow-hidden'
 const APPROVAL_FILE_CLASS = 'approval-file py-2 px-2.5 text-[12px] [&+&]:border-t [&+&]:border-divider'
@@ -46,16 +48,22 @@ export const FileChange = memo(function FileChange({ file }: { file: PermissionD
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.path}</span>
         <span className={APPROVAL_DETAIL_LABEL_CLASS}>{t('permission.card.viewChanges')}</span>
       </summary>
-      {open && (file.diff !== undefined ? (
-        <pre className={`approval-diff ${APPROVAL_PRE_CLASS}`}><code>{approvalDiffRuns(file.diff).map(run => (
-          <span key={run.offset} className={`is-${run.kind}`}>{run.text}</span>
-        ))}</code></pre>
-      ) : file.before !== undefined || file.after !== undefined ? (
-        <>
-          {file.before !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.before')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.before}</pre></div>}
-          {file.after !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.after')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.after}</pre></div>}
-        </>
-      ) : <p className={`approval-unavailable ${APPROVAL_REASON_CLASS}`}>{t('permission.card.noPreview')}</p>)}
+      <AnimatePresence initial={false}>
+        {open && <motion.div className="approval-change-content min-w-0"
+          initial={{ opacity: 0, y: -2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -2 }}
+          transition={motionTransition.fast}>
+          {file.diff !== undefined ? (
+            <pre className={`approval-diff ${APPROVAL_PRE_CLASS}`}><code>{approvalDiffRuns(file.diff).map(run => (
+              <span key={run.offset} className={`is-${run.kind}`}>{run.text}</span>
+            ))}</code></pre>
+          ) : file.before !== undefined || file.after !== undefined ? (
+            <>
+              {file.before !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.before')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.before}</pre></div>}
+              {file.after !== undefined && <div className={APPROVAL_VERSION_CLASS}><span>{t('permission.card.after')}</span><pre className={APPROVAL_VERSION_PRE_CLASS}>{file.after}</pre></div>}
+            </>
+          ) : <p className={`approval-unavailable ${APPROVAL_REASON_CLASS}`}>{t('permission.card.noPreview')}</p>}
+        </motion.div>}
+      </AnimatePresence>
     </details>
   )
 })
@@ -167,7 +175,7 @@ export function PermissionCard({ request, agentName, onChoose }: {
       <div className={APPROVAL_FOOTER_CLASS}>
         {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}
         <IconButton bare type="button" className={APPROVAL_CANCEL_CLASS} disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></IconButton>
-        <Button bare type="submit" className={APPROVAL_SUBMIT_CLASS} aria-keyshortcuts="Enter" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : <>{t('permission.card.submit')}<kbd>Enter</kbd></>}</Button>
+        <Button bare type="submit" className={APPROVAL_SUBMIT_CLASS} aria-keyshortcuts="Enter" disabled={pending || !valid}>{pending ? <span className="shimmer">{t('permission.card.submitting')}</span> : <>{t('permission.card.submit')}<kbd>Enter</kbd></>}</Button>
       </div>
     </form>
   )

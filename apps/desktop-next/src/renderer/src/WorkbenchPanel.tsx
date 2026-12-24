@@ -16,6 +16,8 @@ import type { DesktopCommand } from './commandPresentation'
 import { sessionReview } from './sessionReviewData'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Button, IconButton } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 interface Props {
   hidden?: boolean
@@ -110,7 +112,7 @@ export function WorkbenchPanel({
         />
         {onHide && <IconButton size="small" type="button" aria-label={t('workbench.hidePanel')} onClick={onHide}><XIcon size={16} /></IconButton>}
       </header>
-      {document && <div className={WORKBENCH_DOC_TOOLBAR_CLASS}>
+      {document && <motion.div className={WORKBENCH_DOC_TOOLBAR_CLASS} initial={{ opacity: 0, y: -2 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}>
         <div className={WORKBENCH_DOC_NAME_CLASS}>
           <PreviewFileIcon name={document.preview.name} size={17} />
           <strong className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-ink text-[13px] font-medium">{document.preview.name}</strong>
@@ -131,7 +133,7 @@ export function WorkbenchPanel({
             <span>{t('workbench.open')}</span>
           </IconButton>
         </div>
-      </div>}
+      </motion.div>}
       <div className={WORKBENCH_PANELS_CLASS}>
         {tabs.map((tab, index) => {
           const selected = tab.key === active.key
@@ -141,12 +143,15 @@ export function WorkbenchPanel({
           if (tab.kind === 'browser') {
             if (!selected) return null
             return (
-              <section
+              <motion.section
                 key={tab.key}
                 className={`${WORKBENCH_PANEL_CLASS} browser-tabpanel`}
                 role="tabpanel"
                 id={`${id}-panel`}
                 aria-labelledby={`${id}-tab-${index}`}
+                initial={false}
+                animate={{ opacity: 1 }}
+                transition={motionTransition.fast}
               >
                 <ErrorBoundary
                   resetKeys={[tab]}
@@ -155,11 +160,11 @@ export function WorkbenchPanel({
                 >
                   <BrowserPanel />
                 </ErrorBoundary>
-              </section>
+              </motion.section>
             )
           }
           return (
-            <section
+            <motion.section
               key={tab.key}
               className={WORKBENCH_PANEL_CLASS}
               role="tabpanel"
@@ -167,6 +172,9 @@ export function WorkbenchPanel({
               id={selected ? `${id}-panel` : undefined}
               aria-labelledby={`${id}-tab-${index}`}
               tabIndex={selected && tab.kind !== 'side-chat' ? 0 : undefined}
+              initial={false}
+              animate={{ opacity: selected ? 1 : 0 }}
+              transition={motionTransition.fast}
             >
               <ErrorBoundary
                 resetKeys={[tab]}
@@ -202,7 +210,7 @@ export function WorkbenchPanel({
                   </>
                 )}
               </ErrorBoundary>
-            </section>
+            </motion.section>
           )
         })}
       </div>

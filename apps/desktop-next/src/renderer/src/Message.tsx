@@ -1094,7 +1094,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         <CodeBlock size="sm" className="tool-code-block rounded-[var(--r-sm)]">
           <CodeBlockContent className="tool-command px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{command}</CodeBlockContent>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={command} aria-label={t('chat.message.copyOutput')} />
+            <CodeBlockCopyButton value={command} copyLabel={t('chat.message.copyOutput')} copiedLabel={t('markdown.copied')} />
           </CodeBlockActions>
         </CodeBlock>
       )}
@@ -1102,7 +1102,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         <CodeBlock size="sm" className="tool-code-block rounded-[var(--r-sm)]">
           <CodeBlockContent wrap className="tool-output px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{output}</CodeBlockContent>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={output} aria-label={t('chat.message.copyOutput')} />
+            <CodeBlockCopyButton value={output} copyLabel={t('chat.message.copyOutput')} copiedLabel={t('markdown.copied')} />
           </CodeBlockActions>
         </CodeBlock>
       )}
@@ -1110,7 +1110,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         <CodeBlock size="sm" key={`text-${index}`} className="tool-code-block rounded-[var(--r-sm)]">
           <CodeBlockContent wrap className="tool-output px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{text}</CodeBlockContent>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={text} aria-label={t('chat.message.copyOutput')} />
+            <CodeBlockCopyButton value={text} copyLabel={t('chat.message.copyOutput')} copiedLabel={t('markdown.copied')} />
           </CodeBlockActions>
         </CodeBlock>
       ))}

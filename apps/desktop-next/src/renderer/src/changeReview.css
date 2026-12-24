@@ -193,7 +193,8 @@
   color: var(--success);
   background: color-mix(in srgb, var(--success) 12%, transparent);
 }
-.change-diff-scroll { overflow: auto; overscroll-behavior: contain; user-select: text; }
+.change-diff-code-block { border-radius: 0; background: transparent; }
+.change-diff-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: text; }
 .change-diff-scroll:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .change-diff-table {
   width: max-content;

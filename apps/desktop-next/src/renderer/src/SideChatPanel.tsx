@@ -17,7 +17,9 @@ import { useComposerCommands } from './ComposerCommands'
 import {
   ComposerAddMenu,
   ComposerAttachments,
+  ComposerDragOverlay,
   ComposerTextInput,
+  IconSwap,
   useComposerAttachments,
 } from './ComposerInput'
 import { MessageItem } from './Message'
@@ -25,6 +27,8 @@ import { SentQuote } from './MessageSelection'
 import { focusComposerFromToolbar } from './useComposer'
 import './sideChat.css'
 import { Button, IconButton } from '@/components/ui/button'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 interface SideTurn {
   id: string
@@ -252,10 +256,11 @@ export function SideChatPanel({
         <IconButton size="small" type="button" onClick={onClose}
           aria-label={t('workbench.hidePanel')}><X size={16} aria-hidden="true" /></IconButton>
       </header>}
-      <div className="side-chat-transcript" ref={scroller} onScroll={event => {
+      <div className="side-chat-transcript scroll-fade-y" ref={scroller} onScroll={event => {
         const node = event.currentTarget
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32
       }}>
+        <AnimatePresence initial={false}>
         {turns.map((turn, index) => {
           const agent = target.location === 'local' ? target.agent : 'codex'
           const base = { task_id: target.taskId, agent, created_at: turn.created_at }
@@ -276,7 +281,8 @@ export function SideChatPanel({
             </Button>
           ) : undefined
           return (
-            <section className="side-chat-turn" key={turn.id} aria-busy={turn.state === 'running'}>
+            <motion.section className="side-chat-turn" key={turn.id} aria-busy={turn.state === 'running'}
+              initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.base}>
               <MessageItem message={userMessage} busy={false} waiting={false} latest={false} editing={false}
                 hideMessageActions
                 cloudMentionFiles={cloudMentionFiles} onOpenCloudFile={onOpenCloudFile}
@@ -287,16 +293,18 @@ export function SideChatPanel({
                 extraActions={extraActions}
                 onEdit={ignoreMessage} onCancelEdit={ignoreMessage} onSubmitEdit={ignoreEdit}
                 onRetry={ignoreMessage} onContinue={ignoreMessage} />
-            </section>
+            </motion.section>
           )
         })}
+        </AnimatePresence>
       </div>
       <form
         ref={composerRef}
-        className={`side-chat-composer${dragging ? ' dragging' : ''}`}
+        className={`side-chat-composer relative${dragging ? ' dragging' : ''}`}
         onSubmit={event => { event.preventDefault(); void send() }}
         {...dragHandlers}
       >
+        <ComposerDragOverlay active={dragging} />
         {turns.length === 0 && <SentQuote text={target.source.text} />}
         <ComposerAttachments
           attachments={attachments}
@@ -337,13 +345,15 @@ export function SideChatPanel({
             guideShortcutEnabled={pending}
           />
           <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
-            {pending ? <IconButton bare type="button" className="send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
-              <Square size={14} aria-hidden="true" />
-            </IconButton> : <IconButton bare className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]" type="submit"
-              disabled={preparing || (!question.trim() && attachments.length === 0)}
-              aria-label={t('chat.composer.sendMessage')}>
-              <ArrowUp size={16} aria-hidden="true" />
-            </IconButton>}
+            <IconSwap swapKey={pending ? 'stop' : 'send'}>
+              {pending ? <IconButton bare type="button" className="send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
+                <Square size={14} aria-hidden="true" />
+              </IconButton> : <IconButton bare className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]" type="submit"
+                disabled={preparing || (!question.trim() && attachments.length === 0)}
+                aria-label={t('chat.composer.sendMessage')}>
+                <ArrowUp size={16} aria-hidden="true" />
+              </IconButton>}
+            </IconSwap>
           </div>
         </div>
       </form>

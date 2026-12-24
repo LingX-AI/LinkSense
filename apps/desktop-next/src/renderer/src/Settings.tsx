@@ -28,6 +28,8 @@ import { cloudAccount } from './useCloudHistory'
 import type { SettingsCategory } from './SettingsNavigation'
 import { isLinkSenseAccountSettings, type RunningMessageAction } from '../../shared/linksense'
 import { Button } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 interface Props {
   agents: Agent[]
@@ -119,10 +121,11 @@ export function Settings({
       <div className="settings-content min-w-0">
         {fallbackNavigation && <div className="settings-compact-nav max-w-[260px] mt-0 mx-0 mb-3">{fallbackNavigation}</div>}
         {!inline && (
-          <header className="settings-page-header">
+          <motion.header className="settings-page-header" key={category}
+            initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}>
             <h1 className="text-[var(--ls-heading)]">{t(`settings.categories.${category}`)}</h1>
             <p className="text-[var(--ls-muted)]">{t(`settings.categoryDescription.${category}`)}</p>
-          </header>
+          </motion.header>
         )}
 
         {isLinkSenseAccountSettings(category) && (
@@ -133,17 +136,19 @@ export function Settings({
           </div>
         )}
 
-        <div className="settings-panel min-w-0" id="settings-panel-general" hidden={category !== 'general'}>
+        <motion.div className="settings-panel min-w-0" id="settings-panel-general" hidden={category !== 'general'}
+          initial={false} animate={{ opacity: category === 'general' ? 1 : 0 }} transition={motionTransition.fast}>
           {webGeneral && scope
             ? <InlineEditor target="general" accountScope={scope} onBack={() => setGeneralEditor(false)} />
             : <GeneralSettings signedIn={!!scope} onOpen={() => setGeneralEditor(true)}
               runningMessageAction={runningMessageAction} onRunningMessageActionChange={onRunningMessageActionChange}
               nextStepSuggestionsEnabled={nextStepSuggestionsEnabled}
               onNextStepSuggestionsChange={onNextStepSuggestionsChange} />}
-        </div>
+        </motion.div>
 
         {category === 'connection' && (
-          <div className="settings-panel min-w-0" id="settings-panel-connection">
+          <motion.div className="settings-panel min-w-0" id="settings-panel-connection"
+            initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}>
             <ConnectionSettings
               onDraftStateChange={onDraftStateChange}
               connection={connection}
@@ -153,23 +158,26 @@ export function Settings({
                 setConnection(state)
               }}
             />
-          </div>
+          </motion.div>
         )}
 
         {category === 'models' && (
-          <div className="settings-panel min-w-0" id="settings-panel-models">
+          <motion.div className="settings-panel min-w-0" id="settings-panel-models"
+            initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.fast}>
             <ModelProviderSettings
               signedIn={connection?.signedIn}
               onDraftStateChange={onDraftStateChange}
             />
-          </div>
+          </motion.div>
         )}
 
-        <div className="settings-panel min-w-0" id="settings-panel-appearance" hidden={category !== 'appearance'}>
+        <motion.div className="settings-panel min-w-0" id="settings-panel-appearance" hidden={category !== 'appearance'}
+          initial={false} animate={{ opacity: category === 'appearance' ? 1 : 0 }} transition={motionTransition.fast}>
           <AppearanceSettings theme={theme} onThemeChange={onThemeChange} />
-        </div>
+        </motion.div>
 
-        <div className="settings-panel min-w-0" id="settings-panel-device" hidden={category !== 'device'}>
+        <motion.div className="settings-panel min-w-0" id="settings-panel-device" hidden={category !== 'device'}
+          initial={false} animate={{ opacity: category === 'device' ? 1 : 0 }} transition={motionTransition.fast}>
           <DesktopHandoffSettings signedIn={connection?.signedIn === true} />
           {category === 'device' && navigator.platform.startsWith('Win') &&
             agents.some(agent => agent.id === 'codex' && agent.available) && <WindowsSandboxSettings />}
@@ -288,10 +296,11 @@ export function Settings({
               projectPath={projectPath}
             />
           )}
-        </div>
-        <div className="settings-panel min-w-0" id="settings-panel-updates" hidden={category !== 'updates'}>
+        </motion.div>
+        <motion.div className="settings-panel min-w-0" id="settings-panel-updates" hidden={category !== 'updates'}
+          initial={false} animate={{ opacity: category === 'updates' ? 1 : 0 }} transition={motionTransition.fast}>
           <UpdateSettings />
-        </div>
+        </motion.div>
       </div>
     </div>
   )

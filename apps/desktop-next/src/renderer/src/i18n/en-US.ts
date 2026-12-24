@@ -468,6 +468,7 @@ export const enUS = {
     reviewedFile: "Reviewed",
     reviewProgress: "{{reviewed}}/{{total}} reviewed",
     wrap: "Wrap lines",
+    copyDiff: 'Copy diff',
     moreLines: "Show more lines",
     noFinalNewline: "No newline at end of file",
     editHistory: "Edits to this file",

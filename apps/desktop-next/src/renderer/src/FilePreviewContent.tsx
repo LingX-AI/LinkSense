@@ -51,7 +51,7 @@ function SourcePreview({
   }, [line, name])
 
   return (
-    <div className="workbench-content project-file-content flex-1 min-h-0 overflow-auto block bg-canvas" ref={container}>
+    <div className="workbench-content project-file-content scroll-fade-y flex-1 min-h-0 overflow-auto block bg-canvas" ref={container}>
       <Highlight theme={dark ? themes.vsDark : themes.vsLight} code={content ?? ''} language={language}>
         {({ className, style, tokens, getLineProps, getTokenProps }) => (
           <pre

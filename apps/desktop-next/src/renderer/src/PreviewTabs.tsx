@@ -4,6 +4,8 @@ import { FileCodeIcon, FileDiff, FileIcon, FileImageIcon, FileSpreadsheetIcon, F
 import { filePreviewKind } from './filePreviewPresentation'
 import { previewTabKey, tabRevealOffset, tabWheelOffset } from './previewNavigation'
 import { Button, IconButton } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 export function PreviewFileIcon({ name, size = 16 }: { name: string; size?: number }) {
   const dot = name.lastIndexOf('.')
@@ -103,10 +105,16 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
       {tabs.map((tab, index) => {
         const selected = activeKey === tab.key
         return (
-          <div className={`workbench-tab min-w-0 max-w-[min(210px,100%)] flex-[0_0_auto] min-h-8 flex items-center pr-[3px] rounded-[var(--r-sm)] text-muted text-[13px] leading-5${selected ? ' is-active' : ''}`} key={tab.key}>
+          <div className={`workbench-tab relative isolate min-w-0 max-w-[min(210px,100%)] flex-[0_0_auto] min-h-8 flex items-center pr-[3px] rounded-[var(--r-sm)] text-muted text-[13px] leading-5${selected ? ' is-active' : ''}`} key={tab.key}>
+            {selected && <motion.span
+              layoutId={`${id}-active-tab`}
+              className="workbench-tab-indicator absolute inset-0 -z-10 rounded-[var(--r-sm)] bg-[var(--bg-selected)]"
+              transition={motionTransition.fast}
+              aria-hidden="true"
+            />}
             <Button bare
               type="button"
-              className="workbench-tab-select min-w-0 flex-1 self-stretch flex items-center gap-1.5 py-0 pl-[9px] pr-1 rounded-[7px] text-left"
+              className="workbench-tab-select relative z-[1] min-w-0 flex-1 self-stretch flex items-center gap-1.5 py-0 pl-[9px] pr-1 rounded-[7px] text-left"
               role="tab"
               id={`${id}-tab-${index}`}
               aria-controls={selected ? `${id}-panel` : undefined}
@@ -124,7 +132,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
             </Button>
             <IconButton bare
               type="button"
-              className="workbench-tab-close w-6 h-6 flex-none inline-flex items-center justify-center rounded-md text-[inherit] opacity-0 hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:not-disabled:text-ink"
+              className="workbench-tab-close relative z-[1] w-6 h-6 flex-none inline-flex items-center justify-center rounded-md text-[inherit] opacity-0 hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:not-disabled:text-ink"
               tabIndex={-1}
               onClick={() => close(tab)}
               aria-label={t('workbench.closeTab', { name: tab.label })}

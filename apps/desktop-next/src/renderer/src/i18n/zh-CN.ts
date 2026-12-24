@@ -469,6 +469,7 @@ export const zhCN: Messages = {
     reviewedFile: "已审阅",
     reviewProgress: "已审阅 {{reviewed}}/{{total}}",
     wrap: "自动换行",
+    copyDiff: '复制差异',
     moreLines: "显示更多行",
     noFinalNewline: "文件末尾没有换行符",
     editHistory: "文件编辑记录",

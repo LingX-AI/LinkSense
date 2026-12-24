@@ -10,6 +10,7 @@ import './changeReview.css'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { Button, IconButton } from '@/components/ui/button'
+import { CodeBlock, CodeBlockCopyButton } from '@/components/ui/code-block'
 
 const operations = { add: FilePlus2, delete: FileMinus2, rename: FileSymlink, update: FileDiff, write: FileDiff }
 const FILE_PAGE = 32
@@ -20,6 +21,18 @@ function displayPath(path: string, root?: string | null) {
   const value = path.replaceAll('\\', '/')
   const prefix = root?.replaceAll('\\', '/').replace(/\/$/, '')
   return prefix && value.startsWith(prefix + '/') ? value.slice(prefix.length + 1) : value
+}
+
+function diffRange(start: number, lines: number) {
+  return lines === 0 ? `${Math.max(0, start - 1)},0` : `${start},${lines}`
+}
+
+function reviewDiffText(edit: RecordedEdit) {
+  const hunks = edit.diff?.hunks ?? []
+  return hunks.map(hunk => [
+    `@@ -${diffRange(hunk.oldStart, hunk.oldLines)} +${diffRange(hunk.newStart, hunk.newLines)} @@`,
+    ...hunk.lines,
+  ].join('\n')).join('\n')
 }
 
 export function ChangeCounts({ files, showPartial = false }: { files: readonly ChangedFile[]; showPartial?: boolean }) {
@@ -314,6 +327,12 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
                   disabled={editIndex === selected.edits.length - 1} onClick={() => setEditOffset(offset => offset - 1)}><ChevronRight size={15} aria-hidden="true" /></IconButton>
               </div>
             )}
+            {edit.diff && edit.diff.hunks.length > 0 && <CodeBlockCopyButton
+              value={reviewDiffText(edit)}
+              copyLabel={t('changeReview.copyDiff')}
+              copiedLabel={t('markdown.copied')}
+              className="rounded-[var(--r-sm)]"
+            />}
             {edit.diff && edit.diff.hunks.length > 0 && <IconButton size="small" type="button" aria-pressed={wrap}
               aria-label={t('changeReview.wrap')} onClick={() => setWrap(!wrap)}>
               <WrapText size={16} aria-hidden="true" />
@@ -405,11 +424,11 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
   )
   const visible = visibleReviewDiffHunks(edit.diff.hunks, limit)
   const total = edit.diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0)
-  const range = (start: number, lines: number) => lines === 0 ? `${Math.max(0, start - 1)},0` : `${start},${lines}`
   let lineIndex = 0
   return (
-    <div className="change-diff-scroll" tabIndex={0} role="region" aria-label={t('changeReview.diff')}
-      data-wrap={wrap ? 'on' : undefined}>
+    <CodeBlock className="change-diff-code-block flex-1 min-h-0 min-w-0 rounded-none bg-transparent ring-0">
+      <div className="change-diff-scroll scroll-fade-y scrollbar-thin" tabIndex={0} role="region" aria-label={t('changeReview.diff')}
+        data-wrap={wrap ? 'on' : undefined}>
       <table className="change-diff-table" dir="ltr" onKeyDown={event => {
         if (!onComment || event.defaultPrevented || !(event.target instanceof HTMLButtonElement) ||
             event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
@@ -429,7 +448,7 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
         </tr></thead>
         {visible.map(({ hunk, rows }) => (
           <tbody key={`${hunk.oldStart}:${hunk.newStart}`}>
-            <tr className="change-diff-hunk"><td colSpan={4}>@@ -{range(hunk.oldStart, hunk.oldLines)} +{range(hunk.newStart, hunk.newLines)} @@</td></tr>
+            <tr className="change-diff-hunk"><td colSpan={4}>@@ -{diffRange(hunk.oldStart, hunk.oldLines)} +{diffRange(hunk.newStart, hunk.newLines)} @@</td></tr>
             {rows.map((row, index) => {
               const key = `${row.before}:${row.after}`
               const line = row.after ?? row.before
@@ -472,6 +491,7 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
       {limit < total && <div className="change-diff-more">
         <Button type="button" onClick={() => setLimit(n => n + LINE_PAGE)}>{t('changeReview.moreLines')}</Button>
       </div>}
-    </div>
+      </div>
+    </CodeBlock>
   )
 }

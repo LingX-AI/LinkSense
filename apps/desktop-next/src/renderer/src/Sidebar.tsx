@@ -1032,7 +1032,7 @@ export function Sidebar({
         <SidebarTitlebar open={open} onClose={onToggle} navigation={navigation} />
 
         <div
-          className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)] ${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' overflow-y-auto pt-[6px] pb-[14px]'}`}
+          className={`sidebar-scroll flex-1 min-h-0 px-[var(--nav-inset)] ${settingsOpen ? ' sidebar-settings-navigation flex flex-col overflow-hidden pt-[9px] pb-0' : ' scroll-fade-y overflow-y-auto pt-[6px] pb-[14px]'}`}
         >
           {settingsOpen ? (
             <>

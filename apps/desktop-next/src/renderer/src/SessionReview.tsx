@@ -135,7 +135,7 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
   const detailServer = serverDetailId ? devServers.find(server => server.id === serverDetailId) ?? null : null
   const section = (id: ReviewSectionId) => ({ open: !folded.includes(id), onToggle: () => onToggle(id) })
   return (
-    <div className="session-review-scroll">
+    <div className="session-review-scroll scroll-fade-y">
       {detailServer ? (
         <DevelopmentServerDetail server={detailServer} onBack={() => setServerDetailId(null)}
           onStop={onStopDevServer} onOpenUrl={onOpenUrl} />

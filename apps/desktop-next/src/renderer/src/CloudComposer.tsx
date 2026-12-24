@@ -20,7 +20,7 @@ import { ArrowUp, CornerUpRight, FileIcon, ListPlus, Square, X } from 'lucide-re
 import type { RunningMessageAction } from '../../shared/linksense'
 import type { AgentId } from '../../shared/protocol'
 import { CloudModelPicker } from './CloudModelPicker'
-import { ComposerTextInput } from './ComposerInput'
+import { ComposerDragOverlay, ComposerTextInput, IconSwap } from './ComposerInput'
 import type { ComposerMentionProps } from './ComposerMentions'
 import { ComposerContextBar } from './ComposerContextBar'
 import { QuoteDrafts } from './MessageSelection'
@@ -46,6 +46,8 @@ import { RunningMessageMenu } from './RunningMessages'
 import { PromptLibraryDialog } from './PromptLibraryDialog'
 import { insertPromptTemplate } from './promptLibrary'
 import './composerFeedback.css'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 import { Button } from '@/components/ui/button'
 
 interface Props extends ComposerMentionProps {
@@ -237,7 +239,8 @@ export function CloudComposer({
       {...dragHandlers}
     >
       {queue}
-      <div className={`composer cloud-composer flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${disabled ? ' is-disabled opacity-[0.62]' : ''}${dragging ? ' dragging' : ''}`}>
+      <div className={`composer cloud-composer relative flex flex-col gap-1.5 px-3.5 py-3 border border-[var(--composer-border)] rounded-2xl bg-composer shadow-[0_2px_4px_rgba(17,19,20,0.03),0_8px_24px_rgba(17,19,20,0.04)] ${disabled ? ' is-disabled opacity-[0.62]' : ''}${dragging ? ' dragging' : ''}`}>
+        <ComposerDragOverlay active={dragging && !disabled} />
         {quotes && onQuotesChange && <QuoteDrafts quotes={quotes} onChange={onQuotesChange}
           highlightName="linksense-draft-quotes-cloud" />}
         <BrowserAnnotations
@@ -260,11 +263,25 @@ export function CloudComposer({
             if (files.length > 0 && !disabled && allowFiles && !submitting) addFiles(files)
           }}
         />
+        <AnimatePresence initial={false}>
         {attachments.length > 0 && (
-          <div className={`${ATTACHMENTS_CLASS} cloud-composer-attachments`} aria-label={t('cloud.composer.attachmentsAria')}>
+          <motion.div
+            className={`${ATTACHMENTS_CLASS} cloud-composer-attachments`}
+            aria-label={t('cloud.composer.attachmentsAria')}
+            initial={{ opacity: 0, y: -2 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -2 }}
+            transition={motionTransition.fast}
+          >
+            <AnimatePresence initial={false}>
             {attachments.map(attachment => (
-              <span
+              <motion.span
                 key={attachment.id}
+                layout="position"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={motionTransition.fast}
                 className={`${ATTACH_CLASS} ${ATTACH_FILE_CLASS} cloud-composer-attachment state-${attachment.state}`}
               >
                 <FileIcon size={14} />
@@ -288,10 +305,12 @@ export function CloudComposer({
                     ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                     : <X size={11} />}
                 </Button>
-              </span>
+              </motion.span>
             ))}
-          </div>
+            </AnimatePresence>
+          </motion.div>
         )}
+        </AnimatePresence>
         {disabledReason && (
           <p id="cloud-composer-warning" className="composer-hint cloud-composer-warning m-0 text-muted text-xs leading-[1.4] [overflow-wrap:anywhere]" role="status">
             {disabledReason}
@@ -360,11 +379,13 @@ export function CloudComposer({
                 disabled={cancelling}
                 onClick={onCancel}
               >
-                {cancelling ? (
-                  <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
-                ) : (
-                  <Square size={13} fill="currentColor" />
-                )}
+                <IconSwap swapKey={cancelling ? 'stopping' : 'stop'}>
+                  {cancelling ? (
+                    <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
+                  ) : (
+                    <Square size={13} fill="currentColor" />
+                  )}
+                </IconSwap>
               </Button>
             )}
             {(!busy || hasContent) && (
@@ -375,12 +396,14 @@ export function CloudComposer({
                 aria-label={submitting ? t('composerFeedback.sending') : sendLabel}
                 disabled={!canSend}
               >
-                {submitting ? (
-                  <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
-                ) : (
-                  delivery === 'queue' ? <ListPlus size={16} />
-                    : delivery === 'steer' ? <CornerUpRight size={16} /> : <ArrowUp size={18} />
-                )}
+                <IconSwap swapKey={submitting ? 'sending' : delivery ?? 'send'}>
+                  {submitting ? (
+                    <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
+                  ) : (
+                    delivery === 'queue' ? <ListPlus size={16} />
+                      : delivery === 'steer' ? <CornerUpRight size={16} /> : <ArrowUp size={18} />
+                  )}
+                </IconSwap>
               </Button>
             )}
             {busy && hasContent && canQueue && <RunningMessageMenu

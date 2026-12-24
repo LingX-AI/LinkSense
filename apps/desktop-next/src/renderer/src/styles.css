@@ -2302,9 +2302,11 @@ body.workbench-resize-active * {
 }
 .workbench-tabbar::-webkit-scrollbar { height: 4px; }
 .workbench-tab.is-active {
-  background: var(--bg-selected);
   color: var(--brand);
   font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-tab-indicator { transition: none !important; }
 }
 .workbench-tab:not(.is-active):is(:hover, :focus-within) { color: var(--text); }
 .workbench-tab:is(.is-active, :hover, :focus-within) .workbench-tab-close { opacity: 1; }
@@ -2391,13 +2393,6 @@ body.workbench-resize-active * {
 }
 .markdown-block-action.is-error {
   color: var(--danger);
-}
-.md .markdown-code-block pre {
-  margin: 0;
-  padding: 8px 14px 12px;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
 }
 .mermaid-block {
   width: 100%;

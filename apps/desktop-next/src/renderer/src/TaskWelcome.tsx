@@ -4,6 +4,8 @@ import { BookOpen, Bug, ChartColumn, FileText, GitPullRequest, ListChecks, Route
 import brandIcon from '../../main/assets/linksense.png?url'
 import { greetingPeriod } from './taskStart'
 import { Button } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 export function TaskWelcome() {
   const { t } = useTranslation()
@@ -17,10 +19,11 @@ export function TaskWelcome() {
   const greeting = t(`start.greetings.${period}`)
   return (
     <div className="task-welcome px-[var(--workspace-gutter)] text-center">
-      <div className="task-welcome-heading flex min-w-0 items-center justify-center gap-[9px]">
+      <motion.div className="task-welcome-heading flex min-w-0 items-center justify-center gap-[9px]"
+        initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.base}>
         <img className="task-welcome-logo flex-none block w-[30px] h-[30px] rounded-[9px]" src={brandIcon} alt="" width={30} height={30} />
         <h1>{greeting}</h1>
-      </div>
+      </motion.div>
     </div>
   )
 }
@@ -47,7 +50,8 @@ interface Props {
 export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
   const { t } = useTranslation()
   return (
-    <div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}>
+    <motion.div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}
+      initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={motionTransition.base}>
       {suggestions.map(({ id, Icon }) => (
         <Button bare
           key={id}
@@ -69,6 +73,6 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
           {t(`workspace.${id}`)}
         </Button>
       ))}
-    </div>
+    </motion.div>
   )
 }

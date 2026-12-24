@@ -31,7 +31,8 @@ import { tableClipboardHtml, tableClipboardText, tableCsvText, tableRowsFromElem
 import type { ProjectFileReference, ResolvedProjectFile } from '../../shared/protocol'
 import { inlineFileReference, markdownFileReference } from './fileReferencePresentation'
 import { useOnceInView } from './useOnceInView'
-import { HighlightedCode } from './HighlightedCode'
+import { HighlightedCode, HighlightedCodeNodes } from './HighlightedCode'
+import { CodeBlock as UiCodeBlock, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
 import { RichOutput, RichOutputProvider } from './RichOutput'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
@@ -276,26 +277,36 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
   )
 }
 
-function CodeBlock({
+function MarkdownCodeBlock({
   source,
   presentation,
 }: {
   source: string
   presentation: CodeBlockPresentation
 }) {
+  const { t } = useTranslation()
+  const [ref, seen] = useOnceInView<HTMLDivElement>('300px')
   return (
-    <figure className="markdown-code-block relative mt-2.5 mb-3 overflow-hidden border border-edge rounded-[14px] bg-[color-mix(in_srgb,var(--bg-elevated)_54%,var(--bg-code))] not-prose">
-      <figcaption className="markdown-code-header flex min-h-[38px] items-center justify-between gap-2 pt-[5px] pr-2 pb-[3px] pl-[13px]">
-        <span className="markdown-code-language inline-flex min-w-0 items-center gap-[7px] text-ink text-[13px] font-semibold [&_svg]:flex-none">
+    <UiCodeBlock
+      ref={ref}
+      className="markdown-code-block relative mt-2.5 mb-3 rounded-[14px] border border-edge bg-[color-mix(in_srgb,var(--bg-elevated)_54%,var(--bg-code))] ring-0 not-prose"
+    >
+      <CodeBlockHeader className="markdown-code-header min-h-[38px] justify-between gap-2 pt-[5px] pr-2 pb-[3px] pl-[13px]">
+        <CodeBlockTitle className="markdown-code-language inline-flex min-w-0 items-center text-ink text-[13px] font-semibold [&_svg]:flex-none">
           <Code size={16} weight="bold" aria-hidden="true" />
           {presentation.label}
-        </span>
-        <ClipboardButton value={source} />
-      </figcaption>
-      <div className="markdown-code-scroll overflow-x-auto">
-        <pre><HighlightedCode source={source} language={presentation.language} /></pre>
-      </div>
-    </figure>
+        </CodeBlockTitle>
+        <CodeBlockCopyButton
+          value={source}
+          copyLabel={t('markdown.copyCode')}
+          copiedLabel={t('markdown.copied')}
+          className="markdown-block-action"
+        />
+      </CodeBlockHeader>
+      <CodeBlockContent className="markdown-code-scroll scroll-fade-x scrollbar-thin px-3.5 py-3 text-[13px] leading-[1.55]">
+        <HighlightedCodeNodes source={source} language={presentation.language} seen={seen} />
+      </CodeBlockContent>
+    </UiCodeBlock>
   )
 }
 
@@ -681,7 +692,7 @@ function MermaidDiagram({ source }: { source: string }) {
     return (
       <div className="mermaid-error mt-3.5 mb-4 not-prose" ref={containerRef as RefObject<HTMLDivElement>} data-prose-source={source}>
         <div className="mermaid-error-title mb-2 text-danger text-[13px]">{t('markdown.renderError')}</div>
-        <CodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')} />
+        <MarkdownCodeBlock source={source} presentation={codeBlockPresentation('language-mermaid')} />
       </div>
     )
   }
@@ -895,7 +906,7 @@ function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode 
   if (block.presentation.language === 'html-preview') return <HtmlPreviewBlock source={block.source} codeOnly={false} />
   if (block.presentation.language === 'html' || block.presentation.language === 'htm') return <HtmlPreviewBlock source={block.source} codeOnly />
   if (block.presentation.diagram) return <MermaidDiagram source={block.source} />
-  return <CodeBlock source={block.source} presentation={block.presentation} />
+  return <MarkdownCodeBlock source={block.source} presentation={block.presentation} />
 }
 
 export const markdownComponents: Components = {

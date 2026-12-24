@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject, type KeyboardEvent, type ClipboardEvent } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject, type KeyboardEvent, type ClipboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EditorState } from '@codemirror/state'
 import {
@@ -40,6 +40,8 @@ import {
   ATTACH_REMOVE_CLASS,
 } from './attachmentClasses'
 import { IconButton } from '@/components/ui/button'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 const ImageThumbnail = ({ image }: { image: Extract<AttachmentDraft, { type: 'image' }> }) => (
   <img className="w-full h-full rounded-[inherit] object-cover block" src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} width={64} height={64} />
@@ -168,47 +170,109 @@ export function ComposerAttachments({
   const { t } = useTranslation()
   return (
     <>
-      {attachments.length > 0 && (
-        <div className={ATTACHMENTS_CLASS}>
-          {attachments.map(file => (
-            <div
-              key={file.id}
-              className={`${ATTACH_CLASS} ${file.type === 'file' ? ATTACH_FILE_CLASS : ATTACH_IMAGE_CLASS} attach-${file.type}`}
-            >
-              {file.type === 'image' ? (
-                <ImageThumbnail image={file} />
-              ) : (
-                <>
-                  <IconFile size={14} />
-                  <span className={ATTACH_NAME_CLASS}>{file.name}</span>
-                </>
-              )}
-              <IconButton bare
-                type="button"
-                className={ATTACH_REMOVE_CLASS}
-                aria-label={t('chat.composer.removeAttachment', { name: file.name })}
-                onClick={() => onRemove(file.id)}
-              >
-                <X size={11} />
-              </IconButton>
-            </div>
-          ))}
-        </div>
-      )}
-      {notice && (
-        <div className={ATTACHMENT_NOTICE_CLASS} role="status">
-          <TriangleAlert size={13} />
-          <span className="flex-1">{notice}</span>
-          <IconButton size="small"
-            type="button"
-            aria-label={t('chat.composer.dismissNotice')}
-            onClick={onDismissNotice}
+      <AnimatePresence initial={false}>
+        {attachments.length > 0 && (
+          <motion.div
+            className={ATTACHMENTS_CLASS}
+            initial={{ opacity: 0, y: -2 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -2 }}
+            transition={motionTransition.fast}
           >
-            <X size={12} />
-          </IconButton>
-        </div>
-      )}
+            <AnimatePresence initial={false}>
+              {attachments.map(file => (
+                <motion.div
+                  key={file.id}
+                  layout="position"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={motionTransition.fast}
+                  className={`${ATTACH_CLASS} ${file.type === 'file' ? ATTACH_FILE_CLASS : ATTACH_IMAGE_CLASS} attach-${file.type}`}
+                >
+                  {file.type === 'image' ? (
+                    <ImageThumbnail image={file} />
+                  ) : (
+                    <>
+                      <IconFile size={14} />
+                      <span className={ATTACH_NAME_CLASS}>{file.name}</span>
+                    </>
+                  )}
+                  <IconButton bare
+                    type="button"
+                    className={ATTACH_REMOVE_CLASS}
+                    aria-label={t('chat.composer.removeAttachment', { name: file.name })}
+                    onClick={() => onRemove(file.id)}
+                  >
+                    <X size={11} />
+                  </IconButton>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {notice && (
+          <motion.div
+            className={ATTACHMENT_NOTICE_CLASS}
+            role="status"
+            initial={{ opacity: 0, y: -2 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -2 }}
+            transition={motionTransition.fast}
+          >
+            <TriangleAlert size={13} />
+            <span className="flex-1">{notice}</span>
+            <IconButton size="small"
+              type="button"
+              aria-label={t('chat.composer.dismissNotice')}
+              onClick={onDismissNotice}
+            >
+              <X size={12} />
+            </IconButton>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
+  )
+}
+
+export function ComposerDragOverlay({ active }: { active: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <AnimatePresence initial={false}>
+      {active && (
+        <motion.div
+          className="composer-drag-overlay pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-2 rounded-[inherit] border-2 border-dashed border-[var(--blue)] bg-[color-mix(in_srgb,var(--bg-composer)_86%,transparent)] text-ink text-[13px] font-medium"
+          initial={{ opacity: 0, scale: 0.99 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.99 }}
+          transition={motionTransition.fast}
+          aria-hidden="true"
+        >
+          <Paperclip size={16} />
+          <span>{t('chat.composer.pasteAndDrop')}</span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}
+
+export function IconSwap({ swapKey, children }: { swapKey: string; children: ReactNode }) {
+  return (
+    <AnimatePresence initial={false} mode="popLayout">
+      <motion.span
+        key={swapKey}
+        className="inline-flex items-center justify-center"
+        initial={{ opacity: 0, scale: 0.72 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.72 }}
+        transition={motionTransition.fast}
+      >
+        {children}
+      </motion.span>
+    </AnimatePresence>
   )
 }
 

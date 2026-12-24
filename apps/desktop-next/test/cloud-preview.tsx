@@ -1,4 +1,5 @@
 import React from 'react'
+import { MotionConfig } from 'motion/react'
 import { aiHarnessKindSchema, nativeConversationEventSchema, type ConversationEvent } from '@linksense/shared'
 import '../src/renderer/src/i18n'
 import { createRoot } from 'react-dom/client'
@@ -11,6 +12,7 @@ import type {
 } from '../src/shared/linksense'
 import { KeyboardShortcuts } from '../src/renderer/src/KeyboardShortcuts'
 import { emitBrowserAnnotationEvent } from '../src/renderer/src/browserAnnotationBridge'
+import '../src/renderer/src/tailwind.css'
 import '../src/renderer/src/styles.css'
 
 const conversationId = '00000000-0000-4000-8000-000000000101'
@@ -377,7 +379,8 @@ void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }
     const [items, setItems] = React.useState(conversations)
     const failRename = React.useRef(true)
     return (
-      <>
+      <MotionConfig reducedMotion="user">
+        <div className="flex h-full min-h-0 flex-col">
         <div hidden><KeyboardShortcuts onCycle={() => undefined} /></div>
         <CloudWorkspace
           initialConversationId={id}
@@ -398,7 +401,8 @@ void import('../src/renderer/src/CloudWorkspace').then(async ({ CloudWorkspace }
             setItems(current => current.map(item => item.id === id ? { ...item, title, title_source: 'manual' } : item))
           }}
         />
-      </>
+        </div>
+      </MotionConfig>
     )
   }
   createRoot(document.getElementById('root')!).render(

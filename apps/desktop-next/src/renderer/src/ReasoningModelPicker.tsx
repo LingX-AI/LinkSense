@@ -11,6 +11,8 @@ import { filterModels, visibleModelChoices } from './modelPresentation'
 import { PILL_CHEVRON_CLASS, PILL_LABEL_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CHECK_CLASS, POPOVER_SECTION_CLASS } from './Menu'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 const modelPageSize = 40
 
@@ -222,7 +224,7 @@ export function ReasoningModelPicker({
                 </label>
               )}
               {choices.length > 0 && (
-                <div className="mp-model-list min-h-9 max-h-[min(250px,34vh)] overflow-y-auto [overscroll-behavior:contain]" role="group" aria-label={t('chat.model.label')} ref={list} onKeyDown={move}>
+                <div className="mp-model-list scroll-fade-y min-h-9 max-h-[min(250px,34vh)] overflow-y-auto [overscroll-behavior:contain]" role="group" aria-label={t('chat.model.label')} ref={list} onKeyDown={move}>
                   {visible.map(choice => {
                     const checked = selected === choice.value
                     const description = describe(choice)
@@ -234,7 +236,10 @@ export function ReasoningModelPicker({
                           <span className={MP_LABEL_CLASS}>{title(choice)}</span>
                           {description && <span className={MP_DESC_CLASS}>{description}</span>}
                         </span>
-                        {checked && <Check size={16} className={POPOVER_ITEM_CHECK_CLASS} aria-hidden="true" />}
+                        {checked && <motion.span className="inline-flex items-center" initial={{ opacity: 0, scale: 0.75 }}
+                          animate={{ opacity: 1, scale: 1 }} transition={motionTransition.fast}>
+                          <Check size={16} className={POPOVER_ITEM_CHECK_CLASS} aria-hidden="true" />
+                        </motion.span>}
                       </Button>
                     )
                   })}

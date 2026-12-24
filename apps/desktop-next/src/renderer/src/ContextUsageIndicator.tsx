@@ -7,6 +7,8 @@ import type { AgentConfigOption } from '../../shared/protocol'
 import { contextPanelRows, contextUsageCapacity, type ContextModel, type ContextPanelRow, type ContextUsage } from './contextUsage'
 import { Menu } from './Menu'
 import { Button, IconButton } from '@/components/ui/button'
+import { AnimatePresence, motion } from 'motion/react'
+import { motionTransition } from '@/lib/motion'
 
 const CONTEXT_TRIGGER_CLASS = 'context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:bg-hover disabled:opacity-55 [&_svg]:flex-none'
 
@@ -60,7 +62,9 @@ function ContextGroup({ group, tokens }: {
         <span>{t('contextUsage.' + group.id)}</span>
         <span className="context-usage-count ms-auto text-subtle tabular-nums">{count.format(group.count)}</span>
       </summary>
-      {expanded && <div className="context-usage-group-content pt-0 pr-0 pb-1 pl-[17px] [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-px [&_ul]:m-0 [&_ul]:p-0 [&_ul]:list-none [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto_auto] [&_li]:items-center [&_li]:gap-1.5 [&_li]:min-h-[19px] [&_li]:text-muted [&_li]:text-[11px]">
+      <AnimatePresence initial={false}>
+      {expanded && <motion.div className="context-usage-group-content pt-0 pr-0 pb-1 pl-[17px] [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-px [&_ul]:m-0 [&_ul]:p-0 [&_ul]:list-none [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto_auto] [&_li]:items-center [&_li]:gap-1.5 [&_li]:min-h-[19px] [&_li]:text-muted [&_li]:text-[11px]"
+        initial={{ opacity: 0, y: -2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -2 }} transition={motionTransition.fast}>
         <ul>
           {group.items.map(item => {
             const source = item.source && namedSources
@@ -78,7 +82,8 @@ function ContextGroup({ group, tokens }: {
         {group.count > group.items.length && <p className="context-usage-note mt-0.5 mx-0 mb-0 text-subtle text-[10.5px] leading-[1.4] [overflow-wrap:anywhere]">
           {t('contextUsage.listed', { shown: count.format(group.items.length), total: count.format(group.count) })}
         </p>}
-      </div>}
+      </motion.div>}
+      </AnimatePresence>
     </details>
   )
 }
@@ -152,8 +157,9 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
       <PopoverTrigger render={<IconButton size="small" className="context-usage-trigger flex-none w-7 h-7" />} aria-label={label}>
         {total === null ? <Hash size={14} aria-hidden="true" /> : <svg className="context-usage-ring w-4 h-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
           <circle className="context-usage-track [stroke:var(--text-secondary)] opacity-[0.32]" cx="10" cy="10" r="7" fill="none" strokeWidth="3" />
-          {progress > 0 && <circle className="context-usage-arc [stroke:var(--brand)]" cx="10" cy="10" r="7" fill="none"
-            strokeWidth="3" strokeLinecap="round" pathLength={100} strokeDasharray={progress + ' ' + (100 - progress)} />}
+          {progress > 0 && <motion.circle className="context-usage-arc [stroke:var(--brand)]" cx="10" cy="10" r="7" fill="none"
+            strokeWidth="3" strokeLinecap="round" pathLength={100}
+            initial={false} animate={{ strokeDasharray: `${progress} ${100 - progress}` }} transition={motionTransition.base} />}
         </svg>}
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} collisionPadding={10}
