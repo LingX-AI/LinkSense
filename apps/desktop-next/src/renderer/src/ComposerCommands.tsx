@@ -16,7 +16,7 @@ import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
 
 
-const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
+const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none min-h-[min(180px,var(--available-height,100vh))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
 const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(540px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[minmax(0,264px)_minmax(0,1fr)] auto-rows-[minmax(0,1fr)]`
 const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
 const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
@@ -24,7 +24,7 @@ const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h
 const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
 const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
 const COMMAND_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-divider'
-const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview absolute inset-0 min-w-0 min-h-0 max-w-none overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
+const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview absolute inset-0 min-w-0 min-h-0 max-w-none overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
