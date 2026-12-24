@@ -1460,6 +1460,21 @@ run_full_release_probe
   assert.match(record, /^FAILED_REASON_CODE=KNOWLEDGE_EXTERNAL_SERVICE_UNAVAILABLE$/mu)
   assert.equal(statSync(recordPath).mode & 0o777, 0o600)
 
+  // Spoofed log lines with non-whitelisted lowercase stage names map stage to unknown.
+  const spoofScript = script
+    .replace("trap on_exit EXIT\nrun_full_release_probe", "run_full_release_probe")
+    .replaceAll("PROBE_FIXTURE", "SPOOF_FIXTURE")
+  const spoofFixture = path.join(root, "spoof.log")
+  writeFileSync(spoofFixture, "FULL_PROBE_FAILURE stage=bogus_stage code=PROBE_OCR_TEXT_MISMATCH\n")
+  const spoofRoot = directory(t)
+  const spoof = spawnSync("sh", ["-c", spoofScript, "sh", releaseDir, spoofRoot], {
+    encoding: "utf8",
+    env: { ...process.env, SPOOF_FIXTURE: spoofFixture, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  })
+  assert.equal(spoof.status, 1, spoof.stderr)
+  assert.match(spoof.stderr, /stage=unknown, code=PROBE_OCR_TEXT_MISMATCH/u)
+  assert.doesNotMatch(spoof.stderr, /bogus_stage/u)
+
   const diagnoseScript = `
 set -eu
 ${shellFunction("diagnose_install")}

@@ -95,13 +95,13 @@ export async function runFullInstallationProbe(
         openStream: async () => Readable.from(rapidOcrProbePng),
       },
       // Allow generous cold-start model loading on first installation.
-      { documentTimeoutSeconds: 480, ocrEnabled: true },
+      { documentTimeoutSeconds: 420, ocrEnabled: true },
     ),
   )
   await runStage("ocr_poll", () =>
     client.waitForSuccess({
       taskId: submitted.task_id,
-      deadlineEpochMs: Date.now() + 540_000,
+      deadlineEpochMs: Date.now() + 480_000,
     }),
   )
   const result = await runStage("ocr_result", () =>
@@ -138,7 +138,7 @@ export async function runFullInstallationProbe(
       tokenizer,
       maxTokens,
       // Cold tokenizer initialization on first run can take over a minute.
-      taskTimeoutMs: 120_000,
+      taskTimeoutMs: 90_000,
       document: {
         filename: "linksense-hybrid-table.json",
         json: hybridTableDocument(),

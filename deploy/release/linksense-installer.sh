@@ -410,8 +410,8 @@ on_exit() {
       # Keep a tiny, allowlisted summary, never raw Docker output or the environment.
       failure_stage=${LAST_STAGE#Stage }
       failure_stage=${failure_stage%%/*}
-      failure_reason=${FAILURE_REASON_CODE:-}
-      if [ -z "$failure_reason" ] && [ -n "${TMP_ROOT:-}" ] && [ -f "$TMP_ROOT/full-probe-failure.code" ]; then
+      failure_reason=
+      if [ -n "${TMP_ROOT:-}" ] && [ -f "$TMP_ROOT/full-probe-failure.code" ]; then
         failure_reason=$(cat "$TMP_ROOT/full-probe-failure.code" 2>/dev/null || true)
       fi
       case "$failure_reason" in
@@ -2515,7 +2515,8 @@ run_full_release_probe() {
     probe_stage=$(LC_ALL=C sed -n 's/^FULL_PROBE_FAILURE stage=\([a-z_]\{1,32\}\) code=[A-Z0-9_]\{1,64\}$/\1/p' "$probe_output" 2>/dev/null | tail -n 1)
     probe_code=$(LC_ALL=C sed -n 's/^FULL_PROBE_FAILURE stage=[a-z_]\{1,32\} code=\([A-Z0-9_]\{1,64\}\)$/\1/p' "$probe_output" 2>/dev/null | tail -n 1)
     case "$probe_stage" in
-      ''|*[!a-z_]*) probe_stage=unknown ;;
+      contract|ocr_submit|ocr_poll|ocr_result|ocr_verify|hybrid_chunker|unknown) ;;
+      *) probe_stage=unknown ;;
     esac
     case "$probe_code" in
       ''|*[!A-Z0-9_]*) probe_code= ;;

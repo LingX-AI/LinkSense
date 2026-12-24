@@ -36,15 +36,18 @@ describe("runFullInstallationProbe", () => {
         filename: "linksense-rapidocr-zh-en.png",
         contentType: "image/png",
       }),
-      { documentTimeoutSeconds: 480, ocrEnabled: true },
+      { documentTimeoutSeconds: 420, ocrEnabled: true },
     )
     expect(client.waitForSuccess).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: "conversion-probe" }),
     )
+    const [waitArgs] = client.waitForSuccess.mock.calls[0]!
+    expect(waitArgs.deadlineEpochMs - Date.now()).toBeLessThanOrEqual(480_000)
+    expect(waitArgs.deadlineEpochMs - Date.now()).toBeGreaterThan(460_000)
     expect(client.verifyHybridChunker).toHaveBeenCalledWith({
       tokenizer: "/models/tokenizer",
       maxTokens: 768,
-      taskTimeoutMs: 120_000,
+      taskTimeoutMs: 90_000,
       document: {
         filename: "linksense-hybrid-table.json",
         json: expect.any(Buffer),
