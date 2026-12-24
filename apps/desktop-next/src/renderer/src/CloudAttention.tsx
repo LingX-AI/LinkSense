@@ -28,6 +28,7 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Button } from '@/components/ui/button'
 
 const OTHER = '__other__'
 
@@ -219,19 +220,19 @@ function QuestionInputCard({
         })}
       </div>
       <div className={ATTENTION_ACTIONS_CLASS}>
-        <button
+        <Button bare
           type="button"
           className={SECONDARY_CLASS}
           disabled={disabled}
           onClick={() => void onSubmit({ action: 'cancel' })}
         >
           {t('cloudAttention.cancel')}
-        </button>
-        <button type="submit" className={PRIMARY_CLASS} disabled={disabled || !complete}>
+        </Button>
+        <Button bare type="submit" className={PRIMARY_CLASS} disabled={disabled || !complete}>
           {submitting
             ? t('cloudAttention.submitting')
             : t('cloudAttention.question.submit')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -465,21 +466,21 @@ function StructuredInputCard({
         })}
       </div>
       <div className={ATTENTION_ACTIONS_CLASS}>
-        <button
+        <Button bare
           type="button"
           className={SECONDARY_CLASS}
           disabled={disabled}
           onClick={() => void onSubmit({ action: 'cancel' })}
         >
           {t('cloudAttention.cancel')}
-        </button>
-        <button type="submit" className={PRIMARY_CLASS} disabled={disabled}>
+        </Button>
+        <Button bare type="submit" className={PRIMARY_CLASS} disabled={disabled}>
           {submitting
             ? t('cloudAttention.submitting')
             : approval.kind === 'approval'
               ? t('cloudAttention.form.submitDecision')
               : t('cloudAttention.form.submit')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -562,33 +563,33 @@ export function CloudPlanReviewCard({
         />
       )}
       <div className={ATTENTION_ACTIONS_CLASS}>
-        <button
+        <Button bare
           type="button"
           className={SECONDARY_CLASS}
           disabled={disabled || revising}
           onClick={() => void decide('exit')}
         >
           {t('cloudAttention.plan.exit')}
-        </button>
-        <button
+        </Button>
+        <Button bare
           type="button"
           className={SECONDARY_CLASS}
           disabled={disabled || revising}
           onClick={() => void decide('skip')}
         >
           {t('cloudAttention.plan.skip')}
-        </button>
+        </Button>
         {revising ? (
           <>
-            <button
+            <Button bare
               type="button"
               className={SECONDARY_CLASS}
               disabled={disabled}
               onClick={() => { restoreFocus.current = true; setRevising(false) }}
             >
               {t('cloudAttention.plan.back')}
-            </button>
-            <button
+            </Button>
+            <Button bare
               type="button"
               className={PRIMARY_CLASS}
               disabled={disabled || feedback.trim().length === 0}
@@ -597,11 +598,11 @@ export function CloudPlanReviewCard({
               {action === 'revise'
                 ? t('cloudAttention.plan.sending')
                 : t('cloudAttention.plan.submitRevision')}
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <button
+            <Button bare
               type="button"
               className={SECONDARY_CLASS}
               disabled={disabled}
@@ -609,8 +610,8 @@ export function CloudPlanReviewCard({
               onClick={() => setRevising(true)}
             >
               {t('cloudAttention.plan.revise')}
-            </button>
-            <button
+            </Button>
+            <Button bare
               type="button"
               className={PRIMARY_CLASS}
               disabled={disabled}
@@ -619,7 +620,7 @@ export function CloudPlanReviewCard({
               {action === 'implement'
                 ? t('cloudAttention.plan.starting')
                 : t('cloudAttention.plan.implement')}
-            </button>
+            </Button>
           </>
         )}
       </div>

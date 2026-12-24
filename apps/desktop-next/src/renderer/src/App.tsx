@@ -1,5 +1,6 @@
 import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Toast, ToastText } from '@/components/ui/toast'
 import type { ThreadPosition } from './threadWindow'
 import { isRuntimeActivity } from './runtimePresentation'
 import { isContextUsageEvent, selectLocalCompaction, selectLocalContextUsage, selectStandaloneCompactions } from './contextUsage'
@@ -2579,10 +2580,10 @@ export function App() {
         </span>
       )}
       actions={activeView === AppView.Settings && !sidebarOpen ? (
-        <button type="button" className="settings-back-action inline-flex items-center gap-1.5 min-h-8 px-2 rounded-lg text-muted text-[13px] hover:text-ink hover:bg-hover" onClick={backToApp}>
+        <Button bare type="button" className="settings-back-action inline-flex items-center gap-1.5 min-h-8 px-2 rounded-lg text-muted text-[13px] hover:text-ink hover:bg-hover" onClick={backToApp}>
           <ArrowLeftIcon size={16} aria-hidden="true" />
           {t('nav.backToApp')}
-        </button>
+        </Button>
       ) : activeView === AppView.Chat && <>
         {taskId && !draft && (
           <Tooltip label={t('transcriptView.menuLabel')}>
@@ -2999,8 +3000,8 @@ export function App() {
         )}
 
         {notice && (
-          <div className={`toast absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[70%] pt-2 pr-2.5 pb-2 pl-3.5 rounded-[var(--r-md)] bg-elevated shadow-[var(--shadow)] text-[13.5px]${coreExited ? ' toast-error text-danger' : ''}`} role="alert">
-            <span className="toast-text overflow-hidden text-ellipsis whitespace-nowrap">{notice}</span>
+          <Toast tone={coreExited ? 'error' : 'default'}>
+            <ToastText>{notice}</ToastText>
             {!coreExited && (
               <IconButton size="small"
                 type="button"
@@ -3010,7 +3011,7 @@ export function App() {
                 <IconClose size={14} />
               </IconButton>
             )}
-          </div>
+          </Toast>
         )}
       </main>
       )}

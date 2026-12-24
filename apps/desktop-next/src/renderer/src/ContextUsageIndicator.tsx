@@ -8,7 +8,7 @@ import { contextPanelRows, contextUsageCapacity, type ContextModel, type Context
 import { Menu } from './Menu'
 import { Button, IconButton } from '@/components/ui/button'
 
-const CONTEXT_TRIGGER_CLASS = 'pill context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] disabled:opacity-55 [&_svg]:flex-none'
+const CONTEXT_TRIGGER_CLASS = 'context-compaction-trigger inline-flex items-center gap-1.5 max-w-full h-[23px] py-0 pr-[3px] pl-[7px] rounded-[9px] text-[11.5px] font-[450] text-ink whitespace-nowrap hover:not-disabled:text-ink hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] data-[popup-open]:bg-hover disabled:opacity-55 [&_svg]:flex-none'
 
 interface CompactionControl {
   option: Extract<AgentConfigOption, { type: 'select' }>

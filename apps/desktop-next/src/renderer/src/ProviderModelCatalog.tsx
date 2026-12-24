@@ -9,7 +9,7 @@ import {
   type CatalogRow, type MetadataField,
 } from './providerCatalogSelection'
 import './providerModelCatalog.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -156,14 +156,14 @@ export function ProviderModelCatalog({
           : t('providerCatalog.selected', { total: selected.length })}</span>
         <div className="catalog-actions">
           {checked.length < filtered.length && (
-            <button type="button" className="provider-text-action" onClick={() => select(filtered.map(row => row.model), true)}>
+            <Button bare type="button" className="provider-text-action" onClick={() => select(filtered.map(row => row.model), true)}>
               {t(query.trim() ? 'providerCatalog.selectMatches' : 'providerCatalog.selectAll')}
-            </button>
+            </Button>
           )}
           {checked.length > 0 && (
-            <button type="button" className="provider-text-action" onClick={() => select(checked.map(row => row.model), false)}>
+            <Button bare type="button" className="provider-text-action" onClick={() => select(checked.map(row => row.model), false)}>
               {t(query.trim() ? 'providerCatalog.clearMatches' : 'providerCatalog.clearAll')}
-            </button>
+            </Button>
           )}
           {available.length > 0 && (
             <IconButton type="button" onClick={onRefresh} disabled={invalid} aria-label={t('modelDiscovery.refresh')}>
@@ -183,9 +183,9 @@ export function ProviderModelCatalog({
                 setManualError(false)
                 setManual(event.currentTarget.value)
               }} />
-            <button type="button" className="settings-action" disabled={!manual.trim()} onClick={addManual}>
+            <Button bare type="button" className="settings-action" disabled={!manual.trim()} onClick={addManual}>
               <PlusIcon size={15} aria-hidden="true" /> {t('providerCatalog.add')}
-            </button>
+            </Button>
           </div>
           {manual.trim() && <span id={id + '-manual'} className={manualError ? 'catalog-error' : 'catalog-note'}>
             {t(manualError ? 'providerCatalog.invalidId' : 'providerCatalog.addHint')}
@@ -201,12 +201,12 @@ export function ProviderModelCatalog({
         </label>
       )}
       {issue && (expanded !== issue.model.id || !visible.includes(issue)) && (
-        <button className="provider-text-action catalog-error" type="button"
+        <Button bare className="provider-text-action catalog-error" type="button"
           onClick={() => {
             search(issue.model.id)
             setExpanded(issue.model.id)
             requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus())
-          }}>{t('providerCatalog.fix', { id: issue.model.id })}</button>
+          }}>{t('providerCatalog.fix', { id: issue.model.id })}</Button>
       )}
       {rows.length > 0 && (
         <div className="catalog-list" ref={list}>
@@ -234,11 +234,11 @@ export function ProviderModelCatalog({
                     </span>
                   </label>
                   {enabled && (
-                    <button type="button" className="catalog-default" disabled={primary} aria-pressed={primary}
+                    <Button bare type="button" className="catalog-default" disabled={primary} aria-pressed={primary}
                       aria-label={t(primary ? 'providerCatalog.current' : 'providerCatalog.makeDefault', { id: model.id })}
                       onClick={() => onChange(selected, model.id)}>
                       {t(primary ? 'providerCatalog.default' : 'providerCatalog.setDefault')}
-                    </button>
+                    </Button>
                   )}
                   <IconButton type="button" className="catalog-details-toggle" aria-expanded={open}
                     aria-label={t('providerCatalog.details', { id: model.id })} onClick={() => setExpanded(open ? null : model.id)}>
@@ -250,9 +250,9 @@ export function ProviderModelCatalog({
             )
           })}
           {filtered.length > limit && (
-            <button type="button" className="provider-text-action catalog-more" onClick={() => setLimit(limit + page)}>
+            <Button bare type="button" className="provider-text-action catalog-more" onClick={() => setLimit(limit + page)}>
               {t('providerCatalog.more', { total: filtered.length - limit })}
-            </button>
+            </Button>
           )}
         </div>
       )}

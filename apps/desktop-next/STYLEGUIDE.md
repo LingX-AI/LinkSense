@@ -32,7 +32,7 @@ The desktop client should feel like a calm, native work surface: the conversatio
 
 ## Copy & Localization
 
-- Every string exists in all six locales: `en-US`, `zh-CN`, `es-ES`, `fr-FR`, `ja-JP`, `pt-BR`. Keys are grouped by surface (`workbench.*`, `renderError.*`, `start.*`).
+- The desktop client ships two locales: `en-US` and `zh-CN` (`src/renderer/src/i18n`). Keys are grouped by surface (`workbench.*`, `renderError.*`, `start.*`).
 - English copy is concise and specific: action labels name the outcome (*Close this panel*, *Reload window*), not *OK* or *Submit*.
 - Avoid exclamation marks, anthropomorphizing, and claims the UI cannot verify. Error copy explains state and next step in one short sentence each.
 - Use interpolation (`{{count}}`) instead of concatenated fragments so translators keep word order.
@@ -47,6 +47,9 @@ The desktop client should feel like a calm, native work surface: the conversatio
 
 - Shared primitives live in `src/renderer/src/components/ui` and follow shadcn/ui `base-rhea` (Base UI + Tailwind), imported through the `@/` alias with `cn` from `@/lib/utils`.
 - Use `@/components/ui/*` for buttons, icon buttons, popovers, dropdown menus, tooltips, dialogs, inputs, textareas, selects, checkboxes, radios, switches, tabs, badges, progress bars and separators. Do not add new `.btn`/`.icon-btn` rules or native `<dialog>` elements; use `bare` `Input` styling only for custom chrome such as inline rename fields and search-within-a-label controls.
+- Render actions with `Button` / `IconButton` from `@/components/ui/button` instead of native `<button>` (the only exceptions are Base UI `render={<button type="button" />}` placeholders). Use the variant presets for standard actions; pass `bare` to keep caller-supplied utilities for one-off chrome where no preset applies.
+- Popover surfaces share `POPOVER_SURFACE_CLASS` from `@/components/ui/popover` for sizing, scrolling, radius, border, padding, shadow and typography. Open state is driven by `data-popup-open` (with container-query variants such as `[@container_composer-area_(max-width:700px)]:`), not legacy `.pill`/`.pill-open`/`.popover` state classes. Keep semantic marker classes (e.g. `pill-label`, `popover-item-icon`, `session-review`) only as test hooks.
+- Show transient status with `Toast` / `ToastText` from `@/components/ui/toast` (`tone="error"` for fatal states) instead of hand-rolled toast markup.
 - `tailwind.css` maps shadcn semantic colors (`background`, `foreground`, `popover`, `primary`, `border`, `ring`, etc.) to desktop tokens. `muted` and `accent` keep their existing desktop meanings, so use `bg-hover` or `bg-selected` for hover surfaces instead of `bg-muted` or `bg-accent`.
 - Tailwind preflight stays disabled. Components must carry their own resets (`border`, `bg-*`, `p-0`, etc.) rather than relying on Tailwind base styles.
 

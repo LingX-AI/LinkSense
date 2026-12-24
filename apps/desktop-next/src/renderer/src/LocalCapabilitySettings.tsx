@@ -9,7 +9,7 @@ import {
   isCapabilityIssue,
   mcpStatusTone,
 } from './capabilityPresentation'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -24,14 +24,19 @@ const agentNames = {
 }
 const prefix = 'settings.codexCapabilities.'
 
-function CapabilityList({ items, busy, change }: {
+type CapabilityFilter = { search: string; source: string }
+
+function CapabilityList({ items, busy, change, filter: state, setFilter: setState }: {
   items: Entry[]
   busy: string | null
   change: (action: Change) => void
+  filter: CapabilityFilter
+  setFilter: (next: CapabilityFilter) => void
 }) {
   const { t } = useTranslation()
-  const [search, setSearch] = useState('')
-  const [source, setSource] = useState('')
+  const { search, source } = state
+  const setSearch = (value: string) => setState({ ...state, search: value })
+  const setSource = (value: string) => setState({ ...state, source: value })
   const [review, setReview] = useState<CodexMcpServerSummary | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const label = (id: CapabilitySource) => id === 'global' || id === 'local' || id === 'builtin' || id === 'project'
@@ -92,12 +97,12 @@ function CapabilityList({ items, busy, change }: {
                 )}
               </div>
               {(item.state === 'available' || item.state === 'changed') && (
-                <button type="button" className="settings-action" disabled={!!busy} aria-busy={busy === item.id}
+                <Button bare type="button" className="settings-action" disabled={!!busy} aria-busy={busy === item.id}
                   aria-label={t(prefix + (item.state === 'changed' ? 'reimportName' : 'importName'), { name: item.name })}
                   onClick={() => isSkill ? change({ action: 'import', id: item.id }) : setReview(item)}>
                   {busy === item.id ? <span className="settings-action-spinner" /> : <Link2Icon size={14} aria-hidden="true" />}
                   {t(prefix + (item.state === 'changed' ? 'reimport' : 'import'))}
-                </button>
+                </Button>
               )}
               {linked && (
                 <IconButton type="button" className="capability-unlink" disabled={!!busy}
@@ -129,11 +134,11 @@ function CapabilityList({ items, busy, change }: {
             <p>{sourceNames(review)} · {review.detail}</p>
             <p id="mcp-review-description">{t(prefix + 'trustDescription')}</p>
             <div className="confirm-actions">
-              <button type="button" className="settings-action" onClick={() => setReview(null)}>{t('common.cancel')}</button>
-              <button type="button" className="settings-action settings-primary" onClick={() => {
+              <Button bare type="button" className="settings-action" onClick={() => setReview(null)}>{t('common.cancel')}</Button>
+              <Button bare type="button" className="settings-action settings-primary" onClick={() => {
                 setReview(null)
                 change({ action: 'import', id: review.id })
-              }}>{t(prefix + 'import')}</button>
+              }}>{t(prefix + 'import')}</Button>
             </div>
           </>}
         </DialogContent>
@@ -151,6 +156,13 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
   const [error, setError] = useState(false)
   const [request, setRequest] = useState(0)
   const [tab, setTab] = useState<CapabilityTab>('skills')
+  const [filters, setFilters] = useState<Record<CapabilityTab, CapabilityFilter>>({
+    skills: { search: '', source: '' },
+    mcp: { search: '', source: '' },
+    apps: { search: '', source: '' },
+  })
+  const setTabFilter = (key: CapabilityTab, next: CapabilityFilter) =>
+    setFilters(previous => ({ ...previous, [key]: next }))
 
   useEffect(() => {
     let active = true
@@ -229,10 +241,12 @@ export function LocalCapabilitySettings({ projectPath }: { projectPath: string |
             <TabsContent value={activeTab} id="settings-capability-tabpanel">
               {activeTab === 'skills' ? (
                 data.codexAvailable
-                  ? <CapabilityList items={data.skills} busy={busy} change={action => void update(action)} />
+                  ? <CapabilityList items={data.skills} busy={busy} change={action => void update(action)}
+                      filter={filters.skills} setFilter={next => setTabFilter('skills', next)} />
                   : <div className="capability-empty py-4" role="status">{t(prefix + 'codexRequired')}</div>
               ) : activeTab === 'mcp' ? (
-                <CapabilityList items={data.mcpServers} busy={busy} change={action => void update(action)} />
+                <CapabilityList items={data.mcpServers} busy={busy} change={action => void update(action)}
+                  filter={filters.mcp} setFilter={next => setTabFilter('mcp', next)} />
               ) : (
                 <p className="m-0 px-[var(--section-space)] py-4 text-[12.5px] text-muted">{t(prefix + 'appsHint', { count: data.appCount })}</p>
               )}

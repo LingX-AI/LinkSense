@@ -24,7 +24,7 @@ import {
 import { shouldOccludeBrowser, type BrowserOcclusionOverlay, type BrowserOcclusionRect } from './browserOcclusion'
 import { measureViewBounds } from './measureViewBounds'
 import './browserWorkspace.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface InAppBrowserController {
   state: DesktopBrowserState | null
@@ -372,11 +372,11 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
             const selected = active === tab
             return (
               <div className="browser-tab" key={tab.id} data-selected={selected || undefined}>
-                <button type="button" id={`${page}-${tab.id}`} role="tab" aria-controls={selected ? page : undefined}
+                <Button bare type="button" id={`${page}-${tab.id}`} role="tab" aria-controls={selected ? page : undefined}
                   className="browser-tab-label" aria-selected={selected} tabIndex={selected ? 0 : -1} onClick={() => send({ type: 'select', id: tab.id })}>
                   {tab.loading ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
                   <bdi>{label}</bdi>
-                </button>
+                </Button>
                 <IconButton type="button" className="browser-tab-close" tabIndex={selected ? 0 : -1} aria-label={t('inAppBrowser.closeTab', { title: label })}
                   onClick={() => send({ type: 'close', id: tab.id })}>
                   <X size={13} aria-hidden="true" />
@@ -437,9 +437,9 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
           <div className="browser-empty">
             <Globe size={24} aria-hidden="true" />
             <p role="alert">{t(`inAppBrowser.error.${active.error}`)}</p>
-            <button className="settings-action" type="button" onClick={() => send({ type: 'reload' })}>
+            <Button bare className="settings-action" type="button" onClick={() => send({ type: 'reload' })}>
               {t('cloud.list.retry')}
-            </button>
+            </Button>
           </div>
         )}
         {!active.url && <div className="browser-empty">
@@ -456,15 +456,15 @@ function BrowserPanelContent({ state, active, browser, onHide, className, unsent
             <h2 id={confirmTitle}>{t('inAppBrowser.unsentConfirmTitle')}</h2>
             <p>{t('inAppBrowser.unsentConfirmBody', { count: unsentAnnotations })}</p>
             <div className="browser-close-confirm-actions">
-              <button type="button" className="settings-action" autoFocus onClick={() => setConfirmHide(false)}>
+              <Button bare type="button" className="settings-action" autoFocus onClick={() => setConfirmHide(false)}>
                 {t('inAppBrowser.keepEditing')}
-              </button>
-              <button type="button" className="settings-action" onClick={() => {
+              </Button>
+              <Button bare type="button" className="settings-action" onClick={() => {
                 setConfirmHide(false)
                 onHide?.()
               }}>
                 {t('inAppBrowser.closeAndKeep')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

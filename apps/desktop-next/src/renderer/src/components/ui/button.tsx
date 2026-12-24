@@ -41,12 +41,13 @@ function Button({
   className,
   variant = 'default',
   size = 'default',
+  bare = false,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { bare?: boolean }) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size }), className)}
+      className={cn(!bare && buttonVariants({ variant, size }), className)}
       {...props}
     />
   )
@@ -55,12 +56,13 @@ function Button({
 function IconButton({
   className,
   size = 'default',
+  bare = false,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof iconButtonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof iconButtonVariants> & { bare?: boolean }) {
   return (
     <ButtonPrimitive
       data-slot="icon-button"
-      className={cn(iconButtonVariants({ size }), className)}
+      className={cn(!bare && iconButtonVariants({ size }), className)}
       {...props}
     />
   )

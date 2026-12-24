@@ -16,6 +16,7 @@ import {
 } from './cloudResources'
 import './cloudResources.css'
 import { Input } from '@/components/ui/input'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   skillsAvailable?: boolean
@@ -35,7 +36,7 @@ export function CloudResourceChips({ selection, disabled, onChange, skillsAvaila
         const unavailable = item.unavailable || (!skillsAvailable && item.kind === 'skill')
         const title = unavailable ? t('cloud.resources.unavailable', { name }) : name
         return (
-          <button
+          <IconButton bare
             key={item.kind + item.id}
             type="button"
             className={unavailable ? 'is-unavailable' : undefined}
@@ -46,7 +47,7 @@ export function CloudResourceChips({ selection, disabled, onChange, skillsAvaila
             <Icon size={13} />
             <span>{title}</span>
             <IconClose size={12} />
-          </button>
+          </IconButton>
         )
       })}
     </div>
@@ -128,7 +129,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
     <>
       {skillsAvailable && <div className="cloud-resource-types" role="group" aria-label={t('cloud.resources.title')}>
         {(['skill', 'knowledge'] as const).map(value => (
-          <button
+          <Button bare
             type="button"
             key={value}
             aria-pressed={kind === value}
@@ -141,7 +142,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
             }}
           >
             {t(value === 'knowledge' ? 'knowledge.title' : 'capabilities.typeSkill')}
-          </button>
+          </Button>
         ))}
       </div>}
       <label className="cloud-resource-search">
@@ -168,7 +169,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
         {page?.items.map(item => {
           const checked = cloudResourceSelected(selection, item)
           return (
-            <button
+            <Button bare
               type="button"
               key={item.kind + item.id}
               aria-pressed={checked}
@@ -178,7 +179,7 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
               {knowledge ? <IconBookOpen size={15} /> : <Sparkles size={15} />}
               <span>{item.unavailable ? t('cloud.resources.unavailable', { name: item.name }) : item.name}</span>
               {checked && <IconCheck size={14} />}
-            </button>
+            </Button>
           )
         })}
         {loading ? (
@@ -186,12 +187,12 @@ export function ResourceOptions({ selection, onChange, disabled, skillsAvailable
         ) : failed ? (
           <div role="alert">
             <p>{t('cloud.resources.failed')}</p>
-            <button type="button" onClick={() => setRetry(value => value + 1)}>{t('cloud.list.retry')}</button>
+            <Button bare type="button" onClick={() => setRetry(value => value + 1)}>{t('cloud.list.retry')}</Button>
           </div>
         ) : !page?.available ? (
           <p role="status">{t('knowledge.unavailableTitle')}</p>
         ) : page.nextCursor ? (
-          <button type="button" onClick={() => setCursor(page.nextCursor ?? undefined)}>{t('cloud.list.loadMore')}</button>
+          <Button bare type="button" onClick={() => setCursor(page.nextCursor ?? undefined)}>{t('cloud.list.loadMore')}</Button>
         ) : !page.items.length ? (
           <p role="status">{t(search ? 'capabilities.noMatches' : knowledge ? 'knowledge.empty' : 'cloud.resources.emptySkills')}</p>
         ) : null}

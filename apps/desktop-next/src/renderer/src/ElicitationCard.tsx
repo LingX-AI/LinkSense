@@ -9,7 +9,7 @@ import { ApprovalFailure } from './ApprovalFailure'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 import { PERMISSION_ACTIONS_CLASS, PERMISSION_CLASS, PERMISSION_HEAD_CLASS, PERMISSION_TITLE_CLASS } from './permissionClasses'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Input } from '@/components/ui/input'
@@ -110,7 +110,7 @@ export function ElicitationCard({
     ? t('permission.question.defaultMessage')
     : request.message
   const minimizeButton = (
-    <button
+    <IconButton bare
       type="button"
       className="permission-head-action"
       disabled={pending}
@@ -119,7 +119,7 @@ export function ElicitationCard({
     >
       <ChevronsDown size={14} aria-hidden="true" />
       <span>{t('permission.question.minimizeQuestion')}</span>
-    </button>
+    </IconButton>
   )
   const minimizedView = (
     <div

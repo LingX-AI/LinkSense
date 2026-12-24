@@ -6,6 +6,7 @@ import { INLINE_LINK_BASE_CLASS, MENTION_TOKEN_BASE_CLASS } from './composerClas
 import { messageFileMentions } from './fileReferencePresentation'
 import { useProjectFileReference } from './MarkdownBlocks'
 import { useOnceInView } from './useOnceInView'
+import { IconButton } from '@/components/ui/button'
 
 
 const MESSAGE_MENTION_TOKEN_CLASS = `message-mention-token ${MENTION_TOKEN_BASE_CLASS}`
@@ -70,13 +71,13 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
       to,
       key: `file:${from}`,
       node: (
-        <button type="button" className={MESSAGE_MENTION_TOKEN_CLASS} onClick={() => {
+        <IconButton bare type="button" className={MESSAGE_MENTION_TOKEN_CLASS} onClick={() => {
           if (cloudFile) onOpenCloudFile?.(cloudFile)
           else local?.onOpen({ path })
         }}>
           <File size={14} aria-hidden="true" />
           <span>{path.slice(path.lastIndexOf('/') + 1)}</span>
-        </button>
+        </IconButton>
       ),
     })
   }
@@ -86,7 +87,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
       to: link.end,
       key: `link:${link.start}`,
       node: (
-        <button
+        <IconButton bare
           type="button"
           className={MESSAGE_INLINE_LINK_CLASS}
           onClick={() => {
@@ -95,7 +96,7 @@ export function MessageMentions({ text, taskId, cloudFiles, onOpenCloudFile, onO
           }}
         >
           {link.label}
-        </button>
+        </IconButton>
       ),
     })
   }

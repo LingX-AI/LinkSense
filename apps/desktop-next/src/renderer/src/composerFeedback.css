@@ -121,12 +121,6 @@
   color: var(--text);
 }
 .running-message-trigger:disabled { opacity: .55; }
-.popover[data-trigger="running-message-menu"] {
-  width: min(256px, var(--available-width, 95vw));
-}
-.popover[data-trigger="running-message-menu"] .popover-item-label {
-  white-space: normal;
-}
 .queued-messages {
   margin-bottom: 6px;
   padding: 6px 8px;

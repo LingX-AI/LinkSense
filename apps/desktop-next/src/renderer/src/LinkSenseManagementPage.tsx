@@ -7,6 +7,7 @@ import { InlineEditor } from './InlineEditor'
 import { createResourceEditor, type ResourceEditorSession } from './resourceEditor'
 import { cloudAccount } from './useCloudHistory'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 
 type OpenEditor = (target: LinkSenseWebEditor, trigger: HTMLButtonElement) => Promise<void>
 export const ResourceEditorContext = createContext<OpenEditor | null>(null)
@@ -30,10 +31,10 @@ export function ConnectionPrompt({ icon: Icon, description, onConnect }: Pick<Pr
       <span className="connection-state-icon" aria-hidden="true"><Icon size={22} /></span>
       <h2 id="resource-connect-heading">{t('common.signInTitle')}</h2>
       <p>{description}</p>
-      <button type="button" className="settings-action settings-primary" onClick={onConnect}>
+      <Button bare type="button" className="settings-action settings-primary" onClick={onConnect}>
         <LogInIcon size={16} aria-hidden="true" />
         {t('cloud.gate.connect')}
-      </button>
+      </Button>
     </section>
   )
 }

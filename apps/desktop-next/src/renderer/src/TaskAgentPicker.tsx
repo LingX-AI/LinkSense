@@ -3,10 +3,11 @@ import { useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Agent, AgentId } from '../../shared/protocol'
 import { AgentIcon } from './AgentIcon'
-import { Menu, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
+import { COMPOSER_PILL_COLLAPSE_CLASS, COMPOSER_PILL_HIDE_CLASS, Menu, PILL_CLASS, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
+import { cn } from '@/lib/utils'
 
 
-const TASK_AGENT_POPOVER_CLASS = 'w-[min(272px,var(--available-width,calc(100vw-16px)))] rounded-xl [&_.popover-section]:px-2 [&_.popover-section]:py-1 [&_.popover-section]:text-muted [&_.popover-section]:text-[11px] [&_.popover-section]:leading-[15px] [&_.popover-item]:min-h-9 [&_.popover-item]:gap-2 [&_.popover-item]:px-2 [&_.popover-item]:py-1 [&_.popover-item_.popover-item-icon]:flex-[0_0_26px] [&_.popover-item_.popover-item-icon]:justify-center [&_.popover-item_.popover-item-label]:font-[550] [&_.popover-item_.popover-item-label]:leading-[17px] [&_.popover-item_.popover-item-label]:whitespace-normal [&_.popover-item_.popover-item-label]:[overflow-wrap:anywhere] [&_.popover-item_.popover-item-desc]:text-muted [&_.popover-item_.popover-item-desc]:text-xs [&_.popover-item_.popover-item-desc]:leading-[15px] [&_.popover-separator]:mx-[5px] [&_.popover-separator]:my-1 [&_[aria-checked=true]_.task-agent-glyph]:bg-elevated [&_[aria-checked=true]_.task-agent-glyph]:text-brand'
+const TASK_AGENT_POPOVER_CLASS = 'w-[min(272px,var(--available-width,calc(100vw-16px)))] rounded-xl [&_.popover-section]:px-2 [&_.popover-section]:py-1 [&_.popover-section]:text-muted [&_.popover-section]:text-[11px] [&_.popover-section]:leading-[15px] [&_[role^=menuitem]]:min-h-9 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:px-2 [&_[role^=menuitem]]:py-1 [&_[role^=menuitem]_.popover-item-icon]:flex-[0_0_26px] [&_[role^=menuitem]_.popover-item-icon]:justify-center [&_[role^=menuitem]_.popover-item-label]:font-[550] [&_[role^=menuitem]_.popover-item-label]:leading-[17px] [&_[role^=menuitem]_.popover-item-label]:whitespace-normal [&_[role^=menuitem]_.popover-item-label]:[overflow-wrap:anywhere] [&_[role^=menuitem]_.popover-item-desc]:text-muted [&_[role^=menuitem]_.popover-item-desc]:text-xs [&_[role^=menuitem]_.popover-item-desc]:leading-[15px] [&_.popover-separator]:mx-[5px] [&_.popover-separator]:my-1 [&_[aria-checked=true]_.task-agent-glyph]:bg-elevated [&_[aria-checked=true]_.task-agent-glyph]:text-brand'
 const TASK_AGENT_GLYPH_CLASS = 'task-agent-glyph grid w-[26px] h-[26px] place-items-center rounded-[7px] bg-hover [&_img]:block [&_img]:w-[18px] [&_img]:h-[18px] [&_img]:object-contain [&_img[data-agent=pi]]:w-3.5 [&_img[data-agent=pi]]:h-3.5'
 const TASK_AGENT_LOGO_CLASS = 'task-agent-trigger-logo flex-none block w-4 h-4 object-contain data-[agent=pi]:w-3.5 data-[agent=pi]:h-3.5'
 const TASK_AGENT_ACTION_CLASS = 'task-agent-action flex-none text-subtle'
@@ -77,12 +78,13 @@ export function TaskAgentPicker({ agents, selected, preferredName, disabled, inp
       popoverClassName={TASK_AGENT_POPOVER_CLASS}
       side="bottom"
       disabled={disabled}
+      triggerClassName={cn(PILL_CLASS, COMPOSER_PILL_COLLAPSE_CLASS)}
       ariaLabel={preferredName ? t('start.chooseAgent', { name: preferredName }) : title}
       trigger={<>
         {selected
           ? <AgentIcon agent={selected} className={TASK_AGENT_LOGO_CLASS} />
           : <Bot size={15} aria-hidden="true" />}
-        <span className={PILL_LABEL_CLASS}>{preferredName ?? title}</span>
+        <span className={cn(PILL_LABEL_CLASS, COMPOSER_PILL_HIDE_CLASS)}>{preferredName ?? title}</span>
       </>}
       entries={entries}
       onOpenChange={open => { if (open) choosing.current = false }}

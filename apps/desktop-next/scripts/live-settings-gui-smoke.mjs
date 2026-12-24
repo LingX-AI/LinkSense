@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { closeSmokeApp } from './close-smoke-app.mjs'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -25,6 +25,7 @@ const env = {
 }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'LINKSENSE_CORE_BIN', 'LINKSENSE_AGENT_TRANSPORT']) delete env[key]
 for (const name of ['CLAUDE', 'PI', 'DSH']) env[`LINKSENSE_${name}_BIN`] = join(directory, 'missing')
+env.LINKSENSE_CORE_BIN = join(root, 'core/target/release', process.platform === 'win32' ? 'linksense-core.exe' : 'linksense-core')
 
 const fixture = [
   { id: 'fixture-deepseek', name: 'Fixture DeepSeek', reasoning: { levels: ['low'], defaultLevel: 'low' } },
@@ -93,8 +94,13 @@ try {
     writeFile(join(directory, 'samples', 'file-' + index + '.txt'), '')))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  app = await _electron.launch({ executablePath: require('electron'), args: [root], env })
+  await symlink(join(root, 'resources'), join(directory, 'resources'), 'junction')
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'linksense-live-settings', main: 'index.js' }))
+  await writeFile(join(directory, 'index.js'),
+    'require("electron").app.setPath("home", process.env.HOME)\nrequire(' + JSON.stringify(join(root, 'out/main/index.js')) + ')')
+  app = await _electron.launch({ executablePath: require('electron'), args: [directory], env })
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), directory)
+  assert.equal(await app.evaluate(({ app }) => app.getPath('home')), directory)
   const page = await app.firstWindow()
   page.setDefaultTimeout(9000)
   await page.locator('.task-welcome').waitFor()
@@ -194,12 +200,13 @@ try {
   const beforeSlash = await input.boundingBox()
   await input.fill('/')
   await allCommands.waitFor()
-  assert.equal(await slashCommands.getByRole('option').count(), 8, 'Show common commands and a path to the full inventory')
+  await slashCommands.getByRole('option', { name: 'All skills', exact: true }).waitFor()
+  assert.equal(await slashCommands.getByRole('option').count(), 10, 'Show common commands and a path to the full inventory')
   const quickCommands = await slashCommands.getByRole('option').allTextContents()
-  for (const command of ['/model', '/permissions', '/resume', '/skills', 'All commands']) {
+  for (const command of ['model', 'permissions', 'resume', 'skills', 'All skills', 'All commands']) {
     assert.ok(quickCommands.some(label => label.startsWith(command)), `${command} is a quick command`)
   }
-  await slashCommands.getByRole('option', { name: '/model', exact: true }).click()
+  await slashCommands.getByRole('option', { name: 'model', exact: true }).click()
   const quickModelMenu = page.locator('.mp')
   await quickModelMenu.waitFor()
   await page.keyboard.press('Escape')
@@ -207,8 +214,8 @@ try {
   await input.fill('/')
   await allCommands.waitFor()
   assert.equal((await input.boundingBox()).y, beforeSlash.y, 'The slash menu must not move the composer')
-  await allCommands.click()
-  await slashCommands.getByRole('option', { name: '$fixture-command-16', exact: true }).waitFor({ state: 'attached' })
+  await slashCommands.getByRole('option', { name: 'All skills', exact: true }).click()
+  await slashCommands.getByRole('option', { name: 'fixture-command-16', exact: true }).waitFor({ state: 'attached' })
   await input.press('ArrowUp')
   assert.ok(await slashCommands.evaluate(list => list.scrollTop > 0), 'Keyboard selection scrolls the full catalog')
   await resize(800, 540)
@@ -228,19 +235,19 @@ try {
   await input.press('ArrowDown')
   const otherCommand = await activeCommand.innerText()
   assert.notEqual(firstCommand, otherCommand, 'Arrow keys move the active suggestion')
-  await page.locator('.composer-command-preview').getByText(otherCommand, { exact: true }).waitFor()
+  await page.locator('.composer-command-preview').getByText('/' + otherCommand, { exact: true }).waitFor()
   await input.press('Enter')
   await slashCommands.waitFor({ state: 'hidden' })
-  assert.equal(await input.innerText(), otherCommand + ' ')
+  assert.equal(await input.innerText(), '/' + otherCommand + ' ')
   assert.equal(await input.evaluate(field => field === document.activeElement), true)
   assert.equal(calls.length, 0, 'Choosing a command must not send the draft')
 
   await input.fill('Review /fixture-command-16')
   await input.press('Tab')
-  assert.equal(await input.innerText(), 'Review $fixture-command-16 ')
-  assert.equal(await page.locator('.composer-highlighted-command').textContent(), '$fixture-command-16')
+  assert.equal(await input.innerText(), 'Review /fixture-command-16 ')
+  assert.equal(await page.locator('.composer-highlighted-command').textContent(), '/fixture-command-16')
   await input.pressSequentially('with arguments')
-  assert.equal(await input.innerText(), 'Review $fixture-command-16 with arguments')
+  assert.equal(await input.innerText(), 'Review /fixture-command-16 with arguments')
   await input.fill('/fixture-no-match')
   await page.getByRole('status').getByText('No matching skills or commands', { exact: true }).waitFor()
   await input.press('Escape')
@@ -256,11 +263,11 @@ try {
   assert.equal(await input.innerText(), '/ Keep this draft')
   assert.equal(await input.evaluate(() => document.getSelection()?.anchorOffset), 1)
   await input.pressSequentially('fixture-command-16')
-  await slashCommands.getByRole('option', { name: '$fixture-command-16', exact: true }).click()
-  assert.equal(await input.innerText(), '$fixture-command-16 Keep this draft')
+  await slashCommands.getByRole('option', { name: 'fixture-command-16', exact: true }).click()
+  assert.equal(await input.innerText(), '/fixture-command-16 Keep this draft')
   assert.equal(calls.length, 0)
   await input.fill('/')
-  assert.equal(await activeCommand.textContent(), '$fixture-command-16', 'The chosen command appears first when reopening')
+  assert.equal(await activeCommand.textContent(), 'fixture-command-16', 'The chosen command appears first when reopening')
   console.log('Slash commands preserve the draft, focus and composer position across keyboard and mouse selection')
 
   await input.fill('')
@@ -653,8 +660,8 @@ try {
   const callsBeforeCommands = calls.length
   await input.fill('/')
   await allCommands.click()
-  await slashCommands.getByRole('option', { name: '/model', exact: true }).waitFor()
-  assert.equal(await slashCommands.getByRole('option', { name: /^\/compact(?:\s|$)/ }).count(), 0)
+  await slashCommands.getByRole('option', { name: 'model', exact: true }).waitFor()
+  assert.equal(await slashCommands.getByRole('option', { name: /^compact(?:\s|$)/ }).count(), 0)
   await input.press('Escape')
   await slashCommands.waitFor({ state: 'hidden' })
   assert.equal(calls.length, callsBeforeCommands, 'Unsupported manual compaction never sends a request')

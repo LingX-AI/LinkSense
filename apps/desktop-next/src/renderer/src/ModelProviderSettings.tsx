@@ -283,9 +283,9 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
           <div className="settings-row">
             {error ? <>
               <div className="settings-inline-error" role="alert">{t(error)}</div>
-              <button type="button" className="settings-action" onClick={() => void loadProviders()}>
+              <Button bare type="button" className="settings-action" onClick={() => void loadProviders()}>
                 {t('cloud.list.retry')}
-              </button>
+              </Button>
             </> : <span role="status">{t('providerForm.loading')}</span>}
           </div>
         </div>
@@ -320,7 +320,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             </div>}
             {signedIn && serverFailed && <div className="settings-copy settings-provider-current" role="status">
               <span>{t('providerForm.serverFailed')}</span>
-              <button type="button" className="settings-action" onClick={() => void loadServer()}>{t('cloud.list.retry')}</button>
+              <Button bare type="button" className="settings-action" onClick={() => void loadServer()}>{t('cloud.list.retry')}</Button>
             </div>}
           </div>
 
@@ -343,22 +343,22 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 </span>
               </div>
               {provider.source !== 'linksense' && <div className="settings-actions">
-                <button
+                <Button bare
                   type="button"
                   className="settings-action"
                   disabled={busy || !!draft}
                   onClick={() => provider.source === 'magpie' ? void openMagpie(provider) : startEdit(provider)}
                 >
                   <PencilIcon size={14} aria-hidden="true" /> {t('models.edit')}
-                </button>
-                <button
+                </Button>
+                <Button bare
                   type="button"
                   className="settings-action settings-danger"
                   disabled={busy || !!draft}
                   onClick={() => setRemoving(provider)}
                 >
                   <Trash2Icon size={14} aria-hidden="true" /> {t('models.remove')}
-                </button>
+                </Button>
               </div>}
             </div>
           ))}
@@ -467,7 +467,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                       <span id="settings-provider-key-help" className={urlTouched && needsKey ? 'settings-inline-error' : undefined}>
                         {t(keyHint)}
                       </span>
-                      <button type="button" disabled={busy} className="provider-text-action"
+                      <Button bare type="button" disabled={busy} className="provider-text-action"
                         onClick={() => {
                           setDraft({ ...draft, clearKey: !draft.clearKey })
                           setProbe(null)
@@ -475,7 +475,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                           setNotice(null)
                         }}>
                         {t(draft.clearKey ? 'common.restore' : 'providerForm.clearKey')}
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </div>}
@@ -491,7 +491,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                       <><span className="settings-action-spinner" aria-hidden="true" />{t('providerForm.discovering')}</>
                     ) : null}
                   </div>
-                  <button
+                  <Button bare
                     type="button" className="provider-text-action" disabled={busy || discovery.pending || catalogInvalid || !draft.baseUrl.trim()}
                     onClick={() => {
                       if (!validateEndpoint()) return
@@ -501,7 +501,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                   >
                     <RefreshCwIcon size={13} aria-hidden="true" />
                     {t(discovery.failure ? 'cloud.list.retry' : 'modelDiscovery.refresh')}
-                  </button>
+                  </Button>
                 </div>}
                 {discovery.failure ? (
                   <span className={discovery.failure.manual ? 'provider-discovery-hint' : 'settings-inline-error'} role="status">
@@ -532,7 +532,7 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
               </div>
               <div className="settings-form-actions">
                 <div className="settings-actions">
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action"
                     aria-describedby="settings-model-probe-help"
@@ -541,11 +541,11 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                     onClick={() => void testModel()}
                   >
                     {t(action === 'probe' ? 'modelProbe.running' : 'modelProbe.action')}
-                  </button>
+                  </Button>
                 </div>
                 <small id="settings-model-probe-help">{t('modelProbe.help')}</small>
                 <div className="settings-actions">
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action settings-quiet"
                     disabled={busy}
@@ -556,14 +556,14 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                     }}
                   >
                     {t('models.cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button bare
                     type="submit"
                     className="settings-action settings-primary"
                     disabled={busy || !canSave}
                   >
                     {t(action === 'save' ? 'nav.saving' : 'models.save')}
-                  </button>
+                  </Button>
                 </div>
               </div>
               {probe === 'success' ? (
@@ -579,24 +579,24 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
             </form>
           ) : (
             <div className="model-provider-add">
-              <button type="button" className="settings-action provider-custom" disabled={busy} onClick={() => startEdit()}>
+              <Button bare type="button" className="settings-action provider-custom" disabled={busy} onClick={() => startEdit()}>
                 <PlusIcon size={15} aria-hidden="true" />
                 {t('models.addProvider')}
-              </button>
+              </Button>
               {magpieAvailable && !settings.providers.some(p => p.source === 'magpie') && (
-                <button type="button" className="settings-action" disabled={busy} aria-busy={action === 'magpie'}
+                <Button bare type="button" className="settings-action" disabled={busy} aria-busy={action === 'magpie'}
                   onClick={() => void openMagpie()}>
                   {action === 'magpie' ? <span className="settings-action-spinner" aria-hidden="true" /> : null}
                   {t('models.magpieLocal')}
-                </button>
+                </Button>
               )}
               {!settings.providers.some(p => p.baseUrl === deepSeekEndpoint) && (
-                <button type="button" className="settings-action" disabled={busy}
+                <Button bare type="button" className="settings-action" disabled={busy}
                   onClick={() => startEdit(undefined, {
                     name: t('models.deepSeekApi'), baseUrl: deepSeekEndpoint, protocol: 'chat-completions',
                   })}>
                   {t('models.deepSeekApi')}
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -614,9 +614,9 @@ export function ModelProviderSettings({ signedIn, onDraftStateChange }: {
                 <h2 id="provider-remove-title">{t('providerForm.removeTitle', { name: removing.name })}</h2>
                 <p id="provider-remove-description">{t('providerForm.removeDescription')}</p>
                 <div className="confirm-actions">
-                  <button type="button" className="settings-action" disabled={busy} onClick={() => setRemoving(null)}>
+                  <Button bare type="button" className="settings-action" disabled={busy} onClick={() => setRemoving(null)}>
                     {t('common.cancel')}
-                  </button>
+                  </Button>
                   <Button type="button" variant="danger" disabled={busy} onClick={() => void remove(removing)}>
                     {t(busy ? 'nav.deleting' : 'models.remove')}
                   </Button>

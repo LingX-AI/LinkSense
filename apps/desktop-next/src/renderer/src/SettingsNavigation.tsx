@@ -4,6 +4,7 @@ import { desktopSettings, personalSettings, settingsIcons, type SettingsCategory
 import { settingsSearchText } from './settingsSearch'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { IconButton } from '@/components/ui/button'
 
 export type { SettingsCategory } from './settingsCatalog'
 
@@ -113,7 +114,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
                 const Icon = settingsIcons[id]
                 const title = t(`settings.categories.${id}`)
                 return (
-                  <button
+                  <IconButton bare
                     key={id}
                     type="button"
                     className="nav-item w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
@@ -124,7 +125,7 @@ export function SettingsNavigation({ category, compact = false, onChange, search
                   >
                     <Icon size={16} strokeWidth={2} aria-hidden="true" />
                     <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{title}</span>
-                  </button>
+                  </IconButton>
                 )
               })}
             </nav>

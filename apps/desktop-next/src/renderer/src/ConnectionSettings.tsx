@@ -7,6 +7,7 @@ import { SettingsSection } from './SettingsSection'
 import { cloudAgentName } from './taskStart'
 import { cleanSettingsUrl, instanceFailure, type DraftState } from './providerForm'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 
 const ORIGIN_KEY = 'linksense.server.origin'
 
@@ -154,7 +155,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
                   setAuthError(null)
                 }}
               />
-              <button
+              <Button bare
                 type="submit"
                 className="settings-action settings-primary"
                 disabled={checking || authBusy}
@@ -162,7 +163,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
               >
                 {checking && <span className="settings-action-spinner" aria-hidden="true" />}
                 {t('settings.linksense.checkInstance')}
-              </button>
+              </Button>
             </div>
             {instanceError && (
               <div className="settings-inline-error" id="settings-server-error" role="alert">
@@ -214,7 +215,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
               {user && <span>{user.email}</span>}
               {user && !instance && connected?.origin && <span>{connected.origin}</span>}
             </div>
-            <button
+            <Button bare
               type="button"
               className={user ? 'settings-action' : 'settings-action settings-primary'}
               aria-busy={authBusy}
@@ -227,7 +228,7 @@ export function ConnectionSettings({ connection, connectionError, onConnectionCh
               {user
                 ? t(authBusy ? 'settings.linksense.signingOut' : 'settings.linksense.signOut')
                 : t(authBusy ? 'settings.linksense.waitingForBrowser' : 'settings.linksense.signIn')}
-            </button>
+            </Button>
           </div>
 
           {bootstrap && (

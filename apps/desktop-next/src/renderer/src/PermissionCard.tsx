@@ -12,6 +12,7 @@ import { approvalSubmitShortcut } from './approvalShortcuts'
 import { blocksApprovalPointerClick, usePointerArmed } from './usePointerArmed'
 import './decisionCards.css'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Button, IconButton } from '@/components/ui/button'
 
 
 const APPROVAL_FORM_CLASS = 'permission permission-approval p-0 gap-0 overflow-hidden min-w-0 rounded-xl flex flex-col [&_pre]:select-text [&_code]:select-text'
@@ -165,8 +166,8 @@ export function PermissionCard({ request, agentName, onChoose }: {
       </fieldset>
       <div className={APPROVAL_FOOTER_CLASS}>
         {failed && <ApprovalFailure onRetry={() => choose(lastChoice.current)} />}
-        <button type="button" className={APPROVAL_CANCEL_CLASS} disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></button>
-        <button type="submit" className={APPROVAL_SUBMIT_CLASS} aria-keyshortcuts="Enter" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : <>{t('permission.card.submit')}<kbd>Enter</kbd></>}</button>
+        <IconButton bare type="button" className={APPROVAL_CANCEL_CLASS} disabled={pending} onClick={() => choose(model.cancelOptionId)}>{model.cancelLabel}<kbd>Esc</kbd></IconButton>
+        <Button bare type="submit" className={APPROVAL_SUBMIT_CLASS} aria-keyshortcuts="Enter" disabled={pending || !valid}>{pending ? t('permission.card.submitting') : <>{t('permission.card.submit')}<kbd>Enter</kbd></>}</Button>
       </div>
     </form>
   )

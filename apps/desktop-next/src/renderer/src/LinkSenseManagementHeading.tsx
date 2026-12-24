@@ -1,5 +1,6 @@
 import { PencilIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   description: string
@@ -16,10 +17,10 @@ export function LinkSenseManagementHeading({ description, signedIn, onEdit }: Pr
       <div>
         <p className="text-[var(--ls-muted)]">{description}</p>
       </div>
-      <button type="button" className="settings-action settings-primary" onClick={event => onEdit(event.currentTarget)}>
+      <Button bare type="button" className="settings-action settings-primary" onClick={event => onEdit(event.currentTarget)}>
         <PencilIcon size={16} aria-hidden="true" />
         {t('common.openLinkSenseEditor')}
-      </button>
+      </Button>
     </header>
   )
 }

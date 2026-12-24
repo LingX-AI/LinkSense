@@ -8,7 +8,7 @@ import type { PreviewSnapshot, WorkbenchTab } from './workbenchTabs'
 import { lastReview, retainReviewedFile, reviewSnapshot } from './revisionHistory'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import './previewRevision.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -94,13 +94,13 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
   return (
     <div className="preview-revision">
       {previous && (
-        <button className={WORKBENCH_OPEN_CLASS} type="button" aria-haspopup="dialog" onClick={() => setMode('previous')}>
+        <Button bare className={WORKBENCH_OPEN_CLASS} type="button" aria-haspopup="dialog" onClick={() => setMode('previous')}>
           <HistoryIcon size={15} />
           {t('previewRevision.previous')}
-        </button>
+        </Button>
       )}
       {onRequestRevision && (
-        <button
+        <Button bare
           type="button"
           className={`${WORKBENCH_OPEN_CLASS} preview-revision-action`}
           aria-haspopup="dialog"
@@ -112,7 +112,7 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
           }}
         >
           <MessageSquarePlusIcon size={15} /> {t('previewRevision.action')}
-        </button>
+        </Button>
       )}
       {mode && (
         <Dialog open onOpenChange={next => { if (!next) close() }}>
@@ -170,10 +170,10 @@ export function PreviewRevisionActions({ name, localFile, previous: livePrevious
               />
               {storageError && <p role="alert">{t('previewRevision.storageError')}</p>}
               <div className="confirm-actions">
-                <button type="button" className="settings-action" onClick={close}>{t('common.cancel')}</button>
-                <button type="submit" className="settings-action settings-primary" aria-busy={saving} disabled={saving || !feedback.trim()}>
+                <Button bare type="button" className="settings-action" onClick={close}>{t('common.cancel')}</Button>
+                <Button bare type="submit" className="settings-action settings-primary" aria-busy={saving} disabled={saving || !feedback.trim()}>
                   {t('previewRevision.add')}
-                </button>
+                </Button>
               </div>
             </form>
           )}

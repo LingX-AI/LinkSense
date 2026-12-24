@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { ChevronRight, FileCode2, FileText, Folder, GitBranch, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ProjectDirectory as Listing } from '../../shared/protocol'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface TreeProps {
   taskId: string
@@ -42,12 +42,12 @@ function ProjectTreeNode({ taskId, item, expanded, onToggle, onOpen }: TreeProps
 
   return (
     <li>
-      <button type="button" className="session-entry project-tree-entry"
+      <Button bare type="button" className="session-entry project-tree-entry"
         aria-expanded={item.directory ? open : undefined} aria-controls={item.directory && open ? childrenId : undefined}
         onClick={item.directory ? toggle : () => onOpen(item.path, item.name)}>
         <Icon size={15} aria-hidden="true" /><bdi>{item.name}</bdi>
         {item.directory && <ChevronRight size={13} aria-hidden="true" />}
-      </button>
+      </Button>
       {item.directory && open && (
         <div id={childrenId} className="project-tree-children">
           {listing === undefined ? <p className="project-tree-status" role="status">{t('workspace.listing')}</p>

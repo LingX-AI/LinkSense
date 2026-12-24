@@ -9,7 +9,7 @@ import { PreviewRevisionActions } from './PreviewRevisionActions'
 import { CheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { cloudFileSize } from './cloudAttachments'
 import { cloudPreviewTabs, type CloudFileTab } from './cloudFileTabs'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   file: LinkSenseCloudFile
@@ -71,7 +71,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
           <span className="flex-none max-w-[42%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-muted text-xs tabular-nums">{cloudFileSize(file.size_bytes)}</span>
         </div>
         <div className={WORKBENCH_DOC_ACTIONS_CLASS}>
-          <button
+          <Button bare
             type="button"
             className={`${WORKBENCH_OPEN_CLASS} cloud-file-save${saveState === 'error' ? ' is-error' : ''}`}
             disabled={saveState === 'saving'}
@@ -85,7 +85,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
             <span className="preview-action-label" aria-live="polite">
               {saveState === 'saved' ? t('filePreview.savedTitle') : saveState === 'error' ? t('cloud.list.retry') : t('filePreview.download')}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
       <div className={WORKBENCH_PANELS_CLASS}>
@@ -107,7 +107,7 @@ function CloudPreviewDocument({ file, preview, loading, error, onSave, onRetry, 
               <TriangleAlertIcon size={22} />
               <strong>{t('filePreview.unavailableTitle')}</strong>
               <span>{error}</span>
-              <button type="button" className={WORKBENCH_OPEN_CLASS} onClick={onRetry}>{t('cloud.list.retry')}</button>
+              <Button bare type="button" className={WORKBENCH_OPEN_CLASS} onClick={onRetry}>{t('cloud.list.retry')}</Button>
             </div>
           ) : preview && (
             <FilePreviewContent

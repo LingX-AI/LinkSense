@@ -41,13 +41,13 @@ function SelectContent({
         sideOffset={sideOffset}
         align={align}
         alignOffset={alignOffset}
-        className="menu-position isolate z-[140]"
+        className="isolate z-[140] [-webkit-app-region:no-drag]"
       >
         <SelectPrimitive.Popup
           data-slot="select-content"
           data-browser-occluder=""
           className={cn(
-            'popover relative z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-[var(--anchor-width)] min-w-[140px] overflow-y-auto rounded-[12px] border border-edge bg-elevated p-1 text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+            'relative z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-[var(--anchor-width)] min-w-[140px] overflow-y-auto rounded-[12px] border border-edge bg-elevated p-1 text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
             className,
           )}
           {...props}

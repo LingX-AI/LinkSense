@@ -6,6 +6,7 @@ import type { LinkSenseWebEditor } from '../../shared/linksense'
 import { normalizeLanguage } from './i18n/language'
 import { readThemePreference } from './theme'
 import { measureViewBounds } from './measureViewBounds'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   target: LinkSenseWebEditor
@@ -76,10 +77,10 @@ export function InlineEditor({ target, accountScope, onBack, onReady }: Props) {
     <section className="instance-editor" data-editor-target={name} aria-busy={status === 'loading'}>
       {onBack && (
         <div className="instance-editor-toolbar">
-          <button type="button" className="settings-action" onClick={onBack}>
+          <Button bare type="button" className="settings-action" onClick={onBack}>
             <ArrowLeft size={16} aria-hidden="true" />
             {t('settings.editor.back')}
-          </button>
+          </Button>
         </div>
       )}
       <div className="instance-editor-viewport" ref={panel}
@@ -94,9 +95,9 @@ export function InlineEditor({ target, accountScope, onBack, onReady }: Props) {
         {status === 'failed' && (
           <div className="instance-editor-error" role="alert">
             <p>{t(onBack ? 'common.linkSenseEditorError' : 'settings.editor.error')}</p>
-            <button type="button" className="settings-action" onClick={() => setAttempt(value => value + 1)}>
+            <Button bare type="button" className="settings-action" onClick={() => setAttempt(value => value + 1)}>
               <RotateCw size={15} aria-hidden="true" />{t('cloud.list.retry')}
-            </button>
+            </Button>
           </div>
         )}
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DesktopHandoffState } from '../../shared/linksense'
 import { SettingsSection } from './SettingsSection'
+import { Button } from '@/components/ui/button'
 
 export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
   const { t } = useTranslation()
@@ -62,7 +63,7 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
               <span role="status">{t('settings.handoff.reauthorize')}</span>
             )}
           </div>
-          <button
+          <Button bare
             type="button"
             className={status?.enabled ? 'settings-action' : 'settings-action settings-primary'}
             disabled={!signedIn || !status || busy}
@@ -70,7 +71,7 @@ export function DesktopHandoffSettings({ signedIn }: { signedIn: boolean }) {
             onClick={() => void toggle()}
           >
             {t(status?.enabled ? 'settings.handoff.disable' : 'settings.handoff.enable')}
-          </button>
+          </Button>
         </div>
         {error && <div className="settings-inline-error" role="alert">{t('settings.handoff.error')}</div>}
       </div>

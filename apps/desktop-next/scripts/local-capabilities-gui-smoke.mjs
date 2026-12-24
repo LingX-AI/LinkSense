@@ -145,7 +145,7 @@ try {
   assert.equal(await skills.locator('.settings-row').count(), 1)
   await chooseSource('全局')
   await showTab('mcp')
-  await chooseSource('全局').catch(() => {})
+  await chooseSource('全局').catch(async () => { await page.keyboard.press('Escape') })
   await showTab('skills')
   await screenshot('linked')
   await assert.rejects(readFile(ready), { code: 'ENOENT' })

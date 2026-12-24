@@ -46,6 +46,7 @@ import { RunningMessageMenu } from './RunningMessages'
 import { PromptLibraryDialog } from './PromptLibraryDialog'
 import { insertPromptTemplate } from './promptLibrary'
 import './composerFeedback.css'
+import { Button } from '@/components/ui/button'
 
 interface Props extends ComposerMentionProps {
   agent?: AgentId | null
@@ -275,7 +276,7 @@ export function CloudComposer({
                       ? t('cloud.composer.failed')
                       : cloudFileSize(attachment.size)}
                 </span>
-                <button
+                <Button bare
                   type="button"
                   className={`${ATTACH_REMOVE_CLASS} cloud-composer-attachment-remove`}
                   aria-label={t('cloud.composer.removeAria', { name: attachment.name })}
@@ -286,7 +287,7 @@ export function CloudComposer({
                   {removing.includes(attachment.id)
                     ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                     : <X size={11} />}
-                </button>
+                </Button>
               </span>
             ))}
           </div>
@@ -350,7 +351,7 @@ export function CloudComposer({
           />
           <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
             {busy && (
-              <button
+              <Button bare
                 type="button"
                 className={`send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop cloud-stop${cancelling ? ' is-cancelling' : ''}`}
                 aria-busy={cancelling}
@@ -364,10 +365,10 @@ export function CloudComposer({
                 ) : (
                   <Square size={13} fill="currentColor" />
                 )}
-              </button>
+              </Button>
             )}
             {(!busy || hasContent) && (
-              <button
+              <Button bare
                 type="submit"
                 className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] cloud-send"
                 aria-busy={submitting}
@@ -380,7 +381,7 @@ export function CloudComposer({
                   delivery === 'queue' ? <ListPlus size={16} />
                     : delivery === 'steer' ? <CornerUpRight size={16} /> : <ArrowUp size={18} />
                 )}
-              </button>
+              </Button>
             )}
             {busy && hasContent && canQueue && <RunningMessageMenu
               disabled={!canSend} canSteer={steerAvailable} onSend={submit}

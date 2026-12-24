@@ -17,7 +17,7 @@ import {
   type AttentionPreferences,
 } from '../../shared/attention-center'
 import './attentionCenter.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -132,14 +132,14 @@ export function AttentionCenterDialog({
                 </div>
               </div>
               <div className="attention-center-actions">
-                <button
+                <Button bare
                   type="button"
                   className="attention-center-open"
                   onClick={() => onOpen(item)}
                 >
                   {t('attentionCenter.openTask')}
                   <ChevronRight size={14} aria-hidden="true" />
-                </button>
+                </Button>
                 <IconButton size="small"
                   type="button"
                   aria-label={t('attentionCenter.muteTask')}
@@ -166,25 +166,25 @@ export function AttentionCenterDialog({
         <footer className="attention-center-muted">
           <div className="attention-center-muted-head">
             <span>{t('attentionCenter.mutedTitle')}</span>
-            <button type="button" className="attention-center-clear" onClick={onClearMutes}>
+            <Button bare type="button" className="attention-center-clear" onClick={onClearMutes}>
               {t('attentionCenter.clearMutes')}
-            </button>
+            </Button>
           </div>
           <div className="attention-center-muted-chips">
             {preferences.mutedKinds.map(kind => (
-              <button key={`kind:${kind}`} type="button" onClick={() => onToggleKind(kind)}>
+              <Button bare key={`kind:${kind}`} type="button" onClick={() => onToggleKind(kind)}>
                 {kindLabel(kind)} · {t('attentionCenter.unmute')}
-              </button>
+              </Button>
             ))}
             {preferences.mutedTaskIds.map(taskId => (
-              <button key={`task:${taskId}`} type="button" onClick={() => onToggleTaskMute(taskId)}>
+              <Button bare key={`task:${taskId}`} type="button" onClick={() => onToggleTaskMute(taskId)}>
                 {taskTitles.get(taskId) ?? taskId} · {t('attentionCenter.unmute')}
-              </button>
+              </Button>
             ))}
             {preferences.mutedProjectIds.map(projectId => (
-              <button key={`project:${projectId}`} type="button" onClick={() => onToggleProjectMute(projectId)}>
+              <Button bare key={`project:${projectId}`} type="button" onClick={() => onToggleProjectMute(projectId)}>
                 {projectNames.get(projectId) ?? projectId} · {t('attentionCenter.unmute')}
-              </button>
+              </Button>
             ))}
           </div>
         </footer>

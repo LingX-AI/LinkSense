@@ -6,6 +6,7 @@ import type { LinkSenseApplication } from '../../shared/applications'
 import { canOpenLinkSenseEditor, type LinkSenseConnectionState } from '../../shared/linksense'
 import { launchApplication } from './applicationLaunch'
 import { ResourceEditorContext, ResourceSummary } from './LinkSenseManagementPage'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   applications: LinkSenseApplication[]
@@ -81,7 +82,7 @@ export function ApplicationList({ applications, accountScope, status, loading, o
               {needsWeb && !editorReady && <span>{t('resourceActions.secureOnly')}</span>}
               {blocked && <span>{t(status.bootstrap?.selectionRequired ? 'cloud.blocker.selectHarness' : 'cloud.blocker.disabled')}</span>}
             </ResourceSummary>
-            <button
+            <Button bare
               type="button"
               className="settings-action"
               disabled={loading || busy !== null || blocked || (needsWeb && !editorReady)}
@@ -89,7 +90,7 @@ export function ApplicationList({ applications, accountScope, status, loading, o
               onClick={event => void open(app, event.currentTarget)}
             >
               {busy === app.id ? t('resourceActions.opening') : t(`resourceActions.${action}`)}
-            </button>
+            </Button>
           </article>
         )
       })}

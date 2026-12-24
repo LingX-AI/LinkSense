@@ -16,6 +16,7 @@ import type { LinkSenseConnectionState } from '../../shared/linksense'
 import type { LinkSenseSite, LinkSenseSiteStatus } from '../../shared/sites'
 import { errorMessage as message, formatBytes, formatDate } from './format'
 import { BlocksIcon, GlobeIcon, PuzzleIcon, SparklesIcon } from 'lucide-react'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   tab: CapabilityTabType
@@ -235,7 +236,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
               aria-label={t('capabilities.viewsAria')}
             >
               {Object.values(CapabilityTab).map(value => (
-                <button
+                <Button bare
                   type="button"
                   key={value}
                   aria-pressed={tab === value}
@@ -251,7 +252,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                   }}
                 >
                   {value === CapabilityTab.Sites ? t('nav.websites') : t(`resourceActions.${value}`)}
-                </button>
+                </Button>
               ))}
             </div>
             <ResourceSearch
@@ -273,7 +274,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 ['disabled', t('common.disabled')],
               ] as const
             ).map(([value, label]) => (
-              <button
+              <IconButton bare
                 type="button"
                 key={value}
                 className={siteStatus === value ? 'is-active' : ''}
@@ -281,7 +282,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 onClick={() => setSiteStatus(value)}
               >
                 {label}
-              </button>
+              </IconButton>
             ))}
           </div> : tab !== CapabilityTab.Applications && <div
             className="capabilities-filters"
@@ -295,7 +296,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 ['skill', t('capabilities.typeSkill')],
               ] as const
             ).map(([value, label]) => (
-              <button
+              <IconButton bare
                 type="button"
                 key={value}
                 className={type === value ? 'is-active' : ''}
@@ -303,7 +304,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 onClick={() => setType(value)}
               >
                 {label}
-              </button>
+              </IconButton>
             ))}
           </div>}
         </>
@@ -313,9 +314,9 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
         {error && (
           <div className="settings-inline-error" role="alert">
             {error}
-            <button type="button" className="settings-action" disabled={loading} onClick={() => void load()}>
+            <Button bare type="button" className="settings-action" disabled={loading} onClick={() => void load()}>
               {t('cloud.list.retry')}
-            </button>
+            </Button>
           </div>
         )}
         {loading && items.length === 0 && (
@@ -367,33 +368,33 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
             </ResourceSummary>
             {confirmingSite === site.id ? (
               <div className="resource-actions">
-                <button type="button" className="settings-action capability-danger"
+                <Button bare type="button" className="settings-action capability-danger"
                   disabled={busy === site.id} onClick={() => void removeSite(site)}>
                   {t('common.confirmDelete')}
-                </button>
-                <button type="button" className="settings-action" onClick={() => setConfirmingSite(null)}>
+                </Button>
+                <Button bare type="button" className="settings-action" onClick={() => setConfirmingSite(null)}>
                   {t('common.cancel')}
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="resource-actions">
                 {onOpenCloudTask && status?.bootstrap?.desktopCloudTasks && site.conversation_id && (
-                  <button type="button" className="settings-action" disabled={loading || busy === site.id}
+                  <Button bare type="button" className="settings-action" disabled={loading || busy === site.id}
                     onClick={() => site.conversation_id && onOpenCloudTask(site.conversation_id)}>
                     {t('resourceActions.sourceTask')}
-                  </button>
+                  </Button>
                 )}
-                <button type="button" className="settings-action" onClick={() => openSite(site)}>
+                <Button bare type="button" className="settings-action" onClick={() => openSite(site)}>
                   {t('common.open')}
-                </button>
-                <button type="button" className="settings-action" disabled={busy === site.id}
+                </Button>
+                <Button bare type="button" className="settings-action" disabled={busy === site.id}
                   onClick={() => void toggleSite(site)}>
                   {site.status === 'published' ? t('common.disable') : t('common.publish')}
-                </button>
-                <button type="button" className="settings-action capability-danger" disabled={busy === site.id}
+                </Button>
+                <Button bare type="button" className="settings-action capability-danger" disabled={busy === site.id}
                   onClick={() => setConfirmingSite(site.id)}>
                   {t('common.delete')}
-                </button>
+                </Button>
               </div>
             )}
           </article>
@@ -412,17 +413,17 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
               />
               <div className="capability-actions">
                 {cloudReady && onUseInCloud && skill && !error && (
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action"
                     disabled={loading || busy === capability.id}
                     onClick={() => onUseInCloud(skill)}
                   >
                     {t('resourceActions.useInCloud')}
-                  </button>
+                  </Button>
                 )}
                 {!capability.is_builtin && capability.can_delete && <>
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action"
                     disabled={busy === capability.id}
@@ -431,15 +432,15 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                     {capability.preference_status === 'enabled'
                       ? t('common.disable')
                       : t('common.enable')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button bare
                     type="button"
                     className="settings-action capability-danger"
                     disabled={busy === capability.id}
                     onClick={() => void remove(capability)}
                   >
                     {t('capabilities.remove')}
-                  </button>
+                  </Button>
                 </>}
               </div>
             </article>
@@ -456,7 +457,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 {t('common.installed')}
               </span>
             ) : (
-              <button
+              <Button bare
                 type="button"
                 className="settings-action"
                 disabled={busy === item.listing_id}
@@ -465,7 +466,7 @@ export function CapabilitiesPage({ tab, onTabChange, onOpenSettings, onOpenCloud
                 {item.update_available
                   ? t('common.update')
                   : t('common.install')}
-              </button>
+              </Button>
             )}
           </article>
         ))}

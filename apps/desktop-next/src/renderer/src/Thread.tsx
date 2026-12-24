@@ -43,6 +43,7 @@ import { buildThreadWindow, messageAtHeight, type ThreadPosition } from './threa
 import { adjacentUserMessageIndex } from './threadNavigation'
 import { installAssistantProseCopy } from './proseClipboard'
 import './threadWindow.css'
+import { Button, IconButton } from '@/components/ui/button'
 
 const ThreadMessage = memo(MessageItem)
 
@@ -420,7 +421,7 @@ export function Thread({
               return (
                 <Fragment key={m.id}>
                   {gap && (
-                    <button
+                    <Button bare
                       className="thread-window-more"
                       type="button"
                       onClick={event => {
@@ -433,7 +434,7 @@ export function Thread({
                     >
                       {rows[0].index === index && <IconArrowUp size={15} />}
                       {t(rows[0].index === index ? 'threadWindow.earlier' : 'threadWindow.more', { remaining: gap.remaining })}
-                    </button>
+                    </Button>
                   )}
                   {compactionsBeforeMessage.get(m.id)?.map(entry => (
                     <CompactionActivity key={entry.id} active={false} label={t('commands.compactDone')} />
@@ -499,7 +500,7 @@ export function Thread({
         )}
       </div>
       {showJump && (
-        <button
+        <Button bare
           type="button"
           className="jump-latest absolute z-[5] bottom-3 left-1/2 min-w-10 h-10 max-w-[calc(100%-32px)] px-[9px] gap-1.5 border border-edge rounded-3xl inline-flex items-center justify-center -translate-x-1/2 text-ink bg-elevated text-[13px] shadow-[var(--shadow)] animate-[jump-in_0.16s_ease-out]"
           aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
@@ -507,7 +508,7 @@ export function Thread({
         >
           <IconArrowDown size={20} />
           {(waiting || busy) && <span>{waiting ? waitingLabel : t('transcript.progress')}</span>}
-        </button>
+        </Button>
       )}
       {messages.length > 0 && (
         <nav
@@ -520,15 +521,15 @@ export function Thread({
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNavVisible(false)
           }}
         >
-          <button
+          <IconButton bare
             type="button"
             className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.toTop')}
             onClick={() => jumpToMessage(0)}
           >
             <ChevronsUp size={16} aria-hidden="true" />
-          </button>
-          <button
+          </IconButton>
+          <IconButton bare
             type="button"
             className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.previousUserMessage')}
@@ -536,8 +537,8 @@ export function Thread({
             onClick={() => { if (previousUserIndex !== null) jumpToMessage(previousUserIndex) }}
           >
             <ChevronUp size={16} aria-hidden="true" />
-          </button>
-          <button
+          </IconButton>
+          <IconButton bare
             type="button"
             className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.nextUserMessage')}
@@ -545,15 +546,15 @@ export function Thread({
             onClick={() => { if (nextUserIndex !== null) jumpToMessage(nextUserIndex) }}
           >
             <ChevronDown size={16} aria-hidden="true" />
-          </button>
-          <button
+          </IconButton>
+          <IconButton bare
             type="button"
             className="thread-nav-button inline-flex items-center justify-center w-7 h-7 rounded-[7px] text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink focus-visible:not-disabled:bg-hover focus-visible:not-disabled:text-ink disabled:opacity-[0.35]"
             aria-label={t('chat.thread.jumpLatestMessage')}
             onClick={jumpToTail}
           >
             <ChevronsDown size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </nav>
       )}
     </div>

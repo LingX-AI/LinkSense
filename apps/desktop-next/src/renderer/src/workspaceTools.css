@@ -194,14 +194,6 @@
   gap: 4px;
 }
 .directory-path button { flex: none; }
-.popover.session-review {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  width: min(420px, var(--available-width, 95vw));
-  max-width: none;
-  padding: 0;
-}
 .session-review header,
 .session-review .session-entry {
   display: flex;
@@ -431,7 +423,7 @@
   .session-review button.session-entry { transition: color 140ms var(--spring-fade); }
   .session-review-toggle svg { transition: transform 190ms var(--spring-settle); }
   .session-review-toggle:active svg { transform: scale(.91); }
-  .popover.session-review, .shortcut-sheet, .task-finder, .runtime-setup { animation: desktop-popover-in 160ms var(--spring-fade); }
+  .session-review, .shortcut-sheet, .task-finder, .runtime-setup { animation: desktop-popover-in 160ms var(--spring-fade); }
   .session-entry[class*="state-"] { transition: color 150ms var(--spring-follow); }
   .session-entry.state-running { color: var(--brand); }
 }

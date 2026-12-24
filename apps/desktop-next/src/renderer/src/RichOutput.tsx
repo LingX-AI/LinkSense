@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Button } from '@/components/ui/button'
 
 export interface RichOutputContextValue {
   files: readonly LinkSenseCloudFile[]
@@ -218,7 +219,7 @@ function DataTable({ props, compact = false }: { props: RichOutputProps<'DataTab
       {props.filterable && !compact && <p className={RICH_HINT_CLASS} role="status">{t('richOutput.rowCount', { shown: filtered.length, total: props.rows.length })}</p>}
       <div className="rich-output-table-scroll max-w-full overflow-auto border border-edge rounded-[9px]" role="region" aria-label={props.title} tabIndex={0}>
         <table className="rich-output-table w-full min-w-[420px] border-collapse text-[12px] [&_th,&_td]:py-2 [&_th,&_td]:px-2.5 [&_th,&_td]:border-b [&_th,&_td]:border-divider [&_th,&_td]:text-left [&_th,&_td]:align-top [&_th,&_td]:[overflow-wrap:anywhere] [&_th]:bg-hover [&_th]:font-semibold [&_th_button]:border-0 [&_th_button]:p-0 [&_th_button]:bg-transparent [&_th_button]:text-inherit [&_th_button]:font-inherit [&_th_button]:cursor-pointer [&_tr:last-child_td]:border-b-0">
-          <thead><tr>{props.columns.map((column, index) => <th key={column.id} scope="col"><button type="button" onClick={() => setSort(current => ({ index, descending: current?.index === index ? !current.descending : false }))}>{column.label}{column.unit ? ` (${column.unit})` : ''}</button></th>)}</tr></thead>
+          <thead><tr>{props.columns.map((column, index) => <th key={column.id} scope="col"><Button bare type="button" onClick={() => setSort(current => ({ index, descending: current?.index === index ? !current.descending : false }))}>{column.label}{column.unit ? ` (${column.unit})` : ''}</Button></th>)}</tr></thead>
           <tbody>{ordered.map(row => <tr key={row.id}>{props.columns.map((column, index) => <td key={column.id}>{formatCell(row.values[index] ?? null, index)}</td>)}</tr>)}</tbody>
         </table>
       </div>
@@ -249,7 +250,7 @@ function Chart({ props }: { props: RichOutputProps<'Chart'> }) {
   const colors = ['#6e56cf', '#0e7490', '#d97706', '#16a34a', '#dc2626', '#2563eb']
   return (
     <section className={RICH_SECTION_CLASS} aria-label={props.title}>
-      <div className="rich-output-chart-header flex items-center justify-between gap-2.5 [&>div]:flex [&>div]:gap-[5px] [&_h3_small]:text-muted [&_h3_small]:font-normal"><h3 className={RICH_HEADING_CLASS}>{props.title} <small>({props.unit})</small></h3><div><button type="button" className={`${RICH_BUTTON_CLASS}${!showTable ? ' is-selected' : ''}`} onClick={() => setShowTable(false)}>{t('richOutput.chart')}</button><button type="button" className={`${RICH_BUTTON_CLASS}${showTable ? ' is-selected' : ''}`} onClick={() => setShowTable(true)}>{t('richOutput.table')}</button></div></div>
+      <div className="rich-output-chart-header flex items-center justify-between gap-2.5 [&>div]:flex [&>div]:gap-[5px] [&_h3_small]:text-muted [&_h3_small]:font-normal"><h3 className={RICH_HEADING_CLASS}>{props.title} <small>({props.unit})</small></h3><div><Button bare type="button" className={`${RICH_BUTTON_CLASS}${!showTable ? ' is-selected' : ''}`} onClick={() => setShowTable(false)}>{t('richOutput.chart')}</Button><Button bare type="button" className={`${RICH_BUTTON_CLASS}${showTable ? ' is-selected' : ''}`} onClick={() => setShowTable(true)}>{t('richOutput.table')}</Button></div></div>
       {showTable ? <DataTable props={{ title: props.title, columns: [{ id: 'category', label: t('richOutput.category') }, ...series.map(item => ({ id: item.id, label: item.label, type: 'number' as const, unit: props.unit }))], rows: points.map(point => ({ id: point.id, values: [point.label, ...point.values] })) }} compact /> : (
         <div className="rich-output-chart-scroll max-w-full overflow-x-auto">
           <svg className="rich-output-chart block w-full min-w-[520px] h-[230px]" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${props.title} (${props.unit})`}>
@@ -305,10 +306,10 @@ export function RichOutputResourcePreview({ file, description }: { file: LinkSen
     return () => { active = false }
   }, [file.conversation_id, file.filename, file.id, file.mime_type, image, visible])
   return (
-    <button ref={buttonRef} type="button" className="rich-output-resource min-w-0 flex items-center gap-[9px] w-full p-2 border border-edge rounded-[9px] bg-[var(--surface)] text-ink text-left cursor-pointer disabled:cursor-default disabled:opacity-70 [&_img]:block [&_img]:w-[74px] [&_img]:h-[74px] [&_img]:object-contain [&_img]:rounded-md [&_img]:bg-hover" onClick={() => onOpenFile?.(file)} disabled={!onOpenFile}>
+    <Button bare ref={buttonRef} type="button" className="rich-output-resource min-w-0 flex items-center gap-[9px] w-full p-2 border border-edge rounded-[9px] bg-[var(--surface)] text-ink text-left cursor-pointer disabled:cursor-default disabled:opacity-70 [&_img]:block [&_img]:w-[74px] [&_img]:h-[74px] [&_img]:object-contain [&_img]:rounded-md [&_img]:bg-hover" onClick={() => onOpenFile?.(file)} disabled={!onOpenFile}>
       {image && preview?.previewUrl && !failed ? <img src={preview.previewUrl} alt={description || file.filename} loading="lazy" decoding="async" /> : <span className="rich-output-resource-icon grid place-items-center w-[74px] h-[74px] rounded-md bg-hover text-muted text-[24px]">{image ? '▧' : '↗'}</span>}
       <span className="min-w-0 grid gap-[3px]"><strong className="truncate">{description || file.filename}</strong><small className="text-muted truncate">{file.filename}</small></span>
-    </button>
+    </Button>
   )
 }
 

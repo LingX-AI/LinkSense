@@ -53,7 +53,7 @@ export function ChangedFileButton({ file, project, selected, reviewed = false, c
   const name = artifactName({ path: file.path })
   const path = displayPath(file.path, project)
   return (
-    <button type="button" className="change-file-row" aria-current={selected || undefined}
+    <Button bare type="button" className="change-file-row" aria-current={selected || undefined}
       data-reviewed={reviewed || undefined} onClick={event => onClick(event.currentTarget)}>
       <Icon size={15} className={`change-operation-${operation}`} aria-hidden="true" />
       <span className="change-file-label">
@@ -71,7 +71,7 @@ export function ChangedFileButton({ file, project, selected, reviewed = false, c
         <span className="change-sr-only">{t('changeReview.reviewedFile')}</span>
       </>}
       <ChangeCounts files={[file]} />
-    </button>
+    </Button>
   )
 }
 
@@ -89,7 +89,7 @@ export function MessageChanges({ files, project, openable, onOpenFile, onAddRevi
   if (!files.length) return null
   return (
     <div className="message-change-review">
-      <button type="button" className="change-summary"
+      <IconButton bare type="button" className="change-summary"
         aria-haspopup={onOpenChanges ? undefined : 'dialog'} onClick={event => {
           if (onOpenChanges) onOpenChanges(undefined, event.currentTarget)
           else setReviewFiles(files)
@@ -98,7 +98,7 @@ export function MessageChanges({ files, project, openable, onOpenFile, onAddRevi
         <span className="change-summary-title">{t('changeReview.files', { count: files.length })}</span>
         <ChangeCounts files={files} showPartial />
         <ChevronRight size={15} className="change-summary-arrow" aria-hidden="true" />
-      </button>
+      </IconButton>
       {onOpenChanges && <div className="message-change-files">
         {files.slice(0, 5).map(file => <ChangedFileButton key={file.path} file={file} project={project}
           onClick={trigger => onOpenChanges(file.path, trigger)} />)}
@@ -295,7 +295,7 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
               comments={commentCounts.get(file.path)}
               onClick={() => selectFile(file.path)} />
           ))}
-          {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + FILE_PAGE)}>{t('workspace.more')}</button>}
+          {fileLimit < files.length && <Button bare type="button" className="session-more" onClick={() => setFileLimit(n => n + FILE_PAGE)}>{t('workspace.more')}</Button>}
         </nav>}
         <section className="change-detail" aria-label={fileTitle}>
           <div className="change-detail-bar">
@@ -335,8 +335,8 @@ export function ChangeReviewContent({ files, initialPath, project, openable, onO
           ) : onAddReview && comments.size > 0 && (
             <footer className="change-comment-footer">
               <span role="status">{t('changeReview.comments', { count: comments.size })}</span>
-              <button type="button" className="settings-action settings-primary" aria-keyshortcuts="Meta+Enter Control+Enter"
-                onClick={addToDraft}>{t('previewRevision.add')}</button>
+              <Button bare type="button" className="settings-action settings-primary" aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={addToDraft}>{t('previewRevision.add')}</Button>
             </footer>
           )}
         </section>
@@ -376,10 +376,10 @@ function DiffCommentEditor({ target, saved, onCancel, onSave }: {
         {saved && <Button type="button" className="change-comment-remove" onClick={() => onSave(null)}>
           {t('changeReview.removeComment')}
         </Button>}
-        <button type="button" className="settings-action" onClick={onCancel}>{t('common.cancel')}</button>
-        <button type="submit" className="settings-action settings-primary" disabled={!feedback.trim()}>
+        <Button bare type="button" className="settings-action" onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button bare type="submit" className="settings-action settings-primary" disabled={!feedback.trim()}>
           {t(saved ? 'nav.save' : 'changeReview.addComment')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -452,14 +452,14 @@ function DiffContent({ editKey, edit, wrap, project, comments, activeComment, on
                   <td className="change-line-sign">
                     {sign}
                     {target && onComment && label && (
-                      <button type="button" className="change-comment-pick"
+                      <Button bare type="button" className="change-comment-pick"
                         aria-label={label} tabIndex={rowIndex === focusedLine ? 0 : -1}
                         aria-disabled={activeComment ? target.key !== activeComment : undefined}
                         data-marked={saved || target.key === activeComment || undefined}
                         onFocus={() => setFocusedLine(rowIndex)}
                         onClick={event => onComment(target, event.currentTarget)}>
                         {saved ? <MessageSquare size={12} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
-                      </button>
+                      </Button>
                     )}
                   </td>
                   <td className="change-line-text"><code>{row.kind === 'note' ? t('changeReview.noFinalNewline') : row.text}</code></td>

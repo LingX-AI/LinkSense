@@ -36,6 +36,7 @@ import { RichOutput, RichOutputProvider } from './RichOutput'
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
 import type { CitationForMarkdown } from './knowledgeCitationMarkdown'
+import { Button, IconButton } from '@/components/ui/button'
 
 const KnowledgeCitationContext = createContext<{ render: ((number: number) => ReactNode) | null; citations: readonly CitationForMarkdown[] }>({ render: null, citations: [] })
 
@@ -78,7 +79,7 @@ export function InlineFileButton({ onOpen, children }: {
   onOpen: () => void
   children: ReactNode
 }) {
-  return <button type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" onClick={onOpen}>{children}</button>
+  return <IconButton bare type="button" className="md-inline-file [background:var(--ls-prose-code-bg,var(--bg-code))]" onClick={onOpen}>{children}</IconButton>
 }
 
 export function ProjectFileReferenceProvider({
@@ -264,14 +265,14 @@ function ClipboardButton({ value, className = '' }: { value: string; className?:
   }
 
   return (
-    <button
+    <Button bare
       type="button"
       className={`${BLOCK_ACTION_CLASS} ${className}`.trim()}
       onClick={() => void copy()}
       aria-label={copied ? t('markdown.copied') : t('markdown.copyCode')}
     >
       {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
-    </button>
+    </Button>
   )
 }
 
@@ -543,7 +544,7 @@ function MermaidFullscreen({
   return createPortal(
     <div className="mermaid-modal" role="dialog" aria-modal="true" aria-label={t('markdown.diagramPreview')}>
       <div className="mermaid-modal-actions">
-        <button
+        <Button bare
           type="button"
           className={`mermaid-modal-action${saveState === 'error' ? ' is-error' : ''}`}
           onClick={() => void download()}
@@ -557,15 +558,15 @@ function MermaidFullscreen({
           ) : (
             <DownloadSimple size={18} aria-hidden="true" />
           )}
-        </button>
-        <button
+        </Button>
+        <IconButton bare
           type="button"
           className="mermaid-modal-action"
           onClick={onClose}
           aria-label={t('markdown.closeDiagram')}
         >
           <IconClose size={18} />
-        </button>
+        </IconButton>
       </div>
       <div
         className={`mermaid-modal-canvas${dragging ? ' is-dragging' : ''}`}
@@ -587,23 +588,23 @@ function MermaidFullscreen({
         </div>
       </div>
       <div className="mermaid-zoom" aria-label={t('markdown.diagramZoomControls')}>
-        <button
+        <Button bare
           type="button"
           onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
           disabled={zoom <= 0.5}
           aria-label={t('markdown.zoomOut')}
         >
           −
-        </button>
+        </Button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button
+        <Button bare
           type="button"
           onClick={() => setZoom((value) => Math.min(2, value + 0.25))}
           disabled={zoom >= 2}
           aria-label={t('markdown.zoomIn')}
         >
           +
-        </button>
+        </Button>
       </div>
       <span className="sr-only">{source}</span>
     </div>,
@@ -689,14 +690,14 @@ function MermaidDiagram({ source }: { source: string }) {
     <figure ref={containerRef as RefObject<HTMLElement>} className="mermaid-block not-prose" data-mermaid-overflow={overflowing ? '' : undefined} data-prose-source={source}>
       <div className="mermaid-inline-actions absolute z-[1] top-2.5 right-2.5 flex flex-col gap-1">
         {svg && overflowing && (
-          <button
+          <IconButton bare
             type="button"
             className={BLOCK_ACTION_CLASS}
             onClick={() => setExpanded(true)}
             aria-label={t('markdown.openDiagram')}
           >
             <ArrowsOutSimple size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         )}
         <ClipboardButton value={source} />
       </div>
@@ -792,15 +793,15 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
       : t('markdown.downloadTable')
   const actions = (close = false) => (
     <div className="markdown-table-actions flex items-center gap-0.5 p-0.5 border border-edge rounded-lg bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]" role="toolbar" aria-label={t('markdown.tableActions')}>
-      <button
+      <Button bare
         type="button"
         className={BLOCK_ACTION_CLASS}
         onClick={() => void copy()}
         aria-label={copyLabel}
       >
         {copied ? <IconCheck size={16} /> : <Copy size={16} />}
-      </button>
-      <button
+      </Button>
+      <Button bare
         type="button"
         className={`${BLOCK_ACTION_CLASS}${saveState === 'error' ? ' is-error' : ''}`}
         onClick={() => void download()}
@@ -808,25 +809,25 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
         aria-label={downloadLabel}
       >
         {saveState === 'saved' ? <IconCheck size={16} /> : saveState === 'error' ? <IconWarning size={16} /> : <DownloadSimple size={16} />}
-      </button>
+      </Button>
       {close ? (
-        <button
+        <IconButton bare
           type="button"
           className={BLOCK_ACTION_CLASS}
           onClick={() => setExpanded(false)}
           aria-label={t('markdown.closeTable')}
         >
           <IconClose size={16} />
-        </button>
+        </IconButton>
       ) : (
-        <button
+        <IconButton bare
           type="button"
           className={BLOCK_ACTION_CLASS}
           onClick={() => setExpanded(true)}
           aria-label={t('markdown.expandTable')}
         >
           <ArrowsOutSimple size={16} />
-        </button>
+        </IconButton>
       )}
     </div>
   )
@@ -872,9 +873,9 @@ function HtmlPreviewBlock({ source, codeOnly }: { source: string; codeOnly: bool
     <figure className="markdown-html-block not-prose" ref={figureRef as RefObject<HTMLElement>} data-prose-source={source}>
       {codeOnly && (
         <div className="markdown-html-actions">
-          <button type="button" className={BLOCK_ACTION_CLASS} onClick={() => setPreview(value => !value)}>
+          <Button bare type="button" className={BLOCK_ACTION_CLASS} onClick={() => setPreview(value => !value)}>
             {preview ? t('richOutput.showCode') : t('richOutput.previewHtml')}
-          </button>
+          </Button>
           <ClipboardButton value={source} />
         </div>
       )}

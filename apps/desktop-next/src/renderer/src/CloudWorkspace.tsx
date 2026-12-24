@@ -119,7 +119,8 @@ import {
 } from './icons'
 import { Thread } from './Thread'
 import { usePromptHistory } from './usePromptHistory'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
+import { Toast, ToastText } from '@/components/ui/toast'
 
 const EMPTY_TRANSCRIPT: CloudTranscript = {
   messages: [],
@@ -1631,9 +1632,9 @@ export function CloudWorkspace({
                   <p>{t('start.cloudDetail')}</p>
                   <div className="cloud-gate-actions flex flex-wrap justify-center gap-2 mt-3.5">
                     {locationPicker}
-                    <button type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={onOpenSettings}>
+                    <Button bare type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={onOpenSettings}>
                       {t('cloud.gate.connect')}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </section>
@@ -1655,12 +1656,12 @@ export function CloudWorkspace({
                   <p>{cloudBlocker}</p>
                   <div className="cloud-gate-actions flex flex-wrap justify-center gap-2 mt-3.5">
                     {locationPicker}
-                    <button type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={openWeb}>
+                    <Button bare type="button" className="cloud-primary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge bg-brand text-accent-fg hover:brightness-106" onClick={openWeb}>
                       {t('cloud.gate.openWeb')}
-                    </button>
-                    <button type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={onOpenSettings}>
+                    </Button>
+                    <Button bare type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={onOpenSettings}>
                       {t('cloud.gate.settings')}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </section>
@@ -1670,9 +1671,9 @@ export function CloudWorkspace({
                 thread={
                   missingSnapshot && !detailLoading && selectedId ? (
                     <div className="cloud-detail-loading m-auto flex items-center gap-2 text-subtle text-[13px]">
-                      <button type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={() => void selectConversation(selectedId)}>
+                      <Button bare type="button" className="cloud-secondary min-h-9 py-2 px-3.5 rounded-[10px] text-[12.5px] font-semibold border border-edge text-muted hover:bg-hover hover:text-ink" onClick={() => void selectConversation(selectedId)}>
                         {t('cloud.list.retry')}
-                      </button>
+                      </Button>
                     </div>
                   ) : detailLoading ? (
                     <div className="cloud-detail-loading m-auto flex items-center gap-2 text-subtle text-[13px]" role="status">
@@ -1819,8 +1820,8 @@ export function CloudWorkspace({
         </div>
 
         {notice && (
-          <div className="toast toast-error absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[70%] pt-2 pr-2.5 pb-2 pl-3.5 rounded-[var(--r-md)] bg-elevated shadow-[var(--shadow)] text-[13.5px] text-danger" role="alert">
-            <span className="toast-text overflow-hidden text-ellipsis whitespace-nowrap">{notice}</span>
+          <Toast tone="error">
+            <ToastText>{notice}</ToastText>
             <IconButton size="small"
               type="button"
               onClick={() => {
@@ -1833,7 +1834,7 @@ export function CloudWorkspace({
             >
               <IconClose size={14} />
             </IconButton>
-          </div>
+          </Toast>
         )}
       </main>
   )

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { FileCodeIcon, FileDiff, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, Globe, MessagesSquare, XIcon } from 'lucide-react'
 import { filePreviewKind } from './filePreviewPresentation'
 import { previewTabKey, tabRevealOffset, tabWheelOffset } from './previewNavigation'
+import { Button, IconButton } from '@/components/ui/button'
 
 export function PreviewFileIcon({ name, size = 16 }: { name: string; size?: number }) {
   const dot = name.lastIndexOf('.')
@@ -103,7 +104,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
         const selected = activeKey === tab.key
         return (
           <div className={`workbench-tab min-w-0 max-w-[min(210px,100%)] flex-[0_0_auto] min-h-8 flex items-center pr-[3px] rounded-[var(--r-sm)] text-muted text-[13px] leading-5${selected ? ' is-active' : ''}`} key={tab.key}>
-            <button
+            <Button bare
               type="button"
               className="workbench-tab-select min-w-0 flex-1 self-stretch flex items-center gap-1.5 py-0 pl-[9px] pr-1 rounded-[7px] text-left"
               role="tab"
@@ -120,8 +121,8 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
                   : tab.kind === 'browser' ? <Globe size={15} aria-hidden="true" />
                     : <PreviewFileIcon name={tab.label} size={15} />}
               <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{tab.label}</span>
-            </button>
-            <button
+            </Button>
+            <IconButton bare
               type="button"
               className="workbench-tab-close w-6 h-6 flex-none inline-flex items-center justify-center rounded-md text-[inherit] opacity-0 hover:not-disabled:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:not-disabled:text-ink"
               tabIndex={-1}
@@ -129,7 +130,7 @@ export function PreviewTabs({ id, label, tabs, activeKey, manual = false, onSele
               aria-label={t('workbench.closeTab', { name: tab.label })}
             >
               <XIcon size={14} />
-            </button>
+            </IconButton>
           </div>
         )
       })}

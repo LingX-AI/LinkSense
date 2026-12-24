@@ -118,18 +118,18 @@ export function WorkbenchPanel({
         </div>
         <div className={WORKBENCH_DOC_ACTIONS_CLASS}>
           {active.kind === 'artifact' && active.preview.sourceUrl && (
-            <button type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
+            <IconButton bare type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.published')} onClick={() => onOpenPublished(active)}>
               <GlobeIcon size={15} />
               <span>{t('workbench.published')}</span>
-            </button>
+            </IconButton>
           )}
           <IconButton size="small" type="button" onClick={() => onReveal(document)} aria-label={t('workbench.revealInFolder')}>
             <FolderOpenIcon size={16} />
           </IconButton>
-          <button type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
+          <IconButton bare type="button" className={WORKBENCH_OPEN_CLASS} aria-label={t('workbench.open')} onClick={() => onOpen(document)}>
             <ExternalLinkIcon size={15} />
             <span>{t('workbench.open')}</span>
-          </button>
+          </IconButton>
         </div>
       </div>}
       <div className={WORKBENCH_PANELS_CLASS}>

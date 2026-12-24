@@ -8,6 +8,7 @@ import type {
 } from '../../shared/model-providers'
 import brandIcon from '../../main/assets/linksense.png?url'
 import { SettingsSection } from './SettingsSection'
+import { Button } from '@/components/ui/button'
 
 type DownloadPhase = 'idle' | 'downloading' | 'done'
 
@@ -120,7 +121,7 @@ export function UpdateSettings() {
           </div>
           <div className="settings-actions">
             {status?.available && status.asset && (
-              <button
+              <Button bare
                 type="button"
                 className="settings-action settings-primary"
                 disabled={downloadDisabled}
@@ -135,19 +136,19 @@ export function UpdateSettings() {
                 {downloadPhase === 'done'
                   ? t('settings.updates.openDownloaded')
                   : t('settings.updates.downloadAndOpen')}
-              </button>
+              </Button>
             )}
             {status?.available && status.releaseUrl && (
-              <button
+              <Button bare
                 type="button"
                 className={status.asset ? 'settings-action' : 'settings-action settings-primary'}
                 onClick={() => void window.linksense.openExternal(status.releaseUrl!)}
               >
                 <ExternalLinkIcon size={15} aria-hidden="true" />
                 {t('settings.updates.download')}
-              </button>
+              </Button>
             )}
-            <button
+            <Button bare
               type="button"
               className="settings-action"
               disabled={busy || downloading}
@@ -158,7 +159,7 @@ export function UpdateSettings() {
               {busy
                 ? t('settings.updates.checking')
                 : t('settings.updates.checkForUpdates')}
-            </button>
+            </Button>
           </div>
         </div>
         {__OPPO_SANS_LICENSE__ && (

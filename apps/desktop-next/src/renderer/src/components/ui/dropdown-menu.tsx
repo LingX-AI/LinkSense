@@ -44,7 +44,7 @@ function DropdownMenuContent({
   return (
     <MenuPrimitive.Portal container={portalContainer}>
       <MenuPrimitive.Positioner
-        className={cn('menu-position isolate z-[140] outline-none', positionerClassName)}
+        className={cn('isolate z-[140] outline-none [-webkit-app-region:no-drag]', positionerClassName)}
         align={align}
         alignOffset={alignOffset}
         side={side}
@@ -58,7 +58,7 @@ function DropdownMenuContent({
           data-slot="dropdown-menu-content"
           data-browser-occluder=""
           className={cn(
-            !bare && 'popover z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-max min-w-32 max-w-[min(320px,var(--available-width))] origin-[var(--transform-origin)] overflow-x-hidden overflow-y-auto rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0',
+            !bare && 'z-50 max-h-[min(var(--popup-max-height),var(--available-height))] w-max min-w-32 max-w-[min(320px,var(--available-width))] origin-[var(--transform-origin)] overflow-x-hidden overflow-y-auto rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0',
             className,
           )}
           {...props}

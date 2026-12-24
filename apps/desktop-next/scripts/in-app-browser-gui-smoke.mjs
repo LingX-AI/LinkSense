@@ -141,7 +141,7 @@ try {
   assert.ok(nativeBrowser)
   const activity = page.getByRole('button', { name: 'Activity Panel', exact: true })
   await activity.click()
-  const activityPanel = page.locator('.popover.session-review[aria-label="Activity Panel"]')
+  const activityPanel = page.locator('.session-review[aria-label="Activity Panel"]')
   await activityPanel.waitFor()
   const activityWidth = await activityPanel.evaluate(element => element.getBoundingClientRect().width)
   assert.ok(activityWidth >= 400, `Activity Panel should show long values (${activityWidth}px wide)`)
@@ -189,10 +189,10 @@ try {
   const agentTrigger = page.locator('.task-agent-picker > button').first()
   await agentTrigger.waitFor()
   await agentTrigger.click()
-  const agentMenu = page.locator('.popover[data-trigger="task-agent-picker"]')
+  const agentMenu = page.locator('[data-trigger="task-agent-picker"]')
   await agentMenu.waitFor()
 
-  await agentMenu.locator('.popover-item').filter({ hasText: 'Claude' }).click()
+  await agentMenu.locator('[role^=menuitem]').filter({ hasText: 'Claude' }).click()
   const setupDialog = page.locator('[data-slot="dialog-content"].runtime-setup')
   await setupDialog.waitFor()
   for (let attempt = 0; attempt < 20 && await visibleContents(); attempt++) {

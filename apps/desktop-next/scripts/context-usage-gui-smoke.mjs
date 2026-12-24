@@ -127,14 +127,14 @@ try {
   await slash.waitFor()
   await slash.getByRole('option').first().waitFor()
   const quickCommands = await slash.getByRole('option').allTextContents()
-  for (const command of ['/model', '/effort', '/permissions', '/context', '/rename', '/resume', 'All commands']) {
+  for (const command of ['model', 'effort', 'permissions', 'context', 'All commands']) {
     assert.ok(quickCommands.some(label => label.startsWith(command)), `${command} is in the quick command menu`)
   }
   await slash.getByRole('option', { name: 'All commands', exact: true }).click()
   const allCommands = await slash.getByRole('option').allTextContents()
   for (const command of [
-    '/effort', '/model', '/permissions', '/context', '/rename', '/resume', '/skills', '/mcp',
-    '/config', '/theme', '/add-dir', '/diff', '/clear',
+    'effort', 'model', 'permissions', 'context', 'rename', 'resume', 'skills', 'mcp',
+    'config', 'theme', 'add-dir', 'diff', 'clear',
   ]) {
     assert.ok(allCommands.some(label => label.startsWith(command)), `${command} is in the full command list`)
   }
@@ -146,7 +146,7 @@ try {
     await input.fill('/')
     await slash.waitFor()
     await slash.getByRole('option', { name: 'All commands', exact: true }).click()
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const escaped = name.replace(/^\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     await slash.getByRole('option', { name: new RegExp(`^${escaped}(?:\\s|$)`) }).click()
     await expectedDialog.waitFor()
     await page.keyboard.press('Escape')
@@ -176,7 +176,7 @@ try {
   const compactFooter = await page.locator('.composer-context-bar').evaluate(element => {
     const options = element.querySelector('.composer-context-options')
     const model = element.querySelector('.pill-model')
-    const permission = element.querySelector('.permission-menu .pill')
+    const permission = element.querySelector('.permission-menu [data-slot=dropdown-menu-trigger]')
     return {
       height: element.getBoundingClientRect().height,
       optionRows: new Set([...options.children].map(child =>
@@ -206,12 +206,12 @@ try {
   assert.equal(compactFooter.modelChevronDisplay, 'none')
   assert.notEqual(compactFooter.modelIconDisplay, 'none')
   const model = page.locator('.composer-context-bar .pill-model')
-  const permission = page.locator('.composer-context-bar .permission-menu .pill')
+  const permission = page.locator('.composer-context-bar .permission-menu [data-slot=dropdown-menu-trigger]')
   await model.hover()
   assert.equal(await model.evaluate(button => button.getBoundingClientRect().width), 24,
     'Hovering keeps the compact model control icon-only')
   await model.click()
-  const modelPopup = page.locator('.popover.mp')
+  const modelPopup = page.locator('.mp')
   await modelPopup.waitFor()
   const openModel = await model.evaluate(button => ({
     width: button.getBoundingClientRect().width,

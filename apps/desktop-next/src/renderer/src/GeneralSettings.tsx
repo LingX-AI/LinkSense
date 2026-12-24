@@ -11,6 +11,7 @@ import { SettingsSection, SettingsSelect } from './SettingsSection'
 import { Switch } from '@/components/ui/switch'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { runningMessageActions } from './useComposer'
+import { Button } from '@/components/ui/button'
 
 export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunningMessageActionChange,
   nextStepSuggestionsEnabled, onNextStepSuggestionsChange }: {
@@ -100,10 +101,10 @@ export function GeneralSettings({ signedIn, onOpen, runningMessageAction, onRunn
                 <strong>{t('settings.webGeneral')}</strong>
                 <span>{t('settings.webPreferences')}</span>
               </div>
-              <button type="button" className="settings-action" onClick={onOpen}>
+              <Button bare type="button" className="settings-action" onClick={onOpen}>
                 {t('settings.editor.open')}
                 <ChevronRightIcon size={15} aria-hidden="true" />
-              </button>
+              </Button>
             </div>
           )}
         </div>

@@ -6,6 +6,7 @@ import { ResourceOptions } from './CloudResourcePicker'
 import { COMPOSER_PLUS_TRIGGER } from './ComposerInput'
 import { PILL_CHEVRON_CLASS, POPOVER_ITEM_BODY_CLASS, POPOVER_ITEM_CLASS, POPOVER_ITEM_DESC_CLASS, POPOVER_ITEM_ICON_CLASS, POPOVER_ITEM_LABEL_CLASS } from './Menu'
 import type { CloudResource } from './cloudResources'
+import { IconButton } from '@/components/ui/button'
 
 interface Props {
   disabled: boolean
@@ -35,11 +36,11 @@ export function CloudComposerAddMenu({
 
   useEffect(() => {
     if (!open || view !== 'menu') return
-    rootRef.current?.querySelector<HTMLButtonElement>('.popover-item:not(:disabled)')?.focus()
+    rootRef.current?.querySelector<HTMLButtonElement>('[role^=menuitem]:not(:disabled)')?.focus()
   }, [open, view])
 
   return (
-    <div className="menu composer-add -ms-[10px]">
+    <div className="composer-add relative flex-none min-w-0 -ms-[10px]">
       <Popover
         open={open}
         onOpenChange={next => {
@@ -49,7 +50,7 @@ export function CloudComposerAddMenu({
       >
         <PopoverTrigger
           type="button"
-          className={`${COMPOSER_PLUS_TRIGGER} composer-add-trigger${open ? ' pill-open' : ''}`}
+          className={`${COMPOSER_PLUS_TRIGGER} composer-add-trigger`}
           aria-label={t('chat.composer.addFilesAria')}
           disabled={disabled}
         >
@@ -60,14 +61,14 @@ export function CloudComposerAddMenu({
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          className={`cloud-add-menu${view === 'resources' ? ' cloud-resource-panel' : ''}`}
+          className={view === 'resources' ? 'cloud-add-menu cloud-resource-panel flex flex-col w-[min(320px,var(--available-width))] p-2' : 'cloud-add-menu'}
           data-trigger="cloud-composer-add"
           role="menu"
           aria-label={t('chat.composer.addFilesAria')}
         >
               {view === 'resources' ? (
                 <>
-                  <button
+                  <IconButton bare
                     type="button"
                     className={`${POPOVER_ITEM_CLASS} cloud-add-back`}
                     role="menuitem"
@@ -77,7 +78,7 @@ export function CloudComposerAddMenu({
                     <span className={POPOVER_ITEM_BODY_CLASS}>
                       <span className={POPOVER_ITEM_LABEL_CLASS}>{t('cloud.resources.title')}</span>
                     </span>
-                  </button>
+                  </IconButton>
                   <ResourceOptions
                     selection={resources}
                     skillsAvailable={skillsAvailable}
@@ -87,7 +88,7 @@ export function CloudComposerAddMenu({
                 </>
               ) : (
                 <div ref={rootRef}>
-                  <button
+                  <IconButton bare
                     type="button"
                     className={POPOVER_ITEM_CLASS}
                     role="menuitem"
@@ -103,9 +104,9 @@ export function CloudComposerAddMenu({
                       <span className={POPOVER_ITEM_LABEL_CLASS}>{t('conversationActions.attachFiles')}</span>
                       <span className={POPOVER_ITEM_DESC_CLASS}>{t('chat.composer.pasteAndDrop')}</span>
                     </span>
-                  </button>
+                  </IconButton>
                   {resourcePickerAvailable && (
-                    <button
+                    <IconButton bare
                       type="button"
                       className={POPOVER_ITEM_CLASS}
                       role="menuitem"
@@ -118,9 +119,9 @@ export function CloudComposerAddMenu({
                         <span className={POPOVER_ITEM_LABEL_CLASS}>{t('cloud.resources.title')}</span>
                       </span>
                       <ChevronRight size={14} className={PILL_CHEVRON_CLASS} aria-hidden="true" />
-                    </button>
+                    </IconButton>
                   )}
-                  <button
+                  <IconButton bare
                     type="button"
                     className={POPOVER_ITEM_CLASS}
                     role="menuitem"
@@ -135,7 +136,7 @@ export function CloudComposerAddMenu({
                       <span className={POPOVER_ITEM_LABEL_CLASS}>{t('promptLibrary.open')}</span>
                       <span className={POPOVER_ITEM_DESC_CLASS}>{t('promptLibrary.openDescription')}</span>
                     </span>
-                  </button>
+                  </IconButton>
                 </div>
               )}
         </PopoverContent>

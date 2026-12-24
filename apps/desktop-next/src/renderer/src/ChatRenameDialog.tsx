@@ -4,6 +4,7 @@ import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Button, IconButton } from '@/components/ui/button'
 
 export function ChatRenameDialog({ title, onSave, onClose }: {
   title: string
@@ -55,10 +56,10 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
       <form className="p-4" onSubmit={event => void submit(event)}>
         <header className="editor-header flex items-center justify-between min-h-[34px]">
           <h2 className="m-0 text-[15px] leading-[22px] font-semibold" id={headingId}>{t('nav.renameChat')}</h2>
-          <button type="button" className="editor-close grid w-[30px] h-[30px] -mr-1 rounded-lg text-muted place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink" aria-label={t('nav.closeRenameChat')}
+          <IconButton bare type="button" className="editor-close grid w-[30px] h-[30px] -mr-1 rounded-lg text-muted place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink" aria-label={t('nav.closeRenameChat')}
             disabled={saving} onClick={close}>
             <X size={17} aria-hidden="true" />
-          </button>
+          </IconButton>
         </header>
         <Input ref={input} className="chat-rename-input w-full h-[34px] mt-2 px-[10px] py-0 border border-edge rounded-[9px] outline-0 bg-[color-mix(in_srgb,var(--bg)_36%,var(--bg-elevated))] text-ink [font:inherit] text-ui select-text focus:border-[var(--text-secondary)]" aria-label={t('nav.chatName')}
           value={name} maxLength={conversationSchema.shape.title.maxLength ?? undefined} readOnly={saving}
@@ -66,12 +67,12 @@ export function ChatRenameDialog({ title, onSave, onClose }: {
         {status === 'failed' && <p className="chat-rename-error m-0 mt-2 text-danger text-[13px]" role="alert">{t('nav.renameChatFailed')}</p>}
         <footer className="editor-footer chat-rename-footer flex items-center justify-between gap-[10px] justify-end mt-3">
           <div className="editor-actions flex items-center gap-2">
-            <button type="button" className="editor-cancel chat-rename-cancel min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink min-w-[82px] border border-edge text-ink" disabled={saving} onClick={close}>
+            <Button bare type="button" className="editor-cancel chat-rename-cancel min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink min-w-[82px] border border-edge text-ink" disabled={saving} onClick={close}>
               {t('nav.cancel')}
-            </button>
-            <button type="submit" className="editor-save min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium bg-accent text-accent-fg hover:not-disabled:opacity-[0.9] min-w-[67px]" disabled={saving || !normalized} aria-busy={saving}>
+            </Button>
+            <Button bare type="submit" className="editor-save min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium bg-accent text-accent-fg hover:not-disabled:opacity-[0.9] min-w-[67px]" disabled={saving || !normalized} aria-busy={saving}>
               {t(saving ? 'nav.saving' : 'nav.save')}
-            </button>
+            </Button>
           </div>
         </footer>
       </form>

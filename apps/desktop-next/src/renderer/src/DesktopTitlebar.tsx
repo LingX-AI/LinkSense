@@ -203,7 +203,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
             {failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
           </span>
         ) : onRename ? (
-          <button type="button" className="main-title-rename no-drag block flex-[0_1_auto] min-w-0 max-w-full p-0 overflow-hidden text-ellipsis whitespace-nowrap text-left [font:inherit] rounded-[5px] cursor-text select-text"
+          <IconButton bare type="button" className="main-title-rename no-drag block flex-[0_1_auto] min-w-0 max-w-full p-0 overflow-hidden text-ellipsis whitespace-nowrap text-left [font:inherit] rounded-[5px] cursor-text select-text"
             aria-label={title}
             aria-keyshortcuts="F2"
             aria-description={t('nav.renameChat')}
@@ -214,7 +214,7 @@ export function DesktopTitlebar({ title, pageHeading, sidebarOpen, onOpenSidebar
               startRename()
             }}>
             {title}
-          </button>
+          </IconButton>
         ) : title}
       </div>
       {mode}

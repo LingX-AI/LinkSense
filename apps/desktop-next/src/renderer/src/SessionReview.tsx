@@ -13,7 +13,7 @@ import type { ChangedFile } from './fileChanges'
 import { ProjectDirectory } from './ProjectDirectory'
 import { sessionUsage, type SessionCloudTurns, type SessionTokenTotals } from './sessionUsage'
 import { formatWorkDuration } from './messagePresentation'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   host: HTMLDivElement | null
@@ -66,11 +66,11 @@ function ReviewSection({ label, open, onToggle, summary, children }: {
   return (
     <section className="session-review-section">
       <h3>
-        <button type="button" className="session-review-heading" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
+        <Button bare type="button" className="session-review-heading" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
           <span>{label}</span>
           {summary != null && <span className="session-review-summary">{summary}</span>}
           <ChevronRight size={13} aria-hidden="true" />
-        </button>
+        </Button>
       </h3>
       {open && <div id={id}>{children}</div>}
     </section>
@@ -205,26 +205,26 @@ function ReviewBody({ onDiff, folded, onToggle, ...props }: Props & {
       )}
       {files.length > 0 && <ReviewSection label={t('sessionDetails.outputs')} summary={files.length} {...section('outputs')}>
         {files.slice(0, fileLimit).map(file => (
-          <button key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}>
+          <Button bare key={file.key} type="button" className="session-entry" onClick={() => onOpen(file)}>
             <FileCode2 size={15} /><bdi>{file.name}</bdi>
             {file.kind === 'file' && file.name !== file.path && <small dir="auto">{file.path}</small>}
-          </button>
+          </Button>
         ))}
-        {fileLimit < files.length && <button type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</button>}
+        {fileLimit < files.length && <Button bare type="button" className="session-more" onClick={() => setFileLimit(n => n + 24)}>{t('workspace.more')}</Button>}
       </ReviewSection>}
       {changes.length > 0 && <ReviewSection label={t('sessionDetails.changes')} summary={changes.length} {...section('changes')}>
-        <button type="button" className="session-entry session-change-summary"
+        <IconButton bare type="button" className="session-entry session-change-summary"
           onClick={event => onDiff({ files: changes, openable }, event.currentTarget)}>
           <bdi>{t('changeReview.title')}</bdi>
           <ChangeCounts files={changes} showPartial />
-        </button>
+        </IconButton>
         <div className="session-change-list">
           {changes.slice(0, changeLimit).map(file => (
             <ChangedFileButton key={file.path} file={file} project={projectPath}
               onClick={trigger => onDiff({ files: changes, path: file.path, openable }, trigger)} />
           ))}
         </div>
-        {changeLimit < changes.length && <button type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</button>}
+        {changeLimit < changes.length && <Button bare type="button" className="session-more" onClick={() => setChangeLimit(n => n + 24)}>{t('workspace.more')}</Button>}
       </ReviewSection>}
       {runningServers.length > 0 && <ReviewSection label={t('sessionDetails.devServers')} summary={runningServers.length} {...section('devServers')}>
         {runningServers.map(server => <DevelopmentServerEntry key={server.id} server={server} onStop={onStopDevServer}
@@ -250,17 +250,17 @@ function DevelopmentServerEntry({ server, onOpen, onStop }: {
   const title = server.title || devServerText(t, 'aria', 'Development server')
   const statusLabel = serverStatusLabel(server, t)
   return <div className={`session-entry state-${server.status} session-dev-server-entry`}>
-    <button type="button" className="session-dev-server-open" onClick={onOpen} aria-label={`${title} · ${statusLabel}`}>
+    <IconButton bare type="button" className="session-dev-server-open" onClick={onOpen} aria-label={`${title} · ${statusLabel}`}>
       <SquareTerminal size={15} aria-hidden="true" />
       <bdi>{title}</bdi>
       <small>{statusLabel}</small>
       <ChevronRight size={14} aria-hidden="true" />
-    </button>
-    {server.status === 'running' && onStop && <button type="button" className="session-dev-server-stop"
+    </IconButton>
+    {server.status === 'running' && onStop && <Button bare type="button" className="session-dev-server-stop"
       disabled={stopping} aria-busy={stopping || undefined} aria-label={devServerText(t, 'stop', 'Stop server')}
       onClick={() => void stop()}>
       {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
-    </button>}
+    </Button>}
   </div>
 }
 
@@ -288,11 +288,11 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
         </IconButton>
         <strong>{title}</strong>
         {running && onStop && (
-          <button type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
+          <Button bare type="button" className="session-dev-server-stop" disabled={stopping} aria-busy={stopping || undefined}
             aria-label={devServerText(t, 'stop', 'Stop server')}
             onClick={() => void stop()}>
             {stopping ? <span className="nav-working-spinner" aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
-          </button>
+          </Button>
         )}
       </div>
       <div className={`session-dev-server-status state-${server.status}`}>
@@ -305,9 +305,9 @@ function DevelopmentServerDetail({ server, onBack, onStop, onOpenUrl }: {
         <div className="session-dev-server-url-row">
           <code className="session-dev-server-url">{url}</code>
           {onOpenUrl && (
-            <button type="button" className="session-dev-server-open-url" onClick={() => void onOpenUrl(url)}>
+            <Button bare type="button" className="session-dev-server-open-url" onClick={() => void onOpenUrl(url)}>
               <ExternalLink size={12} aria-hidden="true" />{devServerText(t, 'open', 'Open')}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -377,8 +377,8 @@ export function SessionReview(props: Props) {
       <header>
         {project ? (
           <div className="inspector-tabs" role="group" aria-label={label}>
-            <button type="button" aria-pressed={!browse} onClick={() => setBrowse(false)}>{t('workspace.reviewTab')}</button>
-            <button type="button" aria-pressed={browse} onClick={() => setBrowse(true)}>{t('workspace.projectFiles')}</button>
+            <Button bare type="button" aria-pressed={!browse} onClick={() => setBrowse(false)}>{t('workspace.reviewTab')}</Button>
+            <Button bare type="button" aria-pressed={browse} onClick={() => setBrowse(true)}>{t('workspace.projectFiles')}</Button>
           </div>
         ) : <h2>{label}</h2>}
         <div className="session-review-actions">
@@ -438,7 +438,7 @@ export function SessionReview(props: Props) {
             <List size={17} aria-hidden="true" />
           </PopoverTrigger>
           <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={12}
-            className="session-review" aria-label={label} finalFocus={() => !composing.current}>
+            className="session-review flex flex-col overflow-hidden w-[min(420px,var(--available-width,95vw))] max-w-none p-0" aria-label={label} finalFocus={() => !composing.current}>
             {open && body()}
           </PopoverContent>
         </Popover>

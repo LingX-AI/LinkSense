@@ -1,4 +1,4 @@
-import { Popover, PopoverContent } from '@/components/ui/popover'
+import { Popover, PopoverContent, POPOVER_SURFACE_CLASS } from '@/components/ui/popover'
 import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import {
@@ -14,19 +14,21 @@ import {
 } from './commandPresentation'
 import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
+import { cn } from '@/lib/utils'
 
 
-const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none min-h-[min(180px,var(--available-height,100vh))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
-const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(540px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[minmax(0,264px)_minmax(0,1fr)] auto-rows-[minmax(0,1fr)]`
-const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
+const COMMAND_PANEL_BASE = 'composer-command-panel @container/command flex flex-col gap-1.5 outline-none min-h-[min(180px,var(--available-height,100vh))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
+const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(540px,var(--anchor-width,95vw),var(--available-width,95vw))]`
+const COMMAND_LAYOUT_CLASS = 'composer-command-layout grid flex-1 min-h-0 min-w-0 gap-1.5 grid-cols-[minmax(0,264px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] @max-[420px]/command:grid-cols-1 @max-[420px]/command:grid-rows-[minmax(0,1fr)_minmax(96px,42%)]'
+const COMMAND_RESULTS_CLASS = cn(POPOVER_SURFACE_CLASS, 'composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1')
 const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
 const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h-8 px-2 py-[5px] rounded-lg text-left text-ink aria-selected:bg-selected aria-selected:text-brand focus-visible:bg-selected focus-visible:text-brand [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-[0_1_auto] [&_small]:max-w-[35%] [&_small]:text-muted [&_small]:text-[11px] [&>svg]:flex-none'
 const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
 const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
 const COMMAND_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-divider'
-const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview absolute inset-0 min-w-0 min-h-0 max-w-none overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
+const COMMAND_PREVIEW_CLASS = cn(POPOVER_SURFACE_CLASS, 'composer-command-preview absolute inset-0 min-w-0 min-h-0 max-w-none overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap')
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
@@ -262,14 +264,14 @@ export function useComposerCommands({
     const index = rowIndexes.get(key) ?? -1
     const selected = key === activeName
     return (
-      <button key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
+      <Button bare key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
         type="button" role="option" tabIndex={-1} className={COMMAND_CLASS}
         aria-selected={selected} aria-describedby={selected && preview ? descriptionId : undefined}
         onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(key)}
         onClick={() => choose(command)}>
         <span>{displayCommandName(command)}</span>
         {command.aliases?.[0] && <small>{commandName({ ...command, name: command.aliases[0] })}</small>}
-      </button>
+      </Button>
     )
   }
 
@@ -278,12 +280,12 @@ export function useComposerCommands({
     const index = rowIndexes.get(key) ?? -1
     const selected = key === activeName
     return (
-      <button key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
+      <IconButton bare key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
         type="button" role="option" tabIndex={-1} className={COMMAND_BROWSE_CLASS}
         aria-selected={selected} onMouseDown={event => event.preventDefault()}
         onMouseMove={() => setActive(key)} onClick={() => showAll(group)}>
         <span>{browseLabel(group)}</span><ChevronRight size={14} aria-hidden="true" />
-      </button>
+      </IconButton>
     )
   }
 
@@ -296,6 +298,7 @@ export function useComposerCommands({
         collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
         className={COMMAND_PANEL_CLASS}
         initialFocus={false} finalFocus={false}>
+          <div className={COMMAND_LAYOUT_CLASS}>
             <div className={COMMAND_RESULTS_CLASS}>
               {browse && (
                 <div className={COMPOSER_HEADING_CLASS}>
@@ -338,6 +341,7 @@ export function useComposerCommands({
                 {preview.input?.hint && <code>{preview.input.hint}</code>}
               </div>
             </div>}
+          </div>
       </PopoverContent>
     </Popover>
   )

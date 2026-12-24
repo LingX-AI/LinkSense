@@ -23,7 +23,7 @@ export function SessionRecoveryBanner({
       </div>
       <div className="session-recovery-actions flex items-center justify-end max-[900px]:justify-start flex-wrap gap-1.5 min-w-0">
         {interrupted.slice(0, 3).map(task => (
-          <button
+          <Button bare
             key={task.id}
             type="button"
             className={`btn recovery-task max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap${currentTaskId === task.id ? ' is-current' : ''}`}
@@ -31,7 +31,7 @@ export function SessionRecoveryBanner({
             onClick={() => onOpen(task)}
           >
             {t('sessionRecovery.openTask', { title: task.title })}
-          </button>
+          </Button>
         ))}
         {interrupted.length > 3 && (
           <span className="recovery-more text-subtle whitespace-nowrap">{t('sessionRecovery.more', { count: interrupted.length - 3 })}</span>

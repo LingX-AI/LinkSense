@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WindowsSandboxStatus } from '../../shared/protocol'
 import { SettingsSection } from './SettingsSection'
+import { Button } from '@/components/ui/button'
 
 type Status = WindowsSandboxStatus | 'checking' | 'settingUp'
 
@@ -39,9 +40,9 @@ export function WindowsSandboxSettings() {
             {(setup || status === 'settingUp') && <span>{t('settings.windowsSandbox.consent')}</span>}
           </div>
           {!busy && (
-            <button type="button" className="settings-action" onClick={checkOrSetup}>
+            <Button bare type="button" className="settings-action" onClick={checkOrSetup}>
               {t(setup ? 'settings.windowsSandbox.setup' : 'settings.computer.recheck')}
-            </button>
+            </Button>
           )}
         </div>
       </div>

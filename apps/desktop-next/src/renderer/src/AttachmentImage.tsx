@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { IconCheck, IconClose, IconWarning } from './icons'
 import { draggedScrollPosition } from './diagramPresentation'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   mimeType: string
@@ -155,7 +156,7 @@ function ImageFullscreen({
   return createPortal(
     <div className="mermaid-modal image-preview-modal" role="dialog" aria-modal="true" aria-label={t('image.preview')}>
       <div className="mermaid-modal-actions">
-        <button
+        <Button bare
           type="button"
           className={`mermaid-modal-action${saveState === 'error' ? ' is-error' : ''}`}
           onClick={() => void download()}
@@ -169,8 +170,8 @@ function ImageFullscreen({
           ) : (
             <DownloadSimple size={18} aria-hidden="true" />
           )}
-        </button>
-        <button
+        </Button>
+        <IconButton bare
           type="button"
           className="mermaid-modal-action"
           onClick={onClose}
@@ -178,7 +179,7 @@ function ImageFullscreen({
           autoFocus
         >
           <IconClose size={18} />
-        </button>
+        </IconButton>
       </div>
       <div
         className={`mermaid-modal-canvas${dragging ? ' is-dragging' : ''}`}
@@ -195,23 +196,23 @@ function ImageFullscreen({
         </div>
       </div>
       <div className="mermaid-zoom" aria-label={t('image.zoomControls')}>
-        <button
+        <Button bare
           type="button"
           onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
           disabled={zoom <= 0.5}
           aria-label={t('image.zoomOut')}
         >
           −
-        </button>
+        </Button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button
+        <Button bare
           type="button"
           onClick={() => setZoom((value) => Math.min(3, value + 0.25))}
           disabled={zoom >= 3}
           aria-label={t('image.zoomIn')}
         >
           +
-        </button>
+        </Button>
       </div>
     </div>,
     document.body,
@@ -236,7 +237,7 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
 
   return (
     <>
-      <button
+      <IconButton bare
         ref={trigger}
         type="button"
         className="attach-image-preview-button block max-w-[min(100%,320px)] max-h-[320px] overflow-hidden rounded-[var(--r-sm)] cursor-zoom-in [-webkit-app-region:no-drag] hover:shadow-[0_0_0_1px_var(--border-strong)] focus-visible:outline-2 focus-visible:outline-muted focus-visible:outline-offset-2"
@@ -256,7 +257,7 @@ export function AttachmentImage({ mimeType, data, index }: Props) {
             })
           }
         />
-      </button>
+      </IconButton>
       {expanded && (
         <ImageFullscreen
           mimeType={mimeType}

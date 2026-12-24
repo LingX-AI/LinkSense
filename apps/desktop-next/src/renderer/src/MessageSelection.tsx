@@ -7,7 +7,7 @@ import {
 } from './draftQuoteHighlights'
 import { quoteLimit, quoteNoteLimit, type DraftQuote } from './promptQuotes'
 import './messageSelection.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 export type SideChatSource = { messageId: string; text: string }
@@ -170,19 +170,19 @@ export function MessageSelection({ scroller, onQuote, onSideChat }: {
         side="top" align="start" sideOffset={8} collisionPadding={12}
         collisionBoundary={scroller.current ?? undefined}
         collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
-        className="message-selection-popup"
+        className="message-selection-popup min-w-0 max-w-[min(320px,var(--available-width,95vw))] p-1 rounded-[10px] has-[.selection-actions]:w-max has-[.quote-form]:w-[min(320px,var(--available-width,95vw))]"
         initialFocus={false} finalFocus={false}>
             {editing ? <QuoteForm text={text} onAdd={note => {
               onQuote?.({ id: crypto.randomUUID(), text, note, ...(source ? { source } : {}) })
               close()
             }} /> : <div className="selection-actions" onMouseDown={event => event.preventDefault()}>
               {onSideChat && !messageId.includes('optimistic-') && !messageId.startsWith('cloud-local-') &&
-                <button type="button" onClick={() => { onSideChat({ messageId, text }); close() }}>
+                <Button bare type="button" onClick={() => { onSideChat({ messageId, text }); close() }}>
                   <MessageSquarePlus size={14} aria-hidden="true" />{t('conversationActions.askSide')}
-                </button>}
-              {onQuote && <button type="button" onClick={() => setEditing(true)}>
+                </Button>}
+              {onQuote && <Button bare type="button" onClick={() => setEditing(true)}>
                 <Quote size={14} aria-hidden="true" />{t('conversationActions.quote')}
-              </button>}
+              </Button>}
             </div>}
       </PopoverContent>
     </Popover>
@@ -205,7 +205,7 @@ function QuoteDraftRow({ quote, onChange, onRemove }: {
         </PopoverTrigger>
         <PopoverContent side="top" align="start" sideOffset={6} collisionPadding={12}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
-          className="message-selection-popup">
+          className="message-selection-popup min-w-0 max-w-[min(320px,var(--available-width,95vw))] p-1 rounded-[10px] has-[.selection-actions]:w-max has-[.quote-form]:w-[min(320px,var(--available-width,95vw))]">
               <QuoteForm text={quote.text} initialNote={quote.note} onAdd={note => {
                 onChange({ ...quote, note })
                 setOpen(false)

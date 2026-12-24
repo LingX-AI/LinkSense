@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { BookOpen, Bug, ChartColumn, FileText, GitPullRequest, ListChecks, Route, SquarePen } from 'lucide-react'
 import brandIcon from '../../main/assets/linksense.png?url'
 import { greetingPeriod } from './taskStart'
+import { Button } from '@/components/ui/button'
 
 export function TaskWelcome() {
   const { t } = useTranslation()
@@ -48,7 +49,7 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
   return (
     <div className="task-welcome-actions" role="group" aria-label={t('chat.welcome.suggestions')}>
       {suggestions.map(({ id, Icon }) => (
-        <button
+        <Button bare
           key={id}
           type="button"
           onClick={id === 'searchKnowledge' ? onBrowseKnowledge
@@ -56,17 +57,17 @@ export function TaskSuggestions({ onPrompt, onBrowseKnowledge }: Props) {
         >
           <Icon size={16} aria-hidden="true" />
           {t(`chat.welcome.${id}.title`)}
-        </button>
+        </Button>
       ))}
       {codeSuggestions.map(({ id, Icon }) => (
-        <button
+        <Button bare
           key={id}
           type="button"
           onClick={() => onPrompt(t(`workspace.${id}Prompt`), false)}
         >
           <Icon size={16} aria-hidden="true" />
           {t(`workspace.${id}`)}
-        </button>
+        </Button>
       ))}
     </div>
   )

@@ -183,14 +183,14 @@ export function ComposerAttachments({
                   <span className={ATTACH_NAME_CLASS}>{file.name}</span>
                 </>
               )}
-              <button
+              <IconButton bare
                 type="button"
                 className={ATTACH_REMOVE_CLASS}
                 aria-label={t('chat.composer.removeAttachment', { name: file.name })}
                 onClick={() => onRemove(file.id)}
               >
                 <X size={11} />
-              </button>
+              </IconButton>
             </div>
           ))}
         </div>
@@ -212,7 +212,7 @@ export function ComposerAttachments({
   )
 }
 
-export const COMPOSER_PLUS_TRIGGER = 'plus flex-none w-[30px] h-[30px] mr-[3px] rounded-full inline-flex items-center justify-center text-muted enabled:hover:bg-hover enabled:hover:text-ink [&.pill-open]:bg-hover [&.pill-open]:text-ink disabled:opacity-55'
+export const COMPOSER_PLUS_TRIGGER = 'plus flex-none w-[30px] h-[30px] mr-[3px] rounded-full inline-flex items-center justify-center text-muted enabled:hover:bg-hover enabled:hover:text-ink data-[popup-open]:bg-hover data-[popup-open]:text-ink disabled:opacity-55'
 
 export function ComposerAddMenu({
   className,

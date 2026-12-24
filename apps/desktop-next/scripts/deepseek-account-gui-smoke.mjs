@@ -88,7 +88,7 @@ try {
     await page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' }).getByRole('switch').waitFor()
   }
   await rescan()
-  assert.equal(await source.inputValue(), 'dsh')
+  assert.match(await source.innerText(), /DeepSeek Harness/)
   assert.ok(await source.isEnabled())
   const dshRow = page.locator('.provider-row').filter({ hasText: 'DeepSeek Harness' })
   const codexRow = page.locator('.provider-row').filter({ hasText: 'Codex' })

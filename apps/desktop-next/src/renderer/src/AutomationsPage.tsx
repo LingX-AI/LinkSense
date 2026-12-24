@@ -9,6 +9,7 @@ import type { LinkSenseConnectionState } from '../../shared/linksense'
 import { formatAutomationSchedule } from './formatAutomationSchedule'
 import { errorMessage as message, formatDateTime } from './format'
 import { ZapIcon } from 'lucide-react'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   onOpenSettings: () => void
@@ -121,7 +122,7 @@ export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
                   ['paused', t('common.paused')],
                 ] as const
               ).map(([value, label]) => (
-                <button
+                <IconButton bare
                   type="button"
                   key={value}
                   className={filter === value ? 'is-active' : ''}
@@ -129,7 +130,7 @@ export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
                   onClick={() => setFilter(value)}
                 >
                   {label}
-                </button>
+                </IconButton>
               ))}
             </div>
             <ResourceSearch
@@ -212,43 +213,43 @@ export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
             </ResourceSummary>
             {confirming === automation.id ? (
               <div className="resource-actions">
-                <button
+                <Button bare
                   type="button"
                   className="settings-action capability-danger"
                   disabled={busy === automation.id}
                   onClick={() => void remove(automation)}
                 >
                   {t('common.confirmDelete')}
-                </button>
-                <button
+                </Button>
+                <Button bare
                   type="button"
                   className="settings-action"
                   onClick={() => setConfirming(null)}
                 >
                   {t('common.cancel')}
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="resource-actions">
                 {onOpenCloudTask && status?.bootstrap?.desktopCloudTasks && (
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action"
                     disabled={loading || busy === automation.id}
                     onClick={() => onOpenCloudTask(automation.conversation.id)}
                   >
                     {t('resourceActions.runTask')}
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button bare
                   type="button"
                   className="settings-action"
                   disabled={busy === automation.id}
                   onClick={() => void runNow(automation)}
                 >
                   {t('common.runNow')}
-                </button>
-                <button
+                </Button>
+                <Button bare
                   type="button"
                   className="settings-action"
                   disabled={busy === automation.id}
@@ -257,15 +258,15 @@ export function AutomationsPage({ onOpenSettings, onOpenCloudTask }: Props) {
                   {automation.status === 'active'
                     ? t('common.pause')
                     : t('common.resume')}
-                </button>
-                <button
+                </Button>
+                <Button bare
                   type="button"
                   className="settings-action capability-danger"
                   disabled={busy === automation.id}
                   onClick={() => setConfirming(automation.id)}
                 >
                   {t('common.delete')}
-                </button>
+                </Button>
               </div>
             )}
           </article>

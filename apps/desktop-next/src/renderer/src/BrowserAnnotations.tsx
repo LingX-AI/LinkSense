@@ -5,7 +5,7 @@ import type { BrowserAnnotationDraft } from '../../shared/in-app-browser'
 import { browserAnnotationNoteLimit } from '../../shared/in-app-browser'
 import { useBrowserAnnotationPageInfo } from './browserAnnotationBridge'
 import './browserAnnotations.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -38,7 +38,7 @@ export function BrowserAnnotations({
         return (
           <div key={annotation.id} className={`browser-annotation${open ? ' is-open' : ''}`}>
             <div className="browser-annotation-row">
-              <button type="button" className="browser-annotation-chip" aria-expanded={open}
+              <Button bare type="button" className="browser-annotation-chip" aria-expanded={open}
                 aria-label={t('browserAnnotations.expand', { number: annotation.number, label: summary })}
                 onClick={() => setExpanded(open ? null : annotation.id)}>
                 <span className="browser-annotation-number">{annotation.number}</span>
@@ -47,7 +47,7 @@ export function BrowserAnnotations({
                   : <ImageIcon size={13} aria-hidden="true" />}
                 <span className="browser-annotation-label">{summary}</span>
                 {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-              </button>
+              </Button>
               <IconButton size="small" type="button" className="browser-annotation-remove"
                 aria-label={t('browserAnnotations.remove', { number: annotation.number, label: annotation.label })}
                 onClick={() => onRemove(annotation.id)}>

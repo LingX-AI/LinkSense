@@ -10,6 +10,7 @@ import { MARKDOWN_PROSE } from './markdownProse'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { codePreviewLanguage, filePreviewKind } from './filePreviewPresentation'
 import { markdownUrlTransform } from './markdownUrlTransform'
+import { Button } from '@/components/ui/button'
 
 interface Props extends PreviewData {
   name: string
@@ -177,7 +178,7 @@ export function FilePreviewContent(props: Props) {
       <IconFile size={32} />
       <strong>{t('filePreview.unavailable')}</strong>
       <span>{t('filePreview.unavailableHint')}</span>
-      <button type="button" onClick={props.onOpen}>{t('filePreview.openFile', { name: props.name })}</button>
+      <Button bare type="button" onClick={props.onOpen}>{t('filePreview.openFile', { name: props.name })}</Button>
     </div>
   )
 }

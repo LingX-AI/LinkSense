@@ -118,7 +118,7 @@ import { devServerText, useDevServerStop, type StopDevServer } from './devServer
 import { Menu } from './Menu'
 import { CompactionActivity } from './CompactionActivity'
 import { assistantMessageClipboard, writeProseClipboard } from './proseClipboard'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 
 interface Props {
@@ -174,7 +174,7 @@ function ResultFile({ name, fileName, size, onOpen }: {
   const { t } = useTranslation()
   const format = fileName.match(/\.([a-z0-9]{1,12})$/iu)?.[1].toUpperCase()
   return (
-    <button
+    <IconButton bare
       className="artifact-chip min-w-0 min-h-[60px] flex items-center gap-[9px] py-1.5 pr-3 pl-2.5 border border-edge rounded-[13px] text-ink text-left"
       type="button"
       aria-label={name}
@@ -188,7 +188,7 @@ function ResultFile({ name, fileName, size, onOpen }: {
         <small className="text-muted text-xs font-normal leading-[18px]">{format ?? t('chat.message.artifact')}{size !== undefined && <> · {cloudFileSize(size)}</>}</small>
       </span>
       <ChevronRightIcon size={16} />
-    </button>
+    </IconButton>
   )
 }
 
@@ -235,13 +235,13 @@ export function MessageItem({
     const citation = citationsByNumber.get(number)
     if (!citation) return <span className="rich-output-citation">{number}</span>
     return (
-      <button
+      <IconButton bare
         type="button"
         className="knowledge-citation-badge"
         onClick={() => onOpenCitation?.(citation)}
       >
         {number}
-      </button>
+      </IconButton>
     )
   }, [citationsByNumber, onOpenCitation])
 
@@ -305,7 +305,7 @@ export function MessageItem({
                 {cloudFiles.length > 0 && (
                   <div className={ATTACH_FILES_CLASS}>
                     {cloudFiles.map(file => (
-                      <button
+                      <IconButton bare
                         key={file.id}
                         type="button"
                         className={`${ATTACH_CHIP_CLASS} cloud-file-chip text-left`}
@@ -313,7 +313,7 @@ export function MessageItem({
                       >
                         <PreviewFileIcon name={file.filename} />
                         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{file.filename}</span>
-                      </button>
+                      </IconButton>
                     ))}
                   </div>
                 )}
@@ -332,7 +332,7 @@ export function MessageItem({
                 )}
                 {actionsMounted && !hideMessageActions && (
                   <Tooltip label={t('chat.message.editMessage')}>
-                    <button
+                    <IconButton bare
                       type="button"
                       className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                       onClick={() => onEdit(message)}
@@ -340,7 +340,7 @@ export function MessageItem({
                       aria-label={t('chat.message.editMessage')}
                     >
                       <PencilIcon size={14} />
-                    </button>
+                    </IconButton>
                   </Tooltip>
                 )}
               </div>
@@ -498,14 +498,14 @@ export function MessageItem({
               {extraActions}
               {onSideChat && copyableText && message.status === 'done' && (
                 <Tooltip label={t('conversationActions.askSide')}>
-                  <button type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
+                  <IconButton bare type="button" className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]" aria-label={t('conversationActions.askSide')}
                     onClick={() => onSideChat({ messageId: message.id, text: copyableText.slice(0, quoteLimit) })}>
                     <MessageSquarePlus size={14} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </Tooltip>
               )}
               {!hideMessageActions && message.status === 'cancelled' && (
-                <button
+                <IconButton bare
                   type="button"
                   className="msg-action msg-action-wide inline-flex h-7 items-center justify-center gap-1.5 rounded-[var(--r-sm)] border border-edge bg-elevated px-2.5 text-[12.5px] font-medium text-ink hover:not-disabled:border-[var(--border-strong)] hover:not-disabled:bg-hover focus-visible:not-disabled:border-[var(--border-strong)] focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                   onClick={onContinue}
@@ -514,11 +514,11 @@ export function MessageItem({
                 >
                   <PlayIcon size={13} aria-hidden="true" />
                   <span>{t('chat.message.continue')}</span>
-                </button>
+                </IconButton>
               )}
               {!hideMessageActions && latest && (
                 <Tooltip label={t('chat.message.retryResponse')}>
-                  <button
+                  <IconButton bare
                     type="button"
                     className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
                     onClick={() => onRetry(message)}
@@ -526,7 +526,7 @@ export function MessageItem({
                     aria-label={t('chat.message.retryResponse')}
                   >
                     <RotateCwIcon size={14} />
-                  </button>
+                  </IconButton>
                 </Tooltip>
               )}
             </div>}
@@ -653,7 +653,7 @@ function InlineMessageEditor({
                   <span className={ATTACH_NAME_CLASS}>{attachment.name}</span>
                 </>
               )}
-              <button
+              <IconButton bare
                 type="button"
                 className={ATTACH_REMOVE_CLASS}
                 aria-label={t('chat.composer.removeAttachment', {
@@ -666,7 +666,7 @@ function InlineMessageEditor({
                 }
               >
                 <XIcon size={13} />
-              </button>
+              </IconButton>
             </div>
           ))}
         </div>
@@ -707,7 +707,7 @@ function InlineMessageEditor({
         }}
       />
       <div className="inline-editor-footer flex flex-wrap items-center gap-2 min-h-8 justify-between">
-        <button
+        <IconButton bare
           type="button"
           className="inline-editor-add w-[30px] h-[30px] inline-flex items-center justify-center rounded-[var(--r-sm)] text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover disabled:opacity-[0.45]"
           onClick={() => void pickFiles()}
@@ -715,24 +715,24 @@ function InlineMessageEditor({
           aria-label={t('chat.composer.addFilesAria')}
         >
           <PlusIcon size={16} />
-        </button>
+        </IconButton>
         <div className="inline-editor-actions flex flex-wrap items-center gap-2 ml-auto">
-          <button
+          <Button bare
             type="button"
             className="inline-editor-button min-h-8 px-3 py-[5px] rounded-[var(--r-sm)] border border-[var(--border-strong)] text-ink text-[13px] font-medium hover:not-disabled:bg-hover disabled:opacity-[0.45]"
             onClick={onCancel}
             disabled={submitting}
           >
             {t('chat.message.cancel')}
-          </button>
-          <button
+          </Button>
+          <IconButton bare
             type="button"
             className="inline-editor-button inline-editor-submit min-h-8 px-3 py-[5px] rounded-[var(--r-sm)] border border-[var(--border-strong)] border-accent bg-accent text-accent-fg text-[13px] font-medium min-w-[58px] hover:not-disabled:bg-[color-mix(in_srgb,var(--accent)_88%,transparent)] disabled:opacity-[0.45]"
             onClick={() => void submit()}
             disabled={!hasContent || submitting}
           >
             <span>{t('chat.message.send')}</span>
-          </button>
+          </IconButton>
         </div>
       </div>
     </div>
@@ -763,7 +763,7 @@ function CopyAction({ text, label, rich }: {
   const status = state === 'copied' ? t('chat.message.copied') : state === 'failed' ? t('chat.message.failed') : label
   return (
     <Tooltip label={status}>
-      <button
+      <Button bare
         type="button"
         className="msg-action w-7 min-h-7 rounded-[var(--r-sm)] inline-flex items-center justify-center text-muted hover:not-disabled:text-ink hover:not-disabled:bg-hover focus-visible:not-disabled:text-ink focus-visible:not-disabled:bg-hover disabled:opacity-[0.45]"
         data-copy={state}
@@ -771,7 +771,7 @@ function CopyAction({ text, label, rich }: {
         aria-label={status}
       >
         {state === 'copied' ? <CheckIcon size={16} /> : state === 'failed' ? <TriangleAlertIcon size={16} /> : <CopyIcon size={14} />}
-      </button>
+      </Button>
     </Tooltip>
   )
 }
@@ -806,10 +806,10 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
       )}
       <div className="dev-server-actions">
         {data.url && onOpenUrl && (
-          <button type="button" className="dev-server-action dev-server-open" onClick={open}>
+          <Button bare type="button" className="dev-server-action dev-server-open" onClick={open}>
             <ExternalLinkIcon size={14} aria-hidden="true" />
             {devServerText(t, 'open', 'Open')}
-          </button>
+          </Button>
         )}
         <Menu
           plain
@@ -817,7 +817,7 @@ export function DevServerCard({ data, onOpenUrl, onStop }: {
           align="end"
           side="bottom"
           trigger={<EllipsisIcon size={17} aria-hidden="true" />}
-          triggerClassName="dev-server-more"
+          triggerClassName="dev-server-more grid w-[30px] h-[30px] p-0 border border-edge rounded-lg text-muted bg-bubble place-items-center hover:text-ink hover:bg-hover focus-visible:text-ink focus-visible:bg-hover data-[popup-open]:text-ink data-[popup-open]:bg-hover"
           ariaLabel={devServerText(t, 'actions', 'Server actions')}
           entries={[
             {
@@ -1061,7 +1061,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
             : t('chat.message.toolStatus.unknown')
   return (
     <div className={`tool tool-${part.status}`}>
-      <button
+      <Button bare
         type="button"
         className="tool-row"
         onClick={() => expandable && setOpenOverride(!open)}
@@ -1081,7 +1081,7 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
         {expandable && (
           <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
         )}
-      </button>
+      </Button>
       {open && command && <pre className="tool-command">{command}</pre>}
       {open && output && <pre className="tool-output">{output}</pre>}
       {open && !output && richContent.texts.map((text, index) => (
@@ -1149,7 +1149,7 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
   }
   return (
     <div className={`tool-activity${active ? ' is-active' : ''}${failed ? ' has-failure' : ''}`}>
-      <button
+      <Button bare
         type="button"
         className="tool-activity-row"
         disabled={!expandable}
@@ -1168,7 +1168,7 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
         {expandable && (
           <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
         )}
-      </button>
+      </Button>
       {expandable && (
         <Disclosure open={open} className="tool-activity-details">
           {activity.tools.map((tool) => (
@@ -1308,7 +1308,7 @@ function WorkDetails({
 
   return (
     <div className={'work-details' + (open ? ' is-open' : '')}>
-      <button
+      <IconButton bare
         type="button"
         className="work-details-toggle"
         onClick={() => setOpenOverride(!open)}
@@ -1316,7 +1316,7 @@ function WorkDetails({
       >
         {title}
         <ChevronRightIcon size={14} className="work-details-caret" />
-      </button>
+      </IconButton>
       <Disclosure open={open} className="work-details-body">
         {timeline.map((entry) => {
           if (entry.type === 'activity') {

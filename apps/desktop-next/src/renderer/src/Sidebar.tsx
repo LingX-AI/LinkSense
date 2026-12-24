@@ -109,11 +109,11 @@ function SidebarSection({ label, className, expanded, onToggle, actions, childre
   return (
     <section aria-label={label} className={className}>
       <div className="section-head flex items-center justify-between mt-[13px] mb-1 pe-[9px] text-[11.5px] font-semibold text-muted">
-        <button type="button" className="sidebar-section-toggle flex flex-1 items-center gap-1 min-w-0 min-h-[26px] px-1.5 rounded-[var(--r-sm)] text-start hover:bg-hover hover:text-ink focus-visible:outline-offset-[-2px] [&>svg]:flex-none [&[aria-expanded='true']>svg]:rotate-90 [&>span]:truncate pointer-coarse:min-h-[var(--nav-row)]" aria-controls={contentId}
+        <IconButton bare type="button" className="sidebar-section-toggle flex flex-1 items-center gap-1 min-w-0 min-h-[26px] px-1.5 rounded-[var(--r-sm)] text-start hover:bg-hover hover:text-ink focus-visible:outline-offset-[-2px] [&>svg]:flex-none [&[aria-expanded='true']>svg]:rotate-90 [&>span]:truncate pointer-coarse:min-h-[var(--nav-row)]" aria-controls={contentId}
           aria-expanded={expanded} onClick={onToggle}>
           <span>{label}</span>
           <ChevronRight size={13} aria-hidden="true" />
-        </button>
+        </IconButton>
         {actions}
       </div>
       <div id={contentId} hidden={!expanded}>{children}</div>
@@ -524,7 +524,7 @@ export function Sidebar({
   }
   const taskRowItemClasses = (indicator: TaskIndicator) => {
     const resting = indicator === 'needs-input' ? 'pr-[114px]' : indicator ? 'pr-[38px]' : ''
-    return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[.pill-open]/nav:pr-11`
+    return `${resting} group-hover/nav:pr-11 group-focus-within/nav:pr-11 group-has-[[data-popup-open]]/nav:pr-11`
   }
   const navItems = [
     { label: t('nav.automations'), action: onOpenAutomations, icon: <span className="nav-glyph nav-automations inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />, active: automationsOpen },
@@ -939,7 +939,7 @@ export function Sidebar({
             {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
           </div>
         ) : (
-          <button
+          <IconButton bare
             type="button"
             className={`${SIDEBAR_ITEM_CLASS} ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
             data-location={location}
@@ -966,7 +966,7 @@ export function Sidebar({
               )}>
               {task.title}
             </span>
-          </button>
+          </IconButton>
         )}
         {indicator === 'needs-input' ? (
           <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
@@ -983,8 +983,9 @@ export function Sidebar({
         {local && (
           <Menu
             plain compact side="bottom" align="end"
-            className="nav-actions"
-            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+            className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+            popoverClassName="min-w-[148px]"
+            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
             trigger={<IconMore size={14} />}
             ariaLabel={t('nav.chatItemActions', { title: task.title })}
             entries={taskEntries(task.id, task.title)}
@@ -998,8 +999,9 @@ export function Sidebar({
         {cloud && (
           <Menu
             plain compact side="bottom" align="end"
-            className="nav-actions"
-            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+            className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+            popoverClassName="min-w-[148px]"
+            triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
             trigger={<IconMore size={14} />}
             ariaLabel={t('nav.chatItemActions', { title: task.title })}
             entries={[{
@@ -1034,7 +1036,7 @@ export function Sidebar({
         >
           {settingsOpen ? (
             <>
-              <button
+              <IconButton bare
                 type="button"
                 className="nav-item sidebar-back-to-app w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px] flex-none min-h-[var(--nav-row)] mb-0.5"
                 onClick={() => {
@@ -1043,20 +1045,20 @@ export function Sidebar({
               >
                 <ArrowLeftIcon size={16} aria-hidden="true" />
                 <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{t('nav.backToApp')}</span>
-              </button>
+              </IconButton>
               {settingsNavigation}
             </>
           ) : (
             <>
               <div className="new-task-actions">
-                <button
+                <IconButton bare
                   type="button"
                   className={`${SIDEBAR_ITEM_CLASS} new-task-button font-medium ${draft && draftProjectId === null ? ' selected' : ''}`}
                   onClick={onNewChat}
                 >
                   <span className="nav-glyph nav-plus inline-block flex-none w-[14px] h-[14px] bg-current [mask:var(--nav-icon)_center/contain_no-repeat]" aria-hidden="true" />
                   <span className="nav-label">{t('nav.newChat')}</span>
-                </button>
+                </IconButton>
                 <IconButton
                   type="button"
                   className="task-search-trigger"
@@ -1091,7 +1093,7 @@ export function Sidebar({
               {navItems.length > 0 && (
                 <nav className="workspace-navigation grid grid-cols-[minmax(0,1fr)] gap-px" aria-label="LinkSense">
                   {navItems.map(({ label, action, active, icon }) => (
-                    <button
+                    <IconButton bare
                       key={label}
                       type="button"
                       className={SIDEBAR_ITEM_CLASS}
@@ -1102,7 +1104,7 @@ export function Sidebar({
                     >
                       {icon}
                       <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{label}</span>
-                    </button>
+                    </IconButton>
                   ))}
                 </nav>
               )}
@@ -1142,7 +1144,7 @@ export function Sidebar({
                   openItemContextMenu(event, 'project', project.id, project.name)
                 }
               >
-                <button
+                <IconButton bare
                   type="button"
                   className={`${SIDEBAR_ITEM_CLASS} pr-[68px] group-hover/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] group-focus-within/nav:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] ${draft && draftProjectId === project.id ? ' selected' : ''}`}
                   id={`sidebar-project-${project.id}`}
@@ -1156,14 +1158,14 @@ export function Sidebar({
                   <span className="nav-label min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{project.name}</span>
                   <ChevronRight size={13} aria-hidden="true"
                     className={`flex-none text-muted transition-transform duration-[120ms] ease-[ease] ${collapsed ? '' : 'rotate-90'}`} />
-                </button>
-                <div className="menu nav-actions flex items-center gap-0.5">
+                </IconButton>
+                <div className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100 flex items-center gap-0.5">
                   <Menu
                     plain
                     side="bottom"
                     align="end"
                     className="project-sort"
-                    triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+                    triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                     trigger={<ListFilter size={14} />}
                     ariaLabel={t('nav.sortBy')}
                     entries={projectSortEntries}
@@ -1172,7 +1174,7 @@ export function Sidebar({
                       if (isOpen) closeItemContextMenu()
                     }}
                   />
-                  <button
+                  <IconButton bare
                     type="button"
                     className="nav-more project-new-chat w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                     aria-label={t('nav.newProjectChat', { name: project.name })}
@@ -1182,7 +1184,7 @@ export function Sidebar({
                     }}
                   >
                     <IconPlus size={14} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
 
@@ -1229,7 +1231,7 @@ export function Sidebar({
                           {rename.failed && <span className="sr-only" role="alert">{t('nav.renameChatFailed')}</span>}
                         </div>
                       ) : (
-                        <button
+                        <IconButton bare
                           type="button"
                           className={`${SIDEBAR_ITEM_CLASS} nav-task ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
                           aria-current={active ? 'page' : undefined}
@@ -1256,7 +1258,7 @@ export function Sidebar({
                             )}>
                             {task.title}
                           </span>
-                        </button>
+                        </IconButton>
                       )}
                       {indicator === 'needs-input' ? (
                         <span role="status" className="nav-attention" aria-label={t('start.needsInput')}>{t('start.needsInput')}</span>
@@ -1275,8 +1277,9 @@ export function Sidebar({
                           plain
                           side="bottom"
                           align="end"
-                          className="nav-actions"
-                          triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] [&.pill-open]:text-ink [&.pill-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
+                          className="nav-actions absolute z-[3] top-1/2 right-[10px] -translate-y-1/2 opacity-0 transition-opacity duration-[120ms] ease-[ease] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 group-has-[[data-popup-open]]/nav:opacity-100"
+                          popoverClassName="min-w-[148px]"
+                          triggerClassName="nav-more w-6 h-6 inline-flex items-center justify-center rounded-[7px] text-subtle hover:text-ink hover:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)] data-[popup-open]:text-ink data-[popup-open]:bg-[color-mix(in_srgb,var(--bg-elevated)_78%,transparent)]"
                           trigger={<IconMore size={14} />}
                           ariaLabel={t('nav.chatItemActions', {
                             title: task.title,
@@ -1311,10 +1314,10 @@ export function Sidebar({
                   {recentsExpanded && (cloudHistory.failed ? (
                     <div className="cloud-list-error grid gap-[7px] m-2 p-[9px] border border-[color-mix(in_srgb,var(--danger)_34%,var(--border))] rounded-[9px] text-danger text-[11.5px] [overflow-wrap:anywhere] [&_button]:justify-self-start [&_button]:text-ink [&_button]:underline" role="alert">
                       {t('start.loadFailed')}
-                      <button type="button" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</button>
+                      <Button bare type="button" onClick={() => void cloudHistory.refresh()}>{t('cloud.list.retry')}</Button>
                     </div>
                   ) : (filteredRecents.length > recentLimit || cloudHistory.hasMore) ? (
-                    <button
+                    <Button bare
                       type="button"
                       className="block w-full mt-0.5 mb-2 px-2.5 py-1 rounded-md border-0 bg-transparent text-xs leading-[1.4] text-subtle hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-muted focus-visible:text-ink disabled:cursor-default disabled:opacity-60"
                       disabled={cloudHistory.loading}
@@ -1324,7 +1327,7 @@ export function Sidebar({
                       }}
                     >
                       {t(cloudHistory.loading ? 'cloud.list.loadingMore' : 'cloud.list.loadMore')}
-                    </button>
+                    </Button>
                   ) : (taskFilter !== 'all' || agentFilter) && visibleRecents.length === 0 ? (
                     <p className="recent-empty mx-[10px] mt-1 mb-2 text-muted text-xs">{t('runningMessages.emptyFiltered')}</p>
                   ) : null)}
@@ -1337,7 +1340,7 @@ export function Sidebar({
 
         {!settingsOpen && (
           <footer className="desktop-sidebar-footer flex-none grid gap-[3px] mx-[var(--nav-inset)] pt-[9px] pb-[11px] border-t border-edge">
-            <button
+            <IconButton bare
               type="button"
               className="nav-item sidebar-settings-trigger w-full min-h-8 flex items-center gap-[9px] px-[9px] py-[5px] rounded-lg text-left text-ink text-ui transition-[background-color,color] duration-[120ms] ease-[ease] hover:bg-[color-mix(in_srgb,var(--ls-text)_5%,transparent)] focus-visible:outline-2 focus-visible:outline-[var(--ls-muted)] focus-visible:outline-offset-[-2px]"
               onClick={() => {
@@ -1348,7 +1351,7 @@ export function Sidebar({
             >
               <IconSettings size={16} />
               <span className="nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate">{t('nav.settings')}</span>
-            </button>
+            </IconButton>
             <KeyboardShortcuts onCycle={cycleTask} />
           </footer>
         )}
@@ -1384,7 +1387,7 @@ export function Sidebar({
               >
                 <header className="editor-header flex items-center justify-between min-h-[34px]">
                   <h2 className="m-0 text-[15px] leading-[22px] font-semibold" id="project-editor-title">{t('nav.editProject')}</h2>
-                  <button
+                  <IconButton bare
                     type="button"
                     className="editor-close grid w-[30px] h-[30px] -mr-1 rounded-lg text-muted place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                     aria-label={t('nav.closeProjectEditor')}
@@ -1392,7 +1395,7 @@ export function Sidebar({
                     onClick={closeProjectEditor}
                   >
                     <IconClose size={17} />
-                  </button>
+                  </IconButton>
                 </header>
 
                 <label className="project-editor-name flex h-[34px] mt-[10px] overflow-hidden border border-edge rounded-lg bg-[color-mix(in_srgb,var(--bg)_36%,var(--bg-elevated))] focus-within:border-[var(--text-secondary)]">
@@ -1422,7 +1425,7 @@ export function Sidebar({
                     <div className="project-editor-source flex w-full min-w-0 min-h-[38px] items-center gap-2 px-[10px] py-1 text-left text-ink [&>svg]:flex-none [&>svg]:text-muted [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate">
                       <IconFolder size={17} />
                       <span>{folderName(projectEditor.path)}</span>
-                      <button
+                      <IconButton bare
                         type="button"
                         className="project-editor-remove-folder grid flex-none w-7 h-7 -mr-[7px] rounded-[7px] text-subtle place-items-center hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                         aria-label={t('nav.removeSourceFolder')}
@@ -1434,10 +1437,10 @@ export function Sidebar({
                         }
                       >
                         <IconClose size={14} />
-                      </button>
+                      </IconButton>
                     </div>
                   )}
-                  <button
+                  <IconButton bare
                     type="button"
                     className="project-editor-add-folder flex w-full min-w-0 min-h-[38px] items-center gap-2 px-[10px] py-1 text-left border-t border-edge hover:not-disabled:bg-hover"
                     disabled={projectEditor.saving}
@@ -1447,11 +1450,11 @@ export function Sidebar({
                       <IconFolderPlus size={17} />
                     </span>
                     <span>{t('nav.addFolder')}</span>
-                  </button>
+                  </IconButton>
                 </div>
 
                 <footer className="editor-footer project-editor-footer flex items-center justify-between gap-[10px] mt-[14px]">
-                  <button
+                  <Button bare
                     type="button"
                     className="project-editor-remove min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium bg-[color-mix(in_srgb,var(--danger)_13%,transparent)] text-danger hover:not-disabled:bg-[color-mix(in_srgb,var(--danger)_19%,transparent)]"
                     disabled={projectEditor.saving}
@@ -1464,17 +1467,17 @@ export function Sidebar({
                     }
                   >
                     Remove local project
-                  </button>
+                  </Button>
                   <div className="editor-actions flex items-center gap-2">
-                    <button
+                    <Button bare
                       type="button"
                       className="editor-cancel min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium text-muted hover:not-disabled:bg-hover hover:not-disabled:text-ink"
                       disabled={projectEditor.saving}
                       onClick={closeProjectEditor}
                     >
                       Cancel
-                    </button>
-                    <button
+                    </Button>
+                    <Button bare
                       type="submit"
                       className="editor-save min-h-8 px-3 py-0 text-[13px] rounded-lg font-medium min-w-[67px] bg-accent text-accent-fg hover:not-disabled:opacity-[0.9]"
                       disabled={
@@ -1484,7 +1487,7 @@ export function Sidebar({
                       }
                     >
                       {projectEditor.saving ? t('nav.saving') : t('nav.save')}
-                    </button>
+                    </Button>
                   </div>
                 </footer>
               </form>

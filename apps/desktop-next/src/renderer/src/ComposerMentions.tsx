@@ -1,4 +1,4 @@
-import { Popover, PopoverContent } from '@/components/ui/popover'
+import { Popover, PopoverContent, POPOVER_SURFACE_CLASS } from '@/components/ui/popover'
 import { isolateHistory } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { ArrowLeft, ChevronRight, File, Folder } from 'lucide-react'
@@ -10,12 +10,14 @@ import type { Message, ProjectFileSearchResult } from '../../shared/protocol'
 import type { MentionSpan } from './taskDrafts'
 import { COMPOSER_HEADING_BASE, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
+import { cn } from '@/lib/utils'
 import {
   completeMention, findMentionTrigger, mapSpans, mentionSpans, setMentionSpans, type MentionTrigger,
 } from './ComposerMentionPresentation'
+import { Button, IconButton } from '@/components/ui/button'
 
 
-const MENTION_PANEL_CLASS = 'popover composer-mention-panel flex flex-col min-w-0 w-[min(560px,var(--anchor-width,95vw),var(--available-width,95vw))] max-w-[var(--available-width,95vw)] overflow-hidden'
+const MENTION_PANEL_CLASS = cn(POPOVER_SURFACE_CLASS, 'composer-mention-panel flex flex-col min-w-0 w-[min(560px,var(--anchor-width,95vw),var(--available-width,95vw))] max-w-[var(--available-width,95vw)] overflow-hidden')
 const MENTION_UP_CLASS = `composer-command-heading composer-mention-up ${COMPOSER_HEADING_BASE} hover:bg-hover [&>svg]:flex-none [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap`
 const MENTION_LIST_CLASS = `composer-mention-list ${COMPOSER_LIST_SCROLL}`
 const MENTION_ROW_CLASS = 'composer-mention-row flex rounded-[7px]'
@@ -194,11 +196,11 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
         collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
         className={MENTION_PANEL_CLASS}
         initialFocus={false} finalFocus={false}>
-            {folder && <button type="button" tabIndex={-1} className={MENTION_UP_CLASS}
+            {folder && <IconButton bare type="button" tabIndex={-1} className={MENTION_UP_CLASS}
               aria-label={t('workspace.up')} aria-keyshortcuts="ArrowLeft"
               onMouseDown={event => event.preventDefault()} onClick={() => browse(parent)}>
               <ArrowLeft size={14} aria-hidden="true" /><span>{folder}</span>
-            </button>}
+            </IconButton>}
             <div id={listId} className={MENTION_LIST_CLASS} role="listbox" aria-label={t('chat.composer.mentionsAria')} aria-busy={pending}>
               {items.map((item, index) => {
                 const selected = index === active
@@ -206,18 +208,18 @@ export function useComposerMentions({ text, input, workspace, mentions, onMentio
                 const hint = !folder && item.path.slice(0, Math.max(0, item.path.lastIndexOf('/')))
                 return <div key={item.path} className={MENTION_ROW_CLASS} role="presentation"
                   onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(index)}>
-                  <button id={`${listId}-${index}`} ref={selected ? selectedRow : undefined}
+                  <Button bare id={`${listId}-${index}`} ref={selected ? selectedRow : undefined}
                     type="button" role="option" tabIndex={-1} aria-selected={selected} className={MENTION_CLASS}
                     onClick={() => choose(item)}>
                     <Icon size={15} aria-hidden="true" />
                     <span>{item.name}</span>
                     {hint && <small>{hint}</small>}
-                  </button>
-                  {item.directory && <button type="button" className={MENTION_BROWSE_CLASS} tabIndex={-1}
+                  </Button>
+                  {item.directory && <IconButton bare type="button" className={MENTION_BROWSE_CLASS} tabIndex={-1}
                     aria-label={t('chat.composer.browseFolder', { name: item.name })} aria-keyshortcuts="ArrowRight"
                     onClick={() => browse(item.path + '/')}>
                     <ChevronRight size={15} aria-hidden="true" />
-                  </button>}
+                  </IconButton>}
                 </div>
               })}
             </div>

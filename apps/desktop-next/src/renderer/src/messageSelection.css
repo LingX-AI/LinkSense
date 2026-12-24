@@ -1,16 +1,3 @@
-.popover.message-selection-popup {
-  min-width: 0;
-  padding: 4px;
-  border-radius: 10px;
-}
-.popover.message-selection-popup:has(.selection-actions) {
-  width: max-content;
-  max-width: min(320px, var(--available-width, 95vw));
-}
-.popover.message-selection-popup:has(.quote-form) {
-  width: min(320px, var(--available-width, 95vw));
-  max-width: min(320px, var(--available-width, 95vw));
-}
 .selection-actions { display: flex; gap: 2px; }
 .selection-actions > button {
   display: flex;

@@ -46,12 +46,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.popover.cloud-resource-panel {
-  display: flex;
-  flex-direction: column;
-  width: min(320px, var(--available-width));
-  padding: 8px;
-}
 .cloud-resource-types {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   border-radius: 10px;
@@ -123,9 +117,6 @@
   flex: none;
 }
 
-.cloud-add-menu .popover-item {
-  width: 100%;
-}
 .cloud-add-menu .cloud-add-back {
   flex: none;
   margin-bottom: 4px;

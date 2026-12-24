@@ -14,7 +14,7 @@ import {
   type PromptTemplate,
 } from './promptLibrary'
 import './promptLibrary.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -94,10 +94,10 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
   }
 
   const newPrompt = (
-    <button type="button" className="prompt-library-button primary prompt-library-add"
+    <Button bare type="button" className="prompt-library-button primary prompt-library-add"
       disabled={full || Boolean(editing)} onClick={() => edit()}>
       <Plus size={15} aria-hidden="true" />{t('promptLibrary.newTitle')}
-    </button>
+    </Button>
   )
   const error = saveFailed ? t('promptLibrary.saveFailed')
     : editing && tooLong ? t('promptLibrary.tooLong', { title: titleLimit, content: contentLimit }) : null
@@ -142,13 +142,13 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
             </div>
             <div className="prompt-library-items">
               {matches.map(item => (
-                <button key={item.id} type="button" className="prompt-library-item"
+                <IconButton bare key={item.id} type="button" className="prompt-library-item"
                   aria-current={item.id === (editing ?? selected?.id) || undefined}
                   disabled={Boolean(editing)}
                   onClick={() => { setSelectedId(item.id); resetAction() }}>
                   <span className="prompt-library-item-title">{item.title}</span>
                   <span className="prompt-library-item-preview">{item.content.slice(0, 160)}</span>
-                </button>
+                </IconButton>
               ))}
             </div>
             {full && <p className="prompt-library-limit" role="status">{t('promptLibrary.full', { limit: promptLimit })}</p>}
@@ -179,10 +179,10 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
               {error && <p className="prompt-library-error" role="alert">{error}</p>}
               <footer className="prompt-library-footer">
                 {counter}
-                <button type="button" className="prompt-library-button" onClick={resetAction}>{t('promptLibrary.cancel')}</button>
-                <button type="submit" className="prompt-library-button primary" disabled={!canSave}>
+                <Button bare type="button" className="prompt-library-button" onClick={resetAction}>{t('promptLibrary.cancel')}</Button>
+                <Button bare type="submit" className="prompt-library-button primary" disabled={!canSave}>
                   {t(editing === 'new' ? 'promptLibrary.save' : 'promptLibrary.update')}
-                </button>
+                </Button>
               </footer>
             </form>
           ) : selected ? (
@@ -204,15 +204,15 @@ export function PromptLibraryDialog({ onInsert, onClose }: {
               {error && <p className="prompt-library-error" role="alert">{error}</p>}
               <footer className="prompt-library-footer">
                 {confirming ? <>
-                  <button type="button" className="prompt-library-button" onClick={resetAction}>{t('common.cancel')}</button>
-                  <button type="button" className="prompt-library-button danger" onClick={() => remove(selected)}>
+                  <Button bare type="button" className="prompt-library-button" onClick={resetAction}>{t('common.cancel')}</Button>
+                  <Button bare type="button" className="prompt-library-button danger" onClick={() => remove(selected)}>
                     {t('common.confirmDelete')}
-                  </button>
+                  </Button>
                 </> : <>
                   {counter}
-                  <button type="button" className="prompt-library-button primary" onClick={() => onInsert(selected.content)}>
+                  <Button bare type="button" className="prompt-library-button primary" onClick={() => onInsert(selected.content)}>
                     <ArrowDownLeft size={15} aria-hidden="true" />{t('promptLibrary.insert')}
-                  </button>
+                  </Button>
                 </>}
               </footer>
             </>

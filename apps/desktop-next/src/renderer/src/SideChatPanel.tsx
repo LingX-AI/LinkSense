@@ -24,7 +24,7 @@ import { MessageItem } from './Message'
 import { SentQuote } from './MessageSelection'
 import { focusComposerFromToolbar } from './useComposer'
 import './sideChat.css'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface SideTurn {
   id: string
@@ -269,11 +269,11 @@ export function SideChatPanel({
             duration_ms: turn.duration_ms ?? null,
           }
           const extraActions = turn.reply.trim() && turn.state !== 'running' && onBringToMain ? (
-            <button type="button" className="msg-action msg-action-wide"
+            <Button bare type="button" className="msg-action msg-action-wide"
               onClick={() => onBringToMain(turn.reply.trim())}>
               <Forward size={13} aria-hidden="true" />
               {t('conversationActions.bringToMain')}
-            </button>
+            </Button>
           ) : undefined
           return (
             <section className="side-chat-turn" key={turn.id} aria-busy={turn.state === 'running'}>
@@ -337,13 +337,13 @@ export function SideChatPanel({
             guideShortcutEnabled={pending}
           />
           <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
-            {pending ? <button type="button" className="send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
+            {pending ? <IconButton bare type="button" className="send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop" onClick={stop} aria-label={t('chat.composer.stopResponseAria')}>
               <Square size={14} aria-hidden="true" />
-            </button> : <button className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]" type="submit"
+            </IconButton> : <IconButton bare className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]" type="submit"
               disabled={preparing || (!question.trim() && attachments.length === 0)}
               aria-label={t('chat.composer.sendMessage')}>
               <ArrowUp size={16} aria-hidden="true" />
-            </button>}
+            </IconButton>}
           </div>
         </div>
       </form>

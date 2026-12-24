@@ -27,6 +27,7 @@ import { InlineEditor } from './InlineEditor'
 import { cloudAccount } from './useCloudHistory'
 import type { SettingsCategory } from './SettingsNavigation'
 import { isLinkSenseAccountSettings, type RunningMessageAction } from '../../shared/linksense'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   agents: Agent[]
@@ -224,12 +225,12 @@ export function Settings({
                         </span>
                         <div className="provider-recovery-actions">
                           {issue.actions.map(action => (
-                            <button key={action} type="button" className="settings-action"
+                            <Button bare key={action} type="button" className="settings-action"
                               disabled={action === 'retry' && (scanning || providerChangesLocked)}
                               aria-label={t('settings.localProviders.agentAction', { name: agent.name, action: t(agentRecoveryLabels[action]) })}
                               onClick={() => onRecoverAgent(agent.id, action)}>
                               {t(agentRecoveryLabels[action])}
-                            </button>
+                            </Button>
                           ))}
                         </div>
                       </div>}
@@ -243,12 +244,12 @@ export function Settings({
                         onCheckedChange={next => onEnabledChange(agent.id, next)}
                       />
                     ) : builtin ? null : (
-                      <button type="button" className="settings-action"
+                      <Button bare type="button" className="settings-action"
                         disabled={installed && scanning}
                         onClick={() => installed ? onRescan() : onOpenSetup(agent.id)}>
                         {t(installed ? 'settings.localProviders.rescan' : agent.runtime?.downloadBytes
                           ? 'runtimeSetup.download' : 'settings.localProviders.setupGuide')}
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )
@@ -259,7 +260,7 @@ export function Settings({
                   <strong>{t('settings.localProviders.rescanHeading')}</strong>
                   <span>{t('settings.localProviders.rescanDescription')}</span>
                 </div>
-                <button
+                <Button bare
                   type="button"
                   className={`settings-action settings-rescan${scanning ? ' is-loading' : ''}`}
                   disabled={scanning}
@@ -276,7 +277,7 @@ export function Settings({
                   ) : (
                     t('settings.localProviders.rescan')
                   )}
-                </button>
+                </Button>
               </div>
             </div>
           </SettingsSection>

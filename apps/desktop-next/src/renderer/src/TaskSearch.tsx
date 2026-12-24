@@ -6,7 +6,7 @@ import type { Project, Task } from '../../shared/protocol'
 import { LocationIcon } from './ExecutionModeSwitch'
 import { mergeRecentTasks } from './taskStart'
 import { useCloudHistory, type CloudHistory } from './useCloudHistory'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface SearchProps {
@@ -92,14 +92,14 @@ export function TaskSearch({ account, history, tasks, projects, navigation, onTa
           ))}
         </Combobox.List>
         {cloud.failed && <p role="alert">{t('start.loadFailed')}
-          <button type="button" onClick={() => void cloud.refresh()}>{t('cloud.list.retry')}</button>
+          <Button bare type="button" onClick={() => void cloud.refresh()}>{t('cloud.list.retry')}</Button>
         </p>}
         {cloud.loading ? <p role="status">{t('cloud.list.loading')}</p> :
           !options.length && !cloud.failed ? <p role="status">{t('cloud.list.emptySearch')}</p> :
-          more && <button type="button" className="session-more" onClick={() => {
+          more && <Button bare type="button" className="session-more" onClick={() => {
             setLimit(current => current + 20)
             if (cloud.hasMore && matches.length <= limit) void cloud.refresh(true)
-          }}>{t('workspace.more')}</button>}
+          }}>{t('workspace.more')}</Button>}
       </Combobox.Root>
       </DialogContent>
     </Dialog>

@@ -143,7 +143,7 @@ export function SessionHistoryDialog({
         />
         <div className="session-history-filters" role="group" aria-label={t('sessionHistory.sourceFilter')}>
           {(['all', 'codex', 'claude'] as const).map(option => (
-            <button
+            <Button bare
               key={option}
               type="button"
               className={`session-history-filter${source === option ? ' is-active' : ''}`}
@@ -152,7 +152,7 @@ export function SessionHistoryDialog({
             >
               {option === 'all' ? t('sessionHistory.all') : sourceLabel(option)}
               <span>{filteredCounts[option]}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </div>

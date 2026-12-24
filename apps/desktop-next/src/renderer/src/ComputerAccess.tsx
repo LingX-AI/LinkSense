@@ -10,12 +10,12 @@ function GuideAction({ access, permission }: { access: ComputerAccess; permissio
   const active = access.guiding === permission
   const label = t(active ? 'settings.computer.stopGuide' : 'settings.computer.grant')
   return (
-    <button type="button" className="settings-action computer-guide-action"
+    <IconButton bare type="button" className="settings-action computer-guide-action"
       aria-label={`${t(`settings.computer.${permission}`)} · ${label}`}
       disabled={!active && (access.checking || !!access.guiding)}
       onClick={() => active ? access.stop() : void access.guide(permission)}>
       {label}
-    </button>
+    </IconButton>
   )
 }
 

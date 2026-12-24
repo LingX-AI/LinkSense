@@ -14,6 +14,7 @@ import {
   formatDate,
 } from './format'
 import { LibraryBigIcon } from 'lucide-react'
+import { Button, IconButton } from '@/components/ui/button'
 
 interface Props {
   onOpenSettings: () => void
@@ -148,7 +149,7 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
                   ['shared', t('knowledge.scopeShared')],
                 ] as const
               ).map(([value, label]) => (
-                <button
+                <IconButton bare
                   type="button"
                   key={value}
                   aria-pressed={scope === value}
@@ -156,7 +157,7 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
                   onClick={() => setScope(value)}
                 >
                   {label}
-                </button>
+                </IconButton>
               ))}
             </div>
             <ResourceSearch
@@ -178,7 +179,7 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
                 ['all', t('common.all')],
               ] as const
             ).map(([value, label]) => (
-              <button
+              <IconButton bare
                 type="button"
                 key={value}
                 className={lifecycle === value ? 'is-active' : ''}
@@ -186,7 +187,7 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
                 onClick={() => setLifecycle(value)}
               >
                 {label}
-              </button>
+              </IconButton>
             ))}
           </div>
         </>
@@ -196,12 +197,12 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
         {cloudScope && searchFailed && (
           <div className="settings-inline-error" role="alert">
             {t('cloud.resources.failed')}
-            <button type="button" className="settings-action" onClick={() => {
+            <Button bare type="button" className="settings-action" onClick={() => {
               setSearchFailed(false)
               setRetry(value => value + 1)
             }}>
               {t('cloud.list.retry')}
-            </button>
+            </Button>
           </div>
         )}
         {error && (
@@ -259,65 +260,65 @@ export function KnowledgePage({ onOpenSettings, onUseInCloud }: Props) {
             </ResourceSummary>
             {confirming === base.id ? (
               <div className="resource-actions">
-                <button
+                <Button bare
                   type="button"
                   className="settings-action capability-danger"
                   disabled={busy === base.id}
                   onClick={() => void remove(base)}
                 >
                   {t('common.confirmDelete')}
-                </button>
-                <button
+                </Button>
+                <Button bare
                   type="button"
                   className="settings-action"
                   onClick={() => setConfirming(null)}
                 >
                   {t('common.cancel')}
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="resource-actions">
                 {onUseInCloud && cloudScope && searchAccount === cloudScope &&
                   !searchFailed && !error && !cloudKnowledge(base).unavailable && (
-                    <button
+                    <Button bare
                       type="button"
                       className="settings-action"
                       disabled={loading || busy === base.id}
                       onClick={() => onUseInCloud(cloudKnowledge(base))}
                     >
                       {t('resourceActions.useInCloud')}
-                    </button>
+                    </Button>
                   )}
                 {base.lifecycle_status === 'archived' &&
                   base.permissions.restore && (
-                    <button
+                    <Button bare
                       type="button"
                       className="settings-action"
                       disabled={busy === base.id}
                       onClick={() => void restore(base)}
                     >
                       {t('common.restore')}
-                    </button>
+                    </Button>
                   )}
                 {base.lifecycle_status === 'active' && base.permissions.archive && (
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action"
                     disabled={busy === base.id}
                     onClick={() => void archive(base)}
                   >
                     {t('common.archive')}
-                  </button>
+                  </Button>
                 )}
                 {base.permissions.delete && (
-                  <button
+                  <Button bare
                     type="button"
                     className="settings-action capability-danger"
                     disabled={busy === base.id}
                     onClick={() => setConfirming(base.id)}
                   >
                     {t('common.delete')}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}

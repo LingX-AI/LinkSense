@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RunningMessageAction } from '../../shared/linksense'
 import { Menu } from './Menu'
-import { IconButton } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 export function RunningMessageMenu({ disabled, canSteer, onSend }: {
   disabled: boolean
@@ -15,6 +15,7 @@ export function RunningMessageMenu({ disabled, canSteer, onSend }: {
     className="running-message-menu"
     plain
     align="end"
+    popoverClassName="w-[min(256px,var(--available-width,95vw))] [&_.popover-item-label]:whitespace-normal"
     triggerClassName="running-message-trigger"
     trigger={<ChevronDown size={14} aria-hidden="true" />}
     disabled={disabled}
@@ -78,12 +79,12 @@ export function QueuedMessages({ items, disabled, onRecall, onStart }: {
 
   return (
     <section className="queued-messages" aria-label={t('runningMessages.pending')}>
-      {items.length > 1 ? <button type="button" className="queued-messages-heading queued-message-toggle"
+      {items.length > 1 ? <Button bare type="button" className="queued-messages-heading queued-message-toggle"
         aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
         onClick={() => setExpanded(value => !value)}>
         <ChevronDown size={14} aria-hidden="true" />
         {t('runningMessages.pending')} <span className="queued-message-meta">{items.length}</span>
-      </button> : <div className="queued-messages-heading">{t('runningMessages.pending')}</div>}
+      </Button> : <div className="queued-messages-heading">{t('runningMessages.pending')}</div>}
       {(items.length === 1 || expanded) && <ol id={listId}>
         {items.map((item, index) => {
           const previewId = `${listId}-${item.id}`

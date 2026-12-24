@@ -2,6 +2,10 @@ import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
 import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 
+/** Shared popover surface atoms (elevated panel with border, shadow and scrollbars). */
+export const POPOVER_SURFACE_CLASS =
+  'min-w-[min(196px,var(--available-width,95vw))] max-w-[min(320px,var(--available-width,95vw))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))] overflow-y-auto overscroll-contain rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-thumb]:border-2'
+
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
 }
@@ -44,13 +48,13 @@ function PopoverContent({
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary}
         collisionAvoidance={collisionAvoidance}
-        className={cn('menu-position isolate z-[140]', positionerClassName)}
+        className={cn('isolate z-[140] [-webkit-app-region:no-drag]', positionerClassName)}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           data-browser-occluder=""
           className={cn(
-            !bare && 'popover z-50 flex w-[min(320px,var(--available-width))] max-h-[min(var(--popup-max-height),var(--available-height,100vh))] flex-col overflow-y-auto overscroll-contain rounded-[14px] border border-edge bg-elevated p-[5px] text-[13px] text-ink shadow-[var(--shadow)] outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+            !bare && cn(POPOVER_SURFACE_CLASS, 'z-50 flex w-[min(320px,var(--available-width))] flex-col duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0'),
             className,
           )}
           {...props}

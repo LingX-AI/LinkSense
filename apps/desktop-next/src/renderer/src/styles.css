@@ -327,22 +327,6 @@ body.sidebar-resize-active * {
 .projectless-task .nav-item {
   padding-left: 10px;
 }
-/* This is also a generic .menu. Keep the compound selector so the later menu base rule
-   cannot put row actions back into flex layout and push them outside the sidebar. */
-.menu.nav-actions {
-  position: absolute;
-  z-index: 3;
-  top: 50%;
-  right: 4px;
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: opacity 0.12s ease;
-}
-.nav-row:hover .nav-actions,
-.nav-row:focus-within .nav-actions,
-.nav-row:has(.nav-more.pill-open) .nav-actions {
-  opacity: 1;
-}
 .nav-working-spinner {
   width: 10px;
   height: 10px;
@@ -360,10 +344,6 @@ body.sidebar-resize-active * {
     transform: rotate(360deg);
   }
 }
-.popover[data-trigger="nav-actions"] {
-  min-width: 148px;
-}
-
 .project-tasks-shell {
   display: grid;
   grid-template-rows: 1fr;
@@ -400,16 +380,6 @@ body.sidebar-resize-active * {
   font-size: 13px;
   color: var(--text-tertiary);
   line-height: 1.45;
-}
-
-.popover-item.is-danger {
-  color: var(--danger);
-}
-.popover-item.is-danger .popover-item-icon {
-  color: currentColor;
-}
-.popover-item.is-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .editor-close:hover:not(:disabled) {
@@ -633,7 +603,7 @@ body.sidebar-resize-active * {
 /* The row menu is the highest-priority occupant of the right-hand slot: it
    appears in place of any status indicator while hovered, focused or open. */
 .nav-task-row:has(.nav-actions):is(:hover, :focus-within) > :is(.nav-attention, .nav-working, .nav-unread),
-.nav-task-row:has(.nav-actions):has(.nav-more.pill-open) > :is(.nav-attention, .nav-working, .nav-unread) {
+.nav-task-row:has(.nav-actions):has(.nav-more[data-popup-open]) > :is(.nav-attention, .nav-working, .nav-unread) {
   opacity: 0;
 }
 :is(.task-search, .settings-search) {
@@ -679,22 +649,6 @@ body.sidebar-resize-active * {
 :is(.task-search, .settings-search):focus-within kbd {
   transform: translateY(1px);
 }
-.menu.task-location-picker {
-  flex: none;
-}
-.task-location-picker > .pill,
-.task-agent-picker > .pill,
-.project-picker > .pill {
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-.popover[data-trigger="task-location-picker"] {
-  width: min(280px, var(--available-width));
-}
-.popover[data-trigger="task-location-picker"] .popover-item {
-  min-height: 48px;
-}
-
 /* Settings */
 
 
@@ -2909,21 +2863,6 @@ body.workbench-resize-active * {
 }
 .dev-server-open { color: var(--text); }
 .dev-server-stop { color: var(--danger); }
-.dev-server-more {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text-secondary);
-  background: var(--bg-bubble);
-  place-items: center;
-}
-.dev-server-more:hover,
-.dev-server-more:focus-visible,
-.dev-server-more.pill-open { color: var(--text); background: var(--bg-hover); }
-.dev-server-more .pill-chevron { display: none; }
 .dev-server-logs {
   max-height: min(280px, 35vh);
   overflow: auto;
@@ -3045,12 +2984,8 @@ body.workbench-resize-active * {
   border-radius: 18px;
   box-shadow: 0 20px 54px -24px rgb(31 73 176 / 22%), 0 2px 6px rgb(30 66 140 / 4%);
 }
-.composer-group:first-child,
-.composer-group > .menu:not(.permission-menu, .model-picker) {
+.composer-group:first-child {
   flex-shrink: 0;
-}
-.permission-menu .pill {
-  max-width: min(172px, 31cqi);
 }
 .composer-location .project-picker {
   max-width: min(280px, 52cqi);
@@ -3072,45 +3007,6 @@ body.workbench-resize-active * {
     transform: scale(0.82);
   }
 }
-
-/* Pills and menus */
-
-.menu {
-  position: relative;
-  min-width: 0;
-}
-:is(.composer-area, .cloud-composer-area) .pill {
-  padding-inline: 10px;
-  border-radius: 999px;
-}
-[data-popup-open] > .pill-chevron { transform: rotate(180deg); }
-
-.menu-position {
-  z-index: 140;
-  -webkit-app-region: no-drag;
-}
-.popover,
-.composer-command-panel {
-  max-height: min(var(--popup-max-height), var(--available-height, 100vh));
-}
-.composer-command-panel > .popover {
-  min-width: 0;
-  max-width: none;
-}
-.popover {
-  min-width: min(196px, var(--available-width, 95vw));
-  max-width: min(320px, var(--available-width, 95vw));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg-elevated);
-  color: var(--text);
-  box-shadow: var(--shadow);
-  font-size: 13px;
-}
-.popover:focus { outline: none; }
 
 
 
@@ -3313,44 +3209,8 @@ body.workbench-resize-active * {
 
 
 
-/* Mode pill colours come from the kind the agent tags the mode with */
-
-.pill-warn,
-.pill-warn:hover:not(:disabled),
-.pill-warn.pill-open {
-  color: var(--warn);
-}
-.pill-warn > .pill-chevron {
-  color: inherit;
-}
-.pill-accent {
-  color: var(--blue);
-}
-
-/* Model + effort picker */
-
-.pill-model:is([data-popup-open], :hover:not(:disabled)) {
-  background: var(--bg-selected);
-  border-color: transparent;
-}
-.pill-model[data-popup-open] .mp-level { color: var(--accent); background: var(--bg-elevated); }
-.popover.mp .project-search:hover {
-  border-color: color-mix(in srgb, var(--text-tertiary) 45%, var(--desktop-group-edge));
-}
-.popover.mp .project-search:focus-within {
-  border-color: color-mix(in srgb, var(--brand) 62%, var(--desktop-group-edge));
-  background: var(--bg-elevated);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 14%, transparent);
-}
-.mp .popover-item[aria-pressed='true'],
-.mp-effort-trigger[data-popup-open],
-.mp-effort-menu .popover-item[aria-checked='true'] { background: var(--bg-selected); }
-@media (prefers-reduced-motion: no-preference) {
-  .pill-model, .mp-level { transition: background-color 140ms var(--spring-fade), color 140ms var(--spring-fade); }
-}
 
 
-.context-usage-trigger[data-popup-open] { background: var(--bg-hover); }
 .context-usage-bar rect[data-category="input"],
 .context-usage-dot[data-category="input"] { --context-color: #5b8def; }
 .context-usage-bar rect[data-category="cached"],
@@ -3405,27 +3265,16 @@ body.workbench-resize-active * {
 
 /* Dense surfaces use the same material with a smaller hit area. */
 
-.popover::-webkit-scrollbar,
 .tool-command::-webkit-scrollbar,
 .tool-output::-webkit-scrollbar,
 .md pre::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-.popover::-webkit-scrollbar-thumb,
 .tool-output::-webkit-scrollbar-thumb,
 .md pre::-webkit-scrollbar-thumb {
   border-width: 2px;
 }
-.popover-inline .popover-item-body {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 8px;
-}
-.popover-inline .popover-item-desc {
-  font-size: var(--desktop-ui-size);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3551,13 +3400,13 @@ body.workbench-resize-active * {
   [data-slot="switch"], :is(.task-search, .settings-search) {
     transition: color 180ms var(--spring-fade), background-color 180ms var(--spring-fade);
   }
-  .settings-theme-choice, .task-welcome-actions button, .task-location-picker .pill,
+  .settings-theme-choice, .task-welcome-actions button, .task-location-picker [data-slot=dropdown-menu-trigger],
   .send, .cloud-send, .settings-action, .workbench-open, .cloud-resource-trigger {
     transition: scale 230ms var(--spring-fade), background-color 180ms var(--spring-fade),
       color 180ms var(--spring-fade), box-shadow 180ms var(--spring-fade);
   }
   .task-welcome-actions button:hover { scale: 1.024; }
-  .task-welcome-actions button:active, .task-location-picker .pill:active, .settings-theme-choice:active,
+  .task-welcome-actions button:active, .task-location-picker [data-slot=dropdown-menu-trigger]:active, .settings-theme-choice:active,
   .nav-item.new-task-button:active, .settings-action:active:not(:disabled), .workbench-open:active,
   .cloud-resource-trigger:active:not(:disabled), .cloud-send:active:not(:disabled), .send:active:not(:disabled) {
     scale: 0.96;

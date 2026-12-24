@@ -35,7 +35,7 @@ function TooltipContent({
         side={side}
         sideOffset={sideOffset}
         collisionPadding={8}
-        className="menu-position"
+        className="z-[140] [-webkit-app-region:no-drag]"
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"

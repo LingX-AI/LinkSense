@@ -5,6 +5,7 @@ import { localRuntimeCdn, localRuntimeVersions, type RuntimeFailure } from '../.
 import type { Agent } from '../../shared/protocol'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Progress, ProgressIndicator, ProgressTrack } from '@/components/ui/progress'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   agent: Agent
@@ -91,14 +92,14 @@ export function RuntimeSetup({ agent, onClose, onGuide, onReady }: Props) {
       </>}
       {failure && <p role="alert">{t(`runtimeSetup.${failure}`)}</p>}
       <footer>
-        {!busy && <button type="button" className="runtime-link" onClick={onGuide}>
+        {!busy && <Button bare type="button" className="runtime-link" onClick={onGuide}>
           {t('settings.localProviders.setupGuide')} <ExternalLink size={12} aria-hidden="true" />
-        </button>}
-        <button type="button" className="settings-action" disabled={busy && (!canDownload || cancelling)}
-          onClick={cancel}>{t('common.cancel')}</button>
-        {!busy && runtime?.source !== 'missing-bash' && <button type="button" className="settings-action settings-primary" onClick={() => void proceed()}>
+        </Button>}
+        <Button bare type="button" className="settings-action" disabled={busy && (!canDownload || cancelling)}
+          onClick={cancel}>{t('common.cancel')}</Button>
+        {!busy && runtime?.source !== 'missing-bash' && <Button bare type="button" className="settings-action settings-primary" onClick={() => void proceed()}>
           {t(available ? 'common.enable' : canDownload ? 'runtimeSetup.download' : 'settings.localProviders.rescan')}
-        </button>}
+        </Button>}
       </footer>
       </DialogContent>
     </Dialog>

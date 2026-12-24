@@ -27,6 +27,7 @@ import {
   useComposerAttachments,
 } from './ComposerInput'
 import { Menu, PILL_CLASS, PILL_LABEL_CLASS, type MenuEntry } from './Menu'
+import { cn } from '@/lib/utils'
 import { ModelPicker } from './ModelPicker'
 import { blocksImageInput, selectableEfforts } from './modelPresentation'
 import { agentConnectionIssue, agentRecoveryLabels, type AgentRecoveryAction } from './localAgentPresentation'
@@ -64,6 +65,7 @@ import {
 } from './useComposer'
 import { QueuedMessages, RunningMessageMenu } from './RunningMessages'
 import './composerFeedback.css'
+import { Button } from '@/components/ui/button'
 
 type SelectOption = Extract<AgentConfigOption, { type: 'select' }>
 
@@ -73,7 +75,7 @@ function highAccess(kind: string | undefined) {
 }
 
 function modeIcon(kind: string | undefined, size = 15) {
-  if (highAccess(kind)) return <IconWarning size={size} className="pill-warn" />
+  if (highAccess(kind)) return <IconWarning size={size} className="text-warn" />
   switch (kind) {
     case 'read-only':
       return <Eye size={size} />
@@ -586,15 +588,15 @@ export function Composer({
             role={connectionIssue || missingModel ? 'alert' : 'status'}
           >
             {hint}
-            {noAgent && <button className="runtime-link" type="button" onClick={onManageAgents}>
+            {noAgent && <Button bare className="runtime-link" type="button" onClick={onManageAgents}>
               {t('start.manageAgents')}
-            </button>}
+            </Button>}
             {agent && hintActions.map(action => (
-              <button key={action} className="runtime-link" type="button"
+              <Button bare key={action} className="runtime-link" type="button"
                 disabled={action === 'retry' && (configuring || submitting || streaming || cancelling)}
                 onClick={() => onRecoverAgent(agent, action)}>
                 {t(agentRecoveryLabels[action])}
-              </button>
+              </Button>
             ))}
           </p>
         )}
@@ -640,7 +642,7 @@ export function Composer({
           />
           <div className="composer-group flex items-center gap-0.5 min-w-0 ml-auto">
             {streaming && (
-              <button
+              <Button bare
                 type="button"
                 className={`send flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85] stop${cancelling ? ' is-cancelling' : ''}`}
                 onClick={onCancel}
@@ -655,10 +657,10 @@ export function Composer({
               >
                 {cancelling ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                   : <IconStop size={13} fill="currentColor" />}
-              </button>
+              </Button>
             )}
             {(!streaming || hasContent) && (
-              <button
+              <Button bare
                 type="button"
                 className="send disabled:bg-edge disabled:text-subtle flex-none w-[30px] h-[30px] ml-[3px] rounded-full inline-flex items-center justify-center bg-accent text-accent-fg transition-[opacity,transform,background-color] duration-[120ms] enabled:hover:opacity-[0.85]"
                 disabled={!canSend}
@@ -669,7 +671,7 @@ export function Composer({
                 {submitting ? <span className="cloud-spinner inline-block w-[13px] h-[13px] border-2 border-[color-mix(in_srgb,currentColor_24%,transparent)] border-t-current rounded-full" aria-hidden="true" />
                   : delivery === 'queue' ? <ListPlus size={16} />
                     : delivery === 'steer' ? <CornerUpRight size={16} /> : <IconArrowUp size={18} />}
-              </button>
+              </Button>
             )}
             {streaming && hasContent && <RunningMessageMenu
               disabled={!canSend} canSteer={steerAvailable} onSend={submit}
@@ -717,10 +719,16 @@ export function Composer({
         />
         {modeOpt && (
           <Menu
-            className="permission-menu"
+            className="permission-menu flex-[0_1_auto]"
             align="end"
             ariaKeyShortcuts="Meta+Shift+M Control+Shift+M"
-            triggerClassName={`${PILL_CLASS}${highAccess(modeKind) ? ' pill-warn' : ''}`}
+            triggerClassName={cn(
+              PILL_CLASS,
+              'px-[5px] max-w-[min(172px,31cqi)]',
+              '[@container_composer-area_(max-width:700px)]:w-6 [@container_composer-area_(max-width:700px)]:gap-0 [@container_composer-area_(max-width:700px)]:px-0 [@container_composer-area_(max-width:700px)]:justify-center',
+              '[@container_composer-area_(max-width:700px)]:[&_.pill-label]:hidden [@container_composer-area_(max-width:700px)]:[&_.pill-chevron]:hidden',
+              highAccess(modeKind) && 'text-warn hover:not-disabled:text-warn data-[popup-open]:text-warn [&_.pill-chevron]:text-current',
+            )}
             trigger={<>{modeIcon(modeKind)}<span className={PILL_LABEL_CLASS}>{modeName}</span></>}
             entries={selectEntries(modeOpt, true)}
             disabled={configuring || submitting || cancelling}
@@ -731,7 +739,7 @@ export function Composer({
           <Menu
             align="end"
             plain
-            triggerClassName="composer-more w-[30px] h-[30px] inline-flex items-center justify-center rounded-full text-subtle enabled:hover:text-ink enabled:hover:bg-hover [&.pill-open]:text-ink [&.pill-open]:bg-hover disabled:opacity-45"
+            triggerClassName="composer-more w-6 h-6 inline-flex items-center justify-center rounded-full text-subtle enabled:hover:text-ink enabled:hover:bg-hover data-[popup-open]:text-ink data-[popup-open]:bg-hover disabled:opacity-45"
             trigger={<IconMore size={16} />}
             entries={restEntries}
             disabled={configuring || streaming || submitting}
