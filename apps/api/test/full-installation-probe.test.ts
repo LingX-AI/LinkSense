@@ -137,11 +137,14 @@ function probeClient(projectedText: string) {
         task_status: "started" as const,
       }
     }),
-    waitForSuccess: vi.fn(async () => ({
-      task_id: "conversion-probe",
-      task_type: "convert" as const,
-      task_status: "success" as const,
-    })),
+    waitForSuccess: vi.fn(async (input: Parameters<DoclingServeClient["waitForSuccess"]>[0]) => {
+      expect(input.deadlineEpochMs).toBeGreaterThan(Date.now())
+      return {
+        task_id: "conversion-probe",
+        task_type: "convert" as const,
+        task_status: "success" as const,
+      }
+    }),
     getConversionResult: vi.fn(async () => ({
       kind: "direct" as const,
       result: {

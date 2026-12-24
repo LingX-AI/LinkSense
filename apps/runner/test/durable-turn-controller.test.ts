@@ -332,8 +332,8 @@ const statusEvent = "conversation.status.changed";
 it("converges an active turn when its durable session lease is revoked even if stream and drive hang", async () => {
   const readStream = vi.fn(async () => ({
     fullStream: {
-      async *[Symbol.asyncIterator]() {
-        await new Promise<never>(() => undefined);
+      [Symbol.asyncIterator]() {
+        return { next: () => new Promise<never>(() => undefined) };
       },
     },
     text: Promise.resolve(""),
@@ -421,11 +421,14 @@ it("serializes natural completion and revocation convergence into a single proje
 it("unblocks a hanging drive promise after revocation cancellation without reporting a stream error", async () => {
   const readStream = vi.fn(async (_id: string, _start: unknown, signal?: AbortSignal) => ({
     fullStream: {
-      async *[Symbol.asyncIterator]() {
-        await new Promise<void>((resolve) => {
-          if (signal?.aborted) return resolve();
-          signal?.addEventListener("abort", () => resolve(), { once: true });
-        });
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<never>>((resolve) => {
+            const finish = () => resolve({ done: true, value: undefined });
+            if (signal?.aborted) return finish();
+            signal?.addEventListener("abort", finish, { once: true });
+          }),
+        };
       },
     },
     text: Promise.resolve(""),
@@ -462,8 +465,8 @@ it("unblocks a hanging drive promise after revocation cancellation without repor
 it("reconciles binding phase through recovery when lease revocation prevents advanceBinding", async () => {
   const readStream = vi.fn(async () => ({
     fullStream: {
-      async *[Symbol.asyncIterator]() {
-        await new Promise<never>(() => undefined);
+      [Symbol.asyncIterator]() {
+        return { next: () => new Promise<never>(() => undefined) };
       },
     },
     text: Promise.resolve(""),

@@ -313,22 +313,23 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
     Object.assign(scheduler as unknown as Record<string, unknown>, {
       requiredQueue: () => ({ add: queueAdd, getJob: vi.fn(async () => null) }),
     })
+    type QueueStage = KnowledgeProcessingJob["startStage"]
     const run = (
       attemptsMade: number,
       attemptsStarted: number,
-      stage: KnowledgeProcessingJob["startStage"] = "indexing",
+      stage: QueueStage = "indexing",
       overrides: Partial<KnowledgeProcessingJob> = {},
     ) => {
       const queueJob = {
         data: job(overrides),
         attemptsMade,
         attemptsStarted,
-      } as unknown as Job<KnowledgeProcessingJob, void, typeof stage>
+      } as unknown as Job<KnowledgeProcessingJob, void, QueueStage>
       return (
         scheduler as unknown as {
           processQueueJob: (
-            stage: typeof stage,
-            job: Job<KnowledgeProcessingJob, void, typeof stage>,
+            stage: QueueStage,
+            job: Job<KnowledgeProcessingJob, void, QueueStage>,
             lane: "normal",
           ) => Promise<void>
         }
@@ -446,11 +447,11 @@ describe("KnowledgeProcessingScheduler processQueueJob terminal/retry consistenc
   })
 
   it("does not enqueue the next stage when its controller was aborted during a stage that returns cleanly", async () => {
-    let activeScheduler: KnowledgeProcessingScheduler | undefined
+    const schedulerRef: { current?: KnowledgeProcessingScheduler } = {}
     const { scheduler, run, queueAdd } = harness(async () => {
-      await activeScheduler!.cancelJob(job())
+      await schedulerRef.current!.cancelJob(job())
     })
-    activeScheduler = scheduler
+    schedulerRef.current = scheduler
     await expect(run(0, 1, "parsing")).rejects.toBeInstanceOf(UnrecoverableError)
     expect(queueAdd).not.toHaveBeenCalled()
   })
@@ -474,12 +475,13 @@ describe("KnowledgePipelineProcessor lock-loss signal propagation", () => {
       elasticsearch: {} as never,
       indexingExecutor: {} as never,
       documentLock: {
-        runExclusive: vi.fn(
-          async (
-            _documentId: string,
-            operation: (signal: AbortSignal) => Promise<unknown>,
-          ) => operation(lostSignal),
-        ),
+        async runExclusive<T>(
+          _documentId: string,
+          operation: (signal: AbortSignal) => Promise<T>,
+        ): Promise<T> {
+          return operation(lostSignal);
+        },
+        close: vi.fn(async () => undefined),
       },
       imageUnderstandingClient: {} as never,
       imageUnderstandingSettings: {} as never,
