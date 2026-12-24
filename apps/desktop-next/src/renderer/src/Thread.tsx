@@ -44,6 +44,8 @@ import { adjacentUserMessageIndex } from './threadNavigation'
 import { installAssistantProseCopy } from './proseClipboard'
 import './threadWindow.css'
 import { Button, IconButton } from '@/components/ui/button'
+import { AnimatePresence, motion } from 'motion/react'
+import { cardEnterVariants, floatingControlVariants, messageEnterVariants } from './lib/motion'
 
 const ThreadMessage = memo(MessageItem)
 
@@ -195,6 +197,9 @@ export function Thread({
   const navTimer = useRef<number | null>(null)
   const [pages, setPages] = useState(() => new Set(savedScrollTop ? [savedScrollTop.firstId, savedScrollTop.id] : []))
   const scrollFrame = useRef<number | null>(null)
+  const readingPosition = useRef<ThreadPosition | undefined>(undefined)
+  const [enteringId, setEnteringId] = useState<string | null>(null)
+  const animatedIds = useRef(new Set<string>())
 
   const { rows } = useMemo(() => {
     const requested = editingMessage ? new Set(pages).add(editingMessage.id) : pages
@@ -244,8 +249,18 @@ export function Thread({
     restoreTimer.current = undefined
   }, [])
 
+  const releaseFollow = useCallback(() => {
+    releaseAnchor()
+    readingPosition.current = undefined
+    if (!stick.current) return
+    stick.current = false
+    const el = ref.current
+    if (el) setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80)
+  }, [releaseAnchor])
+
   function reveal(id: string, position: ThreadPosition) {
     releaseAnchor()
+    readingPosition.current = undefined
     stick.current = false
     pending.current = position
     setPages(previous => new Set(previous).add(id).add(position.id))
@@ -270,6 +285,7 @@ export function Thread({
     stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
     setShowJump(!stick.current)
     const position = !stick.current || userScroll ? readPosition(scroller) : undefined
+    readingPosition.current = !stick.current ? position : undefined
     if (position) {
       const index = messages.findIndex(message => message.id === position.id)
       if (index >= 0) setVisibleIndex(current => current === index ? current : index)
@@ -308,7 +324,16 @@ export function Thread({
         releaseAnchor()
         stick.current = true
       }
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) {
+        el.scrollTop = el.scrollHeight
+      } else {
+        const reading = readingPosition.current
+        const readingNode = reading && nodes.current.get(reading.id)
+        if (reading && readingNode) {
+          const delta = readingNode.getBoundingClientRect().top - el.getBoundingClientRect().top - reading.offset
+          if (Math.abs(delta) >= 0.5) el.scrollTop += delta
+        }
+      }
     }
     measure(el)
   })
@@ -325,10 +350,25 @@ export function Thread({
   // The observer below handles height changes. Don't force a layout for each token.
   const count = messages.length
   const tailId = messages.at(-1)?.id
-  const newTurn = messages.at(-1)?.role === 'assistant' && messages.at(-2)?.role === 'user'
+  const tailRole = messages.at(-1)?.role
+  const newTurn = tailRole === 'assistant' && messages.at(-2)?.role === 'user'
   useLayoutEffect(() => {
     if (!visible || !count) return
     const added = count > previousCount.current
+    let anchored = false
+    if (positioned.current && added && tailRole === 'user' && tailId) {
+      animatedIds.current.add(tailId)
+      setEnteringId(tailId)
+      if (!stick.current) {
+        // A new prompt sent while reading earlier history becomes the new turn anchor.
+        const first = rows[0] ? messages[rows[0].index] : undefined
+        if (first) {
+          reveal(tailId, { firstId: first.id, id: tailId, offset: 56 })
+          setShowJump(true)
+          anchored = true
+        }
+      }
+    }
     if (positioned.current && added && newTurn && stick.current) {
       releaseAnchor()
       stick.current = true
@@ -336,8 +376,9 @@ export function Thread({
     positioned.current = true
     previousCount.current = count
     if (stick.current) setVisibleIndex(count - 1)
-    place()
-  }, [count, tailId, newTurn, waiting, pages, visible, releaseAnchor])
+    // Wait for the render that mounts the newly revealed turn before placing it.
+    if (!anchored) place()
+  }, [count, tailId, tailRole, newTurn, waiting, pages, visible, releaseAnchor])
 
   useEffect(() => {
     if (keyboardNavigation) return
@@ -382,6 +423,7 @@ export function Thread({
     const el = ref.current
     if (!el) return
     releaseAnchor()
+    readingPosition.current = undefined
     stick.current = true
     el.scrollTop = el.scrollHeight
     onRememberScroll?.(null)
@@ -390,6 +432,7 @@ export function Thread({
   const previousUserIndex = adjacentUserMessageIndex(messages, visibleIndex, -1)
   const nextUserIndex = adjacentUserMessageIndex(messages, visibleIndex, 1)
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id
+  const threadBusy = messages.some((message) => message.status === 'streaming') || compacting
 
   return (
     <div className="thread-shell flex-1 min-h-0 relative">
@@ -398,11 +441,13 @@ export function Thread({
         className={messages.length ? 'thread h-full overflow-y-auto overflow-x-hidden [container-type:inline-size] select-text overscroll-contain' : 'thread thread-empty h-full overflow-y-auto overflow-x-hidden [container-type:inline-size] select-text overscroll-contain flex items-center justify-center'}
         ref={ref}
         tabIndex={messages.length ? 0 : undefined}
-        aria-busy={messages.some((message) => message.status === 'streaming') || compacting}
-        onWheel={releaseAnchor}
-        onTouchStart={releaseAnchor}
-        onPointerDown={releaseAnchor}
-        onKeyDown={releaseAnchor}
+        role={messages.length ? 'region' : undefined}
+        aria-label={messages.length ? t('chat.thread.messagesLabel') : undefined}
+        aria-busy={threadBusy}
+        onWheel={releaseFollow}
+        onTouchStart={releaseFollow}
+        onPointerDown={releaseFollow}
+        onKeyDown={releaseFollow}
         onScroll={event => {
           if (scrollFrame.current !== null) return
           const scroller = event.currentTarget
@@ -415,7 +460,13 @@ export function Thread({
         {messages.length === 0 && !footerContent && !goal ? (
           empty
         ) : (
-          <div className="thread-inner max-w-[var(--column)] mx-auto px-[var(--workspace-gutter)] pt-4 pb-[18px] flex flex-col gap-3.5" ref={innerRef}>
+          <div
+            className="thread-inner max-w-[var(--column)] mx-auto px-[var(--workspace-gutter)] pt-4 pb-[18px] flex flex-col gap-3.5"
+            ref={innerRef}
+            role={messages.length ? 'log' : undefined}
+            aria-relevant={messages.length ? 'additions' : undefined}
+            aria-busy={threadBusy}
+          >
             {rows.map(({ index, gap }) => {
               const m = messages[index]
               return (
@@ -442,30 +493,61 @@ export function Thread({
                   {compacting && compactingBeforeMessage === m.id && (
                     <CompactionActivity active label={t('commands.compactPending')} />
                   )}
-                  <div
-                    className="thread-message min-w-0 px-1.5 -mx-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_120px]"
-                    data-message-id={m.id}
-                    data-thread-latest={index === messages.length - 1 ? '' : undefined}
-                    ref={rememberNode}
-                  >
-                    <ThreadMessage
-                      message={m}
-                      outputTokens={outputTokensByMessage?.get(m.id)}
-                      projectPath={projectPath}
-                      busy={busy}
-                      hideChanges={activeCloudTurnId != null && m.cloudTurnId === activeCloudTurnId}
-                      latest={index === messages.length - 1}
-                      editing={editingMessage?.id === m.id}
-                      waiting={waiting && m.status === 'streaming'}
-                      hideMessageActions={hideMessageActions}
-                      cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
-                      reviewScope={reviewScope}
-                      hiddenDevServerIds={backgroundDevServerIds}
-                      onAddReview={onAddReview}
-                      revealActions={keyboardNavigation}
-                      {...actions}
-                    />
-                  </div>
+                  {animatedIds.current.has(m.id) ? (
+                    <motion.div
+                      className="thread-message min-w-0 px-1.5 -mx-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_120px]"
+                      data-message-id={m.id}
+                      data-thread-latest={index === messages.length - 1 ? '' : undefined}
+                      ref={rememberNode}
+                      variants={messageEnterVariants}
+                      initial={enteringId === m.id ? 'initial' : false}
+                      animate="animate"
+                      onAnimationComplete={() => setEnteringId(current => current === m.id ? null : current)}
+                    >
+                      <ThreadMessage
+                        message={m}
+                        outputTokens={outputTokensByMessage?.get(m.id)}
+                        projectPath={projectPath}
+                        busy={busy}
+                        hideChanges={activeCloudTurnId != null && m.cloudTurnId === activeCloudTurnId}
+                        latest={index === messages.length - 1}
+                        editing={editingMessage?.id === m.id}
+                        waiting={waiting && m.status === 'streaming'}
+                        hideMessageActions={hideMessageActions}
+                        cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
+                        reviewScope={reviewScope}
+                        hiddenDevServerIds={backgroundDevServerIds}
+                        onAddReview={onAddReview}
+                        revealActions={keyboardNavigation}
+                        {...actions}
+                      />
+                    </motion.div>
+                  ) : (
+                    <div
+                      className="thread-message min-w-0 px-1.5 -mx-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_120px]"
+                      data-message-id={m.id}
+                      data-thread-latest={index === messages.length - 1 ? '' : undefined}
+                      ref={rememberNode}
+                    >
+                      <ThreadMessage
+                        message={m}
+                        outputTokens={outputTokensByMessage?.get(m.id)}
+                        projectPath={projectPath}
+                        busy={busy}
+                        hideChanges={activeCloudTurnId != null && m.cloudTurnId === activeCloudTurnId}
+                        latest={index === messages.length - 1}
+                        editing={editingMessage?.id === m.id}
+                        waiting={waiting && m.status === 'streaming'}
+                        hideMessageActions={hideMessageActions}
+                        cloudMentionFiles={m.role === 'user' ? cloudMentionFiles : undefined}
+                        reviewScope={reviewScope}
+                        hiddenDevServerIds={backgroundDevServerIds}
+                        onAddReview={onAddReview}
+                        revealActions={keyboardNavigation}
+                        {...actions}
+                      />
+                    </div>
+                  )}
                 </Fragment>
               )
             })}
@@ -479,37 +561,61 @@ export function Thread({
               <CompactionActivity active label={t('commands.compactPending')} />
             )}
             {permission && (
-              <PermissionCard
+              <motion.div
                 key={permission.request.request_id}
-                request={permission.request}
-                agentName={name(permission.request.agent)}
-                onChoose={onPermission}
-              />
+                variants={cardEnterVariants}
+                initial="initial"
+                animate="animate"
+              >
+                <PermissionCard
+                  request={permission.request}
+                  agentName={name(permission.request.agent)}
+                  onChoose={onPermission}
+                />
+              </motion.div>
             )}
             {elicitation && (
-              <ElicitationCard
+              <motion.div
                 key={elicitation.request.request_id}
-                request={elicitation.request}
-                agentName={name(elicitation.request.agent)}
-                onRespond={onElicitation}
-              />
+                variants={cardEnterVariants}
+                initial="initial"
+                animate="animate"
+              >
+                <ElicitationCard
+                  request={elicitation.request}
+                  agentName={name(elicitation.request.agent)}
+                  onRespond={onElicitation}
+                />
+              </motion.div>
             )}
             {goal && <GoalBar goal={goal} />}
             {footerContent}
           </div>
         )}
       </div>
-      {showJump && (
-        <Button bare
-          type="button"
-          className="jump-latest absolute z-[5] bottom-3 left-1/2 min-w-10 h-10 max-w-[calc(100%-32px)] px-[9px] gap-1.5 border border-edge rounded-3xl inline-flex items-center justify-center -translate-x-1/2 text-ink bg-elevated text-[13px] shadow-[var(--shadow)] animate-[jump-in_0.16s_ease-out]"
-          aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
-          onClick={jumpToTail}
-        >
-          <IconArrowDown size={20} />
-          {(waiting || busy) && <span>{waiting ? waitingLabel : t('transcript.progress')}</span>}
-        </Button>
-      )}
+      <AnimatePresence initial={false}>
+        {showJump && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[5] flex justify-center px-4">
+            <motion.div
+              className="pointer-events-auto max-w-full"
+              variants={floatingControlVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              <Button bare
+                type="button"
+                className="jump-latest min-w-10 h-10 max-w-full px-[9px] gap-1.5 border border-edge rounded-3xl inline-flex items-center justify-center text-ink bg-elevated text-[13px] shadow-[var(--shadow)]"
+                aria-label={waiting ? waitingLabel : busy ? t('transcript.progress') : t('chat.thread.jumpLatestMessage')}
+                onClick={jumpToTail}
+              >
+                <IconArrowDown size={20} />
+                {(waiting || busy) && <span>{waiting ? waitingLabel : t('transcript.progress')}</span>}
+              </Button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
       {messages.length > 0 && (
         <nav
           className={`thread-nav${navVisible ? ' is-visible' : ''}`}

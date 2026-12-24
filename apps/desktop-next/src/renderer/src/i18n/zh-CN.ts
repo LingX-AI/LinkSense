@@ -1720,6 +1720,7 @@ export const zhCN: Messages = {
     },
     thread: {
       jumpLatestMessage: '跳到最新消息',
+      messagesLabel: '对话消息',
       jumpLatest: '跳到最新',
       navLabel: '消息导航',
       toTop: '跳到第一条消息',
@@ -1737,6 +1738,7 @@ export const zhCN: Messages = {
       toolFallback: '工具',
       stopped: '已停止',
       copyResponse: '复制回复',
+      copyOutput: '复制输出',
       continueResponse: '继续回复',
       continueFromStopped: '从响应停止的位置继续',
       onlyLatestStopped: '只有最新的已停止回复可以继续',

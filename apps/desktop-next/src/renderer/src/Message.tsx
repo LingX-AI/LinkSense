@@ -32,6 +32,15 @@ import type { ArtifactReference, Attachment, Message, Part, ProjectFileReference
 import type { LinkSenseCloudFile } from '../../shared/linksense'
 import type { PublicKnowledgeCitation } from '@linksense/shared'
 import { PlanActivity } from './PlanActivity'
+import {
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '@/components/ui/trace'
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from '@/components/ui/code-block'
 import { RuntimeActivity } from './RuntimeActivity'
 import thinkingOrb from '../../../../web/src/assets/figma/thinking-orb.webp'
 import thinkingStill from '../../../../web/src/assets/figma/thinking-orb.svg'
@@ -1059,73 +1068,112 @@ const ToolCall = memo(function ToolCall({ part }: { part: ToolPart }) {
           : part.status === 'failed'
             ? t('chat.message.toolStatus.failed')
             : t('chat.message.toolStatus.unknown')
+  const traceStatus =
+    part.status === 'failed'
+      ? 'error'
+      : part.status === 'pending'
+        ? 'pending'
+        : part.status === 'in_progress'
+          ? 'running'
+          : undefined
+  const statusLabel = part.status === 'failed'
+    ? t('chat.message.failed')
+    : part.status === 'pending' || part.status === 'in_progress'
+      ? statusForAria
+      : null
+  const line = (
+    <>
+      <TraceIcon className="tool-icon"><ToolIcon part={part} /></TraceIcon>
+      <TraceTitle className="tool-title">{label}</TraceTitle>
+      {statusLabel ? <span className="tool-status-label">{statusLabel}</span> : null}
+    </>
+  )
+  const outputs = open && (
+    <>
+      {command !== null && (
+        <CodeBlock size="sm" className="tool-code-block rounded-[var(--r-sm)]">
+          <CodeBlockContent className="tool-command px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{command}</CodeBlockContent>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={command} aria-label={t('chat.message.copyOutput')} />
+          </CodeBlockActions>
+        </CodeBlock>
+      )}
+      {output && (
+        <CodeBlock size="sm" className="tool-code-block rounded-[var(--r-sm)]">
+          <CodeBlockContent wrap className="tool-output px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{output}</CodeBlockContent>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={output} aria-label={t('chat.message.copyOutput')} />
+          </CodeBlockActions>
+        </CodeBlock>
+      )}
+      {!output && richContent.texts.map((text, index) => (
+        <CodeBlock size="sm" key={`text-${index}`} className="tool-code-block rounded-[var(--r-sm)]">
+          <CodeBlockContent wrap className="tool-output px-3 py-2.5 pe-10 text-[12px] leading-[19px]">{text}</CodeBlockContent>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={text} aria-label={t('chat.message.copyOutput')} />
+          </CodeBlockActions>
+        </CodeBlock>
+      ))}
+    </>
+  )
   return (
     <div className={`tool tool-${part.status}`}>
-      <Button bare
-        type="button"
-        className="tool-row"
-        onClick={() => expandable && setOpenOverride(!open)}
-        disabled={!expandable}
-        aria-expanded={expandable ? open : undefined}
-        aria-label={`${label}: ${statusForAria}${
-          expandable ? t('chat.message.viewOutput') : ''
-        }`}
-      >
-        <ToolIcon part={part} />
-        <span className="tool-title">{label}</span>
-        {part.status === 'failed'
-          ? <span className="tool-status-label">{t('chat.message.failed')}</span>
-          : part.status === 'pending' || part.status === 'in_progress'
-            ? <span className="tool-status-label">{statusForAria}</span>
-            : null}
-        {expandable && (
-          <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
-        )}
-      </Button>
-      {open && command && <pre className="tool-command">{command}</pre>}
-      {open && output && <pre className="tool-output">{output}</pre>}
-      {open && !output && richContent.texts.map((text, index) => (
-        <pre className="tool-output" key={`text-${index}`}>{text}</pre>
-      ))}
-      {open && richContent.images.length > 0 && (
-        <div className="tool-rich-images">
-          {richContent.images.map((image, index) => (
-            <AttachmentImage
-              key={`${image.mimeType}-${image.uri ?? index}`}
-              mimeType={image.mimeType}
-              data={image.data}
-              index={index}
-            />
-          ))}
-        </div>
-      )}
-      {open && richContent.audio.map((audio, index) => (
-        <audio
-          className="tool-rich-audio"
-          controls
-          key={`${audio.mimeType}-${index}`}
-          src={`data:${audio.mimeType};base64,${audio.data}`}
-        >
-          {t('chat.message.audioOutput')}
-        </audio>
-      ))}
-      {open && richContent.resources.length > 0 && (
-        <div className="tool-rich-resources">
-          {richContent.resources.map((resource) => {
-            const href = browserUrl(resource.uri)
-            return href ? (
-              <a href={href} target="_blank" rel="noreferrer" key={resource.uri}>
-                <PreviewFileIcon name={resource.name} size={14} />
-                <span>{resource.name}</span>
-              </a>
-            ) : (
-              <span key={resource.uri}>
-                <PreviewFileIcon name={resource.name} size={14} />
-                <span>{resource.name}</span>
-              </span>
-            )
-          })}
-        </div>
+      {expandable ? (
+        <TraceCollapsible open={open} onOpenChange={(next) => setOpenOverride(next)}>
+          <TraceCollapsibleTrigger
+            type="button"
+            className="tool-row"
+            aria-expanded={open}
+            aria-label={`${label}: ${statusForAria}${t('chat.message.viewOutput')}`}
+          >
+            <TraceLine status={traceStatus}>{line}</TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent className="tool-details">
+            {outputs}
+            {open && richContent.images.length > 0 && (
+              <div className="tool-rich-images">
+                {richContent.images.map((image, index) => (
+                  <AttachmentImage
+                    key={`${image.mimeType}-${image.uri ?? index}`}
+                    mimeType={image.mimeType}
+                    data={image.data}
+                    index={index}
+                  />
+                ))}
+              </div>
+            )}
+            {open && richContent.audio.map((audio, index) => (
+              <audio
+                className="tool-rich-audio"
+                controls
+                key={`${audio.mimeType}-${index}`}
+                src={`data:${audio.mimeType};base64,${audio.data}`}
+              >
+                {t('chat.message.audioOutput')}
+              </audio>
+            ))}
+            {open && richContent.resources.length > 0 && (
+              <div className="tool-rich-resources">
+                {richContent.resources.map((resource) => {
+                  const href = browserUrl(resource.uri)
+                  return href ? (
+                    <a href={href} target="_blank" rel="noreferrer" key={resource.uri}>
+                      <PreviewFileIcon name={resource.name} size={14} />
+                      <span>{resource.name}</span>
+                    </a>
+                  ) : (
+                    <span key={resource.uri}>
+                      <PreviewFileIcon name={resource.name} size={14} />
+                      <span>{resource.name}</span>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      ) : (
+        <TraceLine className="tool-row" status={traceStatus}>{line}</TraceLine>
       )}
     </div>
   )
@@ -1138,45 +1186,42 @@ function ActivityRow({ activity, active }: { activity: WorkActivity; active: boo
   const open = openOverride ?? viewMode === 'verbose'
   const failed = activity.tools.filter((tool) => tool.status === 'failed').length
   const compaction = activity.kind === 'compaction'
-  const expandable = !compaction
-  const label = compaction
-    ? contextCompactionLabel(activity.tools[0], t)
-    : active
-      ? liveActivityLabel(activity.tools, latestActiveToolId(activity.tools), t)
-      : activity.label
   if (compaction) {
+    const label = contextCompactionLabel(activity.tools[0], t)
     return <CompactionActivity active={active} label={label} />
   }
+  const label = active
+    ? liveActivityLabel(activity.tools, latestActiveToolId(activity.tools), t)
+    : activity.label
   return (
-    <div className={`tool-activity${active ? ' is-active' : ''}${failed ? ' has-failure' : ''}`}>
-      <Button bare
+    <TraceCollapsible
+      className={`tool-activity${active ? ' is-active' : ''}${failed ? ' has-failure' : ''}`}
+      open={open}
+      onOpenChange={(next) => setOpenOverride(next)}
+    >
+      <TraceCollapsibleTrigger
         type="button"
         className="tool-activity-row"
-        disabled={!expandable}
-        onClick={() => expandable && setOpenOverride(!open)}
-        aria-expanded={expandable ? open : undefined}
+        aria-expanded={open}
       >
-        <ToolIcon part={activity.tools[0]} size={15} />
-        <span className="tool-activity-title">
-          {label}
-        </span>
-        {failed > 0 && (
-          <span className="tool-status-label">
-            {t('chat.message.failedCount', { count: failed })}
-          </span>
-        )}
-        {expandable && (
-          <ChevronRightIcon size={14} className={`tool-caret${open ? ' open' : ''}`} />
-        )}
-      </Button>
-      {expandable && (
-        <Disclosure open={open} className="tool-activity-details">
-          {activity.tools.map((tool) => (
-            <ToolCall key={tool.id} part={tool} />
-          ))}
-        </Disclosure>
-      )}
-    </div>
+        <TraceLine status={active ? 'running' : failed ? 'error' : undefined}>
+          <TraceIcon className={active ? 'tool-icon text-[var(--brand)]' : 'tool-icon'}>
+            <ToolIcon part={activity.tools[0]} size={15} />
+          </TraceIcon>
+          <TraceTitle className="tool-activity-title">{label}</TraceTitle>
+          {failed > 0 && (
+            <span className="tool-status-label">
+              {t('chat.message.failedCount', { count: failed })}
+            </span>
+          )}
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="tool-activity-details">
+        {activity.tools.map((tool) => (
+          <ToolCall key={tool.id} part={tool} />
+        ))}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
   )
 }
 

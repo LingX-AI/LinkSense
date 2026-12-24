@@ -18,6 +18,7 @@ try {
   await build({
     mode: 'development', define: { __OPPO_SANS_LICENSE__: 'null', 'process.env.NODE_ENV': '"development"' },
     configFile: false, logLevel: 'error', root, base: './',
+    resolve: { alias: { '@': join(import.meta.dirname, '..', 'src', 'renderer', 'src') } },
     plugins: [tailwindcss()],
     build: {
       outDir: directory, minify: false,

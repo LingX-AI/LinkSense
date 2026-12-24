@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { MotionConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
 import { App } from './App'
@@ -25,12 +26,14 @@ function RenderCrash() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary fallback={<RenderCrash />}>
-      <BrowserWorkspaceProvider>
-        <TranscriptViewProvider>
-          <App />
-        </TranscriptViewProvider>
-      </BrowserWorkspaceProvider>
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary fallback={<RenderCrash />}>
+        <BrowserWorkspaceProvider>
+          <TranscriptViewProvider>
+            <App />
+          </TranscriptViewProvider>
+        </BrowserWorkspaceProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   </StrictMode>,
 )

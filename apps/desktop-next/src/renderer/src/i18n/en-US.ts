@@ -1733,6 +1733,7 @@ export const enUS = {
     },
     thread: {
       jumpLatestMessage: 'Jump to latest message',
+      messagesLabel: 'Conversation messages',
       jumpLatest: 'Jump to latest',
       navLabel: 'Message navigation',
       toTop: 'Jump to first message',
@@ -1750,6 +1751,7 @@ export const enUS = {
       toolFallback: 'Tool',
       stopped: 'Stopped',
       copyResponse: 'Copy response',
+      copyOutput: 'Copy output',
       continueResponse: 'Continue response',
       continueFromStopped: 'Continue from where the response stopped',
       onlyLatestStopped: 'Only the latest stopped response can continue',

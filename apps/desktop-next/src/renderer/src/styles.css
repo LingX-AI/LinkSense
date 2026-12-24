@@ -2790,6 +2790,18 @@ body.workbench-resize-active * {
   white-space: pre;
   overflow-wrap: normal;
 }
+.tool-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tool-details .tool-code-block {
+  margin: 0;
+}
+.tool-code-block .tool-command,
+.tool-code-block .tool-output {
+  margin: 0;
+}
 .dev-server-card {
   width: min(100%, 560px);
   margin: 6px 0 8px;

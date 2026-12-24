@@ -71,6 +71,7 @@
     "i18next": "^26.7.2",
     "lucide-react": "1.84.0",
     "mermaid": "^11.17.2",
+    "motion": "^15.0.3",
     "papaparse": "5.7.1",
     "playwright": "1.63.0-alpha-2026-08-31",
     "prism-react-renderer": "2.4.1",
