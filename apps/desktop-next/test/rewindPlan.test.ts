@@ -7,6 +7,7 @@ import {
   IMPORT_TITLE_MAX,
   branchAgentFor,
   branchTaskTitle,
+  buildForkEntries,
   buildRewindPlan,
   inheritBranchModelSource,
   listRewindOptions,
@@ -97,6 +98,16 @@ test('buildRewindPlan enforces Core character and message budgets', () => {
   assert.ok(total <= IMPORT_MAX_TOTAL_CHARS, `total ${total} must be <= ${IMPORT_MAX_TOTAL_CHARS}`)
   assert.ok(plan.messages.every(entry => entry.text.length > 0 && entry.text.length <= IMPORT_MAX_TEXT_CHARS))
   assert.equal(buildRewindPlan(sample, 'nonexistent', 'before'), null)
+})
+
+test('buildForkEntries copies the full conversation and drops non-text parts', () => {
+  const entries = buildForkEntries(sample)
+  assert.deepEqual(entries.map(entry => entry.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant'])
+  assert.deepEqual(entries.map(entry => entry.text), [
+    'First question\nwith detail', 'First answer', 'Second question', 'Second answer', 'Third question', 'Third answer',
+  ])
+  assert.equal(entries[0].created_at, '2026-12-24T08:00:00.000Z')
+  assert.deepEqual(buildForkEntries([]), [])
 })
 
 test('branchTaskTitle and branchAgentFor respect Core constraints and known local agents', () => {

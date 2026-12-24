@@ -22,7 +22,7 @@ import {
   FolderPlus as IconFolderPlus,
   Bell, Clock3, ListFilter,
   Pencil as IconEdit, Plus as IconPlus,
-  Pin, PinOff, Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
+  GitBranch, Pin, PinOff, Settings2 as IconSettings, Trash2 as IconTrash, X as IconClose,
   ChevronsDownUp, ChevronsUpDown,
 } from 'lucide-react'
 import { DEFAULT_AI_HARNESS, type AiHarnessKind } from '@linksense/shared'
@@ -41,7 +41,7 @@ type SortDirection = 'desc' | 'asc'
 type SortState = { field: SortField; direction: SortDirection }
 type Confirming =
   | { type: 'project'; id: string; name: string }
-  | { type: 'task'; id: string; name: string }
+  | { type: 'task'; ids: string[]; names: string[] }
 type ProjectEditor = { project: Project; name: string; path: string; saving: boolean }
 type ItemContextMenu = {
   type: 'project' | 'task'
@@ -214,6 +214,7 @@ interface Props {
   recentProjectId?: string | null
   onSetPinned: (location: 'local' | 'cloud', id: string, pinned: boolean) => void | Promise<void>
   onDeleteTask: (id: string) => Promise<void>
+  onForkTask: (id: string) => void | Promise<void>
 }
 
 export function Sidebar({
@@ -254,6 +255,7 @@ export function Sidebar({
   recentProjectId = null,
   onSetPinned,
   onDeleteTask,
+  onForkTask,
 }: Props) {
   const { t } = useTranslation()
   const [sort, setSort] = useState<SortState>(readSort)
@@ -268,6 +270,8 @@ export function Sidebar({
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   const [resizing, setResizing] = useState(false)
   const [itemContextMenu, setItemContextMenu] = useState<ItemContextMenu | null>(null)
+  const [selectedTaskIds, setSelectedTaskIds] = useState<ReadonlySet<string>>(() => new Set())
+  const selectionAnchor = useRef<string | null>(null)
   const [renamingChat, setRenamingChat] = useState<ChatRenameState | null>(null)
   const renameInput = useRef<HTMLInputElement>(null)
   const renameSaving = useRef(false)
@@ -631,7 +635,7 @@ export function Sidebar({
     id: string,
     title: string,
   ) => {
-    if (!selected) return
+    if (!selected || event.shiftKey) return
     event.preventDefault()
     event.stopPropagation()
     const selection = window.getSelection()
@@ -655,6 +659,10 @@ export function Sidebar({
     if ((event.target as HTMLElement).closest('input, textarea')) return
     event.preventDefault()
     event.stopPropagation()
+    if (type === 'task' && !(selectedTaskIds.size > 1 && selectedTaskIds.has(id))) {
+      selectionAnchor.current = id
+      setSelectedTaskIds(new Set())
+    }
     setItemContextMenu({
       type,
       id,
@@ -674,6 +682,10 @@ export function Sidebar({
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
     event.preventDefault()
     event.stopPropagation()
+    if (type === 'task' && !(selectedTaskIds.size > 1 && selectedTaskIds.has(id))) {
+      selectionAnchor.current = id
+      setSelectedTaskIds(new Set())
+    }
     const rect = event.currentTarget.getBoundingClientRect()
     setItemContextMenu({
       type,
@@ -685,8 +697,65 @@ export function Sidebar({
     })
   }
 
+  const allLocalTasks = useMemo(() => Object.values(tasksByProject).flat(), [tasksByProject])
+
+  const clearTaskSelection = () => {
+    selectionAnchor.current = null
+    setSelectedTaskIds(current => current.size ? new Set() : current)
+  }
+
+  const selectTaskRange = (id: string, listKey: string) => {
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-task-id]')]
+      .filter(element => element.dataset.taskList === listKey)
+      .map(element => element.dataset.taskId)
+      .filter((value): value is string => Boolean(value))
+    if (!ids.length) return
+    const preferred = selectionAnchor.current && ids.includes(selectionAnchor.current)
+      ? selectionAnchor.current
+      : selectedTaskId && ids.includes(selectedTaskId) ? selectedTaskId : id
+    const from = ids.indexOf(preferred)
+    const to = ids.indexOf(id)
+    if (from < 0 || to < 0) {
+      selectionAnchor.current = id
+      setSelectedTaskIds(new Set([id]))
+      return
+    }
+    const [start, end] = from < to ? [from, to] : [to, from]
+    selectionAnchor.current = preferred
+    setSelectedTaskIds(new Set(ids.slice(start, end + 1)))
+  }
+
+  const pinTaskEntry = (ids: string[]): MenuEntry => {
+    const pinned = ids.length > 0 &&
+      ids.every(id => allLocalTasks.find(task => task.id === id)?.pinned === true)
+    return {
+      id: pinned ? 'unpin' : 'pin',
+      label: ids.length > 1
+        ? t(pinned ? 'nav.unpinChats' : 'nav.pinChats', { count: ids.length })
+        : t(pinned ? 'nav.unpinChat' : 'nav.pinChat'),
+      icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
+      onSelect: () => { void Promise.all(ids.map(id => onSetPinned('local', id, !pinned))) },
+    }
+  }
+
+  const bulkTaskEntries = (ids: string[]): MenuEntry[] => [
+    pinTaskEntry(ids),
+    { separator: 'before-delete' },
+    {
+      id: 'delete',
+      label: t('nav.deleteChats', { count: ids.length }),
+      icon: <IconTrash size={14} />,
+      danger: true,
+      onSelect: () => setConfirming({
+        type: 'task',
+        ids,
+        names: ids.map(id => allLocalTasks.find(task => task.id === id)?.title ?? ''),
+      }),
+    },
+  ]
+
   const taskEntries = (id: string, name: string): MenuEntry[] => {
-    const pinned = Object.values(tasksByProject).flat().find(task => task.id === id)?.pinned === true
+    if (selectedTaskIds.size > 1 && selectedTaskIds.has(id)) return bulkTaskEntries([...selectedTaskIds])
     return [
       {
         id: 'rename',
@@ -695,18 +764,19 @@ export function Sidebar({
         onSelect: () => startChatRename('local', id, name),
       },
       {
-        id: pinned ? 'unpin' : 'pin',
-        label: t(pinned ? 'nav.unpinChat' : 'nav.pinChat'),
-        icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
-        onSelect: () => void onSetPinned('local', id, !pinned),
+        id: 'fork',
+        label: t('nav.forkChat'),
+        icon: <GitBranch size={14} />,
+        onSelect: () => { closeItemContextMenu(); void onForkTask(id) },
       },
+      pinTaskEntry([id]),
       { separator: 'before-delete' },
       {
         id: 'delete',
         label: t('nav.deleteChat'),
         icon: <IconTrash size={14} />,
         danger: true,
-        onSelect: () => setConfirming({ type: 'task', id, name }),
+        onSelect: () => setConfirming({ type: 'task', ids: [id], names: [name] }),
       },
     ]
   }
@@ -783,7 +853,10 @@ export function Sidebar({
     setDeleting(true)
     try {
       if (confirming.type === 'project') await onDeleteProject(confirming.id)
-      else await onDeleteTask(confirming.id)
+      else {
+        for (const id of confirming.ids) await onDeleteTask(id)
+        clearTaskSelection()
+      }
       if (confirming.type === 'project' && projectEditor?.project.id === confirming.id) {
         setProjectEditor(null)
       }
@@ -824,14 +897,15 @@ export function Sidebar({
     }
   }
 
-  const renderTaskRow = (row: typeof recents[number]) => {
+  const renderTaskRow = (row: typeof recents[number], listKey: string) => {
     const { task, location } = row
     const local = row.location === 'local' ? row.task : null
     const cloud = row.location === 'cloud' ? row.task : null
-    const selected = task.id === (local ? selectedTaskId : selectedCloudId)
+    const active = task.id === (local ? selectedTaskId : selectedCloudId)
+    const selected = active || (local ? selectedTaskIds.has(local.id) : false)
     const attention = local
-      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds }, selected)
-      : cloudAttention(cloud, selected)
+      ? localAttention(local.id, { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds }, active)
+      : cloudAttention(cloud, active)
     const indicator = taskIndicator(attention)
     const project = local?.project_id ? projects.find(item => item.id === local.project_id) ?? null : null
     const label = t(`mode.${location}`)
@@ -843,13 +917,15 @@ export function Sidebar({
       <div
         key={row.key}
         className="nav-row relative flex items-center nav-task-row recent-task group/nav"
+        data-task-id={local ? local.id : undefined}
+        data-task-list={local ? listKey : undefined}
         onContextMenu={local ? event => openItemContextMenu(event, 'task', task.id, task.title) : undefined}
       >
         {rename ? (
           <div
             className={`${SIDEBAR_ITEM_CLASS} is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
             data-location={location}
-            aria-current={selected ? 'page' : undefined}
+            aria-current={active ? 'page' : undefined}
           >
             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
             <input
@@ -864,19 +940,26 @@ export function Sidebar({
             type="button"
             className={`${SIDEBAR_ITEM_CLASS} ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
             data-location={location}
-            aria-current={selected ? 'page' : undefined}
+            aria-current={active ? 'page' : undefined}
             aria-label={title}
             aria-keyshortcuts="F2"
             onClick={event => {
               if (event.detail > 1) return
+              if (local && event.shiftKey) {
+                event.preventDefault()
+                selectTaskRange(local.id, listKey)
+                return
+              }
+              clearTaskSelection()
+              if (local) selectionAnchor.current = local.id
               goTo(row)
             }}
             onKeyDown={event => handleChatActionKey(event, location, task.id, task.title)}
           >
             <span className="task-location-icon" aria-hidden="true"><LocationIcon location={location} /></span>
-            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
+            <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${active ? ' is-renameable' : ''}`}
               onClick={event => startChatRenameFromLabel(
-                event, selected, location, task.id, task.title,
+                event, active, location, task.id, task.title,
               )}>
               {task.title}
             </span>
@@ -1023,7 +1106,7 @@ export function Sidebar({
           {pinnedRecents.length > 0 && (
             <SidebarSection label={t('nav.pinned')} className="pinned-tasks"
               expanded={pinnedExpanded} onToggle={() => toggleSection('pinned')}>
-              {pinnedExpanded && pinnedRecents.map(renderTaskRow)}
+              {pinnedExpanded && pinnedRecents.map(row => renderTaskRow(row, 'pinned'))}
             </SidebarSection>
           )}
           <SidebarSection label={t('nav.projects')} expanded={projectsExpanded}
@@ -1108,19 +1191,23 @@ export function Sidebar({
               >
                 <div className="project-tasks-inner">
                   {shownTasks.map((task) => {
-                    const selected = task.id === selectedTaskId
+                    const listKey = `project:${project.id}`
+                    const active = task.id === selectedTaskId
+                    const selected = active || selectedTaskIds.has(task.id)
                     const rename = !selectedInRecents && renamingChat?.location === 'local' && renamingChat.id === task.id
                       ? renamingChat
                       : null
                     const indicator = taskIndicator(localAttention(
                       task.id,
                       { working: workingTaskIds, waiting: waitingTaskIds, unread: unreadTaskIds },
-                      selected,
+                      active,
                     ))
                     return (
                     <div
                       key={task.id}
                       className="nav-row relative flex items-center nav-task-row group/nav"
+                      data-task-id={task.id}
+                      data-task-list={listKey}
                       onContextMenu={(event) =>
                         openItemContextMenu(event, 'task', task.id, task.title)
                       }
@@ -1128,7 +1215,7 @@ export function Sidebar({
                       {rename ? (
                         <div
                           className={`${SIDEBAR_ITEM_CLASS} nav-task is-editing ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
-                          aria-current={selected ? 'page' : undefined}
+                          aria-current={active ? 'page' : undefined}
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
                           <input
@@ -1142,10 +1229,17 @@ export function Sidebar({
                         <button
                           type="button"
                           className={`${SIDEBAR_ITEM_CLASS} nav-task ${selected ? ' selected' : ''} ${taskRowItemClasses(indicator)}`}
-                          aria-current={selected ? 'page' : undefined}
+                          aria-current={active ? 'page' : undefined}
                           aria-keyshortcuts="F2"
                           onClick={event => {
                             if (event.detail > 1) return
+                            if (event.shiftKey) {
+                              event.preventDefault()
+                              selectTaskRange(task.id, listKey)
+                              return
+                            }
+                            clearTaskSelection()
+                            selectionAnchor.current = task.id
                             onSelectTask(task.id)
                           }}
                           onKeyDown={(event) =>
@@ -1153,9 +1247,9 @@ export function Sidebar({
                           }
                         >
                           <span className="task-location-icon" aria-hidden="true"><LocationIcon location="local" /></span>
-                          <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${selected ? ' is-renameable' : ''}`}
+                          <span className={`nav-label flex-1 min-w-0 px-[5px] py-[2px] -mx-[5px] -my-[2px] rounded-[5px] truncate ${active ? ' is-renameable' : ''}`}
                             onClick={event => startChatRenameFromLabel(
-                              event, selected, 'local', task.id, task.title,
+                              event, active, 'local', task.id, task.title,
                             )}>
                             {task.title}
                           </span>
@@ -1210,7 +1304,7 @@ export function Sidebar({
                     ariaLabel={t('runningMessages.filter')}
                     entries={filterEntries}
                   />}>
-                  {recentsExpanded && visibleRecents.map(renderTaskRow)}
+                  {recentsExpanded && visibleRecents.map(row => renderTaskRow(row, 'recents'))}
                   {recentsExpanded && (cloudHistory.failed ? (
                     <div className="cloud-list-error grid gap-[7px] m-2 p-[9px] border border-[color-mix(in_srgb,var(--danger)_34%,var(--border))] rounded-[9px] text-danger text-[11.5px] [overflow-wrap:anywhere] [&_button]:justify-self-start [&_button]:text-ink [&_button]:underline" role="alert">
                       {t('start.loadFailed')}
@@ -1407,12 +1501,16 @@ export function Sidebar({
               <h2 id="delete-title">
                 {confirming.type === 'project'
                   ? t('nav.deleteProjectQuestion')
-                  : t('nav.deleteChatQuestion')}
+                  : confirming.ids.length > 1
+                    ? t('nav.deleteChatsQuestion', { count: confirming.ids.length })
+                    : t('nav.deleteChatQuestion')}
               </h2>
               <p id="delete-description">
                 {confirming.type === 'project'
                   ? `“${confirming.name}” and all of its chats will be removed from LinkSense. Files on disk stay unchanged.`
-                  : `“${confirming.name}” and its conversation history will be removed.`}
+                  : confirming.ids.length > 1
+                    ? t('nav.deleteChatsDescription', { count: confirming.ids.length })
+                    : `“${confirming.names[0] ?? ''}” and its conversation history will be removed.`}
               </p>
               <div className="confirm-actions">
                 <button
@@ -1433,7 +1531,9 @@ export function Sidebar({
                     ? t('nav.deleting')
                     : confirming.type === 'project'
                       ? t('nav.deleteProject')
-                      : t('nav.deleteChat')}
+                      : confirming.ids.length > 1
+                        ? t('nav.deleteChats', { count: confirming.ids.length })
+                        : t('nav.deleteChat')}
                 </button>
               </div>
             </div>

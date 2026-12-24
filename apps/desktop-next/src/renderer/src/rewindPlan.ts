@@ -150,6 +150,11 @@ export function buildRewindPlan(
   }
 }
 
+/** Copy the full conversation into a new task without changing the source chat. */
+export function buildForkEntries(messages: readonly Message[]): ImportedHistoryEntry[] {
+  return toEntries(messages)
+}
+
 export function branchTaskTitle(
   sourceTitle: string | null | undefined,
   promptText: string,

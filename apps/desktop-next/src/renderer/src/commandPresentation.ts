@@ -19,6 +19,7 @@ export type DesktopCommandAction =
   | 'new-chat'
   | 'export'
   | 'rewind'
+  | 'fork'
 
 export interface DesktopCommand extends AvailableCommand {
   action?: DesktopCommandAction
@@ -155,6 +156,12 @@ const clientCommands: readonly ClientCommandSpec[] = [
     available: context => context.hasChat && !context.draft && !context.streaming,
   },
   {
+    name: 'fork',
+    description: 'commands.fork',
+    action: 'fork',
+    available: context => context.hasChat && !context.draft && !context.streaming,
+  },
+  {
     name: 'clear',
     aliases: ['reset', 'new'],
     description: 'commands.newChat',
@@ -166,7 +173,7 @@ const clientCommands: readonly ClientCommandSpec[] = [
 
 const quickPriority = [
   'compact', 'model', 'effort', 'permissions', 'context', 'rename', 'resume',
-  'skills', 'mcp', 'diff', 'export', 'rewind', 'add-dir', 'config', 'theme', 'autocompact',
+  'skills', 'mcp', 'diff', 'export', 'rewind', 'fork', 'add-dir', 'config', 'theme', 'autocompact',
 ] as const
 
 const hiddenNativeCommands = new Set([
@@ -263,6 +270,22 @@ export function commandName(command: AvailableCommand): string {
   return /^[/$]/u.test(command.name) ? command.name : '/' + command.name
 }
 
+/** Native harness skills are advertised with `$`; everything else is a slash command. */
+export function isSkillCommand(command: AvailableCommand): boolean {
+  return command.name.startsWith('$')
+}
+
+/** List rows show the bare name; the composer keeps `/` and `$` for invocation. */
+export function displayCommandName(command: AvailableCommand): string {
+  return commandName(command).replace(/^[/$]/u, '')
+}
+
+/** A skill picked from the `/` menu completes as `/name`; `$` stays `$name`. */
+export function commandDraftName(command: AvailableCommand, prefix: '/' | '$'): string {
+  const name = commandName(command)
+  return prefix === '/' && name.startsWith('$') ? '/' + name.slice(1) : name
+}
+
 const searchName = (name: string) => name.replace(/^[$/]/u, '').toLowerCase()
 const joinName = (name: string) => name.replace(/[-_:]/gu, '')
 
@@ -319,7 +342,7 @@ export interface CommandDraftEdit {
 }
 
 export function completeCommand(value: string, trigger: CommandTrigger, command: AvailableCommand): CommandDraftEdit {
-  const name = commandName(command)
+  const name = commandDraftName(command, trigger.prefix)
   const after = value.slice(trigger.end)
   const head = value.slice(0, trigger.start) + name
   return /^[\t ]/u.test(after)
@@ -360,6 +383,7 @@ export function findSubmittedCommand(
 export function commandInputSegments(value: string, commands: readonly AvailableCommand[]) {
   const tokens = new Set(commands.flatMap(command => [
     commandName(command),
+    ...(isSkillCommand(command) ? ['/' + displayCommandName(command)] : []),
     ...(command.aliases ?? []).map(alias => commandName({ ...command, name: alias })),
   ]))
   const segments: { text: string; command: boolean; start: number }[] = []

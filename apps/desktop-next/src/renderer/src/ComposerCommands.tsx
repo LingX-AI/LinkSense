@@ -8,27 +8,35 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { AgentId } from '../../shared/protocol'
 import {
-  commandName, commandPriority, completeCommand, filterCommands, findCommandTrigger,
-  openCommandDraft, removeCommand, type CommandDraftEdit, type CommandTrigger, type DesktopCommand,
+  commandDraftName, commandName, commandPriority, completeCommand, displayCommandName,
+  filterCommands, findCommandTrigger, isSkillCommand, openCommandDraft, removeCommand,
+  type CommandDraftEdit, type CommandTrigger, type DesktopCommand,
 } from './commandPresentation'
 import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
 
 
 const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
-const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(266px,var(--anchor-width,95vw),var(--available-width,95vw))]`
-const COMMAND_PANEL_PREVIEW_CLASS = `${COMMAND_PANEL_BASE} has-preview w-[min(512px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[repeat(auto-fit,minmax(min(100%,176px),1fr))] auto-rows-[minmax(0,1fr)]`
+const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(512px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[minmax(0,266px)_minmax(0,1fr)] auto-rows-[minmax(0,1fr)]`
 const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
 const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
 const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h-8 px-2 py-[5px] rounded-lg text-left text-ink aria-selected:bg-selected aria-selected:text-brand focus-visible:bg-selected focus-visible:text-brand [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-[0_1_auto] [&_small]:max-w-[35%] [&_small]:text-muted [&_small]:text-[11px] [&>svg]:flex-none'
 const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
 const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
+const COMMAND_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-divider'
 const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview self-start min-w-0 min-h-0 max-w-none max-h-[min(180px,100%)] overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
-const browseOption = 'browse'
-const quickLimit = (prefix: '/' | '$') => prefix === '$' ? 3 : 7
+const groupLimit = 4
+const skillBrowseKey = 'browse:skills'
+const commandBrowseKey = 'browse:commands'
+
+type CommandGroup = 'skills' | 'commands'
+
+type CommandRow =
+  | { key: string; kind: 'command'; command: DesktopCommand }
+  | { key: string; kind: 'browse'; group: CommandGroup }
 
 function placeCaret(field: HTMLElement, edit: CommandDraftEdit) {
   field.focus({ preventScroll: true })
@@ -68,7 +76,7 @@ function quickCommands(
   }
   if (prefix === '/') {
     for (const name of recent.slice(0, 1)) add(known.get(name))
-    for (const command of ordered.slice(0, 4)) add(command)
+    for (const command of ordered.slice(0, 2)) add(command)
     for (const name of recent.slice(1, 3)) add(known.get(name))
   } else {
     for (const name of recent) add(known.get(name))
@@ -98,25 +106,50 @@ export function useComposerCommands({
   const pendingSelection = useRef<CommandDraftEdit | null>(null)
   const [queryDraft, setQueryDraft] = useState<{ text: string; agent: AgentId | null; token: CommandTrigger } | null>(null)
   const [active, setActive] = useState<string | null>(null)
-  const [all, setAll] = useState(false)
+  const [browse, setBrowse] = useState<CommandGroup | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const trigger = enabled && queryDraft?.text === text && queryDraft.agent === agent ? queryDraft.token : null
   const filtered = useMemo(() => trigger
     ? filterCommands(commands, trigger.prefix, trigger.query)
     : { commands: emptyCommands, highlightFirst: false }, [commands, trigger])
-  const limit = trigger ? quickLimit(trigger.prefix) : 3
-  const canBrowse = !!trigger && !trigger.query && !all && filtered.commands.length > limit
-  const visible = useMemo(() => canBrowse
-    ? quickCommands(filtered.commands, recent, trigger!.prefix, limit)
-    : filtered.commands, [canBrowse, filtered.commands, recent, trigger, limit])
-  const names = visible.map(commandName)
-  const choices = canBrowse ? [...names, browseOption] : names
-  const activeName = active && choices.includes(active) ? active
-    : filtered.highlightFirst ? choices[0] : undefined
-  const activeIndex = activeName === undefined ? -1 : choices.indexOf(activeName)
-  const current = visible[activeIndex]
-  const preview = current && (trigger?.query || active || all) && (current.description || current.input?.hint)
-    ? current : null
+  const skillMatches = useMemo(() => filtered.commands.filter(isSkillCommand), [filtered.commands])
+  const commandMatches = useMemo(
+    () => filtered.commands.filter(command => !isSkillCommand(command)),
+    [filtered.commands],
+  )
+  const hasQuery = !!trigger?.query
+  const skillItems = useMemo(() => {
+    if (browse === 'commands' || trigger?.prefix === '$') return emptyCommands
+    if (browse === 'skills') return skillMatches
+    return hasQuery
+      ? skillMatches.slice(0, groupLimit)
+      : quickCommands(skillMatches, recent, '$', groupLimit)
+  }, [browse, hasQuery, recent, skillMatches, trigger?.prefix])
+  const commandItems = useMemo(() => {
+    if (browse === 'skills' || trigger?.prefix === '$') return emptyCommands
+    if (browse === 'commands') return commandMatches
+    return hasQuery
+      ? commandMatches.slice(0, groupLimit)
+      : quickCommands(commandMatches, recent, '/', groupLimit)
+  }, [browse, commandMatches, hasQuery, recent, trigger?.prefix])
+  const skillHasMore = browse === null && skillMatches.length > skillItems.length
+  const commandHasMore = browse === null && commandMatches.length > commandItems.length
+  const rows = useMemo(() => {
+    const next: CommandRow[] = []
+    for (const command of skillItems) next.push({ key: commandName(command), kind: 'command', command })
+    if (skillHasMore) next.push({ key: skillBrowseKey, kind: 'browse', group: 'skills' })
+    for (const command of commandItems) next.push({ key: commandName(command), kind: 'command', command })
+    if (commandHasMore) next.push({ key: commandBrowseKey, kind: 'browse', group: 'commands' })
+    return next
+  }, [commandHasMore, commandItems, skillHasMore, skillItems])
+  const rowIndexes = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows])
+  const activeName = active && rowIndexes.has(active) ? active
+    : filtered.highlightFirst ? rows[0]?.key : undefined
+  const activeIndex = activeName === undefined ? -1 : rowIndexes.get(activeName) ?? -1
+  const currentRow = activeIndex >= 0 ? rows[activeIndex] : undefined
+  const current = currentRow?.kind === 'command' ? currentRow.command : undefined
+  const previewRow = currentRow ?? rows.find(row => row.kind === 'command')
+  const preview = previewRow?.kind === 'command' ? previewRow.command : null
 
   const showFilterHint = !!trigger && text === trigger.prefix
 
@@ -131,11 +164,11 @@ export function useComposerCommands({
 
   useLayoutEffect(() => {
     selectedRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeIndex, visible])
+  }, [activeIndex, rows])
 
   function close() {
     setQueryDraft(null)
-    setAll(false)
+    setBrowse(null)
     setActive(null)
   }
 
@@ -148,7 +181,7 @@ export function useComposerCommands({
     if (!trigger) setRecent(recentCommands(agent))
     setQueryDraft({ text: value, agent, token })
     setActive(null)
-    setAll(false)
+    setBrowse(null)
   }
 
   function apply(edit: CommandDraftEdit) {
@@ -190,26 +223,26 @@ export function useComposerCommands({
     close()
   }
 
-  function showAll() {
-    setAll(true)
+  function showAll(group: CommandGroup) {
+    setBrowse(group)
     setActive(null)
   }
 
   function showQuick() {
-    setAll(false)
-    setActive(browseOption)
+    if (browse) setActive(browse === 'skills' ? skillBrowseKey : commandBrowseKey)
+    setBrowse(null)
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>): boolean {
     if (!trigger) return false
     const key = composerShortcut(event.nativeEvent)
     if (key === 'Escape') close()
-    else if ((key === 'ArrowDown' || key === 'ArrowUp') && choices.length) {
+    else if ((key === 'ArrowDown' || key === 'ArrowUp') && rows.length) {
       const step = key === 'ArrowDown' ? 1 : -1
       const start = activeIndex < 0 ? step > 0 ? -1 : 0 : activeIndex
-      setActive(choices[(start + step + choices.length) % choices.length])
-    } else if (activeName === browseOption && (key === 'ArrowRight' || key === 'Enter' || key === 'Tab')) showAll()
-    else if (key === 'ArrowLeft' && all && !trigger.query) showQuick()
+      setActive(rows[(start + step + rows.length) % rows.length].key)
+    } else if (currentRow?.kind === 'browse' && (key === 'ArrowRight' || key === 'Enter' || key === 'Tab')) showAll(currentRow.group)
+    else if (key === 'ArrowLeft' && browse) showQuick()
     else if ((key === 'Enter' || key === 'Tab') && current) choose(current)
     else return false
     event.preventDefault()
@@ -218,6 +251,40 @@ export function useComposerCommands({
   }
 
   const descriptionId = listId + '-details'
+  const browseLabel = (group: CommandGroup) => group === 'skills'
+    ? t(hasQuery ? 'chat.composer.allMatchingSkills' : 'chat.composer.allSkills')
+    : t(hasQuery ? 'chat.composer.allMatchingCommands' : 'chat.composer.allCommands')
+
+  const renderCommand = (command: DesktopCommand) => {
+    const key = commandName(command)
+    const index = rowIndexes.get(key) ?? -1
+    const selected = key === activeName
+    return (
+      <button key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
+        type="button" role="option" tabIndex={-1} className={COMMAND_CLASS}
+        aria-selected={selected} aria-describedby={selected && preview ? descriptionId : undefined}
+        onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(key)}
+        onClick={() => choose(command)}>
+        <span>{displayCommandName(command)}</span>
+        {command.aliases?.[0] && <small>{commandName({ ...command, name: command.aliases[0] })}</small>}
+      </button>
+    )
+  }
+
+  const renderBrowse = (group: CommandGroup) => {
+    const key = group === 'skills' ? skillBrowseKey : commandBrowseKey
+    const index = rowIndexes.get(key) ?? -1
+    const selected = key === activeName
+    return (
+      <button key={key} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
+        type="button" role="option" tabIndex={-1} className={COMMAND_BROWSE_CLASS}
+        aria-selected={selected} onMouseDown={event => event.preventDefault()}
+        onMouseMove={() => setActive(key)} onClick={() => showAll(group)}>
+        <span>{browseLabel(group)}</span><ChevronRight size={14} aria-hidden="true" />
+      </button>
+    )
+  }
+
   const panel = trigger && (
     <Popover.Root open onOpenChange={(next, details) => {
       if (!next && !(details.event.target instanceof Node && input.current?.contains(details.event.target))) close()
@@ -226,49 +293,46 @@ export function useComposerCommands({
         <Popover.Positioner className="menu-position" anchor={anchor}
           side="top" align="start" sideOffset={7} collisionPadding={10}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}>
-          <Popover.Popup className={preview ? COMMAND_PANEL_PREVIEW_CLASS : COMMAND_PANEL_CLASS}
+          <Popover.Popup className={COMMAND_PANEL_CLASS}
             data-browser-occluder=""
             initialFocus={false} finalFocus={false}>
-            <div className={COMMAND_RESULTS_CLASS}>
-              {!!visible.length && (
+            <div className={`${COMMAND_RESULTS_CLASS}${preview ? '' : ' col-span-2'}`}>
+              {browse && (
                 <div className={COMPOSER_HEADING_CLASS}>
-                  {all && <button type="button" className="icon-btn small" tabIndex={-1}
+                  <button type="button" className="icon-btn small" tabIndex={-1}
                     aria-label={t('chat.composer.backToQuickCommands')} onMouseDown={event => event.preventDefault()}
-                    onClick={showQuick}><ArrowLeft size={14} aria-hidden="true" /></button>}
-                  {t(all ? 'chat.composer.allCommands' : 'chat.composer.skillsAndCommands')}
+                    onClick={showQuick}><ArrowLeft size={14} aria-hidden="true" /></button>
+                  {browseLabel(browse)}
                 </div>
               )}
               <div id={listId} className={COMMAND_LIST_CLASS} role="listbox"
                 aria-label={t('chat.composer.commandsAria')} aria-busy={loading && !commands.length}>
-                {visible.map((command, index) => {
-                  const name = names[index]
-                  const selected = index === activeIndex
-                  return (
-                    <button key={name} id={listId + '-' + index} ref={selected ? selectedRow : undefined}
-                      type="button" role="option" tabIndex={-1} className={COMMAND_CLASS}
-                      aria-selected={selected} aria-describedby={selected && preview ? descriptionId : undefined}
-                      onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(name)}
-                      onClick={() => choose(command)}>
-                      <span>{name}</span>
-                      {command.aliases?.[0] && <small>{commandName({ ...command, name: command.aliases[0] })}</small>}
-                    </button>
-                  )
-                })}
-                {canBrowse && (
-                  <button id={listId + '-' + names.length} ref={activeName === browseOption ? selectedRow : undefined}
-                    type="button" role="option" tabIndex={-1} className={COMMAND_BROWSE_CLASS}
-                    aria-selected={activeName === browseOption} onMouseDown={event => event.preventDefault()}
-                    onMouseMove={() => setActive(browseOption)} onClick={showAll}>
-                    <span>{t('chat.composer.allCommands')}</span><ChevronRight size={14} aria-hidden="true" />
-                  </button>
+                {!browse && skillItems.length > 0 && (
+                  <>
+                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{t('chat.composer.skillsHeading')}</div>
+                    {skillItems.map(renderCommand)}
+                    {skillHasMore && renderBrowse('skills')}
+                  </>
                 )}
+                {browse === 'skills' && skillItems.map(renderCommand)}
+                {!browse && skillItems.length > 0 && commandItems.length > 0 && (
+                  <div role="separator" className={COMMAND_SEPARATOR_CLASS} />
+                )}
+                {!browse && commandItems.length > 0 && (
+                  <>
+                    <div className={COMPOSER_HEADING_CLASS} role="presentation">{t('chat.composer.commandsHeading')}</div>
+                    {commandItems.map(renderCommand)}
+                    {commandHasMore && renderBrowse('commands')}
+                  </>
+                )}
+                {browse === 'commands' && commandItems.map(renderCommand)}
               </div>
-              {!visible.length && <div className={COMMAND_EMPTY_CLASS} role="status">
+              {!rows.length && <div className={COMMAND_EMPTY_CLASS} role="status">
                 {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
               </div>}
             </div>
             {preview && <div className={COMMAND_PREVIEW_CLASS} key={commandName(preview)} id={descriptionId}>
-              <strong>{commandName(preview)}</strong>
+              <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
               {preview.description && <p>{preview.description}</p>}
               {preview.input?.hint && <code>{preview.input.hint}</code>}
             </div>}

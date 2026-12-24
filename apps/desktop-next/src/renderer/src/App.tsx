@@ -41,6 +41,7 @@ import { appShortcut, formatShortcutBadge } from './appShortcuts'
 import {
   branchAgentFor,
   branchTaskTitle,
+  buildForkEntries,
   buildRewindPlan,
   inheritBranchModelSource,
   listRewindOptions,
@@ -2345,6 +2346,57 @@ export function App() {
     }
   }
 
+  const forkLocalTask = async (source: Task, sourceMessages: readonly Message[]) => {
+    if (sourceMessages.some(message => message.status === 'streaming')) {
+      notifyStatus(t('rewind.busy'))
+      return
+    }
+    const entries = buildForkEntries(sourceMessages)
+    if (!entries.length) {
+      notifyStatus(t('rewind.nothingToCopy'))
+      return
+    }
+    const projectId = source.project_id ?? null
+    const title = branchTaskTitle(source.title, '', t('rewind.forkSuffix'), t('sessionExport.untitled'))
+    const branchAgent = branchAgentFor(source.agent ?? agent, draftAgent)
+    const newTask = await request<Task>('task.import_history', {
+      project_id: projectId,
+      title,
+      agent: branchAgent,
+      messages: entries,
+    })
+    await inheritBranchModelSource(
+      (method, params) => request(method, params),
+      source.id,
+      newTask.id,
+      branchAgent,
+    )
+    await loadTasks(newTask.project_id ?? null)
+    if (newTask.project_id) {
+      savePreferredProjectId(localStorage, newTask.project_id)
+      setRecentProjectId(newTask.project_id)
+    }
+    selectTask(newTask.id, true)
+    notifyStatus(t('rewind.branchCreated'))
+  }
+
+  const forkTask = async (id: string) => {
+    const source = Object.values(tasksRef.current).flat().find(task => task.id === id)
+    if (!source) return
+    if (workingTasks.has(id)) {
+      notifyStatus(t('rewind.busy'))
+      return
+    }
+    try {
+      const history = id === taskRef.current && !draft
+        ? messages
+        : await request<Message[]>('chat.history', { task_id: id })
+      await forkLocalTask(source, history)
+    } catch (err) {
+      fail(err)
+    }
+  }
+
   const handleAppShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = appShortcut(event)
     if (!action) return
@@ -2474,6 +2526,14 @@ export function App() {
         return true
       case 'rewind':
         openRewind()
+        return true
+      case 'fork':
+        if (!taskId || !task || draft) return false
+        if (streaming || compacting) {
+          notifyStatus(t('rewind.busy'))
+          return true
+        }
+        void forkLocalTask(task, messages).catch(fail)
         return true
       default:
         return false
@@ -2676,6 +2736,7 @@ export function App() {
         }}
         onSetPinned={setPinned}
         onDeleteTask={deleteTask}
+        onForkTask={forkTask}
       />
       {!cloudVisible && (
       <main className={`main${activeView !== AppView.Chat ? ' settings-open bg-[var(--bg)]' : ''}`}>

@@ -65,6 +65,9 @@ test('completes the command under the caret and leaves the surrounding draft int
     text: 'Review /status   in this branch', caret: 15,
   })
   assert.deepEqual(completeCommand('/doc', findCommandTrigger('/doc', 4, 4)!, commands[1]), {
+    text: '/documents ', caret: 11,
+  })
+  assert.deepEqual(completeCommand('$doc', findCommandTrigger('$doc', 4, 4)!, commands[1]), {
     text: '$documents ', caret: 11,
   })
   assert.equal(commandName(commands[0]), '/status')
@@ -86,6 +89,10 @@ test('only exact command tokens receive inline highlighting', () => {
     { text: 'A ', command: false, start: 0 },
     { text: '/status', command: true, start: 2 },
     { text: ' and $documents; /status/path', command: false, start: 9 },
+  ])
+  assert.deepEqual(commandInputSegments('/documents now', commands), [
+    { text: '/documents', command: true, start: 0 },
+    { text: ' now', command: false, start: 10 },
   ])
 })
 
@@ -199,14 +206,16 @@ test('offers /export and /rewind as desktop client commands with aliases and con
   const idle = buildDesktopCommands([], base, key => key)
   assert.equal(idle.find(c => c.name === 'export')?.action, 'export')
   assert.equal(idle.find(c => c.name === 'rewind')?.action, 'rewind')
+  assert.equal(idle.find(c => c.name === 'fork')?.action, 'fork')
   assert.ok(idle.find(c => c.name === 'rewind')?.aliases?.includes('branch'))
   assert.ok(idle.find(c => c.name === 'export')?.aliases?.includes('export-md'))
   assert.ok(commandPriority({ name: 'export', description: '' }) < commandPriority({ name: 'unknown', description: '' }))
 
   const streaming = buildDesktopCommands([], { ...base, streaming: true }, key => key)
   assert.equal(streaming.some(c => c.action === 'rewind'), false)
+  assert.equal(streaming.some(c => c.action === 'fork'), false)
   assert.equal(streaming.some(c => c.action === 'export'), true)
 
   const draft = buildDesktopCommands([], { ...base, draft: true, hasChat: false }, key => key)
-  assert.equal(draft.some(c => c.action === 'export' || c.action === 'rewind'), false)
+  assert.equal(draft.some(c => c.action === 'export' || c.action === 'rewind' || c.action === 'fork'), false)
 })
