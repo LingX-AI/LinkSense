@@ -24,7 +24,7 @@ const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h
 const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
 const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
 const COMMAND_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-divider'
-const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview self-start min-w-0 min-h-0 max-w-none max-h-[min(180px,100%)] overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
+const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview absolute inset-0 min-w-0 min-h-0 max-w-none overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
@@ -331,10 +331,12 @@ export function useComposerCommands({
                 {t(loading && !commands.length ? 'chat.composer.loadingCommands' : 'chat.composer.noCommands')}
               </div>}
             </div>
-            {preview && <div className={COMMAND_PREVIEW_CLASS} key={commandName(preview)} id={descriptionId}>
-              <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
-              {preview.description && <p>{preview.description}</p>}
-              {preview.input?.hint && <code>{preview.input.hint}</code>}
+            {preview && <div className="relative min-w-0 min-h-0" key={commandName(preview)}>
+              <div className={COMMAND_PREVIEW_CLASS} id={descriptionId}>
+                <strong>{commandDraftName(preview, trigger?.prefix ?? '/')}</strong>
+                {preview.description && <p>{preview.description}</p>}
+                {preview.input?.hint && <code>{preview.input.hint}</code>}
+              </div>
             </div>}
           </Popover.Popup>
         </Popover.Positioner>
