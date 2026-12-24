@@ -3,10 +3,30 @@
    utilities after styles.css so utilities win over legacy element defaults. */
 @import 'tailwindcss/theme.css';
 @import 'tailwindcss/utilities.css';
+@import 'tw-animate-css';
 @plugin '@tailwindcss/typography';
 @source './**/*.{ts,tsx}';
 
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 @theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--bg-elevated);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--bg-elevated);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--brand);
+  --color-primary-foreground: var(--accent-fg);
+  --color-primary-action: var(--accent);
+  --color-secondary: var(--bg-hover);
+  --color-secondary-foreground: var(--text);
+  --color-muted-foreground: var(--text-secondary);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--accent-fg);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--blue);
   --color-canvas: var(--bg);
   --color-sidebar: var(--bg-sidebar);
   --color-elevated: var(--bg-elevated);

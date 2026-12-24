@@ -43,6 +43,13 @@ The desktop client should feel like a calm, native work surface: the conversatio
 - Honor `prefers-reduced-motion: reduce`; decorative motion is removed there, state changes remain instant and clear.
 - Streaming and background work should look steady: no layout-shifting banners or bouncing toasts. Reuse the existing subtle working indicators.
 
+## Components
+
+- Shared primitives live in `src/renderer/src/components/ui` and follow shadcn/ui `base-rhea` (Base UI + Tailwind), imported through the `@/` alias with `cn` from `@/lib/utils`.
+- Prefer `@/components/ui/*` for new UI work; do not add new `.btn` rules. Legacy `.icon-btn` styles remain only for surfaces not yet migrated.
+- `tailwind.css` maps shadcn semantic colors (`background`, `foreground`, `popover`, `primary`, `border`, `ring`, etc.) to desktop tokens. `muted` and `accent` keep their existing desktop meanings, so use `bg-hover` or `bg-selected` for hover surfaces instead of `bg-muted` or `bg-accent`.
+- Tailwind preflight stays disabled. Components must carry their own resets (`border`, `bg-*`, `p-0`, etc.) rather than relying on Tailwind base styles.
+
 ## Engineering Conventions
 
 - Pure decision logic (persistence validation, delivery reconciliation, retry policy, window show mode) is extracted into small modules tested with `node:test`.

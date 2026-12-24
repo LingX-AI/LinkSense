@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
     } } } },
     renderer: {
       plugins: [react(), tailwindcss()],
+      resolve: { alias: { '@': resolve('src/renderer/src') } },
       build: { minify: 'esbuild' },
       // Keep the original font and its notice together in out/renderer on Windows only.
       publicDir: fontDirectory,
