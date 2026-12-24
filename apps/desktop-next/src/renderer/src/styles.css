@@ -3225,6 +3225,10 @@ body.workbench-resize-active * {
 .composer-command-panel {
   max-height: min(var(--popup-max-height), var(--available-height, 100vh));
 }
+.composer-command-panel > .popover {
+  min-width: 0;
+  max-width: none;
+}
 .popover {
   min-width: min(196px, var(--available-width, 95vw));
   max-width: min(320px, var(--available-width, 95vw));

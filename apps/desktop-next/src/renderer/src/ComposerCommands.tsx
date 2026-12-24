@@ -16,15 +16,15 @@ import { COMPOSER_HEADING_CLASS, COMPOSER_LIST_SCROLL } from './composerClasses'
 import { composerShortcut } from './useComposer'
 
 
-const COMMAND_PANEL_BASE = 'composer-command-panel flex flex-col gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
-const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(266px,var(--anchor-width,95vw),var(--available-width,95vw))]`
-const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-1 flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
+const COMMAND_PANEL_BASE = 'composer-command-panel grid gap-1.5 outline-none max-h-[min(var(--popup-max-height),var(--available-height,100vh))]'
+const COMMAND_PANEL_CLASS = `${COMMAND_PANEL_BASE} w-[min(360px,var(--anchor-width,95vw),var(--available-width,95vw))] grid-cols-[minmax(0,176px)_minmax(0,1fr)] auto-rows-[minmax(0,1fr)]`
+const COMMAND_RESULTS_CLASS = 'popover composer-command-results flex flex-col min-w-0 min-h-0 max-w-none overflow-hidden p-1'
 const COMMAND_LIST_CLASS = `composer-command-list ${COMPOSER_LIST_SCROLL}`
 const COMMAND_CLASS = 'composer-command flex items-center gap-[7px] w-full min-h-8 px-2 py-[5px] rounded-lg text-left text-ink aria-selected:bg-selected aria-selected:text-brand focus-visible:bg-selected focus-visible:text-brand [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap [&_small]:flex-[0_1_auto] [&_small]:max-w-[35%] [&_small]:text-muted [&_small]:text-[11px] [&>svg]:flex-none'
 const COMMAND_BROWSE_CLASS = `${COMMAND_CLASS} composer-command-browse justify-between mt-[3px] text-muted`
 const COMMAND_EMPTY_CLASS = 'composer-command-empty p-2 text-muted'
 const COMMAND_SEPARATOR_CLASS = 'popover-separator h-px mx-1.5 my-1 bg-divider'
-const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview flex-none min-w-0 min-h-0 max-w-none max-h-[min(150px,45%)] overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
+const COMMAND_PREVIEW_CLASS = 'popover composer-command-preview self-start min-w-0 min-h-0 max-w-none max-h-[min(180px,100%)] overflow-auto px-2.5 py-[9px] text-muted [overflow-wrap:anywhere] [&_strong]:text-ink [&_strong]:font-[550] [&_p]:my-[5px] [&_code]:inline-block [&_code]:mt-1 [&_code]:px-[5px] [&_code]:py-0.5 [&_code]:rounded-[5px] [&_code]:bg-hover [&_code]:text-ink [&_code]:whitespace-pre-wrap'
 
 const recentCommandCount = 8
 const emptyCommands: readonly DesktopCommand[] = []
