@@ -17,6 +17,17 @@ test('Claude stdout, stderr, and file results stay readable', () => {
   assert.equal(toolOutputText({ stdout: '', stderr: '' }), '')
 })
 
+test('Claude Bash envelopes render stdout and stderr without execution flags', () => {
+  const bash = { stdout: 'hello\n', stderr: 'warning\n', interrupted: false, isImage: false, noOutputExpected: false }
+  assert.equal(toolOutputText(bash), 'hello\nwarning')
+  assert.equal(toolOutputText({ ...bash, stdout: '', stderr: '' }), '')
+  const stored = { type: 'tool_call', id: 'bash-1', title: 'Bash', kind: 'execute', status: 'completed',
+    output: JSON.stringify(bash, null, 2), _meta: { toolOutputFormat: 'text' } } as const
+  assert.equal(storedToolOutputText(stored), 'hello\nwarning')
+  const literal = JSON.stringify({ content: [{ type: 'text', text: 'literal' }] })
+  assert.equal(storedToolOutputText({ ...stored, output: literal }), literal)
+})
+
 test('raw strings and unrecognized JSON are preserved', () => {
   assert.equal(toolOutputText('plain output\n'), 'plain output\n')
   assert.equal(toolOutputText('{"name":"demo","private":true}'), '{"name":"demo","private":true}')

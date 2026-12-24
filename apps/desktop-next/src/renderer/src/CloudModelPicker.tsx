@@ -7,7 +7,7 @@ export function CloudModelPicker({ models, disabled }: {
   models: CloudModelPreference
   disabled: boolean
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { preference, loading, saving, error, select, reload } = models
   const selected = preference?.models.find(model => model.enabled && model.id === preference.selected_model)
   const status = error ? t(`chat.model.${error}`)
@@ -16,10 +16,8 @@ export function CloudModelPicker({ models, disabled }: {
     value: model.id,
     name: model.display_name,
     supportsImageInput: model.supports_image_input,
-    description: model.context_window ? t('chat.model.context', {
-      size: model.context_window.toLocaleString(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
-    }) : undefined,
-  })) : [], [preference, i18n.language, t])
+    contextWindow: model.context_window ?? undefined,
+  })) : [], [preference])
   return (
     <ReasoningModelPicker
       label={selected?.display_name ?? t('chat.model.label')}

@@ -112,7 +112,10 @@ export function ReasoningModelPicker({
 }: Props) {
   const { t, i18n } = useTranslation()
   const [limit, setLimit] = useState(modelPageSize)
-  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
+  const compact = useMemo(
+    () => new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }),
+    [i18n.language],
+  )
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const popup = useRef<HTMLDivElement>(null)
@@ -124,16 +127,14 @@ export function ReasoningModelPicker({
   const canChooseEffort = efforts.length > 1 || (current < 0 && efforts.length > 0)
   const filtered = useMemo(() => open ? filterModels(choices, query) : [], [choices, open, query])
   const visible = visibleModelChoices(filtered, selected, limit)
-  const hasTextOnlyModel = open && choices.some(choice => choice.supportsImageInput === false)
+  function title(choice: AgentConfigSelectOption) {
+    return [choice.name, choice.description].filter(Boolean).join(' · ')
+  }
   function describe(choice: AgentConfigSelectOption) {
     if (choice.disabled_reason) return choice.disabled_reason
-    const details = [choice.description]
-    if (choice.contextWindow) details.push(t('chat.model.context', { size: numbers.format(choice.contextWindow) }))
-    if (choice.maxOutputTokens) details.push(t('modelCapabilities.output', { size: numbers.format(choice.maxOutputTokens) }))
-    if (hasTextOnlyModel && choice.supportsImageInput !== undefined) {
-      details.push(t(choice.supportsImageInput ? 'modelCapabilities.images' : 'modelCapabilities.noImages'))
-    }
-    return details.filter(Boolean).join(' · ')
+    return choice.contextWindow
+      ? t('chat.model.context', { size: compact.format(choice.contextWindow) })
+      : ''
   }
   const toggle = (next: boolean) => {
     setOpen(next)
@@ -217,11 +218,10 @@ export function ReasoningModelPicker({
                     const description = describe(choice)
                     return (
                       <button key={choice.value} type="button" className={MP_ITEM_CLASS} aria-pressed={checked}
-                        data-model-limits={choice.contextWindow || choice.maxOutputTokens ? '' : undefined}
                         ref={checked ? active : undefined} disabled={disabled || choice.disabled}
                         onClick={() => choose(choice)}>
                         <span className={POPOVER_ITEM_BODY_CLASS}>
-                          <span className={MP_LABEL_CLASS}>{choice.name}</span>
+                          <span className={MP_LABEL_CLASS}>{title(choice)}</span>
                           {description && <span className={MP_DESC_CLASS}>{description}</span>}
                         </span>
                         {checked && <Check size={16} className={POPOVER_ITEM_CHECK_CLASS} aria-hidden="true" />}

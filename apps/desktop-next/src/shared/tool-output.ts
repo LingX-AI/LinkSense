@@ -21,6 +21,14 @@ function contentText(blocks: unknown[]): string | null {
   return texts.join('\n')
 }
 
+// Claude Code's Bash result object: stdout/stderr plus execution flags. ACP and
+// Pi use their own envelopes above; Claude adds isImage and noOutputExpected.
+function bashEnvelopeText(entry: Record<string, unknown>): string | null {
+  if (typeof entry.stdout !== 'string' || typeof entry.stderr !== 'string' ||
+      !hasOnlyKeys(entry, ['stdout', 'stderr', 'exitCode', 'interrupted', 'isImage', 'noOutputExpected'])) return null
+  return [entry.stdout, entry.stderr].filter(part => part.trim()).map(part => part.replace(/\n+$/, '')).join('\n')
+}
+
 function envelopeText(value: unknown): string | null {
   if (Array.isArray(value)) return value.length ? contentText(value) : null
   const entry = record(value)
@@ -29,10 +37,8 @@ function envelopeText(value: unknown): string | null {
       (entry.content.length || 'details' in entry || 'isError' in entry)) {
     return contentText(entry.content)
   }
-  if (typeof entry.stdout === 'string' && typeof entry.stderr === 'string' &&
-      hasOnlyKeys(entry, ['stdout', 'stderr', 'exitCode', 'interrupted'])) {
-    return [entry.stdout, entry.stderr].filter(part => part.trim()).map(part => part.replace(/\n+$/, '')).join('\n')
-  }
+  const bash = bashEnvelopeText(entry)
+  if (bash !== null) return bash
   const file = record(entry.file)
   if (entry.type === 'text' && file && typeof file.filePath === 'string' && typeof file.content === 'string' &&
       hasOnlyKeys(entry, ['type', 'file']) && hasOnlyKeys(file, ['filePath', 'content', 'numLines', 'startLine', 'totalLines'])) {
@@ -59,9 +65,15 @@ export function toolOutputText(value: unknown): string {
 /** Old harness records may contain serialized envelopes. ACP content already yields plain text. */
 export function storedToolOutputText(part: Extract<Part, { type: 'tool_call' }>): string {
   const output = part.output ?? ''
-  if (part._meta?.toolOutputFormat === 'text' || part.content?.length || !/^\s*[{[]/u.test(output)) return output
+  if (part.content?.length || !/^\s*[{[]/u.test(output)) return output
   try {
-    return envelopeText(JSON.parse(output)) ?? output
+    const parsed: unknown = JSON.parse(output)
+    // Records saved as plain text must stay literal unless they contain the old Bash envelope.
+    if (part._meta?.toolOutputFormat === 'text') {
+      const entry = record(parsed)
+      return (entry ? bashEnvelopeText(entry) : null) ?? output
+    }
+    return envelopeText(parsed) ?? output
   } catch {
     return output
   }

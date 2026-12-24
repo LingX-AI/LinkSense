@@ -84,7 +84,7 @@ export function ModelPicker({
             : !canChooseSource && !advertised ? t('models.sharedMissing') : undefined
       choices.push({
         ...candidate, value, description: item.name,
-        ...(reason && { disabled: true, disabled_reason: [item.name, reason].join(' · ') }),
+        ...(reason && { disabled: true, disabled_reason: reason }),
       })
     }
   }

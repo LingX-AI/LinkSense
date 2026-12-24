@@ -195,7 +195,7 @@ try {
   await choices.first().waitFor()
   assert.equal(await choices.count(), 3)
   assert.equal(await choices.filter({ hasText: 'Agent 自带模型' }).count(), 0)
-  assert.match(await choices.filter({ hasText: 'Writer' }).textContent(), /32,768/)
+  assert.match(await choices.filter({ hasText: 'Writer' }).textContent(), /32\.8K/)
   await choices.filter({ hasText: 'Vista' }).click()
   await trigger.filter({ hasText: 'Vista' }).waitFor()
   await imageWarning.waitFor({ state: 'hidden' })
